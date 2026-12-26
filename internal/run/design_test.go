@@ -81,7 +81,7 @@ func fetchDesignRun(t *testing.T, body, args string, setup func(*run.Runner)) de
 	station.Tools = append(station.Tools, definition.Tool{Name: "fetch_design"})
 	setup(f.runner)
 	out := t.TempDir()
-	fakeClaude(t, `tool fetch_design '`+args+`' '`+out+`/answer'
+	fakeClaude(t, f.runner, `tool fetch_design '`+args+`' '`+out+`/answer'
 git status --porcelain > '`+out+`/status'
 mkdir '`+out+`/design'
 if [ -d design ]; then cp -R design/. '`+out+`/design/'; fi`)
@@ -290,7 +290,7 @@ func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testi
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, definition.Tool{Name: "fetch_design"})
-	called := recordClaude(t)
+	called := recordClaude(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

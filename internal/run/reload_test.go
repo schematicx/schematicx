@@ -74,7 +74,7 @@ func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testi
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, run.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: missing\n---\nAt station implement.\n")
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 
 	// When a poll pass runs and then the runner runs once
 	live.pollOnce(t)
@@ -99,7 +99,7 @@ func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, run.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: review\n---\nAt station implement.\n")
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When a poll pass runs and then the same runner runs once
 	live.pollOnce(t)
@@ -126,7 +126,7 @@ func TestRunOnce_FailsAWorkItemAtAStationRemovedFromTheDefinition(t *testing.T) 
 	if err := os.Remove(filepath.Join(live.dir, "factories", "gizmo", "stations", "review.md")); err != nil {
 		t.Fatal(err)
 	}
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 
 	// When a poll pass runs and then the runner runs once
 	live.pollOnce(t)

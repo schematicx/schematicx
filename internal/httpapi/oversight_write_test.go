@@ -42,9 +42,7 @@ func failFirstClaudeRecording(t *testing.T) (promptFile string) {
 		"printf '%s' \"$prompt\" > '" + promptFile + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
 		"finish_ok\ncat '" + stream + "'\n"
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(bin, "claude"), script)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return promptFile
 }

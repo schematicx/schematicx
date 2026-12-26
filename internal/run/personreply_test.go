@@ -84,10 +84,10 @@ type claudeStarts func() (resumes, prompts []string)
 
 // recordingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, records its
 // --resume and -p, calls finish_ok and prints that stream's result line.
-func recordingClaude(t *testing.T) claudeStarts {
+func recordingClaude(t *testing.T, runner *run.Runner) claudeStarts {
 	t.Helper()
 	dir := t.TempDir()
-	askingClaude(t, `n=$(( $(ls '`+dir+`' | wc -l) / 2 + 1 ))
+	askingClaude(t, runner, `n=$(( $(ls '`+dir+`' | wc -l) / 2 + 1 ))
 printf '%s' "$resume" > '`+dir+`/resume'$n
 printf '%s' "$prompt" > '`+dir+`/prompt'$n
 finish_ok`)
@@ -121,7 +121,7 @@ func personReplyFixture(t *testing.T, gh *replyGitHub) (fixture, claudeStarts) {
 	setPR(t, f, 12)
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	starts := recordingClaude(t)
+	starts := recordingClaude(t, f.runner)
 	runOnce(t, f.runner)
 	assertHeldForReply(t, f, 1)
 	return f, starts
@@ -240,7 +240,7 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 	gh := &replyGitHub{}
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	recordingClaude(t)
+	recordingClaude(t, f.runner)
 	runOnce(t, f.runner)
 	gh.set(threadsAnswer(false, ghComment("alice", "Looks right?")))
 	f.runner.Events = &run.Events{}

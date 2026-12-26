@@ -65,7 +65,7 @@ func TestRunOnce_AReturnVisitWhoseSessionIsGoneStartsAFreshSessionWithTheFullPro
 	// resume the second build's stored session but finishes in a fresh one
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), refusesResume("finish_ok"),
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), refusesResume("finish_ok"),
 		finishWith("pass"))
 
 	// When the runner runs once
@@ -103,7 +103,7 @@ func TestRunOnce_FailsAReturnVisitWhoseFreshFallbackAlsoFailsWithoutAThirdCall(t
 	// resume the second build's session and then fails the fresh one
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), refusesResume("finish_ok"),
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), refusesResume("finish_ok"),
 		"echo 'Out of credit' >&2\nexit 1", "finish_ok")
 
 	// When the runner runs once
@@ -125,7 +125,7 @@ func TestReply_FailsAsBeforeWhenClaudeRefusesTheParkedSession(t *testing.T) {
 	withAskPerson(f)
 	calls := filepath.Join(t.TempDir(), "calls")
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, "echo call >> '"+calls+"'\n"+refusesResume(`sed -n 1p '`+stream+`'
+	fakeClaudeScript(t, f.runner, "echo call >> '"+calls+"'\n"+refusesResume(`sed -n 1p '`+stream+`'
 tool ask_person '{"question":"Which colour?"}'
 sed -n 3p '`+stream+`'`))
 	parkG1(t, f)
@@ -183,7 +183,7 @@ func TestRunOnce_AReturnVisitWhoseStationIsReloadedToFreshStartsAFreshSessionWit
 		}}
 	})
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"))
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"))
 
 	// When the runner runs once
 	runOnce(t, f.runner)

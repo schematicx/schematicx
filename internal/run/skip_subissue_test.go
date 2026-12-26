@@ -37,7 +37,7 @@ func skipArgs(n int, reason string) string {
 // skipSubissueRun runs G-1 with a claude that runs lines, each from skipCall.
 func skipSubissueRun(t *testing.T, f fixture, lines ...string) {
 	t.Helper()
-	fakeClaude(t, strings.Join(lines, "\n"))
+	fakeClaude(t, f.runner, strings.Join(lines, "\n"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

@@ -100,7 +100,7 @@ func readPRFixture(t *testing.T, gh *readPRGitHub) fixture {
 func readPRRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", script+"\ntool read_pr '"+args+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool read_pr '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestReadPR_GivesTheThreadTheSameIDOnEveryCall(t *testing.T) {
 	script := openPRScript(t) + "\ntool read_pr '{}' '" + first + "'\ntool read_pr '{}' '" + second + "'"
 
 	// When the agent opens the PR and calls read_pr twice
-	fakeClaudeStream(t, "success.jsonl", script)
+	fakeClaudeStream(t, f.runner, "success.jsonl", script)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestReadPR_RefusesWhenThePRHeadMovedWhileReadingTheDiff(t *testing.T) {
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), headAfterDiff: "def456"})
 	setPR(t, f, 12)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
 
 	// When the agent calls read_pr once
 	runOnce(t, f.runner)
@@ -368,7 +368,7 @@ func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *t
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), liveDiff: pushed})
 	setPR(t, f, 12)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
 
 	// When the agent calls read_pr
 	runOnce(t, f.runner)

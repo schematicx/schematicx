@@ -50,7 +50,7 @@ func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictAndRunsTheSt
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
 			approvalsRequiring(t, f, gh, "coderabbit")
-			promptedClaude(t, finishWith("done"), finishWith("other"), finishToBuildsNext)
+			promptedClaude(t, f.runner, finishWith("done"), finishWith("other"), finishToBuildsNext)
 			if err := f.runner.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
@@ -159,7 +159,7 @@ func TestRunOnce_TellsTheAgentAfterAnApprovalsHoldEndedByAConflictAboutTheConfli
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
 			approvalsRequiring(t, f, gh, "coderabbit")
-			prompts := promptedClaude(t, finishWith("done"), finishWith("other"), finishToBuildsNext)
+			prompts := promptedClaude(t, f.runner, finishWith("done"), finishWith("other"), finishToBuildsNext)
 			if err := f.runner.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
@@ -230,7 +230,7 @@ func TestFinish_RefusesTheSameExitAfterAConflictEndedAnApprovalsHoldSoNoSecondHo
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
 	out := filepath.Join(t.TempDir(), "answer")
-	promptedClaude(t, finishWith("done"), finishWith("done")+" '"+out+"'\n"+finishWith("other"), finishToBuildsNext)
+	promptedClaude(t, f.runner, finishWith("done"), finishWith("done")+" '"+out+"'\n"+finishWith("other"), finishToBuildsNext)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestRetry_TellsTheRetriedAgentAfterAnApprovalsHoldEndedByAConflictAboutTheC
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
-	prompts := promptedClaude(t, finishWith("done"), "exit 1", finishWith("other"), finishToBuildsNext)
+	prompts := promptedClaude(t, f.runner, finishWith("done"), "exit 1", finishWith("other"), finishToBuildsNext)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestRetry_TellsTheRetriedAgentAboutTheConflictAfterItsRunHeldForAReplyAndIt
 	approvalsRequiring(t, f, gh, "coderabbit")
 	stations := f.runner.Definition.Current().Factories[0].Stations
 	stations[0].WaitsFor = run.WaitPersonReply
-	prompts := promptedClaude(t, finishWith("done"), finishWith("other"), "exit 1", finishWith("other"))
+	prompts := promptedClaude(t, f.runner, finishWith("done"), finishWith("other"), "exit 1", finishWith("other"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

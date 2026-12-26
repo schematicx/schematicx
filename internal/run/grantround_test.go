@@ -16,7 +16,7 @@ func buildLimitFixture(t *testing.T, more ...string) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 2), station("review", to("build")))
-	scriptedClaude(t, append([]string{"finish_ok", "finish_ok", "finish_ok", "finish_ok"}, more...)...)
+	scriptedClaude(t, f.runner, append([]string{"finish_ok", "finish_ok", "finish_ok", "finish_ok"}, more...)...)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNot
 	// Given G-1 at build (max_visits 2) → review → build whose first run failed because claude exited 1
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 2), station("review", to("build")))
-	scriptedClaude(t, "exit 1")
+	scriptedClaude(t, f.runner, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

@@ -142,9 +142,7 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) 
 	gate = filepath.Join(t.TempDir(), "gate")
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "while [ ! -e '" + gate + "' ]; do sleep 0.01; done\nfinish_ok\n" +
 		"while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done < '" + stream + "'\n"
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(bin, "claude"), script)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	runner = f.runner
 	runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{

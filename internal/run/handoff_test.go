@@ -19,14 +19,14 @@ import (
 
 // promptedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful
 // stream. It returns a reader of the -p prompt of each start.
-func promptedClaude(t *testing.T, scripts ...string) func() []string {
+func promptedClaude(t *testing.T, runner *run.Runner, scripts ...string) func() []string {
 	t.Helper()
 	out := t.TempDir()
 	var cases strings.Builder
 	for i, s := range scripts {
 		cases.WriteString(strconv.Itoa(i+1) + ")\n" + s + "\n;;\n")
 	}
-	fakeClaudeScript(t, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
+	fakeClaudeScript(t, runner, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
 prompt=; prev=
 for a in "$@"; do [ "$prev" = -p ] && prompt=$a; prev=$a; done
 printf '%s' "$prompt" > '`+out+`/'$n
@@ -132,7 +132,7 @@ func TestRunOnce_HandsTheNextStationsAgentThePreviousAgentsSummaryInItsPromptAnd
 	// Given G-1 at a of a factory a → b → c → end, and a claude that finishes at every station
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(run.End)))
-	prompts := promptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+	prompts := promptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -165,7 +165,7 @@ func TestRunOnce_HandsTheNextStationsAgentThePreviousAgentsSummaryInItsPromptAnd
 func TestRunOnce_GivesTheFirstStationsAgentNoHandoff(t *testing.T) {
 	// Given G-1 at the first station with no run, and a claude that records how it was run
 	f := newFixture(t, "")
-	called := recordClaude(t)
+	called := recordClaude(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -188,7 +188,7 @@ func TestRunOnce_HandsAnAgentSentBackTheSendersOutcomeAndALinePerEarlierAgent(t 
 	withStations(t, f, station("build", to("review")),
 		station("review", definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
 		station("merge", to(run.End)))
-	prompts := promptedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"), "finish_ok")
+	prompts := promptedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"), "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -219,7 +219,7 @@ func TestRetry_StartsTheRetriedRunWithTheSameHandoffAsTheFailedRun(t *testing.T)
 	// Given G-1 that went from a to b, whose agent at b failed, retried
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
-	prompts := promptedClaude(t, "finish_ok", "exit 1", "finish_ok")
+	prompts := promptedClaude(t, f.runner, "finish_ok", "exit 1", "finish_ok")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

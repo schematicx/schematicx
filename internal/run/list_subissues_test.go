@@ -30,7 +30,7 @@ func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
 func listSubissuesRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "list")
-	fakeClaude(t, script+"\ntool list_subissues '"+args+"' '"+out+"'")
+	fakeClaude(t, f.runner, script+"\ntool list_subissues '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

@@ -72,7 +72,7 @@ func listIssuesRun(t *testing.T, gh *issuesGitHub, args string) (toolAnswer, *ru
 	t.Cleanup(server.Close)
 	f.runner.Issues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, `tool list_issues '`+args+`' '`+out+`'`)
+	fakeClaude(t, f.runner, `tool list_issues '`+args+`' '`+out+`'`)
 
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -219,7 +219,7 @@ func TestRunOnce_GivesClaudeListIssuesOnlyWhenTheStationListsIt(t *testing.T) {
 				station := &f.runner.Definition.Current().Factories[0].Stations[0]
 				station.Tools = append(station.Tools, definition.Tool{Name: "list_issues"})
 			}
-			called := recordClaude(t)
+			called := recordClaude(t, f.runner)
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -243,7 +243,7 @@ func TestListIssues_IsNotOfferedAtAStationThatDoesNotListIt(t *testing.T) {
 	t.Cleanup(server.Close)
 	f.runner.Issues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, `tool list_issues '{}' '`+out+`'`)
+	fakeClaude(t, f.runner, `tool list_issues '{}' '`+out+`'`)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

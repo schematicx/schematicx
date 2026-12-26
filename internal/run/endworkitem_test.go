@@ -41,7 +41,7 @@ func endFixture(t *testing.T, gh endGitHub) fixture {
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	f.runner.Pulls, f.runner.IssueReader = client, client
-	fakeClaudeScript(t, "exit 1")
+	fakeClaudeScript(t, f.runner, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

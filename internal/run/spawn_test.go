@@ -39,9 +39,9 @@ func withSpawns(t *testing.T, f fixture) {
 
 // spawningClaude puts a claude first on PATH that runs spawned when its prompt holds a spawn message and spawner
 // otherwise, then prints the recorded successful stream.
-func spawningClaude(t *testing.T, spawner, spawned string) {
+func spawningClaude(t *testing.T, runner *run.Runner, spawner, spawned string) {
 	t.Helper()
-	fakeClaudeStream(t, "success.jsonl", "case \"$prompt\" in\n*'<spawn_message>'*)\n"+spawned+"\n;;\n*)\n"+spawner+
+	fakeClaudeStream(t, runner, "success.jsonl", "case \"$prompt\" in\n*'<spawn_message>'*)\n"+spawned+"\n;;\n*)\n"+spawner+
 		"\n;;\nesac")
 }
 
@@ -61,7 +61,7 @@ func TestSpawn_StartsASpawnedRunAtTheStationThatFinishesDoneWithItsOutcome(t *te
 	withSpawns(t, f)
 	dir := t.TempDir()
 	spawnOut, finishOut, prompt := filepath.Join(dir, "spawn"), filepath.Join(dir, "finish"), filepath.Join(dir, "prompt")
-	spawningClaude(t,
+	spawningClaude(t, f.runner,
 		"tool spawn '"+spawnArgs+"' '"+spawnOut+"'\nfinish_ok",
 		"printf '%s' \"$prompt\" > '"+prompt+"'\nfinish '"+approvedArgs+"' '"+finishOut+"'")
 
@@ -121,7 +121,7 @@ func TestSpawn_LeavesTheWorkItemOnItsMainLineWhileAndAfterTheSpawnRuns(t *testin
 			t.Fatalf("mkfifo: %v\n%s", err, out)
 		}
 	}
-	spawningClaude(t,
+	spawningClaude(t, f.runner,
 		"tool spawn '"+spawnArgs+"'\nfinish_ok",
 		"echo started > '"+started+"'\ncat '"+proceed+"' > /dev/null\nfinish '"+approvedArgs+"'")
 
@@ -185,7 +185,7 @@ func TestSpawn_RefusesBadArgumentsAndStoresNoRun(t *testing.T) {
 				definition.Station{Name: "docs", Next: to(run.End)},
 			)
 			out := filepath.Join(t.TempDir(), "spawn")
-			spawningClaude(t, "tool spawn '"+tc.args+"' '"+out+"'\nfinish_ok", "finish_ok")
+			spawningClaude(t, f.runner, "tool spawn '"+tc.args+"' '"+out+"'\nfinish_ok", "finish_ok")
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -210,7 +210,7 @@ func TestSpawn_QueuesTheSpawnUntilAWorkingSlotFrees(t *testing.T) {
 	withSpawns(t, f)
 	f.runner.MaxWorking = 1
 	out := filepath.Join(t.TempDir(), "spawn")
-	spawningClaude(t, "tool spawn '"+spawnArgs+"' '"+out+"'\nfinish_ok", "finish '"+approvedArgs+"'")
+	spawningClaude(t, f.runner, "tool spawn '"+spawnArgs+"' '"+out+"'\nfinish_ok", "finish '"+approvedArgs+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -250,7 +250,7 @@ func TestSpawnedFinish_RefusesWhatItsResultCannotBe(t *testing.T) {
 			f := newFixture(t, "")
 			withSpawns(t, f)
 			out := filepath.Join(t.TempDir(), "finish")
-			spawningClaude(t, "tool spawn '"+spawnArgs+"'\nfinish_ok",
+			spawningClaude(t, f.runner, "tool spawn '"+spawnArgs+"'\nfinish_ok",
 				"finish '"+tc.args+"' '"+out+"'\nfinish '"+approvedArgs+"'")
 
 			// When the runner runs once
@@ -296,11 +296,11 @@ func withWritingSpawns(t *testing.T, f fixture) {
 // its HEAD in build-head, spawns an implement agent, answer in spawn, and waits; resumed, it keeps its prompt in
 // build-prompt and finishes. Implement notes the HEAD and branch it starts on in implement-start, commits, notes its
 // HEAD in implement-head and runs implement, then finishes once resumed. Fix notes its start in fix-start and finishes.
-func writingSpawnClaude(t *testing.T, dir, implement string) {
+func writingSpawnClaude(t *testing.T, runner *run.Runner, dir, implement string) {
 	t.Helper()
 	note := `echo "$(git rev-parse HEAD) $(git symbolic-ref --short HEAD)" > '` + dir + `/`
 	commit := "git -c user.name=test -c user.email=test commit --quiet --allow-empty -m "
-	fakeClaudeStream(t, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, runner, "success.jsonl", `case "$prompt" in
 *'Fix the edge.'*)
 `+note+`fix-start'
 finish_ok ;;
@@ -341,7 +341,7 @@ func TestSpawn_StartsAWritingSpawnOnItsOwnBranchAtTheSpawnersUnpushedHead(t *tes
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, dir, "finish_ok")
+	writingSpawnClaude(t, f.runner, dir, "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -365,7 +365,7 @@ func TestSpawn_KeepsAWritingSpawnsBranchLocalAndNamesItInTheSpawnersResults(t *t
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, dir, "finish_ok")
+	writingSpawnClaude(t, f.runner, dir, "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -396,7 +396,7 @@ func TestSpawn_StartsASpawnOfASpawnAtTheFirstSpawnsHead(t *testing.T) {
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, dir, "tool spawn '"+fixSpawnArgs+"'\ntool wait '{}'")
+	writingSpawnClaude(t, f.runner, dir, "tool spawn '"+fixSpawnArgs+"'\ntool wait '{}'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -416,7 +416,7 @@ func TestSpawn_OffersAWritingSpawnNoToolThatPushes(t *testing.T) {
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, dir, "tool push_branch '{}' '"+dir+"/push'\nfinish_ok")
+	writingSpawnClaude(t, f.runner, dir, "tool push_branch '{}' '"+dir+"/push'\nfinish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -439,7 +439,7 @@ func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *test
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	seen := filepath.Join(t.TempDir(), "seen")
-	starts := waitingSpawner(t, "(git symbolic-ref -q --short HEAD || echo detached) > '"+seen+"'\n"+reviewByMessage,
+	starts := waitingSpawner(t, f.runner, "(git symbolic-ref -q --short HEAD || echo detached) > '"+seen+"'\n"+reviewByMessage,
 		labelSpawnArgs)
 
 	// When the runner runs once
@@ -462,9 +462,9 @@ func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *test
 // failingSpawnClaude puts a claude first on PATH whose build agent, started fresh, spawns a label review and waits,
 // and resumed, records its prompt in dir and finishes. The review, and its finish reminder, run spawned and then print
 // the recorded successful stream.
-func failingSpawnClaude(t *testing.T, dir, spawned string) {
+func failingSpawnClaude(t *testing.T, runner *run.Runner, dir, spawned string) {
 	t.Helper()
-	fakeClaudeStream(t, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, runner, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*|*'You ended your turn without calling'*)
 `+spawned+` ;;
 *)
@@ -515,7 +515,7 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 			withSpawns(t, f)
 			f.runner.Definition.Current().Factories[0].Stations[1].TimeLimit = time.Second
 			dir := t.TempDir()
-			failingSpawnClaude(t, dir, tc.spawned(t))
+			failingSpawnClaude(t, f.runner, dir, tc.spawned(t))
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -544,11 +544,11 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 // review and waits; resumed, it notes its prompt in build-prompt and finishes. The review notes its branch and folder
 // in review-start and asks the person; resumed with the reply, it notes its --resume, branch and folder in
 // review-resume and finishes approved, the answer in finish.
-func askingSpawnClaude(t *testing.T, dir string) {
+func askingSpawnClaude(t *testing.T, runner *run.Runner, dir string) {
 	t.Helper()
 	note := `echo "$(git symbolic-ref --short HEAD) $(pwd)" > '` + dir + `/`
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, `sed -n 1p '`+stream+`'
+	fakeClaudeScript(t, runner, `sed -n 1p '`+stream+`'
 case "$prompt" in
 *'<person_reply>'*)
 `+note+`review-resume'
@@ -581,7 +581,7 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 		},
 	)
 	dir := t.TempDir()
-	askingSpawnClaude(t, dir)
+	askingSpawnClaude(t, f.runner, dir)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -636,7 +636,7 @@ func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
 			Next: definition.Next{Outcomes: map[string]string{"approved": run.End, "changes": "build"}},
 		},
 	)
-	askingSpawnClaude(t, t.TempDir())
+	askingSpawnClaude(t, f.runner, t.TempDir())
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

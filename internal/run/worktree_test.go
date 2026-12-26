@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *testing.T) {
@@ -24,13 +25,11 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 	pidFile := filepath.Join(t.TempDir(), "child")
 	hook := "#!/bin/sh\nsleep 30 & echo $! > '" + pidFile + "'\nsleep 30\n"
 	hooks := filepath.Join(f.clone, ".git", "hooks")
-	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(hooks, "post-checkout"), hook)
 	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
 	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
 	calls := filepath.Join(t.TempDir(), "calls")
-	fakeClaude(t, "echo call >> '"+calls+"'")
+	fakeClaude(t, f.runner, "echo call >> '"+calls+"'")
 
 	// When the runner runs once
 	done := make(chan error, 1)
@@ -77,11 +76,9 @@ func TestRunOnce_EndsTheRunDoneWhenRemovingTheWorktreeHangsPastItsLimit(t *testi
 	dir := t.TempDir()
 	wrapper := "#!/bin/sh\nif [ \"$3\" = worktree ] && [ \"$4\" = remove ]; then sleep 30; exit 0; fi\n" +
 		"exec '" + realGit + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(wrapper), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(dir, "git"), wrapper)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	done := make(chan error, 1)
@@ -110,9 +107,7 @@ func failingPostCheckoutHook(t *testing.T, f fixture) string {
 	}
 	hook := "#!/bin/sh\nif [ -e '" + flag + "' ]; then echo 'hook refuses' >&2; exit 1; fi\n"
 	hooks := filepath.Join(f.clone, ".git", "hooks")
-	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(hooks, "post-checkout"), hook)
 	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
 	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
 	return flag
@@ -129,7 +124,7 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 	// Given G-1 whose first run failed on a post-checkout hook that exits 1
 	f := newFixture(t, "")
 	flag := failingPostCheckoutHook(t, f)
-	fakeClaude(t, "true")
+	fakeClaude(t, f.runner, "true")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -174,7 +169,7 @@ func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
 	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
 	gitIn(t, f.clone, "checkout", "--quiet", "-")
 	failingPostCheckoutHook(t, f)
-	fakeClaude(t, "true")
+	fakeClaude(t, f.runner, "true")
 
 	// When the runner runs G-1's first run
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -200,7 +195,7 @@ func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
 	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, "true")
+	fakeClaude(t, f.runner, "true")
 
 	// When the runner runs G-1, whose worktree add refuses the occupied path
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -229,7 +224,7 @@ func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T
 	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	waitingSpawner(t, "finish_ok")
+	waitingSpawner(t, f.runner, "finish_ok")
 
 	// When the runner runs the review, whose checkout add refuses the occupied path
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -258,7 +253,7 @@ func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *te
 	if err := os.WriteFile(stale, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs G-1
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -285,7 +280,7 @@ func TestRunOnce_KeepsAFileThatIsAtTheWorktreePath(t *testing.T) {
 	if err := os.WriteFile(file, []byte("notes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, "true")
+	fakeClaude(t, f.runner, "true")
 
 	// When the runner runs G-1
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -313,7 +308,7 @@ func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 			return fs.Store.MarkBranchMade(ctx, runID)
 		}
 	})
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.RunOnce(t.Context()); err == nil {
 		t.Fatal("first RunOnce = nil, want the store failure")
 	}
@@ -343,7 +338,7 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 		t.Fatal(err)
 	}
 	flag := failingPostCheckoutHook(t, f)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -374,7 +369,7 @@ func TestRunOnce_StopsABackgroundProcessTheAgentLeftBehind(t *testing.T) {
 	f := newFixture(t, "")
 	outside := t.TempDir()
 	pidFile := filepath.Join(outside, "child")
-	fakeClaude(t, "(cd '"+outside+"' && exec sleep 300 >/dev/null 2>&1) & echo $! > '"+pidFile+"'")
+	fakeClaude(t, f.runner, "(cd '"+outside+"' && exec sleep 300 >/dev/null 2>&1) & echo $! > '"+pidFile+"'")
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(pidFile); err == nil {
 			_ = exec.CommandContext(context.Background(), "kill", "-9", strings.TrimSpace(string(pid))).Run()

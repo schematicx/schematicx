@@ -67,7 +67,7 @@ func TestRunOnce_StopsAProcessInTheWorktreeThatLeftTheAgentsGroup(t *testing.T) 
 	f := newFixture(t, "")
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	fakeClaude(t, startDetachedSleepScript(worktree, pidFile))
+	fakeClaude(t, f.runner, startDetachedSleepScript(worktree, pidFile))
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -92,7 +92,7 @@ func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *
 		t.Fatal(err)
 	}
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	fakeClaude(t, startDetachedSleepScript(sibling, pidFile))
+	fakeClaude(t, f.runner, startDetachedSleepScript(sibling, pidFile))
 
 	// When the runner runs once and removes G-1's worktree
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -113,7 +113,7 @@ func TestRunOnce_StopsAProcessInAWritingSpawnsCheckoutThatKeepsItsEdits(t *testi
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
-	writingSpawnClaude(t, dir, "echo Save > label.txt\npwd > '"+dir+"/checkout'\n"+
+	writingSpawnClaude(t, f.runner, dir, "echo Save > label.txt\npwd > '"+dir+"/checkout'\n"+
 		startDetachedSleepScript(".", pidFile)+"\nfinish_ok")
 
 	// When the runner runs once

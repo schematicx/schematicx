@@ -39,7 +39,7 @@ func githubRequiring(t *testing.T, f fixture, requires definition.Requires, gh *
 func finishDoneOnce(t *testing.T, f fixture) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'", finishWith("done"))
+	scriptedClaude(t, f.runner, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'", finishWith("done"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestFinish_RefusesToHoldForRunningChecksWhileThePushingWorktreeHasUncommitt
 	check := &f.runner.Definition.Current().Factories[0].Stations[0]
 	check.Tools = append(check.Tools, definition.Tool{Name: "push_branch"})
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, "echo made > made.txt\n"+
+	scriptedClaude(t, f.runner, "echo made > made.txt\n"+
 		`finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
 
 	// When the runner runs once
@@ -198,7 +198,7 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testi
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &run.Runner{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, Pulls: f.runner.Pulls,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: f.runner.Pulls,
 	}
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)

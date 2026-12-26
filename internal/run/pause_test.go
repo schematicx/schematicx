@@ -70,7 +70,7 @@ func TestPause_LetsARunningAgentFinishButHoldsTheNextStationsRunUntilResume(t *t
 	withStations(t, f, station("build", to("review")), station("review", to(run.End)))
 	gate := newPauseGate(t)
 	marker := filepath.Join(t.TempDir(), "first")
-	fakeClaude(t, "if [ ! -e '"+marker+"' ]; then touch '"+marker+"'\n"+gate.script()+"\nfi")
+	fakeClaude(t, f.runner, "if [ ! -e '"+marker+"' ]; then touch '"+marker+"'\n"+gate.script()+"\nfi")
 
 	// When the runner is paused while the build agent runs, and runs once more
 	if err := runOncePausedMidway(t, f, gate); err != nil {
@@ -105,7 +105,7 @@ func TestPause_LetsARunningAgentsSpawnsRunAndResumesItWithTheirResults(t *testin
 	withSpawns(t, f)
 	gate := newPauseGate(t)
 	dir := t.TempDir()
-	spawningClaude(t, `if [ -z "$resume" ]; then
+	spawningClaude(t, f.runner, `if [ -z "$resume" ]; then
 `+gate.script()+`
 tool spawn '`+labelSpawnArgs+`'
 tool spawn '`+docsSpawnArgs+`'
@@ -149,7 +149,7 @@ func TestPause_HoldsAWorkItemAPassListedBeforeThePause(t *testing.T) {
 			return items, err
 		}
 	})
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When a pass lists G-1, the runner is paused, and the pass goes on
 	ran := make(chan error, 1)
@@ -191,7 +191,7 @@ func TestAdmit_CallsNothingWhilePausedAndReportsItAdmittedNothing(t *testing.T) 
 func TestPause_HoldsARetriedWorkItemUntilResume(t *testing.T) {
 	// Given G-1 whose first run failed, a claude that fails only on its first call, and a paused runner
 	f := newFixture(t, "")
-	failFirstClaude(t)
+	failFirstClaude(t, f.runner)
 	runOnce(t, f.runner)
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
@@ -222,7 +222,7 @@ func TestPause_HoldsAReplyToAMainLineAgentUntilResume(t *testing.T) {
 	// Given G-1 whose agent asked the person and waits, a claude that finishes when resumed, and a paused runner
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, "finish_ok")
+	resumableClaude(t, f.runner, "finish_ok")
 	parkG1(t, f)
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
@@ -440,7 +440,7 @@ func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
 func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueuedWork(t *testing.T) {
 	// Given G-1 without a run, held by a paused runner through one pass, and a claude that finishes
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
@@ -454,7 +454,7 @@ func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueue
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &run.Runner{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
 	}
 	serveMCP(t, s, restarted)
 	if err := restarted.Recover(t.Context()); err != nil {

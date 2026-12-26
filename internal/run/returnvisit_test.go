@@ -25,14 +25,14 @@ type claudeStart struct {
 
 // recordedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful stream.
 // It returns a reader of the prompt and session each start got.
-func recordedClaude(t *testing.T, scripts ...string) func() []claudeStart {
+func recordedClaude(t *testing.T, runner *run.Runner, scripts ...string) func() []claudeStart {
 	t.Helper()
 	prompts, resumes := t.TempDir(), t.TempDir()
 	var cases strings.Builder
 	for i, s := range scripts {
 		cases.WriteString(strconv.Itoa(i+1) + ")\n" + s + "\n;;\n")
 	}
-	fakeClaudeScript(t, `n=$(( $(ls '`+prompts+`' | wc -l) + 1 ))
+	fakeClaudeScript(t, runner, `n=$(( $(ls '`+prompts+`' | wc -l) + 1 ))
 printf '%s' "$prompt" > '`+prompts+`/'$n
 printf '%s' "$resume" > '`+resumes+`/'$n
 case $n in
@@ -129,7 +129,7 @@ func TestRunOnce_AReturnVisitToAResumeStationResumesItsLastSessionWithTheHandoff
 	// Given G-1 at a context: resume build station whose review sends it back once
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, sentBackOnce()...)
+	starts := recordedClaude(t, f.runner, sentBackOnce()...)
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -158,7 +158,7 @@ func TestRunOnce_AResumedReturnVisitLeavesTheIssueOutWhenItDidNotChange(t *testi
 	// Given G-1 at a context: resume build station whose review sends it back once, its issue unchanged
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, sentBackOnce()...)
+	starts := recordedClaude(t, f.runner, sentBackOnce()...)
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -175,7 +175,7 @@ func TestRunOnce_AResumedReturnVisitHoldsTheIssueWhenItsBodyChanged(t *testing.T
 	// edited before the review was retried
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	starts := recordedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
 	execSQL(t, f, "UPDATE work_items SET body = ? WHERE number = 1", "Use the label Save, as decided.")
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
@@ -203,7 +203,7 @@ func TestRunOnce_AFirstVisitToAResumeStationStartsFreshWithTheFullPrompt(t *test
 	// Given G-1 at a context: resume build station it never visited
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("pass"))
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("pass"))
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -226,7 +226,7 @@ func TestRunOnce_AReturnVisitToAFreshStationStartsFreshWithTheFullPrompt(t *test
 			// Given G-1 at a build station with this context whose review sends it back once
 			f := newFixture(t, "")
 			buildAndReview(t, f, context)
-			starts := recordedClaude(t, sentBackOnce()...)
+			starts := recordedClaude(t, f.runner, sentBackOnce()...)
 
 			// When the runner runs once
 			runOnce(t, f.runner)
@@ -259,7 +259,7 @@ func TestRunOnce_AResumedReturnVisitGetsAFreshTokenTheBranchHeadAndOnlyItsOwnUsa
 	if err := os.WriteFile(stream, []byte(ownStream), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	recordedClaude(t, "finish_ok",
+	recordedClaude(t, f.runner, "finish_ok",
 		"echo from-review > review.txt && git add review.txt && "+
 			"git -c user.name=test -c user.email=test commit --quiet -m review || exit 1\n"+finishWith("changes"),
 		"cp review.txt '"+seen+"'\nfinish_ok\ncat '"+stream+"'\nexit 0",
@@ -291,7 +291,7 @@ func TestRetry_AFailedReturnVisitAtAResumeStationStartsFreshAsBefore(t *testing.
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
 	failsInSession := "sed -n 1p '" + testdataPath(t, "success.jsonl") + "'\nexit 1"
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), failsInSession, "finish_ok", finishWith("pass"))
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), failsInSession, "finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
 
 	// When the return visit is retried and the runner runs once more
@@ -330,7 +330,7 @@ func TestRunOnce_AThirdVisitToAResumeStationResumesTheSecondVisitsSession(t *tes
 	if err := os.WriteFile(stream, []byte(secondStream), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok\ncat '"+stream+"'\nexit 0",
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok\ncat '"+stream+"'\nexit 0",
 		finishWith("changes"), "finish_ok", finishWith("pass"))
 
 	// When the runner runs once
@@ -355,7 +355,7 @@ func TestReply_ResumesTheSessionOfAResumedReturnVisitThatAskedThePerson(t *testi
 	build.Tools = []definition.Tool{{Name: "ask_person"}}
 	withStations(t, f, build,
 		station("review", definition.Next{Outcomes: map[string]string{"pass": run.End, "changes": "build"}}))
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), `tool ask_person '{"question":"Which colour?"}'`,
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), `tool ask_person '{"question":"Which colour?"}'`,
 		"finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
 
@@ -389,7 +389,7 @@ func TestRunOnce_AStationThatSendsTheWorkItemBackToItselfResumesItsLastSession(t
 	build := station("build", definition.Next{Outcomes: map[string]string{"again": "build", "done": run.End}})
 	build.Context = "resume"
 	withStations(t, f, build)
-	starts := recordedClaude(t, finishWith("again"), finishWith("done"))
+	starts := recordedClaude(t, f.runner, finishWith("again"), finishWith("done"))
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -411,7 +411,7 @@ func buildTwiceThenFailingReview(t *testing.T, update string) []claudeStart {
 	t.Helper()
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", "exit 1", finishWith("changes"),
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok", "exit 1", finishWith("changes"),
 		"finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
 	execSQL(t, f, "UPDATE runs SET "+update+
@@ -477,7 +477,7 @@ func TestRunOnce_AResumedReturnVisitGetsTheStationsCurrentPromptWhenItChanged(t 
 	// definition before the return visit starts
 	f := newFixtureWithChangedBuildPrompt(t)
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, sentBackOnce()...)
+	starts := recordedClaude(t, f.runner, sentBackOnce()...)
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -498,7 +498,7 @@ func TestRunOnce_AResumedReturnVisitLeavesTheStationPromptOutWhenItDidNotChange(
 	// Given G-1 at a context: resume build station whose review sends it back once, build's prompt unchanged
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, sentBackOnce()...)
+	starts := recordedClaude(t, f.runner, sentBackOnce()...)
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -518,7 +518,7 @@ func TestRunOnce_AThirdVisitLeavesOutAChangedPromptTheSecondVisitAlreadyGot(t *t
 	// the second build, which resumed with it
 	f := newFixtureWithChangedBuildPrompt(t)
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", finishWith("changes"), "finish_ok",
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok", finishWith("changes"), "finish_ok",
 		finishWith("pass"))
 
 	// When the runner runs once
@@ -542,7 +542,7 @@ func TestRunOnce_AResumedReturnVisitGetsTheStationsPromptWhenTheEarlierRunsPromp
 	// as for a run from before prompts were stored, and the review retried
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	starts := recordedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
 	execSQL(t, f, "UPDATE runs SET station_prompt = NULL WHERE station = 'build'")
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
@@ -573,7 +573,7 @@ func TestRunOnce_AThirdVisitLeavesTheStationPromptOutAfterTheSecondFellBackToAFr
 	// resume the second build's session but finishes in a fresh one
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), "finish_ok",
+	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), "finish_ok",
 		finishWith("changes"), "finish_ok", finishWith("pass"))
 
 	// When the runner runs once

@@ -49,7 +49,7 @@ func TestFinish_SkipsAStationWhoseSkipConditionsAreMet(t *testing.T) {
 	f := newFixture(t, "")
 	skippingReviews(t, f, 0)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	starts := scriptedClaude(t, "finish_ok", "finish_ok")
+	starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -92,7 +92,7 @@ func TestFinish_RunsASkippableStationWhenItsConditionsAreNotMet(t *testing.T) {
 			f := newFixture(t, "")
 			skippingReviews(t, f, 0)
 			keepReviewsAt(t, f, "build", tt.reviews...)
-			scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+			scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -125,7 +125,7 @@ func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHo
 		Outcomes: map[string]string{"pass": run.End, "changes": "build"},
 	}
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	scriptedClaude(t, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", "finish_ok", finishWith("pass"))
+	scriptedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", "finish_ok", finishWith("pass"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestSpawn_StartsAnAgentAtASkippableStationWhileItsConditionsHold(t *testing
 	skippingReviews(t, f, 0)
 	f.runner.Definition.Current().Factories[0].Stations[0].Spawns = []string{"review-altair"}
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	spawningClaude(t,
+	spawningClaude(t, f.runner,
 		`if [ -n "$resume" ]; then finish_ok; else tool spawn '{"station":"review-altair","title":"Review",`+
 			`"message":"Review it."}'; tool wait '{}'; fi`,
 		"finish_ok")
@@ -211,7 +211,7 @@ func TestFinish_FollowsSkipsThroughBothReviewStationsToMerge(t *testing.T) {
 	f := newFixture(t, "")
 	twoReviewers(t, f)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"}, keptReview{"polaris", "approve", "aaa"})
-	starts := scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+	starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -242,7 +242,7 @@ func TestFinish_StopsTheSkipChainAtTheFirstStationWhoseConditionsAreNotMet(t *te
 	f := newFixture(t, "")
 	twoReviewers(t, f)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	starts := scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+	starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -277,7 +277,7 @@ func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.
 	polaris.Skip = &definition.Skip{When: when, To: "review-altair"}
 	withStations(t, f, station("build", to("review-altair")), altair, polaris)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -306,7 +306,7 @@ func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t
 	f.runner.Definition.Current().Factories[0].Stations[2].Next = definition.Next{
 		Outcomes: map[string]string{"pass": run.End, "changes": "build"},
 	}
-	scriptedClaude(t, "finish_ok", "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestFinish_RunsASkippableStationWhoseSkipLeadsToAStationThatHasReachedItsMa
 	polaris := &f.runner.Definition.Current().Factories[0].Stations[2]
 	polaris.MaxVisits = 1
 	polaris.Next = definition.Next{Outcomes: map[string]string{"pass": run.End, "changes": "build"}}
-	scriptedClaude(t, "finish_ok", "finish_ok", finishWith("changes"), "exit 1", "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", finishWith("changes"), "exit 1", "finish_ok", "finish_ok")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -397,7 +397,7 @@ func TestFinish_CountsTheFinishingReviewTowardASkipThatRequiresItsPass(t *testin
 	f := newFixture(t, "")
 	skippedCheck(t, f)
 	setStation(t, f, "review")
-	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
+	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -421,7 +421,7 @@ func TestFinish_RunsAStationWhoseSkipRequiresAPassWhenTheFinishingReviewFindsCha
 	f := newFixture(t, "")
 	skippedCheck(t, f)
 	setStation(t, f, "review")
-	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("back"), finishWith("changes"),
+	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("back"), finishWith("changes"),
 		"finish_ok", finishWith("done"))
 
 	// When the runner runs once
@@ -454,7 +454,7 @@ func TestFinish_FollowsTheSkipOfAStationThatHasReachedItsMaxVisits(t *testing.T)
 	withStations(t, f, station("build", to("review-altair")), altair, polaris, station("ship", to(run.End)))
 	setStation(t, f, "review-polaris")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"}, keptReview{"polaris", "approve", "aaa"})
-	scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -483,7 +483,7 @@ func TestFinish_RefusesAnOutcomeIntoAFullStationWhileAnotherOutcomeToItIsSkipped
 	skippedCheck(t, f)
 	f.runner.Definition.Current().Factories[0].Stations[0].MaxVisits = 1
 	setStation(t, f, "review")
-	scriptedClaude(t, finishWith("changes"), "finish_ok", finishWith("back"),
+	scriptedClaude(t, f.runner, finishWith("changes"), "finish_ok", finishWith("back"),
 		finishWith("changes")+"\ntool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
 
 	// When the runner runs once
@@ -520,7 +520,7 @@ func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testi
 	gh := &prGitHub{}
 	gh.set("open", false, 0)
 	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -548,7 +548,7 @@ func TestFinish_StopsAtTheSkippedStationWhenItsSkipLeadsBackToTheFinishingStatio
 	withStations(t, f, build, altair, station("ship", to(run.End)))
 	setStation(t, f, "ship")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

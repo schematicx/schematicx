@@ -25,7 +25,7 @@ const notMergedRefusal = "cannot leave Implement yet: pull request #5 is not mer
 func runMergeStation(t *testing.T, f fixture, scripts ...string) {
 	t.Helper()
 	setPR(t, f, 5)
-	scriptedClaude(t, scripts...)
+	scriptedClaude(t, f.runner, scripts...)
 	for range scripts {
 		if err := f.runner.RunOnce(t.Context()); err != nil {
 			t.Fatalf("RunOnce: %v", err)
@@ -213,7 +213,7 @@ func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
 	withoutExitConditions(f)
 	gh, _ := withCloseOut(t, f)
 	out := filepath.Join(t.TempDir(), "finish.json")
-	scriptedClaude(t, finishInto(out))
+	scriptedClaude(t, f.runner, finishInto(out))
 
 	// When the agent calls finish
 	if err := f.runner.RunOnce(t.Context()); err != nil {

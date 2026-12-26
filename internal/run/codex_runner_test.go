@@ -41,9 +41,7 @@ func fakeCodex(t *testing.T, script string) func() codexCall {
 	record := t.TempDir()
 	dir := t.TempDir()
 	body := "#!/bin/sh\n" + fakeclaude.CodexHeader(t, record) + script + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(dir, "codex"), body)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return func() codexCall {
 		t.Helper()
@@ -63,10 +61,10 @@ func fakeCodex(t *testing.T, script string) func() codexCall {
 }
 
 // claudeCalls puts a claude first on PATH that only counts its calls in the returned file.
-func claudeCalls(t *testing.T) string {
+func claudeCalls(t *testing.T, runner *run.Runner) string {
 	t.Helper()
 	calls := filepath.Join(t.TempDir(), "calls")
-	fakeClaudeScript(t, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, runner, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
 	return calls
 }
 
@@ -202,7 +200,7 @@ func TestRunOnce_FailsACodexStationWithoutCodexAndStartsNoClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", tools)
-	calls := claudeCalls(t)
+	calls := claudeCalls(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -273,7 +271,7 @@ func TestRunOnce_PassesAnthropicAPIKeyToClaude(t *testing.T) {
 	f := newFixture(t, "")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
 	keyFile := filepath.Join(t.TempDir(), "key")
-	fakeClaude(t, "printf '%s' \"${ANTHROPIC_API_KEY-<unset>}\" > '"+keyFile+"'")
+	fakeClaude(t, f.runner, "printf '%s' \"${ANTHROPIC_API_KEY-<unset>}\" > '"+keyFile+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -300,9 +298,7 @@ func TestRunOnce_RunsTheConfiguredCodexCommand(t *testing.T) {
 	command := filepath.Join(t.TempDir(), "my-codex")
 	body := "#!/bin/sh\n" + fakeclaude.CodexHeader(t, record) + "finish_ok\ncat '" +
 		testdataPath(t, "codex/success.jsonl") + "'\n"
-	if err := os.WriteFile(command, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, command, body)
 	f.runner.CodexCommand = command
 
 	// When the runner runs once

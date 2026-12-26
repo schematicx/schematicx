@@ -74,7 +74,7 @@ func acceptFixtureOn(t *testing.T, reviewArgs, head string) (fixture, *headGitHu
 	withMainLineReview(t, f, 0)
 	gh := &headGitHub{head: "abc123", trees: map[string]string{"abc123": "t1", "def456": "t1", "fff999": "t2"}}
 	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+reviewArgs+"'", "finish_ok")
+	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+reviewArgs+"'", "finish_ok")
 	runOnce(t, f.runner)
 	gh.moveHead(head)
 	return f, gh

@@ -49,7 +49,7 @@ func createSubissueRun(t *testing.T, f fixture, args ...string) []toolAnswer {
 	for i, a := range args {
 		script = append(script, "tool create_subissue '"+a+"' '"+filepath.Join(dir, strconv.Itoa(i))+"'")
 	}
-	fakeClaude(t, strings.Join(script, "\n"))
+	fakeClaude(t, f.runner, strings.Join(script, "\n"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestCreateSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) 
 func planFinishRun(t *testing.T, f fixture, script string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "finish")
-	fakeClaudeStream(t, "success.jsonl", script+"\nfinish '"+`{"summary":"Planned.","short":"planned"}`+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\nfinish '"+`{"summary":"Planned.","short":"planned"}`+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

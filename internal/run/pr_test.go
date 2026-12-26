@@ -107,7 +107,7 @@ func prFixture(t *testing.T, gh http.Handler) fixture {
 func openPRRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", script+"\ntool open_pr '"+args+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool open_pr '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t 
 	f := prFixture(t, gh)
 	dir := t.TempDir()
 	head, prOut, finishOut := filepath.Join(dir, "head"), filepath.Join(dir, "pr"), filepath.Join(dir, "finish")
-	fakeClaudeStream(t, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+finishOut+"'")
 
 	// When the runner runs once
@@ -201,7 +201,7 @@ func TestFinish_IsRefusedAtAStationListingOpenPRWithoutAnOpenPR(t *testing.T) {
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	out := filepath.Join(t.TempDir(), "finish")
-	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+"\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+"\n"+
 		"finish '"+`{"summary":"Done.","short":"done"}`+"' '"+out+"'")
 
 	// When the runner runs once
@@ -248,7 +248,7 @@ func TestFinish_AtAStationListingOpenPRTakesAMergedPRAndRefusesAClosedOne(t *tes
 			f := prFixture(t, closedAfterOpenGitHub{pullsGitHub: &pullsGitHub{}, merged: tt.merged})
 			dir := t.TempDir()
 			finishOut := filepath.Join(dir, "finish")
-			fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
+			fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
 				"\ntool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
 				"finish '{\"summary\":\"PR #12 was merged on GitHub.\",\"short\":\"pr merged\"}' '"+finishOut+"'")
 
@@ -630,7 +630,7 @@ func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
 func pushBranchRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -725,7 +725,7 @@ func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testi
 	dir := t.TempDir()
 	early, pushed, late := filepath.Join(dir, "early"), filepath.Join(dir, "push"), filepath.Join(dir, "late")
 	finish := `{"summary":"Pushed the fix.","short":"pushed"}`
-	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
 		"finish '"+finish+"' '"+early+"'\ntool push_branch '{}' '"+pushed+"'\nfinish '"+finish+"' '"+late+"'")
 
 	// When the runner runs once
@@ -755,7 +755,7 @@ func TestFinish_IsRefusedWhenAnUnpushedCommitIsHiddenByADetachedHead(t *testing.
 	dir := t.TempDir()
 	pushed, finished := filepath.Join(dir, "push"), filepath.Join(dir, "finish")
 	ran := filepath.Join(dir, "ran")
-	fakeClaudeStream(t, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
 		commitScript(filepath.Join(dir, "head"))+"\n"+
 		"tool push_branch '{}' '"+pushed+"'\n"+
 		"echo more > more.txt && git add more.txt && git -c user.name=t -c user.email=t commit -q -m more && "+
@@ -803,7 +803,7 @@ func TestOpenPR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *test
 	// every work item
 	f := prFixture(t, &pullsGitHub{})
 	dir := t.TempDir()
-	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
 		"tool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+filepath.Join(dir, "finish")+"'")
 	changes := watchChanges(f.runner)

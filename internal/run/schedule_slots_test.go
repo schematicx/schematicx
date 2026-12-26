@@ -13,6 +13,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -50,10 +51,10 @@ func startScheduledByPoll(t *testing.T, f fixture) {
 
 // orderLoggingClaude puts a claude first on PATH that logs "start <ref>" and "end <ref>" around its turn, and returns
 // the log's lines.
-func orderLoggingClaude(t *testing.T) func() string {
+func orderLoggingClaude(t *testing.T, runner *run.Runner) func() string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "order")
-	fakeClaudeStream(t, "success.jsonl", `ref=$(basename "$PWD")
+	fakeClaudeStream(t, runner, "success.jsonl", `ref=$(basename "$PWD")
 echo "start $ref" >> '`+log+`'
 finish_ok
 echo "end $ref" >> '`+log+`'`)
@@ -71,7 +72,7 @@ func TestRunOnce_AScheduledItemWaitsWhileTheSlotsAreFull(t *testing.T) {
 	f := newFixture(t, "")
 	f.runner.MaxWorking = 1
 	startScheduledByPoll(t, f)
-	order := orderLoggingClaude(t)
+	order := orderLoggingClaude(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -96,7 +97,7 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	order := orderLoggingClaude(t)
+	order := orderLoggingClaude(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

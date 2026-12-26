@@ -30,7 +30,7 @@ func waitStationFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *byte
 	f.runner.Pulls = githubClient(t, gh)
 	var logs bytes.Buffer
 	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	return f, &logs, scriptedClaude(t, "finish_ok", "finish_ok")
+	return f, &logs, scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 }
 
 func runOnce(t *testing.T, r *run.Runner) {
@@ -194,7 +194,7 @@ func waitIntoSkippingReview(t *testing.T, reviews ...keptReview) (fixture, func(
 	gh := &prGitHub{}
 	gh.set("open", false, 0)
 	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 	runOnce(t, f.runner)
 	return f, func() { gh.set("closed", true, 0) }
 }
@@ -291,7 +291,7 @@ func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *t
 	gh := &prGitHub{}
 	gh.set("open", false, 0)
 	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 	runOnce(t, f.runner)
 	gh.set("closed", true, 0)
 

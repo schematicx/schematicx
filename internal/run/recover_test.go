@@ -105,7 +105,7 @@ func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
 func TestRecover_LeavesADoneRunUnchanged(t *testing.T) {
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 	if err := f.runner.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When retrying G-1 and running once
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
@@ -156,7 +156,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, f.runner, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner recovers, G-1 is retried and the runner runs once
 	if err := f.runner.Recover(t.Context()); err != nil {
@@ -194,7 +194,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, f.runner, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner recovers, G-1 is retried and the runner runs once
 	if err := f.runner.Recover(t.Context()); err != nil {
@@ -279,12 +279,13 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 func restartedRunner(t *testing.T, f fixture) *run.Runner {
 	t.Helper()
 	runner := &run.Runner{
-		Store:      f.store,
-		Definition: f.runner.Definition,
-		Repos:      f.runner.Repos,
-		Home:       f.home,
-		Logger:     f.runner.Logger,
-		Now:        f.runner.Now,
+		Store:         f.store,
+		Definition:    f.runner.Definition,
+		Repos:         f.runner.Repos,
+		Home:          f.home,
+		Logger:        f.runner.Logger,
+		Now:           f.runner.Now,
+		ClaudeCommand: f.runner.ClaudeCommand,
 	}
 	serveMCP(t, f.store, runner)
 	return runner
@@ -294,7 +295,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	// Given G-1 whose agent asked the person and waits, and G-2 with a run left running
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, "finish_ok")
+	resumableClaude(t, f.runner, "finish_ok")
 	parkG1(t, f)
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
 	if _, err := os.Stat(worktree); err != nil {
@@ -357,7 +358,7 @@ func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.
 		Prompt: "Review it.",
 	})
 	resumeFile := filepath.Join(t.TempDir(), "resume")
-	resumableClaude(t, `printf '%s' "$resume" > '`+resumeFile+`'
+	resumableClaude(t, f.runner, `printf '%s' "$resume" > '`+resumeFile+`'
 finish_ok`)
 	parkG1(t, f)
 	restarted := restartedRunner(t, f)
@@ -424,7 +425,7 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 	review := spawnerWaitingOn(t, f, true)
 	worktree := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
-	starts := waitingSpawner(t, "finish_ok")
+	starts := waitingSpawner(t, f.runner, "finish_ok")
 
 	// When a restarted runner recovers and runs once
 	restarted := restartedRunner(t, f)
@@ -472,7 +473,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 		t.Fatalf("insert work item: %v", err)
 	}
 	order := filepath.Join(t.TempDir(), "order")
-	fakeClaudeStream(t, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, f.runner, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*) echo spawn >> '`+order+`'; finish '`+approvedArgs+`' ;;
 *'# Another'*) echo item >> '`+order+`'; finish_ok ;;
 *) echo spawner >> '`+order+`'; finish_ok ;;

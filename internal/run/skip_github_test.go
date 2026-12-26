@@ -74,7 +74,7 @@ func TestFinish_RunsAStationSkippedOnGitHubConditionsWhenGitHubCannotSayTheyHold
 			f := newFixture(t, "")
 			skippingOnGitHub(t, f, tt.when, tt.gh, tt.withPR)
 			f.runner.Trust = github.NewTrust(tt.login, []string{coderabbitLogin})
-			starts := scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+			starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -115,7 +115,7 @@ func TestFinish_SkipsAStationOnGitHubConditionsThatHold(t *testing.T) {
 			// on GitHub, and agents that finish
 			f := newFixture(t, "")
 			skippingOnGitHub(t, f, tt.when, tt.gh, true)
-			starts := scriptedClaude(t, "finish_ok", "finish_ok")
+			starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {

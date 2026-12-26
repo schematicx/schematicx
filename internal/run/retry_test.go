@@ -48,12 +48,12 @@ func (g *issueGitHub) edit(title, body string) {
 // claude that finishes.
 func failFirstRunThenRetry(t *testing.T, f fixture, between func()) {
 	t.Helper()
-	fakeClaudeScript(t, "exit 1")
+	fakeClaudeScript(t, f.runner, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	between()
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestRetry_LeavesNoRunToStartWhileGitHubIsAsked(t *testing.T) {
 		waiting = len(items)
 	}
 	f.runner.IssueReader = githubClient(t, gh)
-	fakeClaudeScript(t, "exit 1")
+	fakeClaudeScript(t, f.runner, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestRetry_RefusesAnOverlappingRetryWhoseFailedRunWasRetriedMeanwhile(t *tes
 	f := newFixtureWithBody(t, "", "The save button has no label.")
 	gh := &heldIssueGitHub{body: "First edit.", asked: make(chan struct{}), release: make(chan struct{})}
 	f.runner.IssueReader = githubClient(t, gh)
-	fakeClaudeScript(t, "exit 1")
+	fakeClaudeScript(t, f.runner, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 	f := newFixture(t, "")
 	gh := &issueGitHub{title: "Label the button"}
 	f.runner.IssueReader = githubClient(t, gh)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

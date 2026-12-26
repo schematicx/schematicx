@@ -95,7 +95,7 @@ func TestRunOnce_SwapsTheStationLabelOnEachMoveAndEndsOnFactoryDone(t *testing.T
 	// Given G-1 (acme/widgets#7) at station a of a factory a → b → end, a claude that finishes at both, and a labeler
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	labels := &fakeLabeler{}
 	f.runner.Labels = labels
 
@@ -120,7 +120,7 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 	// Given G-1 at station a of a factory a → b → end, a claude that finishes at both, and a labeler failing every call
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	f.runner.Labels = &fakeLabeler{err: errors.New("GitHub is down")}
 	var logs bytes.Buffer
 	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
@@ -171,7 +171,7 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
 	startedAt(t, f, "a", "factory:ready")
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:a")
 	f.runner.Labels = labels
 
@@ -189,7 +189,7 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 func TestRunOnce_AScheduledItemReachingEndMakesNoLabelCall(t *testing.T) {
 	// Given a scheduled G-1, which has no issue, a claude that finishes to end, and a labeler
 	f := newScheduledFixture(t)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	labels := &fakeLabeler{}
 	f.runner.Labels = labels
 
@@ -241,7 +241,7 @@ func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t
 			f := newFixture(t, "")
 			withStations(t, f, station("a", to(run.End)))
 			startedAt(t, f, "a", trigger)
-			scriptedClaude(t, "finish_ok")
+			scriptedClaude(t, f.runner, "finish_ok")
 			labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:a", trigger)
 			f.runner.Labels = labels
 

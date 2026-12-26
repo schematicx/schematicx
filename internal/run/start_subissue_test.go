@@ -32,7 +32,7 @@ func startSubissueRun(t *testing.T, f fixture, numbers ...int) []toolAnswer {
 	for i, n := range numbers {
 		script = append(script, fmt.Sprintf("tool start_subissue '{\"number\":%d}' '%s'", n, filepath.Join(dir, strconv.Itoa(i))))
 	}
-	fakeClaude(t, strings.Join(script, "\n"))
+	fakeClaude(t, f.runner, strings.Join(script, "\n"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

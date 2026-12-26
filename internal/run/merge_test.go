@@ -526,7 +526,7 @@ func mergeRunOnce(t *testing.T, f fixture) toolAnswer {
 	t.Helper()
 	setPR(t, f, 5)
 	out := filepath.Join(t.TempDir(), "answer.json")
-	scriptedClaude(t, "tool merge_pr '{}' '"+out+"'")
+	scriptedClaude(t, f.runner, "tool merge_pr '{}' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

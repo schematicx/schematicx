@@ -105,7 +105,7 @@ func setPR(t *testing.T, f fixture, number int) {
 // finishHeld runs G-1's agent at review, which finishes, so G-1 is held there.
 func finishHeld(t *testing.T, f fixture) {
 	t.Helper()
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testin
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &run.Runner{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, Pulls: githubClient(t, gh),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: githubClient(t, gh),
 	}
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
@@ -315,7 +315,7 @@ func TestFinish_RefusesToLeaveAPRMergedStationWhenTheWorkItemHasNoPR(t *testing.
 	// Given G-1 without a PR at review, which waits for pr_merged, and a claude that calls finish, then gives up
 	f, _ := waitFixture(t, &prGitHub{}, false)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", "finish '{\"summary\":\"Reviewed.\",\"short\":\"reviewed\"}' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", "finish '{\"summary\":\"Reviewed.\",\"short\":\"reviewed\"}' '"+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -343,7 +343,7 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 	}
 	withStations(t, f, review)
 	setPR(t, f, 12)
-	scriptedClaude(t, `finish '{"outcome":"again","summary":"Again.","short":"again"}'`,
+	scriptedClaude(t, f.runner, `finish '{"outcome":"again","summary":"Again.","short":"again"}'`,
 		`finish '{"outcome":"done","summary":"Done.","short":"done"}'`)
 
 	// When the runner runs once

@@ -89,7 +89,7 @@ func TestSubissueFlow_PlanFilesSubIssuesAndBuildMergesEachThroughASpawnedImpleme
 		"CREATE_STYLE", subissueArgs("Style the button"),
 		"DIR", dir,
 	).Replace(subissueFlowClaude)
-	fakeClaudeStream(t, "success.jsonl", script)
+	fakeClaudeStream(t, f.runner, "success.jsonl", script)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

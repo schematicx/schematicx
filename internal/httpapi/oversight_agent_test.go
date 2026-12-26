@@ -21,10 +21,7 @@ import (
 func installClaude(t *testing.T, script string) {
 	t.Helper()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n"),
-		0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 

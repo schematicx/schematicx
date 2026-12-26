@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -89,7 +90,7 @@ func TestEnd_StoresTheSizeOfTheSquashMergedPullRequest(t *testing.T) {
 	f := newFixture(t, "")
 	sha := pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When G-1's agent finishes and G-1 moves to end
 	runOnce(t, f.runner)
@@ -114,7 +115,7 @@ func TestEnd_StoresNoSizeForAPullRequestWithoutASquashCommit(t *testing.T) {
 	f := newFixture(t, "")
 	pushSquash(t, squashOrigin(t, f.clone), "Add y (#8)", addXFiles)
 	setPR(t, f, 7)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When G-1's agent finishes
 	runOnce(t, f.runner)
@@ -132,7 +133,7 @@ func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *test
 	origin := squashOrigin(t, f.clone)
 	pushSquash(t, origin, "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	runOnce(t, f.runner)
 	before, ok := sizeOf(t, f)
 	if !ok {
@@ -161,7 +162,7 @@ func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
 	setPR(t, f, 7)
 	var logs bytes.Buffer
 	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	fakeClaude(t, "rm -rf '"+origin+"'")
+	fakeClaude(t, f.runner, "rm -rf '"+origin+"'")
 
 	// When G-1's agent finishes
 	runOnce(t, f.runner)
@@ -181,7 +182,7 @@ func TestMeasureUnmeasured_StoresThePullRequestOnceItsSquashCommitIsOnMain(t *te
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f.clone)
 	setPR(t, f, 7)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	runOnce(t, f.runner)
 	if size, ok := sizeOf(t, f); ok {
 		t.Fatalf("size at end = %+v, want none", size)
@@ -320,9 +321,7 @@ func blockUploadPack(t *testing.T, clone string) func() {
 	}
 	script := filepath.Join(dir, "upload-pack")
 	body := "#!/bin/sh\ncat '" + fifo + "' >/dev/null\nexec git-upload-pack \"$@\"\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, script, body)
 	gitIn(t, clone, "config", "remote.origin.uploadpack", script)
 	var once bool
 	release := func() {

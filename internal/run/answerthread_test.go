@@ -294,7 +294,7 @@ func answerThreadRun(t *testing.T, f fixture, args ...string) toolAnswer {
 	for _, a := range args {
 		calls = append(calls, "tool answer_thread '"+a+"' '"+out+"'")
 	}
-	fakeClaude(t, strings.Join(calls, "\n"))
+	fakeClaude(t, f.runner, strings.Join(calls, "\n"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

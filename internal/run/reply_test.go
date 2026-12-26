@@ -16,9 +16,9 @@ import (
 
 // resumableClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, then runs onResume
 // when called with --resume and asks the person "Which colour?" otherwise, and prints that stream's result line.
-func resumableClaude(t *testing.T, onResume string) {
+func resumableClaude(t *testing.T, runner *run.Runner, onResume string) {
 	t.Helper()
-	askingClaude(t, `if [ -n "$resume" ]; then
+	askingClaude(t, runner, `if [ -n "$resume" ]; then
 `+onResume+`
 else
   tool ask_person '{"question":"Which colour?"}'
@@ -58,7 +58,7 @@ func TestReply_ResumesTheSessionWithTheEscapedReplyAndItsFinishMovesTheWorkItemO
 	})
 	dir := t.TempDir()
 	resumeFile, promptFile := filepath.Join(dir, "resume"), filepath.Join(dir, "prompt")
-	resumableClaude(t, `printf '%s' "$resume" > '`+resumeFile+`'
+	resumableClaude(t, f.runner, `printf '%s' "$resume" > '`+resumeFile+`'
 printf '%s' "$prompt" > '`+promptFile+`'
 case "$prompt" in *"<person_reply>"*) finish_ok ;; esac`)
 	parkG1(t, f)
@@ -102,7 +102,7 @@ func TestReply_StoresTheReplyButWaitsForAFreeSlotBeforeResuming(t *testing.T) {
 	dir := t.TempDir()
 	started, release := filepath.Join(dir, "g2-started"), filepath.Join(dir, "release")
 	resumedAfterRelease := filepath.Join(dir, "resumed-after-release")
-	askingClaude(t, `if [ -n "$resume" ]; then
+	askingClaude(t, f.runner, `if [ -n "$resume" ]; then
   [ -e '`+release+`' ] && touch '`+resumedAfterRelease+`'
   finish_ok
 else
@@ -156,7 +156,7 @@ func TestReply_AResumedRunThatAsksAgainWaitsWithTheSecondQuestion(t *testing.T) 
 	// Given G-1 waiting for a reply, and a claude that asks a second question when resumed
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, `tool ask_person '{"question":"Which shade of blue?"}'`)
+	resumableClaude(t, f.runner, `tool ask_person '{"question":"Which shade of blue?"}'`)
 	parkG1(t, f)
 
 	// When the person replies and the runner runs once
@@ -180,7 +180,7 @@ func TestReply_RefusesTheParkedTurnsMCPTokenAfterTheResumeAndAcceptsTheNewOne(t 
 	withAskPerson(f)
 	dir := t.TempDir()
 	oldConfig, oldExit := filepath.Join(dir, "old-config"), filepath.Join(dir, "old-exit")
-	askingClaude(t, `if [ -n "$resume" ]; then
+	askingClaude(t, f.runner, `if [ -n "$resume" ]; then
   (mcp_config=$(cat '`+oldConfig+`'); finish_ok)
   echo $? > '`+oldExit+`'
   finish_ok
@@ -210,7 +210,7 @@ fi`)
 func TestReply_AnswersErrNotWaitingForARunThatIsNotWaiting(t *testing.T) {
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestReply_AnswersNotFoundForAnUnknownAgent(t *testing.T) {
 	// Given G-1 waiting for a reply
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, "finish_ok")
+	resumableClaude(t, f.runner, "finish_ok")
 	parkG1(t, f)
 
 	// When the person replies to agent implement 2, which G-1 has not had

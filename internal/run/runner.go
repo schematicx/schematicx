@@ -324,6 +324,8 @@ type Runner struct {
 	GitHubRequestTimeout time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
+	// ClaudeCommand is the claude program a claude station and a PR summary run; empty means claude on PATH.
+	ClaudeCommand string
 	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.
 	CodexCommand string
 
@@ -1555,9 +1557,12 @@ type streamParser interface {
 // agentProgram is the path of the provider's CLI, or why it cannot be found.
 func (r *Runner) agentProgram(provider string) (path, reason string) {
 	if provider != definition.ProviderCodex {
-		path, err := exec.LookPath("claude")
-		if err != nil {
+		path, err := r.claudeProgram()
+		if err != nil && r.ClaudeCommand == "" {
 			return "", "claude is not on PATH."
+		}
+		if err != nil {
+			return "", startFailure(provider, err)
 		}
 		return path, ""
 	}
@@ -1570,6 +1575,15 @@ func (r *Runner) agentProgram(provider string) (path, reason string) {
 		return "", startFailure(provider, err)
 	}
 	return path, ""
+}
+
+// claudeProgram is the path of ClaudeCommand, or of claude on PATH when it is empty.
+func (r *Runner) claudeProgram() (string, error) {
+	command := r.ClaudeCommand
+	if command == "" {
+		command = "claude"
+	}
+	return exec.LookPath(command)
 }
 
 // startFailure is the failure reason of a provider's CLI that did not start with err.

@@ -80,7 +80,7 @@ func commentPRFixture(t *testing.T, gh *commentPRGitHub) fixture {
 func commentPRRun(t *testing.T, f fixture, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, "tool comment_pr '"+args+"' '"+out+"'")
+	fakeClaude(t, f.runner, "tool comment_pr '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

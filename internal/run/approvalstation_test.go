@@ -95,7 +95,7 @@ func approvalFixture(t *testing.T, gh *approvalGitHub) fixture {
 	gh.state = "open"
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "bob"})
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	runOnce(t, f.runner)
 	return f
 }
@@ -196,7 +196,7 @@ func TestCheckWaits_KeepsAnAgentStationsApprovalWaitWithAForwardExitWhenATrusted
 	setPR(t, f, 12)
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 	runOnce(t, f.runner)
 	gh.review("alice", "CHANGES_REQUESTED", "abc123")
 
@@ -219,7 +219,7 @@ var approvalHolds = map[string]func(t *testing.T, gh *approvalGitHub) fixture{
 		setPR(t, f, 12)
 		f.runner.Pulls = githubClient(t, gh)
 		f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-		scriptedClaude(t, "finish_ok")
+		scriptedClaude(t, f.runner, "finish_ok")
 		runOnce(t, f.runner)
 		return f
 	},

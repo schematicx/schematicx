@@ -31,10 +31,10 @@ func withAskPerson(f fixture) {
 
 // askingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, runs script and then
 // prints that stream's result line.
-func askingClaude(t *testing.T, script string) {
+func askingClaude(t *testing.T, runner *run.Runner, script string) {
 	t.Helper()
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, "sed -n 1p '"+stream+"'\n"+script+"\nsed -n 3p '"+stream+"'")
+	fakeClaudeScript(t, runner, "sed -n 1p '"+stream+"'\n"+script+"\nsed -n 3p '"+stream+"'")
 }
 
 func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *testing.T) {
@@ -51,7 +51,7 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 		t.Fatalf("insert work item: %v", err)
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
-	askingClaude(t, "echo call >> '"+calls+"'\ntool ask_person '"+`{"question":"Which colour should it be?"}`+"'")
+	askingClaude(t, f.runner, "echo call >> '"+calls+"'\ntool ask_person '"+`{"question":"Which colour should it be?"}`+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -92,7 +92,7 @@ func TestAskPerson_KeepsTheWorktreeOfTheWaitingRun(t *testing.T) {
 	// Given a station listing ask_person and a claude that leaves a file in its worktree and asks the person
 	f := newFixture(t, "")
 	withAskPerson(f)
-	askingClaude(t, "echo draft > notes.txt\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
+	askingClaude(t, f.runner, "echo draft > notes.txt\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -111,7 +111,7 @@ func TestAskPerson_RefusesABlankQuestionAndLeavesTheRunRunning(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, "tool ask_person '"+`{"question":"  "}`+"' '"+out+"'")
+	fakeClaude(t, f.runner, "tool ask_person '"+`{"question":"  "}`+"' '"+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -133,7 +133,7 @@ func TestAskPerson_CutsAQuestionOver4000CharactersThere(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	question := strings.Repeat("ä", 5000)
-	askingClaude(t, "tool ask_person '"+`{"question":"`+question+`"}`+"'")
+	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"`+question+`"}`+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -178,7 +178,7 @@ func TestAskPerson_ASecondAskInTheSameTurnAnswersThatTheAgentAlreadyAsked(t *tes
 		}
 	})
 	withAskPerson(f)
-	askingClaude(t, "tool ask_person '"+`{"question":"First?"}`+"' &\n"+
+	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"First?"}`+"' &\n"+
 		"while [ ! -e '"+parking+"' ]; do sleep 0.01; done\n"+
 		"tool ask_person '"+`{"question":"Second?"}`+"' '"+out+"'\nwait")
 
@@ -202,7 +202,7 @@ func TestAskPerson_AnAskAfterTheFirstHasParkedTheRunAnswersThatTheAgentAlreadyAs
 	f := newFixture(t, "")
 	withAskPerson(f)
 	out := filepath.Join(t.TempDir(), "answer")
-	askingClaude(t, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
+	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
 		"tool ask_person '"+`{"question":"Second?"}`+"' '"+out+"'")
 
 	// When the runner runs once
@@ -225,7 +225,7 @@ func TestAskPerson_AnotherToolCalledInTheTurnAfterTheAskAnswersThatTheRunHasEnde
 	f := newFixture(t, "")
 	withAskPerson(f)
 	out := filepath.Join(t.TempDir(), "answer")
-	askingClaude(t, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
+	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
 		"tool finish '"+fakeclaude.OKFinishArgs+"' '"+out+"'")
 
 	// When the runner runs once
@@ -248,7 +248,7 @@ func TestAskPerson_TheTokenOfAWaitingRunAnswers404(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	configFile := filepath.Join(t.TempDir(), "mcp-config")
-	askingClaude(t, `printf '%s' "$mcp_config" > '`+configFile+"'\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
+	askingClaude(t, f.runner, `printf '%s' "$mcp_config" > '`+configFile+"'\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 		Name: "review", Tools: []definition.Tool{{Name: "ask_person"}}, Next: definition.Next{Station: run.End},
 	})
 	out := filepath.Join(t.TempDir(), "answer")
-	askingClaude(t, "tool ask_person '"+`{"question":"Which colour?"}`+"' '"+out+"'")
+	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"Which colour?"}`+"' '"+out+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -321,7 +321,7 @@ func TestRunOnce_RunsAStationThatListsAskPerson(t *testing.T) {
 	// Given a station listing ask_person and a claude that calls finish
 	f := newFixture(t, "")
 	withAskPerson(f)
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -339,7 +339,7 @@ func TestActiveRuns_KeepsARunParkedByAskPersonUntilItsClaudeExits(t *testing.T) 
 	f := newFixture(t, "")
 	withAskPerson(f)
 	gate := newPauseGate(t)
-	askingClaude(t, "tool ask_person '"+`{"question":"Which colour?"}`+"'\n"+gate.script())
+	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"Which colour?"}`+"'\n"+gate.script())
 	ran := make(chan error, 1)
 	go func() { ran <- f.runner.RunOnce(t.Context()) }()
 
