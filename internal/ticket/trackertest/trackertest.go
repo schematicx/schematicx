@@ -122,6 +122,59 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 			t.Errorf("State = %q, want %q", got.State, ticket.InProgress)
 		}
 	})
+
+	t.Run("SetStateReachesDoneAndBackToToDo", func(t *testing.T) {
+		// Given #7, to do
+		h := newTracker(t)
+		tk := sample(h, 7, ticket.ToDo, "factory:g")
+		put(t, h, tk, nil)
+
+		// When setting it done as completed, then back to to do, reading it after each
+		var states []ticket.State
+		for _, change := range []ticket.StateChange{
+			{State: ticket.Done, Reason: ticket.Completed},
+			{State: ticket.ToDo},
+		} {
+			if err := h.Tracker.SetState(t.Context(), tk.Key, change); err != nil {
+				t.Fatalf("SetState %s: %v", change.State, err)
+			}
+			got, err := h.Tracker.Read(t.Context(), tk.Key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			states = append(states, got.State)
+		}
+
+		// Then it read done, then to do
+		if diff := cmp.Diff([]ticket.State{ticket.Done, ticket.ToDo}, states); diff != "" {
+			t.Errorf("states read (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("SetStateInProgressLeavesTheTicketNotDoneUnlessTheTrackerCannotShowIt", func(t *testing.T) {
+		// Given #8, to do
+		h := newTracker(t)
+		tk := sample(h, 8, ticket.ToDo, "factory:g")
+		put(t, h, tk, nil)
+
+		// When setting it in progress, moved to station build
+		err := h.Tracker.SetState(t.Context(), tk.Key, ticket.StateChange{State: ticket.InProgress, Factory: "g", To: "build"})
+		if errors.Is(err, ticket.ErrUnsupported) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("SetState in progress = %v, want nil or an error wrapping ticket.ErrUnsupported", err)
+		}
+
+		// Then it reads in progress, or to do for a tracker that shows in progress by the station alone
+		got, err := h.Tracker.Read(t.Context(), tk.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != ticket.InProgress && got.State != ticket.ToDo {
+			t.Errorf("State = %q, want %q or %q", got.State, ticket.InProgress, ticket.ToDo)
+		}
+	})
 }
 
 func key(h Harness, n int) string { return h.Repo + "#" + strconv.Itoa(n) }

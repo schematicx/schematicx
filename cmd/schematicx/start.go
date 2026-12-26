@@ -138,7 +138,6 @@ func newPoller(client *github.Client, opts startOptions, cfg config.Config, def 
 	}
 	return &workitem.Poller{
 		Tracker:    github.IssueTracker{Client: client},
-		Labels:     client,
 		Store:      s,
 		Definition: def,
 		Repos:      repos,

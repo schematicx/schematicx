@@ -38,6 +38,25 @@ func TestMemory_PuttingATicketInProgressAnswersErrUnsupported(t *testing.T) {
 	}
 }
 
+func TestMemory_SettingATicketInProgressAnswersErrUnsupportedAndKeepsItsState(t *testing.T) {
+	// Given a memory tracker holding acme/widgets#1, to do
+	m := &trackertest.Memory{}
+	if err := m.Put(ticket.Ticket{Key: "acme/widgets#1", State: ticket.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// When setting #1 in progress
+	err := m.SetState(t.Context(), "acme/widgets#1", ticket.StateChange{State: ticket.InProgress, To: "build"})
+
+	// Then it answers an error wrapping ErrUnsupported and #1 is still to do
+	if !errors.Is(err, ticket.ErrUnsupported) {
+		t.Errorf("SetState = %v, want an error wrapping ticket.ErrUnsupported", err)
+	}
+	if got, err := m.Read(t.Context(), "acme/widgets#1"); err != nil || got.State != ticket.ToDo {
+		t.Errorf("Read = %+v, %v, want #1 to do", got, err)
+	}
+}
+
 const brokenEnv = "TRACKERTEST_RUN_BROKEN"
 
 // refusingInProgress is the memory tracker, except that a ticket in progress is refused with an error not wrapping

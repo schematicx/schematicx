@@ -51,6 +51,10 @@ func (readyIssue) StartedBy(context.Context, string) (map[string]string, error) 
 	return map[string]string{"factory:full": "factory-bot", "factory:ready": "factory-bot"}, nil
 }
 
+func (readyIssue) SetState(context.Context, string, ticket.StateChange) error {
+	return ticket.ErrUnsupported
+}
+
 // savingServer serves the real router over a copy of examples/full, held by one holder that a poller shares, and
 // answers the server, the folder, the poller and a signed-in session cookie.
 func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *http.Cookie) {
