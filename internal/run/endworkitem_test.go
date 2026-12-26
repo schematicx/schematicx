@@ -40,7 +40,7 @@ func endFixture(t *testing.T, gh endGitHub) fixture {
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Pulls, f.runner.IssueReader = client, client
+	f.runner.Pulls, f.runner.Tickets = client, github.IssueTracker{Client: client}
 	fakeClaudeScript(t, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -138,7 +138,7 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 	f := newFixture(t, "")
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	f.runner.IssueReader = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}}
 	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)

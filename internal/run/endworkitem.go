@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -100,7 +101,7 @@ func liveRun(runs []Run) *LiveRunError {
 	return nil
 }
 
-// endGrounds answers why w may end, its PR pr (0 for none) merged or its issue closed as GitHub has them now, or a
+// endGrounds answers why w may end, its PR pr (0 for none) merged or its ticket done as GitHub and its tracker have them now, or a
 // *NotEndableError naming each check that failed.
 func (r *Runner) endGrounds(ctx context.Context, w workitem.WorkItem, pr int) (string, error) {
 	prWhy := "it has no PR"
@@ -111,11 +112,10 @@ func (r *Runner) endGrounds(ctx context.Context, w workitem.WorkItem, pr int) (s
 			return prWhy, nil
 		}
 	}
-	issue := github.IssueNumber(w.Ticket)
-	if issue == 0 {
+	if w.Ticket == nil {
 		return "", &NotEndableError{Why: prWhy + " and it has no issue"}
 	}
-	closed, issueWhy := r.issueCheck(ctx, w.Repo, issue)
+	closed, issueWhy := r.issueCheck(ctx, *w.Ticket)
 	if closed {
 		return issueWhy, nil
 	}
@@ -140,21 +140,31 @@ func (r *Runner) prCheck(ctx context.Context, repo string, number int) (bool, st
 	}
 }
 
-// issueCheck reports whether issue number of repo is closed, with what GitHub said of it.
-func (r *Runner) issueCheck(ctx context.Context, repo string, number int) (bool, string) {
-	if r.IssueReader == nil {
-		return false, fmt.Sprintf("issue #%d cannot be read: no GitHub client", number)
+// issueCheck reports whether tk is done as its tracker has it now, with what the tracker said of it. A GitHub issue
+// is named by its number and done when closed.
+func (r *Runner) issueCheck(ctx context.Context, tk ticket.Ticket) (bool, string) {
+	name, from, client, states := "ticket "+tk.Key, "its tracker", "tracker", ticketStateWords
+	if n := github.IssueNumber(&tk); n != 0 {
+		name, from, client, states = fmt.Sprintf("issue #%d", n), "GitHub", "GitHub", issueStateWords
 	}
-	issue, err := r.IssueReader.Issue(ctx, repo, number)
-	switch {
-	case err != nil:
-		return false, fmt.Sprintf("issue #%d cannot be read from GitHub (%v)", number, err)
-	case issue.State == "closed":
-		return true, fmt.Sprintf("issue #%d is closed", number)
-	default:
-		return false, fmt.Sprintf("issue #%d is %s", number, issue.State)
+	if r.Tickets == nil {
+		return false, fmt.Sprintf("%s cannot be read: no %s client", name, client)
 	}
+	now, err := r.Tickets.Read(ctx, tk.Key)
+	if err != nil {
+		return false, fmt.Sprintf("%s cannot be read from %s (%v)", name, from, err)
+	}
+	word, ok := states[now.State]
+	if !ok {
+		word = string(now.State)
+	}
+	return now.State == ticket.Done, name + " is " + word
 }
+
+var (
+	issueStateWords  = map[ticket.State]string{ticket.ToDo: "open", ticket.InProgress: "open", ticket.Done: "closed"}
+	ticketStateWords = map[ticket.State]string{ticket.ToDo: "to do", ticket.InProgress: "in progress", ticket.Done: "done"}
+)
 
 // storeEnd stores w ended with a done run holding summary and publishes its done entry and status. A run that became
 // live since the check answers a *LiveRunError.

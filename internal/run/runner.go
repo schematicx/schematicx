@@ -287,9 +287,9 @@ type Runner struct {
 	DesignClient *http.Client
 	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
 	Issues IssueLister
-	// IssueReader rereads the work item's issue on Retry so the new run gets its title and body as GitHub has them now;
-	// nil keeps the stored text.
-	IssueReader IssueReader
+	// Tickets rereads the work item's ticket on Retry so the new run gets its title and text as the tracker has them
+	// now, on RefreshIssue, and for the end check; nil keeps the stored text on Retry.
+	Tickets TicketReader
 	// Labels mirrors each move onto the work item's issue as its station label; nil writes no labels.
 	Labels workitem.Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
@@ -635,30 +635,29 @@ func (r *Runner) latestFailedRun(ctx context.Context, letter string, number int)
 	return 0, ErrNotRetryable
 }
 
-// changedIssueText returns the work item's issue title and body as GitHub has them now when they differ from the
-// stored ones, else nil. GitHub failing keeps the stored text, so a retry never waits on GitHub; only a failing store
-// is an error.
+// changedIssueText returns the work item's ticket title and text as its tracker has them now when they differ from
+// the stored ones, else nil. The tracker failing keeps the stored text, so a retry never waits on it; only a failing
+// store is an error.
 func (r *Runner) changedIssueText(ctx context.Context, letter string, number int, ref string) (*IssueText, error) {
-	if r.IssueReader == nil {
+	if r.Tickets == nil {
 		return nil, nil
 	}
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
 		return nil, fmt.Errorf("retry %s: read work item: %w", ref, err)
 	}
-	issueNumber := github.IssueNumber(w.Ticket)
-	if issueNumber == 0 {
+	if w.Ticket == nil {
 		return nil, nil
 	}
-	issue, err := r.IssueReader.Issue(ctx, w.Repo, issueNumber)
+	tk, err := r.Tickets.Read(ctx, w.Ticket.Key)
 	if err != nil {
-		r.Logger.Warn("reread issue on retry", "workItem", ref, "err", err)
+		r.Logger.Warn("reread ticket on retry", "workItem", ref, "err", err)
 		return nil, nil
 	}
-	if issue.Title == w.Title && issue.Body == w.Body {
+	if tk.Title == w.Title && tk.Text == w.Body {
 		return nil, nil
 	}
-	return &IssueText{Title: issue.Title, Body: issue.Body}, nil
+	return &IssueText{Title: tk.Title, Body: tk.Text}, nil
 }
 
 func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref string, failedRunID int64,
@@ -677,9 +676,9 @@ func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref 
 	return nil
 }
 
-// RefreshIssue rereads the work item letter-number's issue title and body from GitHub and, when they changed, stores
-// them for its next run without queueing one; it reports whether they changed. A work item without an issue answers
-// ErrNoIssue, and GitHub failing, or no GitHub client, an error wrapping ErrIssueUnreadable. history, when not nil, is
+// RefreshIssue rereads the work item letter-number's ticket title and text from its tracker and, when they changed,
+// stores them for its next run without queueing one; it reports whether they changed. A work item without a ticket
+// answers ErrNoIssue, and the tracker failing, or no tracker, an error wrapping ErrIssueUnreadable. history, when not nil, is
 // added with the text, or alone when it did not change, with Detail saying whether it changed.
 func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (bool,
 	error,
@@ -689,18 +688,17 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
-	issueNumber := github.IssueNumber(w.Ticket)
-	if issueNumber == 0 {
+	if w.Ticket == nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, ErrNoIssue)
 	}
-	if r.IssueReader == nil {
-		return false, fmt.Errorf("refresh issue of %s: %w: no GitHub client", ref, ErrIssueUnreadable)
+	if r.Tickets == nil {
+		return false, fmt.Errorf("refresh issue of %s: %w: no tracker client", ref, ErrIssueUnreadable)
 	}
-	issue, err := r.IssueReader.Issue(ctx, w.Repo, issueNumber)
+	tk, err := r.Tickets.Read(ctx, w.Ticket.Key)
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w: %w", ref, ErrIssueUnreadable, err)
 	}
-	changed := issue.Title != w.Title || issue.Body != w.Body
+	changed := tk.Title != w.Title || tk.Text != w.Body
 	history, err = withDetail(history, struct {
 		Changed bool `json:"changed"`
 	}{Changed: changed})
@@ -709,7 +707,7 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	}
 	switch {
 	case changed:
-		err = r.Store.SetIssueText(ctx, letter, number, IssueText{Title: issue.Title, Body: issue.Body}, history)
+		err = r.Store.SetIssueText(ctx, letter, number, IssueText{Title: tk.Title, Body: tk.Text}, history)
 	case history != nil:
 		err = r.Store.AddWorkItemHistory(ctx, letter, number, *history)
 	}
