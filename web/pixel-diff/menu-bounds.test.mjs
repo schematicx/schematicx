@@ -53,5 +53,24 @@ describe("a list page's open picker in a narrow window", { skip: reason ? `menu 
         assert.ok(sizes.scroll <= sizes.client, `the page is ${sizes.scroll}px wide in a ${sizes.client}px window`);
       });
     }
+
+    test(`Given a window ${width} wide and a floor with a long name picked When the Inbox shows Then the page does not scroll sideways`, async () => {
+      // Given
+      const context = await browser.newContext({ viewport: { width, height: 800 } });
+      const page = await context.newPage();
+      await page.goto(`${server.url}#inbox/floor=bugs`);
+      const value = page.getByTestId("inbox-floor").locator(".fr-v");
+      await value.waitFor({ timeout: 10000 });
+
+      // When
+      await value.evaluate((el) => {
+        el.textContent = "International Payments Platform Infrastructure and Release Engineering";
+      });
+      const sizes = await page.locator(".page").first().evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+      await context.close();
+
+      // Then
+      assert.ok(sizes.scroll <= sizes.client, `the page is ${sizes.scroll}px wide in a ${sizes.client}px window`);
+    });
   }
 });

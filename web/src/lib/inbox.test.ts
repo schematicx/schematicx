@@ -396,6 +396,17 @@ describe("inboxView", () => {
     expect(view.asks.map((a) => a.key)).toEqual(["failed"]);
   });
 
+  it("Given Asks Merge is picked When Floor bugs has no merges Then Merge stays offered with a count of 0", () => {
+    // Given
+    const items = inboxItems([...core(merge), ...of("bugs", ticket(8, "failed"))]);
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, ask: "merge", floor: "bugs" }, ["bugs", "core"]);
+
+    // Then
+    expect(view.asks.map((a) => [a.key, a.count])).toEqual([["merge", 0], ["failed", 1]]);
+  });
+
   it("Given no floors known yet When Floor core is picked Then the pick is kept and only core is shown", () => {
     // Given
     const items = inboxItems([...core(failed), ...of("bugs", ticket(8, "failed"))]);

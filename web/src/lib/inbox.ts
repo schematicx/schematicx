@@ -130,7 +130,7 @@ export interface InboxView {
   shown: InboxItem[];
   /** The rows on the picked floor, whatever is asked: the count of Asks' All. */
   onFloor: number;
-  /** The asks that occur on the picked floor, in picker order, each with its count there. */
+  /** The asks that occur on the picked floor, and the picked ask, in picker order, each with its count there. */
   asks: { key: InboxAsk; label: string; count: number }[];
   /** The floors that occur among the items. */
   floors: string[];
@@ -146,7 +146,7 @@ export function inboxView(items: InboxItem[], route: InboxRoute, knownFloors: st
   const floor = route.floor !== null && (knownFloors.length === 0 || knownFloors.includes(route.floor)) ? route.floor : null;
   const onFloor = items.filter((i) => floor === null || i.factory === floor);
   const shown = onFloor.filter((i) => route.ask === null || i.ask === route.ask);
-  const asks = INBOX_ASKS.map((a) => ({ ...a, count: onFloor.filter((i) => i.ask === a.key).length })).filter((a) => a.count > 0);
+  const asks = INBOX_ASKS.map((a) => ({ ...a, count: onFloor.filter((i) => i.ask === a.key).length })).filter((a) => a.count > 0 || a.key === route.ask);
   const floors = knownFloors.filter((key) => items.some((i) => i.factory === key));
   return { shown, onFloor: onFloor.length, asks, floors, floor };
 }
