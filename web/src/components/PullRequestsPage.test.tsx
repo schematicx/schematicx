@@ -80,14 +80,15 @@ describe("Pull requests page", () => {
     expect(rowOf(10).querySelector(".list-glyph")!.className).toContain("pr-needs-you");
     expect(rowOf(20).querySelector(".list-glyph")!.className).toContain("pr-in-review");
     expect(rowOf(30).querySelector(".list-glyph")!.className).toContain("pr-merged");
-    expect(rowOf(10).querySelector(".list-sub")!.textContent).toBe("Work item C-3 · Approved · waiting for you to merge");
-    expect(rowOf(20).querySelector(".list-sub")!.textContent).toBe("Work item C-2 · In review");
-    expect(rowOf(30).querySelector(".list-sub")!.textContent).toBe("Work item C-1 · Merged");
+    expect(rowOf(10).querySelector(".is-sub")!.textContent).toBe("Work item C-3 · Approved · waiting for you to merge · 5m");
+    expect(rowOf(20).querySelector(".is-sub")!.textContent).toBe("Work item C-2 · In review · 7m");
+    expect(rowOf(30).querySelector(".is-sub")!.textContent).toBe("Work item C-1 · Merged · 9m");
   });
 
   it.each([
-    ["person_approval", "Work item C-3 · Waiting for you to approve"],
-    ["person_reply", "Work item C-3 · Waiting for your reply"],
+    ["person_approval", "Work item C-3 · Waiting for you to approve · 5m"],
+    ["person_reply", "Work item C-3 · Waiting for your reply · 5m"],
+    ["github_approvals", "Work item C-3 · Waiting for approvals · 5m"],
   ] as const)("Given an open PR its work item is held on for %s When rendered Then its subline says what the person owes", (waitingFor, text) => {
     // Given
     const tickets = [ticket(3, [pr(12)], { status: "needs-input", waitingOn: "github", waitingFor, waitingPr: 12 })];
@@ -96,7 +97,18 @@ describe("Pull requests page", () => {
     mount(tickets);
 
     // Then
-    expect(rowOf(12).querySelector(".list-sub")!.textContent).toBe(text);
+    expect(rowOf(12).querySelector(".is-sub")!.textContent).toBe(text);
+  });
+
+  it("Given an open PR its work item waits on for its checks When rendered Then its subline says it waits for its checks", () => {
+    // Given
+    const tickets = [ticket(3, [pr(12)], { waitingOn: "github", waitingFor: "pr_settled", waitingPr: 12 })];
+
+    // When
+    mount(tickets);
+
+    // Then
+    expect(rowOf(12).querySelector(".is-sub")!.textContent).toBe("Work item C-3 · Waiting for its checks · 5m");
   });
 
   it("Given a PR of a work item C-70 without an issue When rendered Then its subline names the work item by its ref", () => {
@@ -107,7 +119,7 @@ describe("Pull requests page", () => {
     mount(tickets);
 
     // Then
-    expect(rowOf(20).querySelector(".list-sub")!.textContent).toBe("Work item C-70 · In review");
+    expect(rowOf(20).querySelector(".is-sub")!.textContent).toBe("Work item C-70 · In review · 5m");
   });
 
   it("Given PRs of one state with different ages When rendered Then newest first and, on equal age, the higher number first", () => {
@@ -124,31 +136,35 @@ describe("Pull requests page", () => {
     expect(order()).toEqual(["pr-row-3", "pr-row-9", "pr-row-5"]);
   });
 
-  it("Given a PR with additions and deletions When rendered Then the row shows number, title, diff and age", () => {
+  it("Given a PR five minutes old When rendered Then its age ends the second line and no age column is drawn", () => {
     // Given
-    const tickets = [ticket(7, [pr(141, { title: "Export invoices", additions: 214, deletions: 38 })])];
+    const tickets = [ticket(7, [pr(141, { title: "Export invoices" })])];
 
     // When
     mount(tickets);
 
     // Then
-    expect(rowOf(141).querySelector(".list-title")!.textContent).toBe("#141 Export invoices");
-    expect(rowOf(141).querySelector(".list-diff")!.textContent).toBe("+214 −38");
-    expect(rowOf(141).querySelector(".list-age")!.textContent).toBe("5m");
+    expect(rowOf(141).querySelector(".is-title")!.textContent).toBe("#141 Export invoices");
+    expect(rowOf(141).querySelector(".is-sub")!.textContent).toBe("Work item C-7 · In review · 5m");
+    expect(rowOf(141).querySelector(".list-age")).toBeNull();
   });
 
-  it("Given a PR with zero deletions When rendered Then the diff reads +96 −0", () => {
+  it("Given a PR with 214 additions and 38 deletions When rendered Then the row shows the diff as counts and blocks", () => {
     // Given
-    const tickets = [ticket(7, [pr(22, { additions: 96, deletions: 0 })])];
+    const tickets = [ticket(7, [pr(141, { additions: 214, deletions: 38 })])];
 
     // When
     mount(tickets);
 
     // Then
-    expect(rowOf(22).querySelector(".list-diff")!.textContent).toBe("+96 −0");
+    const stat = within(rowOf(141)).getByTestId("diff-stat");
+    expect(stat.querySelector(".diff-add")!.textContent).toBe("+214");
+    expect(stat.querySelector(".diff-del")!.textContent).toBe("−38");
+    expect(stat.querySelectorAll(".diff-block.add")).toHaveLength(4);
+    expect(stat.querySelectorAll(".diff-block.del")).toHaveLength(1);
   });
 
-  it("Given a PR with additions only When rendered Then the diff reads +12 −0", () => {
+  it("Given a PR with additions only When rendered Then the diff counts no deletions", () => {
     // Given
     const tickets = [ticket(7, [pr(23, { additions: 12 })])];
 
@@ -156,7 +172,9 @@ describe("Pull requests page", () => {
     mount(tickets);
 
     // Then
-    expect(rowOf(23).querySelector(".list-diff")!.textContent).toBe("+12 −0");
+    const stat = within(rowOf(23)).getByTestId("diff-stat");
+    expect(stat.querySelector(".diff-add")!.textContent).toBe("+12");
+    expect(stat.querySelector(".diff-del")!.textContent).toBe("−0");
   });
 
   it("Given a PR without diff stats When rendered Then the row has no diff", () => {
@@ -167,7 +185,7 @@ describe("Pull requests page", () => {
     mount(tickets);
 
     // Then
-    expect(rowOf(22).querySelector(".list-diff")).toBeNull();
+    expect(within(rowOf(22)).queryByTestId("diff-stat")).toBeNull();
   });
 
   it("Given a PR row When clicked Then the ticket of that PR is selected on its floor", () => {
@@ -248,7 +266,7 @@ describe("Pull requests page", () => {
     mount(tickets);
 
     // Then
-    expect(rowOf(150).querySelector(".list-sub")!.textContent).toBe("Work item C-42 · In review");
+    expect(rowOf(150).querySelector(".is-sub")!.textContent).toBe("Work item C-42 · In review · 5m");
   });
 
   it("Given no PRs at all When rendered Then it says there are no pull requests yet", () => {

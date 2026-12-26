@@ -19,7 +19,7 @@ interface LinkRow {
   reviews?: PullRequestReview[] | undefined;
 }
 
-function DiffStat({ added, removed }: { added: number; removed: number }) {
+export function DiffStat({ added, removed }: { added: number; removed: number }) {
   const { green, red, empty } = diffBlocks(added, removed);
   const kinds = [...Array<string>(green).fill("add"), ...Array<string>(red).fill("del"), ...Array<string>(empty).fill("none")];
   return (

@@ -279,24 +279,6 @@ a.link-row:hover {
 .ac-what {
   color: var(--t2);
 }
-.ac-floor {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 16px;
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--t3);
-  white-space: nowrap;
-}
-.ac-floor .bld-num {
-  width: 16px;
-  height: 16px;
-  font-size: 9.5px;
-  border-radius: 4px;
-  color: var(--t2);
-}
 .ac-none,
 .ac-more {
   padding: 20px 4px;

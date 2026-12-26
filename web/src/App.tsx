@@ -39,7 +39,7 @@ import { useFeed } from "./lib/feed";
 import { buildingHash, overviewHash, overviewRouteFromHash, workItemFromOverviewHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
 import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
-import { inboxItems } from "./lib/inbox";
+import { INBOX_START, inboxHash, inboxItems, inboxRouteFromHash } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { NoFactory } from "./components/NoFactory";
@@ -161,17 +161,18 @@ function Activity({ events, lists }: { events: ActivityEvent[]; lists: Lists }) 
 // An Inbox row and a sidebar search result are jumps, so the work item's breadcrumb and Esc lead to Work items.
 const JUMP_ORIGIN: WorkItemOrigin = { page: "issues", factory: null };
 
-function Inbox({ lists, query }: { lists: Lists; query: string }) {
+function Inbox({ lists }: { lists: Lists }) {
   const { answer, offline } = lists.workItems;
   if (!answer) return offline ? <OfflineBanner /> : null;
   const factories = lists.factories.answer?.factories ?? [];
+  const route = inboxRouteFromHash(window.location.hash) ?? INBOX_START;
   return (
     <InboxPage
-      items={inboxItems(issueWorkItems(answer.list.wire, factories), query)}
-      factories={factories}
-      query={query}
-      onQuery={(q) => {
-        window.location.hash = q ? `#inbox/q=${encodeURIComponent(q)}` : "#inbox";
+      items={inboxItems(issueWorkItems(answer.list.wire, factories), route.q)}
+      floors={factories}
+      route={route}
+      onRoute={(next) => {
+        window.location.hash = inboxHash(next);
       }}
       onOpen={(_factory, id) => {
         window.location.hash = `#work-item/${encodeURIComponent(id)}${originSegments(JUMP_ORIGIN)}`;
@@ -563,7 +564,7 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
   if (route.page === "issues") return <Issues lists={lists} />;
   if (route.page === "prs") return <PullRequests lists={lists} />;
   if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
-  if (route.page === "inbox") return <Inbox lists={lists} query={route.params['q'] ?? ""} />;
+  if (route.page === "inbox") return <Inbox lists={lists} />;
   if (route.page === "overview") {
     if (isBuilding(window.location.hash)) {
       const factories = lists.factories;
@@ -748,9 +749,10 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   useEffect(() => {
     document.title = inboxCount > 0 ? `(${inboxCount}) ${FACTORY_NAME}` : FACTORY_NAME;
   }, [inboxCount]);
-  // The Inbox reopens with the search it was left with.
-  const inboxQuery = useRef("");
-  if (route.page === "inbox") inboxQuery.current = route.params['q'] ?? "";
+  // The Inbox reopens with the search and picks it was left with, without its open menu.
+  const inboxBack = useRef(inboxHash(INBOX_START));
+  const inboxRoute = inboxRouteFromHash(window.location.hash);
+  if (route.page === "inbox" && inboxRoute !== null) inboxBack.current = inboxHash({ ...inboxRoute, menu: null });
   // Without its open menu, so going back does not reopen one.
   const activityBack = useRef(activityHash(ACTIVITY_START));
   const activityRoute = activityRouteFromHash(window.location.hash);
@@ -817,7 +819,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
         onResetWidth={layout.resetWidth}
         page={sidebarPage(route)}
         onPage={(next) => {
-          const hash = next === "inbox" && inboxQuery.current !== "" ? `#inbox/q=${encodeURIComponent(inboxQuery.current)}` : PAGE_HASHES[next];
+          const hash = next === "inbox" ? inboxBack.current : PAGE_HASHES[next];
           if (hash !== null) go(hash);
         }}
         floors={lists.factories.answer?.factories ?? []}

@@ -141,7 +141,7 @@ describe("the Inbox", () => {
     await open("#inbox", items);
 
     // Then
-    expect((await screen.findByTestId("inbox-empty")).textContent).toBe("Nothing waiting for you.");
+    expect((await screen.findByTestId("inbox-empty")).textContent).toBe("Nothing waiting for you");
     await waitFor(() => expect(screen.queryByTestId("inbox-tile-count")).toBeNull());
   });
 
@@ -207,7 +207,7 @@ describe("the Inbox", () => {
     expect(listedInboxRows().sort()).toEqual(["inbox-row-C-1", "inbox-row-C-2"]);
   });
 
-  it("Given a failed ticket stopped at Build When the Inbox opens Then its line names the station", async () => {
+  it("Given a failed ticket stopped at Build When the Inbox opens Then its second line names the station and the failure", async () => {
     // Given
     await open("", mixed());
 
@@ -215,10 +215,10 @@ describe("the Inbox", () => {
     await openInbox();
 
     // Then
-    expect(screen.getByTestId("inbox-row-C-2").textContent).toContain("Ticket 2 stopped at Build.");
+    expect(screen.getByTestId("inbox-row-C-2").querySelector(".is-sub")!.textContent).toBe("Build · Stopped");
   });
 
-  it("Given a needs-input ticket When the Inbox opens Then its line says it waits for an answer", async () => {
+  it("Given a needs-input ticket When the Inbox opens Then its second line names the station waiting for a reply", async () => {
     // Given
     await open("", mixed());
 
@@ -226,7 +226,20 @@ describe("the Inbox", () => {
     await openInbox();
 
     // Then
-    expect(screen.getByTestId("inbox-row-C-1").textContent).toContain("Ticket 1 is waiting for your answer.");
+    expect(screen.getByTestId("inbox-row-C-1").querySelector(".is-sub")!.textContent).toBe("Build · Waiting for your reply");
+  });
+
+  it("Given Build running while the Spec agent it spawned asks When the Inbox is searched for spec Then that row is found", async () => {
+    // Given
+    await open("", [...mixed(), waiting(6, "running", { askingStation: "spec", spawnStations: ["spec"] })]);
+    await openInbox();
+
+    // When
+    await search("spec");
+
+    // Then
+    expect(listedInboxRows()).toEqual(["inbox-row-C-6"]);
+    expect(screen.getByTestId("inbox-row-C-6").querySelector(".is-sub")!.textContent).toBe("Spec · Waiting for your reply");
   });
 
   it("Given a wait of 5 minutes When the Inbox opens Then the row shows 5m", async () => {
@@ -428,7 +441,6 @@ describe("the Inbox across factories", () => {
   const mountWorld = () => open(window.location.hash, WORLD, [CORE, BUGS]);
   const EVERY_ROW = ["inbox-row-B-57", "inbox-row-C-140", "inbox-row-C-39", "inbox-row-C-42"];
   const sortedRows = () => listedInboxRows().sort();
-  const icon = (testId: string) => screen.getByTestId(testId).querySelector(".ficon")!.textContent;
   // Go heads a work item from an issue with `#<issue> <title>`.
   const opened = async (heading: string) => (await screen.findByTestId("page-ticket")).querySelector(".ticket-head-title")?.textContent === heading;
   const crumbLabels = () => [...screen.getByTestId("breadcrumb").querySelectorAll("[data-testid^='crumb-']")].map((crumb) => crumb.textContent);
@@ -449,7 +461,7 @@ describe("the Inbox across factories", () => {
     expect(screen.getByTestId("inbox-tile-count").textContent).toBe("4");
   });
 
-  it("Given the Inbox with rows of two factories When shown Then each row carries the letter of its own factory", async () => {
+  it("Given the Inbox with rows of two factories When shown Then each row carries a status dot and no factory letter", async () => {
     // Given
     await mountWorld();
 
@@ -457,8 +469,8 @@ describe("the Inbox across factories", () => {
     await openInbox();
 
     // Then
-    expect(icon("inbox-row-B-57")).toBe("B");
-    expect(icon("inbox-row-C-42")).toBe("C");
+    const row = screen.getByTestId("inbox-row-B-57");
+    expect([row.querySelector(".dot") !== null, row.querySelector(".ficon")]).toEqual([true, null]);
   });
 
   it("Given the Inbox counted on floor 1 When core's floor is opened Then the count and the rows are unchanged", async () => {
@@ -623,5 +635,64 @@ describe("the Inbox across factories", () => {
 
     // Then
     expect(sortedRows()).toEqual(EVERY_ROW);
+  });
+});
+
+describe("the Inbox pickers in the address", () => {
+  const WORLD = [
+    item("B-57", { factory: "bugs", station: "triage", status: "needs-input", title: "Crash", startedAt: at(T0 - 1_000) }),
+    item("B-58", { factory: "bugs", station: "fix", status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 9, title: "Snap merge on bugs" }),
+    item("C-42", { station: "build", status: "needs-input", waitingOn: "github", waitingFor: "person_approval", waitingPr: 8, title: "Approve snap" }),
+    item("C-43", { station: "build", status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 7, title: "Merge snap" }),
+    item("C-44", { station: "spec", status: "failed", title: "Snap failed" }),
+  ];
+  const mountWorld = () => open(window.location.hash, WORLD, [CORE, BUGS]);
+
+  it("Given the address #inbox/q=snap/ask=merge/floor=core When the app loads Then it shows that search and those picks and core's merges of snap", async () => {
+    // Given
+    window.location.hash = "#inbox/q=snap/ask=merge/floor=core";
+
+    // When
+    await mountWorld();
+    await screen.findByTestId("page-inbox");
+
+    // Then
+    expect([
+      screen.getByTestId<HTMLInputElement>("inbox-search").value,
+      screen.getByTestId("inbox-ask").querySelector(".fr-v")?.firstChild?.textContent,
+      screen.getByTestId("inbox-floor").querySelector(".fr-v")?.textContent,
+      listedInboxRows().sort(),
+    ]).toEqual(["snap", "Merge", "Core", ["inbox-row-C-42", "inbox-row-C-43"]]);
+  });
+
+  it("Given the Inbox opened When Asks Merge is chosen Then the address names it", async () => {
+    // Given
+    await open("#inbox", WORLD, [CORE, BUGS]);
+    fireEvent.click(await screen.findByTestId("inbox-ask"));
+
+    // When
+    fireEvent.click(await screen.findByTestId("inbox-ask-merge"));
+
+    // Then
+    await waitFor(() => expect(window.location.hash).toBe("#inbox/ask=merge"));
+    expect(listedInboxRows().sort()).toEqual(["inbox-row-B-58", "inbox-row-C-42", "inbox-row-C-43"]);
+  });
+
+  it("Given the Inbox searched for snap with Asks Merge and Floor core When a row is opened and the Inbox reopened Then search and picks are kept", async () => {
+    // Given
+    window.location.hash = "#inbox/q=snap/ask=merge/floor=core";
+    await mountWorld();
+    fireEvent.click(await screen.findByTestId("inbox-row-C-43"));
+    await screen.findByTestId("page-ticket");
+
+    // When
+    await openInbox();
+
+    // Then
+    expect([window.location.hash, screen.getByTestId<HTMLInputElement>("inbox-search").value, listedInboxRows().sort()]).toEqual([
+      "#inbox/q=snap/ask=merge/floor=core",
+      "snap",
+      ["inbox-row-C-42", "inbox-row-C-43"],
+    ]);
   });
 });

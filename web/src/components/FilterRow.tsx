@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 interface FilterOption {
   key: string;
@@ -88,8 +88,32 @@ interface MenuProps {
   children: ReactNode;
 }
 
+const MENU_GUTTER = 8;
+
+// A menu hangs from its button, so near the window's edge it would widen the scrolling page; it is moved back inside.
+function keepInsidePage(menu: HTMLElement) {
+  menu.style.transform = "";
+  const page = menu.closest(".page") ?? document.documentElement;
+  const bounds = page.getBoundingClientRect();
+  const left = bounds.left + page.clientLeft + MENU_GUTTER;
+  const right = bounds.left + page.clientLeft + page.clientWidth - MENU_GUTTER;
+  const box = menu.getBoundingClientRect();
+  const shift = box.right > right ? Math.max(right - box.right, left - box.left) : Math.max(0, left - box.left);
+  if (shift !== 0) menu.style.transform = `translateX(${shift}px)`;
+}
+
 function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false, multi = false, side, children }: MenuProps) {
   const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = menu.current;
+    if (!open || el === null) return;
+    keepInsidePage(el);
+    const onResize = () => keepInsidePage(el);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -172,13 +196,13 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
         {children}
       </button>
       {open && side === undefined && (
-        <div className={right ? "fr-menu right" : "fr-menu"} role="menu" data-testid={`${id}-menu`}>
+        <div ref={menu} className={right ? "fr-menu right" : "fr-menu"} role="menu" data-testid={`${id}-menu`}>
           {items}
         </div>
       )}
       {/* A menu may hold only menu items, so the choices are the menu and the side (a calendar's buttons) sits beside it. */}
       {open && side !== undefined && (
-        <div className={right ? "fr-menu right fr-split" : "fr-menu fr-split"} role="dialog" aria-label={ariaLabel} data-testid={`${id}-menu`}>
+        <div ref={menu} className={right ? "fr-menu right fr-split" : "fr-menu fr-split"} role="dialog" aria-label={ariaLabel} data-testid={`${id}-menu`}>
           <div className="fr-opts" role="menu" aria-label={ariaLabel}>
             {items}
           </div>

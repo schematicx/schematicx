@@ -10,7 +10,8 @@ import { useEffect, useState } from 'react';
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=need|merged|all][/floor=<key>][/q=<text>][/sort=newest|oldest|biggest][/status-menu]...   (read in full by prsRouteFromHash)
- *   #inbox                               #inbox/empty  #inbox/q=snap
+ *   #inbox[/q=<text>][/ask=question|merge|failed|blocked][/floor=<key>][/ask-menu|/floor-menu]   (read in full by inboxRouteFromHash)
+ *   #inbox/empty
  *   #overview                            #overview/factory=full  #overview/factory=full/station=triage
  *   #issues[/state=need|fail|run|done][/q=<text>][/floor=<key>][/station=<name>][/sort=waiting|recent|number]
  *     [/sort-menu][/station-menu][/status-menu][/floor-menu]                 (read in full by issuesRouteFromHash)
@@ -20,7 +21,8 @@ import { useEffect, useState } from 'react';
  * `#allow/request=<id>` is the Allow page of a live OAuth authorization request, behind the token page. `#allow` and
  * `#allow/state=<name>` are its states of ALLOW_STATES on the fixtures page, drawn on the fixture clock.
  *
- * `#inbox` lists the work items of every factory waiting for the person: a question, a failure or a hold.
+ * `#inbox` lists the work items of every factory waiting for the person: a question, a failure or a hold. Its Asks
+ * picker (`ask=`) and Floor picker (`floor=`) narrow the list; an unknown value is All.
  *
  * `#overview` shows the building of every factory, one floor each, `#overview/factory=<key>` that factory's map, and an
  * unknown key "No such factory". `station=<name>` opens that station's panel. `edit` opens the factory's draft to edit, where
@@ -136,9 +138,13 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: "issues-station-menu", hash: "#issues/station-menu", shows: "The Station menu open: All stations, then every factory's agent stations once each, in factory then route order, each with its count under All; the wait station Approval is left out." },
   { name: "issues-sort-menu", hash: "#issues/sort-menu", shows: "The Sort menu open: Longest waiting (checked, All's own sort), Newest and Number." },
   { name: "issues-empty", hash: "#issues/empty", shows: "No work items: “No work items yet”." },
-  { name: 'inbox', hash: '#inbox', shows: 'The Inbox of the old world: the work items waiting for the person, newest first: three waiting for an answer or a merge and one failed.' },
-  { name: 'inbox-empty', hash: '#inbox/empty', shows: 'An empty Inbox: “Nothing waiting for you.”' },
+  { name: 'inbox', hash: '#inbox', shows: 'The Inbox of the old world: the work items waiting for the person, newest first, each a Work items row with its status dot, ref and title, and under them the station that asks and why: three waiting for an answer or a merge and one failed.' },
+  { name: 'inbox-empty', hash: '#inbox/empty', shows: 'An empty Inbox: “Nothing waiting for you”.' },
   { name: 'inbox-search', hash: '#inbox/q=snap', shows: 'The Inbox searched by title: only the failed “Snap guides between frames”.' },
+  { name: 'inbox-ask-menu', hash: '#inbox/ask-menu', shows: 'The Asks menu open: All 4, Answer 1, Merge 2 and Failed 1, All checked.' },
+  { name: 'inbox-ask-merge', hash: '#inbox/ask=merge', shows: 'Asks Merge: only the two work items waiting for you to merge their pull request.' },
+  { name: 'inbox-floor-menu', hash: '#inbox/floor-menu', shows: 'The Floor menu open: All, bugs and core, the floors with a waiting work item.' },
+  { name: 'inbox-filtered-empty', hash: '#inbox/ask=failed/floor=bugs', shows: 'Asks Failed on Floor bugs, which hides every row: “No work items match these filters”.' },
   { name: 'prs', hash: '#prs', shows: 'The Pull requests page: the open PRs of every factory, newest first, one waiting for you to merge.' },
   { name: 'prs-all', hash: '#prs/state=all', shows: 'Every PR, the merged one too.' },
   { name: 'prs-floor', hash: '#prs/floor=minimal', shows: 'Only the Minimal floor’s open PRs, Floor Minimal.' },

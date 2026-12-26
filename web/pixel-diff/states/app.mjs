@@ -30,6 +30,10 @@ export const targets = {
   inboxTile: (page) => page.getByTestId("inbox-tile"),
   inboxSearch: (page) => page.getByTestId("inbox-search"),
   inboxEmpty: (page) => page.getByTestId("inbox-empty"),
+  inboxAskButton: (page) => page.getByTestId("inbox-ask"),
+  inboxAskItem: (page, _side, key) => page.getByTestId(`inbox-ask-${key}`),
+  inboxFloorButton: (page) => page.getByTestId("inbox-floor"),
+  inboxFloorItem: (page, _side, key) => page.getByTestId(`inbox-floor-${key}`),
   // The page keys rows by the floor ref (`inbox-row-B-57`), the design by the issue number (`inbox-row-57`).
   inboxRow: (page, _side, number) => page.locator(`[data-testid="inbox-row-${number}"], [data-testid$="-${number}"][data-testid^="inbox-row-"]`).first(),
   prsButton: (page) => page.getByTestId("nav-prs"),
@@ -371,6 +375,27 @@ const states = [
     steps: [{ goto: "#work-item/127" }],
   },
   { name: "inbox", route: "#inbox", expect: "page-inbox", steps: [{ click: "inboxTile" }] },
+  { name: "inbox-ask-menu", route: "#inbox/ask-menu", expect: "page-inbox", steps: [{ click: "inboxTile" }, { click: "inboxAskButton" }] },
+  {
+    name: "inbox-ask-merge",
+    route: "#inbox/ask=merge",
+    expect: "page-inbox",
+    steps: [{ click: "inboxTile" }, { click: "inboxAskButton" }, { click: "inboxAskItem", arg: "merge" }],
+  },
+  { name: "inbox-floor-menu", route: "#inbox/floor-menu", expect: "page-inbox", steps: [{ click: "inboxTile" }, { click: "inboxFloorButton" }] },
+  {
+    name: "inbox-filtered-empty",
+    route: "#inbox/ask=failed/floor=bugs",
+    expect: "page-inbox",
+    steps: [
+      { click: "inboxTile" },
+      { click: "inboxAskButton" },
+      { click: "inboxAskItem", arg: "failed" },
+      { click: "inboxFloorButton" },
+      { click: "inboxFloorItem", arg: "bugs" },
+      { wait: "inboxEmpty" },
+    ],
+  },
   { name: "inbox-empty", route: "#inbox/q=zzz", expect: "page-inbox", steps: [{ click: "inboxTile" }, { type: "zzz", into: "inboxSearch" }, { wait: "inboxEmpty" }] },
   // A jump: the design opens it with no back=, and both pages start its path at Work items.
   { name: "ticket-57-from-inbox", route: "#work-item/57", expect: "page-ticket", steps: [{ click: "inboxTile" }, { click: "inboxRow", arg: "57" }] },

@@ -132,7 +132,7 @@ describe("Activity page", () => {
     expect(dayLabels()).toEqual(["Today", "Yesterday", "Wed 18 Nov"]);
   });
 
-  it("Given a merged event on core When rendered Then the row shows the time, a merged dot, number and title on line 1, the sentence on line 2 and the floor", () => {
+  it("Given a merged event on core When rendered Then the row shows the time, a merged dot, number and title on line 1, the sentence on line 2", () => {
     // Given
     const events = [event(at(23, 13, 48), { kind: "merged", number: 127, title: "Export invoices", text: "was merged (PR #129)" })];
 
@@ -148,7 +148,6 @@ describe("Activity page", () => {
     expect(lineOne.textContent).toBe("C-127 Export invoices");
     expect(lineTwo.textContent).toBe("was merged (PR #129)");
     expect(lineOne.contains(lineTwo) || lineTwo.contains(lineOne)).toBe(false);
-    expect(row.querySelector(".ac-floor")!.textContent).toBe("2core");
   });
 
   it("Given a row When clicked Then its event is opened", () => {
@@ -252,17 +251,16 @@ describe("Activity page", () => {
     expect(screen.getByTestId("activity-more").textContent).toBe("1 older event · narrow the period or the filters to see them");
   });
 
-  it("Given an event from a floor the app does not list When rendered Then its row shows the raw factory key and no floor number", () => {
+  it("Given events on a listed and an unlisted floor When rendered Then no row names its floor", () => {
     // Given
-    const events = [event(at(23, 9), { factory: "retired" })];
+    const events = [event(at(23, 9), { factory: "core" }), event(at(23, 8), { factory: "retired" })];
 
     // When
     mount(events);
 
     // Then
-    const floor = rows()[0]!.querySelector(".ac-floor")!;
-    expect(floor.textContent).toBe("retired");
-    expect(floor.querySelector(".bld-num")).toBeNull();
+    expect(rows()).toHaveLength(2);
+    expect(rows().filter((r) => /core|retired/.test(r.textContent))).toEqual([]);
   });
 
   it("Given 150 matching events When rendered Then every row shows and there is no more line", () => {

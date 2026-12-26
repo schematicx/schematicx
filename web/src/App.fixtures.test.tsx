@@ -573,7 +573,7 @@ test("Given the fixtures' prs route When it opens Then the page lists the open P
 
   // Then
   expect(await listedPrs()).toEqual(["pr-row-139", "pr-row-58"]);
-  expect(within(screen.getByTestId("pr-row-58")).getByText(/^Work item w-9 · /).textContent).toBe("Work item w-9 · Approved · waiting for you to merge");
+  expect(within(screen.getByTestId("pr-row-58")).getByText(/^Work item w-9 · /).textContent).toMatch(/^Work item w-9 · Approved · waiting for you to merge · \S+$/);
 });
 
 async function listedPrs() {
@@ -796,7 +796,7 @@ test("Given the fixtures' inbox route When the row of C-39 is clicked Then the h
   await waitFor(() => expect(window.location.hash).toBe("#work-item/C-39/back=issues"));
 });
 
-test("Given the fixtures' inbox route When it opens Then each row's icon shows its factory's letter", async () => {
+test("Given the fixtures' inbox route When it opens Then each row has a status dot and no factory letter", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
 
@@ -805,7 +805,7 @@ test("Given the fixtures' inbox route When it opens Then each row's icon shows i
 
   // Then
   const rows = await listedInbox();
-  await waitFor(() => expect(rows.map((row) => row.querySelector(".ficon")?.textContent)).toEqual(["C", "B", "C", "C"]));
+  expect(rows.map((row) => [row.querySelector(".dot") !== null, row.querySelector(".ficon")])).toEqual([[true, null], [true, null], [true, null], [true, null]]);
 });
 
 test("Given the fixtures' inbox route with the factories offline When it opens Then it still lists the waiting work items", async () => {
@@ -831,7 +831,7 @@ test("Given the fixtures' inbox-empty route When it opens Then it says Nothing w
 
   // Then
   expect(await listedInbox()).toEqual([]);
-  expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
+  expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you");
 });
 
 test("Given the fixtures' inbox-search route When it opens Then it lists only the work item whose title matches", async () => {
