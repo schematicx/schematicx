@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -787,6 +788,31 @@ func (r *Runner) worktreePath(ref string, spawnRunID int64) string {
 	return filepath.Join(r.Home, "worktrees", fmt.Sprintf("%s-spawn-%d", ref, spawnRunID))
 }
 
+// tmpPath is the run runID's TMPDIR. It stays short: a socket path under it, such as Chromium's SingletonSocket, has
+// a limit of about 100 characters.
+func (r *Runner) tmpPath(runID int64) string {
+	return filepath.Join(r.Home, "tmp", strconv.FormatInt(runID, 10))
+}
+
+// makeTmpDir makes dir empty, readable by the engine's user only; a folder an earlier turn left there is removed first.
+func makeTmpDir(dir string) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.Mkdir(dir, 0o700)
+}
+
+// removeTmpDir kills the processes working inside dir, then removes it, logging a failure.
+func removeTmpDir(dir string, log *slog.Logger) {
+	killProcessesIn(dir, log)
+	if err := os.RemoveAll(dir); err != nil {
+		log.Error("remove run temporary folder", "path", dir, "err", err)
+	}
+}
+
 // removeWorktree removes worktree, a run's worktree of the work item ref, from the clone of repo, when it is still
 // there.
 func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string) {
@@ -1257,6 +1283,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
+	tmpDir := r.tmpPath(runID)
 	defer func() {
 		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
@@ -1270,7 +1297,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		} else {
 			killProcessesIn(worktree, log)
 		}
+		removeTmpDir(tmpDir, log)
 	}()
+	if err := makeTmpDir(tmpDir); err != nil {
+		return orStopped(runCtx, fmt.Sprintf("Could not make the run's temporary folder: %v", err)), nil, nil
+	}
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
 	// visit's session read an older head, which is no reading of this run's.
 	freshReading := start.resume == nil || start.resume.session == "" || start.resume.fallback != ""
@@ -1298,7 +1329,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		program: program, provider: provider, dir: worktree, runID: runID, ref: ref, log: log,
 		session: &sessionStore{}, agent: spawnAgent(start.spawn),
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-		env: append(withoutEnv(os.Environ(), r.TokenEnvs...), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds())),
+		env: append(withoutEnv(os.Environ(), append([]string{"TMPDIR"}, r.TokenEnvs...)...),
+			fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds()), "TMPDIR="+tmpDir),
 	}
 	var prompt, session string
 	switch {
@@ -1323,7 +1355,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	var args []string
 	if provider == definition.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		t.env = withoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY"}, r.TokenEnvs...)...)
+		t.env = append(withoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, r.TokenEnvs...)...),
+			"TMPDIR="+tmpDir)
 		t.stdin = prompt
 		args = codexArgs(r.mcpURL(token), limit, model, session)
 	} else {
