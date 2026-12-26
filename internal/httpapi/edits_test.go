@@ -620,6 +620,32 @@ func TestEditFactory_SavesAFileWhoseNameTakesNearlyTheWholeNameLimit(t *testing.
 	}
 }
 
+func TestEditFactory_SaveWritesThroughALinkThatStaysInTheFactory(t *testing.T) {
+	// Given a session and a copy of the full example whose stations/alias.txt is a relative link to review.md
+	f := newEditServer(t)
+	link := filepath.Join(f.dir, "factories", "full", "stations", "alias.txt")
+	if err := os.Symlink("review.md", link); err != nil {
+		t.Fatal(err)
+	}
+	review := reviewPassingTo(t, f, "build")
+
+	// When saving an edit of alias.txt that sends review's pass to build
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
+		{Path: "factories/full/stations/alias.txt", Content: review},
+	}}))
+
+	// Then it answers 200, alias.txt is still the link and review.md holds the edit
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+	if target, err := os.Readlink(link); err != nil || target != "review.md" {
+		t.Errorf("alias.txt links to %q (%v), want review.md", target, err)
+	}
+	if got := liveFile(t, f.dir, reviewPath); got != review {
+		t.Errorf("review.md = %q, want the edit's content", got)
+	}
+}
+
 func TestEditFactory_SaveRemovesTheDeletedFiles(t *testing.T) {
 	// Given a session and a copy of the full example
 	f := newEditServer(t)

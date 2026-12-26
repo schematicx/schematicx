@@ -288,8 +288,9 @@ func (e *WriteError) Unwrap() error { return e.Err }
 
 // Save checks edit as Check does and, only when it is clean, writes it into the definition folder and reloads def,
 // when def is not nil, so the engine takes it at once. It answers the problems of an edit that is not clean and writes
-// nothing then. Each change is written to a temporary file beside its target and renamed into place, then the deletes
-// are removed; a file that cannot be written or deleted answers a *WriteError naming it, and def is not reloaded.
+// nothing then. Each change is written to a temporary file beside its target, or the file a link leads to, and renamed
+// into place, then the deletes are removed; a file that cannot be written or deleted answers a *WriteError naming it,
+// and def is not reloaded.
 // Saves of one editor run one at a time, so no save writes between another's check and its writes.
 func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProblem, error) {
 	e.saving.Lock()
@@ -320,13 +321,18 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 }
 
 // writeAtomically renames a finished temporary file over target in root, so a reader never sees a half-written station.
+// When target is a link, the file it leads to is replaced and the link kept, as Check's copy writes through it.
 func writeAtomically(root *os.Root, target, content string) error {
-	dir := filepath.Dir(target)
+	target, err := followLinks(root, target)
+	if err != nil {
+		return err
+	}
+	dir, _ := filepath.Split(target)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	// The name does not hold target's, so a target name close to the 255-byte limit still leaves room for it.
-	temp := filepath.Join(dir, "."+rand.Text()+".tmp")
+	temp := dir + "." + rand.Text() + ".tmp"
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -346,6 +352,33 @@ func writeAtomically(root *os.Root, target, content string) error {
 		_ = root.Remove(temp)
 	}
 	return err
+}
+
+// followLinks is the path that the links at the end of path lead to; os.Root keeps each step inside root.
+func followLinks(root *os.Root, path string) (string, error) {
+	for range 40 {
+		info, err := root.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			return path, nil
+		}
+		link, err := root.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if filepath.IsAbs(link) {
+			return "", &fs.PathError{Op: "readlink", Path: path, Err: errors.New("the link leads out of the definition folder")}
+		}
+		// Not joined with filepath.Join, whose cleaning would read a '..' against the link's text, not the real folder.
+		dir, _ := filepath.Split(path)
+		path = dir + link
+	}
+	return "", &fs.PathError{Op: "readlink", Path: path, Err: syscall.ELOOP}
 }
 
 // writeThrough writes into an existing file in place, so its mode and a link inside root to it stay as git has them.
