@@ -1,13 +1,16 @@
 package run_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -485,4 +488,145 @@ esac`)
 	if runs := runsOfG1(t, f); len(runs) != 2 || runs[1].Status != run.Done {
 		t.Errorf("runs = %+v, want build and a done review", runs)
 	}
+}
+
+// leaveReadOnlyTmpFolder makes <home>/tmp/<name> as a killed turn leaves it: a file 0444 inside folders 0555.
+func leaveReadOnlyTmpFolder(t *testing.T, f fixture, name string) string {
+	t.Helper()
+	writableOnCleanup(t, f.home)
+	dir := filepath.Join(f.home, "tmp", name)
+	leaf := filepath.Join(dir, "gomodcache", "mod@v1.0.0")
+	mustWrite(t, filepath.Join(leaf, "go.mod"), "module example.com/mod\n")
+	if err := os.Chmod(filepath.Join(leaf, "go.mod"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{leaf, filepath.Dir(leaf), dir} {
+		if err := os.Chmod(folder, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// startG2Running stores work item G-2 with a run left running and gives the run's id.
+func startG2Running(t *testing.T, f fixture) int64 {
+	t.Helper()
+	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
+		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Another"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.StartRun(t.Context(), "G", 2, now.Add(-time.Hour), issue); err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	g2, err := f.store.WorkItemDetail(t.Context(), "G", 2)
+	if err != nil {
+		t.Fatalf("read G-2: %v", err)
+	}
+	return g2.Run.ID
+}
+
+func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWaitingOneWithItsWorktree(t *testing.T) {
+	// Given G-1 whose agent asked the person and waits, G-2 with a run left running, and a read-only folder under
+	// <home>/tmp for each run
+	f := newFixture(t, "")
+	withAskPerson(f)
+	resumableClaude(t, "finish_ok")
+	parkG1(t, f)
+	waitingDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
+	runningDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(startG2Running(t, f), 10))
+
+	// When a restarted runner recovers
+	if err := restartedRunner(t, f).Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then both folders are gone, and G-1 is still waiting with its worktree in place
+	assertGone(t, waitingDir)
+	assertGone(t, runningDir)
+	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+		t.Errorf("G-1 run = %+v, want waiting", d.Run)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); err != nil {
+		t.Errorf("stat G-1's worktree = %v, want it there", err)
+	}
+}
+
+func TestRecover_LetsAReplyResumeTheWaitingRunInANewEmptyTmpdir(t *testing.T) {
+	// Given G-1 whose agent asked the person and waits, a read-only folder left at its run's <home>/tmp path, a
+	// restarted runner that recovered, and a claude that lists its TMPDIR and calls finish when resumed
+	f := newFixture(t, "")
+	withAskPerson(f)
+	listing := filepath.Join(t.TempDir(), "listing")
+	resumableClaude(t, `ls -A "$TMPDIR" > '`+listing+`'
+finish_ok`)
+	parkG1(t, f)
+	leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
+	restarted := restartedRunner(t, f)
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// When the person replies to agent implement 1 and the runner runs once
+	if err := restarted.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	if err := restarted.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the resumed turn found its TMPDIR empty and ended done
+	if got := readFile(t, listing); got != "" {
+		t.Errorf("resumed TMPDIR holds %q, want it empty", got)
+	}
+	implement, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
+	if err != nil {
+		t.Fatalf("read implement 1: %v", err)
+	}
+	if implement.Run.Status != run.Done {
+		t.Errorf("implement 1 = %+v, want done", implement.Run)
+	}
+}
+
+func TestRecover_RemovesALeftoverTmpFolderWhenNoRunWasRunning(t *testing.T) {
+	// Given no run at all and a read-only folder left under <home>/tmp
+	f := newFixture(t, "")
+	dir := leaveReadOnlyTmpFolder(t, f, "7")
+
+	// When the runner recovers
+	if err := f.runner.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the folder is gone
+	assertGone(t, dir)
+}
+
+func TestRecover_LogsATmpFolderItCannotRemoveAndRemovesTheOthers(t *testing.T) {
+	// Given folders 1, 2 and 3 left under <home>/tmp, a filesystem refusing to remove 2, and a runner logging to a
+	// buffer
+	f := newFixture(t, "")
+	dirs := []string{leaveReadOnlyTmpFolder(t, f, "1"), leaveReadOnlyTmpFolder(t, f, "2"), leaveReadOnlyTmpFolder(t, f, "3")}
+	f.runner.FailTmpRemovalOf("2", errors.New("device busy"))
+	var logs bytes.Buffer
+	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	// When the runner recovers
+	err := f.runner.Recover(t.Context())
+	// Then it returns nil, logs the failed removal of 2 and removes 1 and 3
+	if err != nil {
+		t.Fatalf("Recover: %v, want nil", err)
+	}
+	logged := logs.String()
+	if !strings.Contains(logged, `level=ERROR msg="remove leftover temporary folder" path=`+dirs[1]+" ") {
+		t.Errorf("logs = %s, want the failed removal of %s", logged, dirs[1])
+	}
+	assertGone(t, dirs[0])
+	assertGone(t, dirs[2])
 }

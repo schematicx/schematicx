@@ -342,6 +342,8 @@ type Runner struct {
 	// admit is held for writing by Pause and for reading by each admission of main-line work, so no admission that
 	// read "not paused" is still writing once Pause returns. Take it before mu, and never twice in one goroutine.
 	admit sync.RWMutex
+	// removeTree removes a folder directly under <home>/tmp; nil means removeRunTmpDir.
+	removeTree func(home, dir string) error
 
 	measures background
 }
@@ -721,10 +723,11 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 }
 
 // Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
-// it, then removes those runs' worktrees and prunes each clone's worktree list. Waiting runs, and their worktrees, are
-// left as they are: no process of theirs was lost, and a reply resumes them from the stored session. Call it before
-// Run or RunOnce: a run they started would be failed too. Its error is only a failing store; a worktree that will not
-// go is logged.
+// it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
+// <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run keeps anything there. Waiting
+// runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them from the
+// stored session with a new TMPDIR. Call it before Run or RunOnce: a run they started would be failed too. Its error is
+// only a failing store; a worktree or temporary folder that will not go is logged.
 func (r *Runner) Recover(ctx context.Context) error {
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
@@ -749,6 +752,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 	}
+	r.removeLeftoverTmpDirs()
 	if len(running) == 0 {
 		return nil
 	}
@@ -799,7 +803,7 @@ func (r *Runner) makeTmpDir(dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
-	if err := removeRunTmpDir(r.Home, dir); err != nil {
+	if err := r.removeRunTmp(dir); err != nil {
 		return err
 	}
 	return os.Mkdir(dir, 0o700)
@@ -808,7 +812,7 @@ func (r *Runner) makeTmpDir(dir string) error {
 // removeTmpDir kills the processes working inside dir, then removes it, logging a failure.
 func (r *Runner) removeTmpDir(dir string, log *slog.Logger) {
 	killProcessesIn(dir, log)
-	if err := removeRunTmpDir(r.Home, dir); err != nil {
+	if err := r.removeRunTmp(dir); err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
 	}
 }

@@ -70,3 +70,30 @@ func makeFoldersWritable(root *os.Root, name string) error {
 		return nil
 	})
 }
+
+// removeRunTmp removes dir, a folder directly under <home>/tmp, with r's removal.
+func (r *Runner) removeRunTmp(dir string) error {
+	if r.removeTree != nil {
+		return r.removeTree(r.Home, dir)
+	}
+	return removeRunTmpDir(r.Home, dir)
+}
+
+// removeLeftoverTmpDirs removes every entry of <home>/tmp, logging each that will not go; a missing folder is fine.
+func (r *Runner) removeLeftoverTmpDirs() {
+	tmpRoot := filepath.Join(r.Home, "tmp")
+	entries, err := os.ReadDir(tmpRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		r.Logger.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
+		return
+	}
+	for _, e := range entries {
+		dir := filepath.Join(tmpRoot, e.Name())
+		if err := r.removeRunTmp(dir); err != nil {
+			r.Logger.Error("remove leftover temporary folder", "path", dir, "err", err)
+		}
+	}
+}
