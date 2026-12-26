@@ -27,7 +27,7 @@ type fakeIssues struct {
 
 func (g fakeIssues) Issue(context.Context, string, int) (github.Issue, error) { return g.issue, g.err }
 
-// failFirstClaudeRecording puts a claude on PATH that fails its first call and finishes every later one, and returns
+// failFirstClaudeRecording sets the runner's claude to one that fails its first call and finishes every later one, and returns
 // the file each call writes its prompt to.
 func failFirstClaudeRecording(t *testing.T, runner *run.Runner) (promptFile string) {
 	t.Helper()

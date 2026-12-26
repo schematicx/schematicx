@@ -2,6 +2,7 @@
 // Usage: npm install && node compare.mjs --reference <design html> [--theme dark|light|both] [--out <dir>]
 //   [--only <state,...>] [--skip <state,...>] [--states <state set .mjs>] [--port <n>]
 //   [--max-mismatch <percent>]   (exit 1 when a state is above the percent)   [--workers <n>]   (states at once)
+// A state with an error exits 1 with or without --max-mismatch.
 // Both pages open with the state's scene and no route and are driven by its steps.
 // Without --port, vite gets a free port on 127.0.0.1.
 // Needs a Chromium that playwright-core can launch (PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright).
@@ -287,6 +288,6 @@ writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1));
 console.log(JSON.stringify(results, null, 1));
 for (const r of results) console.error(`${r.theme.padEnd(5)} ${r.state.padEnd(24)} ${(r.error ?? `${+r.mismatch.toFixed(3)}%`).padEnd(10)} ${r.reference}`);
 // A state with an error measured nothing, so it fails the run even without --max-mismatch.
-const decision = exitDecision(results, MAX_MISMATCH ?? (results.some((r) => r.error !== undefined) ? Infinity : undefined));
+const decision = exitDecision(results, MAX_MISMATCH ?? Infinity);
 for (const line of decision.failures) console.error(line);
 process.exitCode = decision.code;

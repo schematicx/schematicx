@@ -34,7 +34,7 @@ func postRetry(t *testing.T, f fixture, ref, origin string) int {
 	return resp.StatusCode
 }
 
-// failFirstClaude puts a claude first on PATH that exits 1 on its first call and prints the recorded successful
+// failFirstClaude sets the runner's claude to one that exits 1 on its first call and prints the recorded successful
 // stream after calling finish on every later one, counting its calls in a file.
 func failFirstClaude(t *testing.T, runner *run.Runner) {
 	t.Helper()

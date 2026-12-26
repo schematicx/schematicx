@@ -44,8 +44,9 @@ node check-a11y.mjs [--only <state,...>] [--workers <n>]
 runs [axe](https://github.com/dequelabs/axe-core) through `@axe-core/playwright` on the live client in every state, in
 dark and light, after the state's steps, with the compare's viewport, clock and timezone. Only the live client is
 checked, never the design reference. A violation of impact `serious` or `critical` fails the check with one line per
-node, `FAIL <theme> <state> <rule id> <node target> <help URL>`; `moderate` and `minor` ones do not count. Without a
-Chromium it fails, unless `PIXEL_DIFF_ALLOW_SKIP=1` lets it skip loudly.
+node, `FAIL <theme> <state> <rule id> <node target> <help URL>`; `moderate` and `minor` ones do not count. A state whose
+page cannot be checked fails with `FAIL <theme> <state> <error>`. Without a Chromium it fails, unless
+`PIXEL_DIFF_ALLOW_SKIP=1` lets it skip loudly.
 
 The states run on several pages of one browser at once: `--workers <n>` sets how many, and by default it follows the
 machine's cores (`os.availableParallelism()`, at most one per checked page). The results are kept in the order of one

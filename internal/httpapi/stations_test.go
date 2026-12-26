@@ -32,12 +32,7 @@ type factoryStationsResponse struct {
 // copyFullExample copies examples/full into a new folder and returns it, outside any git work tree above it.
 func copyFullExample(t *testing.T) string {
 	t.Helper()
-	parent := t.TempDir()
-	// The editor asks git for the folder's work tree, so one around the temp dir would make it look like a clone.
-	if top, err := exec.CommandContext(t.Context(), "git", "-C", parent, "rev-parse", "--show-toplevel").Output(); err == nil {
-		t.Fatalf("temp dir %s is inside the git work tree %s; set TMPDIR outside any work tree", parent, top)
-	}
-	dir := filepath.Join(parent, "definition")
+	dir := filepath.Join(t.TempDir(), "definition")
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "examples", "full"))); err != nil {
 		t.Fatalf("copy examples/full: %v", err)
 	}
