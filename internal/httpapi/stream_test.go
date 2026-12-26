@@ -15,6 +15,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -67,12 +68,20 @@ func insertGizmoAndSprocketItems(t *testing.T, f fixture) {
 	older := start.Add(-10 * time.Minute)
 	newer := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Older", Body: "b", Author: "octocat",
-		IssueCreatedAt: older.Add(-time.Hour), Station: "implement", CreatedAt: older,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: older.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Older", Body: "b",
+		Station: "implement", CreatedAt: older,
 	})
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "sprocket", Letter: "S", Repo: "acme/widgets", Issue: 8, Title: "Newer", Body: "b", Author: "octocat",
-		IssueCreatedAt: newer.Add(-time.Hour), Station: "review", CreatedAt: newer,
+		Factory: "sprocket", Letter: "S", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: newer.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Newer", Body: "b",
+		Station: "review", CreatedAt: newer,
 	})
 }
 
@@ -291,8 +300,12 @@ func TestWorkItemsStream_SendsASnapshotShowingTheRecordedPRWithinASecond(t *test
 	// Given G-1 with a running run and no PR, and a stream open on it
 	f := newServer(t)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "b",
-		Author: "octocat", IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: start.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "b",
+		Station: "implement", CreatedAt: start,
 	})
 	runID := startActivityRun(t, f, "G", start)
 	_, _, stream := openEvents(t, f, "/api/work-items/stream")
@@ -325,8 +338,12 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 	// Given G-1 without a run, and its events stream open
 	f := newServer(t)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button", Body: "b",
-		Author: "octocat", IssueCreatedAt: start.Add(-time.Hour), Station: "implement", CreatedAt: start,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: start.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Label the button", Body: "b",
+		Station: "implement", CreatedAt: start,
 	})
 	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
 

@@ -20,6 +20,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -590,11 +591,15 @@ func TestOpenPR_FallbackBodyLeavesOutATitleHoldingToolCallMarkup(t *testing.T) {
 			// Given G-1 titled with tool-call markup at a station listing open_pr, and a claude that fails at the summary
 			gh := &pullsGitHub{}
 			item := workitem.WorkItem{
-				Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: tt.issue, Title: `Remove <invoke name="Bash">`,
-				IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now.Add(-time.Minute),
+				Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+				Ticket: github.Ticket("acme/widgets", github.Issue{
+					Number: tt.issue, CreatedAt: now.Add(-time.Hour),
+				}, ticket.InProgress),
+				Title:   `Remove <invoke name="Bash">`,
+				Station: "implement", CreatedAt: now.Add(-time.Minute),
 			}
 			if tt.issue == 0 {
-				item.ScheduledBy = "implement"
+				item.Ticket, item.ScheduledBy = nil, "implement"
 			}
 			f := newFixtureForItem(t, "", item, nil)
 			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}

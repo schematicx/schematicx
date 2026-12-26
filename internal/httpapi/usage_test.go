@@ -15,8 +15,10 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -128,8 +130,12 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 	t.Helper()
 	at := start.Add(-time.Hour)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 3, Title: "Work item 3", Body: "Do it.",
-		Author: "octocat", IssueCreatedAt: at, Station: "build", CreatedAt: at,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 3, Author: "octocat", CreatedAt: at,
+		}, ticket.InProgress),
+		Title: "Work item 3", Body: "Do it.",
+		Station: "build", CreatedAt: at,
 	})
 	startRun := func(text string, tokens run.Usage) int64 {
 		runID, _, err := f.store.StartRun(t.Context(), "G", 1, at,

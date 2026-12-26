@@ -15,7 +15,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -291,8 +293,12 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 		t.Fatalf("G-1's worktree after parking: %v", err)
 	}
 	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
-		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Another", Body: "More.",
+		Station: "implement", CreatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
@@ -455,8 +461,12 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 	f.runner.MaxWorking = 1
 	spawnerWaitingOn(t, f, false)
 	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Another", Body: "More.",
-		Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "build", CreatedAt: now.Add(-2 * time.Minute),
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title: "Another", Body: "More.",
+		Station: "build", CreatedAt: now.Add(-2 * time.Minute),
 	})
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)

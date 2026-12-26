@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -83,7 +84,10 @@ func TestListGitHubWaits_ListsTheHeldWorkItemWithItsPRAndStoredExit(t *testing.T
 		t.Fatalf("waits = %+v, want one", waits)
 	}
 	w := waits[0]
-	got := []any{w.RunID, w.Item.Ref(), w.Item.Repo, w.Item.Issue, w.Item.Station, w.PR, w.WaitFor, w.Next, w.Outcome}
+	got := []any{
+		w.RunID, w.Item.Ref(), w.Item.Repo, github.IssueNumber(w.Item.Ticket), w.Item.Station, w.PR, w.WaitFor, w.Next,
+		w.Outcome,
+	}
 	want := []any{runID, "G-1", "acme/widgets", 7, "implement", 12, run.WaitPRMerged, "review", "approve"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("wait (-want +got):\n%s", diff)

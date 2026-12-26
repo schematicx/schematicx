@@ -69,8 +69,8 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		spawns[row.WorkItemID] = append(spawns[row.WorkItemID], row.Station)
 	}
 	var holds []int64
-	for _, row := range rows {
-		if row.WaitFor != "" && row.WaitRunID.Valid {
+	for _, got := range rows {
+		if row := got.WorkItem; row.WaitFor != "" && row.WaitRunID.Valid {
 			holds = append(holds, row.WaitRunID.Int64)
 		}
 	}
@@ -89,8 +89,9 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		latest[row.WorkItemID] = &r
 	}
 	items := make([]WorkItemRun, 0, len(rows))
-	for _, row := range rows {
-		w, err := toWorkItem(row)
+	for _, got := range rows {
+		row := got.WorkItem
+		w, err := toWorkItem(row, got.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list work items with runs: %w", err)
 		}

@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -16,16 +18,16 @@ var admitted = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 
 func newWorkItem(factory, repo string, issue int, created time.Time) workitem.WorkItem {
 	return workitem.WorkItem{
-		Factory:        factory,
-		Letter:         strings.ToUpper(factory),
-		Repo:           repo,
-		Issue:          issue,
-		Title:          "Issue title",
-		Body:           "Issue body",
-		Author:         "octocat",
-		IssueCreatedAt: created.Add(-time.Hour),
-		Station:        "implement",
-		CreatedAt:      created,
+		Factory: factory,
+		Letter:  strings.ToUpper(factory),
+		Repo:    repo,
+		Ticket: github.Ticket(repo, github.Issue{
+			Number: issue, Title: "Issue title", Body: "Issue body", Author: "octocat", CreatedAt: created.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title:     "Issue title",
+		Body:      "Issue body",
+		Station:   "implement",
+		CreatedAt: created,
 	}
 }
 
@@ -137,7 +139,7 @@ func TestHasWorkItem_FindsTheRepoSpelledInAnotherCase(t *testing.T) {
 	}
 
 	// When asking for Acme/Widgets#7
-	found, err := s.HasWorkItem(t.Context(), "Acme/Widgets", 7)
+	found, err := s.HasWorkItem(t.Context(), "github", "Acme/Widgets#7")
 
 	// Then it is found
 	if err != nil || !found {
@@ -153,9 +155,9 @@ func TestHasWorkItem_FindsOnlyTheStoredRepoAndIssue(t *testing.T) {
 	}
 
 	// When asking for it, another issue and another repo
-	stored, errStored := s.HasWorkItem(t.Context(), "acme/widgets", 7)
-	otherIssue, errIssue := s.HasWorkItem(t.Context(), "acme/widgets", 8)
-	otherRepo, errRepo := s.HasWorkItem(t.Context(), "acme/gadgets", 7)
+	stored, errStored := s.HasWorkItem(t.Context(), "github", "acme/widgets#7")
+	otherIssue, errIssue := s.HasWorkItem(t.Context(), "github", "acme/widgets#8")
+	otherRepo, errRepo := s.HasWorkItem(t.Context(), "github", "acme/gadgets#7")
 
 	// Then only the stored one is found
 	for _, err := range []error{errStored, errIssue, errRepo} {
@@ -219,7 +221,7 @@ func TestListWorkItems_OrdersTheSameAdmissionTimeByInsertion(t *testing.T) {
 
 func scheduledItem(station, repo string) workitem.WorkItem {
 	w := newWorkItem("g", repo, 0, admitted)
-	w.Title, w.Body, w.Author, w.ScheduledBy = "Sweep stale branches", "", "", station
+	w.Ticket, w.Title, w.Body, w.ScheduledBy = nil, "Sweep stale branches", "", station
 	return w
 }
 
@@ -312,9 +314,9 @@ func TestListWorkItems_ReadsAScheduledItemBackWithNoIssue(t *testing.T) {
 		t.Fatalf("list: %v", err)
 	}
 
-	// Then it comes back scheduled by sweep with issue 0
-	if len(got) != 1 || got[0].ScheduledBy != "sweep" || got[0].Issue != 0 {
-		t.Errorf("work items = %+v, want one scheduled by sweep with issue 0", got)
+	// Then it comes back scheduled by sweep without a ticket
+	if len(got) != 1 || got[0].ScheduledBy != "sweep" || got[0].Ticket != nil {
+		t.Errorf("work items = %+v, want one scheduled by sweep without a ticket", got)
 	}
 }
 
@@ -480,12 +482,20 @@ func TestScheduledMigration_KeepsEveryWorkItemRowAndColumnAndWhatReferencesIt(t 
 		t.Fatalf("close: %v", err)
 	}
 
-	// When opening it with every migration
+	// When opening it with the migrations up to 0021, then with every migration
+	s, _, err = open(t.Context(), path, migrationsUpTo(t, 21))
+	if err != nil {
+		t.Fatalf("open at 0021: %v", err)
+	}
+	at0021 := readWorkItemRows(t, s, columns)
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
 	s, _ = openFS(t, path, migrationFiles)
 
-	// Then the row is unchanged, not scheduled, its run and answered comment still reference it, and the repo and issue
-	// stay unique
-	if diff := cmp.Diff(before, readWorkItemRows(t, s, columns)); diff != "" {
+	// Then the row is unchanged by 0021, not scheduled, its run and answered comment still reference it, and the repo
+	// and issue stay unique
+	if diff := cmp.Diff(before, at0021); diff != "" {
 		t.Errorf("work items (-before +after):\n%s", diff)
 	}
 	items, err := s.ListWorkItems(t.Context())
@@ -610,5 +620,28 @@ func TestStartStationMigration_LeavesAnEarlierWorkItemWithNoStartStation(t *test
 	// Then it has no start station
 	if got.StartStation != "" {
 		t.Errorf("start station = %q, want none", got.StartStation)
+	}
+}
+
+func TestEndWorkItem_MarksItsTicketDone(t *testing.T) {
+	// Given G-1 for acme/widgets#7, its ticket in progress
+	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// When ending G-1
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, run.KindDone),
+		run.Finish{Summary: "Ended.", Next: run.End}, admitted, nil); err != nil {
+		t.Fatalf("end G-1: %v", err)
+	}
+
+	// Then its ticket is done
+	w, err := s.WorkItem(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatalf("read G-1: %v", err)
+	}
+	if w.Ticket == nil || w.Ticket.State != ticket.Done {
+		t.Errorf("ticket = %+v, want one that is done", w.Ticket)
 	}
 }

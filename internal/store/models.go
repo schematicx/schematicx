@@ -190,6 +190,19 @@ type Session struct {
 	LastUsedAt string
 }
 
+type Ticket struct {
+	ID        int64
+	Tracker   string
+	Key       string
+	TrackerID string
+	Url       string
+	Title     string
+	Text      string
+	Author    string
+	CreatedAt string
+	State     string
+}
+
 type VisitGrant struct {
 	ID      int64
 	RunID   int64
@@ -202,11 +215,9 @@ type WorkItem struct {
 	Letter         string
 	Number         int64
 	Repo           string
-	IssueNumber    int64
+	TicketID       sql.NullInt64
 	Title          string
 	Body           string
-	Author         string
-	IssueCreatedAt string
 	Station        string
 	CreatedAt      string
 	Seq            int64

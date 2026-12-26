@@ -3,20 +3,27 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// InsertWorkItem stores w under the next number of its letter and returns that number. The counter and the row
-// change in one transaction, and a reference is never handed out twice, even after its row is gone or its letter
-// moves to another factory. w.Number is ignored.
+// InsertWorkItem stores w, and its ticket when it has one, under the next number of its letter and returns that
+// number. The counter and the rows change in one transaction, and a reference is never handed out twice, even after
+// its row is gone or its letter moves to another factory. A second work item for the same tracker and ticket key
+// fails. w.Number is ignored.
 func (s *Store) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, error) {
+	what := "insert work item in " + w.Repo
+	if w.Ticket != nil {
+		what = fmt.Sprintf("insert work item for %s %s", w.Ticket.Tracker, w.Ticket.Key)
+	}
 	if w.Letter == "" {
-		return 0, fmt.Errorf("insert work item %s#%d: no letter", w.Repo, w.Issue)
+		return 0, fmt.Errorf("%s: no letter", what)
 	}
 	letter := workitem.NormalLetter(w.Letter)
 	var originFactory, originStation string
@@ -25,44 +32,53 @@ func (s *Store) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, e
 	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("insert work item %s#%d: %w", w.Repo, w.Issue, err)
+		return 0, fmt.Errorf("%s: %w", what, err)
 	}
 	q := New(tx)
 	number, err := q.NextWorkItemNumber(ctx, letter)
 	if err != nil {
-		return 0, errors.Join(fmt.Errorf("insert work item %s#%d: next number: %w", w.Repo, w.Issue, err), tx.Rollback())
+		return 0, errors.Join(fmt.Errorf("%s: next number: %w", what, err), tx.Rollback())
+	}
+	var ticketID sql.NullInt64
+	if t := w.Ticket; t != nil {
+		ticketID.Int64, err = q.InsertTicket(ctx, InsertTicketParams{
+			Tracker: t.Tracker, Key: t.Key, TrackerID: t.TrackerID, Url: t.URL, Title: t.Title, Text: t.Text,
+			Author: t.Author, CreatedAt: formatTime(t.CreatedAt), State: string(t.State),
+		})
+		if err != nil {
+			return 0, errors.Join(fmt.Errorf("%s: ticket: %w", what, err), tx.Rollback())
+		}
+		ticketID.Valid = true
 	}
 	err = q.InsertWorkItem(ctx, InsertWorkItemParams{
-		Factory:        w.Factory,
-		Letter:         letter,
-		Number:         number,
-		Repo:           w.Repo,
-		IssueNumber:    int64(w.Issue),
-		Title:          w.Title,
-		Body:           w.Body,
-		Author:         w.Author,
-		IssueCreatedAt: w.IssueCreatedAt.UTC().Format(time.RFC3339),
-		Station:        w.Station,
-		CreatedAt:      w.CreatedAt.UTC().Format(time.RFC3339),
-		ScheduledBy:    sql.NullString{String: w.ScheduledBy, Valid: w.ScheduledBy != ""},
-		OriginFactory:  sql.NullString{String: originFactory, Valid: w.Origin != nil},
-		OriginStation:  sql.NullString{String: originStation, Valid: w.Origin != nil},
-		StartStation:   sql.NullString{String: w.StartStation, Valid: w.StartStation != ""},
+		Factory:       w.Factory,
+		Letter:        letter,
+		Number:        number,
+		Repo:          w.Repo,
+		TicketID:      ticketID,
+		Title:         w.Title,
+		Body:          w.Body,
+		Station:       w.Station,
+		CreatedAt:     formatTime(w.CreatedAt),
+		ScheduledBy:   sql.NullString{String: w.ScheduledBy, Valid: w.ScheduledBy != ""},
+		OriginFactory: sql.NullString{String: originFactory, Valid: w.Origin != nil},
+		OriginStation: sql.NullString{String: originStation, Valid: w.Origin != nil},
+		StartStation:  sql.NullString{String: w.StartStation, Valid: w.StartStation != ""},
 	})
 	if err != nil {
-		return 0, errors.Join(fmt.Errorf("insert work item %s#%d: %w", w.Repo, w.Issue, err), tx.Rollback())
+		return 0, errors.Join(fmt.Errorf("%s: %w", what, err), tx.Rollback())
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("insert work item %s#%d: commit: %w", w.Repo, w.Issue, err)
+		return 0, fmt.Errorf("%s: commit: %w", what, err)
 	}
 	return int(number), nil
 }
 
-// HasWorkItem reports whether a work item exists for issue in repo (owner/repo).
-func (s *Store) HasWorkItem(ctx context.Context, repo string, issue int) (bool, error) {
-	exists, err := New(s.reader).HasWorkItem(ctx, HasWorkItemParams{Repo: repo, IssueNumber: int64(issue)})
+// HasWorkItem reports whether a work item exists for the ticket key in tracker.
+func (s *Store) HasWorkItem(ctx context.Context, tracker, key string) (bool, error) {
+	exists, err := New(s.reader).HasWorkItem(ctx, HasWorkItemParams{Tracker: tracker, Key: key})
 	if err != nil {
-		return false, fmt.Errorf("find work item %s#%d: %w", repo, issue, err)
+		return false, fmt.Errorf("find work item for %s %s: %w", tracker, key, err)
 	}
 	return exists, nil
 }
@@ -169,7 +185,7 @@ func (s *Store) ListWorkItems(ctx context.Context) ([]workitem.WorkItem, error) 
 	}
 	items := make([]workitem.WorkItem, 0, len(rows))
 	for _, row := range rows {
-		w, err := toWorkItem(row)
+		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list work items: %w", err)
 		}
@@ -189,13 +205,14 @@ func (s *Store) WorkItem(ctx context.Context, letter string, number int) (workit
 	if err != nil {
 		return workitem.WorkItem{}, fmt.Errorf("read work item %s: %w", workitem.Ref(letter, number), err)
 	}
-	return toWorkItem(row)
+	return toWorkItem(row.WorkItem, row.Ticket)
 }
 
-func toWorkItem(row WorkItem) (workitem.WorkItem, error) {
-	issueCreated, err := time.Parse(time.RFC3339, row.IssueCreatedAt)
+// toWorkItem is row with the ticket queries give as ticketJSON, a JSON object of the tickets row, "" for none.
+func toWorkItem(row WorkItem, ticketJSON string) (workitem.WorkItem, error) {
+	t, err := toTicket(ticketJSON)
 	if err != nil {
-		return workitem.WorkItem{}, fmt.Errorf("work item %d issue_created_at %q: %w", row.ID, row.IssueCreatedAt, err)
+		return workitem.WorkItem{}, fmt.Errorf("work item %d: %w", row.ID, err)
 	}
 	created, err := time.Parse(time.RFC3339, row.CreatedAt)
 	if err != nil {
@@ -206,20 +223,49 @@ func toWorkItem(row WorkItem) (workitem.WorkItem, error) {
 		origin = &workitem.Origin{Factory: row.OriginFactory.String, Station: row.OriginStation.String}
 	}
 	return workitem.WorkItem{
-		Factory:        row.Factory,
-		Letter:         row.Letter,
-		Number:         int(row.Number),
-		Repo:           row.Repo,
-		Issue:          int(row.IssueNumber),
-		Title:          row.Title,
-		Body:           row.Body,
-		Author:         row.Author,
-		IssueCreatedAt: issueCreated,
-		Station:        row.Station,
-		CreatedAt:      created,
-		ScheduledBy:    row.ScheduledBy.String,
-		Origin:         origin,
-		StartStation:   row.StartStation.String,
-		Ended:          row.Ended != 0,
+		Factory:      row.Factory,
+		Letter:       row.Letter,
+		Number:       int(row.Number),
+		Repo:         row.Repo,
+		Ticket:       t,
+		Title:        row.Title,
+		Body:         row.Body,
+		Station:      row.Station,
+		CreatedAt:    created,
+		ScheduledBy:  row.ScheduledBy.String,
+		Origin:       origin,
+		StartStation: row.StartStation.String,
+		Ended:        row.Ended != 0,
+	}, nil
+}
+
+type ticketWire struct {
+	Tracker   string `json:"tracker"`
+	Key       string `json:"key"`
+	TrackerID string `json:"tracker_id"`
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Text      string `json:"text"`
+	Author    string `json:"author"`
+	CreatedAt string `json:"created_at"`
+	State     string `json:"state"`
+}
+
+// toTicket decodes the JSON object of a tickets row the queries select as ticket, nil for "".
+func toTicket(ticketJSON string) (*ticket.Ticket, error) {
+	if ticketJSON == "" {
+		return nil, nil
+	}
+	var wire ticketWire
+	if err := json.Unmarshal([]byte(ticketJSON), &wire); err != nil {
+		return nil, fmt.Errorf("ticket %q: %w", ticketJSON, err)
+	}
+	created, err := time.Parse(time.RFC3339, wire.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("ticket %s created_at %q: %w", wire.Key, wire.CreatedAt, err)
+	}
+	return &ticket.Ticket{
+		Tracker: wire.Tracker, Key: wire.Key, TrackerID: wire.TrackerID, URL: wire.URL, Title: wire.Title,
+		Text: wire.Text, Author: wire.Author, CreatedAt: created, State: ticket.State(wire.State),
 	}, nil
 }

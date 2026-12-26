@@ -28,7 +28,8 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 		return 0, 0, 0, errors.Join(fmt.Errorf("end %s: %s: %w", ref, what, err), tx.Rollback())
 	}
 	q := New(tx)
-	w, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{Letter: workitem.NormalLetter(letter), Number: int64(number)})
+	row, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{Letter: workitem.NormalLetter(letter), Number: int64(number)})
+	w := row.WorkItem
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -58,7 +59,7 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 	if endSeq, err = finishRun(ctx, q, runID, run.Done, "", finish, at); err != nil {
 		return fail("finish run", err)
 	}
-	if err := q.EndWorkItemForRun(ctx, runID); err != nil {
+	if err := endWorkItem(ctx, q, runID); err != nil {
 		return fail("mark ended", err)
 	}
 	if err := q.ClearWaitOfWorkItem(ctx, w.ID); err != nil {

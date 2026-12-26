@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -110,10 +111,11 @@ func (r *Runner) endGrounds(ctx context.Context, w workitem.WorkItem, pr int) (s
 			return prWhy, nil
 		}
 	}
-	if w.Issue == 0 {
+	issue := github.IssueNumber(w.Ticket)
+	if issue == 0 {
 		return "", &NotEndableError{Why: prWhy + " and it has no issue"}
 	}
-	closed, issueWhy := r.issueCheck(ctx, w.Repo, w.Issue)
+	closed, issueWhy := r.issueCheck(ctx, w.Repo, issue)
 	if closed {
 		return issueWhy, nil
 	}
