@@ -136,7 +136,7 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	live := make(map[string]fs.FileInfo, len(paths))
 	for _, p := range paths {
 		info, err := root.Stat(filepath.FromSlash(p))
-		if err != nil && !isMissing(err) {
+		if err != nil && !isLookupFailure(err) {
 			return outside(p)
 		}
 		live[p] = info
@@ -167,9 +167,10 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	return nil
 }
 
-// isMissing is a lookup that found nothing; os.Root answers any other error for a path that leads out of it.
-func isMissing(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+// isLookupFailure is a lookup that found no file but did not lead out of the root; any other error is taken as an escape.
+func isLookupFailure(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) ||
+		errors.Is(err, syscall.EACCES)
 }
 
 // isInside accepts only a plain relative path below folder, so joining it to any root cannot leave that root.
@@ -309,7 +310,8 @@ func writeAtomically(root *os.Root, target, content string) error {
 	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	temp := filepath.Join(dir, "."+filepath.Base(target)+"."+rand.Text()+".tmp")
+	// The name does not hold target's, so a target name close to the 255-byte limit still leaves room for it.
+	temp := filepath.Join(dir, "."+rand.Text()+".tmp")
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err

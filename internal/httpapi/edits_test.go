@@ -462,6 +462,17 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 			wantText: "the path 'factories/full/stations/ghost.md' is not a file of the factory, so it cannot be deleted",
 		},
 		{
+			name: "a delete of a link that loops to itself",
+			body: func(t *testing.T, dir string) editBody {
+				if err := os.Symlink("loop.md", filepath.Join(dir, "factories", "full", "stations", "loop.md")); err != nil {
+					t.Fatal(err)
+				}
+				return editBody{Deletes: []string{"factories/full/stations/loop.md"}}
+			},
+			wantCode: http.StatusBadRequest,
+			wantText: "the path 'factories/full/stations/loop.md' is not a file of the factory, so it cannot be deleted",
+		},
+		{
 			name: "a change whose path is a folder",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full/stations", Content: "x"}}}
@@ -584,6 +595,23 @@ func TestEditFactory_SavesACleanEditIntoTheFolderAndReloadsTheDefinition(t *test
 	}
 	if got := reviewPassesTo(t, f); got != "probe" {
 		t.Errorf("held review passes to %q, want probe", got)
+	}
+}
+
+func TestEditFactory_SavesAFileWhoseNameTakesNearlyTheWholeNameLimit(t *testing.T) {
+	// Given a session, and a path whose file name is 230 bytes, close to the usual limit of 255
+	f := newEditServer(t)
+	path := "factories/full/" + strings.Repeat("a", 226) + ".txt"
+
+	// When saving an edit that adds that file
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{Path: path, Content: "notes\n"}}}))
+
+	// Then it answers 200 with no problems and the file holds the edit
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+	if got := liveFile(t, f.dir, path); got != "notes\n" {
+		t.Errorf("file = %q, want the edit's content", got)
 	}
 }
 

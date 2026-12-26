@@ -33,3 +33,17 @@ func TestCheck_RefusesAKeyThatLeavesTheFactoriesFolderAsAnUnknownFactory(t *test
 		t.Errorf("Check = %v, want a RefusedUnknownFactory refusal %q", err, want)
 	}
 }
+
+func TestCheck_RefusesAKeyThatLeavesTheFactoriesFolderBeforeOpeningTheDefinitionFolder(t *testing.T) {
+	// Given an editor whose definition folder does not exist, so any file lookup would fail
+	editor := factoryedit.New(filepath.Join(t.TempDir(), "missing"), nil, nil, nil, t.TempDir(), nil)
+
+	// When checking an edit of the key ../x
+	_, err := editor.Check("../x", factoryedit.Edit{Deletes: []string{"factories/../x/stations/build.md"}})
+
+	// Then it is refused as an unknown factory rather than failing on the missing folder
+	var refusal *factoryedit.RefusalError
+	if !errors.As(err, &refusal) || refusal.Kind != factoryedit.RefusedUnknownFactory {
+		t.Errorf("Check = %v, want a RefusedUnknownFactory refusal", err)
+	}
+}
