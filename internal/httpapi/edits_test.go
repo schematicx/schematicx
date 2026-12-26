@@ -387,9 +387,6 @@ func TestEditFactory_LeavesNoTempCopyAfterACleanAProblemOrARefusedEdit(t *testin
 }
 
 func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
-	outside := func(path string) string {
-		return "the path '" + path + "' is outside factories/full/: an edit may only touch files inside that folder"
-	}
 	cases := []struct {
 		name     string
 		key      string
@@ -409,49 +406,49 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full/../other/x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outside("factories/full/../other/x.md"),
+			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full/../other/x.md"),
 		},
 		{
 			name: "a path with .",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full/./x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outside("factories/full/./x.md"),
+			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full/./x.md"),
 		},
 		{
 			name: "a path with an empty segment",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full//x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outside("factories/full//x.md"),
+			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full//x.md"),
 		},
 		{
 			name: "an absolute path",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "/factories/full/x.md", Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outside("/factories/full/x.md"),
+			wantCode: http.StatusBadRequest, wantText: outsideFull("/factories/full/x.md"),
 		},
 		{
 			name: "a path with a backslash",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: `factories/full/stations\x.md`, Content: "x"}}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outside(`factories/full/stations\x.md`),
+			wantCode: http.StatusBadRequest, wantText: outsideFull(`factories/full/stations\x.md`),
 		},
 		{
 			name: "a path with a control character",
 			body: func(*testing.T, string) editBody {
 				return editBody{Deletes: []string{"factories/full/stations/tri\tage.md"}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outside("factories/full/stations/tri\tage.md"),
+			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/full/stations/tri\tage.md"),
 		},
 		{
 			name: "another factory's path",
 			body: func(*testing.T, string) editBody {
 				return editBody{Deletes: []string{"factories/other/stations/x.md"}}
 			},
-			wantCode: http.StatusBadRequest, wantText: outside("factories/other/stations/x.md"),
+			wantCode: http.StatusBadRequest, wantText: outsideFull("factories/other/stations/x.md"),
 		},
 		{
 			name: "a delete of a path that is not a live file",
@@ -460,6 +457,14 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 			},
 			wantCode: http.StatusBadRequest,
 			wantText: "the path 'factories/full/stations/ghost.md' is not a file of the factory, so it cannot be deleted",
+		},
+		{
+			name: "a delete of a name longer than the file name limit",
+			body: func(*testing.T, string) editBody {
+				return editBody{Deletes: []string{"factories/full/" + strings.Repeat("a", 256)}}
+			},
+			wantCode: http.StatusBadRequest,
+			wantText: "the path 'factories/full/" + strings.Repeat("a", 256) + "' is not a file of the factory, so it cannot be deleted",
 		},
 		{
 			name: "a delete of a link that loops to itself",

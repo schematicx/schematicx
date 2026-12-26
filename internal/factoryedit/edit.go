@@ -170,7 +170,7 @@ func (e *Editor) refuse(key string, edit Edit) error {
 // isLookupFailure is a lookup that found no file but did not lead out of the root; any other error is taken as an escape.
 func isLookupFailure(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) ||
-		errors.Is(err, syscall.EACCES)
+		errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.ENAMETOOLONG)
 }
 
 // isInside accepts only a plain relative path below folder, so joining it to any root cannot leave that root.
