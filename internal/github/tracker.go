@@ -173,6 +173,15 @@ func (tr IssueTracker) SubTasks(ctx context.Context, parentKey string) ([]ticket
 	return tickets, nil
 }
 
+// Comment posts markdown, which GitHub shows as it is, as a comment on the issue with key (owner/repo#12).
+func (tr IssueTracker) Comment(ctx context.Context, key, markdown string) error {
+	repo, number, err := splitKey(key)
+	if err != nil {
+		return err
+	}
+	return tr.Client.CreateComment(ctx, repo, number, markdown)
+}
+
 func issueTicket(repo string, issue Issue) ticket.Ticket {
 	state := ticket.ToDo
 	if issue.State == "closed" {

@@ -128,6 +128,10 @@ type Store interface {
 	PullRequestFollowed(ctx context.Context, runID int64) (bool, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
+	// TicketCommentPosted reports whether a comment of kind on the ticket with key is recorded for run runID's work
+	// item; RecordTicketComment records one, posted at at, keeping one already recorded.
+	TicketCommentPosted(ctx context.Context, runID int64, key, kind string) (bool, error)
+	RecordTicketComment(ctx context.Context, runID int64, key, kind string, at time.Time) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
 	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.
@@ -307,8 +311,6 @@ type Runner struct {
 	// TokenEnvs are the environment variables holding the identities' tokens; no agent's process gets them, as the
 	// engine posts for it.
 	TokenEnvs []string
-	// SubIssues files and lists the sub-issues of the work item's issue; nil answers the sub-issue tools an error.
-	SubIssues SubIssues
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
 	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.

@@ -3,7 +3,6 @@ package run_test
 import (
 	"database/sql"
 	"fmt"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -28,9 +26,6 @@ func mergeFixture(t *testing.T, gh *subIssuesGitHub) (fixture, *fakeLabeler) {
 		},
 		definition.Station{Name: "implement", Next: to(run.End), Tools: writingTools},
 	)
-	server := httptest.NewServer(gh)
-	t.Cleanup(server.Close)
-	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, gh)
 	gitIn(t, f.clone, "config", "user.name", "test")

@@ -203,6 +203,14 @@ type Ticket struct {
 	State     string
 }
 
+type TicketComment struct {
+	ID         int64
+	WorkItemID int64
+	TicketKey  string
+	Kind       string
+	PostedAt   string
+}
+
 type VisitGrant struct {
 	ID      int64
 	RunID   int64
