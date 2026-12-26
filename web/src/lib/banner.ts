@@ -16,7 +16,7 @@ const GITHUB_WAIT_TITLES: Record<GithubWait, string> = {
 };
 
 /** What a work item held on GitHub waits for, naming its PR: `Waiting for you to approve PR #12`. */
-function githubWaitTitle(waitingFor: GithubWait, pr: number): string {
+export function githubWaitTitle(waitingFor: GithubWait, pr: number): string {
   return `${GITHUB_WAIT_TITLES[waitingFor]} #${pr}`;
 }
 

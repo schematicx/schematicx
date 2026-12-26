@@ -1,5 +1,7 @@
 import type { FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
 import { currentAgentLabel, ownAgentName, workItemAgent } from "./agents";
+import { githubWaitTitle } from "./banner";
+import { issueReason } from "./issues";
 import { cleanText } from "./text";
 import { searchKeys } from "./workItemLabel";
 
@@ -8,6 +10,7 @@ export type { FactoryWorkItem };
 export interface InboxItem {
   factory: string;
   workItem: WorkItem;
+  /** The row's second line: who asks and why, `<station> · <reason>`. */
   line: string;
 }
 
@@ -20,12 +23,20 @@ function spawnedAsker(workItem: WorkItem, stations: StationInfo[]): string | und
   return ownAgentName(workItem, station, cleanText(stations.find((s) => s.name === station)?.title ?? station), agent.number);
 }
 
+function reasonOf(workItem: WorkItem): string {
+  if (workItem.status === "held") return cleanText(workItem.heldReason ?? "");
+  if (workItem.status === "needs-input" && workItem.waitingOn === "github" && workItem.waitingFor !== undefined && workItem.waitingPr !== undefined) {
+    return githubWaitTitle(workItem.waitingFor, workItem.waitingPr);
+  }
+  return issueReason(workItem);
+}
+
 function lineOf(workItem: WorkItem, stations: StationInfo[]): string {
-  const title = cleanText(workItem.title);
-  if (workItem.status === "failed") return `${title} stopped at ${currentAgentLabel(workItem)}.`;
-  if (workItem.status === "held") return `${title} is blocked: ${cleanText(workItem.heldReason ?? "")}.`;
   const asker = spawnedAsker(workItem, stations);
-  return asker === undefined ? `${title} is waiting for your answer.` : `${title} is waiting for your answer to ${asker}.`;
+  if (asker !== undefined) return `${asker} · Waiting for your reply`;
+  const who = currentAgentLabel(workItem);
+  const reason = reasonOf(workItem);
+  return reason === "" ? who : `${who} · ${reason}`;
 }
 
 export const waitsForPerson = (workItem: WorkItem) =>
@@ -38,7 +49,7 @@ export function inboxItems(workItems: FactoryWorkItem[], query = ""): InboxItem[
     [...searchKeys(workItem), cleanText(workItem.title), line].join("\n").toLowerCase().includes(needle);
   return workItems
     .filter(({ workItem }) => waitsForPerson(workItem))
-    .map(({ factory, workItem, stations }) => ({ factory, workItem, line: lineOf(workItem, stations ?? []) }))
+    .map(({ factory, workItem, stations = [] }) => ({ factory, workItem, line: lineOf(workItem, stations) }))
     .filter(matches)
     .sort((a, b) => b.workItem.since - a.workItem.since || (b.workItem.number ?? 0) - (a.workItem.number ?? 0));
 }

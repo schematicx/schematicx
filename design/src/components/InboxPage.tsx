@@ -1,17 +1,21 @@
 import { ago } from "../lib/age";
+import { workItemDot } from "../lib/building";
 import type { InboxItem } from "../lib/inbox";
+import { openLine } from "../lib/issues";
 import { cleanText } from "../lib/text";
 import { testKey } from "../lib/workItemLabel";
 import type { Factory } from "../types";
 import { FilterRow } from "./FilterRow";
-import { FACTORY_NAME } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { RowLinks } from "./RowLinks";
 import { WorkItemNumber } from "./WorkItemNumber";
 
+// The Inbox drawn like the other sidebar pages (Work items, Activity): rows on the search box's edges with a status dot,
+// ref and title, and "station · reason" under them; the wait's age at the right.
+
 interface Props {
   items: InboxItem[];
-  /** The served factories, to draw each row's icon. */
+  /** The served factories, for the Floor picker. */
   factories: Factory[];
   onOpen: (factory: string, workItemId: string) => void;
   query: string;
@@ -19,36 +23,34 @@ interface Props {
   now?: number;
 }
 
-export function InboxPage({ items, factories, onOpen, query, onQuery, now = Date.now() }: Props) {
+export function InboxPage({ items, onOpen, query, onQuery, now = Date.now() }: Props) {
+  const row = ({ factory, workItem, stations }: InboxItem) => (
+      <RowLinks key={`${factory}/${workItem.id}`} links={workItem.links}>
+        <button type="button" className="is-row" data-testid={`inbox-row-${testKey(workItem)}`} onClick={() => onOpen(factory, workItem.id)}>
+          <span className={`dot dot-${workItemDot(workItem)}`} aria-hidden="true" />
+          <span className="is-text">
+            <span className="is-title">
+              <WorkItemNumber workItemRef={workItem.ref} className="id" />
+              {cleanText(workItem.title)}
+            </span>
+            <span className="is-sub">{openLine(workItem, stations)}</span>
+          </span>
+          <span className="ib-age">{ago(workItem.since, now)}</span>
+        </button>
+      </RowLinks>
+  );
   return (
     <div className="page" data-testid="page-inbox">
       <TopBar title="Inbox" />
-      <div className="list-page ib-page">
+      <div className="list-page is-page">
         <FilterRow searchId="inbox-search" query={query} onQuery={onQuery} placeholder="Search the inbox" pickers={[]} />
-        <div data-testid="inbox-list" id="inbox-list">
+        <div data-testid="inbox-list" id="inbox-list" className="ib-list">
           {items.length === 0 && (
-            <div className="empty" data-testid="inbox-empty">
-              {query.trim() === "" ? "Nothing waiting for you." : `No work items match “${query.trim()}”`}
+            <div className="is-empty" data-testid="inbox-empty">
+              <span className="is-empty-title">{query.trim() === "" ? "Nothing waiting for you" : `No work items match “${query.trim()}”`}</span>
             </div>
           )}
-          {items.map(({ factory, workItem, line }) => {
-            const owner = factories.find((f) => f.key === factory);
-            return (
-              <RowLinks key={`${factory}/${workItem.id}`} links={workItem.links}>
-                <button type="button" className="list-row" data-testid={`inbox-row-${testKey(workItem)}`} onClick={() => onOpen(factory, workItem.id)}>
-                  <span className="ficon" aria-hidden="true" style={owner ? { background: owner.color } : undefined}>{owner ? owner.letter : FACTORY_NAME.charAt(0)}</span>
-                  <span className="list-text">
-                    <span className="list-title">
-                      <WorkItemNumber workItemRef={workItem.ref} className="id" />
-                      {cleanText(workItem.title)}
-                    </span>
-                    <span className="list-sub">{line}</span>
-                  </span>
-                  <span className="list-age">{ago(workItem.since, now)}</span>
-                </button>
-              </RowLinks>
-            );
-          })}
+          {items.map(row)}
         </div>
       </div>
     </div>
