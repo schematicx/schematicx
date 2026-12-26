@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 0 120 120">
+  <style>
+    .base { fill: #010101; }
+    .accent { fill: #00876d; }
+    @media (prefers-color-scheme: dark) {
+      .base { fill: #eaebec; }
+      .accent { fill: #3cf0cb; }
+    }
+  </style>
+  <path class="base" d="M0,30 L51,0 L100,28 L100,48 L51,20 L17,40 Z" />
+  <path class="accent" d="M30,40 L51,30 L100,58 L100,84 Z" />
+  <path class="base" d="M0,39 L69,78 L51,89 L0,59 Z" />
+  <path class="base" d="M0,69 L51,99 L81,81 L100,91 L51,120 L0,91 Z" />
+</svg>
