@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -369,5 +370,28 @@ func TestSavePullRequest_WritesThroughALinkThatStaysInTheFactory(t *testing.T) {
 	got := git(t, d.bare, "diff", "--name-status", "main", "factory-edit/full-1")
 	if want := "M\tdefinition/factories/full/shared.txt"; got != want {
 		t.Errorf("changes = %q, want %q", got, want)
+	}
+}
+
+func TestSavePullRequest_AnswersTheProblemOfAnEditThroughALinkToAStation(t *testing.T) {
+	// Given a definition clone whose main holds stations/notes.txt, a relative link to review.md
+	d := newDefinitionClone(t)
+	if err := os.Symlink("review.md", filepath.Join(d.dir, "factories", "full", "stations", "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, d.clone, "add", "--all")
+	git(t, d.clone, "commit", "--quiet", "-m", "Add notes")
+	git(t, d.clone, "push", "--quiet", "origin", "main")
+
+	// When saving an edit of notes.txt that sends review's pass to a station that does not exist
+	problems, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: "factories/full/stations/notes.txt", Content: d.reviewPassingTo(t, "nowhere")}},
+	})
+	// Then it answers the problem in review.md and pushes no edit branch
+	if err != nil || !slices.ContainsFunc(problems, func(p factoryedit.EditProblem) bool { return p.File == reviewPath }) {
+		t.Fatalf("SavePullRequest = %v, %v, want a problem in %s", problems, err, reviewPath)
+	}
+	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+		t.Errorf("remote edit branches = %q, want none", got)
 	}
 }

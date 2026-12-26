@@ -184,7 +184,8 @@ func isInside(path, folder string) bool {
 	return !slices.ContainsFunc(strings.Split(path, "/"), func(s string) bool { return s == "" || s == "." || s == ".." })
 }
 
-// copyDefinition copies the folders and regular files of dir into to, leaving out .git, which the loader never reads.
+// copyDefinition copies the folders, regular files and in-folder links of dir into to, leaving out .git, which the
+// loader never reads. A link is kept so an edit through it changes the same file in the copy as in a pull request.
 func copyDefinition(dir, to string) error {
 	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -202,10 +203,24 @@ func copyDefinition(dir, to string) error {
 			return os.MkdirAll(target, 0o755) //nolint:gosec // the copy is a definition repo that git and people read
 		case d.Type().IsRegular():
 			return copyFile(path, target)
+		case d.Type()&fs.ModeSymlink != 0:
+			return copyLocalLink(path, rel, target)
 		default:
 			return nil
 		}
 	})
+}
+
+// copyLocalLink recreates the link at from as to when it is relative and stays inside the folder; it skips any other.
+func copyLocalLink(from, rel, to string) error {
+	link, err := os.Readlink(from)
+	if err != nil {
+		return err
+	}
+	if filepath.IsAbs(link) || !filepath.IsLocal(filepath.Join(filepath.Dir(rel), link)) {
+		return nil
+	}
+	return os.Symlink(link, to)
 }
 
 func copyFile(from, to string) error {
@@ -312,7 +327,7 @@ func writeAtomically(root *os.Root, target, content string) error {
 	}
 	// The name does not hold target's, so a target name close to the 255-byte limit still leaves room for it.
 	temp := filepath.Join(dir, "."+rand.Text()+".tmp")
-	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -320,7 +335,7 @@ func writeAtomically(root *os.Root, target, content string) error {
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
-	// The umask may have narrowed the mode OpenFile asked for; definition files are repo files git and people read.
+	// Owner-only until written, so no one reads a draft; then 0644, as definition files are repo files people read.
 	if err == nil {
 		err = root.Chmod(temp, 0o644)
 	}
