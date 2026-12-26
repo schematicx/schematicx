@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,21 +22,14 @@ func TestRecover_StopsAProcessLeftWorkingInALeftoverTmpFolder(t *testing.T) {
 	if err := sleep.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan struct{})
-	go func() {
-		_ = sleep.Wait()
-		close(exited)
-	}()
 	t.Cleanup(func() {
 		_ = sleep.Process.Kill()
-		<-exited
+		_ = sleep.Wait()
 	})
+	// Nothing reaps the sleep before Recover returns, so a killed sleep shows as a zombie at the hook.
+	stateAtRemoval := ""
 	f.runner.BeforeTmpRemovalOf("7", func() {
-		select {
-		case <-exited:
-		case <-time.After(10 * time.Second):
-			t.Error("the folder is removed while its sleep still runs, want the sleep stopped first")
-		}
+		stateAtRemoval = processState(t, sleep.Process.Pid)
 	})
 
 	// When the runner recovers
@@ -42,13 +37,25 @@ func TestRecover_StopsAProcessLeftWorkingInALeftoverTmpFolder(t *testing.T) {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	// Then the sleep exited before the folder was removed, and the folder is gone
-	select {
-	case <-exited:
-	case <-time.After(10 * time.Second):
-		t.Error("the sleep in the leftover folder still runs, want it stopped")
+	// Then the sleep had exited when the folder was removed, and the folder is gone
+	if stateAtRemoval != "Z" {
+		t.Errorf("sleep's state when its folder is removed = %q, want Z (exited)", stateAtRemoval)
 	}
 	assertGone(t, dir)
+}
+
+// processState is the state letter of pid in /proc/<pid>/stat: R or S while it runs, Z once it has exited.
+func processState(t *testing.T, pid int) string {
+	t.Helper()
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		t.Fatalf("read the state of %d: %v", pid, err)
+	}
+	fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+	if len(fields) == 0 {
+		t.Fatalf("the state of %d is missing from %q", pid, stat)
+	}
+	return fields[0]
 }
 
 func TestRecover_LeavesAProcessOutsideHomeWhenHomesTmpIsSwappedForALinkBetweenEntries(t *testing.T) {
