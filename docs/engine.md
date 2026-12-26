@@ -41,6 +41,10 @@ A waiting run (one that asked a person, or waits for the agents it spawned) lose
 resumed turn gets a new, empty one. Nothing a continuing run needs lives there: its work is in its worktree, which is
 kept, and its claude session is in claude's own home.
 
+When the engine starts, before it starts any run, it removes every entry of `<home>/tmp`: folders a crash or kill left
+behind, whose turn never got to remove them. No turn runs at that point and no waiting run keeps anything there, so
+nothing is kept; worktrees are not touched. An entry that cannot be removed is logged and the start goes on.
+
 Agents and station texts should write temporary files under `$TMPDIR`, not `/tmp`: only `$TMPDIR` is cleaned up.
 
 ## Reloading the definition

@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"path/filepath"
 
 	"github.com/schematicx/schematicx/internal/github"
 )
@@ -31,4 +32,15 @@ func (r *Runner) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews
 // RemoveRunTmpDir removes dir, a run's folder directly under <home>/tmp, as a run's end does.
 func RemoveRunTmpDir(home, dir string) error {
 	return removeRunTmpDir(home, dir)
+}
+
+// FailTmpRemovalOf makes r's removal of the folder name under <home>/tmp fail with err, as a filesystem refusing it
+// would; other folders are removed as usual.
+func (r *Runner) FailTmpRemovalOf(name string, err error) {
+	r.removeTree = func(home, dir string) error {
+		if filepath.Base(dir) == name {
+			return err
+		}
+		return removeRunTmpDir(home, dir)
+	}
 }
