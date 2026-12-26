@@ -261,3 +261,134 @@ func TestCheckWaits_RunsTheStationsAgentOnceMoreAndLetsItLeaveWhenAPersonMergesT
 		t.Errorf("G-1 waits for %q, want no hold", d.WaitFor)
 	}
 }
+
+// pullAtNewHead is G-1's open PR #5 once a commit new was pushed onto it after old.
+func pullAtNewHead(state string, merged bool) map[string]any {
+	pull := mergePull(branch, state, merged)
+	pull["head"] = map[string]any{"sha": "new", "ref": branch}
+	return pull
+}
+
+// earlierCommitLine is the line saying a person's approval of PR #5 is on an earlier commit than its head new.
+const earlierCommitLine = "- a trusted person approved an earlier commit of pull request #5, not its head new: " +
+	"the approval is needed again"
+
+func TestFinish_HoldsTheWorkItemWhileAPersonsOnlyApprovalIsOfAnEarlierCommitAndSaysItIsNeededAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at check, whose done requires person's approval, and alice's approval of commit old on PR #5 at head new
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "person")
+	gh.setPull(pullAtNewHead("open", false))
+	gh.setReviews(ghReview("alice", "APPROVED", "old"))
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then G-1 is held for the approvals, and the answer and the run's summary say the approval is needed again
+	assertHeldForApprovals(t, f)
+	summary := runsOfG1(t, f)[0].Finish.Summary
+	for _, text := range []string{answer.Content[0].Text, summary} {
+		if !strings.Contains(text, earlierCommitLine) || strings.Contains(text, "has not approved") {
+			t.Errorf("text = %q, want it to hold %q and no 'has not approved' line", text, earlierCommitLine)
+		}
+	}
+}
+
+func TestFinish_SaysAPersonHasNotApprovedWhenThereIsNoApprovalAtAll(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at check, whose done requires person's approval, and no reviews on PR #5 at head new
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "person")
+	gh.setPull(pullAtNewHead("open", false))
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then the answer says a trusted person has not approved, and nothing of an earlier commit
+	text := answer.Content[0].Text
+	if !strings.Contains(text, "- a trusted person has not approved pull request #5 on GitHub") ||
+		strings.Contains(text, "earlier commit") {
+		t.Errorf("answer = %q, want the 'has not approved' line only", text)
+	}
+}
+
+func TestCheckWaits_KeepsTheHoldWhileAPersonsApprovalIsOfAnEarlierCommitThenEndsItOnceTheyApproveTheHead(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at check for person's approval its done requires, alice's approval on old and PR #5 at head new
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "person")
+	gh.setPull(pullAtNewHead("open", false))
+	gh.setReviews(ghReview("alice", "APPROVED", "old"))
+	finishDoneOnce(t, f)
+	checkWaits(t, f.runner)
+	assertHeldForApprovals(t, f)
+
+	// When alice approves new, the runner checks the waits and runs G-1's next agent, which finishes with done
+	gh.setReviews(ghReview("alice", "APPROVED", "old"), ghReview("alice", "APPROVED", "new"))
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the held run led back to check, and a second agent there left through done
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestFinish_LeavesWhenAnOutsideReviewerApprovedAnEarlierCommit(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at check, whose done requires coderabbit's approval, and coderabbit's approval of old on PR #5 at new
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	gh.setPull(pullAtNewHead("open", false))
+	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "old"))
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then it left through done to end
+	want := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); answer.IsError || diff != "" {
+		t.Errorf("answer = %+v, runs (-want +got):\n%s", answer, diff)
+	}
+}
+
+func TestCheckWaits_LetsTheWorkItemGoOnWhenAPersonMergesThePRTheyApprovedOnlyAnEarlierCommitOf(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at check for person's approval its done requires, alice's approval on old and PR #5 at head new
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "person")
+	gh.setPull(pullAtNewHead("open", false))
+	gh.setReviews(ghReview("alice", "APPROVED", "old"))
+	finishDoneOnce(t, f)
+	checkWaits(t, f.runner)
+	assertHeldForApprovals(t, f)
+
+	// When a person merges PR #5, the runner checks the waits and runs G-1's next agent, which finishes with done
+	gh.setPull(pullAtNewHead("closed", true))
+	checkWaits(t, f.runner)
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then a second agent at check left through done, and G-1 is not held again
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.WaitFor != "" {
+		t.Errorf("G-1 waits for %q, want no hold", d.WaitFor)
+	}
+}

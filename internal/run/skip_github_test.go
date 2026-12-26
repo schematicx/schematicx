@@ -139,3 +139,39 @@ func TestFinish_SkipsAStationOnGitHubConditionsThatHold(t *testing.T) {
 		})
 	}
 }
+
+func TestFinish_SkipsAStationOnAPersonsApprovalOnlyWhenItIsOfTheHead(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		commit string
+		want   []visit
+	}{
+		{"alice approved an earlier commit", "old", ranReview},
+		{"alice approved the head", "abc", skippedReview},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 at build, whose next station review is skipped when person approved, alice's approval of the
+			// case's commit on PR #5 at head abc, and agents that finish
+			f := newFixture(t, "")
+			gh := &mergeGitHub{
+				pull: mergePull(branch, "open", false), reviews: []map[string]any{ghReview("alice", "APPROVED", tt.commit)},
+			}
+			skippingOnGitHub(t, f, definition.Requires{Approved: []string{definition.PersonApprover}}, gh, true)
+			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
+			scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then review ran on the earlier commit's approval and was skipped on the head's
+			if diff := cmp.Diff(tt.want, visitsOf(t, f, 1)); diff != "" {
+				t.Errorf("runs (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
