@@ -7,13 +7,15 @@ import (
 	"log/slog"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
 
 // heldCloneWithSleep makes a clone with a worktree whose lock the test holds and a sleep working inside the worktree.
-// It returns the worktree, the lock's release and a channel closed when the sleep has exited.
-func heldCloneWithSleep(t *testing.T) (clone, worktree string, release func(), exited <-chan struct{}) {
+// It returns the worktree, the lock's release and a channel closed when the sleep has exited, after which status holds
+// how it ended.
+func heldCloneWithSleep(t *testing.T) (clone, worktree string, release func(), exited <-chan struct{}, status *syscall.WaitStatus) {
 	t.Helper()
 	ctx := t.Context()
 	clone = t.TempDir()
@@ -47,20 +49,26 @@ func heldCloneWithSleep(t *testing.T) (clone, worktree string, release func(), e
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
+	status = new(syscall.WaitStatus)
 	go func() {
 		_ = sleep.Wait()
+		if ws, ok := sleep.ProcessState.Sys().(syscall.WaitStatus); ok {
+			*status = ws
+		}
 		close(done)
 	}()
 	t.Cleanup(func() {
 		_ = sleep.Process.Kill()
 		<-done
 	})
-	return clone, worktree, release, done
+	return clone, worktree, release, done, status
 }
 
 // assertKilledOnlyAfterRelease fails when cleanup ends or the sleep exits while the clone's lock is held, then releases
-// the lock and expects both.
-func assertKilledOnlyAfterRelease(t *testing.T, cleanupDone, exited <-chan struct{}, release func()) {
+// the lock and expects cleanup to end and the sleep to be killed by SIGKILL within a few seconds.
+func assertKilledOnlyAfterRelease(
+	t *testing.T, cleanupDone, exited <-chan struct{}, status *syscall.WaitStatus, release func(),
+) {
 	t.Helper()
 	select {
 	case <-cleanupDone:
@@ -70,11 +78,19 @@ func assertKilledOnlyAfterRelease(t *testing.T, cleanupDone, exited <-chan struc
 	case <-time.After(300 * time.Millisecond):
 	}
 	release()
-	<-cleanupDone
+	afterRelease := time.After(10 * time.Second)
+	select {
+	case <-cleanupDone:
+	case <-afterRelease:
+		t.Fatal("cleanup did not end after the clone's lock was released")
+	}
 	select {
 	case <-exited:
-	case <-t.Context().Done():
+	case <-afterRelease:
 		t.Fatal("the sleep in the worktree still runs after cleanup")
+	}
+	if !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		t.Errorf("the sleep ended with %v, want it killed by SIGKILL", *status)
 	}
 }
 
@@ -82,7 +98,7 @@ func TestKillRunProcesses_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	t.Parallel()
 
 	// Given a sleep in a run's kept worktree, in a clone whose git calls a spawn holds
-	clone, worktree, release, exited := heldCloneWithSleep(t)
+	clone, worktree, release, exited, status := heldCloneWithSleep(t)
 	r := &Runner{WorktreeRemoveLimit: time.Minute}
 
 	// When the run's processes are killed
@@ -93,14 +109,14 @@ func TestKillRunProcesses_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	}()
 
 	// Then the sleep is killed only once the spawn releases the clone's lock
-	assertKilledOnlyAfterRelease(t, done, exited, release)
+	assertKilledOnlyAfterRelease(t, done, exited, status, release)
 }
 
 func TestRemoveRunWorktree_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	t.Parallel()
 
 	// Given a sleep in a run's worktree, in a clone whose git calls a spawn holds
-	clone, worktree, release, exited := heldCloneWithSleep(t)
+	clone, worktree, release, exited, status := heldCloneWithSleep(t)
 	r := &Runner{WorktreeRemoveLimit: time.Minute}
 
 	// When the run's worktree is removed
@@ -111,5 +127,5 @@ func TestRemoveRunWorktree_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	}()
 
 	// Then the sleep is killed only once the spawn releases the clone's lock
-	assertKilledOnlyAfterRelease(t, done, exited, release)
+	assertKilledOnlyAfterRelease(t, done, exited, status, release)
 }

@@ -817,7 +817,8 @@ func (r *Runner) killRunProcesses(ctx context.Context, clone, worktree string, l
 }
 
 // underCloneLock runs cleanup holding the clone's lock. When the lock stays held past WorktreeRemoveLimit, it runs
-// cleanup without it: a leftover worktree or processes are worse than a spawn's read failing.
+// cleanup without it: a leftover worktree or processes are worse than a spawn's read failing. So cleanup can take up to
+// WorktreeRemoveLimit before it starts, on top of its own time.
 func (r *Runner) underCloneLock(ctx context.Context, clone string, log *slog.Logger, cleanup func()) {
 	lockCtx, cancel := r.removeLimitContext(ctx)
 	defer cancel()
