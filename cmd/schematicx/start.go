@@ -380,10 +380,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// Set once every identity's login is read and none repeats the main login or another's; until then nothing is
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
+	tracker := github.IssueTracker{Client: client}
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: client, Tickets: github.IssueTracker{Client: client}, Labels: client, Pulls: client, Trust: trust,
+		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client, Trust: trust,
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,

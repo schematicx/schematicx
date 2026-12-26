@@ -126,4 +126,10 @@ func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticke
 
 func (noIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
 
+func (noIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
+
+func (noIssues) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+	return nil, ticket.ErrUnsupported
+}
+
 func (noIssues) Comment(context.Context, string, string) error { return nil }

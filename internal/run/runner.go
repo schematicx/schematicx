@@ -290,8 +290,8 @@ type Runner struct {
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
 	DesignHosts  []string
 	DesignClient *http.Client
-	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
-	Issues IssueLister
+	// Issues lists the run's repo's tickets for list_issues; nil answers list_issues an error.
+	Issues TicketLister
 	// Tickets rereads the work item's ticket on Retry so the new run gets its title and text as the tracker has them
 	// now, on RefreshIssue, and for the end check, sets the ticket's state on each move and closes it when its PR is
 	// merged at end; nil keeps the stored text on Retry and sets no state.

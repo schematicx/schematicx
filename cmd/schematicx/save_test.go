@@ -212,4 +212,10 @@ func (readyIssue) CreateSubTask(context.Context, string, ticket.NewSubTask) (tic
 
 func (readyIssue) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
 
+func (readyIssue) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
+
+func (readyIssue) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+	return nil, ticket.ErrUnsupported
+}
+
 func (readyIssue) Comment(context.Context, string, string) error { return nil }

@@ -26,9 +26,50 @@ type Tracker interface {
 	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (Ticket, error)
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
 	SubTasks(ctx context.Context, parentKey string) ([]Ticket, error)
+	// AddLabel puts label on the ticket with key; a ticket carrying it already keeps it once. A tracker without labels
+	// answers an error wrapping ErrUnsupported.
+	AddLabel(ctx context.Context, key, label string) error
+	// List returns up to query.Limit tickets of repo in query.States carrying query.Label when it is not "", newest
+	// first. A tracker that cannot list tickets answers an error wrapping ErrUnsupported. A listing may miss a very
+	// recent change.
+	List(ctx context.Context, repo string, query ListQuery) ([]Ticket, error)
 	// Comment posts markdown as a comment on the ticket with key, converted to the tracker's own format. A tracker may
 	// post a retried comment again, so the engine keeps its own record of what it posted.
 	Comment(ctx context.Context, key, markdown string) error
+}
+
+// ListQuery picks the tickets List answers.
+type ListQuery struct {
+	States StateFilter
+	// Label, when not "", picks only the tickets carrying it.
+	Label string
+	// Limit is the most tickets answered.
+	Limit int
+}
+
+// StateFilter picks tickets by their state, one of NotDone, DoneOnly and AnyState.
+type StateFilter string
+
+const (
+	// NotDone picks the tickets to do or in progress.
+	NotDone StateFilter = "not_done"
+	// DoneOnly picks the tickets done.
+	DoneOnly StateFilter = "done"
+	// AnyState picks tickets in every state.
+	AnyState StateFilter = "any"
+)
+
+// Picks reports whether f picks a ticket in state.
+func (f StateFilter) Picks(state State) bool {
+	switch f {
+	case NotDone:
+		return state != Done
+	case DoneOnly:
+		return state == Done
+	case AnyState:
+		return true
+	}
+	return false
 }
 
 // NewSubTask is a sub-task to be created.

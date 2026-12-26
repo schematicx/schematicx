@@ -377,4 +377,10 @@ func (labelledIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) 
 
 func (labelledIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
 
+func (labelledIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
+
+func (labelledIssues) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+	return nil, ticket.ErrUnsupported
+}
+
 func (labelledIssues) Comment(context.Context, string, string) error { return nil }
