@@ -95,6 +95,8 @@ func TestCheckWaits_LeavesOutARequiredReviewerWhoHasNeitherReviewedNorBeenReques
 }
 
 func TestMergePR_StoresThePRsReviewersAsGitHubGivesThemAtTheMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement, which lists merge_pr, and its PR #5 already merged after bob's approval
 	gh := &mergeGitHub{pull: mergePull(branch, "closed", true)}
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
@@ -114,6 +116,8 @@ func carolRequestedChanges() map[string]any {
 }
 
 func TestCheckWaits_StoresANewReviewOfAWorkItemThatNoWaitHolds(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 running at implement with its open PR #5, no wait, bob's approval on it and a watch on every work item
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
 	f := mergePRFixture(t, gh)
@@ -135,6 +139,8 @@ func TestCheckWaits_StoresANewReviewOfAWorkItemThatNoWaitHolds(t *testing.T) {
 }
 
 func TestMergePR_StoresTheReviewersAsGitHubGivesThemOnceItMerged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1's open PR #5, reviewed at its head abc, which merge_pr may merge, and bob's approval arriving with the
 	// merge
 	gh := &mergeGitHub{reviewsAtMerge: []map[string]any{ghReview("bob", "APPROVED", "abc")}}
@@ -153,6 +159,8 @@ func TestMergePR_StoresTheReviewersAsGitHubGivesThemOnceItMerged(t *testing.T) {
 }
 
 func TestCheckWaits_KeepsTheReviewersOfAMergedPRWhenAReviewFollowsTheMerge(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 running at implement with PR #5 merged after bob's approval, a pass that saw it merged, and then
 	// carol's request for changes
 	gh := &mergeGitHub{pull: mergePull(branch, "closed", true)}
@@ -173,6 +181,8 @@ func TestCheckWaits_KeepsTheReviewersOfAMergedPRWhenAReviewFollowsTheMerge(t *te
 }
 
 func TestCheckWaits_LeavesOutAReviewSubmittedAfterTheMergeOnTheFirstPassThatSeesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 running at implement with PR #5 merged at 10:00 after bob's approval, and carol's comment at 10:02,
 	// both on GitHub before any pass
 	gh := &mergeGitHub{pull: mergePull(branch, "closed", true)}
@@ -193,6 +203,8 @@ func TestCheckWaits_LeavesOutAReviewSubmittedAfterTheMergeOnTheFirstPassThatSees
 }
 
 func TestMergePR_KeepsTheReviewersStoredAtTheMergeOnALaterCall(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1's PR #5 already merged after bob's approval, a merge_pr call that stored that, then carol's request
 	// for changes
 	gh := &mergeGitHub{pull: mergePull(branch, "closed", true)}
@@ -245,6 +257,8 @@ func endG1(t *testing.T, s *store.Store) {
 }
 
 func TestCheckWaits_ReadsNothingFromGitHubForAnEndedWorkItemsOpenPR(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 ended while its PR #5 is open with bob requested, and bob's approval on GitHub after the end
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
 	f := mergePRFixture(t, gh)
@@ -277,6 +291,8 @@ func (s endsAfterListing) UnwaitedPullRequests(ctx context.Context) ([]run.Unwai
 }
 
 func TestCheckWaits_ReadsNothingFromGitHubForAWorkItemEndedAfterThePassListedItsPR(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with bob requested on its open PR #5, which ends once the pass has listed it, and PR #5 merged on
 	// GitHub with bob's approval
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}

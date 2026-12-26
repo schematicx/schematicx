@@ -7,6 +7,8 @@ import (
 )
 
 func TestRefreshIssue_TellsTheSubscribersThatTheWorkItemChangedWhenItsTitleChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose issue #7 now has a new title on GitHub, and a watch on every work item
 	f := newFixture(t, "")
 	f.runner.IssueReader = githubClient(t, &issueGitHub{title: "Label the save button", body: "The save button has no label."})
@@ -28,6 +30,8 @@ func TestRefreshIssue_TellsTheSubscribersThatTheWorkItemChangedWhenItsTitleChang
 }
 
 func TestRefreshIssue_PublishesNothingWhenTheIssueTextIsUnchanged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose issue #7 on GitHub has the same title and body, and a watch on every work item
 	f := newFixture(t, "")
 	f.runner.IssueReader = githubClient(t, &issueGitHub{title: "Label the button", body: "The save button has no label."})

@@ -291,6 +291,8 @@ func TestRunOnce_PassesAnthropicAPIKeyToClaude(t *testing.T) {
 }
 
 func TestRunOnce_RunsTheConfiguredCodexCommand(t *testing.T) {
+	t.Parallel()
+
 	// Given a codex station, no codex on PATH and the runner's CodexCommand naming a codex elsewhere
 	f := newFixture(t, "")
 	codexStation(f, "")

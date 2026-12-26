@@ -10,6 +10,8 @@ import (
 )
 
 func TestEvents_DeliversOnlyTheSubscribedWorkItemsEventsInOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given a subscriber to G-1
 	var events run.Events
 	ch, unsubscribe := events.Subscribe("G-1")
@@ -32,6 +34,8 @@ func TestEvents_DeliversOnlyTheSubscribedWorkItemsEventsInOrder(t *testing.T) {
 }
 
 func TestEvents_ClosesASubscriberThatFallsBehindWithoutBlocking(t *testing.T) {
+	t.Parallel()
+
 	// Given a subscriber to G-1 that reads nothing
 	var events run.Events
 	ch, unsubscribe := events.Subscribe("G-1")
@@ -53,6 +57,8 @@ func TestEvents_ClosesASubscriberThatFallsBehindWithoutBlocking(t *testing.T) {
 }
 
 func TestEvents_UnsubscribeClosesTheChannelAndStopsDelivery(t *testing.T) {
+	t.Parallel()
+
 	// Given a subscriber to G-1
 	var events run.Events
 	ch, unsubscribe := events.Subscribe("G-1")
@@ -68,6 +74,8 @@ func TestEvents_UnsubscribeClosesTheChannelAndStopsDelivery(t *testing.T) {
 }
 
 func TestEventsSubscribeAll_DeliversEveryWorkItemsEventsInOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given a subscriber to every work item
 	var events run.Events
 	ch, unsubscribe := events.SubscribeAll()
@@ -89,6 +97,8 @@ func TestEventsSubscribeAll_DeliversEveryWorkItemsEventsInOrder(t *testing.T) {
 }
 
 func TestEventsSubscribeAll_ClosesASubscriberThatFallsBehindWithoutBlocking(t *testing.T) {
+	t.Parallel()
+
 	// Given a subscriber to every work item that reads nothing
 	var events run.Events
 	ch, unsubscribe := events.SubscribeAll()
@@ -110,6 +120,8 @@ func TestEventsSubscribeAll_ClosesASubscriberThatFallsBehindWithoutBlocking(t *t
 }
 
 func TestEventsSubscribeAll_UnsubscribeClosesTheChannelAndStopsDelivery(t *testing.T) {
+	t.Parallel()
+
 	// Given a subscriber to every work item
 	var events run.Events
 	ch, unsubscribe := events.SubscribeAll()
@@ -125,6 +137,8 @@ func TestEventsSubscribeAll_UnsubscribeClosesTheChannelAndStopsDelivery(t *testi
 }
 
 func TestEventsChanged_ReachesOnlyTheSubscribersOfEveryWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a subscriber to every work item and one to G-1
 	var events run.Events
 	all, unsubscribeAll := events.SubscribeAll()
@@ -145,6 +159,8 @@ func TestEventsChanged_ReachesOnlyTheSubscribersOfEveryWorkItem(t *testing.T) {
 }
 
 func TestEventsChanged_DropsTheChangeOnANilEvents(t *testing.T) {
+	t.Parallel()
+
 	// Given no Events
 	var events *run.Events
 

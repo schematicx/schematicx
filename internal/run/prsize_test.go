@@ -206,6 +206,8 @@ func TestMeasureUnmeasured_StoresThePullRequestOnceItsSquashCommitIsOnMain(t *te
 }
 
 func TestMeasureUnmeasured_LeavesAMeasuredPullRequestAsItIs(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #7 measured by a sweep, after which origin's main got another "Add x (#7)" commit
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f.clone)
@@ -229,6 +231,8 @@ func TestMeasureUnmeasured_LeavesAMeasuredPullRequestAsItIs(t *testing.T) {
 }
 
 func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 on other/repo with PR #7, and a configured clone of acme/widgets whose main has "Add x (#7)"
 	f := newFixtureForItem(t, "", workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "other/repo", Issue: 7, Title: "Label the button", Author: "octocat",
@@ -249,6 +253,8 @@ func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T
 }
 
 func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, after which origin is gone
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f.clone)

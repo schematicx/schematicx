@@ -170,6 +170,8 @@ func TestPause_HoldsAWorkItemAPassListedBeforeThePause(t *testing.T) {
 }
 
 func TestAdmit_CallsNothingWhilePausedAndReportsItAdmittedNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given a paused runner
 	f := newFixture(t, "")
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
@@ -258,6 +260,8 @@ func factoryEvents(t *testing.T, s *store.Store) []run.FactoryEvent {
 }
 
 func TestPause_RefusesASecondPauseAndKeepsTheFirst(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner paused by ops for updating
 	f := newFixture(t, "")
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
@@ -278,6 +282,8 @@ func TestPause_RefusesASecondPauseAndKeepsTheFirst(t *testing.T) {
 }
 
 func TestPause_StoresAPausedEventWithTheConnectionAndReason(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner that is not paused
 	f := newFixture(t, "")
 
@@ -294,6 +300,8 @@ func TestPause_StoresAPausedEventWithTheConnectionAndReason(t *testing.T) {
 }
 
 func TestPause_ARefusedPauseStoresNoEvent(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner paused by ops for updating
 	f := newFixture(t, "")
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
@@ -311,6 +319,8 @@ func TestPause_ARefusedPauseStoresNoEvent(t *testing.T) {
 }
 
 func TestPause_AFailingStoreLeavesTheFactoryNotPaused(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner whose store fails to add a factory event
 	failure := errors.New("disk full")
 	f := newFaultFixture(t, func(fs *faultStore) {
@@ -330,6 +340,8 @@ func TestPause_AFailingStoreLeavesTheFactoryNotPaused(t *testing.T) {
 }
 
 func TestResume_StoresAResumedEventWithTheConnectionAndReason(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner paused by ops
 	f := newFixture(t, "")
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
@@ -352,6 +364,8 @@ func TestResume_StoresAResumedEventWithTheConnectionAndReason(t *testing.T) {
 }
 
 func TestResume_ReturnsThePauseItEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner paused by ops at now
 	f := newFixture(t, "")
 	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
@@ -372,6 +386,8 @@ func TestResume_ReturnsThePauseItEnds(t *testing.T) {
 }
 
 func TestResume_RefusesARunnerThatIsNotPausedAndStoresNoEvent(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner that is not paused
 	f := newFixture(t, "")
 
@@ -391,6 +407,8 @@ func TestResume_RefusesARunnerThatIsNotPausedAndStoresNoEvent(t *testing.T) {
 }
 
 func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
+	t.Parallel()
+
 	// Given a runner paused by ops whose store then fails to add a factory event
 	failure := errors.New("disk full")
 	failing := false
@@ -455,6 +473,8 @@ func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueue
 }
 
 func TestPaused_ANewRunnerIsNotPaused(t *testing.T) {
+	t.Parallel()
+
 	// Given a newly made runner
 	f := newFixture(t, "")
 

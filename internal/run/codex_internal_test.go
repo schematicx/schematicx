@@ -8,6 +8,8 @@ import (
 )
 
 func TestCodexArgs_ResumesTheThreadBeforeTheStdinPrompt(t *testing.T) {
+	t.Parallel()
+
 	// Given a run's MCP URL, a 90 second limit, a model and a thread
 	url, limit, model, thread := "http://127.0.0.1:4600/mcp/abc", 90*time.Second, "gpt-5-codex", "t-1"
 

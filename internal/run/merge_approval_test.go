@@ -304,6 +304,8 @@ func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *te
 }
 
 func TestMergePR_TellsASpawnedRunThatNothingHoldsItForAnApproval(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo whose repo.yaml says review: person_approval, and G-1's PR #5 with no review
 	f, _ := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 

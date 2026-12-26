@@ -8,6 +8,8 @@ import (
 )
 
 func TestAddWorktree_GivesUpAtItsTimeLimitWhileAnotherRunHoldsTheClone(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone whose git calls another run holds, and a run whose time limit has passed
 	clone := t.TempDir()
 	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))

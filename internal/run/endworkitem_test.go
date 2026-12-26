@@ -134,6 +134,8 @@ func TestEndWorkItem_PublishesTheDoneEntryAndTheDoneStatus(t *testing.T) {
 }
 
 func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run of implement 1, and its issue #7 closed
 	f := newFixture(t, "")
 	server := httptest.NewServer(endGitHub{issueState: "closed"})

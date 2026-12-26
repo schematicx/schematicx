@@ -384,6 +384,8 @@ func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *t
 }
 
 func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t *testing.T) {
+	t.Parallel()
+
 	// Given a run of G-1 that read old000, its PR #12 now at abc123, and a read_pr call canceled while its write waits
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -616,6 +618,8 @@ func TestReadPR_CutsAReviewTextLongerThan20000Characters(t *testing.T) {
 }
 
 func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		github  *readPRGitHub
@@ -648,6 +652,8 @@ func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testin
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a run of G-1 that read old000, its PR #12 at abc123, a token whose login GitHub does not name, and
 			// the case's reviews
 			f := readPRFixture(t, tt.github)
