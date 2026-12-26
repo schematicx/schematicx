@@ -7,6 +7,8 @@ import (
 )
 
 func TestSlugFor_FormsALowercaseSlugOrFallsBackToIssue(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name, title, want string
 	}{
@@ -20,6 +22,8 @@ func TestSlugFor_FormsALowercaseSlugOrFallsBackToIssue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the title tt.title
 
 			// When making its slug
@@ -34,6 +38,8 @@ func TestSlugFor_FormsALowercaseSlugOrFallsBackToIssue(t *testing.T) {
 }
 
 func TestSlugFor_IsAtMost30CharactersAndDoesNotEndInADash(t *testing.T) {
+	t.Parallel()
+
 	// Given a title whose 30th character falls right after a word
 	title := strings.Repeat("abcd ", 10)
 
@@ -47,6 +53,8 @@ func TestSlugFor_IsAtMost30CharactersAndDoesNotEndInADash(t *testing.T) {
 }
 
 func TestBranchFor_IsTheSchematicxPrefixTheRefAndTheSlug(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 titled "Label the button"
 
 	// When naming its branch
@@ -59,6 +67,8 @@ func TestBranchFor_IsTheSchematicxPrefixTheRefAndTheSlug(t *testing.T) {
 }
 
 func TestFindBranch_DoesNotTakeTheBranchOfARefThatSharesItsStart(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone whose only work item branch is G-12's
 	clone := t.TempDir()
 	for _, args := range [][]string{
@@ -86,6 +96,8 @@ func TestFindBranch_DoesNotTakeTheBranchOfARefThatSharesItsStart(t *testing.T) {
 }
 
 func TestFindBranch_SkipsTheBranchesOfSpawnedAgents(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone with G-1's branch and, sorting before it, branches of its spawned implement and review agents
 	clone := t.TempDir()
 	for _, args := range [][]string{
@@ -111,6 +123,8 @@ func TestFindBranch_SkipsTheBranchesOfSpawnedAgents(t *testing.T) {
 }
 
 func TestBranchFor_PutsIssueBeforeASlugShapedLikeASpawnsBranch(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 titled like a spawn's branch
 
 	// When naming its branch

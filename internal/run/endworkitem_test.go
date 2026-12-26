@@ -41,7 +41,7 @@ func endFixture(t *testing.T, gh endGitHub) fixture {
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	f.runner.Pulls, f.runner.IssueReader = client, client
-	fakeClaudeScript(t, "exit 1")
+	fakeClaudeScript(t, f.runner, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -49,6 +49,8 @@ func endFixture(t *testing.T, gh endGitHub) fixture {
 }
 
 func TestEndWorkItem_RefusesNamingBothChecksWhenThePRAndTheIssueAreOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, with its PR #5 open and its issue #7 open
 	f := endFixture(t, endGitHub{pull: ghPull(5, "open", false), issueState: "open"})
 	setPR(t, f, 5)
@@ -68,6 +70,8 @@ func TestEndWorkItem_RefusesNamingBothChecksWhenThePRAndTheIssueAreOpen(t *testi
 }
 
 func TestEndWorkItem_EndsAWorkItemWhosePRIsMerged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, with its PR #5 merged and its issue #7 still open
 	f := endFixture(t, endGitHub{pull: ghPull(5, "closed", true), issueState: "open"})
 	setPR(t, f, 5)
@@ -86,6 +90,8 @@ func TestEndWorkItem_EndsAWorkItemWhosePRIsMerged(t *testing.T) {
 }
 
 func TestEndWorkItem_EndsAWorkItemWithoutAPRWhoseIssueIsClosed(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, with no PR and its issue #7 closed
 	f := endFixture(t, endGitHub{issueState: "closed"})
 
@@ -103,6 +109,8 @@ func TestEndWorkItem_EndsAWorkItemWithoutAPRWhoseIssueIsClosed(t *testing.T) {
 }
 
 func TestEndWorkItem_PublishesTheDoneEntryAndTheDoneStatus(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed and whose issue #7 is closed, and a subscriber to G-1
 	f := endFixture(t, endGitHub{issueState: "closed"})
 	f.runner.Events = &run.Events{}
@@ -134,6 +142,8 @@ func TestEndWorkItem_PublishesTheDoneEntryAndTheDoneStatus(t *testing.T) {
 }
 
 func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run of implement 1, and its issue #7 closed
 	f := newFixture(t, "")
 	server := httptest.NewServer(endGitHub{issueState: "closed"})

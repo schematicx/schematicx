@@ -34,7 +34,7 @@ func TestRunOnce_KeepsTheIdentitiesTokenEnvOutOfTheAgentsEnvironment(t *testing.
 				env = func() []string { return called().env }
 			} else {
 				out := filepath.Join(t.TempDir(), "env")
-				fakeClaude(t, "env > '"+out+"'")
+				fakeClaude(t, f.runner, "env > '"+out+"'")
 				env = func() []string {
 					data, err := os.ReadFile(out)
 					if err != nil {

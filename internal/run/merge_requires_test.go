@@ -16,6 +16,8 @@ func withoutConditions(f fixture) {
 }
 
 func TestMergePR_RefusesWhenTheMergeStationsExitHasNoRequires(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo the factory merges without a review, and implement's exit to end with requires left out
 	f, gh := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
 	withoutExitConditions(f)
@@ -35,6 +37,8 @@ func TestMergePR_RefusesWhenTheMergeStationsExitHasNoRequires(t *testing.T) {
 }
 
 func TestMergePR_RefusesWhenTheMergeStationHasNoExitToJudge(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo the factory merges without a review, and implement leading to build or verify, neither of them end
 	f, gh := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
 	f.runner.Definition.Current().Factories[0].Stations[0].Next = definition.Next{
@@ -57,6 +61,8 @@ func TestMergePR_RefusesWhenTheMergeStationHasNoExitToJudge(t *testing.T) {
 }
 
 func TestMergePR_CountsNoOutsideReviewersApprovalAsAPersons(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, coderabbit an outside reviewer whose login is trusted, and only
 	// coderabbit's approval of the head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -77,6 +83,8 @@ func TestMergePR_CountsNoOutsideReviewersApprovalAsAPersons(t *testing.T) {
 }
 
 func TestCheckWaits_KeepsAnApprovalHoldWhenOnlyAnOutsideReviewerApproves(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, coderabbit an outside reviewer whose login is trusted, and
 	// then coderabbit's approval of the head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -95,6 +103,8 @@ func TestCheckWaits_KeepsAnApprovalHoldWhenOnlyAnOutsideReviewerApproves(t *test
 }
 
 func TestMergePR_MergesAnApprovedPRWithAnOpenThreadWhenItsExitDoesNotRequireAnsweredThreads(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, requires: {} on the exit to end, alice's approval of the head abc,
 	// and her open thread on made.txt:1
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -116,6 +126,8 @@ func TestMergePR_MergesAnApprovedPRWithAnOpenThreadWhenItsExitDoesNotRequireAnsw
 }
 
 func TestCheckWaits_KeepsAnApprovalHoldOnAnOpenThreadWhenTheExitDoesNotRequireAnsweredThreads(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval with requires: {} on the exit to end, and alice then
 	// posting a COMMENTED review with an open thread
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")

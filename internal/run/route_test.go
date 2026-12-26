@@ -54,14 +54,14 @@ func to(name string) definition.Next { return definition.Next{Station: name} }
 
 // scriptedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful
 // stream. It returns a reader of the station each start was at, read from its prompt.
-func scriptedClaude(t *testing.T, scripts ...string) func() []string {
+func scriptedClaude(t *testing.T, runner *run.Runner, scripts ...string) func() []string {
 	t.Helper()
 	out := t.TempDir()
 	var cases strings.Builder
 	for i, s := range scripts {
 		cases.WriteString(strconv.Itoa(i+1) + ")\n" + s + "\n;;\n")
 	}
-	fakeClaudeScript(t, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
+	fakeClaudeScript(t, runner, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
 prompt=; prev=
 for a in "$@"; do [ "$prev" = -p ] && prompt=$a; prev=$a; done
 printf '%s' "$prompt" | head -n 1 > '`+out+`/'$n
@@ -114,10 +114,12 @@ func visitsOf(t *testing.T, f fixture, number int) []visit {
 }
 
 func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at station a of a factory a → b → c → end, and a claude that finishes at every station
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(run.End)))
-	started := scriptedClaude(t, "finish_ok", "finish_ok", "finish_ok")
+	started := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -146,6 +148,8 @@ func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
 }
 
 func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit(t *testing.T) {
+	t.Parallel()
+
 	for _, names := range [][3]string{{"build", "review", "merge"}, {"make_it", "look_over", "ship_it"}} {
 		build, review, merge := names[0], names[1], names[2]
 		t.Run(build, func(t *testing.T) {
@@ -158,7 +162,7 @@ func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit
 			f.runner.Events = &run.Events{}
 			events, stop := f.runner.Events.Subscribe("G-1")
 			defer stop()
-			scriptedClaude(t, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"), "finish_ok")
+			scriptedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"), "finish_ok")
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -216,10 +220,12 @@ func drain(events <-chan run.Event) []run.Event {
 }
 
 func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 that went from a to b, whose agent at b failed
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
-	scriptedClaude(t, "finish_ok", "exit 1")
+	scriptedClaude(t, f.runner, "finish_ok", "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -238,6 +244,8 @@ func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
 }
 
 func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
+	t.Parallel()
+
 	// Given MaxWorking 1, G-1 at a of a factory a → b → end, G-2 admitted after it at a, and a claude that logs when
 	// it starts and when it is about to exit
 	f := newFixture(t, "")
@@ -253,7 +261,7 @@ func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 	f.runner.MaxWorking = 1
 	log := filepath.Join(t.TempDir(), "log")
 	logged := "echo start >> '" + log + "'\nfinish_ok\necho end >> '" + log + "'"
-	scriptedClaude(t, logged, logged, logged, logged)
+	scriptedClaude(t, f.runner, logged, logged, logged, logged)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -278,11 +286,13 @@ func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 }
 
 func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a of a factory a → b → end, and a claude that commits a file at a and copies it out at b
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
 	seen := filepath.Join(t.TempDir(), "seen")
-	scriptedClaude(t,
+	scriptedClaude(t, f.runner,
 		"echo from-a > handed.txt && git add handed.txt && "+
 			"git -c user.name=test -c user.email=test commit --quiet -m handed || exit 1\nfinish_ok",
 		"cp handed.txt '"+seen+"'\nfinish_ok")
@@ -303,13 +313,15 @@ func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *tes
 }
 
 func TestRunOnce_TheNextStationsIssueEntryCarriesTheLabelTheWorkItemEnteredOn(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a, which starts on the label ready, of a factory a → b → end, where b starts on no label
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
 	f.runner.Events = &run.Events{}
 	events, stop := f.runner.Events.Subscribe("G-1")
 	defer stop()
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -364,6 +376,8 @@ func (s moveHeldStore) FinishRunAndMove(ctx context.Context, runID int64, last r
 }
 
 func TestRunOnce_PublishesTheMoveBeforeTheNextStationsRunPublishesAnything(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a of a factory a → b → end with a spare working slot, and a store that, right after the move
 	// commits, wakes the runner and holds back the move's events until b's run published its issue entry
 	f := newFixture(t, "")
@@ -374,7 +388,7 @@ func TestRunOnce_PublishesTheMoveBeforeTheNextStationsRunPublishesAnything(t *te
 	f.runner.Store = moveHeldStore{Store: f.store, runner: f.runner, events: barrier}
 	events, stop := f.runner.Events.Subscribe("G-1")
 	defer stop()
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

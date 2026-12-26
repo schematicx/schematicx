@@ -32,6 +32,8 @@ func keepIdentityVerdict(t *testing.T, f fixture, identity, verdict string) {
 }
 
 func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsIdentityHasNotApproved(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at approve, whose exit requires altair's approval, and alice's approval of the head
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
@@ -46,6 +48,8 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsIdentityHasNot
 }
 
 func TestCheckWaits_MovesFromAnApprovalWaitStationOnceItsExitsIdentityApprovedToo(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at approve, whose exit requires altair's approval, alice's approval of the head, and altair's
 	// approval kept in the store
 	gh := &approvalGitHub{}
@@ -64,6 +68,8 @@ func TestCheckWaits_MovesFromAnApprovalWaitStationOnceItsExitsIdentityApprovedTo
 }
 
 func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsConditionsCannotBeRead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at approve, whose exit requires answered threads, alice's approval of the head, and a GitHub
 	// that cannot answer for the review threads
 	gh := &approvalGitHub{}
@@ -79,6 +85,8 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsConditionsCann
 }
 
 func TestCheckWaits_KeepsAPRMergedWaitStationWaitingOnTheMergeWhileItsExitsIdentityHasNotApproved(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at merge, a wait station for pr_merged whose exit requires altair's approval, and PR #12
 	// merged
 	gh := &prGitHub{}
@@ -95,6 +103,8 @@ func TestCheckWaits_KeepsAPRMergedWaitStationWaitingOnTheMergeWhileItsExitsIdent
 }
 
 func TestCheckWaits_MovesFromAPRMergedWaitStationOnceThePRMergedAndItsExitsIdentityApproved(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 waiting at merge, a wait station for pr_merged whose exit requires altair's approval, altair's
 	// approval kept in the store, and PR #12 merged
 	gh := &prGitHub{}

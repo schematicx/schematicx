@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -38,7 +39,7 @@ func startHangingRun(t *testing.T, f fixture, script string) <-chan error {
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
-	fakeClaudeScript(t, script+"\necho started > '"+started+"'\nexec sleep 60")
+	fakeClaudeScript(t, f.runner, script+"\necho started > '"+started+"'\nexec sleep 60")
 	ran := make(chan error, 1)
 	go func() { ran <- f.runner.RunOnce(t.Context()) }()
 	if _, err := os.ReadFile(started); err != nil {
@@ -52,6 +53,8 @@ func stopHistoryEntry(reason string) *workitem.HistoryEntry {
 }
 
 func TestStopRun_ReportsTheStoresErrorWhenStoringTheStoppedRunFails(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent is running, and a store whose first EndRunWithHistory fails
 	f := newFaultFixture(t, failingEndOnce)
 	ran := startHangingRun(t, f, "")
@@ -71,6 +74,8 @@ func TestStopRun_ReportsTheStoresErrorWhenStoringTheStoppedRunFails(t *testing.T
 }
 
 func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRetried(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run was stopped while the store failed to end it, so it is still running
 	f := newFaultFixture(t, failingEndOnce)
 	ran := startHangingRun(t, f, "")
@@ -106,6 +111,8 @@ func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRet
 }
 
 func TestStopRun_AnswersEndedFirstForARunWhoseAgentFinishedBeforeTheStop(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent has called finish and is still running
 	f := newFixture(t, "")
 	ran := startHangingRun(t, f, "finish_ok")
@@ -124,6 +131,8 @@ func TestStopRun_AnswersEndedFirstForARunWhoseAgentFinishedBeforeTheStop(t *test
 }
 
 func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCommandStarts(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run is stopped once its worktree is added and before its claude starts
 	var runner *run.Runner
 	stopped := make(chan error, 1)
@@ -142,7 +151,7 @@ func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCom
 		}
 	})
 	runner = f.runner
-	fakeClaudeScript(t, "exec sleep 60")
+	fakeClaudeScript(t, f.runner, "exec sleep 60")
 
 	// When the run goes
 	ranErr := f.runner.RunOnce(t.Context())
@@ -168,13 +177,12 @@ func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCom
 }
 
 func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testing.T) {
-	// Given G-1 and a claude on PATH whose interpreter does not exist
+	t.Parallel()
+
+	// Given G-1 and a claude whose interpreter does not exist
 	f := newFixture(t, "")
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/nonexistent/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	f.runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, f.runner.ClaudeCommand, "#!/nonexistent/sh\n")
 
 	// When the run goes
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -190,6 +198,8 @@ func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testi
 }
 
 func TestActiveRuns_LeavesOutARunWhoseAgentExitedWhileTheStoreFailedToEndIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent is running, and a store whose first EndRunWithHistory fails
 	f := newFaultFixture(t, failingEndOnce)
 	ran := startHangingRun(t, f, "")

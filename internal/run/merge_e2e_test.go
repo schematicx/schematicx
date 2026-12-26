@@ -41,13 +41,15 @@ func mergeLineFixture(t *testing.T, reviewHead string) (fixture, *mergeGitHub, *
 // reviewThenMerge runs G-1's review, which reads PR #5 and passes, then its merge agent, which calls merge_pr.
 func reviewThenMerge(t *testing.T, f fixture, gh *mergeGitHub) {
 	t.Helper()
-	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok")
+	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok")
 	runOnce(t, f.runner)
 	gh.setPull(mergePull(branch, "open", false))
 	runOnce(t, f.runner)
 }
 
 func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with PR #5 at head abc, approved by a person with green checks
 	f, gh, subs, labels := mergeLineFixture(t, "abc")
 
@@ -70,9 +72,11 @@ func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T)
 }
 
 func TestMergeStation_MergesAHeadPushedAfterTheReviewOnceAPersonApprovesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with PR #5 at an earlier head old, and a person's approval and green checks at abc
 	f, gh, subs, labels := mergeLineFixture(t, "old")
-	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok",
+	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok",
 		"tool merge_pr '{}'\nfinish_ok")
 
 	// When the review agent passes old, merge is held for an approval at old, and the PR's head then moves to abc
@@ -92,6 +96,8 @@ func TestMergeStation_MergesAHeadPushedAfterTheReviewOnceAPersonApprovesIt(t *te
 }
 
 func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with PR #5 at head abc in a repo the factory may merge without approval, its test check
 	// running on the first read and failed on the next, and a merge station whose check_failed outcome leads to build
 	pull := mergePull(branch, "open", false)
@@ -118,7 +124,7 @@ func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *tes
 		definition.Station{Name: "build", Next: to("review")},
 	)
 	setPR(t, f, 5)
-	scriptedClaude(t, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'",
+	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'",
 		"tool merge_pr '{}'\n"+finishWith("check_failed"))
 
 	// When the review agent passes, the merge agent's merge_pr finds the check running, the runner checks the waits

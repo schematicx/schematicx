@@ -74,6 +74,8 @@ func openThreadOnSecondPage() threadPages {
 }
 
 func TestMergePR_RefusesNamingAnOpenThreadOnTheSecondPageOfReviewThreads(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, alice's approval of the head abc, a first page of 100 threads all
 	// resolved or answered, and her open thread on later.txt:7 on the second page
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -95,6 +97,8 @@ func TestMergePR_RefusesNamingAnOpenThreadOnTheSecondPageOfReviewThreads(t *test
 }
 
 func TestMergePR_RefusesWithoutMergingWhenTheSecondPageOfReviewThreadsFails(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, alice's approval of the head abc, a first page of 100 threads all
 	// resolved or answered, and GitHub failing the second page
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -118,6 +122,8 @@ func TestMergePR_RefusesWithoutMergingWhenTheSecondPageOfReviewThreadsFails(t *t
 }
 
 func TestCheckWaits_BringsAPRHeldForApprovalBackWhenTheOpenThreadIsOnTheSecondPage(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, and alice then posting a COMMENTED review, with a first page
 	// of 100 threads all resolved or answered and her open thread on the second page
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")

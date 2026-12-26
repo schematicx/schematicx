@@ -118,7 +118,7 @@ func TestRunOnce_AReturnVisitToAStationNowOnCodexStartsAFreshExecWhenItsEarlierV
 	// build then moved to codex before the review was retried and sent G-1 back
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	recordedClaude(t, "finish_ok", "exit 1", finishWith("changes"), finishWith("pass"))
+	recordedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), finishWith("pass"))
 	starts := countingCodex(t, "finish_ok\n"+codexStream(t))
 	runOnce(t, f.runner)
 	onProvider(f, "build", definition.ProviderCodex)
@@ -151,7 +151,7 @@ func TestRunOnce_AReturnVisitToAStationNowOnClaudeStartsFreshWhenItsEarlierVisit
 	buildAndReview(t, f, "resume")
 	onProvider(f, "build", definition.ProviderCodex)
 	countingCodex(t, "finish_ok\n"+codexStream(t))
-	starts := recordedClaude(t, "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	starts := recordedClaude(t, f.runner, "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
 	onProvider(f, "build", definition.ProviderClaude)
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {

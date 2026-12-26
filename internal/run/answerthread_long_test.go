@@ -19,6 +19,8 @@ func lengthenThread(gh *answerThreadGitHub, i int) {
 }
 
 func TestAnswerThread_PostsTheReplyOnAThreadOf150Comments(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 150 comments
 	gh := newAnswerThreadGitHub("open", false)
 	lengthenThread(gh, 0)
@@ -40,6 +42,8 @@ func TestAnswerThread_PostsTheReplyOnAThreadOf150Comments(t *testing.T) {
 }
 
 func TestAnswerThread_PostsOnceWhenCalledTwiceWithTheSameTextOnAThreadOfMoreThan100Comments(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 150 comments
 	gh := newAnswerThreadGitHub("open", false)
 	lengthenThread(gh, 0)
@@ -60,6 +64,8 @@ func TestAnswerThread_PostsOnceWhenCalledTwiceWithTheSameTextOnAThreadOfMoreThan
 }
 
 func TestAnswerThread_PostsADifferentTextAfterAnEarlierAnswerOnAThreadOfMoreThan100Comments(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_1 holding 150 comments
 	gh := newAnswerThreadGitHub("open", false)
 	lengthenThread(gh, 0)
@@ -81,6 +87,8 @@ func TestAnswerThread_PostsADifferentTextAfterAnEarlierAnswerOnAThreadOfMoreThan
 }
 
 func TestAnswerThread_WithResolvePostsAndResolvesOnceOnABotThreadOfMoreThan100Comments(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing answer_thread whose work item's open PR #12 has PRRT_2, started by a bot, holding 150
 	// comments
 	gh := newAnswerThreadGitHub("open", false)
@@ -105,6 +113,8 @@ func TestAnswerThread_WithResolvePostsAndResolvesOnceOnABotThreadOfMoreThan100Co
 }
 
 func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheEarlierAnswerIsPushedOutOfTheLast100(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose bot thread PRRT_2 gets 150 reviewer comments right after the run answers it with "Fixed."
 	gh := newAnswerThreadGitHub("open", false)
 	gh.afterReply = map[string]any{"id": "L", "author": map[string]any{"login": "alice"}, "body": "Still broken."}
@@ -128,6 +138,8 @@ func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenTheEarlierAnswerIsPu
 }
 
 func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenALostAnswerIsPushedOutOfTheLast100(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose bot thread PRRT_2 holds factory-bot's answer "Fixed.", posted by a call whose response was
 	// lost, and then 150 reviewer comments
 	gh := newAnswerThreadGitHub("open", false)
@@ -158,6 +170,8 @@ func TestAnswerThread_WithResolveNeitherPostsNorResolvesWhenALostAnswerIsPushedO
 }
 
 func TestAnswerThread_IsRefusedAndPostsNothingWhenALongThreadsCommentsCannotBeReadWhole(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #12 whose thread PRRT_1 holds 150 comments, the whole of which GitHub cannot answer
 	gh := newAnswerThreadGitHub("open", false)
 	lengthenThread(gh, 0)

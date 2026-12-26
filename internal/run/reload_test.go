@@ -70,11 +70,13 @@ func (l liveDefinition) pollOnce(t *testing.T) {
 }
 
 func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement of a live definition where implement ends, changed on disk to go next to a missing station
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, run.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: missing\n---\nAt station implement.\n")
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 
 	// When a poll pass runs and then the runner runs once
 	live.pollOnce(t)
@@ -95,11 +97,13 @@ func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testi
 }
 
 func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement of a live definition where implement ends, changed on disk to go next to review
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, run.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: review\n---\nAt station implement.\n")
-	scriptedClaude(t, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
 	// When a poll pass runs and then the same runner runs once
 	live.pollOnce(t)
@@ -118,6 +122,8 @@ func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
 }
 
 func TestRunOnce_FailsAWorkItemAtAStationRemovedFromTheDefinition(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 queued at review of a live definition, whose review is then removed from disk with implement ending
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, "review")
@@ -126,7 +132,7 @@ func TestRunOnce_FailsAWorkItemAtAStationRemovedFromTheDefinition(t *testing.T) 
 	if err := os.Remove(filepath.Join(live.dir, "factories", "gizmo", "stations", "review.md")); err != nil {
 		t.Fatal(err)
 	}
-	scriptedClaude(t, "finish_ok")
+	scriptedClaude(t, f.runner, "finish_ok")
 
 	// When a poll pass runs and then the runner runs once
 	live.pollOnce(t)

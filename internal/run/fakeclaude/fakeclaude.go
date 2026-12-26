@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -107,6 +108,19 @@ prompt=$(cat '` + record + `/stdin')
 finish() { tool finish "$1" "$2"; }
 finish_ok() { finish '` + OKFinishArgs + `'; }
 `
+}
+
+// WriteExecutable writes an executable file at path holding body.
+func WriteExecutable(t testing.TB, path, body string) {
+	t.Helper()
+	// A process forked while the file is open for writing would hold that descriptor until its exec, and running the
+	// file then fails with "text file busy". Holding ForkLock keeps forks of parallel tests out of that window.
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(body), 0o755) //nolint:gosec // the file is a test's own script and must be run
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Post posts one JSON-RPC body to an MCP endpoint, never through a proxy.
