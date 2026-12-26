@@ -57,7 +57,8 @@
   margin: 0 max(clamp(0px, (100% - 280px) / 2, 16px), (100% - 700px) / 2);
   padding: 18px 0 30px;
 }
-.list-page.is-page {
+.list-page.is-page,
+.list-page.pr-page {
   --font-ui: "Geist List", "Geist", "Geist Variable", system-ui, sans-serif;
   --mono: "Geist Mono List", "Geist Mono", "Geist Mono Variable", ui-monospace, monospace;
   font-family: var(--font-ui);
@@ -804,4 +805,10 @@
 }
 .is-repo {
   color: var(--t2);
+}
+
+/* Pull requests rows: the Work items row, with the PR glyph on the title's line. */
+.pr-row .list-glyph {
+  align-self: flex-start;
+  margin-top: 1px;
 }

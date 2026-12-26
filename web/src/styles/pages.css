@@ -57,7 +57,8 @@
   margin: 0 max(clamp(0px, (100% - 280px) / 2, 16px), (100% - 700px) / 2);
   padding: 18px 0 30px;
 }
-.list-page.is-page {
+.list-page.is-page,
+.list-page.pr-page {
   --font-ui: "Geist List", "Geist", "Geist Variable", system-ui, sans-serif;
   --mono: "Geist Mono List", "Geist Mono", "Geist Mono Variable", ui-monospace, monospace;
   font-family: var(--font-ui);
@@ -171,10 +172,6 @@
   font-size: 11px;
   color: var(--t4);
   white-space: nowrap;
-}
-.list-chev {
-  font-size: 14px;
-  color: var(--t4);
 }
 .is-search {
   margin-left: auto;
@@ -491,16 +488,6 @@
 .list-glyph.pr-merged {
   color: var(--pr-merged);
 }
-.list-diff {
-  font-size: 11px;
-  font-family: var(--mono);
-  color: var(--t4);
-  white-space: nowrap;
-}
-.list-age.fixed {
-  width: 30px;
-  text-align: right;
-}
 .page-sub {
   font-size: 13px;
   line-height: 16px;
@@ -804,4 +791,10 @@
 }
 .is-repo {
   color: var(--t2);
+}
+
+/* Pull requests rows: the Work items row, with the PR glyph on the title's line. */
+.pr-row .list-glyph {
+  align-self: flex-start;
+  margin-top: 1px;
 }
