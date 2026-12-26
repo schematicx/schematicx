@@ -641,7 +641,7 @@ describe("the Inbox across factories", () => {
 describe("the Inbox pickers in the address", () => {
   const WORLD = [
     item("B-57", { factory: "bugs", station: "triage", status: "needs-input", title: "Crash", startedAt: at(T0 - 1_000) }),
-    item("B-58", { factory: "bugs", station: "fix", status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 9, title: "Merge me" }),
+    item("B-58", { factory: "bugs", station: "fix", status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 9, title: "Snap merge on bugs" }),
     item("C-42", { station: "build", status: "needs-input", waitingOn: "github", waitingFor: "person_approval", waitingPr: 8, title: "Approve snap" }),
     item("C-43", { station: "build", status: "needs-input", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 7, title: "Merge snap" }),
     item("C-44", { station: "spec", status: "failed", title: "Snap failed" }),

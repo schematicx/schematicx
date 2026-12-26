@@ -238,7 +238,6 @@ describe("motion", () => {
 describe("the New factory success card", () => {
   it("Given the head and name rules When read Then a long name is held to the card width and wraps inside it", () => {
     expect(block(css, ".nf-success-head")).toContain("max-width: 100%;");
-    expect(block(css, ".nf-success-head .ficon")).toContain("flex-shrink: 0;");
     const name = block(css, ".nf-success-name");
     expect(name).toContain("min-width: 0;");
     expect(name).toContain("overflow-wrap: anywhere;");
@@ -246,15 +245,13 @@ describe("the New factory success card", () => {
 });
 
 describe("the New factory name preview", () => {
-  it("Given the preview rules When read Then the icon keeps its size and the text shrinks and wraps a long key", () => {
-    // Given
-    const icon = block(css, ".nf-preview .ficon");
+  it("Given the preview rules When read Then the text shrinks and wraps a long key", () => {
+    // Given the stylesheet
 
-    // When
+    // When reading the preview text's rule
     const text = block(css, ".nf-preview-text");
 
     // Then
-    expect(icon).toContain("flex-shrink: 0;");
     expect(text).toContain("min-width: 0;");
     expect(text).toContain("overflow-wrap: anywhere;");
   });

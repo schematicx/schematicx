@@ -673,7 +673,7 @@
 .row-item > .is-row .list-chev {
   display: none;
 }
-/* Activity rows put their floor on the first line, so the issue link sits on that line too. */
+/* An Activity row can run to several lines, so the issue link stays level with its first. */
 .row-item:has(> .ac-row) {
   align-items: flex-start;
   box-shadow: none;

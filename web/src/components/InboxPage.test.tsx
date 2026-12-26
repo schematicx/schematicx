@@ -209,6 +209,16 @@ describe("InboxPage", () => {
       expect(items).toEqual(["All 3", "Answer 1", "Merge 1", "Failed 1"]);
     });
 
+    it("Given Floor core and the Asks menu open When shown Then All and each ask count core's work items only", () => {
+      // When
+      showRoute({ ...INBOX_START, floor: "core", menu: "ask" });
+
+      // Then
+      const menu = screen.getByTestId("inbox-ask-menu");
+      const items = [...menu.querySelectorAll(".fr-item")].map((item) => `${item.querySelector(".fr-name")?.textContent} ${item.querySelector(".fr-n")?.textContent}`);
+      expect(items).toEqual(["All 2", "Answer 1", "Failed 1"]);
+    });
+
     it("Given the Asks menu open When Merge is chosen Then the page reports Asks Merge with the menu closed", () => {
       // Given
       const onRoute = showRoute({ ...INBOX_START, q: "x", menu: "ask" });

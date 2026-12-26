@@ -61,6 +61,31 @@ describe("inboxItems", () => {
     expect(item?.line).not.toContain("Prorate");
   });
 
+  it("Given a merge wait at Merge on a work item with no PR yet When the item is derived Then the line says it waits for a PR", () => {
+    // Given
+    const tickets = core(ticket(7, "needs-input", { currentStation: "merge", currentTitle: "Merge", waitingOn: "github", waitingFor: "pr_merged" }));
+
+    // When
+    const [item] = inboxItems(tickets);
+
+    // Then
+    expect(item?.line).toBe("Merge · Waiting for a PR");
+  });
+
+  it("Given a merge wait on a work item with no PR yet When searching for waiting for a PR Then it is found", () => {
+    // Given
+    const tickets = core(
+      ticket(7, "needs-input", { currentStation: "merge", currentTitle: "Merge", waitingOn: "github", waitingFor: "pr_merged" }),
+      ticket(3, "needs-input", { waitingOn: "person" }),
+    );
+
+    // When
+    const items = inboxItems(tickets, "waiting for a pr");
+
+    // Then
+    expect(items.map((i) => i.workItem.number)).toEqual([7]);
+  });
+
   it("Given a failed ticket whose second Review agent stopped When the item is derived Then the line names Review (2)", () => {
     // Given
     const tickets = core(ticket(7, "failed", {
@@ -118,6 +143,17 @@ describe("inboxItems", () => {
 
       // Then
       expect(item?.line).toBe("Build · Waiting for your reply");
+    });
+
+    it("Given the UX probe it spawned asks while the work item keeps a wait on its PR's merge When viewed Then it is under Answer", () => {
+      // Given
+      const items = inboxItems([{ factory: "core", workItem: { ...asking("running"), waitingFor: "pr_merged", waitingPr: 41 }, stations }]);
+
+      // When
+      const view = inboxView(items, { ...INBOX_START, ask: "question" }, ["core"]);
+
+      // Then
+      expect(view.shown.map((i) => i.line)).toEqual(["UX probe · Waiting for your reply"]);
     });
 
     it("Given the UX probe it spawned asks When searching for the probe's name Then the work item is found", () => {
@@ -325,6 +361,50 @@ describe("inboxView", () => {
 
     // Then
     expect(view.asks.map((a) => [a.label, a.count])).toEqual([["Answer", 3], ["Merge", 2], ["Failed", 1], ["Blocked", 1]]);
+  });
+
+  it("Given a wait for the approvals on a PR When Asks is Merge Then it is shown", () => {
+    // Given
+    const items = inboxItems(core(reply, ticket(8, "needs-input", { pr: 44, waitingPr: 44, waitingOn: "github", waitingFor: "github_approvals" })));
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, ask: "merge" }, ["core"]);
+
+    // Then
+    expect(view.shown.map((i) => i.workItem.number)).toEqual([8]);
+  });
+
+  it("Given merges and a failure on core and a merge on bugs When Floor is core Then All and each ask count only core's work items", () => {
+    // Given
+    const items = inboxItems([...core(merge, approval, failed), ...of("bugs", ticket(8, "needs-input", { pr: 50, waitingPr: 50, waitingOn: "github", waitingFor: "pr_merged" }))]);
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, floor: "core" }, ["bugs", "core"]);
+
+    // Then
+    expect([view.onFloor, view.asks.map((a) => [a.label, a.count])]).toEqual([3, [["Merge", 2], ["Failed", 1]]]);
+  });
+
+  it("Given a failure on bugs only When Floor is bugs Then Answer is not offered", () => {
+    // Given
+    const items = inboxItems([...core(reply), ...of("bugs", ticket(8, "failed"))]);
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, floor: "bugs" }, ["bugs", "core"]);
+
+    // Then
+    expect(view.asks.map((a) => a.key)).toEqual(["failed"]);
+  });
+
+  it("Given no floors known yet When Floor core is picked Then the pick is kept and only core is shown", () => {
+    // Given
+    const items = inboxItems([...core(failed), ...of("bugs", ticket(8, "failed"))]);
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, floor: "core" }, []);
+
+    // Then
+    expect([view.floor, view.shown.map((i) => i.factory)]).toEqual(["core", ["core"]]);
   });
 
   it("Given only failures and replies When viewed Then the asks offered are only Answer and Failed", () => {

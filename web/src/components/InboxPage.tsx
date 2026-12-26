@@ -41,7 +41,7 @@ export function InboxPage({ items, floors, route, onRoute, onOpen, now = Date.no
       open: route.menu === "ask",
       onOpen: opener("ask"),
       options: [
-        { key: "all", label: "All", count: items.length, checked: route.ask === null, onChoose: () => onRoute({ ...route, ask: null, menu: null }) },
+        { key: "all", label: "All", count: view.onFloor, checked: route.ask === null, onChoose: () => onRoute({ ...route, ask: null, menu: null }) },
         ...view.asks.map((a) => ({ key: a.key, label: a.label, count: a.count, checked: route.ask === a.key, onChoose: () => onRoute({ ...route, ask: a.key, menu: null }) })),
       ],
     },
