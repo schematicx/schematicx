@@ -99,10 +99,10 @@ describe("public/icon-32.png", () => {
   });
 });
 
-describe("index.html", () => {
+describe.each(["index.html", "fixtures.html"])("%s", (page) => {
   it("Given the page When its icon links are read Then one links /icon.svg as image/svg+xml", () => {
     // Given
-    const doc = new DOMParser().parseFromString(readFileSync("index.html", "utf8"), "text/html");
+    const doc = new DOMParser().parseFromString(readFileSync(page, "utf8"), "text/html");
 
     // When
     const icons = [...doc.querySelectorAll('link[rel="icon"]')].map((link) => [link.getAttribute("href"), link.getAttribute("type")]);
@@ -113,7 +113,7 @@ describe("index.html", () => {
 
   it("Given the page When its icon links are read Then one links /icon-32.png as a 32x32 image/png", () => {
     // Given
-    const doc = new DOMParser().parseFromString(readFileSync("index.html", "utf8"), "text/html");
+    const doc = new DOMParser().parseFromString(readFileSync(page, "utf8"), "text/html");
 
     // When
     const icons = [...doc.querySelectorAll('link[rel="icon"]')].map((link) => [
