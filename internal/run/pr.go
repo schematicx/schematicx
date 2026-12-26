@@ -88,12 +88,6 @@ func (s ToolSet) poster() (Poster, bool) {
 	return poster, ok
 }
 
-// SubIssues comments on the sub-issues of an issue on GitHub; *github.Client is one.
-type SubIssues interface {
-	// CreateComment posts body as a comment on issue number.
-	CreateComment(ctx context.Context, repo string, number int, body string) error
-}
-
 // Trust tells the logins whose words an agent may read; *github.Trust is one.
 type Trust interface {
 	// Trusted reports whether login is trusted.

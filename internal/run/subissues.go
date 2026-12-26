@@ -774,9 +774,6 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if in.Reason == "" {
 		return refused("reason must say why the sub-issue need not be built."), nil
 	}
-	if s.run.TicketKey != "" && s.runner.SubIssues == nil {
-		return refused(skipSubissueName + " cannot reach GitHub: no GitHub client is set up."), nil
-	}
 	tracker, subs, refusal, ok := s.subTasks(ctx, skipSubissueName)
 	if !ok {
 		return refusal, nil
@@ -800,8 +797,12 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
-	if err := s.runner.SubIssues.CreateComment(ctx, s.run.Repo, number, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
-		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, firstLine(err.Error(), err))), nil
+	problem, err := s.commentOnce(ctx, tracker, sub.Key, "skip", "Skipped: "+in.Reason+"\n\n"+marker)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
+	}
+	if problem != "" {
+		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, problem)), nil
 	}
 	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: ticket.Done, Reason: ticket.NotPlanned}); err != nil {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,

@@ -25,8 +25,8 @@ type IssueLister interface {
 	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error)
 }
 
-// TicketTracker reads one ticket from its tracker, sets its state and creates and lists its sub-tasks; every
-// ticket.Tracker is one.
+// TicketTracker reads one ticket from its tracker, sets its state, comments on it and creates and lists its
+// sub-tasks; every ticket.Tracker is one.
 type TicketTracker interface {
 	// Read returns the ticket with key as the tracker has it now.
 	Read(ctx context.Context, key string) (ticket.Ticket, error)
@@ -36,6 +36,8 @@ type TicketTracker interface {
 	CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (ticket.Ticket, error)
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
 	SubTasks(ctx context.Context, parentKey string) ([]ticket.Ticket, error)
+	// Comment posts markdown as a comment on the ticket with key, as ticket.Tracker's Comment does.
+	Comment(ctx context.Context, key, markdown string) error
 }
 
 // Labeler adds labels to a GitHub issue; *github.Client is one.

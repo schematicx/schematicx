@@ -368,3 +368,5 @@ func (*recordingTracker) CreateSubTask(context.Context, string, ticket.NewSubTas
 }
 
 func (*recordingTracker) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+
+func (*recordingTracker) Comment(context.Context, string, string) error { return nil }

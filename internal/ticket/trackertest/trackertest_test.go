@@ -15,7 +15,7 @@ import (
 
 func newMemory(*testing.T) trackertest.Harness {
 	m := &trackertest.Memory{}
-	return trackertest.Harness{Tracker: m, Repo: "acme/widgets", Put: m.Put}
+	return trackertest.Harness{Tracker: m, Repo: "acme/widgets", Put: m.Put, Comments: m.Comments}
 }
 
 func TestMemory_PassesTheSharedTrackerTests(t *testing.T) {

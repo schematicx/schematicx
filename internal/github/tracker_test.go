@@ -21,9 +21,9 @@ import (
 )
 
 // issueGitHub serves issues kept in memory, keyed owner/repo#n: the open issues list filtered by one label, one issue,
-// and an issue's labeled events. It adds and removes labels and closes and reopens an issue, logging each such write
-// as "add <label> to <key>", "remove <label> from <key>", "close <key> as <reason>" or "reopen <key>"; with failWrites
-// set it logs each write and answers it 422. Removing a label the issue does not carry is answered 404, as GitHub does.
+// and an issue's labeled events. It adds and removes labels, comments, and closes and reopens an issue, logging each
+// such write as "add <label> to <key>", "remove <label> from <key>", "comment on <key>", "close <key> as <reason>" or
+// "reopen <key>"; with failWrites set it logs each write and answers it 422. Removing a label the issue does not carry is answered 404, as GitHub does.
 type issueGitHub struct {
 	mu         sync.Mutex
 	issues     map[string]map[string]any
@@ -33,6 +33,14 @@ type issueGitHub struct {
 	// subs are the keys of each issue's sub-issues in order; failBlockers answers each blocked_by 422.
 	subs         map[string][]string
 	failBlockers bool
+	// comments are the bodies of the comments posted on each issue, oldest first.
+	comments map[string][]string
+}
+
+func (f *issueGitHub) commentsOn(key string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.comments[key])
 }
 
 func (f *issueGitHub) written() []string {
@@ -110,6 +118,23 @@ func (f *issueGitHub) writeHandlers(mux *http.ServeMux) {
 		issue["labels"] = slices.DeleteFunc(slices.Clone(labels), func(l map[string]any) bool { return l["name"] == label })
 		_, _ = w.Write([]byte(`[]`))
 	})
+	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/comments", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		key := pathKey(r)
+		if _, ok := f.write(w, r, key, "comment on "+key); !ok {
+			return
+		}
+		f.comments[key] = append(f.comments[key], in.Body)
+		_, _ = w.Write([]byte(`{}`))
+	})
 	mux.HandleFunc("PATCH /repos/{owner}/{repo}/issues/{number}", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			State       string `json:"state"`
@@ -138,6 +163,7 @@ func (f *issueGitHub) writeHandlers(mux *http.ServeMux) {
 func newIssueGitHub() *issueGitHub {
 	return &issueGitHub{
 		issues: map[string]map[string]any{}, events: map[string][]map[string]any{}, subs: map[string][]string{},
+		comments: map[string][]string{},
 	}
 }
 
@@ -317,6 +343,7 @@ func TestIssueTracker_PassesTheSharedTrackerTests(t *testing.T) {
 				fake.put(tk.Key, issue, events)
 				return nil
 			},
+			Comments: fake.commentsOn,
 		}
 	})
 }
