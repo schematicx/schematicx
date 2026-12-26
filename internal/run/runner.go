@@ -795,20 +795,20 @@ func (r *Runner) tmpPath(runID int64) string {
 }
 
 // makeTmpDir makes dir empty, readable by the engine's user only; a folder an earlier turn left there is removed first.
-func makeTmpDir(dir string) error {
+func (r *Runner) makeTmpDir(dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := removeRunTmpDir(r.Home, dir); err != nil {
 		return err
 	}
 	return os.Mkdir(dir, 0o700)
 }
 
 // removeTmpDir kills the processes working inside dir, then removes it, logging a failure.
-func removeTmpDir(dir string, log *slog.Logger) {
+func (r *Runner) removeTmpDir(dir string, log *slog.Logger) {
 	killProcessesIn(dir, log)
-	if err := os.RemoveAll(dir); err != nil {
+	if err := removeRunTmpDir(r.Home, dir); err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
 	}
 }
@@ -1297,9 +1297,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		} else {
 			killProcessesIn(worktree, log)
 		}
-		removeTmpDir(tmpDir, log)
+		r.removeTmpDir(tmpDir, log)
 	}()
-	if err := makeTmpDir(tmpDir); err != nil {
+	if err := r.makeTmpDir(tmpDir); err != nil {
 		return orStopped(runCtx, fmt.Sprintf("Could not make the run's temporary folder: %v", err)), nil, nil
 	}
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
