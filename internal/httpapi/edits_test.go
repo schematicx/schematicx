@@ -710,36 +710,52 @@ func TestEditFactory_DryRunRefusesAnEditThatMakesALinkLeadOut(t *testing.T) {
 }
 
 func TestEditFactory_SaveRefusesAnEditThatMakesALinkLeadOutAndWritesNothing(t *testing.T) {
-	// Given a PR prompt beside the definition folder, and pr-summary.md as a link to it once factories/full/new exists
-	f := newEditServer(t)
-	if err := os.WriteFile(filepath.Join(filepath.Dir(f.dir), "outside.md"), []byte("outside prompt\n"), 0o600); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name   string
+		prefix string
+	}{
+		{name: "a link that leads out once the edit's folder exists"},
+		{name: "a chain of more links than os.Root follows", prefix: strings.Repeat("hop/", 8)},
 	}
-	summary := filepath.Join(f.dir, "factories", "full", "pr-summary.md")
-	if err := os.Remove(summary); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("new/../../../../outside.md", summary); err != nil {
-		t.Fatal(err)
-	}
-	f.definition.Reload()
-	before := f.definition.Current().Factories[0].PRSummary
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a PR prompt beside the definition folder, and pr-summary.md as a link to it once factories/full/new
+			// exists
+			f := newEditServer(t)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(f.dir), "outside.md"), []byte("outside prompt\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			full := filepath.Join(f.dir, "factories", "full")
+			if err := os.Symlink(".", filepath.Join(full, "hop")); err != nil {
+				t.Fatal(err)
+			}
+			summary := filepath.Join(full, "pr-summary.md")
+			if err := os.Remove(summary); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(c.prefix+"new/../../../../outside.md", summary); err != nil {
+				t.Fatal(err)
+			}
+			f.definition.Reload()
+			before := f.definition.Current().Factories[0].PRSummary
 
-	// When saving an edit that adds factories/full/new/notes.txt
-	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{
-		Path: "factories/full/new/notes.txt", Content: "notes\n",
-	}}}))
+			// When saving an edit that adds factories/full/new/notes.txt
+			code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{
+				Path: "factories/full/new/notes.txt", Content: "notes\n",
+			}}}))
 
-	// Then it answers 400 naming the link, factories/full/new is not made and the held PR prompt is unchanged
-	want := `{"error":"` + outsideFull("factories/full/pr-summary.md") + `"}`
-	if code != http.StatusBadRequest || answer != want {
-		t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
-	}
-	if _, err := os.Lstat(filepath.Join(f.dir, "factories", "full", "new")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("stat factories/full/new = %v, want it absent", err)
-	}
-	if got := f.definition.Current().Factories[0].PRSummary; got != before {
-		t.Errorf("held PR prompt = %q, want %q", got, before)
+			// Then it answers 400 naming the link, factories/full/new is not made and the held PR prompt is unchanged
+			want := `{"error":"` + outsideFull("factories/full/pr-summary.md") + `"}`
+			if code != http.StatusBadRequest || answer != want {
+				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
+			}
+			if _, err := os.Lstat(filepath.Join(full, "new")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("stat factories/full/new = %v, want it absent", err)
+			}
+			if got := f.definition.Current().Factories[0].PRSummary; got != before {
+				t.Errorf("held PR prompt = %q, want %q", got, before)
+			}
+		})
 	}
 }
 

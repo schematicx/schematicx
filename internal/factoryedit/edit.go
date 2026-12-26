@@ -53,7 +53,8 @@ const (
 	RefusedNoChanges
 )
 
-// RefusalError is an edit refused before anything is copied or written; Message names the rule broken.
+// RefusalError is an edit refused before the definition folder is written: most rules are checked before anything is
+// copied, and a link that the edit makes lead out is found on the copy once the edit is applied. Message names the rule.
 type RefusalError struct {
 	Kind    RefusalKind
 	Message string
@@ -66,7 +67,7 @@ var factoryKey = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // Check applies edit to a temporary copy of the definition folder and answers the problems definition.Read,
 // definition.CheckRepos and definition.CheckIdentities find there, in every factory, possibly none. It never writes to
 // the definition folder, and the copy is removed whatever the outcome. An edit that breaks a rule answers a
-// *RefusalError before any copy is made.
+// *RefusalError: before any copy is made, or, for a link the edit makes lead out, on the copy before it is read.
 // Recreates FactoryEdits.validate of the Kotlin application.
 func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	if err := e.refuse(key, edit); err != nil {
@@ -176,22 +177,63 @@ func outsideRefusal(key, path string) error {
 }
 
 // leadsOut tells whether rel in dir, whose os.Root Stat failed with statErr, leads out of dir. A lookup that found no
-// file stays inside; any other error leads out, but ELOOP, as os.Root stops after 8 links where the OS goes on, so on
-// ELOOP the OS resolves rel and only a real loop or a dead end stays inside.
+// file stays inside; any other error leads out, but ELOOP, as os.Root stops after 8 links where the OS goes on.
 func leadsOut(dir, rel string, statErr error) bool {
 	if !errors.Is(statErr, syscall.ELOOP) {
 		return !isLookupFailure(statErr)
-	}
-	end, err := filepath.EvalSymlinks(filepath.Join(dir, rel))
-	if err != nil {
-		return false
 	}
 	base, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return true
 	}
-	up, err := filepath.Rel(base, end)
-	return err != nil || up == ".." || strings.HasPrefix(up, ".."+string(filepath.Separator))
+	return resolvesOut(base, rel)
+}
+
+// maxLinks is the links resolvesOut follows before it takes rel for a loop, as Linux's 40 for one lookup.
+const maxLinks = 40
+
+// resolvesOut follows rel from base one component at a time, as the OS does, and tells whether a step leaves base,
+// even when a later component is missing, as a file made there later would then be read from outside. An absolute
+// link leads out, as os.Root refuses one; a loop or a dead end inside base stays inside.
+func resolvesOut(base, rel string) bool {
+	current := base
+	rest := strings.Split(rel, string(filepath.Separator))
+	for links := 0; len(rest) > 0; {
+		name := rest[0]
+		rest = rest[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			current = filepath.Dir(current)
+			up, err := filepath.Rel(base, current)
+			if err != nil || up == ".." || strings.HasPrefix(up, ".."+string(filepath.Separator)) {
+				return true
+			}
+			continue
+		}
+		next := filepath.Join(current, name)
+		info, err := os.Lstat(next)
+		switch {
+		case err != nil:
+			return false
+		case info.Mode()&fs.ModeSymlink != 0:
+			links++
+			link, err := os.Readlink(next)
+			if err != nil || links > maxLinks {
+				return false
+			}
+			if filepath.IsAbs(link) {
+				return true
+			}
+			rest = append(strings.Split(link, string(filepath.Separator)), rest...)
+		case info.IsDir():
+			current = next
+		case len(rest) > 0:
+			return false
+		}
+	}
+	return false
 }
 
 // isLookupFailure is a lookup that found no file but did not lead out of the root.
