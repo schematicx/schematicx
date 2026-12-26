@@ -564,7 +564,7 @@ func TestRecover_LetsAReplyResumeTheWaitingRunInANewEmptyTmpdir(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	listing := filepath.Join(t.TempDir(), "listing")
-	resumableClaude(t, `ls -A "$TMPDIR" > '`+listing+`'
+	resumableClaude(t, `ls -A "$TMPDIR" > '`+listing+`' || exit 1
 finish_ok`)
 	parkG1(t, f)
 	leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))

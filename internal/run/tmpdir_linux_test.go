@@ -29,13 +29,20 @@ func TestRecover_StopsAProcessLeftWorkingInALeftoverTmpFolder(t *testing.T) {
 		_ = sleep.Process.Kill()
 		<-exited
 	})
+	f.runner.BeforeTmpRemovalOf("7", func() {
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Error("the folder is removed while its sleep still runs, want the sleep stopped first")
+		}
+	})
 
 	// When the runner recovers
 	if err := f.runner.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	// Then the sleep has exited and the folder is gone
+	// Then the sleep exited before the folder was removed, and the folder is gone
 	select {
 	case <-exited:
 	case <-time.After(10 * time.Second):
