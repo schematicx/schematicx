@@ -107,9 +107,9 @@ describe("check-design decision", () => {
     assert.deepEqual(decision, { code: 1, failures: ["FAIL light edit-connect 1.25% against design/refs/app.html"] });
   });
 
-  test("Given inbox at the CI limit When deciding off CI Then the run fails, as the local limit is lower", () => {
+  test("Given inbox-empty at the CI limit When deciding off CI Then the run fails, as the local limit is lower", () => {
     // Given
-    const results = [{ state: "inbox", theme: "dark", mismatch: MAX_MISMATCH, reference: "design/refs/app.html" }];
+    const results = [{ state: "inbox-empty", theme: "dark", mismatch: MAX_MISMATCH, reference: "design/refs/app.html" }];
 
     // When
     const decision = designDecision(results, { ci: false });

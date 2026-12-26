@@ -14,7 +14,7 @@ const everyWaiting = () => inboxItems(world());
 const firstWorkItem = () => world()[0]!.workItem;
 
 const show = (onOpen = vi.fn(), items = everyWaiting()) => {
-  render(<InboxPage items={items} factories={FACTORIES} onOpen={onOpen} query="" onQuery={() => undefined} now={NOW} />);
+  render(<InboxPage items={items} onOpen={onOpen} query="" onQuery={() => undefined} now={NOW} />);
   return onOpen;
 };
 
@@ -34,7 +34,7 @@ describe("InboxPage", () => {
   it("Given a search typed in the Inbox When the field changes Then the page reports the new query", () => {
     // Given
     const onQuery = vi.fn();
-    render(<InboxPage items={everyWaiting()} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={onQuery} now={NOW} />);
+    render(<InboxPage items={everyWaiting()} onOpen={() => undefined} query="" onQuery={onQuery} now={NOW} />);
 
     // When
     fireEvent.change(screen.getByTestId("inbox-search"), { target: { value: "seat" } });
@@ -47,10 +47,10 @@ describe("InboxPage", () => {
     const run = { ...firstWorkItem(), id: "70", ref: "C-70", links: [], number: undefined, title: "Tidy the copy" };
 
     // When
-    render(<InboxPage items={inboxItems([{ factory: "core", workItem: run }])} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
+    render(<InboxPage items={inboxItems([{ factory: "core", workItem: run }])} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
 
     // Then
-    expect(screen.getByTestId("inbox-row-C-70").querySelector(".list-title")!.textContent).toBe("C-70 Tidy the copy");
+    expect(screen.getByTestId("inbox-row-C-70").querySelector(".is-title")!.textContent).toBe("C-70 Tidy the copy");
     expect(screen.queryByRole("link")).toBeNull();
   });
 
@@ -60,7 +60,7 @@ describe("InboxPage", () => {
     const item = { ...firstWorkItem(), status: "needs-input" as const, ref: "C-3", number: 57, links: [{ tracker: "github", key: "o/r#57", url }] };
 
     // When
-    render(<InboxPage items={inboxItems([{ factory: "core", workItem: item }])} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
+    render(<InboxPage items={inboxItems([{ factory: "core", workItem: item }])} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
 
     // Then
     expect(screen.getByTestId("inbox-row-C-3").querySelector(".id")!.textContent).toBe("C-3");
@@ -96,7 +96,7 @@ describe("InboxPage", () => {
     expect([typed, document.activeElement === search, search.value]).toEqual([false, true, ""]);
   });
 
-  it("Given waiting tickets of two factories When shown Then each row has the letter of its factory", () => {
+  it("Given waiting tickets of two factories When shown Then each row has a status dot and no factory letter square", () => {
     // Given
     const items = everyWaiting();
 
@@ -104,10 +104,19 @@ describe("InboxPage", () => {
     show(vi.fn(), items);
 
     // Then
-    const bugs = screen.getByTestId("inbox-row-B-57").querySelector<HTMLElement>(".ficon")!;
-    const core = screen.getByTestId("inbox-row-C-42").querySelector<HTMLElement>(".ficon")!;
-    expect(bugs.textContent).toBe("B");
-    expect(core.textContent).toBe("C");
+    const row = screen.getByTestId("inbox-row-B-57");
+    expect([row.querySelector(".dot") !== null, row.querySelector(".ficon")]).toEqual([true, null]);
+  });
+
+  it("Given a failed ticket at Build When shown Then its row's second line names Build and the failure, without the title", () => {
+    // Given
+    const failed: WorkItem = { ...firstWorkItem(), id: "C-12", ref: "C-12", number: 12, title: "Prorate", status: "failed", currentTitle: "Build", failReason: "Tests broke" };
+
+    // When
+    render(<InboxPage items={inboxItems([{ factory: "core", workItem: failed }])} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
+
+    // Then
+    expect(screen.getByTestId("inbox-row-C-12").querySelector(".is-sub")!.textContent).toBe("Build · Tests broke");
   });
 
   it("Given a row of the bugs factory When clicked Then the page reports that factory and the ticket id", () => {
@@ -131,10 +140,10 @@ describe("InboxPage", () => {
     const items = inboxItems([{ factory: "core", workItem: held }]);
 
     // When
-    render(<InboxPage items={items} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
+    render(<InboxPage items={items} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
 
     // Then
-    expect(screen.getByTestId("inbox-row-C-10").textContent).toContain("acme/api#10");
+    expect(screen.getByTestId("inbox-row-C-10").querySelector(".is-sub")!.textContent).toBe("Build · acme/api#10 (closed as not planned)");
   });
 
   it("Given the closed scene with ticket 64 closed as not planned at a failed station When the Inbox renders Then 64 is not listed and the failed 39 is", () => {
@@ -146,7 +155,7 @@ describe("InboxPage", () => {
     const tickets = [...world(), { factory: "core", workItem: closed }];
 
     // When
-    render(<InboxPage items={inboxItems(tickets)} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
+    render(<InboxPage items={inboxItems(tickets)} onOpen={() => undefined} query="" onQuery={() => undefined} now={NOW} />);
 
     // Then
     expect([screen.queryByTestId("inbox-row-C-64"), screen.queryByTestId("inbox-row-C-39") !== null]).toEqual([null, true]);
@@ -157,10 +166,10 @@ describe("InboxPage", () => {
     const items: ReturnType<typeof inboxItems> = [];
 
     // When
-    render(<InboxPage items={items} factories={FACTORIES} onOpen={() => undefined} query="" onQuery={() => undefined} />);
+    render(<InboxPage items={items} onOpen={() => undefined} query="" onQuery={() => undefined} />);
 
     // Then
-    expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you.");
+    expect(screen.getByTestId("inbox-empty").textContent).toBe("Nothing waiting for you");
     expect(screen.queryAllByTestId(/^inbox-row-/)).toHaveLength(0);
   });
 
@@ -169,7 +178,7 @@ describe("InboxPage", () => {
     const query = " qqq ";
 
     // When
-    render(<InboxPage items={[]} factories={FACTORIES} onOpen={() => undefined} query={query} onQuery={() => undefined} />);
+    render(<InboxPage items={[]} onOpen={() => undefined} query={query} onQuery={() => undefined} />);
 
     // Then
     expect(screen.getByTestId("inbox-empty").textContent).toBe("No work items match “qqq”");

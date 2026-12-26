@@ -13,7 +13,7 @@ function block(source: string, selector: string): string {
 const names = (body: string) => [...body.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]!).sort();
 const dark = block(css, ':root,\n:root[data-theme="dark"]');
 const light = block(css, ':root[data-theme="light"]');
-const TAB_COLUMN = ".list-page.pr-page,\n.list-page.is-page,\n.list-page.ac-page,\n.list-page.us-page,\n.list-page.ib-page";
+const TAB_COLUMN = ".list-page.pr-page,\n.list-page.is-page,\n.list-page.ac-page,\n.list-page.us-page";
 
 describe("theme tokens", () => {
   it("Given the dark and light token sets When compared Then they define the same names", () => {
@@ -150,14 +150,15 @@ describe("the list pages", () => {
     expect(workItems).toContain("margin: 0 max(clamp(0px, (100% - 280px) / 2, 16px), (100% - 700px) / 2);");
   });
 
-  it("Given the Inbox modifier When read Then it shares the 700px centred column with Work items and Pull requests", () => {
+  it("Given the Inbox drawn on the Work items column When the styles are read Then no rule is left for its old page or row", () => {
+    // Given
+    const gone = [".ib-page", ".list-row", ".list-age"];
+
     // When
-    const column = block(css, TAB_COLUMN);
+    const left = gone.filter((selector) => css.includes(selector));
 
     // Then
-    expect(TAB_COLUMN).toContain(".list-page.ib-page");
-    expect(column).toContain("max-width: 700px;");
-    expect(column).toContain("margin: 0 max(clamp(0px, (100% - 280px) / 2, 16px), (100% - 700px) / 2);");
+    expect(left).toEqual([]);
   });
 
   it("Given the rules that reach a plain .list-page When read Then they keep the 880px column and none sets 700px", () => {

@@ -168,7 +168,6 @@ function Inbox({ lists, query }: { lists: Lists; query: string }) {
   return (
     <InboxPage
       items={inboxItems(issueWorkItems(answer.list.wire, factories), query)}
-      factories={factories}
       query={query}
       onQuery={(q) => {
         window.location.hash = q ? `#inbox/q=${encodeURIComponent(q)}` : "#inbox";

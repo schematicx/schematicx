@@ -209,7 +209,8 @@ describe("issueWorkItems with pull requests", () => {
     // Then
     const rows = [...document.querySelectorAll("[data-testid^='pr-row-']")].map((el) => el.getAttribute("data-testid")!);
     expect(rows.sort()).toEqual(["pr-row-141", "pr-row-18"]);
-    expect(screen.getByTestId("pr-row-141").textContent).toContain("+214 −38");
+    const row = screen.getByTestId("pr-row-141");
+    expect([row.querySelector(".diff-add")?.textContent, row.querySelector(".diff-del")?.textContent]).toEqual(["+214", "−38"]);
   });
 
   it("Given a merged spec PR #18 and an open build PR #141 When the Issues page picks a PR Then the open one is #141 and no build PR is merged yet", () => {
@@ -257,7 +258,7 @@ describe("issueWorkItems in the Inbox", () => {
     const [item] = inboxItems(issueWorkItems(items, [core]));
 
     // Then
-    expect(item?.line).toBe("Prorate is waiting for your answer to Ux probe.");
+    expect(item?.line).toBe("Ux probe · Waiting for your reply");
   });
 
   it("Given a work item held while its checks run whose spawn at ux_probe asks the person When the Inbox is derived Then it names Ux probe", () => {
@@ -271,10 +272,10 @@ describe("issueWorkItems in the Inbox", () => {
     const [item] = inboxItems(issueWorkItems(items, [core]));
 
     // Then
-    expect(item?.line).toBe("Prorate is waiting for your answer to Ux probe.");
+    expect(item?.line).toBe("Ux probe · Waiting for your reply");
   });
 
-  it("Given a needs-input work item whose own agent asks When the Inbox is derived Then the line names no station", () => {
+  it("Given a needs-input work item whose own agent asks When the Inbox is derived Then the line names its own station", () => {
     // Given
     const items = [wire("7", { title: "Prorate", status: "needs-input", agentNumber: 1 })];
 
@@ -282,7 +283,7 @@ describe("issueWorkItems in the Inbox", () => {
     const [item] = inboxItems(issueWorkItems(items, [core]));
 
     // Then
-    expect(item?.line).toBe("Prorate is waiting for your answer.");
+    expect(item?.line).toBe("Build · Waiting for your reply");
   });
 });
 

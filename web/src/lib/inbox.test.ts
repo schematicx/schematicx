@@ -32,17 +32,6 @@ describe("inboxItems", () => {
     expect(items).toEqual([]);
   });
 
-  it("Given a held ticket with a reason When the items are derived Then it is listed with a line naming the blocker", () => {
-    // Given
-    const tickets = core(ticket(8, "held", { title: "Prorate", heldReason: "acme/api#10 (closed as not planned)" }));
-
-    // When
-    const [item] = inboxItems(tickets);
-
-    // Then
-    expect(item?.line).toBe("Prorate is blocked: acme/api#10 (closed as not planned).");
-  });
-
   it("Given a held ticket without a reason When the items are derived Then it is not listed", () => {
     // Given
     const tickets = core(ticket(8, "held"));
@@ -54,23 +43,30 @@ describe("inboxItems", () => {
     expect(items).toEqual([]);
   });
 
-  it("Given a failed ticket stopped at Build When the item is derived Then the line names the station", () => {
+  it.each<[string, WorkItem, string]>([
+    ["a reply", ticket(7, "needs-input", { title: "Prorate", waitingOn: "person" }), "Build · Waiting for your reply"],
+    ["a merge", ticket(7, "needs-input", { title: "Prorate", currentStation: "merge", currentTitle: "Merge", waitingOn: "github", waitingFor: "pr_merged", waitingPr: 41 }), "Merge · Waiting for you to merge PR #41"],
+    ["an approval", ticket(7, "needs-input", { title: "Prorate", currentStation: "review", currentTitle: "Review", waitingOn: "github", waitingFor: "person_approval", waitingPr: 41 }), "Review · Waiting for you to approve PR #41"],
+    ["a failure", ticket(7, "failed", { title: "Prorate", failReason: "go test failed..." }), "Build · go test failed"],
+    ["a blocked work item", ticket(7, "held", { title: "Prorate", heldReason: "acme/api#10 (closed as not planned)" }), "Build · acme/api#10 (closed as not planned)"],
+  ])("Given %s When the item is derived Then the second line names the station and the reason, not the title", (_, workItem, expected) => {
     // Given
-    const tickets = core(ticket(7, "failed", { title: "Prorate", currentTitle: "Build" }));
+    const tickets = core(workItem);
 
     // When
     const [item] = inboxItems(tickets);
 
     // Then
-    expect(item?.line).toBe("Prorate stopped at Build.");
+    expect(item?.line).toBe(expected);
+    expect(item?.line).not.toContain("Prorate");
   });
 
   it("Given a failed ticket whose second Review agent stopped When the item is derived Then the line names Review (2)", () => {
     // Given
     const tickets = core(ticket(7, "failed", {
-      title: "Prorate",
       currentStation: "review",
       currentTitle: "Review",
+      failReason: "Lint failed",
       stations: { review: { state: "failed", session: "r2" } },
       agents: [
         { station: "review", number: 1, session: "r1", state: "done", startedAt: 1 },
@@ -82,18 +78,7 @@ describe("inboxItems", () => {
     const [item] = inboxItems(tickets);
 
     // Then
-    expect(item?.line).toBe("Prorate stopped at Review (2).");
-  });
-
-  it.each(["person", "github"] as const)("Given a needs-input ticket waiting on %s When the item is derived Then the line says it waits for an answer", (waitingOn) => {
-    // Given
-    const tickets = core(ticket(7, "needs-input", { title: "Prorate", waitingOn }));
-
-    // When
-    const [item] = inboxItems(tickets);
-
-    // Then
-    expect(item?.line).toBe("Prorate is waiting for your answer.");
+    expect(item?.line).toBe("Review (2) · Lint failed");
   });
 
   describe("a question from a spawned agent", () => {
@@ -105,6 +90,7 @@ describe("inboxItems", () => {
       title: "Prorate",
       waitingOn: "person",
       route: ["build", "ux_probe"],
+      waitingOnSpawns: buildState === "running" ? ["ux_probe"] : [],
       stations: { build: { state: buildState, session: "b1" }, ux_probe: { state: "waiting", session: "p1" } },
       agents: [
         { station: "build", number: 1, session: "b1", state: buildState, startedAt: 1 },
@@ -112,7 +98,7 @@ describe("inboxItems", () => {
       ],
     });
 
-    it("Given Build parked on its spawns while the UX probe it spawned asks When the item is derived Then the line names the UX probe by its station title", () => {
+    it("Given Build parked on its spawns while the UX probe it spawned asks When the item is derived Then the line names the UX probe as the one waiting for a reply", () => {
       // Given
       const tickets = [{ factory: "core", workItem: asking("running"), stations }];
 
@@ -120,10 +106,10 @@ describe("inboxItems", () => {
       const [item] = inboxItems(tickets);
 
       // Then
-      expect(item?.line).toBe("Prorate is waiting for your answer to UX probe.");
+      expect(item?.line).toBe("UX probe · Waiting for your reply");
     });
 
-    it("Given Build itself waits for an answer When the item is derived Then the line names no station", () => {
+    it("Given Build itself waits for an answer When the item is derived Then the line names Build", () => {
       // Given
       const tickets = [{ factory: "core", workItem: asking("waiting"), stations }];
 
@@ -131,32 +117,50 @@ describe("inboxItems", () => {
       const [item] = inboxItems(tickets);
 
       // Then
-      expect(item?.line).toBe("Prorate is waiting for your answer.");
+      expect(item?.line).toBe("Build · Waiting for your reply");
+    });
+
+    it("Given the UX probe it spawned asks When searching for the probe's name Then the work item is found", () => {
+      // Given
+      const tickets = [{ factory: "core", workItem: asking("running"), stations }, ...core(ticket(3, "needs-input", { title: "Invoice" }))];
+
+      // When
+      const items = inboxItems(tickets, "ux probe");
+
+      // Then
+      expect(items.map((i) => i.workItem.number)).toEqual([7]);
     });
   });
 
-  it("Given a title with a control character When the line is built Then it is cleaned", () => {
+  it("Given a held reason with a control character When the line is built Then it is cleaned", () => {
     // Given
-    const tickets = core(ticket(7, "needs-input", { title: "Pro‮rate" }));
+    const tickets = core(ticket(7, "held", { heldReason: "acme/api#10\u202eclosed" }));
 
     // When
     const [item] = inboxItems(tickets);
 
     // Then
-    expect(item?.line).toBe("Pro rate is waiting for your answer.");
+    expect(item?.line).toBe("Build · acme/api#10 closed");
   });
 
   it.each([
     ["#12", [12]],
     ["12", [12]],
     ["prorate", [12]],
-    ["stopped at", [12]],
-    ["waiting for your", [3]],
+    ["tests broke", [12]],
+    ["waiting for your reply", [3]],
+    ["stopped at", []],
+    ["is waiting for your answer", []],
+    ["not planned", [8]],
     ["PRORATE", [12]],
     ["zzz", []],
-  ])("Given two waiting tickets When filtering by %s Then the matching numbers are %j", (query, expected) => {
+  ])("Given a failed, a questioning and a blocked ticket When filtering by %s Then the matching numbers are %j", (query, expected) => {
     // Given
-    const tickets = core(ticket(12, "failed", { title: "Prorate", currentTitle: "Build" }), ticket(3, "needs-input", { title: "Invoice" }));
+    const tickets = core(
+      ticket(12, "failed", { title: "Prorate", failReason: "Tests broke" }),
+      ticket(3, "needs-input", { title: "Invoice" }),
+      ticket(8, "held", { title: "Refund", heldReason: "acme/api#10 (closed as not planned)" }),
+    );
 
     // When
     const items = inboxItems(tickets, query);
@@ -224,24 +228,13 @@ describe("inboxItems", () => {
     expect(items.map((i) => i.workItem.id)).toEqual(expected);
   });
 
-  it("Given a waiting work item without an issue When derived Then it is listed with a line naming its title", () => {
-    // Given
-    const tickets = core(ticket(0, "needs-input", { id: "w1", number: undefined, title: "Tidy the copy" }));
-
-    // When
-    const [item] = inboxItems(tickets);
-
-    // Then
-    expect(item?.line).toBe("Tidy the copy is waiting for your answer.");
-  });
-
   it.each([
     ["the numbered one first", (numbered: WorkItem, issueless: WorkItem) => [numbered, issueless]],
     ["the one without an issue first", (numbered: WorkItem, issueless: WorkItem) => [issueless, numbered]],
   ])("Given failed #12 and a failed work item without an issue with the same since, passed %s, When derived Then #12 comes first", (_, order) => {
     // Given
-    const numbered = ticket(12, "failed", { title: "Prorate", currentTitle: "Build", since: 200 });
-    const issueless = ticket(0, "failed", { id: "w1", number: undefined, title: "Tidy the copy", currentTitle: "Review", since: 200 });
+    const numbered = ticket(12, "failed", { title: "Prorate", currentTitle: "Build", failReason: "Tests broke", since: 200 });
+    const issueless = ticket(0, "failed", { id: "w1", number: undefined, title: "Tidy the copy", currentTitle: "Review", failReason: "Lint failed", since: 200 });
     const tickets = core(...order(numbered, issueless));
 
     // When
@@ -249,8 +242,8 @@ describe("inboxItems", () => {
 
     // Then
     expect(items.map((i) => [i.workItem.id, i.line])).toEqual([
-      ["t12", "Prorate stopped at Build."],
-      ["w1", "Tidy the copy stopped at Review."],
+      ["t12", "Build · Tests broke"],
+      ["w1", "Review · Lint failed"],
     ]);
   });
 
@@ -258,7 +251,7 @@ describe("inboxItems", () => {
     // Given
     const tickets = core(
       ticket(0, "needs-input", { id: "w2", number: undefined, title: "Rename the tab", since: 200 }),
-      ticket(0, "failed", { id: "w1", number: undefined, title: "Tidy the copy", currentTitle: "Build", since: 200 }),
+      ticket(0, "failed", { id: "w1", number: undefined, title: "Tidy the copy", currentTitle: "Build", failReason: "Lint failed", since: 200 }),
     );
 
     // When
@@ -266,15 +259,15 @@ describe("inboxItems", () => {
 
     // Then
     expect(items.map((i) => [i.workItem.id, i.line])).toEqual([
-      ["w2", "Rename the tab is waiting for your answer."],
-      ["w1", "Tidy the copy stopped at Build."],
+      ["w2", "Build · Waiting for your reply"],
+      ["w1", "Build · Lint failed"],
     ]);
   });
 
-  it("Given a failed work item without an issue When searching for a word of its title Then it is listed with its stopped line", () => {
+  it("Given a failed work item without an issue When searching for a word of its title Then it is listed with its failure line", () => {
     // Given
     const tickets = core(
-      ticket(0, "failed", { id: "w1", number: undefined, title: "Tidy the copy", currentTitle: "Build" }),
+      ticket(0, "failed", { id: "w1", number: undefined, title: "Tidy the copy", currentTitle: "Build", failReason: "Lint failed" }),
       ticket(3, "needs-input", { title: "Invoice" }),
     );
 
@@ -282,7 +275,7 @@ describe("inboxItems", () => {
     const items = inboxItems(tickets, "copy");
 
     // Then
-    expect(items.map((i) => [i.workItem.id, i.line])).toEqual([["w1", "Tidy the copy stopped at Build."]]);
+    expect(items.map((i) => [i.workItem.id, i.line])).toEqual([["w1", "Build · Lint failed"]]);
   });
 
   it("Given a factory with no waiting tickets When derived Then it adds no rows", () => {
