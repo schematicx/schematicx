@@ -32,7 +32,7 @@ func mergeFixture(t *testing.T, gh *subIssuesGitHub) (fixture, *fakeLabeler) {
 	t.Cleanup(server.Close)
 	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	labels := &fakeLabeler{}
-	f.runner.Labels = labels
+	labelWith(t, f, labels, gh)
 	gitIn(t, f.clone, "config", "user.name", "test")
 	gitIn(t, f.clone, "config", "user.email", "test@example.com")
 	return f, labels

@@ -21,11 +21,115 @@ import (
 )
 
 // issueGitHub serves issues kept in memory, keyed owner/repo#n: the open issues list filtered by one label, one issue,
-// and an issue's labeled events.
+// and an issue's labeled events. It adds and removes labels and closes and reopens an issue, logging each such write
+// as "add <label> to <key>", "remove <label> from <key>", "close <key> as <reason>" or "reopen <key>"; with failWrites
+// set it logs each write and answers it 422. Removing a label the issue does not carry is answered 404, as GitHub does.
 type issueGitHub struct {
-	mu     sync.Mutex
-	issues map[string]map[string]any
-	events map[string][]map[string]any
+	mu         sync.Mutex
+	issues     map[string]map[string]any
+	events     map[string][]map[string]any
+	writes     []string
+	failWrites bool
+}
+
+func (f *issueGitHub) written() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.writes)
+}
+
+// labelsOn answers the names of the labels on the issue with key, sorted.
+func (f *issueGitHub) labelsOn(key string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	labels, _ := f.issues[key]["labels"].([]map[string]any)
+	var names []string
+	for _, l := range labels {
+		names = append(names, fmt.Sprint(l["name"]))
+	}
+	slices.Sort(names)
+	return names
+}
+
+// write logs entry and reports whether the write is to be done, answering 422 when writes fail or 404 when there is no
+// issue with key.
+func (f *issueGitHub) write(w http.ResponseWriter, r *http.Request, key, entry string) (map[string]any, bool) {
+	f.writes = append(f.writes, entry)
+	if f.failWrites {
+		http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
+		return nil, false
+	}
+	issue, ok := f.issues[key]
+	if !ok {
+		http.NotFound(w, r)
+	}
+	return issue, ok
+}
+
+func (f *issueGitHub) writeHandlers(mux *http.ServeMux) {
+	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/labels", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Labels []string `json:"labels"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		key := pathKey(r)
+		issue, ok := f.write(w, r, key, "add "+strings.Join(in.Labels, ",")+" to "+key)
+		if !ok {
+			return
+		}
+		labels, _ := issue["labels"].([]map[string]any)
+		for _, l := range in.Labels {
+			if !hasLabel(issue, l) {
+				labels = append(labels, map[string]any{"name": l})
+			}
+		}
+		issue["labels"] = labels
+		_, _ = w.Write([]byte(`[]`))
+	})
+	mux.HandleFunc("DELETE /repos/{owner}/{repo}/issues/{number}/labels/{label}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		key, label := pathKey(r), r.PathValue("label")
+		issue, ok := f.write(w, r, key, "remove "+label+" from "+key)
+		if !ok {
+			return
+		}
+		if !hasLabel(issue, label) {
+			http.Error(w, `{"message":"Label does not exist"}`, http.StatusNotFound)
+			return
+		}
+		labels, _ := issue["labels"].([]map[string]any)
+		issue["labels"] = slices.DeleteFunc(slices.Clone(labels), func(l map[string]any) bool { return l["name"] == label })
+		_, _ = w.Write([]byte(`[]`))
+	})
+	mux.HandleFunc("PATCH /repos/{owner}/{repo}/issues/{number}", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			State       string `json:"state"`
+			StateReason string `json:"state_reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		key := pathKey(r)
+		entry := "reopen " + key
+		if in.State == "closed" {
+			entry = "close " + key + " as " + in.StateReason
+		}
+		issue, ok := f.write(w, r, key, entry)
+		if !ok {
+			return
+		}
+		issue["state"] = in.State
+		_ = json.NewEncoder(w).Encode(issue)
+	})
 }
 
 func newIssueGitHub() *issueGitHub {
@@ -74,6 +178,7 @@ func (f *issueGitHub) handler() http.Handler {
 		}
 		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, events...))
 	})
+	f.writeHandlers(mux)
 	return mux
 }
 

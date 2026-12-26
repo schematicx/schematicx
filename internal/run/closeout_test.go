@@ -48,7 +48,7 @@ func withCloseOut(t *testing.T, f fixture) (*subIssuesGitHub, *fakeLabeler) {
 	t.Cleanup(server.Close)
 	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	labels := &fakeLabeler{}
-	f.runner.Labels = labels
+	labelWith(t, f, labels, gh)
 	return gh, labels
 }
 

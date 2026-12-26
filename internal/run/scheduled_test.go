@@ -38,7 +38,7 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 	f := newScheduledFixture(t)
 	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
 	labels := &fakeLabeler{}
-	f.runner.Labels = labels
+	labelWith(t, f, labels, nil)
 	gh := newSubIssuesGitHub()
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)

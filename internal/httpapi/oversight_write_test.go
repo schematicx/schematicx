@@ -19,13 +19,17 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// fakeTickets answers every ticket read with tk, or with err.
+// fakeTickets answers every ticket read with tk, or with err, and sets no state.
 type fakeTickets struct {
 	tk  ticket.Ticket
 	err error
 }
 
 func (g fakeTickets) Read(context.Context, string) (ticket.Ticket, error) { return g.tk, g.err }
+
+func (fakeTickets) SetState(context.Context, string, ticket.StateChange) error {
+	return ticket.ErrUnsupported
+}
 
 // failFirstClaudeRecording puts a claude on PATH that fails its first call and finishes every later one, and returns
 // the file each call writes its prompt to.

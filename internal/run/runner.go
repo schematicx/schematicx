@@ -24,6 +24,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -288,10 +289,11 @@ type Runner struct {
 	// Issues lists the run's repo's issues for list_issues; nil answers list_issues an error.
 	Issues IssueLister
 	// Tickets rereads the work item's ticket on Retry so the new run gets its title and text as the tracker has them
-	// now, on RefreshIssue, and for the end check; nil keeps the stored text on Retry.
-	Tickets TicketReader
-	// Labels mirrors each move onto the work item's issue as its station label; nil writes no labels.
-	Labels workitem.Labeler
+	// now, on RefreshIssue, and for the end check, sets the ticket's state on each move and closes it when its PR is
+	// merged at end; nil keeps the stored text on Retry and sets no state.
+	Tickets TicketTracker
+	// Labels adds the done label to a merged sub-issue; nil adds none.
+	Labels Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
@@ -1040,7 +1042,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 		if err := r.endDone(ctx, runID, w.Ref(), *finish, to, at); err != nil {
 			return err
 		}
-		r.moveLabels(ctx, w, to.Station)
+		r.moveTicket(ctx, w, to.Station)
 		r.closeOutOnEnd(ctx, w, runID, to.Station)
 		r.measureOnEnd(ctx, w, runID, to.Station)
 		return nil
@@ -1884,16 +1886,16 @@ func (r *Runner) station(w workitem.WorkItem) (definition.Factory, definition.St
 	return r.findStation(w.Factory, w.Station)
 }
 
-// moveLabels mirrors w's move from its station to station to on its issue; at End it also removes the trigger label
-// that admitted w at its start station, so the issue is left with factory:done and its factory label.
-func (r *Runner) moveLabels(ctx context.Context, w workitem.WorkItem, to string) {
-	workitem.MoveLabels(ctx, r.Labels, r.Logger, w, w.Station, to)
-	if to != End || w.StartStation == "" {
-		return
+// moveTicket sets w's ticket in progress, moved from its station to station to; at End it also hands on the trigger
+// that admitted w at its start station, to be taken off the ticket. The ticket is closed only by closeOutOnEnd.
+func (r *Runner) moveTicket(ctx context.Context, w workitem.WorkItem, to string) {
+	change := ticket.StateChange{State: ticket.InProgress, Factory: w.Factory, From: w.Station, To: to}
+	if to == End && w.StartStation != "" {
+		if _, st, found := r.findStation(w.Factory, w.StartStation); found {
+			change.Trigger = st.StartsOn.Label
+		}
 	}
-	if _, st, found := r.findStation(w.Factory, w.StartStation); found {
-		workitem.RemoveTriggerLabel(ctx, r.Labels, r.Logger, w, st.StartsOn.Label)
-	}
+	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, change)
 }
 
 func (r *Runner) findStation(factory, station string) (definition.Factory, definition.Station, bool) {

@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,7 +11,7 @@ import (
 )
 
 // IssueTracker is GitHub's issues as a ticket.Tracker, a label being a start signal. An open issue is to do and a
-// closed one done; GitHub has no state for in progress.
+// closed one done; GitHub has no state for in progress, which an open issue shows by its station label alone.
 type IssueTracker struct {
 	Client *Client
 }
@@ -50,6 +51,55 @@ func (tr IssueTracker) StartedBy(ctx context.Context, key string) (map[string]st
 		return nil, err
 	}
 	return tr.Client.LabelAdders(ctx, repo, number)
+}
+
+// FactoryLabelPrefix starts the label that puts an issue in a factory, factory:<key>, and an issue's station label.
+const FactoryLabelPrefix = "factory:"
+
+// DoneLabel is the label of an issue whose work item has reached the end of its factory.
+const DoneLabel = FactoryLabelPrefix + "done"
+
+// StationLabel is the label that shows a work item at station on its issue: factory:<station>, or DoneLabel at end.
+func StationLabel(station string) string {
+	if station == ticket.EndStation {
+		return DoneLabel
+	}
+	return FactoryLabelPrefix + station
+}
+
+// SetState sets the issue with key (owner/repo#12) to change: it adds the label of the station moved to, then removes
+// the one moved from, removes the trigger label unless it is DoneLabel or the factory's label, which the issue keeps at
+// end, and then closes the issue for done or reopens it for to do. Every call is tried; the error joins each failure.
+func (tr IssueTracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
+	repo, number, err := splitKey(key)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	if change.To != "" {
+		added := StationLabel(change.To)
+		errs = append(errs, tr.Client.AddLabels(ctx, repo, number, added))
+		if removed := StationLabel(change.From); change.From != "" && removed != added {
+			errs = append(errs, tr.Client.RemoveLabel(ctx, repo, number, removed))
+		}
+	}
+	if t := change.Trigger; t != "" && t != DoneLabel && t != FactoryLabelPrefix+change.Factory {
+		errs = append(errs, tr.Client.RemoveLabel(ctx, repo, number, t))
+	}
+	switch change.State {
+	case ticket.Done:
+		reason := string(ticket.Completed)
+		if change.Reason == ticket.NotPlanned {
+			reason = string(ticket.NotPlanned)
+		}
+		errs = append(errs, tr.Client.CloseIssue(ctx, repo, number, reason))
+	case ticket.ToDo:
+		errs = append(errs, tr.Client.ReopenIssue(ctx, repo, number))
+	case ticket.InProgress:
+	default:
+		errs = append(errs, fmt.Errorf("set %s to state %q: %w", key, change.State, ticket.ErrUnsupported))
+	}
+	return errors.Join(errs...)
 }
 
 func issueTicket(repo string, issue Issue) ticket.Ticket {

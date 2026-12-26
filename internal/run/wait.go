@@ -390,8 +390,8 @@ func (r *Runner) settle(ctx context.Context, w Wait, data EventData) (moved bool
 	if err != nil || !admitted {
 		return false, err
 	}
-	// Outside lockRef: GitHub may be slow, and a failed label call must not hold up or fail the move.
-	r.moveLabels(ctx, w.Item, to.Station)
+	// Outside lockRef: GitHub may be slow, and a failed tracker call must not hold up or fail the move.
+	r.moveTicket(ctx, w.Item, to.Station)
 	r.closeOutOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.measureOnEnd(ctx, w.Item, w.RunID, to.Station)
 	r.Wake()
