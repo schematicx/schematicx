@@ -20,6 +20,7 @@ import (
 	"github.com/schematicx/schematicx/internal/connection"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -347,7 +348,7 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 	}
 	wire := workItemWire{
 		ID:          item.Ref(),
-		Issue:       item.Issue,
+		Issue:       github.IssueNumber(item.Ticket),
 		ScheduledBy: item.ScheduledBy,
 		Title:       item.Title,
 		Repo:        item.Repo,
@@ -357,8 +358,8 @@ func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store
 		StartedAt:   formatTime(r.StartedAt),
 		PR:          toPRWire(pr),
 	}
-	if item.Issue != 0 && item.Author != "" {
-		wire.OpenedBy, wire.OpenedAt = item.Author, formatTime(item.IssueCreatedAt)
+	if t := item.Ticket; wire.Issue != 0 && t.Author != "" {
+		wire.OpenedBy, wire.OpenedAt = t.Author, formatTime(t.CreatedAt)
 	}
 	if r.Status == run.Failed {
 		wire.FailReason = r.FailureReason

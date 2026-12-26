@@ -14,6 +14,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 )
 
 // FactoryLabelPrefix starts the label that puts an issue in a factory: factory:<key>.
@@ -40,7 +41,7 @@ type resolvingTrust interface {
 
 // Store keeps work items.
 type Store interface {
-	HasWorkItem(ctx context.Context, repo string, issue int) (bool, error)
+	HasWorkItem(ctx context.Context, tracker, key string) (bool, error)
 	InsertWorkItem(ctx context.Context, w WorkItem) (int, error)
 	// LastTick is when station's schedule last ticked for repo in factory, and false when it never has.
 	LastTick(ctx context.Context, factory, station, repo string) (time.Time, bool, error)
@@ -238,7 +239,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 		if station == "" {
 			continue
 		}
-		known, err := p.Store.HasWorkItem(ctx, repo, issue.Number)
+		known, err := p.Store.HasWorkItem(ctx, github.Tracker, github.TicketKey(repo, issue.Number))
 		if err != nil {
 			return err
 		}
@@ -253,17 +254,15 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 			continue
 		}
 		w := WorkItem{
-			Factory:        f.Key,
-			Letter:         f.Letter,
-			Repo:           repo,
-			Issue:          issue.Number,
-			Title:          issue.Title,
-			Body:           issue.Body,
-			Author:         issue.Author,
-			IssueCreatedAt: issue.CreatedAt,
-			Station:        station,
-			StartStation:   station,
-			CreatedAt:      p.now(),
+			Factory:      f.Key,
+			Letter:       f.Letter,
+			Repo:         repo,
+			Ticket:       github.Ticket(repo, issue, ticket.InProgress),
+			Title:        issue.Title,
+			Body:         issue.Body,
+			Station:      station,
+			StartStation: station,
+			CreatedAt:    p.now(),
 		}
 		admitted, err := p.admit(func() error {
 			number, err := p.Store.InsertWorkItem(ctx, w)

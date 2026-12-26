@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -54,8 +56,12 @@ func newOAuthServer(t *testing.T) oauthClient {
 	}})
 	f := newServerWith(t, workItems)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Author: "octocat", IssueCreatedAt: start, Station: "implement", CreatedAt: start,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: start,
+		}, ticket.InProgress),
+		Title:   "Label the button",
+		Station: "implement", CreatedAt: start,
 	})
 	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}
 }

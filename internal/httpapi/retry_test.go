@@ -8,8 +8,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -135,8 +137,12 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 		{name: "done", given: insertDoneRun, want: "done"},
 		{name: "running", given: func(t *testing.T, f fixture) {
 			insertWorkItem(t, f.store, workitem.WorkItem{
-				Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-				Author: "octocat", IssueCreatedAt: start, Station: "implement", CreatedAt: start,
+				Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+				Ticket: github.Ticket("acme/widgets", github.Issue{
+					Number: 7, Author: "octocat", CreatedAt: start,
+				}, ticket.InProgress),
+				Title:   "Label the button",
+				Station: "implement", CreatedAt: start,
 			})
 			if _, _, err := f.store.StartRun(t.Context(), "G", 1, start,
 				entry(t, run.KindIssue, run.IssueData{Title: "Label the button"}, start)); err != nil {
@@ -170,8 +176,12 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 	t.Helper()
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Author: "octocat", IssueCreatedAt: start, Station: "implement", CreatedAt: start,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: start,
+		}, ticket.InProgress),
+		Title:   "Label the button",
+		Station: "implement", CreatedAt: start,
 	})
 	ctx := t.Context()
 	runID, _, err := f.store.StartRun(ctx, "G", 1, start,

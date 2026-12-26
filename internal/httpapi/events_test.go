@@ -17,8 +17,10 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -130,8 +132,12 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) 
 		}
 	}
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Body: "The save button has no label.", Author: "octocat", IssueCreatedAt: start.Add(-time.Hour),
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: start.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title:   "Label the button",
+		Body:    "The save button has no label.",
 		Station: "implement", CreatedAt: start,
 	})
 	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))

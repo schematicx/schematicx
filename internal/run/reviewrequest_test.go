@@ -16,6 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/repoyaml"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -476,8 +477,12 @@ func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testC
 	t.Helper()
 	first := items[0]
 	f := newFixtureForItem(t, "", workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: first.repo, Issue: 1, Title: "Item 1", Author: "octocat",
-		IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now.Add(-time.Hour),
+		Factory: "gizmo", Letter: "G", Repo: first.repo,
+		Ticket: github.Ticket(first.repo, github.Issue{
+			Number: 1, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+		}, ticket.InProgress),
+		Title:   "Item 1",
+		Station: "implement", CreatedAt: now.Add(-time.Hour),
 	}, nil)
 	pulls := &reviewPulls{}
 	clock := &testClock{at: now}
@@ -488,8 +493,12 @@ func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testC
 		if i > 0 {
 			var err error
 			number, err = f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
-				Factory: "gizmo", Letter: "G", Repo: item.repo, Issue: i + 1, Title: fmt.Sprintf("Item %d", i+1),
-				Author: "octocat", IssueCreatedAt: now.Add(-time.Hour), Station: "implement", CreatedAt: now.Add(-time.Hour),
+				Factory: "gizmo", Letter: "G", Repo: item.repo,
+				Ticket: github.Ticket(item.repo, github.Issue{
+					Number: i + 1, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+				}, ticket.InProgress),
+				Title:   fmt.Sprintf("Item %d", i+1),
+				Station: "implement", CreatedAt: now.Add(-time.Hour),
 			})
 			if err != nil {
 				t.Fatalf("insert work item %d: %v", i+1, err)

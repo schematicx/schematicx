@@ -21,6 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -273,7 +274,7 @@ func (f pollFixture) issuesIn(ctx context.Context, t *testing.T) []int {
 	}
 	var numbers []int
 	for _, w := range items {
-		numbers = append(numbers, w.Issue)
+		numbers = append(numbers, github.IssueNumber(w.Ticket))
 	}
 	return numbers
 }
@@ -293,8 +294,13 @@ func TestPollOnce_AdmitsALabelledIssueAtItsStartingStation(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []workitem.WorkItem{{
-		Factory: "g", Letter: "G", Number: 1, Repo: "acme/widgets", Issue: 7, Title: "Issue 7", Body: "Body", Author: "octo",
-		IssueCreatedAt: issueCreated, Station: "build", StartStation: "build", CreatedAt: pollTime,
+		Factory: "g", Letter: "G", Number: 1, Repo: "acme/widgets",
+		Ticket: &ticket.Ticket{
+			Tracker: "github", Key: "acme/widgets#7", URL: "https://github.com/acme/widgets/issues/7",
+			Title: "Issue 7", Text: "Body", Author: "octo", CreatedAt: issueCreated, State: ticket.InProgress,
+		},
+		Title: "Issue 7", Body: "Body",
+		Station: "build", StartStation: "build", CreatedAt: pollTime,
 	}}
 	if diff := cmp.Diff(want, items); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)
@@ -905,11 +911,11 @@ type failingStore struct {
 
 var errDiskFull = errors.New("disk full")
 
-func (s failingStore) HasWorkItem(ctx context.Context, repo string, issue int) (bool, error) {
+func (s failingStore) HasWorkItem(ctx context.Context, tracker, key string) (bool, error) {
 	if s.failHas {
 		return false, errDiskFull
 	}
-	return s.Store.HasWorkItem(ctx, repo, issue)
+	return s.Store.HasWorkItem(ctx, tracker, key)
 }
 
 func (s failingStore) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, error) {

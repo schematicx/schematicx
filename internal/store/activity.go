@@ -48,11 +48,15 @@ func activityEvent(row ListActivityRow) (activity.Event, error) {
 	if err != nil {
 		return activity.Event{}, fmt.Errorf("time %q of %s event %d: %w", row.At, row.Kind, row.EventID, err)
 	}
+	t, err := toTicket(row.Ticket)
+	if err != nil {
+		return activity.Event{}, fmt.Errorf("%s event %d: %w", row.Kind, row.EventID, err)
+	}
 	e := activity.Event{
 		At: at, Station: row.Station,
 		Item: workitem.WorkItem{
 			Factory: row.Factory, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo,
-			Issue: int(row.IssueNumber), Title: row.Title,
+			Ticket: t, Title: row.Title,
 		},
 	}
 	switch row.Kind {

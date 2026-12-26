@@ -23,6 +23,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -645,10 +646,11 @@ func (r *Runner) changedIssueText(ctx context.Context, letter string, number int
 	if err != nil {
 		return nil, fmt.Errorf("retry %s: read work item: %w", ref, err)
 	}
-	if w.Issue == 0 {
+	issueNumber := github.IssueNumber(w.Ticket)
+	if issueNumber == 0 {
 		return nil, nil
 	}
-	issue, err := r.IssueReader.Issue(ctx, w.Repo, w.Issue)
+	issue, err := r.IssueReader.Issue(ctx, w.Repo, issueNumber)
 	if err != nil {
 		r.Logger.Warn("reread issue on retry", "workItem", ref, "err", err)
 		return nil, nil
@@ -687,13 +689,14 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
-	if w.Issue == 0 {
+	issueNumber := github.IssueNumber(w.Ticket)
+	if issueNumber == 0 {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, ErrNoIssue)
 	}
 	if r.IssueReader == nil {
 		return false, fmt.Errorf("refresh issue of %s: %w: no GitHub client", ref, ErrIssueUnreadable)
 	}
-	issue, err := r.IssueReader.Issue(ctx, w.Repo, w.Issue)
+	issue, err := r.IssueReader.Issue(ctx, w.Repo, issueNumber)
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w: %w", ref, ErrIssueUnreadable, err)
 	}
@@ -856,7 +859,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		entry = earlier[0].Station
 	}
 	label := ""
-	if w.Issue != 0 {
+	if github.IssueNumber(w.Ticket) != 0 {
 		_, entered, _ := r.findStation(w.Factory, entry)
 		label = entered.StartsOn.Label
 	}
@@ -2125,7 +2128,7 @@ func (r *Runner) now() time.Time {
 // issueBlock is the part of the first prompt about w's issue; a scheduled item has none, so an <issue> block holds
 // only its title.
 func issueBlock(w workitem.WorkItem) string {
-	if w.Issue == 0 {
+	if github.IssueNumber(w.Ticket) == 0 {
 		return "<issue>\n" + w.Title + "\n</issue>\n\n"
 	}
 	block := "# " + w.Title + "\n\n"

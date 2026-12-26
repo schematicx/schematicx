@@ -8,9 +8,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -49,8 +51,10 @@ func startedRuns(t *testing.T, n int) (*store.Store, []int64) {
 	var runs []int64
 	for i := range n {
 		if _, err := s.InsertWorkItem(t.Context(), workitem.WorkItem{
-			Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7 + i, Title: "Label the button",
-			Station: "build", IssueCreatedAt: statusAt, CreatedAt: statusAt,
+			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+			Ticket:  github.Ticket("acme/widgets", github.Issue{Number: 7 + i, CreatedAt: statusAt}, ticket.InProgress),
+			Title:   "Label the button",
+			Station: "build", CreatedAt: statusAt,
 		}); err != nil {
 			t.Fatalf("insert work item: %v", err)
 		}

@@ -12,7 +12,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -28,8 +30,12 @@ func newMCPServer(t *testing.T) fixture {
 		Stations: []definition.Station{{Name: "implement", Tools: []definition.Tool{{Name: "Edit"}}}},
 	}}})
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 7, Title: "Label the button",
-		Author: "octocat", IssueCreatedAt: start, Station: "implement", CreatedAt: start,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 7, Author: "octocat", CreatedAt: start,
+		}, ticket.InProgress),
+		Title:   "Label the button",
+		Station: "implement", CreatedAt: start,
 	})
 	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, start)
 	if err != nil {
@@ -374,8 +380,12 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 	// Given a running run with an MCP token, and a second work item whose run has ended with its own token
 	f := newMCPServer(t)
 	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Issue: 8, Title: "Old",
-		Author: "octocat", IssueCreatedAt: start, Station: "implement", CreatedAt: start,
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{
+			Number: 8, Author: "octocat", CreatedAt: start,
+		}, ticket.InProgress),
+		Title:   "Old",
+		Station: "implement", CreatedAt: start,
 	})
 	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Old"}, start)
 	if err != nil {

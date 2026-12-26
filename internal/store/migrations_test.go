@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
 )
 
 // insertRunAtSchema stores a run of G-1 with status, ended unless running, holding one issue entry, in SQL every schema
@@ -65,8 +68,8 @@ func insertWorkItemAtSchema(t *testing.T, s *Store) {
 	w := newWorkItem("g", "acme/widgets", 7, admitted)
 	if _, err := s.writer.ExecContext(t.Context(), "INSERT INTO work_items (factory, letter, number, repo, "+
 		"issue_number, title, body, author, issue_created_at, station, created_at) "+
-		"VALUES (?, 'G', 1, ?, ?, ?, ?, ?, ?, ?, ?)", w.Factory, w.Repo, w.Issue, w.Title, w.Body, w.Author,
-		formatTime(w.IssueCreatedAt), w.Station, formatTime(w.CreatedAt)); err != nil {
+		"VALUES (?, 'G', 1, ?, 7, ?, ?, ?, ?, ?, ?)", w.Factory, w.Repo, w.Title, w.Body, w.Ticket.Author,
+		formatTime(w.Ticket.CreatedAt), w.Station, formatTime(w.CreatedAt)); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
 }
@@ -246,5 +249,127 @@ func TestHeldAtMigration_StartsAHoldNoEarlierThanTheMigration(t *testing.T) {
 	}
 	if len(waits) != 1 || waits[0].HeldAt.Before(migrated) {
 		t.Errorf("waits = %+v, want one held no earlier than %s", waits, migrated)
+	}
+}
+
+// insertItemAt0041 stores the work item G-number for acme/widgets#issue at station, issue 0 being a scheduled item, in
+// SQL the 0041 schema has, and returns its id.
+func insertItemAt0041(t *testing.T, s *Store, number, issue int, station string, ended bool) int64 {
+	t.Helper()
+	var scheduledBy any
+	author, issueCreated := "octocat", formatTime(admitted.Add(-time.Hour))
+	if issue == 0 {
+		scheduledBy, author, issueCreated = station, "", formatTime(admitted)
+	}
+	var id int64
+	err := s.writer.QueryRowContext(t.Context(), "INSERT INTO work_items (factory, letter, number, repo, "+
+		"issue_number, title, body, author, issue_created_at, station, created_at, scheduled_by, ended) "+
+		"VALUES ('gizmo', 'G', ?, 'acme/widgets', ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+		number, issue, "Title "+strconv.Itoa(number), "Body "+strconv.Itoa(number), author, issueCreated, station,
+		formatTime(admitted), scheduledBy, ended).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert G-%d: %v", number, err)
+	}
+	return id
+}
+
+// insertRunAt0041 stores a run of the work item id at station with status, in SQL the 0041 schema has.
+func insertRunAt0041(t *testing.T, s *Store, workItemID int64, station, status, finishNext string) int64 {
+	t.Helper()
+	var endedAt any
+	if status != "running" {
+		endedAt = formatTime(admitted.Add(time.Minute))
+	}
+	var id int64
+	err := s.writer.QueryRowContext(t.Context(), "INSERT INTO runs (work_item_id, status, started_at, ended_at, "+
+		"station, agent_number, finish_next) VALUES (?, ?, ?, ?, ?, 1, ?) RETURNING id",
+		workItemID, status, formatTime(admitted), endedAt, station, finishNext).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert run of %d: %v", workItemID, err)
+	}
+	return id
+}
+
+func TestTicketsMigration_MovesEachIssueToAGitHubTicketAndKeepsRunsAndWaits(t *testing.T) {
+	// Given a database at migration 0041 holding G-1 for #7 with a running run, G-2 for #8 held for a person's
+	// approval by its done run, G-3 for #9 ended, and G-4 made by the schedule of sweep
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 41))
+	if err != nil {
+		t.Fatalf("open at 0041: %v", err)
+	}
+	running := insertItemAt0041(t, s, 1, 7, "implement", false)
+	runningRun := insertRunAt0041(t, s, running, "implement", "running", "")
+	waiting := insertItemAt0041(t, s, 2, 8, "approve", false)
+	waitRun := insertRunAt0041(t, s, waiting, "implement", "done", "approve")
+	if _, err := s.writer.ExecContext(t.Context(), "UPDATE work_items SET wait_for = 'person_approval', "+
+		"wait_next = 'merge', wait_outcome = 'approved', wait_run_id = ?, held_at = ? WHERE id = ?",
+		waitRun, "2026-12-16T10:01:00.000000000Z", waiting); err != nil {
+		t.Fatalf("hold G-2: %v", err)
+	}
+	ended := insertItemAt0041(t, s, 3, 9, "merge", true)
+	endedRun := insertRunAt0041(t, s, ended, "merge", "done", "end")
+	scheduled := insertItemAt0041(t, s, 4, 0, "sweep", false)
+	scheduledRun := insertRunAt0041(t, s, scheduled, "sweep", "queued", "")
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When opening it with every migration
+	s, _ = openFS(t, path, migrationFiles)
+
+	// Then each issue's work item reads back with a github ticket of the old issue, the scheduled one with none, each
+	// keeping its latest run, and G-2 keeping its wait
+	items, err := s.ListWorkItemsWithRuns(t.Context())
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	type itemRun struct {
+		Ref     string
+		Ticket  *ticket.Ticket
+		Title   string
+		RunID   int64
+		Status  run.Status
+		WaitFor string
+	}
+	got := make([]itemRun, 0, len(items))
+	for _, it := range items {
+		got = append(got, itemRun{it.Item.Ref(), it.Item.Ticket, it.Item.Title, it.Run.ID, it.Run.Status, it.WaitFor})
+	}
+	issueTicket := func(issue int, title, text string, state ticket.State) *ticket.Ticket {
+		return &ticket.Ticket{
+			Tracker: "github", Key: "acme/widgets#" + strconv.Itoa(issue),
+			URL:   "https://github.com/acme/widgets/issues/" + strconv.Itoa(issue),
+			Title: title, Text: text, Author: "octocat", CreatedAt: admitted.Add(-time.Hour), State: state,
+		}
+	}
+	want := []itemRun{
+		{"G-4", nil, "Title 4", scheduledRun, run.Queued, ""},
+		{"G-3", issueTicket(9, "Title 3", "Body 3", ticket.Done), "Title 3", endedRun, run.Done, ""},
+		{"G-2", issueTicket(8, "Title 2", "Body 2", ticket.InProgress), "Title 2", waitRun, run.Done, "person_approval"},
+		{"G-1", issueTicket(7, "Title 1", "Body 1", ticket.InProgress), "Title 1", runningRun, run.Running, ""},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+	waits, err := s.ListGitHubWaits(t.Context())
+	if err != nil {
+		t.Fatalf("list waits: %v", err)
+	}
+	type wait struct {
+		RunID                  int64
+		Ref                    string
+		Issue                  int
+		WaitFor, Next, Outcome string
+	}
+	gotWaits := make([]wait, 0, len(waits))
+	for _, w := range waits {
+		gotWaits = append(gotWaits, wait{
+			w.RunID, w.Item.Ref(), github.IssueNumber(w.Item.Ticket), w.WaitFor, w.Next, w.Outcome,
+		})
+	}
+	wantWaits := []wait{{waitRun, "G-2", 8, "person_approval", "merge", "approved"}}
+	if diff := cmp.Diff(wantWaits, gotWaits); diff != "" {
+		t.Errorf("waits (-want +got):\n%s", diff)
 	}
 }
