@@ -43,6 +43,8 @@ func reviewerSilentOfG1(t *testing.T, f fixture) string {
 }
 
 func TestGetWorkItem_NamesTheSilentReviewerOnceTheLastTryIsAnIntervalOld(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 held for approval, its reviewer asked its two tries, the last an hour before now
 	f := newServer(t)
 	heldForApprovalAskedTwice(t, f, f.clock.now().Add(-time.Hour))
@@ -57,6 +59,8 @@ func TestGetWorkItem_NamesTheSilentReviewerOnceTheLastTryIsAnIntervalOld(t *test
 }
 
 func TestGetWorkItem_NamesNoSilentReviewerBeforeTheLastTryIsAnIntervalOld(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 held for approval, its reviewer asked its two tries, the last a minute short of an hour ago
 	f := newServer(t)
 	heldForApprovalAskedTwice(t, f, f.clock.now().Add(-59*time.Minute))
@@ -71,6 +75,8 @@ func TestGetWorkItem_NamesNoSilentReviewerBeforeTheLastTryIsAnIntervalOld(t *tes
 }
 
 func TestGetWorkItem_NamesNoSilentReviewerOnceTheReviewerGaveAVerdictOnTheHead(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 held for approval, its reviewer asked its two tries, the last an hour before now, and
 	// the reviewer's verdict on the head seen since
 	f := newServer(t)
@@ -92,6 +98,8 @@ func TestGetWorkItem_NamesNoSilentReviewerOnceTheReviewerGaveAVerdictOnTheHead(t
 }
 
 func TestListWorkItems_NamesTheSilentReviewerOfASpentHold(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 held for approval, its reviewer asked its two tries, the last an hour before now
 	f := newServer(t)
 	heldForApprovalAskedTwice(t, f, f.clock.now().Add(-time.Hour))
@@ -110,6 +118,8 @@ func TestListWorkItems_NamesTheSilentReviewerOfASpentHold(t *testing.T) {
 }
 
 func TestGetWorkItem_NamesNoSilentReviewerOnceTheSpentHoldMovesOnToAMergeHold(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 held for approval, its reviewer asked its two tries, the last two hours before now, and
 	// its hold then approved into a station held until the PR is merged
 	f := newServer(t)

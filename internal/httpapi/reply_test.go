@@ -37,6 +37,8 @@ func postReply(t *testing.T, f fixture, ref, station, number, body string) (int,
 }
 
 func TestReplyToAgent_AcceptsAReplyToAWaitingAgentAndStoresItsEntry(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent implement 1 waits for the person
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
@@ -57,6 +59,7 @@ func TestReplyToAgent_AcceptsAReplyToAWaitingAgentAndStoresItsEntry(t *testing.T
 }
 
 func TestReplyToAgent_AnswersBadRequestForATextThatIsMissingEmptyTooLongOrMalformed(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"missing":   `{}`,
 		"empty":     `{"text":""}`,
@@ -69,6 +72,8 @@ func TestReplyToAgent_AnswersBadRequestForATextThatIsMissingEmptyTooLongOrMalfor
 	}
 	for name, reply := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given G-1 whose agent implement 1 waits for the person
 			f := newServer(t)
 			parkRun(t, f, insertRunningRun(t, f))
@@ -89,6 +94,8 @@ func TestReplyToAgent_AnswersBadRequestForATextThatIsMissingEmptyTooLongOrMalfor
 }
 
 func TestReplyToAgent_AcceptsAReplyOf20000Characters(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent implement 1 waits for the person
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
@@ -103,6 +110,8 @@ func TestReplyToAgent_AcceptsAReplyOf20000Characters(t *testing.T) {
 }
 
 func TestReplyToAgent_AnswersConflictForARunningAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent implement 1 is running
 	f := newServer(t)
 	insertRunningRun(t, f)
@@ -117,6 +126,8 @@ func TestReplyToAgent_AnswersConflictForARunningAgent(t *testing.T) {
 }
 
 func TestReplyToAgent_AnswersConflictForADoneAgent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent implement 1 ended done
 	f := newServer(t)
 	insertDoneRun(t, f)
@@ -131,6 +142,7 @@ func TestReplyToAgent_AnswersConflictForADoneAgent(t *testing.T) {
 }
 
 func TestReplyToAgent_AnswersNotFoundForAnUnknownAgentOrWorkItem(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct{ ref, station, number string }{
 		"unknown number":    {"G-1", "implement", "2"},
 		"unknown station":   {"G-1", "review", "1"},
@@ -139,6 +151,8 @@ func TestReplyToAgent_AnswersNotFoundForAnUnknownAgentOrWorkItem(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given G-1 whose agent implement 1 waits for the person
 			f := newServer(t)
 			parkRun(t, f, insertRunningRun(t, f))

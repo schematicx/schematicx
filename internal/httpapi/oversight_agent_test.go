@@ -122,6 +122,8 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 }
 
 func TestReplyTool_RefusesAnAgentThatIsNotWaitingAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose agent implement 1 is running, and a connection given reply
 	c := newOAuthServer(t)
 	startActivityRun(t, c.f, "G", start)
@@ -217,6 +219,8 @@ func TestStopRunTool_RefusesARunThatFinishedBeforeItsProcessExitedAndRecordsNoth
 }
 
 func TestStopRunTool_RefusesARunThatIsNotRunningAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, and a connection given stop_run
 	c := newOAuthServer(t)
 	failActivityRun(t, c.f, "G", start)

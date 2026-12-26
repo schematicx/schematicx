@@ -314,6 +314,8 @@ func TestWorkItemEvents_ReplaysAnEndedRunsEntriesAndStatusThenEnds(t *testing.T)
 }
 
 func TestWorkItemEvents_AnswersNotFoundForAnUnknownWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a server without work items
 	f := newServer(t)
 
@@ -327,6 +329,8 @@ func TestWorkItemEvents_AnswersNotFoundForAnUnknownWorkItem(t *testing.T) {
 }
 
 func TestWorkItemEvents_AnswersUnauthorizedWithoutASession(t *testing.T) {
+	t.Parallel()
+
 	// Given a server without a session for the caller
 	f := newServer(t)
 
@@ -359,6 +363,8 @@ func publishEntry(t *testing.T, f fixture, runID int64, e run.Entry) {
 }
 
 func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run and its event stream open past the stored issue entry
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -398,6 +404,8 @@ func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *te
 }
 
 func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run asked a question and waits for the person
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -434,6 +442,8 @@ func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testi
 }
 
 func TestWorkItemEvents_ReplaysAHeldWorkItemAsWaitingAndStaysOpenForTheMergedEvent(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run finished done and is held at implement until PR #12 merges
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -469,6 +479,8 @@ func TestWorkItemEvents_ReplaysAHeldWorkItemAsWaitingAndStaysOpenForTheMergedEve
 }
 
 func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run and its event stream open past the stored issue entry
 	f := newServer(t)
 	insertRunningRun(t, f)
@@ -493,6 +505,8 @@ func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t 
 }
 
 func TestWorkItemEvents_StreamsASpawnedAgentsEntriesAndEndWithItsAgentAndStaysOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose build 1 waits on reviews 1 and 2, and its event stream open past build's entry and waiting status
 	f := newServer(t)
 	build, review1, _ := insertBuildWithTwoReviews(t, f)

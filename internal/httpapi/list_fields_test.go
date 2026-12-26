@@ -9,6 +9,8 @@ import (
 )
 
 func TestListWorkItems_NamesTheFailureReason(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run ended failed with boom: bad credentials
 	f := newServer(t)
 	insertFailedRun(t, f)
@@ -27,6 +29,8 @@ func TestListWorkItems_NamesTheFailureReason(t *testing.T) {
 }
 
 func TestListWorkItems_LeavesOutFailReasonForAWorkItemThatDidNotFail(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose run is running
 	f := newServer(t)
 	insertRunningRun(t, f)
@@ -53,6 +57,8 @@ func TestListWorkItems_LeavesOutFailReasonForAWorkItemThatDidNotFail(t *testing.
 }
 
 func TestListWorkItems_NumbersTheSecondAgentAtTheCurrentStation2(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 that went build → review → build, its second build agent running
 	f := newServer(t)
 	insertBuildReviewBuild(t, f)
@@ -74,6 +80,8 @@ func TestListWorkItems_NumbersTheSecondAgentAtTheCurrentStation2(t *testing.T) {
 }
 
 func TestListWorkItems_NamesTheStationOfEachSpawnThatHasNotEnded(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 whose build 1 spawned two reviews, one running and one queued
 	f := newServer(t)
 	insertBuildWithTwoReviews(t, f)
