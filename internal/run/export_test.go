@@ -2,6 +2,8 @@ package run
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	"github.com/schematicx/schematicx/internal/github"
 )
@@ -26,4 +28,40 @@ func (r *Runner) AfterStopLands(runID int64, landed func()) bool {
 // ReviewersOf gives the reviewers of pr with reviews as the runner names and orders them when it records them.
 func (r *Runner) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews []github.Review) []PullRequestReview {
 	return PullRequestReviews(pr, reviews, r.configuredReviewers(ctx))
+}
+
+// RemoveRunTmpDir removes dir, a run's folder directly under <home>/tmp, as a run's end does.
+func RemoveRunTmpDir(home, dir string) error {
+	return removeRunTmpDir(home, dir)
+}
+
+// FailTmpRemovalOf makes r's removal of the folder name under <home>/tmp fail with err, as a filesystem refusing it
+// would; other folders are removed as usual.
+func (r *Runner) FailTmpRemovalOf(name string, err error) {
+	r.failTmpRemoval(func(dir string) bool { return filepath.Base(dir) == name }, err)
+}
+
+// FailEveryTmpRemoval makes r's removal of any folder that exists under <home>/tmp fail with err, as a filesystem
+// refusing it would; making a new folder there still works.
+func (r *Runner) FailEveryTmpRemoval(err error) {
+	r.failTmpRemoval(func(string) bool { return true }, err)
+}
+
+func (r *Runner) failTmpRemoval(refused func(dir string) bool, err error) {
+	r.removeTree = func(home, dir string) error {
+		if _, statErr := os.Lstat(dir); statErr == nil && refused(dir) {
+			return err
+		}
+		return removeRunTmpDir(home, dir)
+	}
+}
+
+// BeforeTmpRemovalOf makes r call before right before it removes the folder name under <home>/tmp.
+func (r *Runner) BeforeTmpRemovalOf(name string, before func()) {
+	r.removeTree = func(home, dir string) error {
+		if filepath.Base(dir) == name {
+			before()
+		}
+		return removeRunTmpDir(home, dir)
+	}
 }
