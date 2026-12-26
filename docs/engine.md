@@ -29,6 +29,28 @@ work item in start order. The prompt holds the same as a `<handoff>` block betwe
 agents are every visit other than the run's own, so a retry is handed exactly what the failed run was. The first
 station's first agent gets neither.
 
+## Temporary files
+
+Each agent turn gets a temporary folder of its own, `<home>/tmp/<run id>`, readable by the engine's user only, as
+`TMPDIR`, for claude and codex alike; any `TMPDIR` the engine itself has is not passed on. The folder is made empty when
+the turn starts, after its worktree is in place, and removed when the turn ends, however it ends: done, failed, stopped,
+past its time limit, or parked to wait. The processes still working in it are killed first, and the folder is removed
+once they have exited or 5 seconds have passed, a process still running then being logged (on Linux only; on other Unix
+systems only the agent's own process group is stopped). A turn whose folder cannot be made ends failed; a folder that
+cannot be removed is logged and changes nothing about how the run ended. A `<home>/tmp` that is a symbolic link or no
+folder is refused: the turn ends failed, and nothing it points at is killed or removed.
+
+A waiting run (one that asked a person, or waits for the agents it spawned) loses its folder when it parks, and its
+resumed turn gets a new, empty one. Nothing a continuing run needs lives there: its work is in its worktree, which is
+kept, and its claude session is in claude's own home.
+
+When the engine starts, before it starts any run, it kills the processes still working in each entry of `<home>/tmp` (on
+Linux only) and removes the entry: folders a crash or kill left behind, whose turn never got to remove them. No turn
+runs at that point and no waiting run keeps anything there, so nothing is kept; worktrees are not touched. An entry that
+cannot be removed is logged and the start goes on; a `<home>/tmp` that is a symbolic link is logged and left alone.
+
+Agents and station texts should write temporary files under `$TMPDIR`, not `/tmp`: only `$TMPDIR` is cleaned up.
+
 ## Reloading the definition
 
 `start` reads the definition folder once and keeps it as the current definition, which the runner, the poller and the
