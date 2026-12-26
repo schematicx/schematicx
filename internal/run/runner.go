@@ -829,7 +829,7 @@ func (r *Runner) removeTmpDir(dir string, log *slog.Logger) {
 		return
 	}
 	_ = root.Close()
-	killProcessesIn(dir, log)
+	killProcessesInTmp(r.Home, filepath.Base(dir), log)
 	if err := r.removeRunTmp(dir); err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
 	}

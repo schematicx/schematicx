@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -126,9 +127,23 @@ func (r *Runner) removeLeftoverTmpDirs() {
 	}
 	for _, e := range entries {
 		dir := filepath.Join(tmpRoot, e.Name())
-		killProcessesIn(dir, r.Logger)
+		killProcessesInTmp(r.Home, e.Name(), r.Logger)
 		if err := r.removeRunTmp(dir); err != nil {
 			r.Logger.Error("remove leftover temporary folder", "path", dir, "err", err)
 		}
 	}
+}
+
+// killProcessesInTmp kills the processes working in <home>/tmp/<name>. Only home is resolved: resolving tmp as well
+// could follow a link swapped in for it after it was checked, and kill processes outside home.
+func killProcessesInTmp(home, name string, log *slog.Logger) {
+	abs, err := filepath.Abs(home)
+	if err == nil {
+		abs, err = filepath.EvalSymlinks(abs)
+	}
+	if err != nil {
+		log.Error("stop processes in temporary folder", "path", filepath.Join(home, "tmp", name), "err", err)
+		return
+	}
+	killProcessesAt(filepath.Join(abs, "tmp", name), log)
 }

@@ -20,7 +20,12 @@ func killProcessesIn(dir string, log *slog.Logger) {
 	if err != nil {
 		parent = filepath.Dir(dir)
 	}
-	root := filepath.Join(parent, filepath.Base(dir))
+	killProcessesAt(filepath.Join(parent, filepath.Base(dir)), log)
+}
+
+// killProcessesAt SIGKILLs every process other than this one whose working directory is root or below it, comparing
+// root as given: nothing in it is resolved.
+func killProcessesAt(root string, log *slog.Logger) {
 	prefix := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {

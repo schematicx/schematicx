@@ -55,3 +55,13 @@ func (r *Runner) failTmpRemoval(refused func(dir string) bool, err error) {
 		return removeRunTmpDir(home, dir)
 	}
 }
+
+// BeforeTmpRemovalOf makes r call before right before it removes the folder name under <home>/tmp.
+func (r *Runner) BeforeTmpRemovalOf(name string, before func()) {
+	r.removeTree = func(home, dir string) error {
+		if filepath.Base(dir) == name {
+			before()
+		}
+		return removeRunTmpDir(home, dir)
+	}
+}
