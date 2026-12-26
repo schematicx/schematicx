@@ -9,11 +9,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -252,26 +253,39 @@ func TestRouter_ServesAnAssetTheIndexReferences(t *testing.T) {
 	}
 }
 
-var iconRef = regexp.MustCompile(`<link\b[^>]*\brel="icon"[^>]*\bhref="([^"]+)"`)
+var (
+	linkTag  = regexp.MustCompile(`<link\b[^>]*>`)
+	tagAttr  = regexp.MustCompile(`\b([a-z-]+)="([^"]*)"`)
+	iconType = map[string]string{"/icon.svg": "image/svg+xml", "/icon-32.png": "image/png"}
+)
+
+func iconHrefs(html string) []string {
+	var hrefs []string
+	for _, tag := range linkTag.FindAllString(html, -1) {
+		attrs := map[string]string{}
+		for _, attr := range tagAttr.FindAllStringSubmatch(tag, -1) {
+			attrs[attr[1]] = attr[2]
+		}
+		if attrs["rel"] == "icon" {
+			hrefs = append(hrefs, attrs["href"])
+		}
+	}
+	return hrefs
+}
 
 func TestRouter_ServesEachIconTheIndexLinksWithoutASession(t *testing.T) {
 	// Given the router, no session cookie, and the icons the index links
 	server := newServer(t)
 	_, index := get(t, server, "/")
-	links := iconRef.FindAllStringSubmatch(index, -1)
-	if len(links) == 0 {
-		t.Fatalf("index %q links no icon", index)
+	hrefs := iconHrefs(index)
+	slices.Sort(hrefs)
+	want := slices.Sorted(maps.Keys(iconType))
+	if diff := cmp.Diff(want, hrefs); diff != "" {
+		t.Fatalf("index icon links (-want +got):\n%s", diff)
 	}
-	wantType := map[string]string{".svg": "image/svg+xml", ".png": "image/png"}
 
-	for _, link := range links {
-		href := link[1]
+	for _, href := range hrefs {
 		t.Run(href, func(t *testing.T) {
-			want, ok := wantType[path.Ext(href)]
-			if !ok {
-				t.Fatalf("icon %s has no expected Content-Type", href)
-			}
-
 			// When getting the icon
 			code, got := getContentType(t, server, href)
 
@@ -279,8 +293,8 @@ func TestRouter_ServesEachIconTheIndexLinksWithoutASession(t *testing.T) {
 			if code != http.StatusOK {
 				t.Errorf("GET %s = %d, want 200", href, code)
 			}
-			if got != want {
-				t.Errorf("GET %s Content-Type = %q, want %q", href, got, want)
+			if got != iconType[href] {
+				t.Errorf("GET %s Content-Type = %q, want %q", href, got, iconType[href])
 			}
 		})
 	}
