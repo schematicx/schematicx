@@ -806,19 +806,29 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string)
 }
 
 // removeRunWorktree is gitRemoveWorktree holding the clone's lock, so a spawn never reads its source commit from the
-// worktree while git removes it. When the lock stays held past WorktreeRemoveLimit, it removes the worktree without it:
-// a leftover worktree with its processes is worse than a spawn's read failing.
+// worktree while git removes it.
 func (r *Runner) removeRunWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	r.underCloneLock(ctx, clone, log, func() { r.gitRemoveWorktree(ctx, clone, worktree, log) })
+}
+
+// killRunProcesses is killProcessesIn holding the clone's lock, so a spawn's git read in the worktree is never killed.
+func (r *Runner) killRunProcesses(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	r.underCloneLock(ctx, clone, log, func() { killProcessesIn(worktree, log) })
+}
+
+// underCloneLock runs cleanup holding the clone's lock. When the lock stays held past WorktreeRemoveLimit, it runs
+// cleanup without it: a leftover worktree or processes are worse than a spawn's read failing.
+func (r *Runner) underCloneLock(ctx context.Context, clone string, log *slog.Logger, cleanup func()) {
 	lockCtx, cancel := r.removeLimitContext(ctx)
 	defer cancel()
 	unlock, err := lockClone(lockCtx, clone)
 	if err != nil {
-		log.Warn("remove worktree without the clone's lock", "err", err)
-		r.gitRemoveWorktree(ctx, clone, worktree, log)
+		log.Warn("clean up the worktree without the clone's lock", "err", err)
+		cleanup()
 		return
 	}
 	defer unlock()
-	r.gitRemoveWorktree(ctx, clone, worktree, log)
+	cleanup()
 }
 
 // gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
@@ -1298,7 +1308,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if !box.hasAsked() && !keepsWork {
 			r.removeRunWorktree(ctx, repo.Path, worktree, log)
 		} else {
-			killProcessesIn(worktree, log)
+			r.killRunProcesses(ctx, repo.Path, worktree, log)
 		}
 	}()
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
