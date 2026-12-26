@@ -89,6 +89,8 @@ func reviewedThenQueued(t *testing.T, f fixture, head string) {
 }
 
 func TestMergePR_MergesOnlyWithATrustedApprovalOfTheCurrentHead(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		reviews []map[string]any
@@ -131,6 +133,8 @@ func TestMergePR_MergesOnlyWithATrustedApprovalOfTheCurrentHead(t *testing.T) {
 }
 
 func TestMergePR_RefusesAPRATrustedPersonRequestedChangesOn(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, and alice's change request after her approval of abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"), ghReview("alice", "CHANGES_REQUESTED", "abc"))
@@ -149,6 +153,8 @@ func TestMergePR_RefusesAPRATrustedPersonRequestedChangesOn(t *testing.T) {
 }
 
 func TestMergePR_LetsTheOriginStationsApprovalSettingDecideOverTheRepos(t *testing.T) {
+	t.Parallel()
+
 	triage := &workitem.Origin{Factory: "gizmo", Station: "triage"}
 	tests := []struct {
 		name     string
@@ -187,6 +193,8 @@ func TestMergePR_LetsTheOriginStationsApprovalSettingDecideOverTheRepos(t *testi
 }
 
 func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMergesIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, and alice then approving its head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	mergeRunOnce(t, f)
@@ -215,6 +223,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMerges
 }
 
 func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedPersonRequestsChanges(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, and alice then requesting changes at its head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	mergeRunOnce(t, f)
@@ -260,6 +270,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedPer
 }
 
 func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedLoginOrItsOwn(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]string{
 		"an untrusted login":    "mallory",
 		"the token's own login": "factory-bot",
@@ -288,6 +300,8 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedL
 }
 
 func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, a trust whose token's login is unknown and that lists alice, and
 	// alice's approval of the head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -309,6 +323,8 @@ func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *te
 }
 
 func TestMergePR_TellsASpawnedRunThatNothingHoldsItForAnApproval(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo whose repo.yaml says review: person_approval, and G-1's PR #5 with no review
 	f, _ := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 
@@ -324,6 +340,8 @@ func TestMergePR_TellsASpawnedRunThatNothingHoldsItForAnApproval(t *testing.T) {
 }
 
 func TestMergePR_RefusesAnUnapprovedPRWithAThreadATrustedReviewerLeftOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, no approval, and an open thread on made.txt:1 last commented by alice
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
@@ -346,6 +364,8 @@ func TestMergePR_RefusesAnUnapprovedPRWithAThreadATrustedReviewerLeftOpen(t *tes
 }
 
 func TestMergePR_RefusesAnApprovedPRWithAThreadATrustedReviewerLeftOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, alice's approval of the head abc, and her open thread on made.txt:1
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
@@ -366,6 +386,8 @@ func TestMergePR_RefusesAnApprovedPRWithAThreadATrustedReviewerLeftOpen(t *testi
 }
 
 func TestMergePR_HoldsForApprovalWhenNoThreadIsLeftToAnswer(t *testing.T) {
+	t.Parallel()
+
 	marker, err := github.CommentMarker("reply", "G-1")
 	if err != nil {
 		t.Fatal(err)
@@ -397,6 +419,8 @@ func TestMergePR_HoldsForApprovalWhenNoThreadIsLeftToAnswer(t *testing.T) {
 }
 
 func TestMergePR_MergesAnApprovedPRWithoutReviewThreads(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, alice's approval of the head abc, and no review threads
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
@@ -414,6 +438,8 @@ func TestMergePR_MergesAnApprovedPRWithoutReviewThreads(t *testing.T) {
 }
 
 func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheReviewThreadsCannotBeRead(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, alice's approval of the head abc, and GitHub failing the threads read
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
@@ -452,6 +478,8 @@ func heldEvent(t *testing.T, f fixture) map[string]any {
 }
 
 func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedReviewerOpensAThread(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, and alice then posting a COMMENTED review with an open thread
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	mergeRunOnce(t, f)
@@ -484,6 +512,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedRev
 }
 
 func TestCheckWaits_KeepsAPRHeldForApprovalWithoutAThreadLeftToAnswer(t *testing.T) {
+	t.Parallel()
+
 	marker, err := github.CommentMarker("reply", "G-1")
 	if err != nil {
 		t.Fatal(err)
@@ -523,6 +553,8 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWithoutAThreadLeftToAnswer(t *testing
 }
 
 func TestCheckWaits_SettlesAPRHeldForApprovalAsApprovedWhenNoThreadIsOpen(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, and alice then approving its head abc with no open thread
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	mergeRunOnce(t, f)
@@ -544,6 +576,8 @@ func TestCheckWaits_SettlesAPRHeldForApprovalAsApprovedWhenNoThreadIsOpen(t *tes
 }
 
 func TestCheckWaits_KeepsAnApprovedPRHeldWhenTheReviewThreadsCannotBeRead(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, then alice approving its head abc while GitHub fails the
 	// threads read
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -568,6 +602,8 @@ func TestCheckWaits_KeepsAnApprovedPRHeldWhenTheReviewThreadsCannotBeRead(t *tes
 }
 
 func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, alice's approval of its head abc and her open thread, and a
 	// pass of the waits that failed to read the threads
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -593,6 +629,8 @@ func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.
 }
 
 func TestMergePR_DoesNotCountAThreadTheFactoryAnsweredUntilTheReviewerRepliesAgain(t *testing.T) {
+	t.Parallel()
+
 	answer := answerThreadBody(t, "Renamed it.")
 	tests := []struct {
 		name     string
@@ -631,6 +669,8 @@ func TestMergePR_DoesNotCountAThreadTheFactoryAnsweredUntilTheReviewerRepliesAga
 }
 
 func TestCheckWaits_DoesNotSettleAsThreadsOpenOnAThreadTheFactoryAnsweredUntilTheReviewerRepliesAgain(t *testing.T) {
+	t.Parallel()
+
 	answer := answerThreadBody(t, "Renamed it.")
 	tests := []struct {
 		name     string
@@ -689,6 +729,8 @@ func heldOnStaleChanges(t *testing.T) (fixture, *mergeGitHub) {
 }
 
 func TestMergePR_HoldsForApprovalWhenATrustedPersonRequestedChangesOnlyOnAnOlderCommit(t *testing.T) {
+	t.Parallel()
+
 	// Given a factory review of the head abc, a needed approval, and alice's changes requested on the older old1
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"))
@@ -712,6 +754,8 @@ func TestMergePR_HoldsForApprovalWhenATrustedPersonRequestedChangesOnlyOnAnOlder
 }
 
 func TestCheckWaits_KeepsAPRHeldOnChangesRequestedOnAnOlderCommitWhileNoNewReviewCame(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement on alice's changes requested on old1, with its head abc
 	f, gh := heldOnStaleChanges(t)
 	before := visitsOf(t, f, 1)
@@ -813,6 +857,8 @@ func (l listedLoginTrust) Resolved(context.Context) *github.Trust {
 func (l listedLoginTrust) CurrentLogin(context.Context) string { return l.fresh }
 
 func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		fresh  string
@@ -845,6 +891,8 @@ func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t 
 }
 
 func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnReviewWhenTheKeptLoginReadFailed(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		fresh  string
@@ -877,6 +925,8 @@ func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnReviewWhenTheKeptLoginR
 }
 
 func TestMergePR_RefusesOnAnUnknownLoginRatherThanCountingTheFactorysAnswerAsAReviewersThread(t *testing.T) {
+	t.Parallel()
+
 	// Given a repo that needs a person's approval, alice's approval of the head abc, a thread ending with factory-bot's
 	// answer, and a trust listing factory-bot whose token's login cannot be read
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
@@ -900,6 +950,8 @@ func TestMergePR_RefusesOnAnUnknownLoginRatherThanCountingTheFactorysAnswerAsARe
 }
 
 func TestCheckWaits_KeepsAHoldForApprovalOnAnIdentitysApprovalAndReleasesItOnAPersonsApproval(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 held at implement for a person's approval, with reviewer-bot an identity's login also listed as trusted
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "reviewer-bot"}).WithIdentityLogins("reviewer-bot")
@@ -922,6 +974,8 @@ func TestCheckWaits_KeepsAHoldForApprovalOnAnIdentitysApprovalAndReleasesItOnAPe
 }
 
 func TestCheckWaits_SettlesAsThreadsOpenOnAnIdentitysUnmarkedReviewCommentButNotOnItsMarkedOne(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		body string

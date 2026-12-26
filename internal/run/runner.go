@@ -325,6 +325,8 @@ type Runner struct {
 	GitHubRequestTimeout time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
+	// ClaudeCommand is the claude program a claude station and a PR summary run; empty means claude on PATH.
+	ClaudeCommand string
 	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.
 	CodexCommand string
 
@@ -333,6 +335,7 @@ type Runner struct {
 
 	mu       sync.Mutex
 	working  int
+	started  int
 	finishes map[int64]*finishBox
 	stops    map[int64]*runStop
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
@@ -425,10 +428,11 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 	wake := r.wakeChan()
 	for {
-		// A run that ends while startWaiting reads the store is missed by those reads; its Wake brings another pass.
-		idle := r.workingCount() == 0
+		// A run that ends while startWaiting reads the store is missed by those reads; its Wake brings another pass. A run
+		// startWaiting starts can end before it returns, so idle alone does not prove that no such Wake is pending.
+		idle, started := r.workingCount() == 0, r.startedCount()
 		left, err := r.startWaiting(ctx, &runs, failed)
-		if err != nil || failedErr() != nil || (!left && idle && r.workingCount() == 0) {
+		if err != nil || failedErr() != nil || (!left && idle && r.startedCount() == started && r.workingCount() == 0) {
 			runs.Wait()
 			r.measures.Wait()
 			return errors.Join(err, failedErr())
@@ -804,6 +808,33 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string)
 	r.gitRemoveWorktree(ctx, clone.Path, worktree, r.Logger.With("work_item", ref))
 }
 
+// removeRunWorktree is gitRemoveWorktree holding the clone's lock, so a spawn never reads its source commit from the
+// worktree while git removes it.
+func (r *Runner) removeRunWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	r.underCloneLock(ctx, clone, log, func() { r.gitRemoveWorktree(ctx, clone, worktree, log) })
+}
+
+// killRunProcesses is killProcessesIn holding the clone's lock, so a spawn's git read in the worktree is never killed.
+func (r *Runner) killRunProcesses(ctx context.Context, clone, worktree string, log *slog.Logger) {
+	r.underCloneLock(ctx, clone, log, func() { killProcessesIn(worktree, log) })
+}
+
+// underCloneLock runs cleanup holding the clone's lock. When the lock stays held past WorktreeRemoveLimit, it runs
+// cleanup without it: a leftover worktree or processes are worse than a spawn's read failing. So cleanup can take up to
+// WorktreeRemoveLimit before it starts, on top of its own time.
+func (r *Runner) underCloneLock(ctx context.Context, clone string, log *slog.Logger, cleanup func()) {
+	lockCtx, cancel := r.removeLimitContext(ctx)
+	defer cancel()
+	unlock, err := lockClone(lockCtx, clone)
+	if err != nil {
+		log.Warn("clean up the worktree without the clone's lock", "err", err)
+		cleanup()
+		return
+	}
+	defer unlock()
+	cleanup()
+}
+
 // gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
 // WorktreeRemoveLimit, even after ctx is done, logging a failure.
 func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
@@ -835,10 +866,20 @@ func (r *Runner) workingCount() int {
 	return r.working
 }
 
+// startedCount is how many times addWorking has counted a run starting.
+func (r *Runner) startedCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started
+}
+
 func (r *Runner) addWorking(n int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.working += n
+	if n > 0 {
+		r.started += n
+	}
 }
 
 // startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the
@@ -1269,9 +1310,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			keepsWork = changed || err != nil
 		}
 		if !box.hasAsked() && !keepsWork {
-			r.gitRemoveWorktree(ctx, repo.Path, worktree, log)
+			r.removeRunWorktree(ctx, repo.Path, worktree, log)
 		} else {
-			killProcessesIn(worktree, log)
+			r.killRunProcesses(ctx, repo.Path, worktree, log)
 		}
 	}()
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
@@ -1558,9 +1599,12 @@ type streamParser interface {
 // agentProgram is the path of the provider's CLI, or why it cannot be found.
 func (r *Runner) agentProgram(provider string) (path, reason string) {
 	if provider != definition.ProviderCodex {
-		path, err := exec.LookPath("claude")
-		if err != nil {
+		path, err := r.claudeProgram()
+		if err != nil && r.ClaudeCommand == "" {
 			return "", "claude is not on PATH."
+		}
+		if err != nil {
+			return "", startFailure(provider, err)
 		}
 		return path, ""
 	}
@@ -1573,6 +1617,15 @@ func (r *Runner) agentProgram(provider string) (path, reason string) {
 		return "", startFailure(provider, err)
 	}
 	return path, ""
+}
+
+// claudeProgram is the path of ClaudeCommand, or of claude on PATH when it is empty.
+func (r *Runner) claudeProgram() (string, error) {
+	command := r.ClaudeCommand
+	if command == "" {
+		command = "claude"
+	}
+	return exec.LookPath(command)
 }
 
 // startFailure is the failure reason of a provider's CLI that did not start with err.

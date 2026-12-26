@@ -108,7 +108,7 @@ func prFixture(t *testing.T, gh http.Handler) fixture {
 func openPRRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", script+"\ntool open_pr '"+args+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool open_pr '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -125,12 +125,14 @@ func readFileTrimmed(t *testing.T, path string) string {
 }
 
 func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing open_pr and a claude that commits a file, calls open_pr, then finish
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	dir := t.TempDir()
 	head, prOut, finishOut := filepath.Join(dir, "head"), filepath.Join(dir, "pr"), filepath.Join(dir, "finish")
-	fakeClaudeStream(t, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+finishOut+"'")
 
 	// When the runner runs once
@@ -168,6 +170,8 @@ func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t 
 }
 
 func TestOpenPR_StoresThePRNumberAndURLOnTheWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing open_pr and a claude that commits a file and calls open_pr
 	f := prFixture(t, &pullsGitHub{})
 
@@ -182,6 +186,8 @@ func TestOpenPR_StoresThePRNumberAndURLOnTheWorkItem(t *testing.T) {
 }
 
 func TestOpenPR_StoresTheOpenedPRsTitleAndChangedLinesOnTheWorkItem(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing open_pr, a GitHub that opens PR #12 titled Label the button with +214 -38, and a claude
 	// that commits a file and calls open_pr
 	f := prFixture(t, &pullsGitHub{})
@@ -198,11 +204,13 @@ func TestOpenPR_StoresTheOpenedPRsTitleAndChangedLinesOnTheWorkItem(t *testing.T
 }
 
 func TestFinish_IsRefusedAtAStationListingOpenPRWithoutAnOpenPR(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing open_pr and a claude that commits a file and calls finish without open_pr
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	out := filepath.Join(t.TempDir(), "finish")
-	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+"\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+"\n"+
 		"finish '"+`{"summary":"Done.","short":"done"}`+"' '"+out+"'")
 
 	// When the runner runs once
@@ -232,6 +240,8 @@ func (g closedAfterOpenGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request)
 }
 
 func TestFinish_AtAStationListingOpenPRTakesAMergedPRAndRefusesAClosedOne(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct {
 		name   string
 		merged bool
@@ -249,7 +259,7 @@ func TestFinish_AtAStationListingOpenPRTakesAMergedPRAndRefusesAClosedOne(t *tes
 			f := prFixture(t, closedAfterOpenGitHub{pullsGitHub: &pullsGitHub{}, merged: tt.merged})
 			dir := t.TempDir()
 			finishOut := filepath.Join(dir, "finish")
-			fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
+			fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
 				"\ntool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
 				"finish '{\"summary\":\"PR #12 was merged on GitHub.\",\"short\":\"pr merged\"}' '"+finishOut+"'")
 
@@ -271,6 +281,8 @@ func TestFinish_AtAStationListingOpenPRTakesAMergedPRAndRefusesAClosedOne(t *tes
 }
 
 func TestOpenPR_RefusesWithoutPushingOrOpening(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		script string
@@ -305,6 +317,8 @@ func TestOpenPR_RefusesWithoutPushingOrOpening(t *testing.T) {
 }
 
 func TestOpenPR_AnswersAnOpenPRAsItIsAfterPushingWithoutOpeningAnother(t *testing.T) {
+	t.Parallel()
+
 	// Given a fake GitHub with PR #5 open for the branch and a claude that commits a file
 	gh := &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}}
 	f := prFixture(t, gh)
@@ -327,6 +341,8 @@ func TestOpenPR_AnswersAnOpenPRAsItIsAfterPushingWithoutOpeningAnother(t *testin
 }
 
 func TestOpenPR_RefusesWhenTheBranchsPRIsClosedOrMerged(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct {
 		name   string
 		merged bool
@@ -352,6 +368,8 @@ func TestOpenPR_RefusesWhenTheBranchsPRIsClosedOrMerged(t *testing.T) {
 }
 
 func TestOpenPR_AnswersARejectedPushWithGitsMessageAndOpensNoPR(t *testing.T) {
+	t.Parallel()
+
 	// Given origin already has a different commit on the branch, and a claude that commits a file
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
@@ -376,6 +394,8 @@ func TestOpenPR_AnswersARejectedPushWithGitsMessageAndOpensNoPR(t *testing.T) {
 }
 
 func TestOpenPR_IsRefusedWithoutAGitHubClient(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing open_pr with no GitHub client
 	f := prFixture(t, &pullsGitHub{})
 	f.runner.Pulls = nil
@@ -635,7 +655,7 @@ func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
 func pushBranchRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
+	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -658,6 +678,8 @@ func moveOriginBranch(t *testing.T, f fixture) {
 }
 
 func TestPushBranch_RefusesWithoutMovingTheRemoteBranch(t *testing.T) {
+	t.Parallel()
+
 	openPR := []map[string]any{ghPull(5, "open", false)}
 	tests := []struct {
 		name       string
@@ -706,6 +728,8 @@ func TestPushBranch_RefusesWithoutMovingTheRemoteBranch(t *testing.T) {
 }
 
 func TestPushBranch_PushesANewCommitOntoTheOpenPR(t *testing.T) {
+	t.Parallel()
+
 	// Given a fake GitHub with PR #5 open for the branch and a claude that commits a file
 	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
 	head := filepath.Join(t.TempDir(), "head")
@@ -725,12 +749,14 @@ func TestPushBranch_PushesANewCommitOntoTheOpenPR(t *testing.T) {
 }
 
 func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing push_branch, PR #5 open, and a claude that commits, finishes, pushes, finishes again
 	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
 	dir := t.TempDir()
 	early, pushed, late := filepath.Join(dir, "early"), filepath.Join(dir, "push"), filepath.Join(dir, "late")
 	finish := `{"summary":"Pushed the fix.","short":"pushed"}`
-	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
 		"finish '"+finish+"' '"+early+"'\ntool push_branch '{}' '"+pushed+"'\nfinish '"+finish+"' '"+late+"'")
 
 	// When the runner runs once
@@ -755,12 +781,14 @@ func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testi
 }
 
 func TestFinish_IsRefusedWhenAnUnpushedCommitIsHiddenByADetachedHead(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that commits and pushes, commits again, then detaches HEAD at the pushed commit and finishes
 	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
 	dir := t.TempDir()
 	pushed, finished := filepath.Join(dir, "push"), filepath.Join(dir, "finish")
 	ran := filepath.Join(dir, "ran")
-	fakeClaudeStream(t, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
 		commitScript(filepath.Join(dir, "head"))+"\n"+
 		"tool push_branch '{}' '"+pushed+"'\n"+
 		"echo more > more.txt && git add more.txt && git -c user.name=t -c user.email=t commit -q -m more && "+
@@ -804,11 +832,13 @@ func watchChanges(runner *run.Runner) func() []string {
 }
 
 func TestOpenPR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *testing.T) {
+	t.Parallel()
+
 	// Given a station listing open_pr, a claude that commits a file, calls open_pr and then finish, and a watch on
 	// every work item
 	f := prFixture(t, &pullsGitHub{})
 	dir := t.TempDir()
-	fakeClaudeStream(t, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
 		"tool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+filepath.Join(dir, "finish")+"'")
 	changes := watchChanges(f.runner)

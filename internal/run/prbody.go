@@ -64,7 +64,7 @@ func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 }
 
 func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
-	claude, err := exec.LookPath("claude")
+	claude, err := r.claudeProgram()
 	if err != nil {
 		return "", fmt.Errorf("find claude: %w", err)
 	}
@@ -84,7 +84,7 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text", //nolint:gosec // claude is found on PATH; arguments are built here, no shell
+	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = in.worktree
 	cmd.Env = withoutEnv(os.Environ(), r.TokenEnvs...)

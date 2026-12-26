@@ -7,6 +7,8 @@ import (
 )
 
 func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndTellsChangesRequestedOnTheHeadFromOlderOnes(t *testing.T) {
+	t.Parallel()
+
 	approve := func(author, commit string) github.Review {
 		return github.Review{Author: author, State: reviewApproved, CommitID: commit}
 	}
@@ -84,6 +86,8 @@ func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndTellsChangesRequested
 	trust := github.NewTrust("factory-bot", []string{"alice", "bob"})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given reviews of a PR at head by alice and bob, trusted, mallory, not, and the token's login factory-bot
 
 			// When judging the verdict on the PR
@@ -98,6 +102,8 @@ func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndTellsChangesRequested
 }
 
 func TestVerdictOf_ExcludesNobodyByLoginWhileTheTokensLoginIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	// Given a trusted approval of the head by alice and an unknown token login
 	reviews := []github.Review{{Author: "alice", State: reviewApproved, CommitID: "head"}}
 	trust := github.NewTrust("", []string{"alice"})

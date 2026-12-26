@@ -16,6 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 type authRequest struct {
@@ -96,7 +97,7 @@ func TestCommentPR_PostsWithTheTokenOfTheIdentityTheStationPostsAs(t *testing.T)
 	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
 	dir := t.TempDir()
 	head, prOut, commentOut := filepath.Join(dir, "head"), filepath.Join(dir, "pr"), filepath.Join(dir, "comment")
-	fakeClaudeStream(t, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
+	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
 		"tool comment_pr '"+textArgs(t, "@coderabbitai review")+"' '"+commentOut+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+filepath.Join(dir, "finish")+"'")
 
@@ -166,9 +167,7 @@ func TestCommentPR_KeepsATokenCommandsTokensOutOfTheHistoryAndLog(t *testing.T) 
 	dir := t.TempDir()
 	script, count := filepath.Join(dir, "mint-token"), filepath.Join(dir, "count")
 	body := "#!/bin/sh\necho run >> '" + count + "'\necho \"ghs-altair-7c41-$(wc -l < '" + count + "' | tr -d ' ')\"\n"
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeclaude.WriteExecutable(t, script, body)
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Posters["altair"] = &github.Client{

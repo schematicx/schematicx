@@ -22,6 +22,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -147,17 +148,17 @@ func newFixtureForItem(t *testing.T, stationModel string, item workitem.WorkItem
 	return fixture{store: s, runner: runner, clone: clone, home: home, dbPath: dbPath}
 }
 
-// fakeClaude puts a claude first on PATH that runs script, then calls finish with fakeclaude.OKFinishArgs and prints the
-// recorded successful stream.
-func fakeClaude(t *testing.T, script string) {
+// fakeClaude makes runner's claude a script that runs script, then calls finish with fakeclaude.OKFinishArgs and prints
+// the recorded successful stream.
+func fakeClaude(t *testing.T, runner *run.Runner, script string) {
 	t.Helper()
-	fakeClaudeStream(t, "success.jsonl", script+"\nfinish_ok")
+	fakeClaudeStream(t, runner, "success.jsonl", script+"\nfinish_ok")
 }
 
-// fakeClaudeStream puts a claude first on PATH that runs script, then prints the recorded stream testdata/name.
-func fakeClaudeStream(t *testing.T, name, script string) {
+// fakeClaudeStream makes runner's claude a script that runs script, then prints the recorded stream testdata/name.
+func fakeClaudeStream(t *testing.T, runner *run.Runner, name, script string) {
 	t.Helper()
-	fakeClaudeScript(t, script+"\ncat '"+testdataPath(t, name)+"'")
+	fakeClaudeScript(t, runner, script+"\ncat '"+testdataPath(t, name)+"'")
 }
 
 func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
@@ -169,10 +170,29 @@ func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
 	return d
 }
 
+func TestRunOnce_RunsTheClaudeOnPATHWithoutAClaudeCommand(t *testing.T) {
+	// Given G-1, no ClaudeCommand, and a claude first on PATH that calls finish and prints the recorded successful stream
+	f := newFixture(t, "")
+	claude := writeFakeClaude(t, "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	t.Setenv("PATH", filepath.Dir(claude)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
 func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 with no run and a claude that calls finish and prints the recorded successful stream
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -213,9 +233,11 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 }
 
 func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 with no run and a claude that prints the recorded successful stream
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -238,10 +260,10 @@ type claudeCall struct {
 
 // recordClaude puts a claude on PATH that writes its working dir, arguments and MCP_TOOL_TIMEOUT to files and returns
 // a reader of them.
-func recordClaude(t *testing.T) func() claudeCall {
+func recordClaude(t *testing.T, runner *run.Runner) func() claudeCall {
 	t.Helper()
 	out := t.TempDir()
-	fakeClaude(t, `pwd -P > '`+out+`/dir'
+	fakeClaude(t, runner, `pwd -P > '`+out+`/dir'
 printf '%s' "$MCP_TOOL_TIMEOUT" > '`+out+`/timeout'
 for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
 	return func() claudeCall {
@@ -276,9 +298,11 @@ func flagValue(t *testing.T, args []string, flag string) string {
 }
 
 func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with the tools Edit and Bash and its own model, and a claude that records how it was run
 	f := newFixture(t, "claude-sonnet-5-5")
-	called := recordClaude(t)
+	called := recordClaude(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -311,9 +335,11 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 }
 
 func TestRunOnce_GivesClaudeTheFactoryModelWhenTheStationHasNone(t *testing.T) {
+	t.Parallel()
+
 	// Given a station without a model in a factory with the model claude-opus-5-5
 	f := newFixture(t, "")
-	called := recordClaude(t)
+	called := recordClaude(t, f.runner)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -327,10 +353,12 @@ func TestRunOnce_GivesClaudeTheFactoryModelWhenTheStationHasNone(t *testing.T) {
 }
 
 func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that counts its runs, and G-1 already run once
 	f := newFixture(t, "")
 	count := filepath.Join(t.TempDir(), "count")
-	fakeClaude(t, "echo run >> '"+count+"'")
+	fakeClaude(t, f.runner, "echo run >> '"+count+"'")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -351,10 +379,12 @@ func TestRunOnce_DoesNotStartAWorkItemThatAlreadyHasARun(t *testing.T) {
 }
 
 func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish and prints the recorded stream with tool calls, whose result used 1200 input and
 	// 210 output tokens
 	f := newFixture(t, "")
-	fakeClaudeStream(t, "tools.jsonl", "finish_ok")
+	fakeClaudeStream(t, f.runner, "tools.jsonl", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -369,10 +399,12 @@ func TestRunOnce_StoresTheResultsTokensOnTheRun(t *testing.T) {
 }
 
 func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that calls finish and whose stream holds a non-JSON line, a cut-off line and unknown line types
 	// among the others
 	f := newFixture(t, "")
-	fakeClaudeStream(t, "malformed.jsonl", "finish_ok")
+	fakeClaudeStream(t, f.runner, "malformed.jsonl", "finish_ok")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -410,9 +442,11 @@ func entriesOfKind(t *testing.T, d store.WorkItemDetail, kind string) []map[stri
 }
 
 func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints a blank line and boom: bad credentials to stderr and exits 3
 	f := newFixture(t, "")
-	fakeClaude(t, "echo >&2; echo 'boom: bad credentials' >&2; echo 'second line' >&2; exit 3")
+	fakeClaude(t, f.runner, "echo >&2; echo 'boom: bad credentials' >&2; echo 'second line' >&2; exit 3")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -435,6 +469,8 @@ func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *
 }
 
 func TestRunOnce_EndsTheRunFailed(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		stream string
@@ -458,7 +494,7 @@ func TestRunOnce_EndsTheRunFailed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a claude that runs the case's script, then prints its stream
 			f := newFixture(t, "")
-			fakeClaudeStream(t, tt.stream, tt.script)
+			fakeClaudeStream(t, f.runner, tt.stream, tt.script)
 
 			// When the runner runs once
 			if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -489,12 +525,14 @@ func alive(t *testing.T, pid string) bool {
 }
 
 func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with a time limit of 1s and a claude that starts a child sleep and then sleeps itself
 	f := newFixture(t, "")
 	// The limit counts from before the worktree is added; on a loaded runner claude starts its child after ~330ms.
 	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Second
 	pidFile := filepath.Join(t.TempDir(), "child")
-	fakeClaude(t, "sleep 30 & echo $! > '"+pidFile+"'; exec sleep 30")
+	fakeClaude(t, f.runner, "sleep 30 & echo $! > '"+pidFile+"'; exec sleep 30")
 
 	// When the runner runs once
 	done := make(chan error, 1)
@@ -528,10 +566,12 @@ func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 }
 
 func TestRunOnce_LeavesTheRunRunningWhenShutDown(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that signals it started and then hangs
 	f := newFixture(t, "")
 	started := filepath.Join(t.TempDir(), "started")
-	fakeClaude(t, "touch '"+started+"'; exec sleep 30")
+	fakeClaude(t, f.runner, "touch '"+started+"'; exec sleep 30")
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- f.runner.RunOnce(ctx) }()
@@ -576,6 +616,8 @@ func waitFor(t *testing.T, what string, done func() bool) {
 }
 
 func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *testing.T) {
+	t.Parallel()
+
 	// Given three work items, max_working 2, no tick within the test, and a claude that counts the claudes running
 	// beside it on start and waits for a release file
 	f := newFixture(t, "")
@@ -599,7 +641,7 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 	if err := os.Mkdir(running, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, "touch '"+running+"'/$$; ls '"+running+"' | wc -l >> '"+counts+"'\n"+
+	fakeClaude(t, f.runner, "touch '"+running+"'/$$; ls '"+running+"' | wc -l >> '"+counts+"'\n"+
 		"while [ ! -e '"+release+"' ]; do sleep 0.01; done; rm '"+running+"'/$$")
 
 	// When the runner runs, and once two claudes are running they are released
@@ -655,9 +697,11 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 }
 
 func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1 with no run, a claude that prints the recorded successful stream and a subscriber to G-1
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()
@@ -694,6 +738,8 @@ func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.
 }
 
 func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that fails, a subscriber to G-1, and a store whose first end of a run stores it, then waits
 	stored, release := make(chan struct{}), make(chan struct{})
 	var first sync.Once
@@ -709,7 +755,7 @@ func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T
 			return entrySeq, endSeq, err
 		}
 	})
-	fakeClaudeScript(t, "echo 'claude broke' >&2; exit 1")
+	fakeClaudeScript(t, f.runner, "echo 'claude broke' >&2; exit 1")
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()
@@ -760,17 +806,19 @@ func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T
 
 // failFirstClaude puts a claude first on PATH that exits 1 on its first call and prints the recorded successful
 // stream on every later one, counting its calls in a file.
-func failFirstClaude(t *testing.T) {
+func failFirstClaude(t *testing.T, runner *run.Runner) {
 	t.Helper()
 	calls := filepath.Join(t.TempDir(), "calls")
-	fakeClaude(t, "echo call >> '"+calls+"'\nif [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then echo 'first call fails' >&2; "+
+	fakeClaude(t, runner, "echo call >> '"+calls+"'\nif [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then echo 'first call fails' >&2; "+
 		"exit 1; fi")
 }
 
 func TestRetry_RunsAFailedWorkItemAgainAsANewRunThatEndsDone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run failed, with a claude that fails only on its first call
 	f := newFixture(t, "")
-	failFirstClaude(t)
+	failFirstClaude(t, f.runner)
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -799,9 +847,11 @@ func TestRetry_RunsAFailedWorkItemAgainAsANewRunThatEndsDone(t *testing.T) {
 }
 
 func TestRetry_PublishesTheRunningStatusAtAHigherSeq(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, and a subscriber to G-1
 	f := newFixture(t, "")
-	fakeClaude(t, "exit 1")
+	fakeClaude(t, f.runner, "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -824,9 +874,11 @@ func TestRetry_PublishesTheRunningStatusAtAHigherSeq(t *testing.T) {
 }
 
 func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
-	fakeClaude(t, "")
+	fakeClaude(t, f.runner, "")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -844,16 +896,19 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 	}
 }
 
-// fakeClaudeScript puts a claude first on PATH that runs script, which can call finish through the run's MCP endpoint
+// fakeClaudeScript makes runner's claude a script that runs script, which can call finish through the run's MCP endpoint
 // as fakeClaudeHeader says.
-func fakeClaudeScript(t *testing.T, script string) {
+func fakeClaudeScript(t *testing.T, runner *run.Runner, script string) {
 	t.Helper()
-	dir := t.TempDir()
-	body := "#!/bin/sh\n" + fakeClaudeHeader(t) + script + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runner.ClaudeCommand = writeFakeClaude(t, script)
+}
+
+// writeFakeClaude writes a fake claude running script into a new directory and returns its path.
+func writeFakeClaude(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, path, "#!/bin/sh\n"+fakeClaudeHeader(t)+script+"\n")
+	return path
 }
 
 func testdataPath(t *testing.T, name string) string {
@@ -866,6 +921,8 @@ func testdataPath(t *testing.T, name string) string {
 }
 
 func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t *testing.T) {
+	t.Parallel()
+
 	// Given a clone that already has a branch the branch holding a commit its HEAD lacks, and a claude that counts
 	// its calls
 	f := newFixture(t, "")
@@ -875,7 +932,7 @@ func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t 
 	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
 	gitIn(t, f.clone, "checkout", "--quiet", "-")
 	calls := filepath.Join(t.TempDir(), "calls")
-	fakeClaudeScript(t, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, f.runner, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner runs G-1's first run
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -896,12 +953,14 @@ func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t 
 }
 
 func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose first run committed on its branch and then failed, with a claude that notes the commit it starts
 	// on when called again
 	f := newFixture(t, "")
 	dir := t.TempDir()
 	calls, first, second := filepath.Join(dir, "calls"), filepath.Join(dir, "first"), filepath.Join(dir, "second")
-	fakeClaudeScript(t, "echo call >> '"+calls+"'\n"+
+	fakeClaudeScript(t, f.runner, "echo call >> '"+calls+"'\n"+
 		"if [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then\n"+
 		"  git -c user.name=test -c user.email=test commit --quiet --allow-empty -m 'first run'\n"+
 		"  git rev-parse HEAD > '"+first+"'; exit 1\nfi\n"+
@@ -936,9 +995,11 @@ func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
 }
 
 func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterAResult(t *testing.T) {
+	t.Parallel()
+
 	// Given work item G-1, a subscriber to it and a claude that prints the successful stream, then exits 3
 	f := newFixture(t, "")
-	fakeClaudeScript(t, "cat '"+testdataPath(t, "success.jsonl")+"'\nexit 3")
+	fakeClaudeScript(t, f.runner, "cat '"+testdataPath(t, "success.jsonl")+"'\nexit 3")
 	f.runner.Events = &run.Events{}
 	events, unsubscribe := f.runner.Events.Subscribe("G-1")
 	defer unsubscribe()
@@ -982,9 +1043,11 @@ func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterARes
 }
 
 func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints a line of 11 MiB, then the recorded successful stream
 	f := newFixture(t, "")
-	fakeClaudeScript(t, "finish_ok\nhead -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+
+	fakeClaudeScript(t, f.runner, "finish_ok\nhead -c 11534336 /dev/zero | tr '\\0' a\necho\ncat '"+
 		testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner runs once

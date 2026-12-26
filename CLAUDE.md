@@ -39,7 +39,7 @@ Packages are named after what they're about, not after a layer: no `utils`, `com
 - Each test is Given / When / Then, written as three comment lines, and named after the behaviour: `TestStartRun_RefusesWhenTheStationIsBusy`.
 - Tests that touch the database use a real SQLite file in `t.TempDir()`, migrated by the real migrations. No mocked database.
 - HTTP handlers are tested through `httptest` against the real router.
-- `claude -p` is replaced in tests by a script that prints a recorded result, set through the same setting the real binary uses.
+- `claude -p` is replaced in tests by a script that prints a recorded result, set through `Runner.ClaudeCommand`, which the binary leaves empty to find `claude` on `PATH`.
 - Table tests where cases share one shape; separate tests where they don't.
 
 **Linting:** golangci-lint v2 with `.golangci.yml`: the default linters (errcheck, govet, ineffassign, staticcheck, unused) plus `errorlint`, `bodyclose`, `noctx`, `sqlclosecheck`, `rowserrcheck`, `nilerr`, `misspell`, `revive` (exported names documented). Formatting with `gofumpt` and `goimports` through `golangci-lint fmt`. No `//nolint` without a reason after it.

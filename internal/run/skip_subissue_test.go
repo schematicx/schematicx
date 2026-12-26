@@ -37,13 +37,15 @@ func skipArgs(n int, reason string) string {
 // skipSubissueRun runs G-1 with a claude that runs lines, each from skipCall.
 func skipSubissueRun(t *testing.T, f fixture, lines ...string) {
 	t.Helper()
-	fakeClaude(t, strings.Join(lines, "\n"))
+	fakeClaude(t, f.runner, strings.Join(lines, "\n"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 }
 
 func TestSkipSubissue_CommentsWithTheMarkerThenClosesAsNotPlanned(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with open sub-issues #8 and #9
 	gh := newSubIssuesGitHub("Add the label", "Style the button")
 	f := skipFixture(t, gh)
@@ -89,6 +91,8 @@ func TestSkipSubissue_CommentsWithTheMarkerThenClosesAsNotPlanned(t *testing.T) 
 }
 
 func TestSkipSubissue_StoresASkippedSubissueEntry(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with open sub-issue #8
 	f := skipFixture(t, newSubIssuesGitHub("Add the label"))
 	dir := t.TempDir()
@@ -105,6 +109,8 @@ func TestSkipSubissue_StoresASkippedSubissueEntry(t *testing.T) {
 }
 
 func TestSkipSubissue_RefusesAnEmptyReasonOrANumberNotASubIssueWithoutWritingToGitHub(t *testing.T) {
+	t.Parallel()
+
 	for name, args := range map[string]string{
 		"empty reason":     skipArgs(8, "  "),
 		"missing reason":   `{"number":8}`,
@@ -132,6 +138,8 @@ func TestSkipSubissue_RefusesAnEmptyReasonOrANumberNotASubIssueWithoutWritingToG
 }
 
 func TestSkipSubissue_RefusesAMergedSubIssue(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with sub-issue #8 labelled factory:subissue-done
 	gh := newSubIssuesGitHub("Add the label")
 	labelled(gh.subs[0], "factory:subissue-done")
@@ -152,6 +160,8 @@ func TestSkipSubissue_RefusesAMergedSubIssue(t *testing.T) {
 }
 
 func TestSkipSubissue_AnswersASecondSkipAsSkippedWithoutWritingAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given issue #7 with open sub-issue #8
 	gh := newSubIssuesGitHub("Add the label")
 	f := skipFixture(t, gh)
@@ -173,6 +183,8 @@ func TestSkipSubissue_AnswersASecondSkipAsSkippedWithoutWritingAgain(t *testing.
 }
 
 func TestSkipSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
+	t.Parallel()
+
 	// Given a work item without a ticket
 	gh := newSubIssuesGitHub("Add the label")
 	f := skipFixture(t, gh)

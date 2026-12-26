@@ -19,6 +19,8 @@ func hangingMerge(t *testing.T, path string) (fixture, *mergeGitHub) {
 }
 
 func TestMergePR_AnswersWhenReadingThePullRequestHangs(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub never answers the read of pull request #5
 	f, gh := hangingMerge(t, "/repos/acme/widgets/pulls/5")
 
@@ -42,6 +44,8 @@ func TestMergePR_AnswersWhenReadingThePullRequestHangs(t *testing.T) {
 }
 
 func TestMergePR_AnswersWhenReadingAGateHangs(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name, path, what string
 	}{
@@ -51,6 +55,8 @@ func TestMergePR_AnswersWhenReadingAGateHangs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given GitHub never answers the read of the gate
 			f, gh := hangingMerge(t, tt.path)
 
@@ -85,6 +91,8 @@ func lostMergeFixture(t *testing.T, lost lostMerge) (fixture, *mergeGitHub) {
 }
 
 func TestMergePR_ReportsMergedWhenTheMergeWentThroughButItsAnswerWasLost(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub merges pull request #5 but never answers the merge request
 	f, gh := lostMergeFixture(t, mergeApplied)
 
@@ -104,6 +112,8 @@ func TestMergePR_ReportsMergedWhenTheMergeWentThroughButItsAnswerWasLost(t *test
 }
 
 func TestMergePR_ReportsStillOpenWhenTheMergeRequestHangs(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub never answers the merge request of pull request #5 and does not merge it
 	f, _ := lostMergeFixture(t, mergeIgnored)
 
@@ -120,6 +130,8 @@ func TestMergePR_ReportsStillOpenWhenTheMergeRequestHangs(t *testing.T) {
 }
 
 func TestMergePR_ReportsClosedWhenTheMergeRequestHangsAndThePullRequestWasClosed(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub never answers the merge request of pull request #5, which is then closed without merging
 	f, _ := lostMergeFixture(t, mergeClosed)
 
@@ -135,6 +147,8 @@ func TestMergePR_ReportsClosedWhenTheMergeRequestHangsAndThePullRequestWasClosed
 }
 
 func TestMergePR_ReportsTheMergeStateUnreadWhenTheMergeAndTheReadAfterItHang(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub answers neither the merge of pull request #5 nor any read of it after the merge
 	f, gh := lostMergeFixture(t, mergeIgnored)
 	gh.hangsAfterMerge = map[string]bool{"/repos/acme/widgets/pulls/5": true}
@@ -157,6 +171,8 @@ func TestMergePR_ReportsTheMergeStateUnreadWhenTheMergeAndTheReadAfterItHang(t *
 }
 
 func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub refuses every merge of PR #5 as base modified, and a budget too short for another request
 	gh := &mergeGitHub{merges: []mergeReply{{405, "Base branch was modified. Review and try the merge again."}}}
 	f := checksFixture(t, gh)
@@ -184,6 +200,8 @@ func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *tes
 }
 
 func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub never answers the read of the PR's files, with requests timing out after a minute and a 50ms budget
 	f, gh := hangingMerge(t, "/repos/acme/widgets/pulls/5/files")
 	f.runner.GitHubRequestTimeout = time.Minute
@@ -208,6 +226,8 @@ func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
 }
 
 func TestMergePR_ReportsMergedWhenGitHubAppliedTheMergeBehindA504(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub merges pull request #5 but answers the merge request with 504 Gateway Timeout
 	gh := &mergeGitHub{merges: []mergeReply{{http.StatusGatewayTimeout, "Gateway Timeout"}}, appliedBehind5xx: true}
 	f := checksFixture(t, gh)
@@ -223,6 +243,8 @@ func TestMergePR_ReportsMergedWhenGitHubAppliedTheMergeBehindA504(t *testing.T) 
 }
 
 func TestMergePR_ReportsStillOpenWhenGitHubAnswersTheMergeWithA502(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub answers the merge request of pull request #5 with 502 Bad Gateway and does not merge it
 	gh := &mergeGitHub{merges: []mergeReply{{http.StatusBadGateway, "Bad Gateway"}}}
 	f := checksFixture(t, gh)
@@ -240,6 +262,8 @@ func TestMergePR_ReportsStillOpenWhenGitHubAnswersTheMergeWithA502(t *testing.T)
 }
 
 func TestMergePR_AsksNoRetryWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) {
+	t.Parallel()
+
 	// Given GitHub refuses the first merge of PR #5 as base modified, with a budget that holds one more merge request
 	// and its delay but not the read of the merge state after it
 	gh := &mergeGitHub{merges: []mergeReply{
@@ -266,6 +290,8 @@ func TestMergePR_AsksNoRetryWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) 
 }
 
 func TestMergePR_AsksNoMergeWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) {
+	t.Parallel()
+
 	// Given checks that pass and a budget shorter than a merge request and the read of the merge state after it
 	gh := &mergeGitHub{}
 	f := checksFixture(t, gh)

@@ -26,6 +26,8 @@ func mergedWithout(t *testing.T, requires definition.Requires) (fixture, *subIss
 }
 
 func TestFinish_EndsAWorkItemWhosePRAPersonMergedWithoutTheApprovalItsExitRequires(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		approver string
@@ -54,6 +56,8 @@ func TestFinish_EndsAWorkItemWhosePRAPersonMergedWithoutTheApprovalItsExitRequir
 }
 
 func TestFinish_DoesNotReadTheReviewsOfAPRItKnowsIsMerged(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires coderabbit's approval on GitHub, and its PR #5 merged
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -77,6 +81,8 @@ func TestFinish_DoesNotReadTheReviewsOfAPRItKnowsIsMerged(t *testing.T) {
 }
 
 func TestFinish_MovesOnFromAStationThatIsNotTheMergeStationWhenItsPRIsMergedThoughAnApprovalIsMissing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done leads to verify and requires altair's approval, which it never gave, and its PR
 	// #5 merged
 	f := newFixture(t, "")
@@ -113,6 +119,8 @@ const coderabbitHold = "approvals on GitHub are missing:\n- coderabbit has not a
 	"station's agent runs again: end your turn without another tool call"
 
 func TestFinish_RefusesOrHoldsAsBeforeWhileThePRIsNotMerged(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		state    string
@@ -156,6 +164,8 @@ func TestFinish_RefusesOrHoldsAsBeforeWhileThePRIsNotMerged(t *testing.T) {
 }
 
 func TestFinish_RefusesWithoutHoldingWhenThePRsMergedStateCannotBeReadWhileAConditionIsUnmet(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at check, whose done requires altair's approval, which it never gave, and PR #5 unreadable on GitHub
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
@@ -178,6 +188,8 @@ func TestFinish_RefusesWithoutHoldingWhenThePRsMergedStateCannotBeReadWhileACond
 }
 
 func TestFinish_ReadsThePRNoMoreOftenWhenEveryConditionHolds(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name     string
 		approved string

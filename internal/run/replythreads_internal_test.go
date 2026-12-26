@@ -9,6 +9,8 @@ import (
 // Recreates ReviewThreadsTest of the old engine at 723c29a5.
 
 func TestThreadsNeedingReply_CountsAThreadOnlyWhenItsLastCommentIsATrustedPersonsReply(t *testing.T) {
+	t.Parallel()
+
 	const marker = "\n<!-- schematicx kind=reply ref=G-1 -->"
 	trusted := func(login string) bool { return login == "alice" || login == "factory-bot" }
 	isOwn := func(author, body string) bool {
@@ -61,6 +63,8 @@ func TestThreadsNeedingReply_CountsAThreadOnlyWhenItsLastCommentIsATrustedPerson
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a PR with the case's one thread, alice trusted and factory-bot the token's login
 
 			// When the threads needing a reply are picked

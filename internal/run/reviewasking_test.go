@@ -8,6 +8,8 @@ import (
 )
 
 func TestReviewAskingSilentReviewer_NamesTheReviewerOnlyOnceTheLastTryIsAnIntervalOldWithoutAVerdict(t *testing.T) {
+	t.Parallel()
+
 	last := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name   string
@@ -23,6 +25,8 @@ func TestReviewAskingSilentReviewer_NamesTheReviewerOnlyOnceTheLastTryIsAnInterv
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the case's asking of alice an hour apart, the last at last
 			asking := tt.asking
 			asking.Reviewer, asking.Every, asking.LastAsked = "alice", time.Hour, last

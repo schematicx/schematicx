@@ -20,10 +20,10 @@ const reminderPrompt = "You ended your turn without calling `finish`, so your wo
 
 // countingClaude puts a claude on PATH that records its working dir and arguments for each start, then runs the
 // script for that start: first on the first start, then on every later one. It returns a reader of the starts.
-func countingClaude(t *testing.T, first, then string) func() []claudeCall {
+func countingClaude(t *testing.T, runner *run.Runner, first, then string) func() []claudeCall {
 	t.Helper()
 	out := t.TempDir()
-	fakeClaudeScript(t, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
+	fakeClaudeScript(t, runner, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
 { pwd -P; for a in "$@"; do printf '%s\0' "$a"; done; } > '`+out+`/'$n
 if [ "$n" -eq 1 ]; then
 `+first+`
@@ -50,10 +50,12 @@ fi`)
 }
 
 func TestRunOnce_GivesAnAgentThatNeverCallsFinishOneReminderTurnThenFailsTheRun(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints the successful stream and exits 0 without calling finish, every time it is started
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "success.jsonl") + "'"
-	starts := countingClaude(t, stream, stream)
+	starts := countingClaude(t, f.runner, stream, stream)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -89,10 +91,12 @@ func TestRunOnce_GivesAnAgentThatNeverCallsFinishOneReminderTurnThenFailsTheRun(
 }
 
 func TestRunOnce_EndsTheRunDoneWhenTheAgentCallsFinishOnTheReminderTurn(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that skips finish on its first start and calls it on the next
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "success.jsonl") + "'"
-	countingClaude(t, stream, "finish_ok\n"+stream)
+	countingClaude(t, f.runner, stream, "finish_ok\n"+stream)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -107,10 +111,12 @@ func TestRunOnce_EndsTheRunDoneWhenTheAgentCallsFinishOnTheReminderTurn(t *testi
 }
 
 func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopped(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude whose last message starts with "I stopped:" and that does not call finish
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "stopped.jsonl") + "'"
-	starts := countingClaude(t, stream, stream)
+	starts := countingClaude(t, f.runner, stream, stream)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -129,10 +135,12 @@ func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopp
 }
 
 func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing.T) {
+	t.Parallel()
+
 	// Given a station with a time limit of 200ms and a claude that hangs on its first start
 	f := newFixture(t, "")
 	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
-	starts := countingClaude(t, "exec sleep 30", "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	starts := countingClaude(t, f.runner, "exec sleep 30", "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -151,10 +159,12 @@ func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing
 }
 
 func TestRunOnce_StoresTheTokensOfBothTurnsWhenTheAgentGetsAReminder(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that prints the stream with tool calls, of 1200 input and 210 output tokens, and never calls finish
 	f := newFixture(t, "")
 	stream := "cat '" + testdataPath(t, "tools.jsonl") + "'"
-	countingClaude(t, stream, stream)
+	countingClaude(t, f.runner, stream, stream)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -169,12 +179,14 @@ func TestRunOnce_StoresTheTokensOfBothTurnsWhenTheAgentGetsAReminder(t *testing.
 }
 
 func TestRunOnce_StoresEachKindOfTokensOfBothTurnsApartWhenTheAgentGetsAReminder(t *testing.T) {
+	t.Parallel()
+
 	// Given a claude that skips finish on its first start and calls it on the next, each turn's result reporting
 	// 10 input, 20 cache creation, 30 cache read and 40 output tokens
 	f := newFixture(t, "")
 	result := `echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s1",` +
 		`"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40}}'`
-	countingClaude(t, result, "finish_ok\n"+result)
+	countingClaude(t, f.runner, result, "finish_ok\n"+result)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {

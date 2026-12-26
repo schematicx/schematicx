@@ -95,15 +95,15 @@ func withSpawnedReview(t *testing.T, f fixture) string {
 }
 
 // spawnedReviewClaude makes the build agent spawn a review that runs review, then finish once collected.
-func spawnedReviewClaude(t *testing.T, review string) {
+func spawnedReviewClaude(t *testing.T, runner *run.Runner, review string) {
 	t.Helper()
-	spawningClaude(t, `if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`, review)
+	spawningClaude(t, runner, `if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`, review)
 }
 
 // mainLineReviewClaude makes the review agent run review, then finish_ok when resumed.
-func mainLineReviewClaude(t *testing.T, review string) {
+func mainLineReviewClaude(t *testing.T, runner *run.Runner, review string) {
 	t.Helper()
-	scriptedClaude(t, review, "finish_ok")
+	scriptedClaude(t, runner, review, "finish_ok")
 }
 
 // movedHeadReview reads the PR, moves its head to def456 and passes, then reads and passes again.
@@ -118,7 +118,7 @@ func movedHeadReview(dir, headFile string) string {
 type reviewPath struct {
 	name  string
 	setUp func(t *testing.T, f fixture) (headFile string)
-	run   func(t *testing.T, review string)
+	run   func(t *testing.T, runner *run.Runner, review string)
 }
 
 var reviewPaths = []reviewPath{
@@ -150,6 +150,8 @@ func reviewedHeadOfReview(t *testing.T, f fixture) string {
 }
 
 func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		args string
@@ -164,7 +166,7 @@ func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T)
 			// read_pr while PR #12's head is the review's checkout commit
 			f := newFixture(t, "")
 			withSpawnedReview(t, f)
-			spawnedReviewClaude(t, "finish '"+tt.args+"'")
+			spawnedReviewClaude(t, f.runner, "finish '"+tt.args+"'")
 
 			// When the runner runs once
 			runOnce(t, f.runner)
@@ -182,6 +184,8 @@ func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T)
 }
 
 func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBuild(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		args string
@@ -196,7 +200,7 @@ func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBui
 			// head is the review's checkout commit
 			f := newFixture(t, "")
 			withMainLineReview(t, f, 0)
-			scriptedClaude(t, "finish '"+tt.args+"'", "finish_ok")
+			scriptedClaude(t, f.runner, "finish '"+tt.args+"'", "finish_ok")
 
 			// When the runner runs once
 			runOnce(t, f.runner)
@@ -214,6 +218,8 @@ func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBui
 }
 
 func TestMainLineReview_RefusesFinishWhileThePRHeadCannotBeReadAndAcceptsItOnceGitHubRecovers(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at review with GitHub failing its first PR read, and a review agent that finishes pass twice
 	f := newFixture(t, "")
 	withMainLineReview(t, f, 1)
@@ -224,7 +230,7 @@ func TestMainLineReview_RefusesFinishWhileThePRHeadCannotBeReadAndAcceptsItOnceG
 	}
 	dir := t.TempDir()
 	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
-	scriptedClaude(t, "finish '"+passArgs+"' '"+first+"'\nfinish '"+passArgs+"' '"+second+"'", "finish_ok")
+	scriptedClaude(t, f.runner, "finish '"+passArgs+"' '"+first+"'\nfinish '"+passArgs+"' '"+second+"'", "finish_ok")
 
 	// When the runner runs once
 	runOnce(t, f.runner)
@@ -240,6 +246,8 @@ func TestMainLineReview_RefusesFinishWhileThePRHeadCannotBeReadAndAcceptsItOnceG
 }
 
 func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, which calls read_pr and finishes pass while PR #12's head stays at the checkout commit
@@ -247,7 +255,7 @@ func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
 			path.setUp(t, f)
 			dir := t.TempDir()
 			read, finished := filepath.Join(dir, "read"), filepath.Join(dir, "finish")
-			path.run(t, "tool read_pr '{}' '"+read+"'\nfinish '"+passArgs+"' '"+finished+"'")
+			path.run(t, f.runner, "tool read_pr '{}' '"+read+"'\nfinish '"+passArgs+"' '"+finished+"'")
 
 			// When the runner runs once
 			runOnce(t, f.runner)
@@ -267,6 +275,8 @@ func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
 }
 
 func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, which reads PR #12 at the checkout commit, sees its head move to def456 and finishes
@@ -274,7 +284,7 @@ func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *te
 			f := newFixture(t, "")
 			headFile := path.setUp(t, f)
 			dir := t.TempDir()
-			path.run(t, movedHeadReview(dir, headFile))
+			path.run(t, f.runner, movedHeadReview(dir, headFile))
 
 			// When the runner runs once
 			runOnce(t, f.runner)
@@ -292,13 +302,15 @@ func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *te
 }
 
 func TestReview_FinishesWithChangesAfterThePRHeadMovedAndStoresNoReviewedHead(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, which reads PR #12 at the checkout commit, sees its head move to def456 and asks for changes
 			f := newFixture(t, "")
 			headFile := path.setUp(t, f)
 			finished := filepath.Join(t.TempDir(), "finish")
-			path.run(t, "tool read_pr '{}'\necho def456 > '"+headFile+"'\nfinish '"+changesArgs+"' '"+finished+"'")
+			path.run(t, f.runner, "tool read_pr '{}'\necho def456 > '"+headFile+"'\nfinish '"+changesArgs+"' '"+finished+"'")
 
 			// When the runner runs once
 			runOnce(t, f.runner)
@@ -313,6 +325,8 @@ func TestReview_FinishesWithChangesAfterThePRHeadMovedAndStoresNoReviewedHead(t 
 }
 
 func TestReview_RefusesAPassWithoutReadPRAfterThePRHeadMovedPastTheCheckout(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		then string
@@ -329,7 +343,7 @@ func TestReview_RefusesAPassWithoutReadPRAfterThePRHeadMovedPastTheCheckout(t *t
 				f := newFixture(t, "")
 				headFile := path.setUp(t, f)
 				first := filepath.Join(t.TempDir(), "first")
-				path.run(t, "echo def456 > '"+headFile+"'\nfinish '"+passArgs+"' '"+first+"'\n"+tt.then)
+				path.run(t, f.runner, "echo def456 > '"+headFile+"'\nfinish '"+passArgs+"' '"+first+"'\n"+tt.then)
 
 				// When the runner runs once
 				runOnce(t, f.runner)
@@ -346,6 +360,8 @@ func TestReview_RefusesAPassWithoutReadPRAfterThePRHeadMovedPastTheCheckout(t *t
 }
 
 func TestReview_RefusesAPassWithNeitherACheckoutCommitNorAReadPR(t *testing.T) {
+	t.Parallel()
+
 	for _, path := range reviewPaths {
 		t.Run(path.name, func(t *testing.T) {
 			// Given G-1's review, whose store keeps no read head, which finishes pass without calling read_pr while
@@ -355,7 +371,7 @@ func TestReview_RefusesAPassWithNeitherACheckoutCommitNorAReadPR(t *testing.T) {
 			})
 			path.setUp(t, f)
 			first := filepath.Join(t.TempDir(), "first")
-			path.run(t, "finish '"+passArgs+"' '"+first+"'\nfinish '"+changesArgs+"'")
+			path.run(t, f.runner, "finish '"+passArgs+"' '"+first+"'\nfinish '"+changesArgs+"'")
 
 			// When the runner runs once
 			runOnce(t, f.runner)
@@ -459,6 +475,8 @@ sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
 }
 
 func TestReview_AcceptsAPassFromTheCheckoutAloneOnAResumedReturnVisit(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at a context: resume review that asks for changes, a build that sends it back, PR #12 at the checkout
 	// commit, and a second review that resumes the first one's session and passes without read_pr
 	f := newFixture(t, "")
@@ -467,7 +485,7 @@ func TestReview_AcceptsAPassFromTheCheckoutAloneOnAResumedReturnVisit(t *testing
 	withStations(t, f, review, station("build", to("review")))
 	reviewGitHub(t, f, 0)
 	passed := filepath.Join(t.TempDir(), "pass")
-	starts := recordedClaude(t, finishWith("changes"), "finish_ok", "finish '"+passArgs+"' '"+passed+"'")
+	starts := recordedClaude(t, f.runner, finishWith("changes"), "finish_ok", "finish '"+passArgs+"' '"+passed+"'")
 
 	// When the runner runs once
 	runOnce(t, f.runner)

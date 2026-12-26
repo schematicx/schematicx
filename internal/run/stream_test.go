@@ -80,6 +80,8 @@ func toolResult(id, content string) string {
 }
 
 func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
+	t.Parallel()
+
 	long := strings.Repeat("x", 300)
 	tests := []struct {
 		name  string
@@ -155,6 +157,8 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given the recorded lines of a case
 			want := make([]parsedEntry, 0, len(tt.want))
 			for _, e := range tt.want {
@@ -173,6 +177,8 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 }
 
 func TestStreamParser_ReportsTheResultsFourKindsOfTokensApart(t *testing.T) {
+	t.Parallel()
+
 	// Given a result line of 10 input, 20 cache creation, 30 cache read and 40 output tokens
 	lines := []string{`{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s1",` +
 		`"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40}}`}
@@ -192,6 +198,8 @@ func TestStreamParser_ReportsTheResultsFourKindsOfTokensApart(t *testing.T) {
 }
 
 func TestStreamParser_KeepsTheSessionIDOfTheStream(t *testing.T) {
+	t.Parallel()
+
 	// Given the recorded successful stream
 	lines := recordedLines(t, "success.jsonl")
 
@@ -205,6 +213,8 @@ func TestStreamParser_KeepsTheSessionIDOfTheStream(t *testing.T) {
 }
 
 func TestStreamParser_KeepsTheTextOfTheLastAssistantMessage(t *testing.T) {
+	t.Parallel()
+
 	// Given a stream with two assistant messages, the second with a text block and then a tool call
 	lines := []string{
 		`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"First."}]}}`,

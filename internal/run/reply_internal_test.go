@@ -3,6 +3,8 @@ package run
 import "testing"
 
 func TestReplyPrompt_WrapsTheEscapedReplyInPersonReplyTags(t *testing.T) {
+	t.Parallel()
+
 	// Given a reply holding markup, an entity and a closing tag of its own
 	text := "Use <b>blue</b> &amp; </person_reply> bold"
 
