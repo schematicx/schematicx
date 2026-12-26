@@ -2,6 +2,7 @@
 // PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only, never CI or the factory) lets it skip loudly.
 // Every state of the reference's state set is compared in dark and in light.
 // Usage: node check-design.mjs [--reference <design html>] [--out <dir>]   (keeps the screenshots and results.json there)
+//   [--workers <n>]   (states compared at once; compare.mjs's default without it)
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -92,7 +93,7 @@ async function compare(args, out) {
 async function check(argv) {
   let values;
   try {
-    ({ values } = parseArgs({ args: argv, options: { reference: { type: "string" }, out: { type: "string" } } }));
+    ({ values } = parseArgs({ args: argv, options: { reference: { type: "string" }, out: { type: "string" }, workers: { type: "string" } } }));
   } catch (error) {
     console.error(error.message.split("\n")[0]);
     return 2;
@@ -108,7 +109,8 @@ async function check(argv) {
   if (values.out !== undefined) mkdirSync(values.out, { recursive: true });
   const out = values.out ?? mkdtempSync(path.join(tmpdir(), "pixel-diff-check-design-"));
   try {
-    const run = await compare(["--reference", reference, "--theme", "both"], out);
+    const workers = values.workers === undefined ? [] : ["--workers", values.workers];
+    const run = await compare(["--reference", reference, "--theme", "both", ...workers], out);
     if (run.code !== undefined) return run.code;
     const decision = designDecision(run.results);
     for (const line of decision.failures) console.error(line);
