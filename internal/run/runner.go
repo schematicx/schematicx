@@ -809,7 +809,6 @@ func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string)
 // worktree while git removes it. When the lock stays held past WorktreeRemoveLimit, it removes the worktree without it:
 // a leftover worktree with its processes is worse than a spawn's read failing.
 func (r *Runner) removeRunWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
-	killProcessesIn(worktree, log)
 	lockCtx, cancel := r.removeLimitContext(ctx)
 	defer cancel()
 	unlock, err := lockClone(lockCtx, clone)

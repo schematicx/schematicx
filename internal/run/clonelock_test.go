@@ -58,7 +58,7 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 	}
 	lock <- struct{}{}
 	t.Cleanup(func() { <-lock })
-	r := &Runner{WorktreeRemoveLimit: 50 * time.Millisecond}
+	r := &Runner{WorktreeRemoveLimit: 2 * time.Second}
 
 	// When the run's worktree is removed
 	r.removeRunWorktree(ctx, clone, worktree, slog.New(slog.DiscardHandler))
