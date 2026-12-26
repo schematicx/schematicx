@@ -14,8 +14,6 @@ import (
 )
 
 func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 of factory gizmo with PR #12 stored, and G-2 without a PR
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -57,8 +55,6 @@ func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testin
 }
 
 func TestListWorkItems_SendsThePullRequestsTitleAndSize(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 with PR #12 read from GitHub as Fix crash, +214 -38, and G-2 without a PR
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
@@ -126,8 +122,6 @@ func TestListWorkItems_SendsThePullRequestsTitleAndSize(t *testing.T) {
 }
 
 func TestListWorkItems_AnswersMergedOnlyForAPRRecordedAsMerged(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 with PR #12 recorded as merged, and G-2 with PR #4 that is not recorded
 	f := newServer(t)
 	runID := insertRunningRun(t, f)

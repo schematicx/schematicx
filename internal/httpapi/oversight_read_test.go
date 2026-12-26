@@ -197,8 +197,6 @@ func listWorkItems(c oauthClient, bearer, args string) []listedWorkItem {
 }
 
 func TestListWorkItemsTool_AnswersTheWorkItemsOfEveryFloor(t *testing.T) {
-	t.Parallel()
-
 	// Given work items on the floors gizmo and widget, and a client granted the read tools
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
@@ -214,7 +212,6 @@ func TestListWorkItemsTool_AnswersTheWorkItemsOfEveryFloor(t *testing.T) {
 }
 
 func TestListWorkItemsTool_FiltersNarrowTheAnswer(t *testing.T) {
-	t.Parallel()
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
 	for _, tc := range []struct {
@@ -243,8 +240,6 @@ func TestListWorkItemsTool_FiltersNarrowTheAnswer(t *testing.T) {
 }
 
 func TestListWorkItemsTool_RefusesAnUnknownState(t *testing.T) {
-	t.Parallel()
-
 	// Given a client granted the read tools
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
@@ -289,8 +284,6 @@ type workItemAnswer struct {
 }
 
 func TestGetWorkItemTool_AnswersRunsPullRequestCIAndLastReview(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 on gizmo with PR #12, open at head abc123 whose checks all passed, approved by review 1
 	c := newReadToolsServer(t, fakeGitHub{
 		pr:     github.PullRequest{Number: 12, State: "open", HeadSHA: "abc123"},
@@ -329,8 +322,6 @@ func TestGetWorkItemTool_AnswersRunsPullRequestCIAndLastReview(t *testing.T) {
 }
 
 func TestGetWorkItemTool_AnswersAWorkItemOfAnotherFloor(t *testing.T) {
-	t.Parallel()
-
 	// Given W-1 on widget, whose build 1 failed and which has no PR
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
@@ -347,8 +338,6 @@ func TestGetWorkItemTool_AnswersAWorkItemOfAnotherFloor(t *testing.T) {
 }
 
 func TestGetWorkItemTool_SaysGitHubCannotBeReadRatherThanFail(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 with PR #12, and GitHub failing
 	c := newReadToolsServer(t, fakeGitHub{err: errors.New("github: 502 Bad Gateway")})
 	bearer := c.connectWith(readTools)
@@ -377,7 +366,6 @@ type runAnswer struct {
 }
 
 func TestReadRunTool_AnswersSummaryFailureAndQuestion(t *testing.T) {
-	t.Parallel()
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
 	for _, tc := range []struct {
@@ -416,7 +404,6 @@ func TestReadRunTool_AnswersSummaryFailureAndQuestion(t *testing.T) {
 }
 
 func TestReadTools_AnswerAnUnknownRefOrRunWithAToolError(t *testing.T) {
-	t.Parallel()
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
 	for _, tc := range []struct{ tool, args string }{
@@ -440,8 +427,6 @@ func TestReadTools_AnswerAnUnknownRefOrRunWithAToolError(t *testing.T) {
 }
 
 func TestActivityTool_AnswersRecentEventsAcrossFloors(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1's moves on gizmo and W-1's failure and W-2's question on widget
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
@@ -477,8 +462,6 @@ func TestActivityTool_AnswersRecentEventsAcrossFloors(t *testing.T) {
 }
 
 func TestActivityTool_RefusesALimitAboveTheFeedsLimit(t *testing.T) {
-	t.Parallel()
-
 	// Given a client granted the read tools
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)
@@ -493,8 +476,6 @@ func TestActivityTool_RefusesALimitAboveTheFeedsLimit(t *testing.T) {
 }
 
 func TestReadTools_NeverAnswerARunsMCPToken(t *testing.T) {
-	t.Parallel()
-
 	// Given W-2 whose waiting run holds an MCP token
 	c := newReadToolsServer(t, fakeGitHub{})
 	bearer := c.connectWith(readTools)

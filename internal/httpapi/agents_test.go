@@ -76,8 +76,6 @@ func insertBuildReviewBuild(t *testing.T, f fixture) {
 }
 
 func TestGetWorkItem_ListsEachAgentInOrderAndAnswersTheCurrentAgentsRun(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 that went build → review → build
 	f := newServer(t)
 	insertBuildReviewBuild(t, f)
@@ -111,8 +109,6 @@ func TestGetWorkItem_ListsEachAgentInOrderAndAnswersTheCurrentAgentsRun(t *testi
 }
 
 func TestGetWorkItem_ShowsOneRunningAgentForAWorkItemWithoutARun(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 at build, admitted 5 minutes before now, with no run yet
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
@@ -135,8 +131,6 @@ func TestGetWorkItem_ShowsOneRunningAgentForAWorkItemWithoutARun(t *testing.T) {
 }
 
 func TestGetWorkItem_ListsARetriedAgentOnceWithItsLatestRunsStatus(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 whose run failed and was queued again
 	f := newServer(t)
 	insertFailedRun(t, f)
@@ -158,8 +152,6 @@ func TestGetWorkItem_ListsARetriedAgentOnceWithItsLatestRunsStatus(t *testing.T)
 }
 
 func TestGetAgent_AnswersTheAgentsRunWithItsEntriesAndEnd(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 that went build → review → build
 	f := newServer(t)
 	insertBuildReviewBuild(t, f)
@@ -184,8 +176,6 @@ func TestGetAgent_AnswersTheAgentsRunWithItsEntriesAndEnd(t *testing.T) {
 }
 
 func TestGetAgent_AnswersAnUnknownWorkItemOrAgentWith404(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 that went build → review → build
 	f := newServer(t)
 	insertBuildReviewBuild(t, f)
@@ -210,8 +200,6 @@ func TestGetAgent_AnswersAnUnknownWorkItemOrAgentWith404(t *testing.T) {
 }
 
 func TestGetAgent_AnswersAWaitingRunWithItsQuestionEntryAndNoEnd(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 whose run started 5 minutes before now, asked "Which label?" and waits for the person
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
@@ -277,8 +265,6 @@ func startSpawn(t *testing.T, f fixture, runID int64, at time.Time, text string)
 }
 
 func TestGetWorkItem_ListsSpawnedAgentsWithTheirParentTitleAndQueuedStatus(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 whose build 1 spawned review 1, running, and review 2, queued
 	f := newServer(t)
 	insertBuildWithTwoReviews(t, f)
@@ -308,8 +294,6 @@ func TestGetWorkItem_ListsSpawnedAgentsWithTheirParentTitleAndQueuedStatus(t *te
 }
 
 func TestGetAgent_AnswersASpawnedAgentsRunWithItsEntries(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 whose build 1 spawned two reviews, review 2 started 6 minutes before now with a message
 	f := newServer(t)
 	_, _, review2 := insertBuildWithTwoReviews(t, f)
@@ -332,8 +316,6 @@ func TestGetAgent_AnswersASpawnedAgentsRunWithItsEntries(t *testing.T) {
 }
 
 func TestGetAgent_AnswersAnUnknownSpawnNumberWith404(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 whose build 1 spawned reviews 1 and 2
 	f := newServer(t)
 	insertBuildWithTwoReviews(t, f)
@@ -348,8 +330,6 @@ func TestGetAgent_AnswersAnUnknownSpawnNumberWith404(t *testing.T) {
 }
 
 func TestGetAgent_AnswersTheProviderAndModelOfACodexRun(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and G-1 whose implement 1 runs on codex with the model gpt-5
 	f := newServer(t)
 	runID := insertRunningRun(t, f)

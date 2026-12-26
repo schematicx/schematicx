@@ -77,8 +77,6 @@ func insertGizmoAndSprocketItems(t *testing.T, f fixture) {
 }
 
 func TestWorkItemsStream_SendsTheListsBodyAsAWorkItemsEventOnConnect(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and stored work items of factories gizmo and sprocket
 	f := newServer(t)
 	insertGizmoAndSprocketItems(t, f)
@@ -101,8 +99,6 @@ func TestWorkItemsStream_SendsTheListsBodyAsAWorkItemsEventOnConnect(t *testing.
 }
 
 func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude, and a stream open on it
 	f := newServer(t)
 	runner, gate := newStreamRunnerOf(t, f,
@@ -151,8 +147,6 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 }
 
 func TestWorkItemsStream_AnswersUnauthorizedWithoutAnEventStreamWithoutASession(t *testing.T) {
-	t.Parallel()
-
 	// Given a server without a session for the caller
 	f := newServer(t)
 
@@ -177,8 +171,6 @@ func TestWorkItemsStream_AnswersUnauthorizedWithoutAnEventStreamWithoutASession(
 }
 
 func TestWorkItemsStream_KeepsOnlyTheNamedFactorysItems(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and stored work items of factories gizmo and sprocket
 	f := newServer(t)
 	insertGizmoAndSprocketItems(t, f)
@@ -198,8 +190,6 @@ func TestWorkItemsStream_KeepsOnlyTheNamedFactorysItems(t *testing.T) {
 }
 
 func TestWorkItemsStream_SendsTheFilteredListsBodyForAFactory(t *testing.T) {
-	t.Parallel()
-
 	// Given a session and stored work items of factories gizmo and sprocket
 	f := newServer(t)
 	insertGizmoAndSprocketItems(t, f)
@@ -216,8 +206,6 @@ func TestWorkItemsStream_SendsTheFilteredListsBodyForAFactory(t *testing.T) {
 }
 
 func TestWorkItemsStream_SendsPingsWhileIdle(t *testing.T) {
-	t.Parallel()
-
 	// Given a session on a server whose work items stream pings after 20ms of quiet
 	f := newServerPinging(t, testWorkItems, 20*time.Millisecond)
 
@@ -259,8 +247,6 @@ type trustEveryone struct{}
 func (trustEveryone) MayStart(string) bool { return true }
 
 func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(t *testing.T) {
-	t.Parallel()
-
 	// Given a stream open on no work items, and a poller wired to the events that sees issue #7 labelled for gizmo
 	f := newServer(t)
 	createdAt := make(chan time.Time, 1)
@@ -302,8 +288,6 @@ func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(
 }
 
 func TestWorkItemsStream_SendsASnapshotShowingTheRecordedPRWithinASecond(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 with a running run and no PR, and a stream open on it
 	f := newServer(t)
 	insertWorkItem(t, f.store, workitem.WorkItem{
@@ -338,8 +322,6 @@ func TestWorkItemsStream_SendsASnapshotShowingTheRecordedPRWithinASecond(t *test
 }
 
 func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 without a run, and its events stream open
 	f := newServer(t)
 	insertWorkItem(t, f.store, workitem.WorkItem{

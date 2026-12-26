@@ -666,22 +666,6 @@ describe("setup errors", { skip: modulesMissing }, () => {
     });
   }
 
-  for (const bad of ["0", "1.5"]) {
-    test(`Given --workers ${bad} When comparing Then exit code 2 with one sentence naming the flag and nothing on stdout`, async () => {
-      // Given
-      const args = ["--reference", reference, "--workers", bad];
-
-      // When
-      const result = await runCompare(args);
-
-      // Then
-      assert.equal(result.code, 2);
-      assertOneSentence(result.stderr);
-      assert.ok(result.stderr.includes("--workers"), result.stderr);
-      assert.equal(result.stdout, "");
-    });
-  }
-
   test("Given an --only name the state set lacks When comparing Then exit code 2 with one sentence naming it", async () => {
     // Given
     const args = ["--reference", designFile, "--only", "x,nope"];

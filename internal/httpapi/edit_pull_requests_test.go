@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -20,7 +21,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 // factoryGitHub answers acme/factory's default branch main and its pull requests in the asked state, opens a pull
@@ -237,7 +237,9 @@ func TestEditFactory_AnswersBadGatewayWithGitsMessageWhenThePushIsRefused(t *tes
 	f := newPullRequestEditServer(t)
 	gitIn(t, f.bare, "config", "core.hooksPath", filepath.Join(f.bare, "hooks"))
 	hook := filepath.Join(f.bare, "hooks", "pre-receive")
-	fakeclaude.WriteExecutable(t, hook, "#!/bin/sh\necho 'pushes are frozen' >&2\nexit 1\n")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'pushes are frozen' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	// When posting a clean edit
 	code, answer := postEdit(t, f.editFixture, "full", moreReview(t, f))

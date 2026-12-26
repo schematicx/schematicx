@@ -104,8 +104,6 @@ func finishActivityRun(t *testing.T, f fixture, letter, next string, at time.Tim
 }
 
 func TestActivity_AnswersAFailureAndAMoveNewestFirstWithEveryField(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 of gizmo whose build run failed two hours ago, and W-1 of widget whose build moved it to review an
 	// hour ago
 	f := newServer(t)
@@ -143,14 +141,11 @@ func TestActivity_AnswersAFailureAndAMoveNewestFirstWithEveryField(t *testing.T)
 }
 
 func TestActivity_LeavesOutDoneRunsThatStayOrNameNoNextStation(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ name, next string }{
 		{"next is its own station", "build"},
 		{"next is empty", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
 			// Given G-1 whose build run ended done with that next
 			f := newServer(t)
 			insertActivityItem(t, f, "gizmo", "G", 3)
@@ -168,8 +163,6 @@ func TestActivity_LeavesOutDoneRunsThatStayOrNameNoNextStation(t *testing.T) {
 }
 
 func TestActivity_LeavesOutASpawnedRunsFailure(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose build run spawned an implement run that failed
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -196,8 +189,6 @@ func TestActivity_LeavesOutASpawnedRunsFailure(t *testing.T) {
 }
 
 func TestActivity_AnswersOnlyTheNewestEventsUpToTheCapAndTellsMore(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 with one failed run more than the cap, a minute apart
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -222,8 +213,6 @@ func TestActivity_AnswersOnlyTheNewestEventsUpToTheCapAndTellsMore(t *testing.T)
 }
 
 func TestActivity_AnswersOnlyEventsAtOrAfterSince(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 with failed runs three, two and one hours ago
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -245,8 +234,6 @@ func TestActivity_AnswersOnlyEventsAtOrAfterSince(t *testing.T) {
 }
 
 func TestActivity_AnswersAMalformedSinceWith400(t *testing.T) {
-	t.Parallel()
-
 	// Given the router
 	f := newServer(t)
 
@@ -260,8 +247,6 @@ func TestActivity_AnswersAMalformedSinceWith400(t *testing.T) {
 }
 
 func TestActivity_AnswersAnEmptyListWithoutEvents(t *testing.T) {
-	t.Parallel()
-
 	// Given the router with no runs
 	f := newServer(t)
 
@@ -303,8 +288,6 @@ func askActivityQuestion(t *testing.T, f fixture, letter, question string, at ti
 }
 
 func TestActivity_AnswersOneMergedEventAtTheMergeOfAMeasuredPR(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 with PR #42 merged an hour ago, and W-1 with PR #43 not merged
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -327,8 +310,6 @@ func TestActivity_AnswersOneMergedEventAtTheMergeOfAMeasuredPR(t *testing.T) {
 }
 
 func TestActivity_AnswersAnAgentsQuestionAsANeedEventByItsFirstLine(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose build agent asked a two-line question an hour ago
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -348,8 +329,6 @@ func TestActivity_AnswersAnAgentsQuestionAsANeedEventByItsFirstLine(t *testing.T
 }
 
 func TestActivity_AnswersASpawnedAgentsQuestionAsANeedEvent(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose build run spawned a review agent that asked the person an hour ago
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -381,8 +360,6 @@ func TestActivity_AnswersASpawnedAgentsQuestionAsANeedEvent(t *testing.T) {
 }
 
 func TestActivity_AnswersAWorkItemHeldAtAWaitStationAsANeedEventAtTheRunsEnd(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose build run finished into merge, a wait station for pr_merged, an hour ago
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -415,8 +392,6 @@ func TestActivity_AnswersAWorkItemHeldAtAWaitStationAsANeedEventAtTheRunsEnd(t *
 }
 
 func TestActivity_LeavesOutAWorkItemHeldWhileItsChecksRun(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose merge run ended an hour ago held for pr_settled, as merge_pr holds it while checks run
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)
@@ -440,8 +415,6 @@ func TestActivity_LeavesOutAWorkItemHeldWhileItsChecksRun(t *testing.T) {
 }
 
 func TestActivity_InterleavesEveryKindNewestFirst(t *testing.T) {
-	t.Parallel()
-
 	// Given a failure four hours ago, a merge two hours ago, a question three hours ago and a move an hour ago, on three
 	// work items
 	f := newServer(t)
@@ -472,8 +445,6 @@ func TestActivity_InterleavesEveryKindNewestFirst(t *testing.T) {
 }
 
 func TestActivity_CutsTheOldestEventsAcrossKindsAtTheCap(t *testing.T) {
-	t.Parallel()
-
 	// Given a question older than all, then two fewer failures than the cap a minute apart, then a merge newer than all
 	f := newServer(t)
 	insertActivityItem(t, f, "gizmo", "G", 3)

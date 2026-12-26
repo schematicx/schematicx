@@ -1,7 +1,7 @@
 // Pixel-diffs the client's fixtures page (web/fixtures.html) against a design ref, state by state.
 // Usage: npm install && node compare.mjs --reference <design html> [--theme dark|light|both] [--out <dir>]
 //   [--only <state,...>] [--skip <state,...>] [--states <state set .mjs>] [--port <n>]
-//   [--max-mismatch <percent>]   (exit 1 when a state is above the percent)   [--workers <n>]   (states at once)
+//   [--max-mismatch <percent>]   (exit 1 when a state is above the percent)
 // Both pages open with the state's scene and no route and are driven by its steps.
 // Without --port, vite gets a free port on 127.0.0.1.
 // Needs a Chromium that playwright-core can launch (PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright).
@@ -16,18 +16,15 @@ import { PNG } from "pngjs";
 import { freePort, startFixturesServer } from "../explore/lib.mjs";
 import {
   choosePort,
-  defaultWorkers,
   exitDecision,
   findStateSet,
   joinMaxMismatchValue,
   loadStateSet,
   openStatePage,
   parseMaxMismatch,
-  parseWorkers,
   playSteps,
   resolveReference,
   restPointer,
-  runPool,
   SETTLE,
   START,
   stateStart,
@@ -47,15 +44,13 @@ function fail(message) {
 
 let values;
 try {
-  ({ values } = parseArgs({ args: joinMaxMismatchValue(process.argv.slice(2)), options: { reference: { type: "string" }, out: { type: "string" }, only: { type: "string" }, skip: { type: "string" }, states: { type: "string" }, port: { type: "string" }, theme: { type: "string" }, "max-mismatch": { type: "string" }, workers: { type: "string" } } }));
+  ({ values } = parseArgs({ args: joinMaxMismatchValue(process.argv.slice(2)), options: { reference: { type: "string" }, out: { type: "string" }, only: { type: "string" }, skip: { type: "string" }, states: { type: "string" }, port: { type: "string" }, theme: { type: "string" }, "max-mismatch": { type: "string" } } }));
 } catch (error) {
   fail(error.message.split("\n")[0]);
 }
 let MAX_MISMATCH;
-let WORKERS;
 try {
   MAX_MISMATCH = parseMaxMismatch(values["max-mismatch"]);
-  WORKERS = parseWorkers(values.workers);
 } catch (error) {
   fail(error.message);
 }
@@ -215,48 +210,11 @@ const describe = (page, x, y) =>
     [x, y],
   );
 
-// Compares one state in one theme on its own pair of pages and returns its result; a state that cannot be driven
-// returns its error, so the other states still report.
-async function compareState(browser, live, { theme, state }) {
-  const label = `${state.name}.${theme}`;
-  const start = stateStart(state, START);
-  const sides = [];
-  try {
-    const ref = await prepare(browser, pathToFileURL(REFERENCE).href, { side: "ref", theme, scene: state.scene, start });
-    sides.push(ref);
-    const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, start });
-    sides.push(cur);
-    await drive(ref, state);
-    await drive(cur, state);
-    const pages = { reference: ref.page.url(), live: cur.page.url() };
-    await blankExempt([{ page: ref.page, side: "live" }, { page: cur.page, side: "live" }], state.exempt);
-    const a = await shoot(ref.page);
-    const b = await shoot(cur.page);
-    writeFileSync(path.join(OUT, `${label}.reference.png`), PNG.sync.write(a));
-    writeFileSync(path.join(OUT, `${label}.live.png`), PNG.sync.write(b));
-    if (a.width !== b.width || a.height !== b.height) {
-      return { state: state.name, theme, reference: REFERENCE_NAME, pages, error: `canvas ${a.width}x${a.height} vs ${b.width}x${b.height}` };
-    }
-    const diff = new PNG({ width: a.width, height: a.height });
-    const count = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: THRESHOLD });
-    writeFileSync(path.join(OUT, `${label}.diff.png`), PNG.sync.write(diff));
-    const regions = clusters(diff.data, a.width, a.height).slice(0, 12);
-    for (const region of regions) region.element = await describe(cur.page, region.x + region.w / 2, region.y + region.h / 2);
-    const hot = new Set();
-    for (const r of regions) for (let x = r.x; x < r.x + r.w; x += CELL) for (let y = r.y; y < r.y + r.h; y += CELL) hot.add(`${x / CELL},${y / CELL}`);
-    return { state: state.name, theme, reference: REFERENCE_NAME, pages, mismatch: (count / (a.width * a.height)) * 100, pixels: count, regions, solidFill: flatFills(a, b, hot, a.width, a.height).slice(0, 8) };
-  } catch (error) {
-    return { state: state.name, theme, reference: REFERENCE_NAME, error: String(error?.message ?? error).split("\n")[0] };
-  } finally {
-    for (const { context } of sides) await context.close().catch(() => {});
-  }
-}
-
 mkdirSync(OUT, { recursive: true });
 let server;
 let browser;
 let usageError;
-let results = [];
+const results = [];
 try {
   try {
     browser = await chromium.launch();
@@ -272,9 +230,36 @@ try {
   const live = server.url;
   const warm = await prepare(browser, live, { side: "live", theme: "dark" });
   await warm.context.close();
-  const compared = STATES.filter((s) => (!ONLY || ONLY.includes(s.name)) && !SKIP.includes(s.name));
-  const jobs = THEMES.flatMap((theme) => compared.map((state) => ({ theme, state })));
-  results = await runPool(jobs, WORKERS ?? defaultWorkers(jobs.length), (job) => compareState(browser, live, job));
+  for (const theme of THEMES)
+    for (const state of STATES.filter((s) => (!ONLY || ONLY.includes(s.name)) && !SKIP.includes(s.name))) {
+      const label = `${state.name}.${theme}`;
+      const start = stateStart(state, START);
+      const ref = await prepare(browser, pathToFileURL(REFERENCE).href, { side: "ref", theme, scene: state.scene, start });
+      const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, start });
+      await drive(ref, state);
+      await drive(cur, state);
+      const pages = { reference: ref.page.url(), live: cur.page.url() };
+      const sides = [{ page: ref.page, side: "live" }, { page: cur.page, side: "live" }];
+      await blankExempt(sides, state.exempt);
+      const a = await shoot(ref.page);
+      const b = await shoot(cur.page);
+      writeFileSync(path.join(OUT, `${label}.reference.png`), PNG.sync.write(a));
+      writeFileSync(path.join(OUT, `${label}.live.png`), PNG.sync.write(b));
+      if (a.width !== b.width || a.height !== b.height) {
+        results.push({ state: state.name, theme, reference: REFERENCE_NAME, pages, error: `canvas ${a.width}x${a.height} vs ${b.width}x${b.height}` });
+      } else {
+        const diff = new PNG({ width: a.width, height: a.height });
+        const count = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: THRESHOLD });
+        writeFileSync(path.join(OUT, `${label}.diff.png`), PNG.sync.write(diff));
+        const regions = clusters(diff.data, a.width, a.height).slice(0, 12);
+        for (const region of regions) region.element = await describe(cur.page, region.x + region.w / 2, region.y + region.h / 2);
+        const hot = new Set();
+        for (const r of regions) for (let x = r.x; x < r.x + r.w; x += CELL) for (let y = r.y; y < r.y + r.h; y += CELL) hot.add(`${x / CELL},${y / CELL}`);
+        results.push({ state: state.name, theme, reference: REFERENCE_NAME, pages, mismatch: (count / (a.width * a.height)) * 100, pixels: count, regions, solidFill: flatFills(a, b, hot, a.width, a.height).slice(0, 8) });
+      }
+      await ref.context.close();
+      await cur.context.close();
+    }
 } catch (error) {
   if (!(error instanceof UsageError)) throw error;
   usageError = error;
@@ -286,7 +271,6 @@ if (usageError) fail(usageError.message);
 writeFileSync(path.join(OUT, "results.json"), JSON.stringify(results, null, 1));
 console.log(JSON.stringify(results, null, 1));
 for (const r of results) console.error(`${r.theme.padEnd(5)} ${r.state.padEnd(24)} ${(r.error ?? `${+r.mismatch.toFixed(3)}%`).padEnd(10)} ${r.reference}`);
-// A state with an error measured nothing, so it fails the run even without --max-mismatch.
-const decision = exitDecision(results, MAX_MISMATCH ?? (results.some((r) => r.error !== undefined) ? Infinity : undefined));
+const decision = exitDecision(results, MAX_MISMATCH);
 for (const line of decision.failures) console.error(line);
 process.exitCode = decision.code;

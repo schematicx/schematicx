@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -36,18 +37,21 @@ func postRetry(t *testing.T, f fixture, ref, origin string) int {
 
 // failFirstClaude puts a claude first on PATH that exits 1 on its first call and prints the recorded successful
 // stream after calling finish on every later one, counting its calls in a file.
-func failFirstClaude(t *testing.T, runner *run.Runner) {
+func failFirstClaude(t *testing.T) {
 	t.Helper()
 	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
+	bin := t.TempDir()
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "echo call >> '" + calls + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
 		"finish_ok\ncat '" + stream + "'\n"
-	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func detailOf(t *testing.T, f fixture) workItemDetailResponse {
@@ -69,12 +73,10 @@ func entryKinds(d workItemDetailResponse) []string {
 }
 
 func TestRetryWorkItem_RunsAFailedWorkItemAgainAndShowsOnlyTheNewRunsEntries(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose first run failed, with a claude that fails only on its first call
 	f := newServer(t)
 	runner, _ := newStreamRunner(t, f)
-	failFirstClaude(t, runner)
+	failFirstClaude(t)
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
@@ -103,12 +105,10 @@ func TestRetryWorkItem_RunsAFailedWorkItemAgainAndShowsOnlyTheNewRunsEntries(t *
 }
 
 func TestRetryWorkItem_ShowsTheRetriedWorkItemRunningWithoutEntriesUntilItStarts(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose run failed
 	f := newServer(t)
 	runner, _ := newStreamRunner(t, f)
-	failFirstClaude(t, runner)
+	failFirstClaude(t)
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -127,7 +127,6 @@ func TestRetryWorkItem_ShowsTheRetriedWorkItemRunningWithoutEntriesUntilItStarts
 }
 
 func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(t *testing.T) {
-	t.Parallel()
 	cases := []struct {
 		name  string
 		given func(t *testing.T, f fixture)
@@ -148,8 +147,6 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
 			// Given G-1 whose latest run is the case's
 			f := newServer(t)
 			tc.given(t, f)
@@ -200,8 +197,6 @@ func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 }
 
 func TestRetryWorkItem_AnswersAnUnknownWorkItemWith404(t *testing.T) {
-	t.Parallel()
-
 	// Given no work items
 	f := newServer(t)
 
@@ -215,12 +210,10 @@ func TestRetryWorkItem_AnswersAnUnknownWorkItemWith404(t *testing.T) {
 }
 
 func TestRetryWorkItem_RefusesAForeignOriginWith403AndStartsNothing(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose run failed
 	f := newServer(t)
 	runner, _ := newStreamRunner(t, f)
-	failFirstClaude(t, runner)
+	failFirstClaude(t)
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}

@@ -61,8 +61,6 @@ func newAcceptServer(t *testing.T, gh acceptGitHub) oauthClient {
 }
 
 func TestAcceptHeadTool_MovesTheReviewToAHeadWithTheSameTreeAndRecordsIt(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose review passed at abc123 (tree t1), PR #12 now at def456 with tree t1, and a connection named
 	// "My laptop" given accept_head
 	c := newAcceptServer(t, acceptGitHub{head: "def456"})
@@ -95,8 +93,6 @@ func TestAcceptHeadTool_MovesTheReviewToAHeadWithTheSameTreeAndRecordsIt(t *test
 }
 
 func TestAcceptHeadTool_RefusesAHeadWithAnotherTreeAndRecordsNothing(t *testing.T) {
-	t.Parallel()
-
 	// Given G-1 whose review passed at abc123 (tree t1), PR #12 now at fff999 with tree t2, and a connection given
 	// accept_head
 	c := newAcceptServer(t, acceptGitHub{head: "fff999"})

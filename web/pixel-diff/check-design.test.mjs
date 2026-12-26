@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { designDecision, KNOWN_DRIFT, MAX_MISMATCH, measuredDecision } from "./check-design.mjs";
+import { designDecision, KNOWN_DRIFT, MAX_MISMATCH } from "./check-design.mjs";
 import { browserUnavailable, loadStateSet } from "./lib.mjs";
 
 const run = promisify(execFile);
@@ -116,37 +116,6 @@ describe("check-design decision", () => {
 
     // Then
     assert.equal(decision.code, 1);
-  });
-});
-
-describe("check-design after a compare with an errored state", () => {
-  test("Given compare exited 1 for one state's error and another state measured above its limit When deciding on CI Then the run fails with the measured state's own line", () => {
-    // Given
-    const results = [
-      { state: "inbox-empty", theme: "dark", error: "canvas 1440x900 vs 1440x901", reference: "design/refs/app.html" },
-      { state: "settings", theme: "dark", mismatch: 0.5, reference: "design/refs/app.html" },
-      { state: "workitem", theme: "dark", mismatch: 0, reference: "design/refs/app.html" },
-    ];
-
-    // When
-    const decision = measuredDecision(1, results, { ci: true });
-
-    // Then
-    assert.deepEqual(decision, { code: 1, failures: ["FAIL dark settings 0.5% against design/refs/app.html"] });
-  });
-
-  test("Given compare exited 1 for one state's error and every measured state within its limit When deciding on CI Then the run still fails", () => {
-    // Given
-    const results = [
-      { state: "inbox-empty", theme: "dark", error: "canvas 1440x900 vs 1440x901", reference: "design/refs/app.html" },
-      { state: "settings", theme: "dark", mismatch: 0, reference: "design/refs/app.html" },
-    ];
-
-    // When
-    const decision = measuredDecision(1, results, { ci: true });
-
-    // Then
-    assert.deepEqual(decision, { code: 1, failures: [] });
   });
 });
 

@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { a11yDecision, axeViolations, check, checkStates, exclusionProblem } from "./check-a11y.mjs";
+import { a11yDecision, axeViolations, check, exclusionProblem } from "./check-a11y.mjs";
 import { browserUnavailable } from "./lib.mjs";
 
 const run = promisify(execFile);
@@ -110,55 +110,6 @@ describe("the exclusion rules", () => {
     // Then
     assert.equal(code, 2);
   });
-});
-
-describe("the accessibility check over a pool", () => {
-  test("Given several states where only light settings has a serious violation When checking them on three workers Then the run fails with only that state's line", async () => {
-    // Given
-    const states = ["inbox", "settings", "workitem"].map((name) => ({ name }));
-    const jobs = ["dark", "light"].flatMap((theme) => states.map((state) => ({ theme, state })));
-    const violationsOf = async (state, theme) => (theme === "light" && state.name === "settings" ? [violation("color-contrast", "serious", ".muted")] : []);
-
-    // When
-    const decision = a11yDecision(await checkStates(jobs, 3, violationsOf), []);
-
-    // Then
-    assert.deepEqual(decision, { code: 1, failures: ["FAIL light settings color-contrast .muted https://dequeuniversity.com/rules/axe/4.14/color-contrast"] });
-  });
-
-  test("Given a state whose page throws, a later serious violation and a passing state When checking them on two workers Then the run fails with the error's line and the violation's line in order", async () => {
-    // Given
-    const states = ["inbox", "settings", "workitem"].map((name) => ({ name }));
-    const jobs = ["dark", "light"].flatMap((theme) => states.map((state) => ({ theme, state })));
-    const violationsOf = async (state, theme) => {
-      if (theme === "dark" && state.name === "inbox") throw new Error("locator.waitFor: Timeout 10000ms exceeded.\nCall log: ...");
-      return theme === "light" && state.name === "settings" ? [violation("color-contrast", "serious", ".muted")] : [];
-    };
-
-    // When
-    const decision = a11yDecision(await checkStates(jobs, 2, violationsOf), []);
-
-    // Then
-    assert.deepEqual(decision, {
-      code: 1,
-      failures: [
-        "FAIL dark inbox locator.waitFor: Timeout 10000ms exceeded.",
-        "FAIL light settings color-contrast .muted https://dequeuniversity.com/rules/axe/4.14/color-contrast",
-      ],
-    });
-  });
-
-  for (const raw of ["0", "two"])
-    test(`Given --workers ${raw} When running the check Then it exits with the setup-error code 2 before opening a page`, async () => {
-      // Given
-      const args = ["--workers", raw];
-
-      // When
-      const result = await runCheckA11y(args);
-
-      // Then
-      assert.deepEqual({ code: result.code, stderr: result.stderr.trim() }, { code: 2, stderr: "--workers must be a whole number of 1 or more, such as 4." });
-    });
 });
 
 describe("check-a11y without Chromium", () => {
