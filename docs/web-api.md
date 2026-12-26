@@ -175,8 +175,10 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
      letters and digits joined by single `-`, before any file is looked up.
   2. 400 `the definition folder holds a symbolic link at '<path>': a definition with links can't be edited here, only
      in its files`, naming the first link found outside `.git`, `factories/<key>` itself included. The editor follows
-     no links; the definition folder's own path may be one. A save by pull request checks the fetched branch the same
-     way and pushes nothing.
+     no links; for a check and a save the definition folder's own path may be one. A save by pull request checks the
+     fetched branch the same way and pushes nothing; there it answers 400 `the definition folder's path in the repo
+     holds a symbolic link at '<path>': a definition with links can't be edited here, only in its files` when the
+     definition folder's path inside the repo is, or goes through, a link.
   3. 404 `unknown factory '<key>'`, as above, when the definition folder has no folder `factories/<key>`.
   4. 400 `the path '<path>' is outside factories/<key>/: an edit may only touch files inside that folder`, for a path
      that does not start with `factories/<key>/` (another factory, a leading `/`) or holds a `..`, `.` or empty

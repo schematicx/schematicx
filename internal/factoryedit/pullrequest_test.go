@@ -400,38 +400,79 @@ func TestSavePullRequest_RefusesAnEditWhenTheFetchedBranchHoldsALink(t *testing.
 	}
 }
 
-func TestSavePullRequest_WritesNothingOutsideTheWorktreeWhenTheFetchedDefinitionFolderIsALink(t *testing.T) {
-	// Given a definition clone whose origin's main replaced definition/ by a link to a link-free copy elsewhere
+func TestSavePullRequest_LeavesNoLocalEditBranchWhenRefused(t *testing.T) {
+	// Given a definition clone whose origin's main gained factories/full/shared, a link
 	d := newDefinitionClone(t)
-	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
-	if err := os.CopyFS(elsewhere, os.DirFS(d.dir)); err != nil {
-		t.Fatal(err)
-	}
-	elsewhereReview := d.live(t, reviewPath)
-	git(t, d.clone, "rm", "-r", "--quiet", "definition")
-	if err := os.Symlink(elsewhere, d.dir); err != nil {
+	if err := os.Symlink("stations", filepath.Join(d.dir, "factories", "full", "shared")); err != nil {
 		t.Fatal(err)
 	}
 	git(t, d.clone, "add", "--all")
-	git(t, d.clone, "commit", "--quiet", "-m", "Link the definition")
+	git(t, d.clone, "commit", "--quiet", "-m", "Add a link")
 	git(t, d.clone, "push", "--quiet", "origin", "main")
 	git(t, d.clone, "reset", "--quiet", "--hard", "HEAD~1")
 
-	// When saving a clean edit of review.md by pull request
+	// When a save by pull request is refused for the link
 	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
-		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: elsewhereReview + "More.\n"}},
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
 	})
+	assertLinkRefusal(t, err, "factories/full/shared")
 
-	// Then it fails, the copy elsewhere keeps its review.md, and no edit branch is pushed
-	if err == nil {
-		t.Error("SavePullRequest succeeded, want it to fail")
+	// Then the clone keeps no factory-edit branch
+	if got := git(t, d.clone, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+		t.Errorf("local edit branches = %q, want none", got)
 	}
-	got, readErr := os.ReadFile(filepath.Join(elsewhere, filepath.FromSlash(reviewPath)))
-	if readErr != nil || string(got) != elsewhereReview {
-		t.Errorf("review.md elsewhere = %q, %v, want it unchanged", got, readErr)
+}
+
+func TestSavePullRequest_RefusesAnEditWhenTheFetchedDefinitionFolderIsALink(t *testing.T) {
+	cases := []struct {
+		name   string
+		target func(t *testing.T, d definitionClone) string
+	}{
+		{"a link to a copy outside the repo", func(t *testing.T, d definitionClone) string {
+			elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+			if err := os.CopyFS(elsewhere, os.DirFS(d.dir)); err != nil {
+				t.Fatal(err)
+			}
+			return elsewhere
+		}},
+		{"a link to a copy inside the repo", func(t *testing.T, d definitionClone) string {
+			if err := os.CopyFS(filepath.Join(d.clone, "copy"), os.DirFS(d.dir)); err != nil {
+				t.Fatal(err)
+			}
+			return "copy"
+		}},
 	}
-	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
-		t.Errorf("remote edit branches = %q, want none", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a definition clone whose origin's main replaced definition/ by a link to a link-free copy
+			d := newDefinitionClone(t)
+			review := d.live(t, reviewPath)
+			target := tc.target(t, d)
+			git(t, d.clone, "rm", "-r", "--quiet", "definition")
+			if err := os.Symlink(target, d.dir); err != nil {
+				t.Fatal(err)
+			}
+			git(t, d.clone, "add", "--all")
+			git(t, d.clone, "commit", "--quiet", "-m", "Link the definition")
+			git(t, d.clone, "push", "--quiet", "origin", "main")
+			git(t, d.clone, "reset", "--quiet", "--hard", "HEAD~1")
+
+			// When saving a clean edit of review.md by pull request
+			_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+				Changes: []factoryedit.FileChange{{Path: reviewPath, Content: review + "More.\n"}},
+			})
+
+			// Then it is refused naming the link, and no edit branch is pushed
+			var refusal *factoryedit.RefusalError
+			want := "the definition folder's path in the repo holds a symbolic link at 'definition': " +
+				"a definition with links can't be edited here, only in its files"
+			if !errors.As(err, &refusal) || refusal.Kind != factoryedit.RefusedSymbolicLink || refusal.Message != want {
+				t.Errorf("err = %v, want a RefusedSymbolicLink refusal %q", err, want)
+			}
+			if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+				t.Errorf("remote edit branches = %q, want none", got)
+			}
+		})
 	}
 }
 

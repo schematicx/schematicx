@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,27 +156,34 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		return fail(err)
 	}
 	worktree := filepath.Join(temp, "worktree")
+	pushed := false
 	defer func() {
 		cleanup := context.WithoutCancel(ctx)
 		_, _ = gitOut(cleanup, c.top, "worktree", "remove", "--force", worktree)
 		_ = os.RemoveAll(temp)
 		_, _ = gitOut(cleanup, c.top, "worktree", "prune")
+		if !pushed {
+			_, _ = gitOut(cleanup, c.top, "branch", "-D", branch)
+		}
 	}()
 	if _, err := gitOut(ctx, c.top, "worktree", "add", "--quiet", "--no-track", "-b", branch, worktree,
 		"refs/remotes/origin/"+base); err != nil {
 		return fail(err)
 	}
-	definition, err := openFetchedDefinition(worktree, c.prefix)
-	if err != nil {
-		return fail(err)
-	}
-	defer func() { _ = definition.Close() }()
-	if err := refuseLinks(definition); err != nil {
+	refused := func(err error) (github.PullRequest, error) {
 		var refusal *RefusalError
 		if errors.As(err, &refusal) {
 			return github.PullRequest{}, refusal
 		}
 		return fail(err)
+	}
+	definition, err := openFetchedDefinition(worktree, c.prefix)
+	if err != nil {
+		return refused(err)
+	}
+	defer func() { _ = definition.Close() }()
+	if err := refuseLinks(definition); err != nil {
+		return refused(err)
 	}
 	if err := applyIn(definition, edit); err != nil {
 		return fail(err)
@@ -195,6 +203,7 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		}
 		return fail(err)
 	}
+	pushed = true
 	pr, err := e.github.OpenPullRequest(ctx, c.repo, "Edit factory: "+key, branch, base,
 		"Edits `"+folder+"`. Merge it to change the factory.")
 	if err != nil {
@@ -239,7 +248,7 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 // openFetchedDefinition opens the definition folder at prefix of the worktree, creating it when the fetched branch
-// lacks it. The prefix comes from the fetched branch, not from the configuration, so it is kept inside the worktree.
+// lacks it. The fetched tree can replace any prefix component with a link, so a link there is refused, not followed.
 func openFetchedDefinition(worktree, prefix string) (*os.Root, error) {
 	top, err := os.OpenRoot(worktree)
 	if err != nil {
@@ -247,6 +256,24 @@ func openFetchedDefinition(worktree, prefix string) (*os.Root, error) {
 	}
 	defer func() { _ = top.Close() }()
 	dir := filepath.Clean(filepath.FromSlash(prefix))
+	walked := ""
+	for part := range strings.SplitSeq(dir, string(filepath.Separator)) {
+		walked = filepath.Join(walked, part)
+		info, err := top.Lstat(walked)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil, &RefusalError{
+				Kind: RefusedSymbolicLink,
+				Message: fmt.Sprintf("the definition folder's path in the repo holds a symbolic link at '%s': "+
+					"a definition with links can't be edited here, only in its files", filepath.ToSlash(walked)),
+			}
+		}
+	}
 	if err := top.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
