@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 
 	"github.com/schematicx/schematicx/internal/github"
@@ -37,8 +38,18 @@ func RemoveRunTmpDir(home, dir string) error {
 // FailTmpRemovalOf makes r's removal of the folder name under <home>/tmp fail with err, as a filesystem refusing it
 // would; other folders are removed as usual.
 func (r *Runner) FailTmpRemovalOf(name string, err error) {
+	r.failTmpRemoval(func(dir string) bool { return filepath.Base(dir) == name }, err)
+}
+
+// FailEveryTmpRemoval makes r's removal of any folder that exists under <home>/tmp fail with err, as a filesystem
+// refusing it would; making a new folder there still works.
+func (r *Runner) FailEveryTmpRemoval(err error) {
+	r.failTmpRemoval(func(string) bool { return true }, err)
+}
+
+func (r *Runner) failTmpRemoval(refused func(dir string) bool, err error) {
 	r.removeTree = func(home, dir string) error {
-		if filepath.Base(dir) == name {
+		if _, statErr := os.Lstat(dir); statErr == nil && refused(dir) {
 			return err
 		}
 		return removeRunTmpDir(home, dir)

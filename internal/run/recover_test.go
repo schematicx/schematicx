@@ -630,3 +630,29 @@ func TestRecover_LogsATmpFolderItCannotRemoveAndRemovesTheOthers(t *testing.T) {
 	assertGone(t, dirs[0])
 	assertGone(t, dirs[2])
 }
+
+func TestRecover_LeavesTheTargetOfAHomeTmpThatIsALink(t *testing.T) {
+	// Given <home>/tmp a link to an outside folder holding a read-only folder with a file
+	f := newFixture(t, "")
+	outside := t.TempDir()
+	inner := filepath.Join(outside, "7")
+	mustWrite(t, filepath.Join(inner, "file"), "keep")
+	if err := os.Chmod(inner, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(inner, 0o700) })
+	if err := os.Symlink(outside, filepath.Join(f.home, "tmp")); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the runner recovers
+	if err := f.runner.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the outside folder's file and mode are unchanged
+	assertContent(t, filepath.Join(inner, "file"), "keep")
+	if info, err := os.Stat(inner); err != nil || info.Mode().Perm() != 0o555 {
+		t.Errorf("stat %s: %v, %v, want mode 555 kept", inner, info, err)
+	}
+}

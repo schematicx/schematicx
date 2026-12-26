@@ -806,11 +806,29 @@ func (r *Runner) makeTmpDir(dir string) error {
 	if err := r.removeRunTmp(dir); err != nil {
 		return err
 	}
-	return os.Mkdir(dir, 0o700)
+	root, err := openTmpRoot(r.Home)
+	if err != nil {
+		return err
+	}
+	if root == nil {
+		return fmt.Errorf("%s is missing", filepath.Dir(dir))
+	}
+	defer func() { _ = root.Close() }()
+	return root.Mkdir(filepath.Base(dir), 0o700)
 }
 
-// removeTmpDir kills the processes working inside dir, then removes it, logging a failure.
+// removeTmpDir kills the processes working inside dir, then removes it, logging a failure. A <home>/tmp that is a link
+// or no folder is refused before any process is killed.
 func (r *Runner) removeTmpDir(dir string, log *slog.Logger) {
+	root, err := openTmpRoot(r.Home)
+	if err != nil {
+		log.Error("remove run temporary folder", "path", dir, "err", err)
+		return
+	}
+	if root == nil {
+		return
+	}
+	_ = root.Close()
 	killProcessesIn(dir, log)
 	if err := r.removeRunTmp(dir); err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)

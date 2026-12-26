@@ -8,6 +8,33 @@ import (
 	"path/filepath"
 )
 
+// openTmpRoot opens <home>/tmp as an os.Root, refusing it when it is a symbolic link or not a folder, so nothing
+// outside home is listed, killed or removed through it. A missing <home>/tmp gives nil and no error.
+func openTmpRoot(home string) (*os.Root, error) {
+	tmpRoot := filepath.Join(home, "tmp")
+	info, err := os.Lstat(tmpRoot)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a folder (mode %s)", tmpRoot, info.Mode().Type())
+	}
+	root, err := os.OpenRoot(tmpRoot)
+	if err != nil {
+		return nil, err
+	}
+	// OpenRoot follows a link, so a folder swapped for one after the Lstat is caught here.
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = root.Close()
+		return nil, fmt.Errorf("%s changed while it was opened", tmpRoot)
+	}
+	return root, nil
+}
+
 // removeRunTmpDir removes dir, which must be a direct child of <home>/tmp, with all it holds, read-only folders
 // included. Every step goes through an os.Root on <home>/tmp, so no symbolic link the agent left, nor dir itself being
 // one, can make it touch anything outside that folder; a link is removed, never what it points at.
@@ -18,12 +45,12 @@ func removeRunTmpDir(home, dir string) error {
 		filepath.Join(tmpRoot, name) != filepath.Clean(dir) {
 		return fmt.Errorf("remove temporary folder %s: not a folder directly under %s", dir, tmpRoot)
 	}
-	root, err := os.OpenRoot(tmpRoot)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	root, err := openTmpRoot(home)
 	if err != nil {
 		return fmt.Errorf("remove temporary folder %s: %w", dir, err)
+	}
+	if root == nil {
+		return nil
 	}
 	defer func() { _ = root.Close() }()
 
@@ -79,19 +106,27 @@ func (r *Runner) removeRunTmp(dir string) error {
 	return removeRunTmpDir(r.Home, dir)
 }
 
-// removeLeftoverTmpDirs removes every entry of <home>/tmp, logging each that will not go; a missing folder is fine.
+// removeLeftoverTmpDirs kills the processes working in each entry of <home>/tmp, then removes it, logging each that
+// will not go; a missing folder is fine.
 func (r *Runner) removeLeftoverTmpDirs() {
 	tmpRoot := filepath.Join(r.Home, "tmp")
-	entries, err := os.ReadDir(tmpRoot)
-	if errors.Is(err, fs.ErrNotExist) {
+	root, err := openTmpRoot(r.Home)
+	if err != nil {
+		r.Logger.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
 		return
 	}
+	if root == nil {
+		return
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	_ = root.Close()
 	if err != nil {
 		r.Logger.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
 		return
 	}
 	for _, e := range entries {
 		dir := filepath.Join(tmpRoot, e.Name())
+		killProcessesIn(dir, r.Logger)
 		if err := r.removeRunTmp(dir); err != nil {
 			r.Logger.Error("remove leftover temporary folder", "path", dir, "err", err)
 		}

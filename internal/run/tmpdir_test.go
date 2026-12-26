@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -274,14 +275,13 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 }
 
 func TestRunOnce_LogsATmpdirItCannotRemoveAndEndsTheRunDoneAsWithout(t *testing.T) {
-	// Given a claude that writes a file into its TMPDIR, then makes <home>/tmp unwritable, and a runner logging to a
+	// Given a claude that writes a file into its TMPDIR, a filesystem refusing to remove it, and a runner logging to a
 	// buffer
 	f := newFixture(t, "")
 	var logs bytes.Buffer
 	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	parent := filepath.Join(f.home, "tmp")
-	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
-	fakeClaude(t, `touch "$TMPDIR/scratch"; chmod 500 "${TMPDIR%/*}"`)
+	f.runner.FailEveryTmpRemoval(errors.New("device busy"))
+	fakeClaude(t, `touch "$TMPDIR/scratch"`)
 
 	// When the runner runs once
 	if err := f.runner.RunOnce(t.Context()); err != nil {
@@ -298,4 +298,55 @@ func TestRunOnce_LogsATmpdirItCannotRemoveAndEndsTheRunDoneAsWithout(t *testing.
 		!strings.Contains(logged, "path="+tmpdir+" ") {
 		t.Errorf("logs = %s, want the failed removal of %s", logged, tmpdir)
 	}
+}
+
+func TestRunOnce_NodeStartedByTheAgentUsesTheAgentsTmpdir(t *testing.T) {
+	// Given node on PATH and a claude that records its TMPDIR and has node print os.tmpdir()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not on PATH")
+	}
+	f := newFixture(t, "")
+	t.Setenv("TMPDIR", t.TempDir())
+	tmpdirs := recordTmpdirs(t)
+	printed := filepath.Join(t.TempDir(), "printed")
+	t.Setenv(fakeclaude.EnvRun, `node -e 'console.log(require("os").tmpdir())' > '`+printed+`'`)
+	fakeClaude(t, "")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then node's temporary folder is the agent's TMPDIR
+	seen := tmpdirs()
+	if got := strings.TrimSpace(readFile(t, printed)); len(seen) != 1 || got != seen[0] {
+		t.Errorf("node's tmpdir = %q, want the agent's TMPDIR %v", got, seen)
+	}
+}
+
+func TestRunOnce_FailsTheRunAndLeavesTheTargetWhenHomesTmpIsALink(t *testing.T) {
+	// Given <home>/tmp a link to an outside folder holding a file, and a claude that would finish
+	f := newFixture(t, "")
+	outside := t.TempDir()
+	mustWrite(t, filepath.Join(outside, "keep"), "keep")
+	if err := os.Symlink(outside, filepath.Join(f.home, "tmp")); err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude(t, "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed for its temporary folder, and the outside folder holds only its file
+	if d := detail(t, f.store); d.Run.Status != run.Failed ||
+		!strings.Contains(d.Run.FailureReason, "temporary folder") {
+		t.Errorf("run = %+v, want failed for its temporary folder", d.Run)
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "keep" {
+		t.Errorf("outside folder = %v, %v, want only keep", entries, err)
+	}
+	assertContent(t, filepath.Join(outside, "keep"), "keep")
 }

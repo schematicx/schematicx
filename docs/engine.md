@@ -35,15 +35,17 @@ Each agent turn gets a temporary folder of its own, `<home>/tmp/<run id>`, reada
 `TMPDIR`, for claude and codex alike; any `TMPDIR` the engine itself has is not passed on. The folder is made empty when
 the turn starts, after its worktree is in place, and removed when the turn ends, however it ends: done, failed, stopped,
 past its time limit, or parked to wait. The processes still working in it are killed first. A turn whose folder cannot
-be made ends failed; a folder that cannot be removed is logged and changes nothing about how the run ended.
+be made ends failed; a folder that cannot be removed is logged and changes nothing about how the run ended. A `<home>/tmp`
+that is a symbolic link or no folder is refused: the turn ends failed, and nothing it points at is killed or removed.
 
 A waiting run (one that asked a person, or waits for the agents it spawned) loses its folder when it parks, and its
 resumed turn gets a new, empty one. Nothing a continuing run needs lives there: its work is in its worktree, which is
 kept, and its claude session is in claude's own home.
 
-When the engine starts, before it starts any run, it removes every entry of `<home>/tmp`: folders a crash or kill left
-behind, whose turn never got to remove them. No turn runs at that point and no waiting run keeps anything there, so
-nothing is kept; worktrees are not touched. An entry that cannot be removed is logged and the start goes on.
+When the engine starts, before it starts any run, it kills the processes still working in each entry of `<home>/tmp`
+and removes the entry: folders a crash or kill left behind, whose turn never got to remove them. No turn runs at that
+point and no waiting run keeps anything there, so nothing is kept; worktrees are not touched. An entry that cannot be
+removed is logged and the start goes on; a `<home>/tmp` that is a symbolic link is logged and left alone.
 
 Agents and station texts should write temporary files under `$TMPDIR`, not `/tmp`: only `$TMPDIR` is cleaned up.
 
