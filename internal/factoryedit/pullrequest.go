@@ -165,15 +165,19 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		"refs/remotes/origin/"+base); err != nil {
 		return fail(err)
 	}
-	definitionDir := filepath.Join(worktree, filepath.FromSlash(c.prefix))
-	if err := refuseLinksIn(definitionDir); err != nil {
+	definition, err := openFetchedDefinition(worktree, c.prefix)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = definition.Close() }()
+	if err := refuseLinks(definition); err != nil {
 		var refusal *RefusalError
 		if errors.As(err, &refusal) {
 			return github.PullRequest{}, refusal
 		}
 		return fail(err)
 	}
-	if err := apply(definitionDir, edit); err != nil {
+	if err := applyIn(definition, edit); err != nil {
 		return fail(err)
 	}
 	folder := c.prefix + "factories/" + key + "/"
@@ -234,11 +238,17 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	return trimmed, nil
 }
 
-func refuseLinksIn(dir string) error {
-	root, err := os.OpenRoot(dir)
+// openFetchedDefinition opens the definition folder at prefix of the worktree, creating it when the fetched branch
+// lacks it. The prefix comes from the fetched branch, not from the configuration, so it is kept inside the worktree.
+func openFetchedDefinition(worktree, prefix string) (*os.Root, error) {
+	top, err := os.OpenRoot(worktree)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = root.Close() }()
-	return refuseLinks(root)
+	defer func() { _ = top.Close() }()
+	dir := filepath.Clean(filepath.FromSlash(prefix))
+	if err := top.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return top.OpenRoot(dir)
 }

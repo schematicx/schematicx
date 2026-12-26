@@ -736,6 +736,30 @@ func TestEditFactory_RefusesADefinitionWithALinkAndWritesNothing(t *testing.T) {
 	}
 }
 
+func TestEditFactory_NamesTheLinkWhenTheFactoryFolderIsALinkThatLeadsOut(t *testing.T) {
+	// Given a session and a copy of the full example whose factories/full is a link to a folder outside
+	f := newEditServer(t)
+	moved := filepath.Join(t.TempDir(), "full")
+	if err := os.Rename(filepath.Join(f.dir, "factories", "full"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Join(f.dir, "factories", "full")); err != nil {
+		t.Fatal(err)
+	}
+
+	// When posting a check of a new notes.md
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{DryRun: true, Changes: []fileChange{
+		{Path: "factories/full/notes.md", Content: "notes\n"},
+	}}))
+
+	// Then it answers 400 naming factories/full as the link
+	want := `{"error":"the definition folder holds a symbolic link at 'factories/full': ` +
+		`a definition with links can't be edited here, only in its files"}`
+	if code != http.StatusBadRequest || answer != want {
+		t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
+	}
+}
+
 func outsideFile(t *testing.T) string {
 	path := filepath.Join(t.TempDir(), "outside.md")
 	if err := os.WriteFile(path, []byte("outside\n"), 0o600); err != nil {

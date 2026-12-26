@@ -117,11 +117,11 @@ func unknownFactory(key string) error {
 
 // refuse checks edit of key against the rules, for a key that matches factoryKey; root is the definition folder.
 func refuse(root *os.Root, key string, edit Edit) error {
-	if info, err := root.Stat(filepath.Join("factories", key)); err != nil || !info.IsDir() {
-		return unknownFactory(key)
-	}
 	if err := refuseLinks(root); err != nil {
 		return err
+	}
+	if info, err := root.Stat(filepath.Join("factories", key)); err != nil || !info.IsDir() {
+		return unknownFactory(key)
 	}
 	folder := "factories/" + key + "/"
 	paths := make([]string, 0, len(edit.Changes)+len(edit.Deletes))
@@ -251,6 +251,10 @@ func apply(dir string, edit Edit) error {
 		return fmt.Errorf("apply edit: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	return applyIn(root, edit)
+}
+
+func applyIn(root *os.Root, edit Edit) error {
 	for _, c := range edit.Changes {
 		if err := writeThrough(root, filepath.FromSlash(c.Path), c.Content); err != nil {
 			return fmt.Errorf("apply edit: write %s: %w", c.Path, err)
