@@ -227,10 +227,10 @@ Where each condition is read from:
   latest approving, requesting-changes or dismissed review; `person` is the latest such review of each login that may
   start work, other than the token's own and the outside reviewers'. An outside reviewer's approval of any commit
   counts; a person's counts only on the PR's head, and one of an earlier commit is missing, with a line saying the
-  approval is needed again. A dismissed review is a verdict that approves nothing, so an approval GitHub dismissed
-  counts no more. Changes requested on the head are refused; changes requested on an older commit count as an
-  approval not given yet. While the token's own login cannot be read, `person` is not judged, as a person's approval
-  cannot be told apart from the factory's own.
+  approval is needed again, until the PR is merged: a merge by hand is the strongest approval. A dismissed review is
+  a verdict that approves nothing, so an approval GitHub dismissed counts no more. Changes requested on the head are
+  refused; changes requested on an older commit count as an approval not given yet. While the token's own login
+  cannot be read, `person` is not judged, as a person's approval cannot be told apart from the factory's own.
 - `passed`: from the store. The named review station's latest finished review, on the main line or spawned, passed
   when it stored a reviewed head (see "Review gate" under [Merging](#merging)); one that sent the work item back stored
   none. The head it passed is not compared with the PR's head now.

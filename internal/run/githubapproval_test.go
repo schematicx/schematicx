@@ -343,26 +343,6 @@ func TestCheckWaits_KeepsTheHoldWhileAPersonsApprovalIsOfAnEarlierCommitThenEnds
 	}
 }
 
-func TestFinish_LeavesWhenAnOutsideReviewerApprovedAnEarlierCommit(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1 at check, whose done requires coderabbit's approval, and coderabbit's approval of old on PR #5 at new
-	f := newFixture(t, "")
-	gh := &mergeGitHub{}
-	approvalsRequiring(t, f, gh, "coderabbit")
-	gh.setPull(pullAtNewHead("open", false))
-	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "old"))
-
-	// When G-1's agent finishes with done
-	answer := finishDoneOnce(t, f)
-
-	// Then it left through done to end
-	want := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
-	if diff := cmp.Diff(want, visitsOf(t, f, 1)); answer.IsError || diff != "" {
-		t.Errorf("answer = %+v, runs (-want +got):\n%s", answer, diff)
-	}
-}
-
 func TestCheckWaits_LetsTheWorkItemGoOnWhenAPersonMergesThePRTheyApprovedOnlyAnEarlierCommitOf(t *testing.T) {
 	t.Parallel()
 

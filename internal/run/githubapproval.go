@@ -125,8 +125,9 @@ func approverName(name string) string {
 
 // unmetGitHubApprovals judges names, of an exit's approved that approve on GitHub, against pr: changed is a line for
 // each that requested changes on its head and missing a line for each that has not approved yet, or approved only an
-// earlier commit where the head's approval is needed, which the factory waits for rather than acts on. A failed read
-// is a *githubUnreadError or *unknownTokenLoginError error.
+// earlier commit where the head's approval is needed, which the factory waits for rather than acts on. On a merged pr
+// an approval of an earlier commit counts, as merging by hand is the strongest approval. A failed read is a
+// *githubUnreadError or *unknownTokenLoginError error.
 func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr prOnGitHub) (changed, missing []string,
 	err error,
 ) {
@@ -152,6 +153,9 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 			pr.number, pr.head))
 	}
 	for _, name := range missingNames {
+		if slices.Contains(earlierNames, name) && pr.merged {
+			continue
+		}
 		if slices.Contains(earlierNames, name) {
 			missing = append(missing, fmt.Sprintf("- %s approved an earlier commit of pull request #%d, not its head %s: "+
 				"the approval is needed again", approverName(name), pr.number, pr.head))
