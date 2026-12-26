@@ -53,3 +53,89 @@ export function inboxItems(workItems: FactoryWorkItem[], query = ""): InboxItem[
     .filter(matches)
     .sort((a, b) => b.workItem.since - a.workItem.since || (b.workItem.number ?? 0) - (a.workItem.number ?? 0));
 }
+
+/** What the person is asked to do about a work item: the Inbox's Asks picker. */
+export type InboxAsk = "question" | "merge" | "failed" | "blocked";
+
+export const INBOX_ASKS: { key: InboxAsk; label: string }[] = [
+  { key: "question", label: "Answer" },
+  { key: "merge", label: "Merge" },
+  { key: "failed", label: "Failed" },
+  { key: "blocked", label: "Blocked" },
+];
+
+// A reply is asked for even when the work item has a pull request, so only a wait on its merge or approval is Merge.
+function askOf(workItem: WorkItem): InboxAsk {
+  if (workItem.status === "failed") return "failed";
+  if (workItem.status === "held") return "blocked";
+  if (workItem.waitingFor === "pr_merged" || workItem.waitingFor === "person_approval") return "merge";
+  return "question";
+}
+
+export type InboxMenu = "ask" | "floor";
+
+/** The state of `#inbox[/q=<text>][/ask=question|merge|failed|blocked][/floor=<key>][/ask-menu|/floor-menu]`. */
+export interface InboxRoute {
+  q: string;
+  ask: InboxAsk | null;
+  floor: string | null;
+  menu: InboxMenu | null;
+}
+
+/** The Inbox with no search and both pickers on All, as `#inbox` names it. */
+export const INBOX_START: InboxRoute = { q: "", ask: null, floor: null, menu: null };
+
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** The route of an `#inbox` hash; null for a hash of another page. An unknown ask falls back to All. */
+export function inboxRouteFromHash(hash: string): InboxRoute | null {
+  const segments = hash.split("/");
+  if (segments[0] !== "#inbox") return null;
+  const value = (name: string) => segments.find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
+  const floor = decoded(value("floor") ?? "");
+  let menu: InboxMenu | null = null;
+  if (segments.includes("ask-menu")) menu = "ask";
+  else if (segments.includes("floor-menu")) menu = "floor";
+  return {
+    q: decoded(value("q") ?? ""),
+    ask: INBOX_ASKS.find((a) => a.key === value("ask"))?.key ?? null,
+    floor: floor === "" ? null : floor,
+    menu,
+  };
+}
+
+/** The hash of a route; All and an empty search are left out, so the clean Inbox is `#inbox`. */
+export function inboxHash(route: InboxRoute): string {
+  const segments = ["#inbox"];
+  if (route.q !== "") segments.push(`q=${encodeURIComponent(route.q)}`);
+  if (route.ask !== null) segments.push(`ask=${route.ask}`);
+  if (route.floor !== null) segments.push(`floor=${encodeURIComponent(route.floor)}`);
+  if (route.menu !== null) segments.push(`${route.menu}-menu`);
+  return segments.join("/");
+}
+
+export interface InboxView {
+  /** The rows the pickers leave. */
+  shown: InboxItem[];
+  /** The asks that occur among the items, in picker order, each with its count. */
+  asks: { key: InboxAsk; label: string; count: number }[];
+  /** The floors that occur among the items. */
+  floors: string[];
+  /** The picked floor, or null for All when none is picked or the pick is no known floor. */
+  floor: string | null;
+}
+
+/** The items under the route's Asks and Floor picks; a floor that is not among `knownFloors` counts as All. */
+export function inboxView(items: InboxItem[], route: InboxRoute, knownFloors: string[]): InboxView {
+  const floor = route.floor !== null && knownFloors.includes(route.floor) ? route.floor : null;
+  const shown = items.filter((i) => (floor === null || i.factory === floor) && (route.ask === null || askOf(i.workItem) === route.ask));
+  const asks = INBOX_ASKS.map((a) => ({ ...a, count: items.filter((i) => askOf(i.workItem) === a.key).length })).filter((a) => a.count > 0);
+  const floors = knownFloors.filter((key) => items.some((i) => i.factory === key));
+  return { shown, asks, floors, floor };
+}

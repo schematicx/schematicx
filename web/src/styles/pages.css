@@ -119,6 +119,10 @@
   /* Chromium breaks a kerned run of one letter 1px wider than the box; unkerned it fits. */
   font-kerning: none;
 }
+.list-chev {
+  font-size: 14px;
+  color: var(--t4);
+}
 .is-search {
   margin-left: auto;
   display: flex;
@@ -656,7 +660,7 @@
 }
 
 /* A row with its GitHub issue: the link is the row's last column, inside the row's rule, lined up under the page's
-   right-hand control. A row without one keeps the empty column, so every row ends at the same x. */
+   right-hand control; the chevron goes, since the whole row opens the work item. */
 .row-item {
   display: flex;
   align-items: center;
@@ -665,6 +669,9 @@
 }
 .row-item > .is-row {
   box-shadow: none;
+}
+.row-item > .is-row .list-chev {
+  display: none;
 }
 /* Activity rows put their floor on the first line, so the issue link sits on that line too. */
 .row-item:has(> .ac-row) {

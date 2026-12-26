@@ -21,8 +21,11 @@ export const KNOWN_DRIFT = {
   // promised a queue (0.083% in CI).
   "ticket-118-agent-review-2": 0.125,
   // The Inbox says what a merge waits for, "Merge · Waiting for you to merge PR #58", where the design's sample line
-  // reads "Merge · Review approved PR #58" (dark 0.084%, light 0.091% locally).
+  // reads "Merge · Review approved PR #58" (dark 0.084%, light 0.091% locally); the picker states show the same rows.
   inbox: 0.2,
+  "inbox-ask-menu": 0.2,
+  "inbox-ask-merge": 0.2,
+  "inbox-floor-menu": 0.2,
   // Go's definition format has no role key and no spec_pr_merged wait, so the edit map's card lines lack "spec",
   // "review" and "merge" and Spec review waits for pr_merged (0.069% locally).
   edit: 0.11,

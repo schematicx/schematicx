@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StationInfo, StationState, WorkItem, WorkItemStatus } from "../issueTypes";
-import { inboxItems, type FactoryWorkItem } from "./inbox";
+import { INBOX_START, inboxHash, inboxItems, inboxRouteFromHash, inboxView, type FactoryWorkItem, type InboxAsk, type InboxRoute } from "./inbox";
 
 const ticket = (number: number, status: WorkItemStatus, patch: Partial<WorkItem> = {}): WorkItem => ({
   id: `t${number}`, number, ref: `C-${number}`, links: [], title: `Ticket ${number}`, repo: "o/r", route: [], currentStation: "build", currentTitle: "Build", status, since: 0, agents: [], pullRequests: [], subIssues: [], stations: {}, ...patch,
@@ -287,5 +287,118 @@ describe("inboxItems", () => {
 
     // Then
     expect(items.map((i) => i.factory)).toEqual(["core"]);
+  });
+});
+
+describe("inboxView", () => {
+  const reply = ticket(1, "needs-input", { waitingOn: "person" });
+  const question = ticket(2, "needs-input", { waitingOn: "person", question: "Which plan?" });
+  const replyWithPr = ticket(3, "needs-input", { pr: 41, waitingPr: 41, waitingOn: "github", waitingFor: "person_reply" });
+  const merge = ticket(4, "needs-input", { pr: 42, waitingPr: 42, waitingOn: "github", waitingFor: "pr_merged" });
+  const approval = ticket(5, "needs-input", { pr: 43, waitingPr: 43, waitingOn: "github", waitingFor: "person_approval" });
+  const failed = ticket(6, "failed", { failReason: "tests broke" });
+  const held = ticket(7, "held", { heldReason: "acme/api#10 is open" });
+  const every = () => inboxItems(core(reply, question, replyWithPr, merge, approval, failed, held));
+
+  it.each<[InboxAsk, number[]]>([
+    ["question", [1, 2, 3]],
+    ["merge", [4, 5]],
+    ["failed", [6]],
+    ["blocked", [7]],
+  ])("Given a reply, a question, a reply on a pull request, a merge, an approval, a failure and a hold When Asks is %s Then only its work items are shown", (ask, numbers) => {
+    // Given
+    const items = every();
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, ask }, ["core"]);
+
+    // Then
+    expect(view.shown.map((i) => i.workItem.number!).sort((a, b) => a - b)).toEqual(numbers);
+  });
+
+  it("Given a reply, a question, a reply on a pull request, a merge, an approval, a failure and a hold When viewed Then each ask is counted", () => {
+    // Given
+    const items = every();
+
+    // When
+    const view = inboxView(items, INBOX_START, ["core"]);
+
+    // Then
+    expect(view.asks.map((a) => [a.label, a.count])).toEqual([["Answer", 3], ["Merge", 2], ["Failed", 1], ["Blocked", 1]]);
+  });
+
+  it("Given only failures and replies When viewed Then the asks offered are only Answer and Failed", () => {
+    // Given
+    const items = inboxItems(core(reply, failed));
+
+    // When
+    const view = inboxView(items, INBOX_START, ["core"]);
+
+    // Then
+    expect(view.asks.map((a) => a.key)).toEqual(["question", "failed"]);
+  });
+
+  it("Given failures on two floors When Asks is Failed and Floor is bugs Then only the bugs failure is shown", () => {
+    // Given
+    const items = inboxItems([...core(failed, reply), ...of("bugs", ticket(8, "failed"), ticket(9, "needs-input"))]);
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, ask: "failed", floor: "bugs" }, ["bugs", "core"]);
+
+    // Then
+    expect(view.shown.map((i) => `${i.factory}/${i.workItem.number}`)).toEqual(["bugs/8"]);
+  });
+
+  it("Given work items of core only among three floors When viewed Then only core is offered as a floor", () => {
+    // Given
+    const items = inboxItems(core(failed));
+
+    // When
+    const view = inboxView(items, INBOX_START, ["bugs", "core", "minimal"]);
+
+    // Then
+    expect(view.floors).toEqual(["core"]);
+  });
+
+  it("Given a floor that is no known factory When viewed Then Floor falls back to All and every row is shown", () => {
+    // Given
+    const items = inboxItems(core(failed, reply));
+
+    // When
+    const view = inboxView(items, { ...INBOX_START, floor: "gone" }, ["core"]);
+
+    // Then
+    expect([view.floor, view.shown.length]).toEqual([null, 2]);
+  });
+});
+
+describe("the Inbox route", () => {
+  it.each<[string, InboxRoute]>([
+    ["#inbox", INBOX_START],
+    ["#inbox/q=snap%20guides/ask=merge/floor=full", { q: "snap guides", ask: "merge", floor: "full", menu: null }],
+    ["#inbox/ask=blocked/ask-menu", { ...INBOX_START, ask: "blocked", menu: "ask" }],
+    ["#inbox/floor=core/floor-menu", { ...INBOX_START, floor: "core", menu: "floor" }],
+  ])("Given %s When it is read and written again Then the route is read and the same hash comes back", (hash, route) => {
+    // When
+    const read = inboxRouteFromHash(hash);
+
+    // Then
+    expect([read, read && inboxHash(read)]).toEqual([route, hash]);
+  });
+
+  it("Given an unknown ask When the hash is read Then Asks falls back to All", () => {
+    // When
+    const route = inboxRouteFromHash("#inbox/ask=snooze/q=x");
+
+    // Then
+    expect(route).toEqual({ ...INBOX_START, q: "x" });
+  });
+
+  it("Given the hash of another page When it is read Then there is no Inbox route", () => {
+    // When
+    const route = inboxRouteFromHash("#issues/q=x");
+
+    // Then
+    expect(route).toBeNull();
   });
 });
