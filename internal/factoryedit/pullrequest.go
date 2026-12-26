@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,9 +60,10 @@ func (e *NotOpenedError) Unwrap() error { return e.Err }
 // factory-edit/<key>-<n> of the definition's GitHub repository, pushes the branch and opens a pull request into the
 // default branch, which a person merges to change the factory. It answers the problems of an edit that is not clean
 // and opens nothing then. While the factory has an open edit pull request it answers an *OpenEditError; a refused push
-// answers a *PushError, and a pull request not opened after the push a *NotOpenedError. The commit is made in a
-// temporary git worktree of origin/<default branch>, removed whatever the outcome, so the live checkout's files and
-// HEAD never change. Recreates FactoryEditPullRequests.submit of the Kotlin application.
+// answers a *PushError, and a pull request not opened after the push a *NotOpenedError. A symbolic link in the
+// definition folder of the fetched branch answers a *RefusalError, as in Check, and nothing is pushed. The commit is
+// made in a temporary git worktree of origin/<default branch>, removed whatever the outcome, so the live checkout's
+// files and HEAD never change. Recreates FactoryEditPullRequests.submit of the Kotlin application.
 func (e *Editor) SavePullRequest(ctx context.Context, key string, edit Edit) ([]EditProblem, github.PullRequest, error) {
 	e.saving.Lock()
 	defer e.saving.Unlock()
@@ -154,17 +156,38 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		return fail(err)
 	}
 	worktree := filepath.Join(temp, "worktree")
+	added, pushed := false, false
 	defer func() {
 		cleanup := context.WithoutCancel(ctx)
 		_, _ = gitOut(cleanup, c.top, "worktree", "remove", "--force", worktree)
 		_ = os.RemoveAll(temp)
 		_, _ = gitOut(cleanup, c.top, "worktree", "prune")
+		// Until worktree add succeeds the branch may be another process's, which a delete would lose.
+		if added && !pushed {
+			_, _ = gitOut(cleanup, c.top, "branch", "-D", branch)
+		}
 	}()
 	if _, err := gitOut(ctx, c.top, "worktree", "add", "--quiet", "--no-track", "-b", branch, worktree,
 		"refs/remotes/origin/"+base); err != nil {
 		return fail(err)
 	}
-	if err := apply(filepath.Join(worktree, filepath.FromSlash(c.prefix)), edit); err != nil {
+	added = true
+	refused := func(err error) (github.PullRequest, error) {
+		var refusal *RefusalError
+		if errors.As(err, &refusal) {
+			return github.PullRequest{}, refusal
+		}
+		return fail(err)
+	}
+	definition, err := openFetchedDefinition(worktree, c.prefix)
+	if err != nil {
+		return refused(err)
+	}
+	defer func() { _ = definition.Close() }()
+	if err := refuseLinks(definition); err != nil {
+		return refused(err)
+	}
+	if err := applyIn(definition, edit); err != nil {
 		return fail(err)
 	}
 	folder := c.prefix + "factories/" + key + "/"
@@ -182,6 +205,7 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 		}
 		return fail(err)
 	}
+	pushed = true
 	pr, err := e.github.OpenPullRequest(ctx, c.repo, "Edit factory: "+key, branch, base,
 		"Edits `"+folder+"`. Merge it to change the factory.")
 	if err != nil {
@@ -223,4 +247,37 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 		return trimmed, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, trimmed)
 	}
 	return trimmed, nil
+}
+
+// openFetchedDefinition opens the definition folder at prefix of the worktree, creating it when the fetched branch
+// lacks it. The fetched tree can replace any prefix component with a link, so a link there is refused, not followed.
+func openFetchedDefinition(worktree, prefix string) (*os.Root, error) {
+	top, err := os.OpenRoot(worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = top.Close() }()
+	dir := filepath.Clean(filepath.FromSlash(prefix))
+	walked := ""
+	for part := range strings.SplitSeq(dir, string(filepath.Separator)) {
+		walked = filepath.Join(walked, part)
+		info, err := top.Lstat(walked)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return nil, &RefusalError{
+				Kind: RefusedSymbolicLink,
+				Message: fmt.Sprintf("the definition folder's path in the repo holds a symbolic link at '%s': "+
+					"a definition with links can't be edited here, only in its files", filepath.ToSlash(walked)),
+			}
+		}
+	}
+	if err := top.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return top.OpenRoot(dir)
 }

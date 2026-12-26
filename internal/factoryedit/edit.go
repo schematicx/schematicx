@@ -1,6 +1,7 @@
 package factoryedit
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -49,6 +50,8 @@ const (
 	RefusedNotAFile
 	// RefusedNoChanges is an edit whose every file already matches the live one.
 	RefusedNoChanges
+	// RefusedSymbolicLink is an edit of a definition folder that holds a symbolic link outside .git.
+	RefusedSymbolicLink
 )
 
 // RefusalError is an edit refused before anything is copied or written; Message names the rule broken.
@@ -67,7 +70,15 @@ var factoryKey = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // *RefusalError before any copy is made.
 // Recreates FactoryEdits.validate of the Kotlin application.
 func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
-	if err := e.refuse(key, edit); err != nil {
+	if !factoryKey.MatchString(key) {
+		return nil, unknownFactory(key)
+	}
+	root, err := os.OpenRoot(e.dir)
+	if err != nil {
+		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := refuse(root, key, edit); err != nil {
 		return nil, err
 	}
 	temp, err := os.MkdirTemp(e.tempRoot, "factory-edit-")
@@ -75,7 +86,7 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
 	defer func() { _ = os.RemoveAll(temp) }()
-	if err := copyDefinition(e.dir, temp); err != nil {
+	if err := copyDefinition(root, temp); err != nil {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
 	if err := apply(temp, edit); err != nil {
@@ -97,13 +108,20 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	return out, nil
 }
 
-func (e *Editor) refuse(key string, edit Edit) error {
-	if info, err := os.Stat(filepath.Join(e.dir, "factories", key)); !factoryKey.MatchString(key) || err != nil ||
-		!info.IsDir() {
-		return &RefusalError{
-			Kind:    RefusedUnknownFactory,
-			Message: fmt.Sprintf("unknown factory '%s': the definition folder has no factories/%s", key, key),
-		}
+func unknownFactory(key string) error {
+	return &RefusalError{
+		Kind:    RefusedUnknownFactory,
+		Message: fmt.Sprintf("unknown factory '%s': the definition folder has no factories/%s", key, key),
+	}
+}
+
+// refuse checks edit of key against the rules, for a key that matches factoryKey; root is the definition folder.
+func refuse(root *os.Root, key string, edit Edit) error {
+	if err := refuseLinks(root); err != nil {
+		return err
+	}
+	if info, err := root.Stat(filepath.Join("factories", key)); err != nil || !info.IsDir() {
+		return unknownFactory(key)
 	}
 	folder := "factories/" + key + "/"
 	paths := make([]string, 0, len(edit.Changes)+len(edit.Deletes))
@@ -121,7 +139,7 @@ func (e *Editor) refuse(key string, edit Edit) error {
 		}
 	}
 	for _, p := range edit.Deletes {
-		if info, err := os.Stat(e.live(p)); err != nil || !info.Mode().IsRegular() {
+		if info, err := root.Stat(filepath.FromSlash(p)); err != nil || !info.Mode().IsRegular() {
 			return &RefusalError{
 				Kind:    RefusedNotAFile,
 				Message: fmt.Sprintf("the path '%s' is not a file of the factory, so it cannot be deleted", p),
@@ -129,11 +147,15 @@ func (e *Editor) refuse(key string, edit Edit) error {
 		}
 	}
 	for _, c := range edit.Changes {
-		if info, err := os.Stat(e.live(c.Path)); err == nil && info.IsDir() {
+		if info, err := root.Stat(filepath.FromSlash(c.Path)); err == nil && info.IsDir() {
 			return &RefusalError{Kind: RefusedNotAFile, Message: fmt.Sprintf("the path '%s' is a folder, not a file", c.Path)}
 		}
 	}
-	if len(edit.Deletes) == 0 && !slices.ContainsFunc(edit.Changes, e.differsFromLive) {
+	differsFromLive := func(c FileChange) bool {
+		content, err := root.ReadFile(filepath.FromSlash(c.Path))
+		return err != nil || string(content) != c.Content
+	}
+	if len(edit.Deletes) == 0 && !slices.ContainsFunc(edit.Changes, differsFromLive) {
 		return &RefusalError{
 			Kind:    RefusedNoChanges,
 			Message: fmt.Sprintf("the edit changes nothing: every file already matches factories/%s/", key),
@@ -142,8 +164,33 @@ func (e *Editor) refuse(key string, edit Edit) error {
 	return nil
 }
 
-func (e *Editor) live(path string) string {
-	return filepath.Join(e.dir, filepath.FromSlash(path))
+// refuseLinks refuses a definition folder that holds a symbolic link outside .git. Following links safely cost more
+// than any known definition gains from them, so such a definition is edited in its files only.
+func refuseLinks(root *os.Root) error {
+	link := ""
+	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && d.Name() == ".git":
+			return fs.SkipDir
+		case d.Type()&fs.ModeSymlink != 0:
+			link = path
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("look for links in the definition folder: %w", err)
+	}
+	if link == "" {
+		return nil
+	}
+	return &RefusalError{
+		Kind: RefusedSymbolicLink,
+		Message: fmt.Sprintf("the definition folder holds a symbolic link at '%s': a definition with links "+
+			"can't be edited here, only in its files", link),
+	}
 }
 
 // isInside accepts only a plain relative path below folder, so joining it to any root cannot leave that root.
@@ -157,37 +204,28 @@ func isInside(path, folder string) bool {
 	return !slices.ContainsFunc(strings.Split(path, "/"), func(s string) bool { return s == "" || s == "." || s == ".." })
 }
 
-func (e *Editor) differsFromLive(change FileChange) bool {
-	live, err := os.ReadFile(e.live(change.Path))
-	return err != nil || string(live) != change.Content
-}
-
-// copyDefinition copies the folders and regular files of dir into to, leaving out .git, which the loader never reads.
-func copyDefinition(dir, to string) error {
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+// copyDefinition copies the folders and regular files of root into to, leaving out .git, which the loader never reads.
+func copyDefinition(root *os.Root, to string) error {
+	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(to, rel)
+		target := filepath.Join(to, filepath.FromSlash(path))
 		switch {
 		case d.IsDir() && d.Name() == ".git":
-			return filepath.SkipDir
+			return fs.SkipDir
 		case d.IsDir():
 			return os.MkdirAll(target, 0o755) //nolint:gosec // the copy is a definition repo that git and people read
 		case d.Type().IsRegular():
-			return copyFile(path, target)
+			return copyFile(root, path, target)
 		default:
 			return nil
 		}
 	})
 }
 
-func copyFile(from, to string) error {
-	in, err := os.Open(from) //nolint:gosec // from is a file inside the definition folder being copied
+func copyFile(root *os.Root, from, to string) error {
+	in, err := root.Open(filepath.FromSlash(from))
 	if err != nil {
 		return err
 	}
@@ -203,35 +241,28 @@ func copyFile(from, to string) error {
 	return out.Close()
 }
 
-// below joins rel to root and refuses a non-local rel, so a write cannot leave root even when no check ran before.
-func below(root, rel string) (string, error) {
-	local := filepath.FromSlash(rel)
-	if !filepath.IsLocal(local) {
-		return "", fmt.Errorf("the path '%s' is not local to the folder", rel)
+// apply writes edit into dir, creating dir when it is missing; every write goes through an os.Root on dir.
+func apply(dir string, edit Edit) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // definition files are repo files people read
+		return fmt.Errorf("apply edit: %w", err)
 	}
-	return filepath.Join(root, local), nil
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("apply edit: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	return applyIn(root, edit)
 }
 
-func apply(root string, edit Edit) error {
+func applyIn(root *os.Root, edit Edit) error {
 	for _, c := range edit.Changes {
-		target, err := below(root, c.Path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // definition files are repo files that git and people read
-			return err
-		}
-		if err := os.WriteFile(target, []byte(c.Content), 0o644); err != nil { //nolint:gosec // definition files are repo files that git and people read
-			return err
+		if err := writeThrough(root, filepath.FromSlash(c.Path), c.Content); err != nil {
+			return fmt.Errorf("apply edit: write %s: %w", c.Path, err)
 		}
 	}
 	for _, p := range edit.Deletes {
-		target, err := below(root, p)
-		if err != nil {
-			return err
-		}
-		if err := os.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+		if err := removeFile(root, filepath.FromSlash(p)); err != nil {
+			return fmt.Errorf("apply edit: delete %s: %w", p, err)
 		}
 	}
 	return nil
@@ -262,8 +293,9 @@ func (e *WriteError) Unwrap() error { return e.Err }
 
 // Save checks edit as Check does and, only when it is clean, writes it into the definition folder and reloads def,
 // when def is not nil, so the engine takes it at once. It answers the problems of an edit that is not clean and writes
-// nothing then. Each change is written to a temporary file beside its target and renamed into place, then the deletes
-// are removed; a file that cannot be written or deleted answers a *WriteError naming it, and def is not reloaded.
+// nothing then. Each change is written to a temporary file beside its target and renamed into place,
+// then the deletes are removed; a file that cannot be written or deleted answers a *WriteError naming it, and def is
+// not reloaded.
 // Saves of one editor run one at a time, so no save writes between another's check and its writes.
 func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProblem, error) {
 	e.saving.Lock()
@@ -272,21 +304,18 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 	if err != nil || len(problems) > 0 {
 		return problems, err
 	}
+	root, err := os.OpenRoot(e.dir)
+	if err != nil {
+		return nil, fmt.Errorf("save edit of factory %s: %w", key, err)
+	}
+	defer func() { _ = root.Close() }()
 	for _, c := range edit.Changes {
-		target, err := below(e.dir, c.Path)
-		if err == nil {
-			err = writeAtomically(target, c.Content)
-		}
-		if err != nil {
+		if err := writeAtomically(root, filepath.FromSlash(c.Path), c.Content); err != nil {
 			return nil, &WriteError{Path: c.Path, Err: withoutPath(err)}
 		}
 	}
 	for _, p := range edit.Deletes {
-		target, err := below(e.dir, p)
-		if err == nil {
-			err = os.Remove(target)
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeFile(root, filepath.FromSlash(p)); err != nil {
 			return nil, &WriteError{Path: p, Err: withoutPath(err)}
 		}
 	}
@@ -296,29 +325,48 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 	return []EditProblem{}, nil
 }
 
-// writeAtomically renames a finished temporary file over target, so a reader never sees a half-written station.
-func writeAtomically(target, content string) error {
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // definition files are repo files that git and people read
+// writeAtomically renames a finished temporary file over target in root, so a reader never sees a half-written station.
+func writeAtomically(root *os.Root, target, content string) error {
+	dir, _ := filepath.Split(target)
+	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*.tmp")
+	// The name does not hold target's, so a target name close to the 255-byte limit still leaves room for it.
+	temp := dir + "." + rand.Text() + ".tmp"
+	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = temp.WriteString(content)
-	if closeErr := temp.Close(); err == nil {
+	_, err = file.WriteString(content)
+	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
+	// Owner-only until written, so no one reads a draft; then 0644, as definition files are repo files people read.
 	if err == nil {
-		err = os.Chmod(temp.Name(), 0o644) //nolint:gosec // definition files are repo files that git and people read
+		err = root.Chmod(temp, 0o644)
 	}
 	if err == nil {
-		err = os.Rename(temp.Name(), target)
+		err = root.Rename(temp, target)
 	}
 	if err != nil {
-		_ = os.Remove(temp.Name())
+		_ = root.Remove(temp)
 	}
 	return err
+}
+
+// writeThrough writes into an existing file in place, so its mode stays as git has it.
+func writeThrough(root *os.Root, target, content string) error {
+	if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	return root.WriteFile(target, []byte(content), 0o644)
+}
+
+func removeFile(root *os.Root, path string) error {
+	if err := root.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // withoutPath drops the absolute path an os error carries, which a WriteError replaces with the definition's path.

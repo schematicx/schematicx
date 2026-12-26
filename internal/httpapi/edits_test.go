@@ -59,7 +59,12 @@ type editFixture struct {
 // root.
 func newEditServer(t *testing.T) editFixture {
 	t.Helper()
-	dir := copyFullExample(t)
+	return newEditServerAt(t, copyFullExample(t))
+}
+
+// newEditServerAt is newEditServer on the definition folder dir.
+func newEditServerAt(t *testing.T, dir string) editFixture {
+	t.Helper()
 	tempRoot := t.TempDir()
 	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -462,6 +467,14 @@ func TestEditFactory_RefusesABrokenRuleWithItsStatusAndText(t *testing.T) {
 			wantText: "the path 'factories/full/stations/ghost.md' is not a file of the factory, so it cannot be deleted",
 		},
 		{
+			name: "a delete of a name longer than the file name limit",
+			body: func(*testing.T, string) editBody {
+				return editBody{Deletes: []string{"factories/full/" + strings.Repeat("a", 256)}}
+			},
+			wantCode: http.StatusBadRequest,
+			wantText: "the path 'factories/full/" + strings.Repeat("a", 256) + "' is not a file of the factory, so it cannot be deleted",
+		},
+		{
 			name: "a change whose path is a folder",
 			body: func(*testing.T, string) editBody {
 				return editBody{Changes: []fileChange{{Path: "factories/full/stations", Content: "x"}}}
@@ -655,5 +668,134 @@ func TestEditFactory_AnswersServerErrorNamingAFileThatCannotBeWritten(t *testing
 	}
 	if got := reviewPassesTo(t, f); got != "merge" {
 		t.Errorf("held review passes to %q, want merge", got)
+	}
+}
+
+func TestEditFactory_SavesAFileWhoseNameTakesNearlyTheWholeNameLimit(t *testing.T) {
+	// Given a session, and a path whose file name is 230 bytes, close to the usual limit of 255
+	f := newEditServer(t)
+	path := "factories/full/" + strings.Repeat("a", 226) + ".txt"
+
+	// When saving an edit that adds that file
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{{Path: path, Content: "notes\n"}}}))
+
+	// Then it answers 200 with no problems and the file holds the edit
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+	if got := liveFile(t, f.dir, path); got != "notes\n" {
+		t.Errorf("file = %q, want the edit's content", got)
+	}
+}
+
+func TestEditFactory_RefusesADefinitionWithALinkAndWritesNothing(t *testing.T) {
+	cases := []struct {
+		name   string
+		target func(t *testing.T) string
+		dryRun bool
+	}{
+		{"a check, with a link to a file outside", outsideFile, true},
+		{"a check, with a link to a folder outside", outsideFolder, true},
+		{"a check, with a link to a file inside", inside("stations/review.md"), true},
+		{"a check, with a link to a folder inside", inside("stations"), true},
+		{"a check, with a link that leads nowhere", inside("nowhere.md"), true},
+		{"a save, with a link to a file outside", outsideFile, false},
+		{"a save, with a link to a folder outside", outsideFolder, false},
+		{"a save, with a link to a file inside", inside("stations/review.md"), false},
+		{"a save, with a link to a folder inside", inside("stations"), false},
+		{"a save, with a link that leads nowhere", inside("nowhere.md"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a session and a copy of the full example whose factories/full/shared is a link
+			f := newEditServer(t)
+			if err := os.Symlink(tc.target(t), filepath.Join(f.dir, "factories", "full", "shared")); err != nil {
+				t.Fatal(err)
+			}
+			before := liveFile(t, f.dir, reviewPath)
+
+			// When posting a clean edit of review.md and a new notes.md
+			code, answer := postEdit(t, f, "full", editJSON(t, editBody{DryRun: tc.dryRun, Changes: []fileChange{
+				{Path: reviewPath, Content: before + "More.\n"},
+				{Path: "factories/full/notes.md", Content: "notes\n"},
+			}}))
+
+			// Then it answers 400 naming the link, and review.md and notes.md are as they were
+			want := `{"error":"the definition folder holds a symbolic link at 'factories/full/shared': ` +
+				`a definition with links can't be edited here, only in its files"}`
+			if code != http.StatusBadRequest || answer != want {
+				t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
+			}
+			if got := liveFile(t, f.dir, reviewPath); got != before {
+				t.Errorf("review.md = %q, want it unchanged", got)
+			}
+			if _, err := os.Lstat(filepath.Join(f.dir, "factories", "full", "notes.md")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("notes.md: %v, want it not written", err)
+			}
+		})
+	}
+}
+
+func TestEditFactory_NamesTheLinkWhenTheFactoryFolderIsALinkThatLeadsOut(t *testing.T) {
+	// Given a session and a copy of the full example whose factories/full is a link to a folder outside
+	f := newEditServer(t)
+	moved := filepath.Join(t.TempDir(), "full")
+	if err := os.Rename(filepath.Join(f.dir, "factories", "full"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, filepath.Join(f.dir, "factories", "full")); err != nil {
+		t.Fatal(err)
+	}
+
+	// When posting a check of a new notes.md
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{DryRun: true, Changes: []fileChange{
+		{Path: "factories/full/notes.md", Content: "notes\n"},
+	}}))
+
+	// Then it answers 400 naming factories/full as the link
+	want := `{"error":"the definition folder holds a symbolic link at 'factories/full': ` +
+		`a definition with links can't be edited here, only in its files"}`
+	if code != http.StatusBadRequest || answer != want {
+		t.Errorf("POST edits = %d %s, want 400 %s", code, answer, want)
+	}
+}
+
+func outsideFile(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(path, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func outsideFolder(t *testing.T) string { return t.TempDir() }
+
+func inside(target string) func(*testing.T) string { return func(*testing.T) string { return target } }
+
+func TestEditFactory_SavesIntoADefinitionFolderReachedThroughALink(t *testing.T) {
+	// Given a session on a definition folder whose path is a link to a copy of the full example
+	linked := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(copyFullExample(t), linked); err != nil {
+		t.Fatal(err)
+	}
+	f := newEditServerAt(t, linked)
+	review := reviewPassingTo(t, f, "probe")
+	probe := "---\ntools: [read_pr]\nnext: end\n---\nProbe it.\n"
+
+	// When posting a clean edit that sends review's pass to a new station probe
+	code, answer := postEdit(t, f, "full", editJSON(t, editBody{Changes: []fileChange{
+		{Path: reviewPath, Content: review},
+		{Path: "factories/full/stations/probe.md", Content: probe},
+	}}))
+
+	// Then it answers 200 with no problems and both files hold the edit
+	if code != http.StatusOK || answer != `{"key":"full","problems":[]}` {
+		t.Errorf("POST edits = %d %q, want 200 with no problems", code, answer)
+	}
+	if got := liveFile(t, f.dir, reviewPath); got != review {
+		t.Errorf("review.md = %q, want the edit's content", got)
+	}
+	if got := liveFile(t, f.dir, "factories/full/stations/probe.md"); got != probe {
+		t.Errorf("probe.md = %q, want the edit's content", got)
 	}
 }
