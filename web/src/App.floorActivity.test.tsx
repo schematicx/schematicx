@@ -443,10 +443,10 @@ describe("Activity across floors", () => {
     // Given
     window.location.hash = "#activity/floor=bugs/event=fail,need/period=30d";
     const events = [
-      happened(T0 - HOUR, { factory: "bugs", kind: "fail" }),
-      happened(T0 - 2 * HOUR, { factory: "bugs", kind: "need" }),
-      happened(T0 - 3 * HOUR, { factory: "bugs", kind: "merged" }),
-      happened(T0 - 4 * HOUR, { factory: "core", kind: "fail" }),
+      happened(T0 - HOUR, { factory: "bugs", kind: "fail", workItem: "B-1" }),
+      happened(T0 - 2 * HOUR, { factory: "bugs", kind: "need", workItem: "B-2" }),
+      happened(T0 - 3 * HOUR, { factory: "bugs", kind: "merged", workItem: "B-3" }),
+      happened(T0 - 4 * HOUR, { factory: "core", kind: "fail", workItem: "C-4" }),
     ];
 
     // When
@@ -454,8 +454,25 @@ describe("Activity across floors", () => {
 
     // Then
     expect(kindsShown()).toEqual(["fail", "need"]);
-    expect(screen.getAllByTestId("activity-row").map((r) => r.querySelector(".ac-floor")!.textContent.replace(/^\d+/, ""))).toEqual(["bugs", "bugs"]);
+    expect(screen.getAllByTestId("activity-row").map((r) => r.querySelector(".ac-id")!.textContent)).toEqual(["B-1", "B-2"]);
     expect(barTotal()).toBe(2);
+  });
+
+  it("Given events on bugs and core When bugs is picked in the Floor picker Then only bugs' events are listed and no row names its floor", async () => {
+    // Given
+    window.location.hash = "#activity/floor-menu";
+    await mountWorld([
+      happened(T0 - HOUR, { factory: "bugs", workItem: "B-1" }),
+      happened(T0 - 2 * HOUR, { factory: "core", workItem: "C-2" }),
+      happened(T0 - 3 * HOUR, { factory: "bugs", workItem: "B-3" }),
+    ]);
+
+    // When
+    fireEvent.click(screen.getByTestId("activity-floor-bugs"));
+
+    // Then
+    await waitFor(() => expect(screen.getAllByTestId("activity-row").map((r) => r.querySelector(".ac-id")!.textContent)).toEqual(["B-1", "B-3"]));
+    expect(screen.getAllByTestId("activity-row").filter((r) => /bugs|core/.test(r.textContent))).toEqual([]);
   });
 
   it("Given the floor menu open When bugs is clicked Then the hash names the floor and keeps the menu open", async () => {

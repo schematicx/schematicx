@@ -53,13 +53,10 @@ const olderLine = (n: number) => `${n} older ${n === 1 ? "event" : "events"} · 
 
 interface RowProps {
   event: ActivityEvent;
-  floors: Factory[];
   onOpen: (event: ActivityEvent) => void;
 }
 
-function ActivityRow({ event, floors, onOpen }: RowProps) {
-  const index = floors.findIndex((f) => f.key === event.factory);
-  const floor = floors[index];
+function ActivityRow({ event, onOpen }: RowProps) {
   return (
     <RowLinks links={eventLinks(event)}>
       <button type="button" className="ac-row" data-testid="activity-row" onClick={() => onOpen(event)}>
@@ -71,10 +68,6 @@ function ActivityRow({ event, floors, onOpen }: RowProps) {
             <span className="ac-title">{cleanText(event.title)}</span>
           </span>
           <span className="ac-l2 ac-what">{cleanText(event.text)}</span>
-        </span>
-        <span className="ac-floor">
-          {floor && <span className="bld-num">{index + 1}</span>}
-          {floor ? floor.name : event.factory}
         </span>
       </button>
     </RowLinks>
@@ -186,7 +179,7 @@ export function ActivityPage({ events, floors, route, onRoute, onOpen, now = Dat
               <span className="ac-dn">{eventCount(day.count)}</span>
             </div>
             {day.events.map((event, i) => (
-              <ActivityRow key={`${event.factory}-${event.workItem}-${event.at}-${i}`} event={event} floors={floors} onOpen={onOpen} />
+              <ActivityRow key={`${event.factory}-${event.workItem}-${event.at}-${i}`} event={event} onOpen={onOpen} />
             ))}
           </Fragment>
         ))}
