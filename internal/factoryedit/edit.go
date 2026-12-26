@@ -236,7 +236,7 @@ func apply(dir string, edit Edit) error {
 	}
 	defer func() { _ = root.Close() }()
 	for _, c := range edit.Changes {
-		if err := writeAtomically(root, filepath.FromSlash(c.Path), c.Content); err != nil {
+		if err := writeThrough(root, filepath.FromSlash(c.Path), c.Content); err != nil {
 			return fmt.Errorf("apply edit: write %s: %w", c.Path, err)
 		}
 	}
@@ -331,6 +331,14 @@ func writeAtomically(root *os.Root, target, content string) error {
 		_ = root.Remove(temp)
 	}
 	return err
+}
+
+// writeThrough writes into an existing file in place, so its mode and a link inside root to it stay as git has them.
+func writeThrough(root *os.Root, target, content string) error {
+	if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	return root.WriteFile(target, []byte(content), 0o644)
 }
 
 func removeFile(root *os.Root, path string) error {

@@ -315,3 +315,59 @@ func TestSavePullRequest_OpensNothingForAnEditWithProblems(t *testing.T) {
 		t.Errorf("GitHub calls = %v, want none", d.github.calls)
 	}
 }
+
+func TestSavePullRequest_KeepsTheModeOfAnExecutableFileItChanges(t *testing.T) {
+	// Given a definition clone whose main holds an executable helper.sh in the factory
+	d := newDefinitionClone(t)
+	helper := filepath.Join(d.dir, "factories", "full", "helper.sh")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(helper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, d.clone, "add", "--all")
+	git(t, d.clone, "commit", "--quiet", "-m", "Add helper")
+	git(t, d.clone, "push", "--quiet", "origin", "main")
+
+	// When saving an edit of helper.sh by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: "factories/full/helper.sh", Content: "#!/bin/sh\necho hi\n"}},
+	})
+	// Then the branch's commit changes only its content, leaving it executable
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := git(t, d.bare, "ls-tree", "factory-edit/full-1", "--", "definition/factories/full/helper.sh")
+	if !strings.HasPrefix(got, "100755 ") {
+		t.Errorf("helper.sh on the branch = %q, want mode 100755", got)
+	}
+}
+
+func TestSavePullRequest_WritesThroughALinkThatStaysInTheFactory(t *testing.T) {
+	// Given a definition clone whose main holds shared.txt and notes.txt, a relative link to it
+	d := newDefinitionClone(t)
+	folder := filepath.Join(d.dir, "factories", "full")
+	if err := os.WriteFile(filepath.Join(folder, "shared.txt"), []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("shared.txt", filepath.Join(folder, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, d.clone, "add", "--all")
+	git(t, d.clone, "commit", "--quiet", "-m", "Add notes")
+	git(t, d.clone, "push", "--quiet", "origin", "main")
+
+	// When saving an edit of notes.txt by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: "factories/full/notes.txt", Content: "new\n"}},
+	})
+	// Then the branch's commit changes shared.txt and keeps notes.txt a link
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := git(t, d.bare, "diff", "--name-status", "main", "factory-edit/full-1")
+	if want := "M\tdefinition/factories/full/shared.txt"; got != want {
+		t.Errorf("changes = %q, want %q", got, want)
+	}
+}
