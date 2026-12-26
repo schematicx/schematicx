@@ -924,7 +924,7 @@ func newPollingServer(t *testing.T) pollingServer {
 		LookupEnv: func(string) (string, bool) { return "", false },
 		GHToken:   func(context.Context) ([]byte, error) { return []byte("from-gh\n"), nil },
 	}
-	poller.Issues = &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: tokens}
+	poller.Tracker = github.IssueTracker{Client: &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: tokens}}
 	poller.Trust = github.NewTrust("factory-bot", nil)
 	poller.Store = f.store
 	return pollingServer{fixture: f, poller: poller, github: fake}

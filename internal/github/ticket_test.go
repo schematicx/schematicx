@@ -3,6 +3,8 @@ package github_test
 import (
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 )
@@ -44,7 +46,7 @@ func TestTicket_KeysTheIssueByRepoAndNumber(t *testing.T) {
 		Tracker: "github", Key: "acme/widgets#12", TrackerID: "345", URL: "https://github.com/acme/widgets/issues/12",
 		Title: "Label it", Text: "No label.", Author: "octocat", State: ticket.InProgress,
 	}
-	if *got != want {
-		t.Errorf("Ticket = %+v, want %+v", *got, want)
+	if diff := cmp.Diff(want, *got); diff != "" {
+		t.Errorf("Ticket (-want +got):\n%s", diff)
 	}
 }

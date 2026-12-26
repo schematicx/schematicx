@@ -240,14 +240,20 @@ func TestWorkItemsStream_SendsPingsWhileIdle(t *testing.T) {
 // labelledIssues lists one open issue, #7 labelled factory:gizmo and ready by octocat, on every repo and label.
 type labelledIssues struct{}
 
-func (labelledIssues) ListOpenIssues(context.Context, string, string) ([]github.Issue, error) {
-	return []github.Issue{{
+func (labelledIssues) Started(_ context.Context, repo, _ string) ([]ticket.Ticket, error) {
+	tk := *github.Ticket(repo, github.Issue{
 		Number: 7, Title: "Label the button", Body: "b", State: "open", Author: "octocat",
-		CreatedAt: start.Add(-time.Hour), Labels: []string{"factory:gizmo", "ready"},
-	}}, nil
+		CreatedAt: start.Add(-time.Hour),
+	}, ticket.ToDo)
+	tk.Labels = []string{"factory:gizmo", "ready"}
+	return []ticket.Ticket{tk}, nil
 }
 
-func (labelledIssues) LabelAdders(context.Context, string, int) (map[string]string, error) {
+func (labelledIssues) Read(context.Context, string) (ticket.Ticket, error) {
+	return ticket.Ticket{}, ticket.ErrUnsupported
+}
+
+func (labelledIssues) StartedBy(context.Context, string) (map[string]string, error) {
 	return map[string]string{"factory:gizmo": "octocat", "ready": "octocat"}, nil
 }
 
@@ -260,7 +266,7 @@ func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(
 	f := newServer(t)
 	createdAt := make(chan time.Time, 1)
 	poller := &workitem.Poller{
-		Issues: labelledIssues{}, Trust: trustEveryone{}, Store: f.store, Repos: []string{"acme/widgets"},
+		Tracker: labelledIssues{}, Trust: trustEveryone{}, Store: f.store, Repos: []string{"acme/widgets"},
 		Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{{
 			Key: "gizmo", Letter: "G", Stations: []definition.Station{{
 				Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End},

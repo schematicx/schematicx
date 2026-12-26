@@ -226,7 +226,7 @@ func (f pollFixture) useTokens(tokens github.TokenSource) {
 // leaves the login unknown.
 func (f pollFixture) useClient(client *github.Client) {
 	login, _ := client.Login(context.Background())
-	f.poller.Issues = client
+	f.poller.Tracker = github.IssueTracker{Client: client}
 	f.poller.Trust = github.NewTrust(login, nil)
 }
 

@@ -23,6 +23,8 @@ type Ticket struct {
 	CreatedAt time.Time
 	// State is where the ticket stands.
 	State State
+	// Labels are the tracker's labels on the ticket, which carry its start signals; a stored ticket keeps none.
+	Labels []string
 }
 
 // State is where a ticket stands, one of ToDo, InProgress and Done.
