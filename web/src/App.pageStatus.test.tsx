@@ -238,3 +238,40 @@ test("Given the building's factories never answer When the work items are answer
   // Then the can't-load message shows
   expect(await screen.findByTestId("page-failed")).toBeTruthy();
 });
+
+const BUILDING_FACTORY: FactoryWire = { ...CORE, key: "building", name: "Building" };
+
+test("Given the building shown for over a second When the factory keyed building opens in 200 ms Then no loading shows", async () => {
+  // Given the building, with a factory keyed "building", has shown for longer than the loading delay
+  renderAt("#overview", {
+    ...ANSWERED,
+    "GET /api/factories": { status: 200, body: [BUILDING_FACTORY] },
+    "GET /api/factories/building/map": answeredAfter(200, { status: 200, body: { key: "building", name: "Building", stations: [], edges: [], workItems: [] } }),
+  });
+  await screen.findByTestId("building");
+  await advance(LOADING_DELAY_MS + 100);
+
+  // When that factory's floor opens and its map answers after 200 ms
+  const loadingSeen: boolean[] = [];
+  const observer = new MutationObserver(() => loadingSeen.push(document.querySelector('[data-testid="page-loading"]') !== null));
+  observer.observe(document.body, { childList: true, subtree: true });
+  window.location.hash = "#overview/factory=building";
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  await advance(200);
+  await screen.findByTestId("page-overview");
+  observer.disconnect();
+
+  // Then the loading message never showed
+  expect(loadingSeen).not.toContain(true);
+});
+
+test("Given edit mode's factories never answer When the work items are answered 500 Then it says it can't load", async () => {
+  // Given the factories never answer
+  renderAt("#overview/edit", { ...ANSWERED, "GET /api/factories": never, "GET /api/work-items": { status: 500 } });
+
+  // When the work items are refused
+  await advance(LOADING_DELAY_MS + 100);
+
+  // Then the can't-load message shows
+  expect(await screen.findByTestId("page-failed")).toBeTruthy();
+});

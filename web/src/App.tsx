@@ -619,7 +619,7 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
     const building = isBuilding(window.location.hash);
     const factory = overviewRouteFromHash(window.location.hash)?.factory ?? null;
     return (
-      <WaitingClock key={building ? "building" : factory ?? "edit"}>
+      <WaitingClock key={building ? "building" : factory !== null ? `factory=${factory}` : "edit"}>
         <OverviewPages api={api} lists={lists} building={building} factory={factory} buildingBack={buildingBack} buildingViewport={buildingViewport} />
       </WaitingClock>
     );
@@ -664,7 +664,8 @@ function OverviewPages({ api, lists, building, factory, buildingBack, buildingVi
   if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
   // Edit mode without a factory edits the first factory's floor; with no factories, or offline, there is no floor.
   const { answer, offline } = lists.factories;
-  if (!answer) return <PageWaiting state={waitingState(offline)} top={OVERVIEW_BAR} />;
+  const workItemsFailed = lists.workItems.offline && !lists.workItems.answer;
+  if (!answer) return <PageWaiting state={waitingState(offline || workItemsFailed)} top={OVERVIEW_BAR} />;
   const first = answer.factories[0];
   if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
   return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
