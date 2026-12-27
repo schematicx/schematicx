@@ -141,7 +141,9 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	switch {
 	case errors.Is(err, ticket.ErrUnsupported):
-		s.runner.markNoSubTasks(s.run.ID)
+		if err := s.recordNoSubTasks(ctx); err != nil {
+			return ToolResult{}, err
+		}
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
 	case err != nil && created.Key == "":
 		return refused("create_subissue could not create the issue: " + firstLine(err.Error(), err)), nil
@@ -295,10 +297,14 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 		!slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == createSubissueName }) {
 		return ""
 	}
-	if s.runner.trackerHasNoSubTasks(s.run.ID) {
+	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"
+	noSubTasks, err := s.trackerCannotCreateSubTasks(ctx)
+	if err != nil {
+		return refusal + "; could not read the run's entries: " + firstLine(err.Error(), err)
+	}
+	if noSubTasks {
 		return ""
 	}
-	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"
 	if s.runner.Tickets == nil {
 		return refusal + "; no GitHub client is set up to check"
 	}
@@ -313,6 +319,38 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 		return refusal
 	}
 	return ""
+}
+
+// recordNoSubTasks keeps on the run that its tracker cannot create sub-tasks, so that a finish after a restart knows.
+func (s ToolSet) recordNoSubTasks(ctx context.Context) error {
+	if recorded, err := s.trackerCannotCreateSubTasks(ctx); err != nil || recorded {
+		return err
+	}
+	at := s.runner.now()
+	entry, err := NewEntry(KindEvent, EventData{Event: EventNoSubTasks, At: formatTime(at)}, at)
+	if err != nil {
+		return fmt.Errorf("record that run %d's tracker cannot create sub-tasks: %w", s.run.ID, err)
+	}
+	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+		return fmt.Errorf("record that run %d's tracker cannot create sub-tasks: %w", s.run.ID, err)
+	}
+	return nil
+}
+
+// trackerCannotCreateSubTasks reports whether the run recorded that its tracker cannot create sub-tasks.
+func (s ToolSet) trackerCannotCreateSubTasks(ctx context.Context) (bool, error) {
+	entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
+	if err != nil {
+		return false, fmt.Errorf("read the entries of run %d: %w", s.run.ID, err)
+	}
+	return slices.ContainsFunc(entries, func(e Entry) bool {
+		if e.Kind != KindEvent {
+			return false
+		}
+		var data EventData
+		return json.Unmarshal(e.Data, &data) == nil && data.Event == EventNoSubTasks
+	}), nil
 }
 
 // Recreates SubIssue.progress and list_subissues of the old engine at 723c29a5.

@@ -54,24 +54,6 @@ type finishBox struct {
 	title string
 }
 
-// markNoSubTasks records that run runID's tracker answered that it cannot create sub-tasks, so its finish needs none.
-// It outlasts the run's finish box, as a run parked by ask_person gets a new box when it resumes.
-func (r *Runner) markNoSubTasks(runID int64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.noSubTasks == nil {
-		r.noSubTasks = map[int64]bool{}
-	}
-	r.noSubTasks[runID] = true
-}
-
-// trackerHasNoSubTasks reports whether run runID's tracker answered that it cannot create sub-tasks.
-func (r *Runner) trackerHasNoSubTasks(runID int64) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.noSubTasks[runID]
-}
-
 // set keeps f and closes done, or answers false when the run has finished already.
 func (b *finishBox) set(f Finish) bool {
 	b.mu.Lock()
@@ -208,15 +190,10 @@ func (r *Runner) openFinishBox(runID int64, w workitem.WorkItem) *finishBox {
 	return box
 }
 
-// closeFinishBox closes run runID's finish box, and forgets what its turns learned once box's turn has not parked it.
-func (r *Runner) closeFinishBox(runID int64, box *finishBox) {
-	parked := box.hasAsked()
+func (r *Runner) closeFinishBox(runID int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.finishes, runID)
-	if !parked {
-		delete(r.noSubTasks, runID)
-	}
 }
 
 // finishedArrival is where run runID's finish toward next takes its work item, as judged when its agent finished.

@@ -437,6 +437,20 @@ test("Given a run's session_not_resumed event entry When shown as a chat Then it
   ]);
 });
 
+test("Given a run's no_sub_tasks event entry When shown as a chat Then it reads that the tracker cannot create sub-tasks", () => {
+  // Given
+  const run = {
+    ...DETAIL.run,
+    entries: [{ kind: "event", event: "no_sub_tasks", at: "2026-12-03T14:30:00Z" } as const],
+  };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([{ kind: "event", event: "no_sub_tasks", text: "The tracker cannot create sub-tasks", label: "14:30" }]);
+});
+
 test("Given a run's skipped event entry When shown as a chat Then it reads that the station was skipped", () => {
   // Given
   const entry = { kind: "event", event: "skipped", station: "review-altair", at: "2026-12-03T14:30:00Z" } as const;

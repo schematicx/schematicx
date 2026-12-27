@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
@@ -359,7 +362,9 @@ func TestFinish_MovesThePlanOnWithoutASubIssueWhenTheTrackerCannotCreateSubTasks
 	assertEndedDone(t, f)
 }
 
-func TestFinish_MovesThePlanOnAfterAReplyWhenTheTrackerAnsweredBeforeTheAskThatItCannotCreateSubTasks(t *testing.T) {
+func TestFinish_MovesThePlanOnAfterARestartAndAReplyWhenTheTrackerAnsweredBeforeTheAskThatItCannotCreateSubTasks(
+	t *testing.T,
+) {
 	t.Parallel()
 
 	// Given a plan station whose ticket acme/widgets#7 is in a tracker that cannot create sub-tasks, and an agent that
@@ -382,13 +387,24 @@ else
 fi`)
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+	// When the factory restarts, and the person replies and the new runner runs once
+	s, err := store.Open(t.Context(), f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	restarted := &run.Runner{
+		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home, Tickets: tracker,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
+	}
+	serveMCP(t, s, restarted)
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := restarted.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
+	runOnce(t, restarted)
 
 	// Then finish is accepted and G-1's run is done toward end
 	if answer := readToolAnswer(t, out); answer.IsError {

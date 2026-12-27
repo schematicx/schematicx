@@ -121,10 +121,14 @@ cannot show is not set and not logged, and a tool that needs the operation tells
 support it. Text the engine hands a tracker, such as a comment or a sub-task's text, is Markdown, which the tracker
 converts to its own format; GitHub shows it as it is.
 
+Two limits stay for now, until the first tracker that has them (#679): the engine expects a ticket's key to end in a
+number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
+skipped or merged sub-task still counts as pending at `finish`.
+
 Not every tracker can refuse a comment posted twice, so the engine keeps its own record of the comments it posted,
 one per kind and text per ticket per work item, and a retried post looks there first. When the tracker took a comment
-but the engine could not record it, a retry may post it again: a double comment is better than a lost one. A listing such as Started or List may miss a very recent change, so a ticket left out of one is looked
-for again in the next.
+but the engine could not record it, a retry may post it again: a double comment is better than a lost one. A listing
+such as Started or List may miss a very recent change, so a ticket left out of one is looked for again in the next.
 
 A work item a station's schedule started has no ticket: no ticket is read, no state set and nothing commented.
 
