@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures.mjs";
+import { expect, test, watchErrors } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
 // Headless Chromium may report a background tab as visible; such a tab is made hidden the way a browser shows it.
@@ -22,10 +22,12 @@ test("Many tabs: Given seven hidden tabs of the same engine, two of them on M-1'
   const { items } = await (await page.request.get(`${engine.url}api/work-items`)).json();
   const merged = items.find((item) => item.title === title);
   const hashes = ["#issues", "#overview", "#issues", "#overview", "#issues", `#work-item/${merged.id}`, `#work-item/${merged.id}`];
+  const tabs = [];
   // On a client that keeps its streams while hidden, the later tabs never get a connection to load, and this fails.
   await Promise.all(
     hashes.map(async (hash) => {
       const tab = await page.context().newPage();
+      tabs.push({ tab, errors: watchErrors(tab) });
       await tab.addInitScript(hideTab);
       await tab.goto(`${engine.url}${hash}`);
       await expect(tab.getByTestId("inbox-tile")).toBeVisible();
@@ -48,4 +50,5 @@ test("Many tabs: Given seven hidden tabs of the same engine, two of them on M-1'
 
   // Then
   await expect(page.getByTestId(`metrics-pr-${pr}`)).toBeVisible();
+  for (const { tab, errors } of tabs) expect(errors, `the browser logged errors on ${tab.url()}`).toEqual([]);
 });
