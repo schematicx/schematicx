@@ -11,5 +11,7 @@ test("Sign-in: Given the seeded engine, When a person pastes its token, Then the
 
   // Then
   await expect(page.getByTestId("token-card")).toHaveCount(0);
-  await expect(page.getByTestId("issue-row-minimal-M-1")).toContainText(`${seeded.mergedWorkItem.ref} ${seeded.mergedWorkItem.title}`);
+  const row = page.getByTestId("issue-row-minimal-M-1");
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(`${seeded.mergedWorkItem.ref} ${seeded.mergedWorkItem.title}`);
 });
