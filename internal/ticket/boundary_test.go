@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/importer"
@@ -11,6 +12,7 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,6 +139,29 @@ func TestBoundaryViolations_FindIssueCallsInFilesBuiltOnlyForAnotherPlatform(t *
 	// Then the call outside the test is found
 	want := []string{
 		"internal/run/proc_other.go:4 calls CloseIssue, an issue method of GitHub; go through ticket.Tracker instead",
+	}
+	if diff := cmp.Diff(want, found); diff != "" {
+		t.Errorf("violations (-want +got):\n%s", diff)
+	}
+}
+
+func TestBoundaryViolations_FindIssueCallsInAPackageWithNoFileBuiltForThisPlatform(t *testing.T) {
+	// Given a repo calling CloseIssue in a package whose only file is built for another platform, and in such a test
+	root := fixtureModule(t)
+	writeGo(t, root, "internal/run/run.go", "package run\n")
+	other := "//go:build plan9 && !plan9\n\npackage proc\nfunc f(c client) { _ = c.CloseIssue(nil, \"o/r\", 1) }\n"
+	writeGo(t, root, "internal/proc/proc_other.go", other)
+	writeGo(t, root, "internal/proc/proc_other_test.go", other)
+
+	// When looking for calls of GitHub's issue methods
+	found, err := boundaryViolations(t.Context(), root, issueMethods, allowedCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the call outside the test is found
+	want := []string{
+		"internal/proc/proc_other.go:4 calls CloseIssue, an issue method of GitHub; go through ticket.Tracker instead",
 	}
 	if diff := cmp.Diff(want, found); diff != "" {
 		t.Errorf("violations (-want +got):\n%s", diff)
@@ -292,11 +317,13 @@ func boundaryViolations(ctx context.Context, root string, methods []string, allo
 	})
 	var found []string
 	checked := 0
+	listed := map[string]bool{}
 	for _, p := range pkgs {
 		// go list -e answers a pattern that matches nothing, such as ./cmd/... in a repo without cmd/, without a Dir.
 		if p.Standard || p.Dir == "" {
 			continue
 		}
+		listed[p.Dir] = true
 		rel, err := filepath.Rel(root, p.Dir)
 		if err != nil {
 			return nil, fmt.Errorf("place package %s under %s: %w", p.ImportPath, root, err)
@@ -330,8 +357,63 @@ func boundaryViolations(ctx context.Context, root string, methods []string, allo
 	if checked == 0 {
 		return nil, fmt.Errorf("no package under %s's internal/ or cmd/ was checked", root)
 	}
+	unbuilt, err := unlistedGoFiles(fset, root, listed)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range unbuilt {
+		file, err := filepath.Rel(root, fset.Position(f.Pos()).Filename)
+		if err != nil {
+			return nil, fmt.Errorf("place %s: %w", f.Name.Name, err)
+		}
+		found = append(found, selectionsOf(f, fset, &types.Info{}, filepath.ToSlash(file), methods, allowed)...)
+	}
 	slices.Sort(found)
 	return found, nil
+}
+
+// unlistedGoFiles parses the non-test Go files under root's internal/ and cmd/ in directories that are not in listed
+// and that the boundary covers. go list leaves out a package none of whose files this platform builds.
+func unlistedGoFiles(fset *token.FileSet, root string, listed map[string]bool) ([]*ast.File, error) {
+	var files []*ast.File
+	for _, top := range []string{"internal", "cmd"} {
+		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) && path == filepath.Join(root, top) {
+					return fs.SkipDir
+				}
+				return err
+			}
+			if d.IsDir() {
+				name := d.Name()
+				// Directories go itself never builds from.
+				if path != filepath.Join(root, top) &&
+					(name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			dir := filepath.Dir(path)
+			rel, err := filepath.Rel(root, dir)
+			if err != nil {
+				return fmt.Errorf("place %s under %s: %w", dir, root, err)
+			}
+			if listed[dir] || !isCodeDir(filepath.ToSlash(rel)) || filepath.Ext(path) != ".go" ||
+				strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			parsed, err := parseFiles(fset, dir, []string{d.Name()})
+			if err != nil {
+				return err
+			}
+			files = append(files, parsed...)
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("look for Go files under %s: %w", top, err)
+		}
+	}
+	return files, nil
 }
 
 // parseFiles parses the files names in dir.

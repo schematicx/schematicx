@@ -530,7 +530,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if !ok {
 		return refusal, nil
 	}
-	sub, refusal, ok := s.subTask(subs, in.Number)
+	sub, refusal, ok := s.servedSubTask(startSubissueName, subs, in.Number)
 	if !ok {
 		return refusal, nil
 	}

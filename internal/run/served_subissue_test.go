@@ -90,6 +90,25 @@ func TestSkipSubissue_CommentsOnAndClosesASubIssueInAnotherServedRepoInItsOwnRep
 	}
 }
 
+func TestStartSubissue_RefusesASubIssueInARepoTheFactoryDoesNotServe(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issue #8 that lives in acme/other, which the factory doesn't serve
+	gh := newSubIssuesGitHub("Add the label")
+	inOther(gh)
+	f := skipFixture(t, gh)
+	dir := t.TempDir()
+
+	// When the agent starts #8
+	skipSubissueRun(t, f, skipCall(dir, "start", "start_subissue", `{"number":8}`))
+
+	// Then it is refused naming acme/other, so no implementer is spawned for work merge_subissue would refuse
+	answer := readToolAnswer(t, filepath.Join(dir, "start"))
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "acme/other, a repo this factory doesn't serve") {
+		t.Errorf("start_subissue = %+v, want a refusal naming acme/other as not served", answer)
+	}
+}
+
 func TestMergeSubissue_RefusesASubIssueInARepoTheFactoryDoesNotServeWithoutMergingOrLabelling(t *testing.T) {
 	t.Parallel()
 
