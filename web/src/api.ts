@@ -510,10 +510,10 @@ export function createApi(
     /**
      * GET /api/work-items/stream[?factory=<key>]: server-sent events named work-items with GET /api/work-items's body,
      * one on connect and one after each change, and pings while quiet; a quiet stream is polled from /api/work-items,
-     * and a hidden follow only polls it every half minute.
+     * and a hidden follow only polls it every half minute. `listed` says the page already holds a list.
      */
-    followWorkItems(factoryKey, events, hidden) {
-      return followFactory(factoryKey, eventStreams, fetcher, events, hidden);
+    followWorkItems(factoryKey, events, hidden, listed) {
+      return followFactory(factoryKey, eventStreams, fetcher, events, hidden, listed);
     },
   };
 }

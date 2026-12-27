@@ -371,7 +371,10 @@ RFC 3339 time answers 400 `since is not an RFC 3339 time`.
 
 The sidebar's Metrics row opens `#metrics`, the clean page: every factory, every station, the last 2 weeks, the linear
 scale, small PRs shown, the 3-day ratio line. The row is `aria-current="page"` while the page is open, and clicking it
-resets every filter and option. The page loads `GET /api/usage` each time it opens and shows nothing until it answers.
+resets every filter and option. The page loads `GET /api/usage` each time it opens. Until the first answer comes it
+shows "Loading…" under its title, after 1 s so a quick answer shows no message. A refused, unreadable or unreachable
+first answer shows "Can't load this page." at once, and the page asks again every 5 s while it is open, until an
+answer loads. Once the usage has loaded, a refused reload keeps the usage shown.
 
 It reads its state from the hash, `#metrics` then `/key=value` segments, and writes it back on every click, leaving
 defaults out:
