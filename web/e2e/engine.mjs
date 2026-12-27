@@ -25,10 +25,10 @@ function fakeClaude(dir) {
   return { bin, marker };
 }
 
-function init(binary, home, clone) {
+function init(binary, home, clone, env) {
   const out = execFileSync(binary, ["init", "--home", home, "--repo", clone, "--github", seeded.repo, "--yes"], {
     encoding: "utf8",
-    env: { ...process.env, ...offline },
+    env,
   });
   const token = out.match(/^access token:\n(\S+)$/m)?.[1];
   if (!token) throw new Error(`schematicx init printed no access token: ${out}`);
@@ -72,9 +72,12 @@ export default async function globalSetup() {
   try {
     const claude = fakeClaude(dir);
     seedRepo(clone, origin);
-    const token = init(binary, home, clone);
+    const env = { ...process.env, ...offline, PATH: `${claude.bin}${path.delimiter}${process.env.PATH}` };
+    const token = init(binary, home, clone, env);
+    // init checks claude with `claude -p ok` by design; only a start from the engine itself counts.
+    rmSync(claude.marker, { force: true });
     seedDatabase(path.join(home, "schematicx.db"));
-    server = start(binary, home, { ...process.env, ...offline, PATH: `${claude.bin}${path.delimiter}${process.env.PATH}` });
+    server = start(binary, home, env);
     process.env.E2E_BASE_URL = await server.address;
     process.env.E2E_TOKEN = token;
     return async () => {
