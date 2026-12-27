@@ -299,7 +299,8 @@ type EventData struct {
 	Unreported bool `json:"unreported,omitempty"`
 	// Station is the station a skipped event passed over.
 	Station string `json:"station,omitempty"`
-	// Head is the PR's head before the update a branch_updated event records.
+	// Head is the PR's head before the update a branch_updated event records, and on the settled event of a hold after
+	// that update, the head the update made.
 	Head string `json:"head,omitempty"`
 }
 

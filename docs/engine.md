@@ -512,6 +512,23 @@ to need a new approval turns on GitHub's
 in its branch protection or ruleset, and names the reviewers whose approval must be fresh in `approved` as outside
 reviewers or `person`: a dismissed approval on GitHub counts no more, so the work item waits for a new one.
 
+The factory's own branch update (see "Up-to-date gate") makes a new head, a merge commit of the base into the branch,
+so the approval gate does not ask for an approval of that commit itself. An APPROVED review of a head a chain of the
+factory's own updates led from counts as an approval of the head they made: each update hold records the head it
+updated from, and its settled event the head it found once the checks on it were done. A commit anyone else pushed
+is no update's result, so it ends the chain and needs a new approval as before; requested changes still count only on
+the head. Whether such an approval is still there is GitHub's to say. With dismiss stale approvals on, GitHub
+"records the state of the diff at the point when a pull request is approved", and dismisses the approval as stale "if
+the diff changes from this state (for example, because a contributor ... clicks **Update branch** ...)", and also "if
+the merge base introduces new changes after the review was submitted"
+([protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-pull-request-reviews-before-merging),
+[rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-a-pull-request-before-merging)).
+The docs leave open whether an update that leaves the PR's diff as it was keeps the approval, since every update moves
+the merge base. So the engine does not guess: a review GitHub reports as DISMISSED counts no more. A lost person's
+approval then holds the work item for `person_approval` as a missing one does, and a lost approval of a reviewer that
+`approved` names holds it for `github_approvals`; either way it waits at the merge station for a new approval, with no
+run at the stations before. Without dismiss stale approvals the approval is kept and the PR merges with no person.
+
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
 `.factory/repo.yaml`. When approval is needed, a trusted login other than the token's own must approve the PR's head
@@ -557,7 +574,8 @@ on GitHub's 202 records the head it updated from in a `{ event: "branch_updated"
 for `pr_settled`, its finish short `waits for checks after update`. A merge GitHub refuses with 405 because the head
 branch is not up to date does the same. That hold judges the new head, not the old one: it settles once the PR's head
 is no longer the head it updated from, GitHub reports its mergeability, and the new head has checks of which none still
-runs. A new head without checks keeps waiting, as GitHub registers its check suites a little after the update; past 10
+runs, and it settles with `{ event: "settled", head }`, the head the update made. A new head without checks keeps
+waiting, as GitHub registers its check suites a little after the update; past 10
 minutes the hold settles with `unreported: true` and the next `merge_pr` fails the run, saying GitHub never ran the
 checks on the updated branch. Otherwise the next `merge_pr` reads the PR afresh, so the merge is pinned to the updated
 head and the check gate judges that head's checks; a base that moved again during the hold reads `behind` once more and

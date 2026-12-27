@@ -148,7 +148,12 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
 				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
 		}
-		verdict := verdictOf(reviews, pr.HeadSHA, s.runner.personApproves(trust), trust.TokenLogin())
+		// ctx may be merge_pr's spent time budget; this local read must still run.
+		updatedFrom, err := s.factoryUpdatesTo(context.WithoutCancel(ctx), pr.HeadSHA)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		verdict := verdictOf(reviews, pr.HeadSHA, updatedFrom, s.runner.personApproves(trust), trust.TokenLogin())
 		switch verdict {
 		case changesRequestedAtHead:
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
@@ -717,6 +722,34 @@ func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// factoryUpdatesTo is the heads that a chain of the factory's own branch updates at this station led from to head,
+// latest first: each hold after an update records the head it updated from and, once settled, the head it made. A
+// commit anyone else pushed is no update's result, so it ends the chain.
+func (s ToolSet) factoryUpdatesTo(ctx context.Context, head string) ([]string, error) {
+	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
+	if err != nil {
+		return nil, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
+	}
+	fromOf := map[string]string{}
+	for _, r := range runs {
+		if !isBranchUpdateHold(r, s.station.Name) {
+			continue
+		}
+		from, made, err := s.runner.branchUpdate(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		if from != "" && made != "" && made != from {
+			fromOf[made] = from
+		}
+	}
+	var chain []string
+	for from, ok := fromOf[head]; ok && !slices.Contains(chain, from); from, ok = fromOf[from] {
+		chain = append(chain, from)
+	}
+	return chain, nil
 }
 
 // failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number,
