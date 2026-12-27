@@ -7,6 +7,7 @@ import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable, type SentRequest } from "./lib/strictFetch";
 import type { AgentWire, FactoryWire, RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "./types";
 import { settle as settleAfter } from "./test/settle";
+import { POLL_INTERVAL_MS } from "./lib/useAnswer";
 import { hidePage, showPage } from "./test/visibility";
 
 const T0 = Date.parse("2026-11-02T11:00:00Z");
@@ -631,6 +632,32 @@ describe("a chat hidden and shown again", () => {
 
     // When
     act(() => showPage());
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Which rounding?"]]);
+  });
+
+  it("Given a failed chat hidden and retried elsewhere When the first ask on return gets a 503 and the next poll an answer Then the question shows once and it streams again", async () => {
+    // Given
+    const streams = itemStreams();
+    const failed: Item = { issue: 118, status: "failed", station: "build", agents: [{ station: "build", number: 1, status: "failed", entries: [say("Reading the export.")] }] };
+    let answer = answerOf(["Reading the export."]);
+    await open("#work-item/C-118/agent=build-1", building(["Reading the export."]), { "GET /api/work-items/C-118": () => answer }, streams.factory);
+    streams.open();
+    await settle();
+    answer = { status: 200, body: { ...detailOf(failed), seq: 2 } };
+    streams.send({ type: "status", seq: 2, status: "failed" });
+    await settle();
+    act(() => hidePage());
+    const retried: Item = { ...failed, status: "needs-input", agents: [{ station: "build", number: 1, status: "waiting", entries: [say("Reading the export."), say("Which rounding?")] }] };
+    answer = { status: 503 };
+
+    // When
+    act(() => showPage());
+    await settle();
+    answer = { status: 200, body: { ...detailOf(retried), seq: 4 } };
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
     await settle();
 
     // Then
