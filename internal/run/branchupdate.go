@@ -158,24 +158,31 @@ func (s ToolSet) holdsInARow(ctx context.Context, counted func(Run, string) bool
 }
 
 // failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number
-// or a push that raced one, settled because GitHub never started the checks on the new head in time, so a head nobody
-// checked never merges.
+// or a push that raced one, settled because GitHub did not report the new head, its merge state or its checks in time,
+// so a head nobody checked never merges.
 func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer ToolResult, failed bool, err error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return ToolResult{}, false, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
 	reason := ""
-	for what, isHold := range map[string]func(Run, string) bool{
-		"updated branch": isBranchUpdateHold, "pushed head": isPushedHeadHold,
+	minutes := int(mergeStateWaitLimit.Minutes())
+	// The hold settles unreported for any of these missing, and which one is not recorded, so the reason names them all.
+	for _, h := range []struct {
+		isHold func(Run, string) bool
+		why    string
+	}{
+		{isBranchUpdateHold, fmt.Sprintf("GitHub reported no new head, merge state or checks for pull request #%d "+
+			"within %d minutes of its branch update", number, minutes)},
+		{isPushedHeadHold, fmt.Sprintf("GitHub reported no merge state or checks for the head pushed to pull request "+
+			"#%d within %d minutes", number, minutes)},
 	} {
-		unreported, err := s.runner.unreportedHold(ctx, runs, func(r Run) bool { return isHold(r, s.station.Name) })
+		unreported, err := s.runner.unreportedHold(ctx, runs, func(r Run) bool { return h.isHold(r, s.station.Name) })
 		if err != nil {
 			return ToolResult{}, false, err
 		}
 		if unreported {
-			reason = fmt.Sprintf("GitHub never ran the checks on the %s of pull request #%d within %d minutes", what,
-				number, int(mergeStateWaitLimit.Minutes()))
+			reason = h.why
 		}
 	}
 	if reason == "" {

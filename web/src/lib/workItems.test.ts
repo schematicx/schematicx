@@ -461,7 +461,7 @@ test("Given a run's settled event entry marked unreported When shown as a chat T
 
   // Then
   expect(chat).toEqual([
-    { kind: "event", event: "settled", pr: 5, unreported: true, text: "Stopped waiting for GitHub: nothing was reported on PR #5 in time", label: "14:30" },
+    { kind: "event", event: "settled", pr: 5, unreported: true, text: "Timed out waiting for GitHub on PR #5", label: "14:30" },
   ]);
 });
 

@@ -640,8 +640,9 @@ for `pr_settled`, its finish short `waits for checks after update`. That hold ju
 settles once the PR's head is no longer the head it updated from, GitHub reports its mergeability, and the new head has
 checks of which none still runs. A new head without checks keeps waiting, as GitHub registers its check suites a little
 after the update; past 10 minutes the hold settles with `unreported: true` and the next `merge_pr` fails the run, saying
-GitHub never ran the checks on the updated branch. It checks this right after the PR's files, before it can hold for an
-unknown merge state, so such a hold cannot take the timed-out hold's place. Otherwise the next `merge_pr` reads the PR afresh, so the merge is
+GitHub reported no new head, merge state or checks in time, as which of them was missing is not recorded. It checks
+this after the PR's files and a known blocker such as a conflict, which still leads to the conflict exit, and before it
+can hold for an unknown merge state, so such a hold cannot take the timed-out hold's place. Otherwise the next `merge_pr` reads the PR afresh, so the merge is
 pinned to the updated head and the check gate judges that head's checks; a base that moved again during the hold reads
 `behind` once more and leads to another update and hold. A merged or closed PR settles the hold as any other. A merge
 GitHub refuses with 405 because the head branch is not up to date updates nothing in that call: GitHub's merge state may

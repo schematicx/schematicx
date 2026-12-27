@@ -51,5 +51,5 @@ export function branchUpdatedText(pr: number | undefined): string {
 
 /** The line for a wait on GitHub that ran out of time before GitHub reported checks or a merge state on the PR. */
 export function unreportedText(pr: number | undefined): string {
-  return `Stopped waiting for GitHub: nothing was reported on ${pr === undefined ? "the PR" : `PR #${pr}`} in time`;
+  return `Timed out waiting for GitHub on ${pr === undefined ? "the PR" : `PR #${pr}`}`;
 }

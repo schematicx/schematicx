@@ -523,7 +523,7 @@ describe("event lines", () => {
     const { entries } = transcriptOf(events);
 
     // Then
-    expect(lineTexts(entries)).toEqual(["Stopped waiting for GitHub: nothing was reported on PR #12 in time"]);
+    expect(lineTexts(entries)).toEqual(["Timed out waiting for GitHub on PR #12"]);
   });
 
   it("Given a retried event without a station When building Then the title lookup gets an empty name", () => {
