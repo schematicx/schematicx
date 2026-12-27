@@ -30,10 +30,10 @@ func behind(pr github.PullRequest) bool {
 const maxBranchUpdates = 3
 
 // updateBranch asks GitHub to bring PR number's branch up to date with its base, pinned to head, records head as the
-// one updated from, with the base and tree of pr's test merge when that merges head, and holds the work item until GitHub has finished with the new head; merge_pr then runs again.
+// one updated from, and holds the work item until GitHub has finished with the new head; merge_pr then runs again.
 // A push that came in after head was read makes GitHub refuse the pinned update, and the work item is held for the
 // checks on the pushed head instead; a conflict with the base is refused as mergeBlocker words it.
-func (s ToolSet) updateBranch(ctx context.Context, number int, head string, pr github.PullRequest) (ToolResult, error) {
+func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (ToolResult, error) {
 	// ctx may be merge_pr's spent time budget; this local read must still run.
 	updates, err := s.branchUpdatesInARow(context.WithoutCancel(ctx))
 	if err != nil {
@@ -49,7 +49,6 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string, pr g
 		return refused(reason + "; the run has failed and nothing was merged. Stop now: end your turn without " +
 			"another tool call."), nil
 	}
-	base, tree := s.testMerge(ctx, head, pr)
 	answer, err := s.runner.Pulls.UpdatePullRequestBranch(s.githubCtx(ctx), s.run.Repo, number, head)
 	switch {
 	case err != nil && ctx.Err() != nil && !spent(ctx):
@@ -73,7 +72,7 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string, pr g
 	}
 	at := s.runner.now()
 	entry, err := NewEntry(KindEvent, EventData{
-		Event: EventBranchUpdated, PR: number, Head: head, Base: base, Tree: tree, At: formatTime(at),
+		Event: EventBranchUpdated, PR: number, Head: head, At: formatTime(at),
 	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
@@ -85,29 +84,6 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string, pr g
 	}
 	return s.holdUntilSettled(ctx, fmt.Sprintf("pull request #%d was behind its base, so merge_pr had GitHub update "+
 		"its branch; the checks on the new head have to finish first", number), branchUpdateHoldShort), nil
-}
-
-// testMerge is the base commit and the tree of GitHub's test merge of head with pr's base, both "" when pr has no
-// test merge of head or it cannot be read. GitHub makes the test merge itself, so its tree is
-// what a clean merge of the two holds, whoever pushes to the branch.
-func (s ToolSet) testMerge(ctx context.Context, head string, pr github.PullRequest) (base, tree string) {
-	if pr.HeadSHA != head || pr.MergeCommitSHA == "" {
-		return "", ""
-	}
-	parents, err := s.runner.Pulls.CommitParents(s.githubCtx(ctx), s.run.Repo, pr.MergeCommitSHA)
-	if err != nil || len(parents) != 2 || !slices.Contains(parents, head) {
-		return "", ""
-	}
-	// pr.BaseSHA may lag the base tip, so it is not compared: an older test merge base fails isCleanMerge's parents.
-	base = parents[0]
-	if base == head {
-		base = parents[1]
-	}
-	tree, err = s.runner.Pulls.CommitTree(s.githubCtx(ctx), s.run.Repo, pr.MergeCommitSHA)
-	if err != nil {
-		return "", ""
-	}
-	return base, tree
 }
 
 // updateRaced reports whether GitHub refused a branch update because the PR's head is no longer the one it was pinned
@@ -172,35 +148,6 @@ func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// factoryUpdatesTo is the heads that a chain of the factory's own branch updates at this station led from to head,
-// latest first: each hold after an update records the head it updated from and, once settled, the head it made. A
-// commit anyone else pushed is no update's result, so it ends the chain.
-func (s ToolSet) factoryUpdatesTo(ctx context.Context, head string) ([]string, error) {
-	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
-	if err != nil {
-		return nil, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
-	}
-	fromOf := map[string]string{}
-	for _, r := range runs {
-		if !isBranchUpdateHold(r, s.station.Name) {
-			continue
-		}
-		update, made, err := s.runner.branchUpdate(ctx, r.ID)
-		if err != nil {
-			return nil, err
-		}
-		from := update.Head
-		if from != "" && made != "" && made != from {
-			fromOf[made] = from
-		}
-	}
-	var chain []string
-	for from, ok := fromOf[head]; ok && !slices.Contains(chain, from); from, ok = fromOf[from] {
-		chain = append(chain, from)
-	}
-	return chain, nil
-}
-
 // failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number
 // or a push that raced one, settled because GitHub never started the checks on the new head in time, so a head nobody
 // checked never merges.
@@ -231,20 +178,4 @@ func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer
 	}
 	return refused(reason + ", so the run has failed and nothing was merged. Stop now: end your turn without " +
 		"another tool call."), true, nil
-}
-
-// updateAfterRefusal updates PR number's branch, pinned to head, after GitHub refused its merge as not up to date. The
-// PR is read first, as the update records its test merge: without one no approval carries over, so a failed read
-// refuses and a mergeability GitHub is still working out holds the work item for the merge state.
-func (s ToolSet) updateAfterRefusal(ctx context.Context, number int, head string) (ToolResult, error) {
-	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
-	if err != nil {
-		return s.readFailed(ctx, err, fmt.Sprintf("pull request #%d", number), fmt.Sprintf("pull request #%d was "+
-			"not merged: GitHub refused it as not up to date with its base, and merge_pr could not read it again "+
-			"before updating its branch", number))
-	}
-	if mergeStateUnknown(pr) {
-		return s.holdForMergeState(ctx, context.WithoutCancel(ctx), number)
-	}
-	return s.updateBranch(ctx, number, head, pr)
 }

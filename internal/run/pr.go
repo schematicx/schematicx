@@ -50,8 +50,6 @@ type Pulls interface {
 	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
 	// CommitTree returns the SHA of the tree of commit sha in repo.
 	CommitTree(ctx context.Context, repo, sha string) (string, error)
-	// CommitParents returns the SHAs of the parents of commit sha in repo, first parent first.
-	CommitParents(ctx context.Context, repo, sha string) ([]string, error)
 	// CreateComment posts body as a comment on issue or PR number in repo.
 	CreateComment(ctx context.Context, repo string, number int, body string) error
 	// ReplyToReviewThread posts body as a reply inside the review thread whose node id is threadID.

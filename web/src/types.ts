@@ -126,8 +126,8 @@ export type RunEntryWire =
   /** `outcome` is the one the agent chose, absent at a station with one exit; `next` is the station it leads to, or "end". */
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string }
-  /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event, `station` the station a skipped event passed over, `head` the head a branch_updated event updated from and a settled event after it found. */
-  | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "threads_open" | "conflict" | "settled" | "closed" | "issue_updated" | "session_not_resumed" | "skipped" | "branch_updated"; pr?: number; station?: string; head?: string; base?: string; tree?: string; at: string }
+  /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event, `station` the station a skipped event passed over, `head` the head a branch_updated event updated from. */
+  | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "threads_open" | "conflict" | "settled" | "closed" | "issue_updated" | "session_not_resumed" | "skipped" | "branch_updated"; pr?: number; station?: string; head?: string; at: string }
   /** What happened to sub-issue `number` of the work item's issue, and when. */
   | { kind: "subissue"; action: SubissueActionWire; number: number; title: string; at: string }
   /** The full text the agent posted as a comment on the work item's PR `pr`, and when. */

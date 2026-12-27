@@ -848,22 +848,6 @@ func TestPullRequest_AnswersTheTitleAndChangedLines(t *testing.T) {
 	}
 }
 
-func TestPullRequest_AnswersGitHubsTestMergeCommit(t *testing.T) {
-	// Given a fake GitHub with PR #12 whose test merge with its base is commit m9
-	fake := &pullGitHub{answer: `{"number":12,"merge_commit_sha":"m9"}`}
-	client := newPullClient(t, fake)
-
-	// When reading PR #12
-	pr, err := client.PullRequest(t.Context(), "acme/widgets", 12)
-	// Then the answer has the test merge commit
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pr.MergeCommitSHA != "m9" {
-		t.Errorf("MergeCommitSHA = %q, want m9", pr.MergeCommitSHA)
-	}
-}
-
 func TestFindPullRequest_AnswersNoChangedLinesWhenGitHubsListLeavesThemOut(t *testing.T) {
 	// Given a fake GitHub whose pulls list gives PR #3 with its title and no line counts, as the list API does
 	fake := &pullGitHub{answer: `[{"number":3,"title":"Fix crash"}]`}

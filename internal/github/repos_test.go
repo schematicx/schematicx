@@ -213,20 +213,3 @@ func TestCommitTree_FailsForACommitGitHubDoesNotHave(t *testing.T) {
 		t.Errorf("err = %v, want a 404 StatusError", err)
 	}
 }
-
-func TestCommitParents_AnswersTheParentsOfTheCommitInOrder(t *testing.T) {
-	// Given a fake GitHub whose merge commit m1 of acme/widgets has parents abc and base1
-	client := newRoutedClient(t, &routedGitHub{routes: map[string]string{
-		"/repos/acme/widgets/git/commits/m1": `{"sha":"m1","tree":{"sha":"t1"},"parents":[{"sha":"abc"},{"sha":"base1"}]}`,
-	}})
-
-	// When reading the parents of m1
-	parents, err := client.CommitParents(t.Context(), "acme/widgets", "m1")
-	// Then they are abc and base1, in that order
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff([]string{"abc", "base1"}, parents); diff != "" {
-		t.Errorf("parents (-want +got):\n%s", diff)
-	}
-}

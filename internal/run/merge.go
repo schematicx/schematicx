@@ -122,7 +122,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return failure, err
 	}
 	if behind(pr) {
-		return s.updateBranch(ctx, number, pr.HeadSHA, pr)
+		return s.updateBranch(ctx, number, pr.HeadSHA)
 	}
 	required, err := s.requiresApproval(runCtx, settings)
 	if err != nil {
@@ -148,12 +148,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			return mergeRefused(fmt.Sprintf("the token's own login could not be read, so an approval of pull request "+
 				"#%d cannot be told apart from the factory's own; nothing was merged. Call merge_pr again", number)), nil
 		}
-		// ctx may be merge_pr's spent time budget; this local read must still run.
-		updatedFrom, err := s.factoryUpdatesTo(context.WithoutCancel(ctx), pr.HeadSHA)
-		if err != nil {
-			return ToolResult{}, err
-		}
-		verdict := verdictOf(reviews, pr.HeadSHA, updatedFrom, s.runner.personApproves(trust), trust.TokenLogin())
+		verdict := verdictOf(reviews, pr.HeadSHA, s.runner.personApproves(trust), trust.TokenLogin())
 		switch verdict {
 		case changesRequestedAtHead:
 			return mergeRefused(fmt.Sprintf("a person requested changes on pull request #%d, so it is not approved",
@@ -327,8 +322,9 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
 				strings.TrimSuffix(answer.Message, ".")))
 		}
+		// GitHub's merge state may still predate the base's move, so the next merge_pr starts over with a fresh read.
 		if headOutOfDate(answer) {
-			return s.updateAfterRefusal(ctx, number, head)
+			return s.holdForMergeState(ctx, context.WithoutCancel(ctx), number)
 		}
 		refusal = mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
 			answer.Status, strings.TrimSuffix(answer.Message, ".")))
@@ -550,7 +546,9 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
-	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r Run) bool { return isMergeStateHold(r, s.station.Name) })
+	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r Run) bool {
+		return isMergeStateHold(r, s.station.Name)
+	})
 	if err != nil {
 		return ToolResult{}, err
 	}
