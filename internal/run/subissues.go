@@ -178,8 +178,8 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	case err != nil && created.Key == "":
 		return refused("create_subissue could not create the issue: " + oneLine(err)), nil
 	case err != nil:
-		return refused(fmt.Sprintf("create_subissue created #%d but could not add it as a sub-issue of #%d: %s. "+
-			"#%d exists on GitHub unlinked; do not file it again.",
+		return refused(fmt.Sprintf("create_subissue created #%d but could not confirm it as a sub-issue of #%d: %s. "+
+			"File the task again if it is still needed, and name #%d in your finish so a person can close or link it.",
 			keyNumber(created.Key), keyNumber(s.run.TicketKey), oneLine(err), keyNumber(created.Key))), nil
 	}
 	number := keyNumber(created.Key)
