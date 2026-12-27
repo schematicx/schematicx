@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 const recordTicketComment = `-- name: RecordTicketComment :exec
@@ -34,11 +35,36 @@ func (q *Queries) RecordTicketComment(ctx context.Context, arg RecordTicketComme
 	return err
 }
 
+const settleTicketComment = `-- name: SettleTicketComment :exec
+UPDATE ticket_comments SET settled_at = ?1
+WHERE ticket_key = ?2 AND kind = ?3 AND markdown_sha256 = ?4
+    AND work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = ?5) AND settled_at IS NULL
+`
+
+type SettleTicketCommentParams struct {
+	SettledAt      sql.NullString
+	TicketKey      string
+	Kind           string
+	MarkdownSha256 string
+	RunID          int64
+}
+
+func (q *Queries) SettleTicketComment(ctx context.Context, arg SettleTicketCommentParams) error {
+	_, err := q.db.ExecContext(ctx, settleTicketComment,
+		arg.SettledAt,
+		arg.TicketKey,
+		arg.Kind,
+		arg.MarkdownSha256,
+		arg.RunID,
+	)
+	return err
+}
+
 const ticketCommentPosted = `-- name: TicketCommentPosted :one
 SELECT EXISTS (
     SELECT 1 FROM ticket_comments
     WHERE ticket_key = ?1 AND kind = ?2 AND markdown_sha256 = ?3
-        AND work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = ?4)
+        AND work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = ?4) AND settled_at IS NULL
 ) AS posted
 `
 

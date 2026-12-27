@@ -884,6 +884,10 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if in.Reason == "" {
 		return refused("reason must say why the sub-issue need not be built."), nil
 	}
+	// Held from the listing to the settled comment, so an overlapping skip sees the sub-issue closed rather than a
+	// settled comment it would post again.
+	unlock := s.runner.lockRef(skipSubissueName + " " + workitem.Ref(s.run.Letter, s.run.Number))
+	defer unlock()
 	tracker, subs, refusal, ok := s.subTasks(ctx, skipSubissueName)
 	if !ok {
 		return refusal, nil
@@ -907,7 +911,8 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
-	problem, err := s.commentOnce(ctx, tracker, sub.Key, "skip", "Skipped: "+in.Reason+"\n\n"+marker)
+	comment := "Skipped: " + in.Reason + "\n\n" + marker
+	problem, err := s.commentOnce(ctx, tracker, sub.Key, "skip", comment)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -917,6 +922,10 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: ticket.Done, Reason: ticket.NotPlanned}); err != nil {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
 			firstLine(err.Error(), err))), nil
+	}
+	// Settled once closed, so a skip after a person reopens the sub-issue posts its reason again, even the same one.
+	if err := s.runner.Store.SettleTicketComment(ctx, s.run.ID, sub.Key, "skip", comment, s.runner.now()); err != nil {
+		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	if err := s.recordSubissue(ctx, SubissueSkipped, sub); err != nil {
 		return ToolResult{}, err

@@ -129,11 +129,12 @@ type Store interface {
 	PullRequestFollowed(ctx context.Context, runID int64) (bool, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
-	// TicketCommentPosted reports whether the comment of kind with markdown on the ticket with key is recorded for run
-	// runID's work item, another markdown being another comment; RecordTicketComment records one, posted at at,
-	// keeping one already recorded.
+	// TicketCommentPosted reports whether the comment of kind with markdown on the ticket with key is recorded and not
+	// settled for run runID's work item, another markdown being another comment; RecordTicketComment records one, posted
+	// at at, keeping one already recorded; SettleTicketComment settles it at at, so the same comment again is a new post.
 	TicketCommentPosted(ctx context.Context, runID int64, key, kind, markdown string) (bool, error)
 	RecordTicketComment(ctx context.Context, runID int64, key, kind, markdown string, at time.Time) error
+	SettleTicketComment(ctx context.Context, runID int64, key, kind, markdown string, at time.Time) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
 	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.

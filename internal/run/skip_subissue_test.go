@@ -344,6 +344,32 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsItsNewReason(t *t
 	}
 }
 
+func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsTheSameReasonAgain(t *testing.T) {
+	// Given acme/widgets#7 with open sub-task #8, which the agent of a failed run skipped and a person then reopened
+	tracker := &refusingTracker{}
+	f := memorySkipFixture(t, tracker)
+	dir := t.TempDir()
+	skipSubissueRun(t, f, skipCall(dir, "first", "skip_subissue", skipArgs(8, "covered by #9")), "exit 1")
+	if err := tracker.SetState(t.Context(), "acme/widgets#8", ticket.StateChange{State: ticket.ToDo}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When G-1 is retried and its agent skips #8 again with the same reason
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	skipSubissueRun(t, f, skipCall(dir, "second", "skip_subissue", skipArgs(8, "covered by #9")))
+
+	// Then #8 has the reason once for each skip
+	want := []string{
+		"Skipped: covered by #9\n\n<!-- schematicx kind=skip ref=G-1 -->",
+		"Skipped: covered by #9\n\n<!-- schematicx kind=skip ref=G-1 -->",
+	}
+	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
+		t.Errorf("comments on #8 (-want +got):\n%s", diff)
+	}
+}
+
 // lookupGatedStore is the run store, except that it counts the lookups of posted ticket comments, closing second once
 // the second has read the store.
 type lookupGatedStore struct {

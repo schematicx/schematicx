@@ -126,8 +126,10 @@ number, which the agent picks a sub-task by, and a tracker that lists sub-tasks 
 skipped or merged sub-task still counts as pending at `finish`.
 
 Not every tracker can refuse a comment posted twice, so the engine keeps its own record of the comments it posted,
-one per kind and text per ticket per work item, and a retried post looks there first. When the tracker took a comment
-but the engine could not record it, a retry may post it again: a double comment is better than a lost one. A listing
+one per kind and text per ticket per work item, and a retried post looks there first. Once the step a comment belongs
+to is done, such as closing a skipped sub-issue, its record is settled: a skip after a person reopened the sub-issue
+posts its reason again, even the same one. When the tracker took a comment but the engine could not record it, a retry
+may post it again: a double comment is better than a lost one. A listing
 such as Started or List may miss a very recent change, so a ticket left out of one is looked for again in the next.
 
 A work item a station's schedule started has no ticket: no ticket is read, no state set and nothing commented.

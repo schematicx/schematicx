@@ -210,6 +210,7 @@ type TicketComment struct {
 	Kind           string
 	MarkdownSha256 string
 	PostedAt       string
+	SettledAt      sql.NullString
 }
 
 type VisitGrant struct {
