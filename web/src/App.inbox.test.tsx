@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Fetcher } from "./api";
 import { createSnapshotApi, type FakeEventStream } from "./fixtures/workItemsStreams";
 import { App } from "./App";
+import { hidePage, showPage } from "./test/visibility";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch, type RouteTable } from "./lib/strictFetch";
 import type { FactoryWire, WorkItemDetailResponse, WorkItemsResponse, WorkItemWire } from "./types";
@@ -20,6 +21,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   window.location.hash = "";
+  showPage();
 });
 
 const silentStreams: StreamFactory = () => ({ onopen: null, onmessage: null, onerror: null, close: () => {} });
@@ -119,6 +121,22 @@ describe("the Inbox", () => {
     await screen.findByTestId("page-inbox");
     expect(listedInboxRows().sort()).toEqual(["inbox-row-C-1", "inbox-row-C-2"]);
     expect(window.location.hash).toBe("#inbox");
+  });
+
+  it("Given a hidden tab titled with one waiting work item When another starts to wait and a minute passes Then the title counts two", async () => {
+    // Given
+    const items = [item("C-1", { status: "failed" }), item("C-2")];
+    await open("#work-items", items);
+    sendSnapshot();
+    await waitFor(() => expect(document.title).toBe("(1) Factory"));
+    act(() => hidePage());
+
+    // When
+    items[1] = item("C-2", { status: "needs-input" });
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    // Then
+    await waitFor(() => expect(document.title).toBe("(2) Factory"));
   });
 
   it("Given a waiting work item When #inbox opens Then the page shows one top bar, titled Inbox", async () => {
