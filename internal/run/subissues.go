@@ -675,8 +675,8 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err != nil || problem != "" {
 		return refused(problem), err
 	}
-	worktree := s.worktree()
-	if !occupied(worktree) {
+	worktreeDir := s.worktree()
+	if !worktree.Occupied(worktreeDir) {
 		return refused(mergeSubissueName + " needs the work item's worktree, which is not there."), nil
 	}
 	clone, ok := s.runner.repo(s.run.Repo)
@@ -684,7 +684,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktree, spawn.Branch,
+	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktreeDir, spawn.Branch,
 		sub)
 	if err != nil {
 		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil
@@ -776,7 +776,7 @@ func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktre
 	subtaskMerge, error,
 ) {
 	number := keyNumber(sub.Key)
-	unlock, err := lockClone(ctx, clone)
+	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return subtaskMerge{}, err
 	}

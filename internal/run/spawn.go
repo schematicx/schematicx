@@ -297,18 +297,18 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 		commit, err = r.lockedSpawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
 	}
 	if err == nil {
-		err = r.clearLeftoverFolder(runCtx, clone, worktreeDir, log)
+		err = clearWorktreePath(runCtx, clone, worktreeDir, log)
 	}
 	if err == nil {
-		worktreeExisted := occupied(worktreeDir)
+		worktreeExisted := worktree.Occupied(worktreeDir)
 		var out string
-		out, err = addSpawnCheckout(runCtx, clone, worktreeDir, branch, commit)
+		out, err = worktree.AddSpawnCheckout(runCtx, clone, worktreeDir, branch, commit)
 		if err != nil {
 			log.Error("add spawn worktree", "err", err, "output", out)
-			if !errors.Is(err, errCloneBusy) {
-				r.undoAdd(ctx, addition{
-					clone: clone, branch: branch, worktree: worktreeDir, branchExisted: branch == "" || branchExisted,
-					worktreeExisted: worktreeExisted,
+			if !errors.Is(err, worktree.ErrCloneBusy) {
+				r.revertAdd(ctx, worktree.Addition{
+					Clone: clone, Branch: branch, Worktree: worktreeDir, BranchExisted: branch == "" || branchExisted,
+					WorktreeExisted: worktreeExisted,
 				}, log)
 			}
 			err = errors.New(worktree.FirstLine(out, err))
@@ -328,7 +328,7 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 
 // lockedSpawnSource is spawnSource holding the clone's lock, which the spawner's run holds while removing its worktree.
 func (r *Runner) lockedSpawnSource(ctx context.Context, clone, ref, spawnerWorktree string) (string, error) {
-	unlock, err := lockClone(ctx, clone)
+	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return "", err
 	}
@@ -357,24 +357,6 @@ func (r *Runner) spawnSource(ctx context.Context, clone, ref, spawnerWorktree st
 		return "", errors.New(worktree.FirstLine(out, err))
 	}
 	return strings.TrimSpace(out), nil
-}
-
-// addSpawnCheckout adds worktree in clone, one git call in the clone at a time: on branch, made at commit when commit
-// is not "", or with commit detached when branch is "".
-func addSpawnCheckout(ctx context.Context, clone, worktreeDir, branch, commit string) (string, error) {
-	unlock, err := lockClone(ctx, clone)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-	switch {
-	case branch == "":
-		return worktree.Git(ctx, clone, "worktree", "add", "--detach", worktreeDir, commit)
-	case commit == "":
-		return worktree.Git(ctx, clone, "worktree", "add", worktreeDir, branch)
-	default:
-		return worktree.Git(ctx, clone, "worktree", "add", "-b", branch, worktreeDir, commit)
-	}
 }
 
 // spawnerName is how the agent at station numbered number reads to people, such as "Build (1)".
