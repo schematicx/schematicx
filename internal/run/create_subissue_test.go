@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
@@ -146,7 +147,7 @@ func TestCreateSubissue_AnswersAnExistingSubIssueWithTheSameTitleWithoutCreating
 	}
 }
 
-func TestCreateSubissue_RefusesA13thTask(t *testing.T) {
+func TestCreateSubissue_FilesA13thTask(t *testing.T) {
 	t.Parallel()
 
 	// Given issue #7 with 12 sub-issues
@@ -157,15 +158,46 @@ func TestCreateSubissue_RefusesA13thTask(t *testing.T) {
 	gh := newSubIssuesGitHub(titles...)
 	f := planFixture(t, gh)
 
-	// When the agent creates a 13th
+	// When the agent creates "One more"
 	answers := createSubissueRun(t, f, subissueArgs("One more"))
 
-	// Then it is refused as a full plan and nothing is created
-	if !answers[0].IsError || !strings.HasPrefix(answers[0].Content[0].Text, "The plan already has 12 tasks") {
-		t.Errorf("answer = %+v, want a refusal starting The plan already has 12 tasks", answers[0])
+	// Then it is created as #20 and linked to #7 by its id, as any other task is
+	if answers[0].IsError || !strings.Contains(answers[0].Content[0].Text, "Created sub-issue #20") {
+		t.Errorf("answer = %+v, want Created sub-issue #20", answers[0])
 	}
-	if posts := gh.posts(); len(posts) != 0 {
-		t.Errorf("POSTs = %v, want none", posts)
+	var got []string
+	for _, p := range gh.posts() {
+		got = append(got, p.Path)
+	}
+	want := []string{"/repos/acme/widgets/issues", "/repos/acme/widgets/issues/7/sub_issues"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("POSTs (-want +got):\n%s", diff)
+	}
+	var link struct {
+		SubIssueID int64 `json:"sub_issue_id"`
+	}
+	if err := json.Unmarshal([]byte(gh.posts()[1].Body), &link); err != nil || link.SubIssueID != 1020 {
+		t.Errorf("sub_issues body = %s, want sub_issue_id 1020", gh.posts()[1].Body)
+	}
+}
+
+func TestCreateSubissue_SaysGitHubRefusedTheLinkAndNamesTheCreatedIssue(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with one sub-issue, and GitHub refusing more with a multiline 422 "Sub-issue limit reached"
+	gh := newSubIssuesGitHub("Existing task")
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Sub-issue limit reached"}
+	f := planFixture(t, gh)
+
+	// When the agent creates a task
+	answer := createSubissueRun(t, f, subissueArgs("Add the label"))[0]
+
+	// Then the answer is an error naming the created #20, the parent #7 and GitHub's message, and allows one retry
+	text := answer.Content[0].Text
+	if !answer.IsError || !strings.Contains(text, "created #20") || !strings.Contains(text, "#7") ||
+		!strings.Contains(text, "Sub-issue limit reached") || !strings.Contains(text, "File the task again once.") ||
+		!strings.Contains(text, "If that fails too, stop the run") {
+		t.Errorf("answer = %+v, want an error naming #20, #7 and Sub-issue limit reached, allowing one retry", answer)
 	}
 }
 
