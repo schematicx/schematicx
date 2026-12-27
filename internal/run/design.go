@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates DesignFetcher and FactoryTools.fetchDesign of the old engine at 723c29a5.
@@ -88,9 +90,9 @@ func (f designFetcher) prepare(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Join(f.worktree, designDir), 0o750); err != nil {
 		return fmt.Errorf("could not make the design folder: %w", err)
 	}
-	out, err := git(ctx, f.worktree, "rev-parse", "--git-path", "info/exclude")
+	out, err := worktree.Git(ctx, f.worktree, "rev-parse", "--git-path", "info/exclude")
 	if err != nil {
-		return fmt.Errorf("could not find info/exclude: %s", firstLine(out, err))
+		return fmt.Errorf("could not find info/exclude: %s", worktree.FirstLine(out, err))
 	}
 	exclude := strings.TrimSpace(out)
 	if !filepath.IsAbs(exclude) {

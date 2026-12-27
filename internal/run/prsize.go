@@ -237,7 +237,7 @@ func gitLimited(ctx context.Context, dir string, args ...string) (string, error)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
 	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = drainDelay
+	cmd.WaitDelay = process.DrainDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
