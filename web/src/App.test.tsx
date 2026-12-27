@@ -7,6 +7,7 @@ import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
 import type { WorkItemDetailResponse, WorkItemEventWire, WorkItemWire, WorkItemsResponse } from "./types";
 import { settle } from "./test/settle";
+import { hidePage, showPage } from "./test/visibility";
 
 const TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
 
@@ -14,6 +15,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   window.location.hash = "";
+  showPage();
 });
 
 // Event streams stay silent unless the test passes its own.
@@ -553,6 +555,53 @@ test("Given a work item's page When the stream says it moved on Then the page as
   await waitFor(() => expect(timelineRows()).toHaveLength(2));
   expect(bannerTitle()).toBe("Review is running");
   expect(screen.getByRole("button", { name: "Open Review" })).toBeTruthy();
+});
+
+test("Given a work item's page with its streams open When the page is hidden Then both streams close and none opens while hidden", async () => {
+  // Given
+  window.location.hash = "#work-item/w-2";
+  const streams = fakeStreams();
+  const listStreams: FakeEventStream[] = [];
+  const fetcher = strictFetch({ ...workItems(), "GET /api/work-items/w-2": runningItem() });
+  render(<App api={createSnapshotApi(fetcher, streams.factory, listStreams)} />);
+  await screen.findByTestId("tl-agent-build-1");
+  streams.open();
+  await waitFor(() => expect(listStreams).toHaveLength(1));
+
+  // When
+  act(() => hidePage());
+  await settle();
+
+  // Then
+  expect([streams.urls(), streams.latestClosed()]).toEqual([["/api/work-items/w-2/events"], true]);
+  expect(listStreams.map((stream) => stream.closed)).toEqual([true]);
+});
+
+test("Given a work item's page hidden while the item moved on When the page is shown Then it gives the new station", async () => {
+  // Given
+  window.location.hash = "#work-item/w-2";
+  const streams = fakeStreams();
+  const build1 = { ...RUNNING_ITEM.agents[0]!, status: "done" as const, endedAt: "2026-12-03T14:30:00Z" };
+  const review = { station: "Review", number: 1, status: "running" as const, startedAt: "2026-12-03T14:30:00Z", provider: "claude" as const };
+  const moved: WorkItemDetailResponse = { ...RUNNING_ITEM, station: "Review", seq: 2, agents: [build1, review] };
+  let answer = RUNNING_ITEM;
+  renderApp(
+    { "GET /api/session": { status: 204 }, "GET /api/work-items/w-2": () => ({ status: 200, body: answer }) },
+    streams.factory,
+  );
+  await screen.findByTestId("tl-agent-build-1");
+  streams.open();
+  await waitFor(() => expect(bannerTitle()).toBe("Build is running"));
+  act(() => hidePage());
+  answer = moved;
+
+  // When
+  act(() => showPage());
+  streams.open();
+
+  // Then
+  await waitFor(() => expect(bannerTitle()).toBe("Review is running"));
+  expect(streams.urls()).toEqual(["/api/work-items/w-2/events", "/api/work-items/w-2/events"]);
 });
 
 test("Given a visit queued at a move When its run starts Then the Timeline shows when it started", async () => {

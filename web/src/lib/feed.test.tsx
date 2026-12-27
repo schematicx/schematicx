@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import { followFactory, openFeed, useFeed, type EventStream, type Follow, type Probe, type Stream } from "./feed";
 import type { WorkItemsResponse, WorkItemWire } from "../types";
 import { settle } from "../test/settle";
+import { hidePage, showPage } from "../test/visibility";
 
 function fakeStream() {
   const stream = { onopen: null, onmessage: null, onerror: null, closes: 0, close: () => (stream.closes += 1) };
@@ -94,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  showPage();
 });
 
 describe("useFeed", () => {
@@ -394,5 +396,51 @@ describe("useFeed", () => {
 
     // Then
     expect(result.current.offline).toBe(true);
+  });
+
+  it("Given a followed feed When the page is hidden Then the stream closes and no other opens however long it stays hidden", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+
+    // When
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(60_000));
+
+    // Then
+    expect(streams.map((stream) => stream.closed)).toEqual([true]);
+    expect(served).toEqual([]);
+  });
+
+  it("Given a feed whose stream closed When the page is hidden before the retry Then no stream is opened again", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+    streams[0]!.readyState = 2;
+    streams[0]?.emit("error");
+
+    // When
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(60_000));
+
+    // Then
+    expect(streams).toHaveLength(1);
+    expect(served).toEqual([]);
+  });
+
+  it("Given a feed hidden after its snapshot When the page is shown again Then the snapshot is kept until the new stream's one replaces it", () => {
+    // Given
+    const follow = unasked();
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]?.emit("work-items", snapshot("before"));
+    act(() => hidePage());
+
+    // When
+    act(() => showPage());
+    const kept = result.current.snapshot?.items[0]?.title;
+    streams[1]?.emit("work-items", snapshot("after"));
+
+    // Then
+    expect([kept, result.current.snapshot?.items[0]?.title]).toEqual(["before", "after"]);
   });
 });

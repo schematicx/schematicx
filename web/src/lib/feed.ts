@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WorkItemsResponse } from "../types";
+import { usePageVisible } from "./visibility";
 import { parseJson, readJson } from "./wireJson";
 
 /** The part of the browser's EventSource a feed uses. */
@@ -172,19 +173,21 @@ interface Held extends Feed {
 }
 
 // A new factory key reconnects and drops the snapshot of the previous one at once; a null key follows nothing, while
-// an undefined one follows every factory.
+// an undefined one follows every factory. A hidden page follows nothing but keeps its snapshot, so that background tabs
+// hold no connection (a browser allows six per address over HTTP/1.1); the stream's first event catches up on return.
 export function useFeed(factoryKey: string | null | undefined, follow: Follow): Feed {
   const [held, setHeld] = useState<Held>({ key: factoryKey, ...NO_FEED });
+  const visible = usePageVisible();
 
   useEffect(() => {
-    if (factoryKey === null) return;
+    if (factoryKey === null || !visible) return;
     const kept = (f: Held) => (f.key === factoryKey ? f : { key: factoryKey, ...NO_FEED });
     return follow(factoryKey, {
       onSnapshot: (snapshot) => setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false }),
       onSignedOut: () => setHeld((f) => ({ ...kept(f), signedOut: true })),
       onOffline: () => setHeld((f) => ({ ...kept(f), offline: true })),
     });
-  }, [factoryKey, follow]);
+  }, [factoryKey, follow, visible]);
 
   return held.key === factoryKey && factoryKey !== null ? { snapshot: held.snapshot, signedOut: held.signedOut, offline: held.offline } : NO_FEED;
 }
