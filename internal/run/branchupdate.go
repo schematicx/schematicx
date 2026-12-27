@@ -159,8 +159,8 @@ func (s ToolSet) holdsInARow(ctx context.Context, counted func(Run, string) bool
 }
 
 // failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number
-// or a push that raced one, settled because GitHub did not report the new head, its merge state or its checks in time,
-// so a head nobody checked never merges.
+// or a push that raced one, settled because GitHub did not report the new head or its first check in time, so a head
+// nobody checked never merges.
 func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer ToolResult, failed bool, err error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
