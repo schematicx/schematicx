@@ -1,8 +1,9 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-// Headless Chromium reports every tab as visible, so a background tab is made hidden the way a browser shows it.
+// Headless Chromium may report a background tab as visible; such a tab is made hidden the way a browser shows it.
 function hideTab() {
+  if (document.visibilityState !== "visible") return;
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
   Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
   document.dispatchEvent(new Event("visibilitychange"));
@@ -21,14 +22,16 @@ test("Many tabs: Given seven hidden tabs of the same engine, two of them on M-1'
   const { items } = await (await page.request.get(`${engine.url}api/work-items`)).json();
   const merged = items.find((item) => item.title === title);
   const hashes = ["#issues", "#overview", "#issues", "#overview", "#issues", `#work-item/${merged.id}`, `#work-item/${merged.id}`];
-  const tabs = [];
-  for (const hash of hashes) {
-    const tab = await page.context().newPage();
-    await tab.addInitScript(hideTab);
-    tabs.push(tab);
-    // Not awaited: on a client that keeps its streams while hidden, the later tabs never get a connection to load.
-    void tab.goto(`${engine.url}${hash}`).catch(() => {});
-  }
+  // On a client that keeps its streams while hidden, the later tabs never get a connection to load, and this fails.
+  await Promise.all(
+    hashes.map(async (hash) => {
+      const tab = await page.context().newPage();
+      await tab.addInitScript(hideTab);
+      await tab.goto(`${engine.url}${hash}`);
+      await expect(tab.getByTestId("inbox-tile")).toBeVisible();
+      if (hash.startsWith("#work-item/")) await expect(tab.getByTestId("page-ticket")).toBeVisible();
+    }),
+  );
   await page.bringToFront();
 
   // When
