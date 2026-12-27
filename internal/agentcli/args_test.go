@@ -1,10 +1,12 @@
-package run
+package agentcli_test
 
 import (
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/agentcli"
 )
 
 func TestCodexArgs_ResumesTheThreadBeforeTheStdinPrompt(t *testing.T) {
@@ -14,7 +16,7 @@ func TestCodexArgs_ResumesTheThreadBeforeTheStdinPrompt(t *testing.T) {
 	url, limit, model, thread := "http://127.0.0.1:4600/mcp/abc", 90*time.Second, "gpt-5-codex", "t-1"
 
 	// When building codex's arguments
-	got := codexArgs(url, limit, model, thread)
+	got := agentcli.CodexArgs(url, limit, model, thread)
 
 	// Then the flags come first, then resume and the thread, then - for the prompt on stdin
 	want := []string{
