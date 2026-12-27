@@ -2030,13 +2030,6 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 	return config.Repo{}, false
 }
 
-// serves answers the repo (owner/repo) of a ticket key such as owner/repo#12, and whether the config holds it.
-func (r *Runner) serves(key string) (string, bool) {
-	repo := key[:max(strings.LastIndexByte(key, '#'), 0)]
-	_, ok := r.repo(repo)
-	return repo, ok && repo != ""
-}
-
 // hasBranch reports whether branch exists in clone; its error means git could not tell.
 func hasBranch(ctx context.Context, clone, branch string) (bool, error) {
 	out, err := git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)

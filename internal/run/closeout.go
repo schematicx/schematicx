@@ -9,7 +9,7 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks done as completed, when w moves to End in a
+// closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done as completed, when w moves to End in a
 // factory with a merge station and its PR, stored with run runID, is merged, whether the factory or a person merged it
 // and whichever station w ends from. Like the moves, the tracker only mirrors the store, so a failing call is logged
 // and swallowed. The branch is kept. Call it outside lockRef.
@@ -35,8 +35,8 @@ func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID i
 		if sub.State == ticket.Done {
 			continue
 		}
-		if repo, served := r.serves(sub.Key); !served {
-			log.Warn("leave open a sub-task in a repo the factory doesn't serve", "sub_task", sub.Key, "repo", repo)
+		if !sameRepo(sub.Key, w.Ticket.Key) {
+			log.Warn("leave open a sub-task in another repo than its parent's", "sub_task", sub.Key)
 			continue
 		}
 		if err := r.Tickets.SetState(ctx, sub.Key, done); err != nil {

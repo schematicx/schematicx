@@ -83,49 +83,42 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []ti
 	return s.runner.Tickets, subs, ToolResult{}, true
 }
 
-// subTask is the sub-task of subs numbered number, or a refusal when there is none, or when sub-tasks in several repos
-// share the number, as a write to either could reach the wrong one.
-func (s ToolSet) subTask(subs []ticket.Ticket, number int) (ticket.Ticket, ToolResult, bool) {
-	var matches []ticket.Ticket
+// subTask is the sub-task of subs numbered number in the repo of the work item's ticket, or tool's refusal when there is
+// none there. Numbers name sub-tasks only within that repo, so one in another repo is refused by its key and never
+// written to.
+func (s ToolSet) subTask(tool string, subs []ticket.Ticket, number int) (ticket.Ticket, ToolResult, bool) {
+	var elsewhere string
 	for _, sub := range subs {
-		if keyNumber(sub.Key) == number {
-			matches = append(matches, sub)
+		if keyNumber(sub.Key) != number {
+			continue
 		}
+		if s.inTicketRepo(sub.Key) {
+			return sub, ToolResult{}, true
+		}
+		elsewhere = sub.Key
 	}
-	switch len(matches) {
-	case 0:
-		return ticket.Ticket{}, refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", number,
-			keyNumber(s.run.TicketKey))), false
-	case 1:
-		return matches[0], ToolResult{}, true
+	parent := keyNumber(s.run.TicketKey)
+	if elsewhere != "" {
+		return ticket.Ticket{}, refused(fmt.Sprintf("%s refuses %s: it lives in another repo than #%d, and only "+
+			"sub-issues in the issue's own repo are built, so nothing is written to it.", tool, elsewhere, parent)), false
 	}
-	keys := make([]string, len(matches))
-	for i, sub := range matches {
-		keys[i] = sub.Key
-	}
-	return ticket.Ticket{}, refused(fmt.Sprintf("#%d names several sub-issues of #%d: %s. Nothing is written to any; "+
-		"a person must unlink all but one of them.", number, keyNumber(s.run.TicketKey), strings.Join(keys, ", "))), false
+	return ticket.Ticket{}, refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", number, parent)), false
 }
 
-// servedSubTask is subTask, or tool's refusal when the sub-task lives in a repo the factory doesn't serve, which the
-// engine never writes to.
-func (s ToolSet) servedSubTask(tool string, subs []ticket.Ticket, number int) (ticket.Ticket, ToolResult, bool) {
-	sub, refusal, ok := s.subTask(subs, number)
-	if !ok {
-		return sub, refusal, false
-	}
-	if repo, served := s.runner.serves(sub.Key); !served {
-		return ticket.Ticket{}, refused(fmt.Sprintf("%s refuses #%d: it lives in %s, a repo this factory doesn't serve, "+
-			"so nothing is written there.", tool, number, repo)), false
-	}
-	return sub, ToolResult{}, true
+// inTicketRepo reports whether the ticket key names a ticket in the repo of the work item's ticket.
+func (s ToolSet) inTicketRepo(key string) bool {
+	return sameRepo(key, s.run.TicketKey)
+}
+
+// sameRepo reports whether ticket keys a and b, such as owner/repo#12, are in one repo; GitHub ignores case in it.
+func sameRepo(a, b string) bool {
+	repoOf := func(key string) string { return key[:max(strings.LastIndexByte(key, '#'), 0)] }
+	return strings.EqualFold(repoOf(a), repoOf(b))
 }
 
 // subTaskName is #<n> for a sub-task in the repo of the work item's ticket, and the whole key for one in another repo.
 func (s ToolSet) subTaskName(key string) string {
-	repo, _ := s.runner.serves(key)
-	ticketRepo, _ := s.runner.serves(s.run.TicketKey)
-	if !strings.EqualFold(repo, ticketRepo) {
+	if !s.inTicketRepo(key) {
 		return key
 	}
 	return "#" + strconv.Itoa(keyNumber(key))
@@ -161,7 +154,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		if !slices.ContainsFunc(subs, func(sub ticket.Ticket) bool { return keyNumber(sub.Key) == n }) {
 			return refused(fmt.Sprintf("blocked_by #%d is not a sub-issue of #%d.", n, keyNumber(s.run.TicketKey))), nil
 		}
-		blocker, refusal, ok := s.subTask(subs, n)
+		blocker, refusal, ok := s.subTask(createSubissueName, subs, n)
 		if !ok {
 			return refusal, nil
 		}
@@ -439,17 +432,18 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	doneLabel := s.subissueDoneLabel()
 	lines := make([]string, 0, len(subs))
 	for _, sub := range subs {
-		lines = append(lines, fmt.Sprintf("#%d [%s] %s", keyNumber(sub.Key), progressOf(sub, doneLabel, merged),
+		lines = append(lines, fmt.Sprintf("%s [%s] %s", s.subTaskName(sub.Key), s.progressOf(sub, doneLabel, merged),
 			tagEscaper.Replace(sub.Title)))
 	}
 	return ToolResult{Text: strings.Join(lines, "\n")}, nil
 }
 
 // progressOf is sub's progress, merged, skipped or todo, given the factory's done label and the sub-issue numbers that
-// commits of the work item's branch name.
-func progressOf(sub ticket.Ticket, doneLabel string, merged map[int]bool) string {
+// commits of the work item's branch name. A sub-issue in another repo than the ticket's is never merged: trailers name
+// numbers only, and no tool labels it.
+func (s ToolSet) progressOf(sub ticket.Ticket, doneLabel string, merged map[int]bool) string {
 	switch {
-	case slices.Contains(sub.Labels, doneLabel) || merged[keyNumber(sub.Key)]:
+	case s.inTicketRepo(sub.Key) && (slices.Contains(sub.Labels, doneLabel) || merged[keyNumber(sub.Key)]):
 		return progressMerged
 	case sub.State == ticket.Done:
 		return progressSkipped
@@ -530,7 +524,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if !ok {
 		return refusal, nil
 	}
-	sub, refusal, ok := s.servedSubTask(startSubissueName, subs, in.Number)
+	sub, refusal, ok := s.subTask(startSubissueName, subs, in.Number)
 	if !ok {
 		return refusal, nil
 	}
@@ -539,7 +533,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err != nil {
 		return refused(startSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
 	}
-	switch progressOf(sub, s.subissueDoneLabel(), merged) {
+	switch s.progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
 		return ToolResult{Text: fmt.Sprintf("#%d is already merged; nothing to build.", number)}, nil
 	case progressSkipped:
@@ -590,13 +584,13 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 		return refusal + "; could not read the work item's branch: " + firstLine(err.Error(), err)
 	}
 	doneLabel := s.subissueDoneLabel()
-	var todo, unserved []string
+	var todo, elsewhere []string
 	for _, sub := range subs {
-		if progressOf(sub, doneLabel, merged) != progressTodo {
+		if s.progressOf(sub, doneLabel, merged) != progressTodo {
 			continue
 		}
-		if _, served := s.runner.serves(sub.Key); !served {
-			unserved = append(unserved, sub.Key)
+		if !s.inTicketRepo(sub.Key) {
+			elsewhere = append(elsewhere, sub.Key)
 			continue
 		}
 		todo = append(todo, s.subTaskName(sub.Key))
@@ -606,8 +600,9 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 		parts = append(parts, "Sub-issues still to build: "+strings.Join(todo, ", ")+". Build, merge or skip each "+
 			"before finish.")
 	}
-	if len(unserved) > 0 {
-		parts = append(parts, "Open sub-issues in a repo this factory doesn't serve: "+strings.Join(unserved, ", ")+
+	if len(elsewhere) > 0 {
+		parts = append(parts, "Open sub-issues in another repo than #"+strconv.Itoa(keyNumber(s.run.TicketKey))+": "+
+			strings.Join(elsewhere, ", ")+
 			". No tool writes there: a person must close each or unlink it from #"+
 			strconv.Itoa(keyNumber(s.run.TicketKey))+" before finish.")
 	}
@@ -654,7 +649,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if !ok {
 		return refusal, nil
 	}
-	sub, refusal, ok := s.servedSubTask(mergeSubissueName, subs, in.Number)
+	sub, refusal, ok := s.subTask(mergeSubissueName, subs, in.Number)
 	if !ok {
 		return refusal, nil
 	}
@@ -664,7 +659,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(mergeSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
 	}
 	doneLabel := s.subissueDoneLabel()
-	switch progressOf(sub, doneLabel, merged) {
+	switch s.progressOf(sub, doneLabel, merged) {
 	case progressSkipped:
 		return refused(fmt.Sprintf("#%d was skipped, which is final; it cannot be merged.", number)), nil
 	case progressMerged:
@@ -888,7 +883,7 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if !ok {
 		return refusal, nil
 	}
-	sub, refusal, ok := s.servedSubTask(skipSubissueName, subs, in.Number)
+	sub, refusal, ok := s.subTask(skipSubissueName, subs, in.Number)
 	if !ok {
 		return refusal, nil
 	}
@@ -897,7 +892,7 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err != nil {
 		return refused(skipSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
 	}
-	switch progressOf(sub, s.subissueDoneLabel(), merged) {
+	switch s.progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
 		return refused(fmt.Sprintf("#%d is already merged, so it cannot be skipped.", number)), nil
 	case progressSkipped:

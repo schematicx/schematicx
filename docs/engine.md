@@ -121,6 +121,9 @@ cannot show is not set and not logged, and a tool that needs the operation tells
 support it. Text the engine hands a tracker, such as a comment or a sub-task's text, is Markdown, which the tracker
 converts to its own format; GitHub shows it as it is.
 
+Sub-tasks count only in the ticket's own repo, where a number names exactly one; a sub-task in another repo is refused
+by every tool and named by `finish` while it is open (#680 brings them back, with full keys).
+
 Two limits stay for now, until the first tracker that has them (#679): the engine expects a ticket's key to end in a
 number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
 skipped or merged sub-task still counts as pending at `finish`.
@@ -613,10 +616,9 @@ is stored only; the engine does not run it.
 **Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
 work item has none. When a work item reaches `end` with its PR merged, in a factory with a merge station, whether
 `merge_pr` or a person merged the PR and whether it ends from the merge station or a later one, the engine closes its
-issue and each of its open sub-issues in a repo the factory serves, in the repo each lives in, as completed, and the
-issue gets `factory:done`. A sub-issue in a repo the factory doesn't serve stays open and is logged, as the engine
-writes nothing there. The
-branch is kept. Like the station labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
+issue and each of its open sub-issues in the issue's own repo as completed, and the issue gets `factory:done`. A
+sub-issue in another repo stays open and is logged, as the engine writes nothing there. The branch is kept. Like the
+station labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
 
 ## Returning to a resume station
 
