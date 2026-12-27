@@ -761,3 +761,54 @@ func TestMergePR_WaitsForANewApprovalWhenAMergeWithTheUpdatesParentsAndOtherCont
 	// Then the approval of abc does not count for amd1: nothing merged and G-1 is held for person_approval
 	assertHeldForApproval(t, f, gh, answer)
 }
+
+func TestMergePR_KeepsTheApprovalWhenThePullRequestsBaseSHAIsOlderThanTheBaseBranch(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, the base branch moved to base2 while GitHub's base.sha of the PR still names
+	// the older base, merge_pr updated the behind branch to upd1 with base2, and the checks on upd1 passed
+	f, gh := approvedBehindFixture(t)
+	gh.setBaseTip("base2")
+	updateAndSettle(t, f, gh)
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then PR #5 merged pinned to upd1 with no new approval
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "upd1"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergePR_KeepsTheApprovalWhenGitHubHadNoMergeStateRightAfterRefusingTheMergeAsNotUpToDate(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, which read clean, GitHub refused its merge as not up to date and then read
+	// its mergeability as unknown with no test merge, held merge_pr for the merge state, and then read it as behind
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.merges = []mergeReply{
+		{http.StatusMethodNotAllowed, "Head branch is not up to date with the base branch"},
+		{http.StatusOK, "Pull Request successfully merged"},
+	}
+	gh.afterRefusal = map[string]any{"mergeable": nil, "mergeable_state": "unknown", "merge_commit_sha": nil}
+	mergeRunOnce(t, f)
+	gh.setPull(behindPull())
+	checkWaits(t, f.runner)
+	updateAndSettle(t, f, gh)
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then PR #5 merged pinned to upd1 on alice's approval of abc
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+	want := []map[string]string{{"merge_method": "squash", "sha": "abc"}, {"merge_method": "squash", "sha": "upd1"}}
+	if diff := cmp.Diff(want, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+}

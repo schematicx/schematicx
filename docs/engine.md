@@ -520,8 +520,10 @@ merge of the two: its parents are the head updated from and the base GitHub's te
 its tree is that test merge's tree. GitHub makes the test merge (the PR's `merge_commit_sha`) itself, so a commit
 anyone else pushed, also one pushed during the hold and one with the same parents and other content, is no update's
 result: it ends the chain and needs a new approval as before. A base that moves again during the hold keeps the chain,
-as the base is the one the update merged, not the one at the end of the hold. An update for whose head and base GitHub
-had no test merge ends it, which is on the safe side; requested changes still count only on
+as the base is the one the update merged, not the one at the end of the hold. The test merge's base is not compared
+with the PR's `base.sha`, which GitHub may leave at an older base until the next push: a test merge of an older base
+than the update merges fails the parent comparison, on the safe side. An update for whose head GitHub had no test
+merge ends the chain, also on the safe side; requested changes still count only on
 the head. Whether such an approval is still there is GitHub's to say. With dismiss stale approvals on, GitHub
 "records the state of the diff at the point when a pull request is approved", and dismisses the approval as stale "if
 the diff changes from this state (for example, because a contributor ... clicks **Update branch** ...)", and also "if
@@ -576,9 +578,11 @@ GitHub refuses to merge a PR whose branch is behind its base, and reads its `mer
 conflict and mergeability gates and before the approval gate, `merge_pr` asks GitHub to update a behind PR's branch
 (`PUT /repos/{repo}/pulls/{n}/update-branch`, pinned with `expected_head_sha` to the head it read), merges nothing, and
 on GitHub's 202 records the head it updated from in a `{ event: "branch_updated", head, base, tree }` entry, with
-the base commit and the tree of GitHub's test merge of that head when it merges the PR's base, and ends the run held
+the base commit and the tree of GitHub's test merge of that head, and ends the run held
 for `pr_settled`, its finish short `waits for checks after update`. A merge GitHub refuses with 405 because the head
-branch is not up to date does the same. That hold judges the new head, not the old one: it settles once the PR's head
+branch is not up to date does the same after it reads the PR again for its test merge: a failed read refuses the
+merge and updates nothing, and a mergeability GitHub is still working out holds the work item as the mergeability gate
+does, so the update after that hold records the test merge and an approval can carry over. That hold judges the new head, not the old one: it settles once the PR's head
 is no longer the head it updated from, GitHub reports its mergeability, and the new head has checks of which none still
 runs, and it settles with `{ event: "settled", head }`, the head the update made, read as such only when its parents
 are the head updated from and the recorded base and its tree is the recorded tree; another head, such as one pushed during the hold, settles it without
