@@ -345,7 +345,7 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTime(t *testing.T) {
 	answer := mergeRunOnce(t, f)
 
 	// Then the run failed saying what GitHub did not report after the update, and nothing was merged
-	want := "GitHub reported no new head, merge state or checks for pull request #5 within 10 minutes of its branch update"
+	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
@@ -375,7 +375,7 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTimeEvenWhileTheMerg
 	mergeRunOnce(t, f)
 
 	// Then the run failed saying what GitHub did not report after the update, rather than holding again
-	want := "GitHub reported no new head, merge state or checks for pull request #5 within 10 minutes of its branch update"
+	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
@@ -399,7 +399,7 @@ func TestMergePR_FailsTheRunWithoutBlamingTheChecksWhenTheUpdatedHeadsMergeState
 	mergeRunOnce(t, f)
 
 	// Then the run failed naming the merge state among what GitHub did not report, not saying the checks never ran
-	want := "GitHub reported no new head, merge state or checks for pull request #5 within 10 minutes of its branch update"
+	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
@@ -510,7 +510,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTime(t *testing.T) {
 	mergeRunOnce(t, f)
 
 	// Then the run failed saying what GitHub did not report for the pushed head, and nothing merged
-	want := "GitHub reported no merge state or checks for the head pushed to pull request #5 within 10 minutes"
+	want := "timed out after 10 minutes waiting for GitHub on the head pushed to pull request #5"
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
@@ -537,7 +537,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTimeEvenWhileTheMerge
 	mergeRunOnce(t, f)
 
 	// Then the run failed saying what GitHub did not report for the pushed head, rather than holding again
-	want := "GitHub reported no merge state or checks for the head pushed to pull request #5 within 10 minutes"
+	want := "timed out after 10 minutes waiting for GitHub on the head pushed to pull request #5"
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}

@@ -640,7 +640,7 @@ for `pr_settled`, its finish short `waits for checks after update`. That hold ju
 settles once the PR's head is no longer the head it updated from, GitHub reports its mergeability, and the new head has
 checks of which none still runs. A new head without checks keeps waiting, as GitHub registers its check suites a little
 after the update; past 10 minutes the hold settles with `unreported: true` and the next `merge_pr` fails the run, saying
-GitHub reported no new head, merge state or checks in time, as which of them was missing is not recorded. It checks
+it timed out waiting for GitHub after requesting the update, as which of them was missing is not recorded. It checks
 this after the PR's files and a known blocker such as a conflict, which still leads to the conflict exit, and before it
 can hold for an unknown merge state, so such a hold cannot take the timed-out hold's place. Otherwise the next `merge_pr` reads the PR afresh, so the merge is
 pinned to the updated head and the check gate judges that head's checks; a base that moved again during the hold reads
@@ -674,6 +674,9 @@ answer to an update is lost, the engine stops halfway, a push comes in after the
 over. "Require branches to be up to date" is part of GitHub's rule for required status checks, so where a PR can be
 `behind`, GitHub also refuses to merge a head whose required checks have not passed or not started. That is the safety
 net: the next `merge_pr` reads the PR afresh and carries on from what it finds, with no head carried over from the wait.
+The net holds only while the factory's GitHub credential cannot bypass the branch rules: a token that may bypass them
+can merge a head whose checks have not registered yet. The engine does not check whether its token can bypass them, so
+a repo that relies on this net gives the factory's app or token no bypass.
 
 `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a station
 can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a

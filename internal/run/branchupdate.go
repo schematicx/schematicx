@@ -167,15 +167,15 @@ func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer
 	}
 	reason := ""
 	minutes := int(mergeStateWaitLimit.Minutes())
-	// The hold settles unreported for any of these missing, and which one is not recorded, so the reason names them all.
+	// The hold settles unreported for any of several things missing, and which one is not recorded, so none is named.
 	for _, h := range []struct {
 		isHold func(Run, string) bool
 		why    string
 	}{
-		{isBranchUpdateHold, fmt.Sprintf("GitHub reported no new head, merge state or checks for pull request #%d "+
-			"within %d minutes of its branch update", number, minutes)},
-		{isPushedHeadHold, fmt.Sprintf("GitHub reported no merge state or checks for the head pushed to pull request "+
-			"#%d within %d minutes", number, minutes)},
+		{isBranchUpdateHold, fmt.Sprintf("timed out after %d minutes waiting for GitHub after requesting an update of "+
+			"pull request #%d", minutes, number)},
+		{isPushedHeadHold, fmt.Sprintf("timed out after %d minutes waiting for GitHub on the head pushed to pull "+
+			"request #%d", minutes, number)},
 	} {
 		unreported, err := s.runner.unreportedHold(ctx, runs, func(r Run) bool { return h.isHold(r, s.station.Name) })
 		if err != nil {
