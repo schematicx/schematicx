@@ -29,7 +29,7 @@ import { toPageWorkItem } from "./lib/workItemPage";
 import type { FactoryWire } from "./types";
 import type { AgentView, WorkItem as PageItem } from "./issueTypes";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
-import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
+import { METRICS_START, type LoadedUsage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
 import { buildingFloors, floorSnapshot, issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
@@ -38,7 +38,7 @@ import { useFeed } from "./lib/feed";
 import { usePageVisible } from "./lib/visibility";
 import { buildingHash, overviewHash, overviewRouteFromHash, workItemFromOverviewHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
-import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
+import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type Activity as ActivityHistory } from "./lib/activity";
 import { INBOX_START, inboxHash, inboxItems, inboxRouteFromHash } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
@@ -147,12 +147,13 @@ function PullRequests({ lists }: { lists: Lists }) {
   );
 }
 
-function Activity({ events, lists }: { events: ActivityEvent[]; lists: Lists }) {
+function Activity({ activity, lists }: { activity: ActivityHistory; lists: Lists }) {
   const [, rerender] = useReducer((n: number) => n + 1, 0);
+  if (activity.state !== "loaded") return <PageWaiting state={activity.state} top={<TopBar title="Activity" />} />;
   const route = activityRouteFromHash(window.location.hash) ?? ACTIVITY_START;
   return (
     <ActivityPage
-      events={events}
+      events={activity.events}
       floors={lists.factories.answer?.factories ?? []}
       route={route}
       onRoute={(next, write) => {
@@ -555,8 +556,9 @@ function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
 
 // The page waits for the usage instead of showing "No merged PRs" until it comes. A factory the factories list has not
 // named (yet) gets no colour.
-function Metrics({ usage, lists }: { usage: Usage; lists: Lists }) {
-  if (usage === NO_USAGE) return null;
+function Metrics({ loaded, lists }: { loaded: LoadedUsage; lists: Lists }) {
+  if (loaded.state !== "loaded") return <PageWaiting state={loaded.state} top={<TopBar title="Metrics" />} />;
+  const { usage } = loaded;
   const route = metricsRouteFromHash(window.location.hash) ?? METRICS_START;
   const listed = lists.factories.answer?.factories ?? [];
   const floors = usage.factories.map((f) => ({
@@ -583,24 +585,30 @@ interface PageProps {
   api: Api;
   lists: Lists;
   route: Route;
-  usage: Usage;
+  usage: LoadedUsage;
   /** The Activity page as last shown, with its search, filters and period, where a work item opened from it goes back. */
   activityBack: string;
   /** The building as last shown, at its zoom, where a work item opened from it or a floor goes back. */
   buildingBack: string;
   /** The building's zoom and offset as last shown, which it starts at again when its hash comes back. */
   buildingViewport: RefObject<Viewport | null>;
-  activityEvents: ActivityEvent[];
+  activity: ActivityHistory;
 }
 
-function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activityEvents }: PageProps) {
+/** Every page `Page` routes to; a hash naming no other page shows the Work items page. */
+export const PAGES = ["metrics", "issues", "prs", "activity", "inbox", "overview", "work-item", "work-items"] as const;
+
+const pageOf = (route: Route): (typeof PAGES)[number] => PAGES.find((page) => page === route.page) ?? "work-items";
+
+function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activity }: PageProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  if (route.page === "metrics") return <Metrics usage={usage} lists={lists} />;
-  if (route.page === "issues") return <Issues lists={lists} />;
-  if (route.page === "prs") return <PullRequests lists={lists} />;
-  if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
-  if (route.page === "inbox") return <Inbox lists={lists} />;
-  if (route.page === "overview") {
+  const page = pageOf(route);
+  if (page === "metrics") return <Metrics loaded={usage} lists={lists} />;
+  if (page === "issues") return <Issues lists={lists} />;
+  if (page === "prs") return <PullRequests lists={lists} />;
+  if (page === "activity") return <Activity activity={activity} lists={lists} />;
+  if (page === "inbox") return <Inbox lists={lists} />;
+  if (page === "overview") {
     if (isBuilding(window.location.hash)) {
       const factories = lists.factories;
       if (!factories.answer && !factories.offline) return <PageWaiting state="loading" top={OVERVIEW_BAR} />;
@@ -615,7 +623,7 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
     if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
     return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
   }
-  if (route.page === "work-item") {
+  if (page === "work-item") {
     if (!route.id) return <NotFound />;
     const trail = { origin: originOf(route.params), floors: lists.factories.answer?.factories ?? [], building: buildingBack, activity: activityBack };
     const factories = lists.factories.answer?.factories ?? [];
@@ -873,7 +881,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} buildingViewport={buildingViewport} activityEvents={activity.events} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} buildingViewport={buildingViewport} activity={activity} />
       </main>
     </div>
   );

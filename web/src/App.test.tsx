@@ -1541,26 +1541,21 @@ test("Given the Activity page When the 7d period is picked Then it filters the e
   expect(server.paths).toEqual(["/api/activity"]);
 });
 
-test("Given the Activity server refuses the feed When the page opens Then the page shows no rows", async () => {
+test("Given the Activity server refuses the feed When the page opens Then it says it can't load instead of no activity", async () => {
   // Given
-  let asked = 0;
   window.location.hash = "#activity";
   renderApp({
     "GET /api/session": { status: 204 },
     "GET /api/factories": { status: 200, body: [] },
-    "GET /api/activity": () => {
-      asked += 1;
-      return { status: 500 };
-    },
+    "GET /api/activity": { status: 500 },
   });
 
   // When
-  await screen.findByTestId("page-activity");
-  await waitFor(() => expect(asked).toBe(1));
+  const message = await screen.findByTestId("page-failed");
 
   // Then
-  expect(screen.queryAllByTestId("activity-row")).toEqual([]);
-  expect(screen.getByTestId("activity-empty")).toBeTruthy();
+  expect(message.textContent).toContain("Can't load this page.");
+  expect(screen.queryByTestId("activity-empty")).toBeNull();
 });
 
 test("Given the Activity server answers an event When the page opens Then its row shows with its issue link", async () => {

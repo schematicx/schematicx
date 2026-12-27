@@ -3,6 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 /** How often a page asks the server again while its live stream is down or the server can't be reached. */
 export const POLL_INTERVAL_MS = 5000;
 
+/** Where a page's first answer stands: not come yet, come, or refused, unreadable or unreachable on the last try. */
+export type LoadState = "loading" | "loaded" | "failed";
+
 // Answers `load`, asking again every POLL_INTERVAL_MS while the server can't be reached or gives no usable answer, and
 // with `poll` also after each usable answer; the last usable answer stays meanwhile. `reload` asks once more.
 export function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { poll = false } = {}) {

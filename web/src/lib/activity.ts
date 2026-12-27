@@ -3,6 +3,7 @@ import type { Api } from "../api";
 import type { WorkItemLink } from "../issueTypes";
 import type { ActivityEvent as ActivityEventWire } from "../types";
 import { issueUrl } from "./text";
+import { type LoadState, POLL_INTERVAL_MS } from "./useAnswer";
 import { searchKeys } from "./workItemLabel";
 
 export type ActivityKind = "merged" | "moved" | "need" | "fail";
@@ -34,6 +35,8 @@ export function eventLinks(event: ActivityEvent): WorkItemLink[] {
 export interface Activity {
   /** The factory's history, newest first; empty until it has loaded. */
   events: ActivityEvent[];
+  /** Whether the history has loaded, or its first load is still waiting or failed. */
+  state: LoadState;
   /** Loads the history again. */
   reload: () => void;
 }
@@ -350,26 +353,41 @@ export function activityEvent(wire: ActivityEventWire): ActivityEvent {
   return event;
 }
 
-// Loads the history on mount and again on each reload; a refused or unreadable answer keeps what was there.
+// Loads the history on mount and again on each reload; a refused or unreadable answer keeps what was there. While no
+// history has loaded, it asks again every POLL_INTERVAL_MS.
 export function useActivity(api: Pick<Api, "getActivity">): Activity {
   const [events, setEvents] = useState<ActivityEvent[]>([]);
+  const [state, setState] = useState<LoadState>("loading");
   const [round, setRound] = useState(0);
   const probe = useRef(api);
+  const hasEvents = useRef(false);
 
   useEffect(() => {
     let stopped = false;
-    probe.current
-      .getActivity()
-      .then((result) => {
-        if (stopped || result.kind !== "ok" || !Array.isArray(result.activity.events)) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const failed = () => {
+      if (stopped || hasEvents.current) return;
+      setState("failed");
+      retry = setTimeout(attempt, POLL_INTERVAL_MS);
+    };
+    const attempt = () =>
+      void probe.current.getActivity().then((result) => {
+        if (stopped) return;
+        if (result.kind !== "ok" || !Array.isArray(result.activity.events)) {
+          failed();
+          return;
+        }
+        hasEvents.current = true;
         setEvents(result.activity.events.map(activityEvent));
-      })
-      .catch(() => undefined);
+        setState("loaded");
+      }, failed);
+    attempt();
     return () => {
       stopped = true;
+      clearTimeout(retry);
     };
   }, [round]);
 
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  return { events, reload };
+  return { events, state, reload };
 }

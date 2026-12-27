@@ -1,9 +1,10 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createSnapshotApi } from "./fixtures/workItemsStreams";
-import { App } from "./App";
+import { App, PAGES } from "./App";
 import { LOADING_DELAY_MS } from "./components/PageWaiting";
 import type { StreamFactory } from "./lib/feed";
+import { parseRoute } from "./router";
 import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
 import type { FactoryWire, WorkItemDetailResponse, WorkItemWire } from "./types";
 
@@ -40,7 +41,13 @@ const MAP = { key: "core", name: "Core", stations: [], lines: [] };
 
 const LISTED: Answer = { status: 200, body: { items: [ITEM], repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } } };
 
+const MERGED = { repo: "acme/app", number: 7, ref: "C-7", title: "Item C-7", factory: "core", mergedAt: new Date(Date.now() - 86_400_000).toISOString(), changedLines: 120, tokens: { build: 9000 } };
+
+const USAGE: Answer = { status: 200, body: { factories: [{ key: "core", name: "Core", letter: "C", stations: ["spec", "build"] }], pullRequests: [MERGED] } };
+
 const ANSWERED: RouteTable = {
+  "GET /api/usage": USAGE,
+  "GET /api/activity": { status: 200, body: { events: [], more: false } },
   "GET /api/session": { status: 204 },
   "GET /api/work-items": LISTED,
   "GET /api/factories": { status: 200, body: [CORE] },
@@ -59,8 +66,11 @@ async function advance(ms: number) {
   await act(() => vi.advanceTimersByTimeAsync(ms));
 }
 
+// #work-items shows the Issues page, which waits on the same request as #issues.
+const PAGES_COVERED = () => [...PAGES_WAITING.map(({ hash }) => parseRoute(hash).page), "work-items"];
+
 // Each page with no data yet, the request it waits on, and the title or crumb shown above its message.
-const PAGES: { hash: string; request: string; top: string }[] = [
+const PAGES_WAITING: { hash: string; request: string; top: string }[] = [
   { hash: "#issues", request: "GET /api/work-items", top: "Issues" },
   { hash: "#prs", request: "GET /api/work-items", top: "Pull requests" },
   { hash: "#inbox", request: "GET /api/work-items", top: "Inbox" },
@@ -71,9 +81,22 @@ const PAGES: { hash: string; request: string; top: string }[] = [
   { hash: "#work-item/C-7", request: "GET /api/work-items/C-7", top: "Work items" },
   { hash: "#work-item/C-7/agent=build", request: "GET /api/work-items/C-7", top: "Work items" },
   { hash: "#work-item/C-7/build/1", request: "GET /api/work-items/C-7", top: "Work items" },
+  { hash: "#metrics", request: "GET /api/usage", top: "Metrics" },
+  { hash: "#activity", request: "GET /api/activity", top: "Activity" },
 ];
 
-describe.each(PAGES)("$hash waiting on $request", ({ hash, request, top }) => {
+test("Given the table of pages When compared with the pages the client routes to Then every page has a row", () => {
+  // Given the pages the table covers
+  const covered = new Set(PAGES_COVERED());
+
+  // When looking for a routed page without a row
+  const missing = PAGES.filter((page) => !covered.has(page));
+
+  // Then there is none
+  expect(missing).toEqual([]);
+});
+
+describe.each(PAGES_WAITING)("$hash waiting on $request", ({ hash, request, top }) => {
   test("Given the request is never answered When a second passes Then the page says it is loading under its title", async () => {
     // Given the page's request is never answered
     renderAt(hash, { ...ANSWERED, [request]: never });
@@ -130,4 +153,33 @@ test("Given a work item answered 500 When the next try answers 200 Then the page
   // Then the item shows and the can't-load message is gone
   expect(await screen.findByTestId("page-ticket")).toBeTruthy();
   expect(screen.queryByTestId("page-failed")).toBeNull();
+});
+
+test("Given the usage answered 500 When the next try answers 200 Then Metrics shows the chart without a reload", async () => {
+  // Given the usage is answered 500 first, then 200
+  let loads = 0;
+  renderAt("#metrics", { ...ANSWERED, "GET /api/usage": () => (++loads === 1 ? { status: 500 } : USAGE) });
+  await screen.findByTestId("page-failed");
+
+  // When the page tries again
+  await advance(5000);
+
+  // Then the chart shows and the can't-load message is gone
+  expect(await screen.findByTestId("metrics-chart")).toBeTruthy();
+  expect(screen.queryByTestId("page-failed")).toBeNull();
+});
+
+test("Given the activity never answered When the page has waited Then Activity shows no empty state", async () => {
+  // Given the activity is never answered
+  renderAt("#activity", { ...ANSWERED, "GET /api/activity": never });
+
+  // When less and then more than the loading delay passes
+  await advance(LOADING_DELAY_MS - 100);
+  const early = screen.queryByTestId("page-loading");
+  await advance(200);
+
+  // Then no 'no activity' message showed, and the loading message came only after the delay
+  expect(screen.queryByTestId("activity-empty")).toBeNull();
+  expect(early).toBeNull();
+  expect(await screen.findByTestId("page-loading")).toBeTruthy();
 });
