@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 func TestSetPullRequestReviews_KeepsTheReviewersForTheDetailAndTheList(t *testing.T) {
@@ -23,12 +22,12 @@ func TestSetPullRequestReviews_KeepsTheReviewersForTheDetailAndTheList(t *testin
 	}
 
 	// When recording an approval by bob and an open request of the app coderabbitai
-	reviews := []run.PullRequestReview{
+	reviews := []factory.PullRequestReview{
 		{
-			Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved,
+			Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewApproved,
 			Avatar: "https://avatars.example.com/b", At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 		},
-		{Login: "coderabbitai[bot]", Name: "coderabbitai", Kind: run.ReviewerApp, State: run.ReviewRequested},
+		{Login: "coderabbitai[bot]", Name: "coderabbitai", Kind: factory.ReviewerApp, State: factory.ReviewRequested},
 	}
 	if _, err := s.SetPullRequestReviews(t.Context(), runID, reviews, false); err != nil {
 		t.Fatalf("set PR reviews: %v", err)
@@ -73,14 +72,14 @@ func TestSetPullRequestReviews_KeepsTheReviewersRecordedAtTheMerge(t *testing.T)
 	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	atMerge := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}}
+	atMerge := []factory.PullRequestReview{{Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewApproved}}
 	if _, err := s.SetPullRequestReviews(t.Context(), runID, atMerge, true); err != nil {
 		t.Fatalf("set PR reviews at the merge: %v", err)
 	}
 
 	// When recording carol's request for changes after it
-	later := []run.PullRequestReview{atMerge[0], {
-		Login: "carol", Name: "carol", Kind: run.ReviewerPerson, State: run.ReviewChangesRequested,
+	later := []factory.PullRequestReview{atMerge[0], {
+		Login: "carol", Name: "carol", Kind: factory.ReviewerPerson, State: factory.ReviewChangesRequested,
 	}}
 	stored, err := s.SetPullRequestReviews(t.Context(), runID, later, false)
 
@@ -100,7 +99,7 @@ func TestSetPullRequestReviews_StoresNothingForAnEndedWorkItem(t *testing.T) {
 	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	requested := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewRequested}}
+	requested := []factory.PullRequestReview{{Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewRequested}}
 	if _, err := s.SetPullRequestReviews(t.Context(), runID, requested, false); err != nil {
 		t.Fatalf("set PR reviews: %v", err)
 	}
@@ -110,7 +109,7 @@ func TestSetPullRequestReviews_StoresNothingForAnEndedWorkItem(t *testing.T) {
 	}
 
 	// When recording bob's approval, as a read begun before the end would
-	approved := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}}
+	approved := []factory.PullRequestReview{{Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewApproved}}
 	stored, err := s.SetPullRequestReviews(t.Context(), runID, approved, false)
 
 	// Then nothing is stored and G-1's PR keeps bob's request
@@ -124,13 +123,13 @@ func TestSetPullRequestReviews_StoresNothingForAnEndedWorkItem(t *testing.T) {
 
 // endedWithRequest is G-1 ended after its failed run, with PR #12 and bob's request stored before the end; it returns
 // the run and the stored reviewers.
-func endedWithRequest(t *testing.T, s *Store) (int64, []run.PullRequestReview) {
+func endedWithRequest(t *testing.T, s *Store) (int64, []factory.PullRequestReview) {
 	t.Helper()
 	runID := failedRun(t, s)
 	if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	requested := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewRequested}}
+	requested := []factory.PullRequestReview{{Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewRequested}}
 	if _, err := s.SetPullRequestReviews(t.Context(), runID, requested, false); err != nil {
 		t.Fatalf("set PR reviews: %v", err)
 	}
@@ -147,7 +146,7 @@ func TestSetPullRequestReviews_StoresNothingForAnEndedWorkItemAlsoWhenGitHubRepo
 	runID, requested := endedWithRequest(t, s)
 
 	// When recording bob's approval as final, as a poll that reads the PR merged after the end would
-	approved := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}}
+	approved := []factory.PullRequestReview{{Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewApproved}}
 	stored, err := s.SetPullRequestReviews(t.Context(), runID, approved, true)
 
 	// Then nothing is stored and G-1's PR keeps bob's request
@@ -165,7 +164,7 @@ func TestSetMergedPullRequestReviews_StoresTheReviewersAtTheFactorysMergeOfAnEnd
 	runID, _ := endedWithRequest(t, s)
 
 	// When recording bob's approval as it stood at the merge the factory made
-	approved := []run.PullRequestReview{{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}}
+	approved := []factory.PullRequestReview{{Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewApproved}}
 	stored, err := s.SetMergedPullRequestReviews(t.Context(), runID, approved)
 
 	// Then it is stored and G-1's PR has bob's approval

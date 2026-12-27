@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
@@ -45,19 +45,8 @@ var reviewEvents = map[string]string{
 	"comment":         "COMMENT",
 }
 
-// PostedReview is a review a run posted on its work item's PR, as the engine keeps it: GitHub may dismiss its own copy
-// once the PR moves on.
-type PostedReview struct {
-	// Identity is the posts_as name it was posted as, "" for the main token.
-	Identity string
-	Login    string
-	// Verdict is review_pr's: approve, request_changes or comment.
-	Verdict  string
-	Commit   string
-	ReviewID int64
-	URL      string
-	At       time.Time
-}
+// PostedReview is a review a run posted on its work item's PR, as the engine keeps it.
+type PostedReview = factory.PostedReview
 
 type reviewPRInput struct {
 	Verdict  string

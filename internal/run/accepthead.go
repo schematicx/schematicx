@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -17,13 +18,7 @@ type NotAcceptedError struct {
 func (e *NotAcceptedError) Error() string { return e.Why }
 
 // NewerReviewError is MoveReviewedHead's refusal when a review other than the one to move is the latest finished.
-type NewerReviewError struct {
-	Latest Run
-}
-
-func (e *NewerReviewError) Error() string {
-	return fmt.Sprintf("%s %d is the latest finished review", e.Latest.Station, e.Latest.Number)
-}
+type NewerReviewError = factory.NewerReviewError
 
 // AcceptedHead is what AcceptHead moved: the passing review of PR moved from head Old to head New, both with Tree.
 type AcceptedHead struct {

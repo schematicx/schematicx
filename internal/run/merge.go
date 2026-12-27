@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/repoyaml"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -434,22 +435,9 @@ func IsReview(st definition.Station, r Run) bool {
 }
 
 // LatestReview is the done run among runs, spawned or on the main line, that isReview accepts and that ended last, and
-// false when there is none. An older review that saw a later head does not count.
-// Recreates RunQueries.reviewedHead of the old engine at 723c29a5.
+// false when there is none.
 func LatestReview(runs []Run, isReview func(r Run) bool) (Run, bool) {
-	var latest *Run
-	for i, r := range runs {
-		if r.Status != Done || (latest != nil && r.EndedAt.Before(latest.EndedAt)) {
-			continue
-		}
-		if isReview(r) {
-			latest = &runs[i]
-		}
-	}
-	if latest == nil {
-		return Run{}, false
-	}
-	return *latest, true
+	return factory.LatestReview(runs, isReview)
 }
 
 func changesRepoSettings(files []github.PullRequestFile) bool {

@@ -9,7 +9,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // ErrNotFound is returned when no row matches.
@@ -383,18 +382,18 @@ func replyToAgent(ctx context.Context, q *Queries, letter string, number int, st
 
 // ListRepliedRuns returns the waiting runs whose reply is pending, with their work items and, for a spawned run, its
 // spawn, oldest reply first.
-func (s *Store) ListRepliedRuns(ctx context.Context) ([]run.RepliedRun, error) {
+func (s *Store) ListRepliedRuns(ctx context.Context) ([]factory.RepliedRun, error) {
 	rows, err := New(s.reader).ListRepliedRuns(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list replied runs: %w", err)
 	}
-	runs := make([]run.RepliedRun, 0, len(rows))
+	runs := make([]factory.RepliedRun, 0, len(rows))
 	for _, row := range rows {
 		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list replied runs: %w", err)
 		}
-		runs = append(runs, run.RepliedRun{
+		runs = append(runs, factory.RepliedRun{
 			ID: row.RunID, Item: w, Session: row.SessionID, Reply: row.Reply,
 			Usage: factory.Usage{
 				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
@@ -604,7 +603,7 @@ func (s *Store) SetPullRequestDetails(ctx context.Context, runID int64, title st
 // replacing the ones stored, and reports whether it did. Reviewers recorded as final, those at the merge,
 // stay, and so do an ended work item's, also when these are final: such calls store nothing and answer false. An
 // unknown run answers ErrNotFound.
-func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview, final bool) (
+func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews []factory.PullRequestReview, final bool) (
 	bool, error,
 ) {
 	text, err := marshalPullRequestReviews(reviews)
@@ -623,7 +622,7 @@ func (s *Store) SetPullRequestReviews(ctx context.Context, runID int64, reviews 
 // SetMergedPullRequestReviews records reviews as the reviewers of run runID's work item's pull request at the merge
 // the factory made, as final, also when the work item has ended since, and reports whether it did. Reviewers already
 // final stay, and the call answers false. An unknown run answers ErrNotFound.
-func (s *Store) SetMergedPullRequestReviews(ctx context.Context, runID int64, reviews []run.PullRequestReview) (
+func (s *Store) SetMergedPullRequestReviews(ctx context.Context, runID int64, reviews []factory.PullRequestReview) (
 	bool, error,
 ) {
 	text, err := marshalPullRequestReviews(reviews)

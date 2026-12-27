@@ -5,14 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
+	"github.com/schematicx/schematicx/internal/factory"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/google/go-cmp/cmp"
 )
 
 var factoryEventsAt = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 
-func storeWithFactoryEvents(t *testing.T, events ...run.FactoryEvent) *Store {
+func storeWithFactoryEvents(t *testing.T, events ...factory.PauseEvent) *Store {
 	t.Helper()
 	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
 	for _, e := range events {
@@ -25,9 +25,9 @@ func storeWithFactoryEvents(t *testing.T, events ...run.FactoryEvent) *Store {
 
 func TestFactoryEvents_ListsTheStoredEventsNewestFirst(t *testing.T) {
 	// Given a pause by ops and the resume an hour later
-	paused := run.FactoryEvent{At: factoryEventsAt, Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"}
-	resumed := run.FactoryEvent{
-		At: factoryEventsAt.Add(time.Hour), Kind: run.FactoryResumed, Connection: "ops", Reason: "updated",
+	paused := factory.PauseEvent{At: factoryEventsAt, Kind: factory.FactoryPaused, Connection: "ops", Reason: "updating"}
+	resumed := factory.PauseEvent{
+		At: factoryEventsAt.Add(time.Hour), Kind: factory.FactoryResumed, Connection: "ops", Reason: "updated",
 	}
 	s := storeWithFactoryEvents(t, paused, resumed)
 
@@ -38,16 +38,16 @@ func TestFactoryEvents_ListsTheStoredEventsNewestFirst(t *testing.T) {
 	}
 
 	// Then both are listed, the resume first, and none was cut
-	if diff := cmp.Diff([]run.FactoryEvent{resumed, paused}, got); diff != "" || more {
+	if diff := cmp.Diff([]factory.PauseEvent{resumed, paused}, got); diff != "" || more {
 		t.Errorf("more = %v; events (-want +got):\n%s", more, diff)
 	}
 }
 
 func TestFactoryEvents_LeavesOutEventsBeforeSince(t *testing.T) {
 	// Given a pause, and a resume an hour later
-	paused := run.FactoryEvent{At: factoryEventsAt, Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"}
-	resumed := run.FactoryEvent{
-		At: factoryEventsAt.Add(time.Hour), Kind: run.FactoryResumed, Connection: "ops", Reason: "updated",
+	paused := factory.PauseEvent{At: factoryEventsAt, Kind: factory.FactoryPaused, Connection: "ops", Reason: "updating"}
+	resumed := factory.PauseEvent{
+		At: factoryEventsAt.Add(time.Hour), Kind: factory.FactoryResumed, Connection: "ops", Reason: "updated",
 	}
 	s := storeWithFactoryEvents(t, paused, resumed)
 
@@ -59,16 +59,16 @@ func TestFactoryEvents_LeavesOutEventsBeforeSince(t *testing.T) {
 	}
 
 	// Then only the resume is listed
-	if diff := cmp.Diff([]run.FactoryEvent{resumed}, got); diff != "" {
+	if diff := cmp.Diff([]factory.PauseEvent{resumed}, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
 }
 
 func TestFactoryEvents_CutsToTheLimitAndSaysMore(t *testing.T) {
 	// Given a pause, and a resume an hour later
-	paused := run.FactoryEvent{At: factoryEventsAt, Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"}
-	resumed := run.FactoryEvent{
-		At: factoryEventsAt.Add(time.Hour), Kind: run.FactoryResumed, Connection: "ops", Reason: "updated",
+	paused := factory.PauseEvent{At: factoryEventsAt, Kind: factory.FactoryPaused, Connection: "ops", Reason: "updating"}
+	resumed := factory.PauseEvent{
+		At: factoryEventsAt.Add(time.Hour), Kind: factory.FactoryResumed, Connection: "ops", Reason: "updated",
 	}
 	s := storeWithFactoryEvents(t, paused, resumed)
 
@@ -79,7 +79,7 @@ func TestFactoryEvents_CutsToTheLimitAndSaysMore(t *testing.T) {
 	}
 
 	// Then only the newer resume is listed and more is true
-	if diff := cmp.Diff([]run.FactoryEvent{resumed}, got); diff != "" || !more {
+	if diff := cmp.Diff([]factory.PauseEvent{resumed}, got); diff != "" || !more {
 		t.Errorf("more = %v; events (-want +got):\n%s", more, diff)
 	}
 }

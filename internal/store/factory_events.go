@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // AddFactoryEvent stores e, a pause or resume of the whole factory.
-func (s *Store) AddFactoryEvent(ctx context.Context, e run.FactoryEvent) error {
+func (s *Store) AddFactoryEvent(ctx context.Context, e factory.PauseEvent) error {
 	err := New(s.writer).InsertFactoryEvent(ctx, InsertFactoryEventParams{
 		At: formatTime(e.At), Kind: string(e.Kind), Connection: e.Connection, Reason: e.Reason,
 	})
@@ -21,7 +21,7 @@ func (s *Store) AddFactoryEvent(ctx context.Context, e run.FactoryEvent) error {
 
 // FactoryEvents returns the newest limit factory events at or after since, or of all time when since is nil, newest
 // first, and whether older ones were cut.
-func (s *Store) FactoryEvents(ctx context.Context, since *time.Time, limit int) (events []run.FactoryEvent, more bool,
+func (s *Store) FactoryEvents(ctx context.Context, since *time.Time, limit int) (events []factory.PauseEvent, more bool,
 	err error,
 ) {
 	from := ""
@@ -35,14 +35,14 @@ func (s *Store) FactoryEvents(ctx context.Context, since *time.Time, limit int) 
 	if len(rows) > limit {
 		rows, more = rows[:limit], true
 	}
-	events = make([]run.FactoryEvent, 0, len(rows))
+	events = make([]factory.PauseEvent, 0, len(rows))
 	for _, row := range rows {
 		at, err := time.Parse(time.RFC3339, row.At)
 		if err != nil {
 			return nil, false, fmt.Errorf("list factory events: time %q of event %d: %w", row.At, row.ID, err)
 		}
-		events = append(events, run.FactoryEvent{
-			At: at, Kind: run.FactoryEventKind(row.Kind), Connection: row.Connection, Reason: row.Reason,
+		events = append(events, factory.PauseEvent{
+			At: at, Kind: factory.PauseEventKind(row.Kind), Connection: row.Connection, Reason: row.Reason,
 		})
 	}
 	return events, more, nil

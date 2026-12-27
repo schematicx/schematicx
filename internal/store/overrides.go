@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // EndWorkItem ends the work item letter-number without an agent, as a run done toward factory.End does, in one change: a
@@ -76,8 +75,8 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 
 // MoveReviewedHead replaces run runID's reviewed head oldHead with newHead and adds history, when not nil, to its work
 // item's history, in one transaction. A run whose reviewed head is not oldHead, or no such run, answers
-// factory.ErrStatusDiffers; one that is not run.LatestReview of its work item's runs by isReview answers a
-// *run.NewerReviewError; and nothing changes.
+// factory.ErrStatusDiffers; one that is not factory.LatestReview of its work item's runs by isReview answers a
+// *factory.NewerReviewError; and nothing changes.
 func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string,
 	isReview func(r factory.Run) bool, history *factory.HistoryEntry,
 ) error {
@@ -128,8 +127,8 @@ func latestReviewIs(ctx context.Context, q *Queries, runID int64, isReview func(
 		}
 		runs = append(runs, r)
 	}
-	if latest, ok := run.LatestReview(runs, isReview); ok && latest.ID != runID {
-		return &run.NewerReviewError{Latest: latest}
+	if latest, ok := factory.LatestReview(runs, isReview); ok && latest.ID != runID {
+		return &factory.NewerReviewError{Latest: latest}
 	}
 	return nil
 }

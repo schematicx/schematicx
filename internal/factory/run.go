@@ -187,3 +187,14 @@ type IssueText struct {
 	Title string
 	Body  string
 }
+
+// RepliedRun is a waiting run whose reply is pending: its work item, claude's session, the person's reply, the
+// tokens its turns so far used and, when it is a spawned run, its own spawn.
+type RepliedRun struct {
+	ID      int64
+	Item    WorkItem
+	Session string
+	Reply   string
+	Usage   Usage
+	Spawn   *QueuedSpawn
+}
