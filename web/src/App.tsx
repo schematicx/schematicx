@@ -10,7 +10,6 @@ import { WorkItemHeader } from "./components/WorkItemHeader";
 import { Overview } from "./components/Overview";
 import { AgentChat } from "./components/AgentChat";
 import { ChatView } from "./components/ChatView";
-import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
 import { IssuesPage } from "./components/IssuesPage";
 import { PullRequestsPage } from "./components/PullRequestsPage";
@@ -21,7 +20,7 @@ import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
 import { agentHref, agentName, agentPageHref, isCurrentAgent, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
-import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
+import { breadcrumb, originCrumbs, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
 import { originFloor, originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
 import { askedOf, sendReply } from "./lib/chatFeed";
@@ -30,7 +29,7 @@ import { toPageWorkItem } from "./lib/workItemPage";
 import type { FactoryWire } from "./types";
 import type { AgentView, WorkItem as PageItem } from "./issueTypes";
 import type { AgentSummary, WorkItemDetail } from "./data/types";
-import { METRICS_START, NO_USAGE, type Usage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
+import { METRICS_START, type LoadedUsage, metricsHash, metricsRouteFromHash, useUsage } from "./lib/usage";
 import { useRoute, type Route } from "./router";
 import { buildingFloors, floorSnapshot, issueFloors, issueWorkItems } from "./lib/issueItems";
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
@@ -39,11 +38,12 @@ import { useFeed } from "./lib/feed";
 import { usePageVisible } from "./lib/visibility";
 import { buildingHash, overviewHash, overviewRouteFromHash, workItemFromOverviewHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
-import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
+import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type Activity as ActivityHistory } from "./lib/activity";
 import { INBOX_START, inboxHash, inboxItems, inboxRouteFromHash } from "./lib/inbox";
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { NoFactory } from "./components/NoFactory";
+import { PageWaiting, WaitingClock } from "./components/PageWaiting";
 import { FactoryOverviewPage } from "./components/FactoryOverviewPage";
 import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
@@ -77,6 +77,15 @@ interface Lists {
   factories: Answered<FactoriesResult>;
 }
 
+// A page without its data yet: still loading, or failed to load (`offline`) and trying again.
+const waitingState = (offline: boolean) => (offline ? "failed" : "loading");
+
+const OVERVIEW_BAR = (
+  <div className="bar" data-testid="page-bar">
+    <h1 className="bar-title">Overview</h1>
+  </div>
+);
+
 // Without `fixed`, the route is read from the hash on each render. A choice re-renders the page from the hash it wrote
 // at once, rather than on the hashchange that fires later, so input that follows at once builds on the new route.
 function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
@@ -89,7 +98,7 @@ function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
   // Waits for the factories too, so a `floor=` route does not first show as All.
-  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
+  if (!answer || (!factories.answer && !factories.offline)) return <PageWaiting state={waitingState(offline)} />;
   const known = factories.answer?.factories ?? [];
   const list = answer.list;
   return (
@@ -117,7 +126,7 @@ function PullRequests({ lists }: { lists: Lists }) {
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
   // Waits for the factories too, so a `floor=` route does not first show as All.
-  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
+  if (!answer || (!factories.answer && !factories.offline)) return <PageWaiting state={waitingState(offline)} />;
   const known = factories.answer?.factories ?? [];
   const route = prsRouteFromHash(window.location.hash) ?? PRS_START;
   return (
@@ -138,12 +147,13 @@ function PullRequests({ lists }: { lists: Lists }) {
   );
 }
 
-function Activity({ events, lists }: { events: ActivityEvent[]; lists: Lists }) {
+function Activity({ activity, lists }: { activity: ActivityHistory; lists: Lists }) {
   const [, rerender] = useReducer((n: number) => n + 1, 0);
+  if (activity.state !== "loaded") return <PageWaiting state={activity.state} top={<TopBar title="Activity" />} />;
   const route = activityRouteFromHash(window.location.hash) ?? ACTIVITY_START;
   return (
     <ActivityPage
-      events={events}
+      events={activity.events}
       floors={lists.factories.answer?.factories ?? []}
       route={route}
       onRoute={(next, write) => {
@@ -164,7 +174,7 @@ const JUMP_ORIGIN: WorkItemOrigin = { page: "issues", factory: null };
 
 function Inbox({ lists }: { lists: Lists }) {
   const { answer, offline } = lists.workItems;
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <PageWaiting state={waitingState(offline)} top={<TopBar title="Inbox" />} />;
   const factories = lists.factories.answer?.factories ?? [];
   const route = inboxRouteFromHash(window.location.hash) ?? INBOX_START;
   return (
@@ -244,6 +254,19 @@ function NotFound() {
   );
 }
 
+// The breadcrumb of a work item or agent page that has no work item yet to name: the trail's page, then "Work item".
+function WorkItemWaiting({ offline, trail }: { offline: boolean; trail: Trail }) {
+  const { origin, floors } = trail;
+  const back = openHash(trailBack(trail, null));
+  const floorKey = originFloor(origin, null);
+  const floor = floorKey === null ? null : { key: floorKey, name: floors.find((f) => f.key === floorKey)?.name ?? null };
+  const crumbs = originCrumbs(origin.page, floor, { building: openHash(trail.building), back }).map((crumb) => ({
+    ...crumb,
+    testId: crumb.open === back ? BACK_TEST_IDS[origin.page ?? "issues"] : "crumb-overview",
+  }));
+  return <PageWaiting state={waitingState(offline)} top={<Breadcrumb crumbs={[...crumbs, { label: "Work item", open: null, testId: "crumb-current" }]} />} />;
+}
+
 const isTypingTarget = (target: EventTarget | null) =>
   target instanceof Element && (target.matches("input, textarea, select") || target.closest('[contenteditable]:not([contenteditable="false"])') !== null);
 
@@ -291,7 +314,7 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
     if (result.ok) reload();
     return result;
   }, [api, id, reload]);
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <WorkItemWaiting offline={offline} trail={trail} />;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
   const factory = factories.find((f) => f.key === wire.factory);
@@ -348,7 +371,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
   const { answer, offline } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
   const back = `#work-item/${id}${originSegments(trail.origin)}`;
   useEscapeTo(back);
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <WorkItemWaiting offline={offline} trail={trail} />;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
   const summary = item.agents.find((a) => a.station === wanted.station && a.number === wanted.number);
@@ -484,7 +507,7 @@ function OtherAgentChat({ api, item, agent, offline, trail, onReply }: OtherAgen
   useEffect(() => {
     if (agent !== first.current) reload();
   }, [agent, reload]);
-  if (!answer) return unreachable ? <OfflineBanner /> : null;
+  if (!answer) return <PageWaiting state={waitingState(unreachable)} top={<Breadcrumb crumbs={workItemCrumbs(item, trail, agent)} />} />;
   if (answer.kind === "not-found") return <NotFound />;
   const chat = toAgentChat(issue, answer.run);
   // A waiting spawned agent asked the person when its latest question has no reply yet; else it waits on its spawns.
@@ -523,7 +546,7 @@ function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
   const { retry, failed } = useRetry(api, id, refresh);
   const agent = item ? chatAgent(item.agents, param) : undefined;
   const reply = useReply(api, id, agent);
-  if (item === undefined) return offline ? <OfflineBanner /> : null;
+  if (item === undefined) return <WorkItemWaiting offline={offline} trail={trail} />;
   if (!item || !agent) return <NotFound />;
   if (agent !== item.agents.findLast((a) => !a.parent)) {
     const key = `${agent.station}-${agent.number}`;
@@ -540,8 +563,9 @@ function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
 
 // The page waits for the usage instead of showing "No merged PRs" until it comes. A factory the factories list has not
 // named (yet) gets no colour.
-function Metrics({ usage, lists }: { usage: Usage; lists: Lists }) {
-  if (usage === NO_USAGE) return null;
+function Metrics({ loaded, lists }: { loaded: LoadedUsage; lists: Lists }) {
+  if (loaded.state !== "loaded") return <PageWaiting state={loaded.state} top={<TopBar title="Metrics" />} />;
+  const { usage } = loaded;
   const route = metricsRouteFromHash(window.location.hash) ?? METRICS_START;
   const listed = lists.factories.answer?.factories ?? [];
   const floors = usage.factories.map((f) => ({
@@ -568,39 +592,39 @@ interface PageProps {
   api: Api;
   lists: Lists;
   route: Route;
-  usage: Usage;
+  usage: LoadedUsage;
   /** The Activity page as last shown, with its search, filters and period, where a work item opened from it goes back. */
   activityBack: string;
   /** The building as last shown, at its zoom, where a work item opened from it or a floor goes back. */
   buildingBack: string;
   /** The building's zoom and offset as last shown, which it starts at again when its hash comes back. */
   buildingViewport: RefObject<Viewport | null>;
-  activityEvents: ActivityEvent[];
+  activity: ActivityHistory;
 }
 
-function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activityEvents }: PageProps) {
+/** Every page `Page` routes to; a hash naming no other page shows the Work items page. */
+export const PAGES = ["metrics", "issues", "prs", "activity", "inbox", "overview", "work-item", "work-items"] as const;
+
+const pageOf = (route: Route): (typeof PAGES)[number] => PAGES.find((page) => page === route.page) ?? "work-items";
+
+function Page({ api, lists, route, usage, activityBack, buildingBack, buildingViewport, activity }: PageProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  if (route.page === "metrics") return <Metrics usage={usage} lists={lists} />;
-  if (route.page === "issues") return <Issues lists={lists} />;
-  if (route.page === "prs") return <PullRequests lists={lists} />;
-  if (route.page === "activity") return <Activity events={activityEvents} lists={lists} />;
-  if (route.page === "inbox") return <Inbox lists={lists} />;
-  if (route.page === "overview") {
-    if (isBuilding(window.location.hash)) {
-      const factories = lists.factories;
-      if (!factories.answer && !factories.offline) return null;
-      if ((factories.answer?.factories.length ?? 0) > 0) return <BuildingPage lists={lists} viewport={buildingViewport} />;
-    }
+  const page = pageOf(route);
+  if (page === "metrics") return <Metrics loaded={usage} lists={lists} />;
+  if (page === "issues") return <Issues lists={lists} />;
+  if (page === "prs") return <PullRequests lists={lists} />;
+  if (page === "activity") return <Activity activity={activity} lists={lists} />;
+  if (page === "inbox") return <Inbox lists={lists} />;
+  if (page === "overview") {
+    const building = isBuilding(window.location.hash);
     const factory = overviewRouteFromHash(window.location.hash)?.factory ?? null;
-    if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
-    // Edit mode without a factory edits the first factory's floor; with no factories, or offline, there is no floor.
-    const { answer, offline } = lists.factories;
-    if (!answer) return offline ? <OfflineBanner /> : null;
-    const first = answer.factories[0];
-    if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
-    return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
+    return (
+      <WaitingClock key={building ? "building" : factory !== null ? `factory=${factory}` : "edit"}>
+        <OverviewPages api={api} lists={lists} building={building} factory={factory} buildingBack={buildingBack} buildingViewport={buildingViewport} />
+      </WaitingClock>
+    );
   }
-  if (route.page === "work-item") {
+  if (page === "work-item") {
     if (!route.id) return <NotFound />;
     const trail = { origin: originOf(route.params), floors: lists.factories.answer?.factories ?? [], building: buildingBack, activity: activityBack };
     const factories = lists.factories.answer?.factories ?? [];
@@ -621,6 +645,32 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
   return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params['q'] ?? "" }} />;
 }
 
+interface OverviewPagesProps {
+  api: Api;
+  lists: Lists;
+  building: boolean;
+  factory: string | null;
+  buildingBack: string;
+  buildingViewport: RefObject<Viewport | null>;
+}
+
+function OverviewPages({ api, lists, building, factory, buildingBack, buildingViewport }: OverviewPagesProps) {
+  if (building) {
+    const factories = lists.factories;
+    const workItems = lists.workItems;
+    if (!factories.answer && !factories.offline) return <PageWaiting state={waitingState(workItems.offline && !workItems.answer)} top={OVERVIEW_BAR} />;
+    if ((factories.answer?.factories.length ?? 0) > 0) return <BuildingPage lists={lists} viewport={buildingViewport} />;
+  }
+  if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
+  // Edit mode without a factory edits the first factory's floor; with no factories, or offline, there is no floor.
+  const { answer, offline } = lists.factories;
+  const workItemsFailed = lists.workItems.offline && !lists.workItems.answer;
+  if (!answer) return <PageWaiting state={waitingState(offline || workItemsFailed)} top={OVERVIEW_BAR} />;
+  const first = answer.factories[0];
+  if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
+  return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
+}
+
 const openWorkItemFromFloor = (id: string) => {
   window.location.hash = workItemFromOverviewHash(id, "floor");
 };
@@ -636,7 +686,7 @@ function Floor({ api, lists, factoryKey, buildingBack }: { api: Api; lists: List
     window.location.hash = buildingBack;
   }, [buildingBack]);
   if (answer?.kind === "not-found") return <NoFactory title="No such factory" text="Check the link, or open the first factory." back />;
-  if (!map || !snapshot) return offline || lists.workItems.offline ? <OfflineBanner /> : null;
+  if (!map || !snapshot) return <PageWaiting state={waitingState(offline || lists.workItems.offline)} top={OVERVIEW_BAR} />;
   return <FactoryOverviewPage snapshot={snapshot} onSelect={openWorkItemFromFloor} factoryKey={factoryKey} factoryName={map.name} api={api} onBuilding={onBuilding} />;
 }
 
@@ -660,7 +710,7 @@ function BuildingPage({ lists, viewport }: { lists: Lists; viewport: RefObject<V
   const onViewport = useCallback((next: Viewport) => {
     viewport.current = next;
   }, [viewport]);
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <PageWaiting state={waitingState(offline)} top={OVERVIEW_BAR} />;
   return <Building floors={floors} snapshots={snapshots} onOpen={openFloor} onWorkItem={openWorkItemFromBuilding} initial={initial} onViewport={onViewport} />;
 }
 
@@ -754,7 +804,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const usage = useUsage(route.page === "metrics", api);
   const lists = useLists(api, onSignedOut);
   // Held above the page and reloaded on each return to it, so a refused reload keeps the events last shown.
-  const activity = useActivity(api);
+  const activity = useActivity(route.page === "activity", api);
   const { reload: reloadActivity } = activity;
   const onActivity = useRef(route.page === "activity");
   useEffect(() => {
@@ -858,7 +908,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
           </header>
         )}
         {title !== null && <TopBar title={title} />}
-        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} buildingViewport={buildingViewport} activityEvents={activity.events} />
+        <Page api={api} lists={lists} route={route} usage={usage} activityBack={activityBack.current} buildingBack={buildingBack} buildingViewport={buildingViewport} activity={activity} />
       </main>
     </div>
   );

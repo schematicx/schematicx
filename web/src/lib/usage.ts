@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Api } from "../api";
+import { type LoadState, loadUntilLoaded } from "./useAnswer";
 import type { MergedPullRequestWire, UsageFactoryWire } from "../types";
 
 /** A station as the page names it: its name in `tokens` and its title. */
@@ -489,9 +490,6 @@ export interface Usage {
   pullRequests: MergedPullRequest[];
 }
 
-/** The usage until it has loaded. */
-export const NO_USAGE: Usage = { factories: [], pullRequests: [] };
-
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const isString = (value: unknown): value is string => typeof value === "string";
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -528,23 +526,33 @@ export function toUsage(body: unknown): Usage | null {
   return { factories, pullRequests };
 }
 
-// Loads the usage each time `active` turns true (the page is opened); a refused or unreadable answer keeps what was there.
-export function useUsage(active: boolean, api: Api): Usage {
-  const [usage, setUsage] = useState<Usage>(NO_USAGE);
+/** The usage once it has loaded, or whether its first load is still waiting or failed. */
+export type LoadedUsage = { state: "loaded"; usage: Usage } | { state: Exclude<LoadState, "loaded"> };
+
+// Loads the usage each time `active` turns true (the page is opened); a refused or unreadable answer keeps the usage
+// there was. While the page is open and no usage has loaded, it asks again every POLL_INTERVAL_MS.
+export function useUsage(active: boolean, api: Api): LoadedUsage {
+  const [loaded, setLoaded] = useState<LoadedUsage>({ state: "loading" });
+  const hasUsage = useRef(false);
 
   useEffect(() => {
     if (!active) return;
-    let stopped = false;
-    api
-      .getUsage()
-      .then((result) => {
-        if (!stopped && result.kind === "ok") setUsage(result.usage);
-      })
-      .catch(() => undefined);
-    return () => {
-      stopped = true;
-    };
+    if (!hasUsage.current) setLoaded({ state: "loading" });
+    return loadUntilLoaded(
+      async () => {
+        const result = await api.getUsage();
+        return result.kind === "ok" ? result.usage : null;
+      },
+      (usage) => {
+        hasUsage.current = true;
+        setLoaded({ state: "loaded", usage });
+      },
+      () => {
+        if (!hasUsage.current) setLoaded({ state: "failed" });
+      },
+      () => !hasUsage.current,
+    );
   }, [active, api]);
 
-  return usage;
+  return loaded;
 }
