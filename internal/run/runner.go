@@ -1424,10 +1424,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		t.stdin = prompt
 		args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 	} else {
-		args = claudeArgs(prompt, factory, station, mcpConfig)
-		if session != "" {
-			args = append(args, "--resume", session)
-		}
+		args = claudeArgs(prompt, factory, station, mcpConfig, session)
 	}
 	var total Usage
 	var fallback string
@@ -1471,7 +1468,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 				t.stdin = prompt
 				args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
 			} else {
-				args = claudeArgs(prompt, factory, station, mcpConfig)
+				args = claudeArgs(prompt, factory, station, mcpConfig, "")
 			}
 			continue
 		}
@@ -1510,7 +1507,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			t.stdin = finishReminder
 			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 		default:
-			args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
+			args = claudeArgs(finishReminder, factory, station, mcpConfig, session)
 		}
 		reminded = true
 	}
@@ -1731,13 +1728,13 @@ func dialAddress(listen string) string {
 	return listen
 }
 
-func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig string) []string {
+func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig, session string) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, t := range offeredAt(station) {
 		tools = append(tools, mcpToolPrefix+t.name)
 	}
-	return agentcli.ClaudeArgs(prompt, tools, mcpConfig, modelOf(factory, station))
+	return agentcli.ClaudeArgs(prompt, tools, mcpConfig, modelOf(factory, station), session)
 }
 
 // modelOf is the model station's agent runs on: the station's own, else its factory's, "" for the CLI's default.

@@ -9,14 +9,17 @@ import (
 )
 
 // ClaudeArgs is the argv of `claude -p` with prompt, streaming JSON, allowed only tools, with the MCP config file at
-// mcpConfig as its only MCP servers, on model unless that is "".
-func ClaudeArgs(prompt string, tools []string, mcpConfig, model string) []string {
+// mcpConfig as its only MCP servers, on model unless that is "". It resumes session when that is not "".
+func ClaudeArgs(prompt string, tools []string, mcpConfig, model, session string) []string {
 	args := []string{
 		"-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
 		"--mcp-config", mcpConfig, "--strict-mcp-config",
 	}
 	if model != "" {
 		args = append(args, "--model", model)
+	}
+	if session != "" {
+		args = append(args, "--resume", session)
 	}
 	return args
 }

@@ -19,23 +19,12 @@ func OutputEntry(o agentcli.Output) (Entry, error) {
 	case agentcli.Tools:
 		tools := make([]ToolCall, 0, len(o.Tools))
 		for _, c := range o.Tools {
-			tools = append(tools, ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: toolState(c.State)})
+			tools = append(tools, ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
 		}
 		return NewEntry(KindTools, ToolsData{Tools: tools}, o.At)
 	case agentcli.End:
 		return NewEntry(KindDone, EndData{At: formatTime(o.At), Text: o.Text}, o.At)
 	default:
 		return Entry{}, fmt.Errorf("agent output of unknown kind %d", o.Kind)
-	}
-}
-
-func toolState(s string) string {
-	switch s {
-	case agentcli.ToolOK:
-		return ToolOK
-	case agentcli.ToolFailed:
-		return ToolFailed
-	default:
-		return s
 	}
 }
