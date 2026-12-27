@@ -20,7 +20,34 @@ type Tracker interface {
 	// SetState sets the ticket with key to change.State, showing the move of its work item the tracker's own way. A
 	// tracker answers an error wrapping ErrUnsupported for a state it cannot show.
 	SetState(ctx context.Context, key string, change StateChange) error
+	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
+	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
+	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error.
+	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (Ticket, error)
+	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
+	SubTasks(ctx context.Context, parentKey string) ([]Ticket, error)
 }
+
+// NewSubTask is a sub-task to be created.
+type NewSubTask struct {
+	Title string
+	// Text is Markdown, which the tracker converts to its own format.
+	Text string
+	// BlockedBy are the keys of the sub-tasks of the same parent this one waits for.
+	BlockedBy []string
+}
+
+// BlockerError is why a sub-task was created without being marked blocked by the sub-task with key Blocker.
+type BlockerError struct {
+	Blocker string
+	Err     error
+}
+
+func (e *BlockerError) Error() string {
+	return "mark the sub-task blocked by " + e.Blocker + ": " + e.Err.Error()
+}
+
+func (e *BlockerError) Unwrap() error { return e.Err }
 
 // StateChange is the state a ticket is set to, with the move of its work item that brought it there.
 type StateChange struct {

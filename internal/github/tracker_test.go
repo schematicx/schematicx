@@ -30,6 +30,9 @@ type issueGitHub struct {
 	events     map[string][]map[string]any
 	writes     []string
 	failWrites bool
+	// subs are the keys of each issue's sub-issues in order; failBlockers answers each blocked_by 422.
+	subs         map[string][]string
+	failBlockers bool
 }
 
 func (f *issueGitHub) written() []string {
@@ -133,7 +136,9 @@ func (f *issueGitHub) writeHandlers(mux *http.ServeMux) {
 }
 
 func newIssueGitHub() *issueGitHub {
-	return &issueGitHub{issues: map[string]map[string]any{}, events: map[string][]map[string]any{}}
+	return &issueGitHub{
+		issues: map[string]map[string]any{}, events: map[string][]map[string]any{}, subs: map[string][]string{},
+	}
 }
 
 func (f *issueGitHub) put(key string, issue map[string]any, events []map[string]any) {
@@ -179,7 +184,76 @@ func (f *issueGitHub) handler() http.Handler {
 		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, events...))
 	})
 	f.writeHandlers(mux)
+	f.subIssueHandlers(mux)
 	return mux
+}
+
+// subIssueHandlers serve creating an issue, numbered from 100, listing and adding sub-issues, and blocked_by, which
+// is logged as "block <key> by <id>".
+func (f *issueGitHub) subIssueHandlers(mux *http.ServeMux) {
+	mux.HandleFunc("POST /repos/{owner}/{repo}/issues", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Title, Body string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		number := 100 + len(f.issues)
+		issue := map[string]any{
+			"id": 1000 + number, "number": number, "title": in.Title, "body": in.Body, "state": "open",
+			"repository_url": "https://api.github.com/repos/" + r.PathValue("owner") + "/" + r.PathValue("repo"),
+			"labels":         []map[string]any{},
+		}
+		f.issues[r.PathValue("owner")+"/"+r.PathValue("repo")+"#"+strconv.Itoa(number)] = issue
+		_ = json.NewEncoder(w).Encode(issue)
+	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/issues/{number}/sub_issues", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		list := []map[string]any{}
+		for _, key := range f.subs[pathKey(r)] {
+			list = append(list, f.issues[key])
+		}
+		_ = json.NewEncoder(w).Encode(list)
+	})
+	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/sub_issues", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			SubIssueID int `json:"sub_issue_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for key, issue := range f.issues {
+			if issue["id"] == in.SubIssueID {
+				f.subs[pathKey(r)] = append(f.subs[pathKey(r)], key)
+				_, _ = w.Write([]byte(`{}`))
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("POST /repos/{owner}/{repo}/issues/{number}/dependencies/blocked_by",
+		func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				IssueID int `json:"issue_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.writes = append(f.writes, "block "+pathKey(r)+" by "+strconv.Itoa(in.IssueID))
+			if f.failBlockers {
+				http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		})
 }
 
 func pathKey(r *http.Request) string {

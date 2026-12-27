@@ -52,6 +52,22 @@ type finishBox struct {
 	// issue and title are the work item's issue number and title, which open_pr's PR closes and is titled.
 	issue int
 	title string
+	// noSubTasks is set once the tracker answered that it cannot create sub-tasks, so finish needs none.
+	noSubTasks bool
+}
+
+// markNoSubTasks records that the run's tracker cannot create sub-tasks.
+func (b *finishBox) markNoSubTasks() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.noSubTasks = true
+}
+
+// trackerHasNoSubTasks reports whether the run's tracker answered that it cannot create sub-tasks.
+func (b *finishBox) trackerHasNoSubTasks() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.noSubTasks
 }
 
 // set keeps f and closes done, or answers false when the run has finished already.

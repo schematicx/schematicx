@@ -205,3 +205,9 @@ func TestSaveEdit_WritesTheFolderAndTheRunningEngineTakesTheNewRoute(t *testing.
 		t.Errorf("map work items = %+v, want one admitted at triage", route.WorkItems)
 	}
 }
+
+func (readyIssue) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
+	return ticket.Ticket{}, ticket.ErrUnsupported
+}
+
+func (readyIssue) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }

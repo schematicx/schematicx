@@ -175,6 +175,67 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 			t.Errorf("State = %q, want %q or %q", got.State, ticket.InProgress, ticket.ToDo)
 		}
 	})
+
+	t.Run("SubTasksOfATicketWithoutSubTasksIsEmpty", func(t *testing.T) {
+		// Given #9 without sub-tasks
+		h := newTracker(t)
+		tk := sample(h, 9, ticket.ToDo, "factory:g")
+		put(t, h, tk, nil)
+
+		// When listing its sub-tasks
+		got, err := h.Tracker.SubTasks(t.Context(), tk.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Then there are none
+		if len(got) != 0 {
+			t.Errorf("SubTasks = %v, want none", got)
+		}
+	})
+
+	t.Run("CreatedSubTasksAreListedInOrderUnlessTheTrackerCannotCreateThem", func(t *testing.T) {
+		// Given #10, to do
+		h := newTracker(t)
+		parent := sample(h, 10, ticket.ToDo, "factory:g")
+		put(t, h, parent, nil)
+
+		// When creating two sub-tasks of it, the second blocked by the first
+		first, err := h.Tracker.CreateSubTask(t.Context(), parent.Key,
+			ticket.NewSubTask{Title: "Add the label", Text: "## Why\n\nIt has none.\n"})
+		if errors.Is(err, ticket.ErrUnsupported) {
+			subs, err := h.Tracker.SubTasks(t.Context(), parent.Key)
+			if err != nil || len(subs) != 0 {
+				t.Errorf("SubTasks after an unsupported create = %v, %v; want none", subs, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("CreateSubTask = %v, want nil or an error wrapping ticket.ErrUnsupported", err)
+		}
+		second, err := h.Tracker.CreateSubTask(t.Context(), parent.Key,
+			ticket.NewSubTask{Title: "Test the label", Text: "Test it.", BlockedBy: []string{first.Key}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Then both are to do and listed in the order they were created, as they were answered
+		subs, err := h.Tracker.SubTasks(t.Context(), parent.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []ticket.Ticket{
+			{Key: first.Key, Title: "Add the label", Text: "## Why\n\nIt has none.\n", State: ticket.ToDo},
+			{Key: second.Key, Title: "Test the label", Text: "Test it.", State: ticket.ToDo},
+		}
+		subTaskFields := cmpopts.IgnoreFields(ticket.Ticket{}, "Tracker", "TrackerID", "URL", "Author", "CreatedAt", "Labels")
+		if diff := cmp.Diff(want, subs, subTaskFields); diff != "" {
+			t.Errorf("SubTasks (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff(want, []ticket.Ticket{first, second}, subTaskFields); diff != "" {
+			t.Errorf("created (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func key(h Harness, n int) string { return h.Repo + "#" + strconv.Itoa(n) }
