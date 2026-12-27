@@ -12,8 +12,10 @@
       "entry": ["warm.mjs", "cache-check.mjs", "check-design.mjs", "check-a11y.mjs", "render-icon.mjs", "states/*.mjs", "*.test.mjs"],
       "project": ["**/*.mjs"]
     },
+    // The playwright plugin would load playwright.config.mjs, which needs e2e's npm ci, run after this lint.
     "e2e": {
-      "entry": ["*.spec.mjs"],
+      "playwright": false,
+      "entry": ["playwright.config.mjs", "engine.mjs", "*.spec.mjs"],
       "project": ["**/*.mjs"],
       // run.mjs builds the Go binary the suite runs against, which is not an npm package.
       "ignoreBinaries": ["go"]
