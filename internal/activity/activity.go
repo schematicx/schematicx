@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // Limit is the most events one answer of the feed holds; older ones are cut.
@@ -66,13 +65,13 @@ func (e Event) Text() string {
 
 func waitedFor(waitFor string) string {
 	switch waitFor {
-	case run.WaitPRMerged:
+	case factory.WaitPRMerged:
 		return "its PR to be merged"
-	case run.WaitPersonApproval:
+	case factory.WaitPersonApproval:
 		return "your approval of its PR"
-	case run.WaitPersonReply:
+	case factory.WaitPersonReply:
 		return "your reply on its PR"
-	case run.WaitGitHubApprovals:
+	case factory.WaitGitHubApprovals:
 		return "the approvals its PR needs on GitHub"
 	default:
 		return waitFor

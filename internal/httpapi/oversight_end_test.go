@@ -56,7 +56,7 @@ func newEndServer(t *testing.T, gh endGitHub, withPR bool) oauthClient {
 			t.Fatal(err)
 		}
 	}
-	if _, err := c.f.store.EndRun(t.Context(), runID, run.Failed, "claude exited 1", start); err != nil {
+	if _, err := c.f.store.EndRun(t.Context(), runID, factory.RunFailed, "claude exited 1", start); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	return c
@@ -77,7 +77,7 @@ func TestEndWorkItemTool_RefusesNamingTheChecksWhenThePRAndTheIssueAreOpenAndRec
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "PR #12 is open and issue #7 is open") {
 		t.Errorf("end_work_item = %+v, want a tool error saying PR #12 is open and issue #7 is open", result)
 	}
-	if r := latestRun(t, c.f); r.Status != run.Failed || r.Station != "implement" {
+	if r := latestRun(t, c.f); r.Status != factory.RunFailed || r.Station != "implement" {
 		t.Errorf("latest run %+v, want still failed at implement", r)
 	}
 	if history := historyOfG1(t, c.f); len(history) != 0 {
@@ -104,7 +104,7 @@ func TestEndWorkItemTool_EndsAWorkItemWhosePRIsMergedAndRecordsIt(t *testing.T) 
 	if answer.Grounds != "PR #12 is merged" {
 		t.Errorf("grounds = %q, want PR #12 is merged", answer.Grounds)
 	}
-	if r := latestRun(t, c.f); r.Status != run.Done || r.Finish.Next != run.End {
+	if r := latestRun(t, c.f); r.Status != factory.RunDone || r.Finish.Next != run.End {
 		t.Errorf("latest run %+v, want done toward end", r)
 	}
 	if diff := cmp.Diff([]string{"via My laptop: ended work item — It was merged by hand"}, historyTexts(t, c.f)); diff != "" {
@@ -127,7 +127,7 @@ func TestEndWorkItemTool_EndsAWorkItemWithoutAPRWhoseIssueIsClosedAndRecordsIt(t
 	if result.IsError {
 		t.Fatalf("end_work_item = error %q", result.Content[0].Text)
 	}
-	if r := latestRun(t, c.f); r.Status != run.Done || r.Finish.Next != run.End {
+	if r := latestRun(t, c.f); r.Status != factory.RunDone || r.Finish.Next != run.End {
 		t.Errorf("latest run %+v, want done toward end", r)
 	}
 	if diff := cmp.Diff([]string{"via My laptop: ended work item — The issue was closed by hand"},
@@ -157,7 +157,7 @@ func TestEndWorkItemTool_RefusesWhileARunIsRunningNamingItAndRecordsNothing(t *t
 		!strings.Contains(text, "stop that run first") {
 		t.Errorf("end_work_item = %+v, want a tool error naming the running run and saying to stop it", result)
 	}
-	if status := latestRunStatus(t, c.f); status != run.Running {
+	if status := latestRunStatus(t, c.f); status != factory.RunRunning {
 		t.Errorf("latest run is %s, want still running", status)
 	}
 	if history := historyOfG1(t, c.f); len(history) != 0 {
@@ -182,7 +182,7 @@ func TestEndWorkItemTool_AdvisesReplyingToARunWaitingForThePersonRatherThanStopp
 
 	// Given G-1 whose run at implement waits for the person's reply
 	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
-		asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
+		asked := entry(t, factory.KindQuestion, factory.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
 		if _, _, err := f.store.ParkRun(t.Context(), runID, asked, "Which label?"); err != nil {
 			t.Fatalf("park run: %v", err)
 		}
@@ -224,11 +224,11 @@ func TestEndWorkItemTool_AdvisesWaitingForARepliedRunToGoOnRatherThanReplyingAga
 
 	// Given G-1 whose run at implement has the person's reply and waits for the runner to resume it
 	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
-		asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
+		asked := entry(t, factory.KindQuestion, factory.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
 		if _, _, err := f.store.ParkRun(t.Context(), runID, asked, "Which label?"); err != nil {
 			t.Fatalf("park run: %v", err)
 		}
-		replied := entry(t, run.KindReply, run.MessageData{Text: "Save"}, start)
+		replied := entry(t, factory.KindReply, factory.MessageData{Text: "Save"}, start)
 		if _, _, err := f.store.ReplyToRun(t.Context(), "G", 1, "implement", 1, replied, "Save", nil); err != nil {
 			t.Fatalf("reply to run: %v", err)
 		}

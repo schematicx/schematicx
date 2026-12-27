@@ -308,7 +308,7 @@ type workItemWire struct {
 type heldWait struct {
 	For    string
 	PR     int
-	Asking *run.ReviewAsking
+	Asking *factory.ReviewAsking
 }
 
 type workItemsResponse struct {
@@ -321,13 +321,13 @@ type workItemsResponse struct {
 
 // shownRun is r as the client sees it: a work item without a run is running since it was admitted, and a queued run
 // is running since it was queued. Any other status, waiting included, is shown as it is.
-func shownRun(item factory.WorkItem, r *run.Run) *run.Run {
+func shownRun(item factory.WorkItem, r *factory.Run) *factory.Run {
 	if r == nil {
-		return &run.Run{Status: run.Running, StartedAt: item.CreatedAt}
+		return &factory.Run{Status: factory.RunRunning, StartedAt: item.CreatedAt}
 	}
-	if r.Status == run.Queued {
+	if r.Status == factory.RunQueued {
 		shown := *r
-		shown.Status = run.Running
+		shown.Status = factory.RunRunning
 		return &shown
 	}
 	return r
@@ -338,13 +338,13 @@ const needsInput = "needs-input"
 
 // toWorkItemWire shows item at the state of r, its latest run: running, also while r waits on its spawns, needs-input
 // while r waits for the person or item is held by wait, done or failed, with its pull request pr, nil for none.
-func toWorkItemWire(item factory.WorkItem, r *run.Run, wait heldWait, pr *store.PullRequest, now time.Time) workItemWire {
+func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *store.PullRequest, now time.Time) workItemWire {
 	r = shownRun(item, r)
 	status := string(r.Status)
 	switch {
-	case r.Status == run.Waiting && r.WaitsOnSpawns && wait.For == "":
-		status = string(run.Running)
-	case r.Status == run.Waiting || wait.For != "":
+	case r.Status == factory.RunWaiting && r.WaitsOnSpawns && wait.For == "":
+		status = string(factory.RunRunning)
+	case r.Status == factory.RunWaiting || wait.For != "":
 		status = needsInput
 	}
 	wire := workItemWire{
@@ -362,19 +362,19 @@ func toWorkItemWire(item factory.WorkItem, r *run.Run, wait heldWait, pr *store.
 	if t := item.Ticket; wire.Issue != 0 && t.Author != "" {
 		wire.OpenedBy, wire.OpenedAt = t.Author, formatTime(t.CreatedAt)
 	}
-	if r.Status == run.Failed {
+	if r.Status == factory.RunFailed {
 		wire.FailReason = r.FailureReason
 	}
 	if r.Station == item.Station {
 		wire.AgentNumber = r.Number
 	}
-	if status == string(run.Running) {
+	if status == string(factory.RunRunning) {
 		elapsed := seconds(r.Elapsed(now))
 		wire.ElapsedSeconds = &elapsed
 	}
 	if wait.For != "" {
 		wire.WaitingOn, wire.WaitingFor, wire.WaitingPR = run.WaitingOn(wait.For), wait.For, wait.PR
-		if wait.Asking != nil && (wait.For == run.WaitPersonApproval || wait.For == run.WaitGitHubApprovals) {
+		if wait.Asking != nil && (wait.For == factory.WaitPersonApproval || wait.For == factory.WaitGitHubApprovals) {
 			wire.ReviewerSilent = wait.Asking.SilentReviewer(now)
 		}
 	}
@@ -515,7 +515,7 @@ func toPullRequestsWire(pr *store.PullRequest) []pullRequestWire {
 	}}
 }
 
-func toPullRequestReviewsWire(reviews []run.PullRequestReview) []pullRequestReviewWire {
+func toPullRequestReviewsWire(reviews []factory.PullRequestReview) []pullRequestReviewWire {
 	if len(reviews) == 0 {
 		return nil
 	}
@@ -582,10 +582,10 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 
 // toAgentWires shows each agent at the state of its latest run, a waiting run as waiting and a queued spawned run as
 // queued, a spawned one with its parent and title; a work item without a run has one running agent.
-func toAgentWires(item factory.WorkItem, agents []run.Run) []agentWire {
+func toAgentWires(item factory.WorkItem, agents []factory.Run) []agentWire {
 	if len(agents) == 0 {
 		return []agentWire{{
-			Station: item.Station, Number: 1, Status: string(run.Running), StartedAt: formatTime(item.CreatedAt),
+			Station: item.Station, Number: 1, Status: string(factory.RunRunning), StartedAt: formatTime(item.CreatedAt),
 			Provider: factory.ProviderClaude,
 		}}
 	}
@@ -609,7 +609,7 @@ func toAgentWires(item factory.WorkItem, agents []run.Run) []agentWire {
 		if !shown.EndedAt.IsZero() {
 			wire.EndedAt = formatTime(shown.EndedAt)
 		}
-		if shown.Status == run.Done {
+		if shown.Status == factory.RunDone {
 			wire.Outcome, wire.Short = shown.Finish.Outcome, shown.Finish.Short
 		}
 		wires = append(wires, wire)
@@ -618,7 +618,7 @@ func toAgentWires(item factory.WorkItem, agents []run.Run) []agentWire {
 }
 
 // toRunWire is shown, a run as the client sees it, with its entries in the shape of RunEntryWire.
-func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, error) {
+func toRunWire(shown *factory.Run, entries []factory.Entry, now time.Time) (runWire, error) {
 	wires := make([]json.RawMessage, 0, len(entries))
 	for _, e := range entries {
 		wire, err := entryWire(e)
@@ -637,14 +637,14 @@ func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, err
 	if !shown.EndedAt.IsZero() {
 		body.EndedAt = formatTime(shown.EndedAt)
 	}
-	if shown.Status == run.Failed {
+	if shown.Status == factory.RunFailed {
 		body.FailureReason = shown.FailureReason
 	}
 	return body, nil
 }
 
 // providerOf is the CLI r's agent ran on; a run stored without one, or not stored yet, ran on claude.
-func providerOf(r *run.Run) string {
+func providerOf(r *factory.Run) string {
 	if r.Provider == "" {
 		return factory.ProviderClaude
 	}
@@ -672,8 +672,8 @@ func (a *api) getAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shown := agent.Run
-	if shown.Status == run.Queued {
-		shown.Status = run.Running
+	if shown.Status == factory.RunQueued {
+		shown.Status = factory.RunRunning
 	}
 	body, err := toRunWire(&shown, agent.Entries, a.now())
 	if err != nil {
@@ -750,7 +750,7 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // entryWire is e in the shape of RunEntryWire in web/src/types.ts: its data's fields with its kind.
-func entryWire(e run.Entry) (json.RawMessage, error) {
+func entryWire(e factory.Entry) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(e.Data, &fields); err != nil {
 		return nil, fmt.Errorf("entry %d data: %w", e.Seq, err)

@@ -98,19 +98,19 @@ func (f scheduleFixture) items(t *testing.T) []scheduled {
 // closeItem runs G-<number> done to end.
 func (f scheduleFixture) closeItem(t *testing.T, number int) {
 	t.Helper()
-	entry := func(kind string) run.Entry {
-		e, err := run.NewEntry(kind, run.MessageData{Text: kind}, *f.clock)
+	entry := func(kind string) factory.Entry {
+		e, err := run.NewEntry(kind, factory.MessageData{Text: kind}, *f.clock)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return e
 	}
-	runID, _, err := f.store.StartRun(t.Context(), "G", number, *f.clock, entry(run.KindIssue))
+	runID, _, err := f.store.StartRun(t.Context(), "G", number, *f.clock, entry(factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run of G-%d: %v", number, err)
 	}
-	_, _, _, err = f.store.FinishRunAndMove(t.Context(), runID, entry(run.KindDone), run.Finish{Next: run.End},
-		run.Arrival{Station: run.End}, *f.clock)
+	_, _, _, err = f.store.FinishRunAndMove(t.Context(), runID, entry(factory.KindDone), factory.Finish{Next: run.End},
+		factory.Arrival{Station: run.End}, *f.clock)
 	if err != nil {
 		t.Fatalf("finish G-%d to end: %v", number, err)
 	}

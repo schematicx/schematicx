@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // heldForApprovalAskedTwice holds G-1, with PR #12, for a person's approval two hours before last, and records two
@@ -17,13 +17,13 @@ func heldForApprovalAskedTwice(t *testing.T, f fixture, last time.Time) int64 {
 		t.Fatalf("set PR: %v", err)
 	}
 	held := last.Add(-2 * time.Hour)
-	done := entry(t, run.KindDone, run.EndData{At: held.Format(time.RFC3339), Text: "Done.", Next: "review"}, held)
-	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, run.Finish{Short: "done", Next: "review"},
-		run.WaitPersonApproval, held); err != nil {
+	done := entry(t, factory.KindDone, factory.EndData{At: held.Format(time.RFC3339), Text: "Done.", Next: "review"}, held)
+	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, factory.Finish{Short: "done", Next: "review"},
+		factory.WaitPersonApproval, held); err != nil {
 		t.Fatalf("hold: %v", err)
 	}
 	for _, at := range []time.Time{last.Add(-time.Hour), last} {
-		request := run.ReviewRequestPost{
+		request := factory.ReviewRequestPost{
 			HeldAt: held, Repo: "acme/widgets", Reviewer: "coderabbitai[bot]", Tries: 2, Every: time.Hour, At: at,
 		}
 		if err := f.store.AddReviewRequest(t.Context(), runID, request); err != nil {
@@ -124,9 +124,9 @@ func TestGetWorkItem_NamesNoSilentReviewerOnceTheSpentHoldMovesOnToAMergeHold(t 
 	// its hold then approved into a station held until the PR is merged
 	f := newServer(t)
 	runID := heldForApprovalAskedTwice(t, f, f.clock.now().Add(-2*time.Hour))
-	approved := entry(t, run.KindEvent, run.EventData{Event: run.EventApproved, PR: 12, At: "2026-12-16T10:00:00Z"},
+	approved := entry(t, factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 12, At: "2026-12-16T10:00:00Z"},
 		f.clock.now().Add(-time.Hour))
-	to := run.Arrival{Station: "merge", Wait: run.WaitStation{WaitFor: run.WaitPRMerged, Next: "end"}}
+	to := factory.Arrival{Station: "merge", Wait: factory.WaitStation{WaitFor: factory.WaitPRMerged, Next: "end"}}
 	if _, _, _, err := f.store.SettleWait(t.Context(), runID, approved, to, f.clock.now().Add(-time.Hour)); err != nil {
 		t.Fatalf("settle: %v", err)
 	}

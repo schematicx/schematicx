@@ -48,7 +48,7 @@ func runOnce(t *testing.T, runner *run.Runner) {
 	}
 }
 
-func latestRun(t *testing.T, f fixture) run.Run {
+func latestRun(t *testing.T, f fixture) factory.Run {
 	t.Helper()
 	runs, err := f.store.Runs(t.Context(), "G", 1)
 	if err != nil || len(runs) == 0 {
@@ -81,7 +81,7 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 		"tool ask_person '{\"question\":\"Which label?\"}'; sed -n 3p '"+stream+"'; exit 0; fi\n"+
 		"printf '%s' \"$prompt\" > '"+promptFile+"'\nfinish_ok\ncat '"+stream+"'")
 	runOnce(t, runner)
-	if status := latestRun(t, c.f).Status; status != run.Waiting {
+	if status := latestRun(t, c.f).Status; status != factory.RunWaiting {
 		t.Fatalf("G-1's run is %s, want waiting", status)
 	}
 	token := c.connectWith([]string{"reply"})
@@ -111,7 +111,7 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 	if !strings.Contains(string(prompt), "Use Save.") {
 		t.Errorf("resume prompt %q does not hold the reply", prompt)
 	}
-	if status := latestRun(t, c.f).Status; status != run.Done {
+	if status := latestRun(t, c.f).Status; status != factory.RunDone {
 		t.Errorf("G-1's run is %s, want done", status)
 	}
 	want := []string{"via My laptop: replied — The agent asked which label"}
@@ -170,7 +170,7 @@ func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetri
 		t.Fatalf("stop_run = error %q", result.Content[0].Text)
 	}
 	r := latestRun(t, c.f)
-	if want := "stopped via My laptop: It loops on one test"; r.Status != run.Failed || r.FailureReason != want {
+	if want := "stopped via My laptop: It loops on one test"; r.Status != factory.RunFailed || r.FailureReason != want {
 		t.Errorf("G-1's run = %s %q, want failed %q", r.Status, r.FailureReason, want)
 	}
 	if _, err := os.Stat(filepath.Join(runner.Home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
@@ -213,7 +213,7 @@ func TestStopRunTool_RefusesARunThatFinishedBeforeItsProcessExitedAndRecordsNoth
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "ended before it could be stopped") {
 		t.Errorf("stop_run = %+v, want a tool error saying the run ended before it could be stopped", result)
 	}
-	if r := latestRun(t, c.f); r.Status != run.Done {
+	if r := latestRun(t, c.f); r.Status != factory.RunDone {
 		t.Errorf("G-1's run = %s %q, want done", r.Status, r.FailureReason)
 	}
 	if history := historyTexts(t, c.f); len(history) != 0 {

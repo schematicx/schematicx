@@ -53,9 +53,9 @@ func newAcceptServer(t *testing.T, gh acceptGitHub) oauthClient {
 	if err := c.f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatal(err)
 	}
-	last := entry(t, run.KindDone, run.EndData{At: start.Format("2006-01-02T15:04:05Z"), Text: "Passed."}, start)
-	finish := run.Finish{Summary: "Passed.", Short: "review passed", Next: run.End, ReviewedHead: "abc123"}
-	if _, _, err := c.f.store.EndRunWithEntry(t.Context(), runID, last, run.Done, "", finish, start); err != nil {
+	last := entry(t, factory.KindDone, factory.EndData{At: start.Format("2006-01-02T15:04:05Z"), Text: "Passed."}, start)
+	finish := factory.Finish{Summary: "Passed.", Short: "review passed", Next: run.End, ReviewedHead: "abc123"}
+	if _, _, err := c.f.store.EndRunWithEntry(t.Context(), runID, last, factory.RunDone, "", finish, start); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	return c

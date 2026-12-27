@@ -10,7 +10,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/usage"
 )
 
@@ -157,7 +156,7 @@ func TestListWorkItems_AnswersMergedOnlyForAPRRecordedAsMerged(t *testing.T) {
 		Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})
 	otherRun, _, err := f.store.StartRun(t.Context(), "G", 2, start.Add(-time.Minute),
-		entry(t, run.KindIssue, run.IssueData{Title: "Open"}, start.Add(-time.Minute)))
+		entry(t, factory.KindIssue, factory.IssueData{Title: "Open"}, start.Add(-time.Minute)))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}

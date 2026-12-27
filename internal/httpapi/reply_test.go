@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // postReply posts body to the reply path of agent station number of ref with a session, and returns the status and
@@ -86,7 +86,7 @@ func TestReplyToAgent_AnswersBadRequestForATextThatIsMissingEmptyTooLongOrMalfor
 				t.Errorf("POST reply = %d %s, want 400", status, body)
 			}
 			d := detailOf(t, f)
-			if kinds := entryKinds(d); d.Status != "needs-input" || kinds[len(kinds)-1] != run.KindQuestion {
+			if kinds := entryKinds(d); d.Status != "needs-input" || kinds[len(kinds)-1] != factory.KindQuestion {
 				t.Errorf("G-1 %s with entries %v, want needs-input ending with the question", d.Status, kinds)
 			}
 		})
@@ -175,7 +175,7 @@ func TestReplyToAgent_StreamsTheReplyEntryThenTheRunningStatusAfterTheQuestionAn
 	// G-1's event stream open past its stored events up to the waiting status
 	f := newServer(t)
 	runner, gate := newStreamRunner(t, f)
-	runID, _, err := f.store.StartRun(t.Context(), "G", 1, start, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, start, entry(t, factory.KindIssue, factory.IssueData{
 		Title: "Label the button", Body: "The save button has no label.", Label: "ready", At: "2026-12-16T09:00:00Z",
 	}, start))
 	if err != nil {
@@ -218,9 +218,9 @@ func TestReplyToAgent_StreamsTheReplyEntryThenTheRunningStatusAfterTheQuestionAn
 		t.Errorf("POST reply = %d %s, want 202", status, body)
 	}
 	want := []kindAndStatus{
-		{Type: "entry", Kind: run.KindQuestion},
+		{Type: "entry", Kind: factory.KindQuestion},
 		{Type: "status", Status: "waiting"},
-		{Type: "entry", Kind: run.KindReply},
+		{Type: "entry", Kind: factory.KindReply},
 		{Type: "status", Status: "running"},
 	}
 	if diff := cmp.Diff(want, kindsOf(events[len(events)-4:])); diff != "" {

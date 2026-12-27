@@ -11,7 +11,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -122,7 +121,7 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking}, item.PR, now)
-		if wire.Status != string(run.Done) {
+		if wire.Status != string(factory.RunDone) {
 			items = append(items, wire)
 		}
 	}

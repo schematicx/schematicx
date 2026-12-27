@@ -75,7 +75,7 @@ func historyOfG1(t *testing.T, f fixture) []factory.HistoryEntry {
 	return history
 }
 
-func latestRunStatus(t *testing.T, f fixture) run.Status {
+func latestRunStatus(t *testing.T, f fixture) factory.Status {
 	t.Helper()
 	runs, err := f.store.Runs(t.Context(), "G", 1)
 	if err != nil || len(runs) == 0 {
@@ -98,7 +98,7 @@ func TestRetryTool_RecordsOneHistoryEntryWithTheConnectionsNameAndReason(t *test
 	if result.IsError {
 		t.Fatalf("retry = error %q", result.Content[0].Text)
 	}
-	if status := latestRunStatus(t, c.f); status != run.Queued {
+	if status := latestRunStatus(t, c.f); status != factory.RunQueued {
 		t.Errorf("latest run is %s, want queued", status)
 	}
 	history := historyOfG1(t, c.f)
@@ -182,7 +182,7 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 			if !result.IsError || !strings.Contains(result.Content[0].Text, "reason") {
 				t.Errorf("%s = %+v, want a tool error asking for a reason", tool, result)
 			}
-			if status := latestRunStatus(t, c.f); status != run.Failed {
+			if status := latestRunStatus(t, c.f); status != factory.RunFailed {
 				t.Errorf("latest run is %s, want still failed", status)
 			}
 			w, err := c.f.store.WorkItem(t.Context(), "G", 1)
@@ -219,7 +219,7 @@ func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := (run.IssueText{Title: w.Title, Body: w.Body}); got != (run.IssueText{
+	if got := (factory.IssueText{Title: w.Title, Body: w.Body}); got != (factory.IssueText{
 		Title: "Label the save button", Body: "Use Save.",
 	}) {
 		t.Errorf("G-1's issue text = %+v, want the edited one", got)

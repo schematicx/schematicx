@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -318,10 +319,10 @@ func (o *Oversight) pullRequestAndCI(ctx context.Context, repo string, stored st
 	return pr, ci
 }
 
-func (o *Oversight) isReview(factory string) func(r run.Run) bool {
-	return func(r run.Run) bool {
+func (o *Oversight) isReview(factoryKey string) func(r factory.Run) bool {
+	return func(r factory.Run) bool {
 		for _, f := range o.definition.Current().Factories {
-			if f.Key != factory {
+			if f.Key != factoryKey {
 				continue
 			}
 			for _, st := range f.Stations {
@@ -378,7 +379,7 @@ func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (run.T
 		EndedAt: formatTime(r.EndedAt), Title: r.SpawnTitle, Summary: r.Finish.Summary, Outcome: r.Finish.Outcome,
 		FailureReason: r.FailureReason,
 	}
-	if r.Status == run.Waiting && !r.WaitsOnSpawns {
+	if r.Status == factory.RunWaiting && !r.WaitsOnSpawns {
 		a.Question = r.Question
 	}
 	return answer("read run", a)

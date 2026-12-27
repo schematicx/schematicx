@@ -36,7 +36,7 @@ func newMCPServer(t *testing.T) fixture {
 		Title:   "Label the button",
 		Station: "implement", CreatedAt: start,
 	})
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, start)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 		Title:   "Old",
 		Station: "implement", CreatedAt: start,
 	})
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Old"}, start)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Old"}, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 	if err := f.store.SetRunMCPTokenHash(t.Context(), endedID, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.EndRun(t.Context(), endedID, run.Done, "", start); err != nil {
+	if _, err := f.store.EndRun(t.Context(), endedID, factory.RunDone, "", start); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	ping := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
