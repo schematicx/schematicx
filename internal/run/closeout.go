@@ -35,6 +35,10 @@ func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID i
 		if sub.State == ticket.Done {
 			continue
 		}
+		if repo, served := r.serves(sub.Key); !served {
+			log.Warn("leave open a sub-task in a repo the factory doesn't serve", "sub_task", sub.Key, "repo", repo)
+			continue
+		}
 		if err := r.Tickets.SetState(ctx, sub.Key, done); err != nil {
 			log.Error("close a sub-task of a merged work item", "sub_task", sub.Key, "err", err)
 		}

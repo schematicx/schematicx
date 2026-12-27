@@ -83,8 +83,8 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
-	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/issues/"):
-		n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/repos/acme/widgets/issues/"))
+	case r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/issues/"):
+		n, _ := strconv.Atoi(r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:])
 		for _, sub := range g.subs {
 			if sub["number"] == n {
 				sub["state"], sub["state_reason"] = in["state"], in["state_reason"]

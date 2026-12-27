@@ -93,6 +93,20 @@ func (s ToolSet) subTask(subs []ticket.Ticket, number int) (ticket.Ticket, ToolR
 	return subs[i], ToolResult{}, true
 }
 
+// servedSubTask is subTask, or tool's refusal when the sub-task lives in a repo the factory doesn't serve, which the
+// engine never writes to.
+func (s ToolSet) servedSubTask(tool string, subs []ticket.Ticket, number int) (ticket.Ticket, ToolResult, bool) {
+	sub, refusal, ok := s.subTask(subs, number)
+	if !ok {
+		return sub, refusal, false
+	}
+	if repo, served := s.runner.serves(sub.Key); !served {
+		return ticket.Ticket{}, refused(fmt.Sprintf("%s refuses #%d: it lives in %s, a repo this factory doesn't serve, "+
+			"so nothing is written there.", tool, number, repo)), false
+	}
+	return sub, ToolResult{}, true
+}
+
 // keyNumber is the number after the last # of a ticket key such as owner/repo#12, 0 when it has none.
 func keyNumber(key string) int {
 	n, err := strconv.Atoi(key[strings.LastIndexByte(key, '#')+1:])
@@ -323,6 +337,8 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 
 // recordNoSubTasks keeps on the run that its tracker cannot create sub-tasks, so that a finish after a restart knows.
 func (s ToolSet) recordNoSubTasks(ctx context.Context) error {
+	s.runner.noSubTasks.Lock()
+	defer s.runner.noSubTasks.Unlock()
 	if recorded, err := s.trackerCannotCreateSubTasks(ctx); err != nil || recorded {
 		return err
 	}
@@ -599,7 +615,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if !ok {
 		return refusal, nil
 	}
-	sub, refusal, ok := s.subTask(subs, in.Number)
+	sub, refusal, ok := s.servedSubTask(mergeSubissueName, subs, in.Number)
 	if !ok {
 		return refusal, nil
 	}
@@ -833,7 +849,7 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if !ok {
 		return refusal, nil
 	}
-	sub, refusal, ok := s.subTask(subs, in.Number)
+	sub, refusal, ok := s.servedSubTask(skipSubissueName, subs, in.Number)
 	if !ok {
 		return refusal, nil
 	}

@@ -347,7 +347,9 @@ type Runner struct {
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
-	pause    *Pause
+	// noSubTasks is held from reading a run's entries to adding its no_sub_tasks event, so the event is added once.
+	noSubTasks sync.Mutex
+	pause      *Pause
 	// admit is held for writing by Pause and for reading by each admission of main-line work, so no admission that
 	// read "not paused" is still writing once Pause returns. Take it before mu, and never twice in one goroutine.
 	admit sync.RWMutex
@@ -2031,6 +2033,13 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 		}
 	}
 	return config.Repo{}, false
+}
+
+// serves answers the repo (owner/repo) of a ticket key such as owner/repo#12, and whether the config holds it.
+func (r *Runner) serves(key string) (string, bool) {
+	repo := key[:max(strings.LastIndexByte(key, '#'), 0)]
+	_, ok := r.repo(repo)
+	return repo, ok && repo != ""
 }
 
 // hasBranch reports whether branch exists in clone; its error means git could not tell.

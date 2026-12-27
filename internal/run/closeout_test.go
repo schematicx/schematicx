@@ -242,14 +242,15 @@ func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
 	}
 }
 
-func TestRunOnce_ClosesAnOpenSubIssueInAnotherRepoInItsOwnRepo(t *testing.T) {
+func TestRunOnce_ClosesAnOpenSubIssueInAnotherServedRepoInItsOwnRepo(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 at implement with its reviewed open PR #5 in a repo the factory merges without approval, and issue #7
-	// with an open sub-issue #8 that lives in acme/other
+	// with an open sub-issue #8 that lives in acme/other, which the factory serves too
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
 	gh, _ := withCloseOut(t, f)
 	gh.subs[0]["repository_url"] = "https://api.github.com/repos/acme/other"
+	serveOther(t, f)
 
 	// When the agent calls merge_pr, then finish
 	runMergeStation(t, f, "tool merge_pr '{}'\nfinish_ok")
@@ -259,6 +260,25 @@ func TestRunOnce_ClosesAnOpenSubIssueInAnotherRepoInItsOwnRepo(t *testing.T) {
 		"/repos/acme/widgets/issues/7": "completed",
 		"/repos/acme/other/issues/8":   "completed",
 	}
+	if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
+		t.Errorf("issues closed (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_LeavesOpenASubIssueInARepoTheFactoryDoesNotServe(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at implement with its reviewed open PR #5 in a repo the factory merges without approval, and issue #7
+	// with an open sub-issue #8 that lives in acme/other, which the factory doesn't serve
+	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
+	gh, _ := withCloseOut(t, f)
+	gh.subs[0]["repository_url"] = "https://api.github.com/repos/acme/other"
+
+	// When the agent calls merge_pr, then finish
+	runMergeStation(t, f, "tool merge_pr '{}'\nfinish_ok")
+
+	// Then only #7 was closed, and nothing was closed in acme/other
+	want := map[string]string{"/repos/acme/widgets/issues/7": "completed"}
 	if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
 		t.Errorf("issues closed (-want +got):\n%s", diff)
 	}
