@@ -372,3 +372,25 @@ func TestCheckWaits_LetsTheWorkItemGoOnWhenAPersonMergesThePRTheyApprovedOnlyAnE
 		t.Errorf("G-1 waits for %q, want no hold", d.WaitFor)
 	}
 }
+
+func TestFinish_SaysAPersonsApprovalIsOnAnEarlierCommitWhileAnotherPersonRequestedChangesOnOne(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at check, whose done requires person's approval, and on PR #5 at head new alice's approval of old and
+	// bob's changes requested on old
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "person")
+	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "bob"})
+	gh.setPull(pullAtNewHead("open", false))
+	gh.setReviews(ghReview("alice", "APPROVED", "old"), ghReview("bob", "CHANGES_REQUESTED", "old"))
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then the answer says the approval is on an earlier commit and needed again, and not that nobody approved
+	text := answer.Content[0].Text
+	if !strings.Contains(text, earlierCommitLine) || strings.Contains(text, "has not approved") {
+		t.Errorf("answer = %q, want it to hold %q and no 'has not approved' line", text, earlierCommitLine)
+	}
+}
