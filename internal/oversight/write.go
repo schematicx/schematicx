@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -17,7 +18,7 @@ import (
 // writeCall runs a write tool, handing history, with its Action and Detail filled in, to the action, which adds it to
 // the work item's history in the same change, so a change is never left unrecorded; a refused call answers an error
 // result and records nothing. connection is the calling connection's name.
-type writeCall func(ctx context.Context, o *Oversight, connection string, history *workitem.HistoryEntry,
+type writeCall func(ctx context.Context, o *Oversight, connection string, history *factory.HistoryEntry,
 	args json.RawMessage) (run.ToolResult, error)
 
 const reasonSchema = `"reason":{"type":"string","minLength":1,"description":"Why, in a sentence; the work item's ` +
@@ -53,12 +54,12 @@ func (s ToolSet) callWrite(ctx context.Context, t Tool, args json.RawMessage) (r
 	}
 	// A write that has begun runs to its end even when the caller goes away.
 	ctx = context.WithoutCancel(ctx)
-	history := &workitem.HistoryEntry{At: s.oversight.now(), Connection: s.connection, Reason: reason}
+	history := &factory.HistoryEntry{At: s.oversight.now(), Connection: s.connection, Reason: reason}
 	return t.write(ctx, s.oversight, s.connection, history, args)
 }
 
 // withAction is history with action, and detail as JSON unless it is nil.
-func withAction(history *workitem.HistoryEntry, action string, detail any) (*workitem.HistoryEntry, error) {
+func withAction(history *factory.HistoryEntry, action string, detail any) (*factory.HistoryEntry, error) {
 	h := *history
 	h.Action = action
 	if detail != nil {
@@ -71,7 +72,7 @@ func withAction(history *workitem.HistoryEntry, action string, detail any) (*wor
 	return &h, nil
 }
 
-func callRetry(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callRetry(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -88,7 +89,7 @@ func callRetry(ctx context.Context, o *Oversight, _ string, history *workitem.Hi
 	}
 	ref := workitem.Ref(letter, number)
 	note := strings.TrimSpace(in.Note)
-	history, err := withAction(history, workitem.ActionRetried, struct {
+	history, err := withAction(history, factory.ActionRetried, struct {
 		Note string `json:"note,omitempty"`
 	}{Note: note})
 	if err != nil {
@@ -107,7 +108,7 @@ func callRetry(ctx context.Context, o *Oversight, _ string, history *workitem.Hi
 	case err != nil:
 		return run.ToolResult{}, fmt.Errorf("retry %s: %w", ref, err)
 	}
-	return answer("retry", map[string]any{"ref": ref, "status": string(run.Queued)})
+	return answer("retry", map[string]any{"ref": ref, "status": string(factory.RunQueued)})
 }
 
 // notRetryableWhy says what the work item's latest main-line run is doing, or that it has none.
@@ -124,7 +125,7 @@ func (o *Oversight) notRetryableWhy(ctx context.Context, letter string, number i
 	return "it has no run yet", nil
 }
 
-func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -139,7 +140,7 @@ func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *work
 		return toolError("refresh_issue: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
-	history, err := withAction(history, workitem.ActionRefreshedIssue, nil)
+	history, err := withAction(history, factory.ActionRefreshedIssue, nil)
 	if err != nil {
 		return run.ToolResult{}, err
 	}
@@ -179,7 +180,7 @@ var stopRunSchema = json.RawMessage(`{"type":"object","properties":{` + refSchem
 	`"station":{"type":"string"},"number":{"type":"integer","minimum":1,"description":"The agent's number at the ` +
 	`station."},` + reasonSchema + `},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callReply(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callReply(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -203,7 +204,7 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *workitem.Hi
 	if strings.TrimSpace(in.Text) == "" || utf8.RuneCountInString(in.Text) > maxReplyRunes {
 		return toolError("reply needs a text of 1 to 20,000 characters."), nil
 	}
-	history, err := withAction(history, workitem.ActionReplied, struct {
+	history, err := withAction(history, factory.ActionReplied, struct {
 		Station string `json:"station"`
 		Number  int    `json:"number"`
 		Text    string `json:"text"`
@@ -225,7 +226,7 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *workitem.Hi
 	})
 }
 
-func callStopRun(ctx context.Context, o *Oversight, connection string, history *workitem.HistoryEntry,
+func callStopRun(ctx context.Context, o *Oversight, connection string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -250,7 +251,7 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, history *
 		return toolError("%s", refusal), err
 	}
 	reason := "stopped via " + connection + ": " + strings.TrimSpace(in.Reason)
-	history, err = withAction(history, workitem.ActionStoppedRun, struct {
+	history, err = withAction(history, factory.ActionStoppedRun, struct {
 		Station string `json:"station"`
 		Number  int    `json:"number"`
 	}{Station: r.Station, Number: r.Number})
@@ -268,33 +269,33 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, history *
 		return run.ToolResult{}, fmt.Errorf("stop run of %s: %w", ref, err)
 	}
 	return answer("stop run", map[string]any{
-		"ref": ref, "station": r.Station, "number": r.Number, "status": string(run.Failed), "failure_reason": reason,
+		"ref": ref, "station": r.Station, "number": r.Number, "status": string(factory.RunFailed), "failure_reason": reason,
 	})
 }
 
 // runToStop finds the latest run of agent agentNumber at station of a work item, or its latest main-line run when
 // station is empty, and says why it cannot be stopped when it is not running.
 func (o *Oversight) runToStop(ctx context.Context, letter string, number int, station string, agentNumber int) (
-	run.Run, string, error,
+	factory.Run, string, error,
 ) {
 	ref := workitem.Ref(letter, number)
-	var r run.Run
+	var r factory.Run
 	if station != "" {
 		agent, err := o.workItems.AgentRun(ctx, letter, number, station, agentNumber)
 		if errors.Is(err, store.ErrNotFound) {
-			return run.Run{}, fmt.Sprintf("There is no agent %s %d of work item %s.", station, agentNumber, ref), nil
+			return factory.Run{}, fmt.Sprintf("There is no agent %s %d of work item %s.", station, agentNumber, ref), nil
 		}
 		if err != nil {
-			return run.Run{}, "", fmt.Errorf("stop run of %s: %w", ref, err)
+			return factory.Run{}, "", fmt.Errorf("stop run of %s: %w", ref, err)
 		}
 		r = agent.Run
 	} else {
 		runs, err := o.workItems.Runs(ctx, letter, number)
 		if errors.Is(err, store.ErrNotFound) {
-			return run.Run{}, fmt.Sprintf("There is no work item %s.", ref), nil
+			return factory.Run{}, fmt.Sprintf("There is no work item %s.", ref), nil
 		}
 		if err != nil {
-			return run.Run{}, "", fmt.Errorf("stop run of %s: %w", ref, err)
+			return factory.Run{}, "", fmt.Errorf("stop run of %s: %w", ref, err)
 		}
 		found := false
 		for _, mainLine := range slices.Backward(runs) {
@@ -304,11 +305,11 @@ func (o *Oversight) runToStop(ctx context.Context, letter string, number int, st
 			}
 		}
 		if !found {
-			return run.Run{}, ref + " has no run yet.", nil
+			return factory.Run{}, ref + " has no run yet.", nil
 		}
 	}
-	if r.Status != run.Running {
-		return run.Run{}, fmt.Sprintf("%s's run of %s %d is %s; only a running run can be stopped.", ref, r.Station,
+	if r.Status != factory.RunRunning {
+		return factory.Run{}, fmt.Sprintf("%s's run of %s %d is %s; only a running run can be stopped.", ref, r.Station,
 			r.Number, r.Status), nil
 	}
 	return r, "", nil
@@ -322,7 +323,7 @@ const endWorkItemDescription = "Move a work item to End by its ref, as a run fin
 var endWorkItemSchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` + reasonSchema +
 	`},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callEndWorkItem(ctx context.Context, o *Oversight, connection string, history *workitem.HistoryEntry,
+func callEndWorkItem(ctx context.Context, o *Oversight, connection string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -338,7 +339,7 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	}
 	ref := workitem.Ref(letter, number)
 	summary := "Ended via " + connection + ": " + strings.TrimSpace(in.Reason)
-	history, err := withAction(history, workitem.ActionEndedWorkItem, nil)
+	history, err := withAction(history, factory.ActionEndedWorkItem, nil)
 	if err != nil {
 		return run.ToolResult{}, err
 	}
@@ -356,19 +357,19 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	case err != nil:
 		return run.ToolResult{}, fmt.Errorf("end %s: %w", ref, err)
 	}
-	return answer("end work item", map[string]any{"ref": ref, "station": run.End, "grounds": grounds})
+	return answer("end work item", map[string]any{"ref": ref, "station": factory.End, "grounds": grounds})
 }
 
 // liveRunHint is what a caller can do about live so the work item can be ended; stop_run stops only a running run.
 func liveRunHint(live *run.LiveRunError) string {
 	switch {
-	case live.Status == run.Queued:
+	case live.Status == factory.RunQueued:
 		return "stop that run once it has started"
-	case live.Status == run.Waiting && live.WaitsOnSpawns:
+	case live.Status == factory.RunWaiting && live.WaitsOnSpawns:
 		return "it waits for the agents it spawned and goes on once they have ended; end it after it finishes"
-	case live.Status == run.Waiting && live.Replied:
+	case live.Status == factory.RunWaiting && live.Replied:
 		return "it has the person's reply and goes on once the runner resumes it; end it after it finishes"
-	case live.Status == run.Waiting:
+	case live.Status == factory.RunWaiting:
 		return "answer its question with reply so it can go on and finish, then end it"
 	default:
 		return "stop that run first"
@@ -384,7 +385,7 @@ var grantReviewRoundSchema = json.RawMessage(`{"type":"object","properties":{` +
 	`"station":{"type":"string","description":"The station whose limit the work item reached."},` + reasonSchema +
 	`},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -400,7 +401,7 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *
 		return toolError("grant_review_round: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
-	history, err := withAction(history, workitem.ActionGrantedRound, nil)
+	history, err := withAction(history, factory.ActionGrantedRound, nil)
 	if err != nil {
 		return run.ToolResult{}, err
 	}
@@ -415,7 +416,7 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *
 	case err != nil:
 		return run.ToolResult{}, fmt.Errorf("grant review round to %s: %w", ref, err)
 	}
-	return answer("grant review round", map[string]any{"ref": ref, "station": station, "status": string(run.Queued)})
+	return answer("grant review round", map[string]any{"ref": ref, "station": station, "status": string(factory.RunQueued)})
 }
 
 const acceptHeadDescription = "Accept a work item's PR head as reviewed, by its ref, when the head changed after the " +
@@ -427,7 +428,7 @@ const acceptHeadDescription = "Accept a work item's PR head as reviewed, by its 
 var acceptHeadSchema = json.RawMessage(`{"type":"object","properties":{` + refSchema + `,` + reasonSchema +
 	`},"required":["ref","reason"],"additionalProperties":false}`)
 
-func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -442,7 +443,7 @@ func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *workit
 		return toolError("accept_head: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	ref := workitem.Ref(letter, number)
-	history, err := withAction(history, workitem.ActionAcceptedHead, nil)
+	history, err := withAction(history, factory.ActionAcceptedHead, nil)
 	if err != nil {
 		return run.ToolResult{}, err
 	}

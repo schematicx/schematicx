@@ -7,16 +7,16 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // newLimitServer serves G-1 at implement, whose max_visits is 1 in the runner's definition.
 func newLimitServer(t *testing.T) oauthClient {
 	t.Helper()
 	c := newOAuthServer(t)
-	c.f.runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+	c.f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Name: "Gizmo", Letter: "G",
-		Stations: []definition.Station{{Name: "implement", MaxVisits: 1, Next: definition.Next{Station: run.End}}},
+		Stations: []factory.Station{{Name: "implement", MaxVisits: 1, Next: factory.Next{Station: factory.End}}},
 	}}})
 	return c
 }
@@ -26,7 +26,7 @@ func newGrantServer(t *testing.T, failureReason string) oauthClient {
 	t.Helper()
 	c := newLimitServer(t)
 	runID := startActivityRun(t, c.f, "G", start)
-	if _, err := c.f.store.EndRun(t.Context(), runID, run.Failed, failureReason, start); err != nil {
+	if _, err := c.f.store.EndRun(t.Context(), runID, factory.RunFailed, failureReason, start); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	return c
@@ -62,7 +62,7 @@ func TestGrantReviewRoundTool_RetriesAWorkItemFailedAtItsLimitAndRecordsIt(t *te
 	if answer.Station != "implement" {
 		t.Errorf("station = %q, want implement", answer.Station)
 	}
-	if r := latestRun(t, c.f); r.Status != run.Queued {
+	if r := latestRun(t, c.f); r.Status != factory.RunQueued {
 		t.Errorf("latest run %+v, want queued", r)
 	}
 	if granted := grantedAtImplement(t, c); granted != 1 {
@@ -89,7 +89,7 @@ func TestGrantReviewRoundTool_RefusesAWorkItemThatFailedForAnotherReasonAndRecor
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "G-1 is not at a review limit") {
 		t.Errorf("grant_review_round = %+v, want a tool error saying G-1 is not at a review limit", result)
 	}
-	if r := latestRun(t, c.f); r.Status != run.Failed {
+	if r := latestRun(t, c.f); r.Status != factory.RunFailed {
 		t.Errorf("latest run %+v, want still failed", r)
 	}
 	if granted := grantedAtImplement(t, c); granted != 0 {
@@ -116,7 +116,7 @@ func TestGrantReviewRoundTool_RefusesAWorkItemWhoseRunIsRunningAndRecordsNothing
 	if !result.IsError || !strings.Contains(result.Content[0].Text, "its latest run is running") {
 		t.Errorf("grant_review_round = %+v, want a tool error saying its latest run is running", result)
 	}
-	if r := latestRun(t, c.f); r.Status != run.Running {
+	if r := latestRun(t, c.f); r.Status != factory.RunRunning {
 		t.Errorf("latest run %+v, want still running", r)
 	}
 	if granted := grantedAtImplement(t, c); granted != 0 {

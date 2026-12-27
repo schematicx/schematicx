@@ -12,12 +12,11 @@ import (
 
 	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type listed []store.WorkItemRun
@@ -28,7 +27,9 @@ func (listed) WorkItemDetail(context.Context, string, int) (store.WorkItemDetail
 	return store.WorkItemDetail{}, store.ErrNotFound
 }
 
-func (listed) Runs(context.Context, string, int) ([]run.Run, error) { return nil, store.ErrNotFound }
+func (listed) Runs(context.Context, string, int) ([]factory.Run, error) {
+	return nil, store.ErrNotFound
+}
 
 func (listed) AgentRun(context.Context, string, int, string, int) (store.AgentRun, error) {
 	return store.AgentRun{}, store.ErrNotFound
@@ -38,18 +39,18 @@ func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool
 	return nil, false, nil
 }
 
-func (listed) FactoryEvents(context.Context, *time.Time, int) ([]run.FactoryEvent, bool, error) {
+func (listed) FactoryEvents(context.Context, *time.Time, int) ([]factory.PauseEvent, bool, error) {
 	return nil, false, nil
 }
 
-func (listed) WorkItemHistory(context.Context, string, int) ([]workitem.HistoryEntry, error) {
+func (listed) WorkItemHistory(context.Context, string, int) ([]factory.HistoryEntry, error) {
 	return nil, nil
 }
 
 func (listed) RunningAgents(context.Context, []int64) (int, error) { return 0, nil }
 
-func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
-	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
+func item(letter, station string, r *factory.Run, waitFor string) store.WorkItemRun {
+	return store.WorkItemRun{Item: factory.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
 }
 
 func ended(w store.WorkItemRun) store.WorkItemRun {
@@ -59,21 +60,21 @@ func ended(w store.WorkItemRun) store.WorkItemRun {
 
 func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 	// Given factories gizmo (G) and widget (W) with work items in every state
-	def := definition.Fixed(definition.Definition{Factories: []definition.Factory{
+	def := definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"}, {Key: "widget", Name: "Widget", Letter: "W"},
 	}})
 	items := listed{
 		item("G", "implement", nil, ""),
-		item("G", "implement", &run.Run{Status: run.Running}, ""),
-		item("G", "implement", &run.Run{Status: run.Queued}, ""),
-		item("G", "implement", &run.Run{Status: run.Waiting, WaitsOnSpawns: true}, ""),
-		item("G", "implement", &run.Run{Status: run.Waiting}, ""),
-		item("G", "merge", &run.Run{Status: run.Done}, "checks"),
-		item("G", "implement", &run.Run{Status: run.Failed}, ""),
-		item("G", "review", &run.Run{Status: run.Done}, ""),
-		ended(item("G", "merge", &run.Run{Status: run.Done}, "")),
-		item("w", "implement", &run.Run{Status: run.Failed}, ""),
-		item("X", "implement", &run.Run{Status: run.Failed}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunRunning}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunQueued}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunWaiting, WaitsOnSpawns: true}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunWaiting}, ""),
+		item("G", "merge", &factory.Run{Status: factory.RunDone}, "checks"),
+		item("G", "implement", &factory.Run{Status: factory.RunFailed}, ""),
+		item("G", "review", &factory.Run{Status: factory.RunDone}, ""),
+		ended(item("G", "merge", &factory.Run{Status: factory.RunDone}, "")),
+		item("w", "implement", &factory.Run{Status: factory.RunFailed}, ""),
+		item("X", "implement", &factory.Run{Status: factory.RunFailed}, ""),
 	}
 	tools := oversight.New(items, def, nil, &run.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
 
@@ -120,15 +121,15 @@ func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	at := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
-	if _, err := s.InsertWorkItem(t.Context(), workitem.WorkItem{
+	if _, err := s.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
-		Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7, CreatedAt: at}, ticket.InProgress),
+		Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7, CreatedAt: at}, factory.InProgress),
 		Title:  "Label the button", Station: "build",
 		CreatedAt: at,
 	}); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	build, _, err := s.StartRun(t.Context(), "G", 1, at, newEntry(t, run.KindMessage, run.MessageData{Text: "Building."}))
+	build, _, err := s.StartRun(t.Context(), "G", 1, at, newEntry(t, factory.KindMessage, factory.MessageData{Text: "Building."}))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -146,7 +147,7 @@ func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
 	return s, reviews[0], build
 }
 
-func newEntry(t *testing.T, kind string, data any) run.Entry {
+func newEntry(t *testing.T, kind string, data any) factory.Entry {
 	t.Helper()
 	e, err := run.NewEntry(kind, data, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -157,13 +158,13 @@ func newEntry(t *testing.T, kind string, data any) run.Entry {
 
 func askThePerson(t *testing.T, s *store.Store, runID int64) {
 	t.Helper()
-	question := newEntry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: "2026-12-16T09:00:00Z"})
+	question := newEntry(t, factory.KindQuestion, factory.QuestionData{Text: "Which label?", At: "2026-12-16T09:00:00Z"})
 	if _, _, err := s.ParkRun(t.Context(), runID, question, "Which label?"); err != nil {
 		t.Fatalf("park run: %v", err)
 	}
 }
 
-var gizmo = definition.Fixed(definition.Definition{Factories: []definition.Factory{
+var gizmo = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 	{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 }})
 
@@ -302,7 +303,7 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 	for _, name := range []string{"factory_status", "retry", "no_such_tool"} {
 		t.Run(name, func(t *testing.T) {
 			// Given a connection given no factory_status
-			def := definition.Fixed(definition.Definition{})
+			def := definition.Fixed(factory.Definition{})
 			tools := oversight.New(listed{}, def, nil, nil, time.Now).For("My laptop", []string{"list_work_items"})
 
 			// When calling a tool it was not given
@@ -318,7 +319,7 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 
 func TestToolSet_ListsOnlyTheGivenTools(t *testing.T) {
 	// Given a connection given factory_status
-	tools := oversight.New(listed{}, definition.Fixed(definition.Definition{}), nil, nil, time.Now).For("My laptop",
+	tools := oversight.New(listed{}, definition.Fixed(factory.Definition{}), nil, nil, time.Now).For("My laptop",
 		[]string{"factory_status"})
 
 	// When listing its tools

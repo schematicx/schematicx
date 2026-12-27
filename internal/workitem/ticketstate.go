@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
 )
 
@@ -17,7 +18,7 @@ type StateSetter interface {
 // swallowed, since the tracker only mirrors the store and the next move sets the state again; an error wrapping
 // ticket.ErrUnsupported is a state the tracker cannot show and is not logged. A nil tickets, or a work item with no
 // ticket, does nothing.
-func SetTicketState(ctx context.Context, tickets StateSetter, log *slog.Logger, w WorkItem, change ticket.StateChange) {
+func SetTicketState(ctx context.Context, tickets StateSetter, log *slog.Logger, w factory.WorkItem, change ticket.StateChange) {
 	if tickets == nil || w.Ticket == nil {
 		return
 	}

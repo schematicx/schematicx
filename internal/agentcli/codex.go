@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // maxCodexError is how many characters of a failed codex turn's message become the run's failure reason.
@@ -17,7 +19,7 @@ const codexErrorDefault = "codex reported an error"
 // calls as they start, and the completed turn's token usage. It recreates the old engine's CodexJsonParser.
 type CodexParser struct {
 	log       *slog.Logger
-	usage     Usage
+	usage     factory.Usage
 	sawResult bool
 	errorText string
 	threadID  string
@@ -75,7 +77,7 @@ func (p *CodexParser) Feed(line []byte, at time.Time) []Output {
 		return []Output{{Kind: Text, Text: l.Item.Text, At: at}}
 	case "turn.completed":
 		p.sawResult = true
-		p.usage = Usage{
+		p.usage = factory.Usage{
 			InputTokens:     l.Usage.InputTokens - l.Usage.CachedInputTokens,
 			OutputTokens:    l.Usage.OutputTokens,
 			CacheReadTokens: l.Usage.CachedInputTokens,
@@ -133,7 +135,7 @@ func (p *CodexParser) fail(message string) {
 }
 
 // Result reports the usage of the turn.completed line and whether one came.
-func (p *CodexParser) Result() (Usage, bool) {
+func (p *CodexParser) Result() (factory.Usage, bool) {
 	return p.usage, p.sawResult
 }
 

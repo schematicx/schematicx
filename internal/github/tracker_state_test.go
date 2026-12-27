@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 )
@@ -25,7 +26,7 @@ func TestIssueTrackerSetState_AddsTheNewStationsLabelThenRemovesTheOldOne(t *tes
 
 	// When setting #7 in progress, moved from build to review
 	err := tracker.SetState(t.Context(), "acme/widgets#7",
-		ticket.StateChange{State: ticket.InProgress, Factory: "g", From: "build", To: "review"})
+		ticket.StateChange{State: factory.InProgress, Factory: "g", From: "build", To: "review"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestIssueTrackerSetState_AnAdmissionOnlyAddsTheStartStationsLabel(t *testin
 	openIssue(fake, "factory:g", "ready")
 
 	// When setting #7 in progress, admitted at build
-	err := tracker.SetState(t.Context(), "acme/widgets#7", ticket.StateChange{State: ticket.InProgress, Factory: "g", To: "build"})
+	err := tracker.SetState(t.Context(), "acme/widgets#7", ticket.StateChange{State: factory.InProgress, Factory: "g", To: "build"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestIssueTrackerSetState_AMoveToEndAddsFactoryDone(t *testing.T) {
 
 	// When setting #7 in progress, moved from review to end
 	err := tracker.SetState(t.Context(), "acme/widgets#7",
-		ticket.StateChange{State: ticket.InProgress, Factory: "g", From: "review", To: ticket.EndStation})
+		ticket.StateChange{State: factory.InProgress, Factory: "g", From: "review", To: ticket.EndStation})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestIssueTrackerSetState_AMoveBackToTheSameStationKeepsItsLabel(t *testing.
 
 	// When setting #7 in progress, moved from build to build
 	err := tracker.SetState(t.Context(), "acme/widgets#7",
-		ticket.StateChange{State: ticket.InProgress, Factory: "g", From: "build", To: "build"})
+		ticket.StateChange{State: factory.InProgress, Factory: "g", From: "build", To: "build"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestIssueTrackerSetState_TriesEveryCallAndNamesEachFailingLabel(t *testing.
 
 	// When setting #7 in progress, moved from build to review
 	err := tracker.SetState(t.Context(), "acme/widgets#7",
-		ticket.StateChange{State: ticket.InProgress, Factory: "g", From: "build", To: "review"})
+		ticket.StateChange{State: factory.InProgress, Factory: "g", From: "build", To: "review"})
 
 	// Then both calls were tried and the error names each label
 	if len(fake.written()) != 2 {
@@ -118,7 +119,7 @@ func TestIssueTrackerSetState_ARemovalGitHubAnswers404IsNoError(t *testing.T) {
 
 	// When setting #7 in progress, moved from build to review
 	err := tracker.SetState(t.Context(), "acme/widgets#7",
-		ticket.StateChange{State: ticket.InProgress, Factory: "g", From: "build", To: "review"})
+		ticket.StateChange{State: factory.InProgress, Factory: "g", From: "build", To: "review"})
 	// Then it answers no error
 	if err != nil {
 		t.Errorf("SetState = %v, want nil", err)
@@ -132,7 +133,7 @@ func TestIssueTrackerSetState_RemovesTheTriggerLabel(t *testing.T) {
 
 	// When setting #7 in progress, moved from b to end, with trigger factory:ready
 	err := tracker.SetState(t.Context(), "acme/widgets#7", ticket.StateChange{
-		State: ticket.InProgress, Factory: "g", From: "b", To: ticket.EndStation, Trigger: "factory:ready",
+		State: factory.InProgress, Factory: "g", From: "b", To: ticket.EndStation, Trigger: "factory:ready",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +158,7 @@ func TestIssueTrackerSetState_KeepsATriggerThatIsAlsoTheDoneOrFactoryLabel(t *te
 
 			// When setting #7 in progress, moved from a to end, with the trigger
 			err := tracker.SetState(t.Context(), "acme/widgets#7", ticket.StateChange{
-				State: ticket.InProgress, Factory: "g", From: "a", To: ticket.EndStation, Trigger: trigger,
+				State: factory.InProgress, Factory: "g", From: "a", To: ticket.EndStation, Trigger: trigger,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -179,7 +180,7 @@ func TestIssueTrackerSetState_DoneClosesTheIssueWithItsReason(t *testing.T) {
 			openIssue(fake, "factory:g")
 
 			// When setting #7 done for the reason
-			err := tracker.SetState(t.Context(), "acme/widgets#7", ticket.StateChange{State: ticket.Done, Reason: reason})
+			err := tracker.SetState(t.Context(), "acme/widgets#7", ticket.StateChange{State: factory.Done, Reason: reason})
 			if err != nil {
 				t.Fatal(err)
 			}

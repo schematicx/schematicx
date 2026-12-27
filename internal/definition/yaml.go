@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -17,8 +18,8 @@ type fileFactory struct {
 	SubissueDoneLabel string `yaml:"subissue_done_label"`
 }
 
-func (f fileFactory) factory(key string) Factory {
-	return Factory{
+func (f fileFactory) factory(key string) factory.Factory {
+	return factory.Factory{
 		Key:               key,
 		Name:              f.Name,
 		Letter:            f.Letter,
@@ -50,11 +51,11 @@ type fileStation struct {
 	SkipSet bool `yaml:"-"`
 }
 
-func (s fileStation) station(name, prompt string) Station {
-	station := Station{
+func (s fileStation) station(name, prompt string) factory.Station {
+	station := factory.Station{
 		Name:      name,
-		StartsOn:  StartsOn(s.StartsOn),
-		Next:      Next(s.Next),
+		StartsOn:  factory.StartsOn(s.StartsOn),
+		Next:      factory.Next(s.Next),
 		WaitsFor:  s.WaitsFor,
 		Spawns:    s.Spawns,
 		Context:   s.Context,
@@ -67,13 +68,13 @@ func (s fileStation) station(name, prompt string) Station {
 		Prompt:    prompt,
 	}
 	if s.Tools != nil {
-		station.Tools = make([]Tool, len(s.Tools))
+		station.Tools = make([]factory.Tool, len(s.Tools))
 		for i, tool := range s.Tools {
-			station.Tools[i] = Tool(tool)
+			station.Tools[i] = factory.Tool(tool)
 		}
 	}
 	if s.Skip != nil {
-		station.Skip = &Skip{When: (*Requires)(s.Skip.When), To: s.Skip.To}
+		station.Skip = &factory.Skip{When: (*factory.Requires)(s.Skip.When), To: s.Skip.To}
 	}
 	return station
 }
@@ -103,7 +104,7 @@ type fileToolSettings struct {
 	Into     string `yaml:"into"`
 }
 
-type fileTool Tool
+type fileTool factory.Tool
 
 // UnmarshalYAML reads a tool written as a bare name or as a one-key map from the name to its settings.
 func (t *fileTool) UnmarshalYAML(node *yaml.Node) error {
@@ -118,7 +119,7 @@ func (t *fileTool) UnmarshalYAML(node *yaml.Node) error {
 		t.Name = node.Content[0].Value
 		var settings fileToolSettings
 		err := node.Content[1].Decode(&settings)
-		t.Settings = ToolSettings(settings)
+		t.Settings = factory.ToolSettings(settings)
 		return err
 	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
 		fallthrough
@@ -127,4 +128,4 @@ func (t *fileTool) UnmarshalYAML(node *yaml.Node) error {
 	}
 }
 
-type fileNext Next
+type fileNext factory.Next

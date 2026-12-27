@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -126,7 +127,7 @@ func (n *fileNext) UnmarshalYAML(node *yaml.Node) error {
 		}
 		n.Station = e.To
 		if e.Requires != nil {
-			n.Requires = map[string]*Requires{"": (*Requires)(e.Requires)}
+			n.Requires = map[string]*factory.Requires{"": (*factory.Requires)(e.Requires)}
 		}
 		return nil
 	case node.Kind == yaml.MappingNode:
@@ -139,9 +140,9 @@ func (n *fileNext) UnmarshalYAML(node *yaml.Node) error {
 			n.Outcomes[outcome] = e.To
 			if e.Requires != nil {
 				if n.Requires == nil {
-					n.Requires = map[string]*Requires{}
+					n.Requires = map[string]*factory.Requires{}
 				}
-				n.Requires[outcome] = (*Requires)(e.Requires)
+				n.Requires[outcome] = (*factory.Requires)(e.Requires)
 			}
 		}
 		return nil
@@ -207,16 +208,16 @@ func (r *reader) checkExit(file, key string, node *yaml.Node) {
 // checkMergeRequires refuses a merge station without one exit for merge_pr to judge, and that exit when it leaves out
 // requires, so the conditions of a merge are written in the definition rather than built into merge_pr; requires: {}
 // states that there are none.
-func (r *reader) checkMergeRequires(rel string, factory Factory) {
+func (r *reader) checkMergeRequires(rel string, f factory.Factory) {
 	// A station that merges reviews nothing on the main line, so passed could never name it.
-	reviews := func(s Station) bool { return s.IsReviewStation() && !s.Merges() }
+	reviews := func(s factory.Station) bool { return s.IsReviewStation() && !s.Merges() }
 	review := ""
-	if slices.ContainsFunc(factory.Stations, func(s Station) bool { return s.Name == "review" && reviews(s) }) {
+	if slices.ContainsFunc(f.Stations, func(s factory.Station) bool { return s.Name == "review" && reviews(s) }) {
 		review = "review"
-	} else if i := slices.IndexFunc(factory.Stations, reviews); i >= 0 {
-		review = factory.Stations[i].Name
+	} else if i := slices.IndexFunc(f.Stations, reviews); i >= 0 {
+		review = f.Stations[i].Name
 	}
-	for _, station := range factory.Stations {
+	for _, station := range f.Stations {
 		if !station.Merges() {
 			continue
 		}
@@ -254,9 +255,9 @@ func (r *reader) checkMergeRequires(rel string, factory Factory) {
 
 // conditions returns a station's sets of conditions, each exit's requires and its skip's when, with the key a problem
 // with one names: next.requires for the single exit, next.<outcome>.requires for an outcome's and skip.when.
-func conditions(station Station) ([]string, []*Requires) {
+func conditions(station factory.Station) ([]string, []*factory.Requires) {
 	var keys []string
-	var requires []*Requires
+	var requires []*factory.Requires
 	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Requires)) {
 		key := "next.requires"
 		if outcome != "" {
@@ -274,13 +275,13 @@ func conditions(station Station) ([]string, []*Requires) {
 
 // checkApprovers refuses an approved name of requires that is neither person nor among identities or
 // outsideReviewers, under key.approved.
-func checkApprovers(file, key string, requires *Requires, identities, outsideReviewers []string) ProblemErrors {
+func checkApprovers(file, key string, requires *factory.Requires, identities, outsideReviewers []string) ProblemErrors {
 	if requires == nil {
 		return nil
 	}
 	var problems ProblemErrors
 	for _, name := range requires.Approved {
-		if name == PersonApprover || slices.Contains(identities, name) || slices.Contains(outsideReviewers, name) {
+		if name == factory.PersonApprover || slices.Contains(identities, name) || slices.Contains(outsideReviewers, name) {
 			continue
 		}
 		problems = append(problems, Problem{
@@ -295,25 +296,25 @@ func checkApprovers(file, key string, requires *Requires, identities, outsideRev
 // checkPassed refuses, under key.passed, a passed name of requires that is not a review station of the factory, or
 // that is a merge station no station spawns or without a pass outcome: only a review records a pass, and at a merge
 // station only a spawned run that finishes with outcome pass.
-func (r *reader) checkPassed(file, key string, requires *Requires, factory Factory) {
+func (r *reader) checkPassed(file, key string, requires *factory.Requires, f factory.Factory) {
 	if requires == nil {
 		return
 	}
 	key += ".passed"
 	for _, name := range requires.Passed {
-		i := slices.IndexFunc(factory.Stations, func(s Station) bool { return s.Name == name })
+		i := slices.IndexFunc(f.Stations, func(s factory.Station) bool { return s.Name == name })
 		switch {
 		case i < 0:
-			r.add(file, key, fmt.Sprintf("passed names %s, which is no station of factory %s", name, factory.Key))
-		case !factory.Stations[i].IsReviewStation():
+			r.add(file, key, fmt.Sprintf("passed names %s, which is no station of factory %s", name, f.Key))
+		case !f.Stations[i].IsReviewStation():
 			r.add(file, key, fmt.Sprintf("passed names %s, which is not a review station: it lists read_pr and "+
 				"none of Edit, Write and Bash", name))
-		case factory.Stations[i].Merges() && !slices.ContainsFunc(factory.Stations, func(s Station) bool {
+		case f.Stations[i].Merges() && !slices.ContainsFunc(f.Stations, func(s factory.Station) bool {
 			return slices.Contains(s.Spawns, name)
 		}):
 			r.add(file, key, fmt.Sprintf("passed names %s, a merge station that no station spawns: only a spawned "+
 				"run at a merge station records a pass, so the exit could never be taken", name))
-		case factory.Stations[i].Merges() && factory.Stations[i].Next.Outcomes["pass"] == "":
+		case f.Stations[i].Merges() && f.Stations[i].Next.Outcomes["pass"] == "":
 			r.add(file, key, fmt.Sprintf("passed names %s, a merge station without a pass outcome: only a run "+
 				"at a merge station that finishes with outcome pass records a pass, so the exit could never be "+
 				"taken", name))

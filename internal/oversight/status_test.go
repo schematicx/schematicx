@@ -8,12 +8,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type factoryStatusAnswer struct {
@@ -50,16 +49,16 @@ func startedRuns(t *testing.T, n int) (*store.Store, []int64) {
 	t.Cleanup(func() { _ = s.Close() })
 	var runs []int64
 	for i := range n {
-		if _, err := s.InsertWorkItem(t.Context(), workitem.WorkItem{
+		if _, err := s.InsertWorkItem(t.Context(), factory.WorkItem{
 			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
-			Ticket:  github.Ticket("acme/widgets", github.Issue{Number: 7 + i, CreatedAt: statusAt}, ticket.InProgress),
+			Ticket:  github.Ticket("acme/widgets", github.Issue{Number: 7 + i, CreatedAt: statusAt}, factory.InProgress),
 			Title:   "Label the button",
 			Station: "build", CreatedAt: statusAt,
 		}); err != nil {
 			t.Fatalf("insert work item: %v", err)
 		}
 		id, _, err := s.StartRun(t.Context(), "G", i+1, statusAt,
-			newEntry(t, run.KindMessage, run.MessageData{Text: "Building."}))
+			newEntry(t, factory.KindMessage, factory.MessageData{Text: "Building."}))
 		if err != nil {
 			t.Fatalf("start run: %v", err)
 		}
@@ -122,11 +121,11 @@ func TestFactoryStatus_CountsNoRunningAgentsForDoneQueuedAndQuestionWaitingRuns(
 	// Given G-1 with a done run, G-2 with a queued run after a done one, and G-3 whose run asks the person
 	s, runs := startedRuns(t, 3)
 	for _, id := range runs[:2] {
-		if _, err := s.EndRun(t.Context(), id, run.Done, "", statusAt); err != nil {
+		if _, err := s.EndRun(t.Context(), id, factory.RunDone, "", statusAt); err != nil {
 			t.Fatalf("end run: %v", err)
 		}
 	}
-	if _, err := s.QueueRun(t.Context(), "G", 2, run.Done, statusAt); err != nil {
+	if _, err := s.QueueRun(t.Context(), "G", 2, factory.RunDone, statusAt); err != nil {
 		t.Fatalf("queue run: %v", err)
 	}
 	askThePerson(t, s, runs[2])
@@ -217,7 +216,7 @@ func spawnerParkedOnAStartedSpawn(t *testing.T) (*store.Store, int64) {
 func TestFactoryStatus_CountsASpawnerWhoseSpawnsHaveEndedUntilItIsCollected(t *testing.T) {
 	// Given G-1 whose run waits on a spawn that has ended done and is not collected yet
 	s, spawn := spawnerParkedOnAStartedSpawn(t)
-	if _, err := s.EndRun(t.Context(), spawn, run.Done, "", statusAt); err != nil {
+	if _, err := s.EndRun(t.Context(), spawn, factory.RunDone, "", statusAt); err != nil {
 		t.Fatalf("end spawn: %v", err)
 	}
 
@@ -234,7 +233,7 @@ func TestFactoryStatus_CountsASpawnTheReplyStartsAgainAndItsSpawner(t *testing.T
 	// Given G-1 whose run waits on a spawn that asked the person, who replied
 	s, spawn := spawnerParkedOnAStartedSpawn(t)
 	askThePerson(t, s, spawn)
-	reply := newEntry(t, run.KindReply, run.ReplyData{Text: "Blue.", At: "2026-12-16T09:00:00Z"})
+	reply := newEntry(t, factory.KindReply, factory.ReplyData{Text: "Blue.", At: "2026-12-16T09:00:00Z"})
 	if _, _, err := s.ReplyToRun(t.Context(), "G", 1, "review", 1, reply, "Blue.", nil); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
@@ -254,7 +253,7 @@ func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
 	if _, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runs[0], run.Failed, "crashed", statusAt); err != nil {
+	if _, err := s.EndRun(t.Context(), runs[0], factory.RunFailed, "crashed", statusAt); err != nil {
 		t.Fatalf("end spawner: %v", err)
 	}
 
@@ -277,14 +276,14 @@ func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn
 	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
 		t.Fatalf("start spawn: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runs[0], run.Failed, "crashed", statusAt); err != nil {
+	if _, err := s.EndRun(t.Context(), runs[0], factory.RunFailed, "crashed", statusAt); err != nil {
 		t.Fatalf("end spawner: %v", err)
 	}
 	if _, err := s.QueueRetry(t.Context(), "G", 1, runs[0], statusAt, nil, "", nil); err != nil {
 		t.Fatalf("queue retry: %v", err)
 	}
 	retry, _, err := s.StartRun(t.Context(), "G", 1, statusAt,
-		newEntry(t, run.KindMessage, run.MessageData{Text: "Again."}))
+		newEntry(t, factory.KindMessage, factory.MessageData{Text: "Again."}))
 	if err != nil {
 		t.Fatalf("start retry: %v", err)
 	}
@@ -379,7 +378,7 @@ func TestFactoryStatus_CountsASpawnWhoseTurnStartsAndParksWhileTheCountIsRead(t 
 func TestFactoryStatus_DoesNotCountATurnThatExitedWhileTheCountWasRead(t *testing.T) {
 	// Given G-1 whose run ended and G-2 whose run runs, where G-1's turn is active only at the first read of the turns
 	s, runs := startedRuns(t, 2)
-	if _, err := s.EndRun(t.Context(), runs[0], run.Done, "", statusAt); err != nil {
+	if _, err := s.EndRun(t.Context(), runs[0], factory.RunDone, "", statusAt); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	turns := [][]int64{{runs[0]}, {runs[1]}, {runs[1]}}

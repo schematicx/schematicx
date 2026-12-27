@@ -10,11 +10,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type activityEventWire struct {
@@ -68,14 +66,14 @@ func getSignedIn(t *testing.T, f fixture, path string) (int, string) {
 }
 
 // insertActivityItem stores the work item letter-1 of factory on acme/widgets, issue issue, at station build.
-func insertActivityItem(t *testing.T, f fixture, factory, letter string, issue int) {
+func insertActivityItem(t *testing.T, f fixture, factoryName, letter string, issue int) {
 	t.Helper()
 	at := start.Add(-24 * time.Hour)
-	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: factory, Letter: letter, Repo: "acme/widgets",
+	insertWorkItem(t, f.store, factory.WorkItem{
+		Factory: factoryName, Letter: letter, Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: issue, Author: "octocat", CreatedAt: at,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Work item " + letter,
 		Body:  "Do it.", Station: "build", CreatedAt: at,
 	})
@@ -83,7 +81,7 @@ func insertActivityItem(t *testing.T, f fixture, factory, letter string, issue i
 
 func startActivityRun(t *testing.T, f fixture, letter string, at time.Time) int64 {
 	t.Helper()
-	first := entry(t, run.KindMessage, run.MessageData{Text: "Go."}, at)
+	first := entry(t, factory.KindMessage, factory.MessageData{Text: "Go."}, at)
 	runID, _, err := f.store.StartRun(t.Context(), letter, 1, at, first)
 	if err != nil {
 		t.Fatalf("start run: %v", err)
@@ -94,7 +92,7 @@ func startActivityRun(t *testing.T, f fixture, letter string, at time.Time) int6
 func failActivityRun(t *testing.T, f fixture, letter string, at time.Time) {
 	t.Helper()
 	runID := startActivityRun(t, f, letter, at)
-	if _, err := f.store.EndRun(t.Context(), runID, run.Failed, "claude exited 1", at); err != nil {
+	if _, err := f.store.EndRun(t.Context(), runID, factory.RunFailed, "claude exited 1", at); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 }
@@ -102,9 +100,9 @@ func failActivityRun(t *testing.T, f fixture, letter string, at time.Time) {
 func finishActivityRun(t *testing.T, f fixture, letter, next string, at time.Time) {
 	t.Helper()
 	runID := startActivityRun(t, f, letter, at)
-	finish := run.Finish{Summary: "Done.", Short: "done", Outcome: "done", Next: next}
-	done := entry(t, run.KindDone, run.EndData{At: at.Format(time.RFC3339), Text: finish.Short}, at)
-	if _, _, err := f.store.EndRunWithEntry(t.Context(), runID, done, run.Done, "", finish, at); err != nil {
+	finish := factory.Finish{Summary: "Done.", Short: "done", Outcome: "done", Next: next}
+	done := entry(t, factory.KindDone, factory.EndData{At: at.Format(time.RFC3339), Text: finish.Short}, at)
+	if _, _, err := f.store.EndRunWithEntry(t.Context(), runID, done, factory.RunDone, "", finish, at); err != nil {
 		t.Fatalf("finish run: %v", err)
 	}
 }
@@ -120,9 +118,9 @@ func TestActivity_AnswersAFailureAndAMoveNewestFirstWithEveryField(t *testing.T)
 	failActivityRun(t, f, "G", start.Add(-2*time.Hour))
 	runID := startActivityRun(t, f, "W", start.Add(-90*time.Minute))
 	moved := start.Add(-time.Hour)
-	built := run.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
-	done := entry(t, run.KindDone, run.EndData{At: moved.Format(time.RFC3339), Text: built.Short}, moved)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, built, run.Arrival{Station: built.Next}, moved); err != nil {
+	built := factory.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
+	done := entry(t, factory.KindDone, factory.EndData{At: moved.Format(time.RFC3339), Text: built.Short}, moved)
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, built, factory.Arrival{Station: built.Next}, moved); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
 
@@ -188,7 +186,7 @@ func TestActivity_LeavesOutASpawnedRunsFailure(t *testing.T) {
 	if err := f.store.StartQueuedSpawn(t.Context(), spawned, at); err != nil {
 		t.Fatalf("start spawn: %v", err)
 	}
-	if _, err := f.store.EndRun(t.Context(), spawned, run.Failed, "boom", at); err != nil {
+	if _, err := f.store.EndRun(t.Context(), spawned, factory.RunFailed, "boom", at); err != nil {
 		t.Fatalf("fail spawn: %v", err)
 	}
 
@@ -302,7 +300,7 @@ func mergeActivityPR(t *testing.T, f fixture, number int, at time.Time) {
 func askActivityQuestion(t *testing.T, f fixture, letter, question string, at time.Time) {
 	t.Helper()
 	runID := startActivityRun(t, f, letter, at.Add(-time.Minute))
-	asked := entry(t, run.KindQuestion, run.QuestionData{Text: question, At: at.Format(time.RFC3339)}, at)
+	asked := entry(t, factory.KindQuestion, factory.QuestionData{Text: question, At: at.Format(time.RFC3339)}, at)
 	if _, _, err := f.store.ParkRun(t.Context(), runID, asked, question); err != nil {
 		t.Fatalf("park run: %v", err)
 	}
@@ -368,7 +366,7 @@ func TestActivity_AnswersASpawnedAgentsQuestionAsANeedEvent(t *testing.T) {
 	if err := f.store.StartQueuedSpawn(t.Context(), spawned, at.Add(-time.Minute)); err != nil {
 		t.Fatalf("start spawn: %v", err)
 	}
-	asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Keep the old name?", At: at.Format(time.RFC3339)}, at)
+	asked := entry(t, factory.KindQuestion, factory.QuestionData{Text: "Keep the old name?", At: at.Format(time.RFC3339)}, at)
 	if _, _, err := f.store.ParkRun(t.Context(), spawned, asked, "Keep the old name?"); err != nil {
 		t.Fatalf("park spawn: %v", err)
 	}
@@ -394,10 +392,10 @@ func TestActivity_AnswersAWorkItemHeldAtAWaitStationAsANeedEventAtTheRunsEnd(t *
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	runID := startActivityRun(t, f, "G", start.Add(-2*time.Hour))
 	ended := start.Add(-time.Hour)
-	finish := run.Finish{Summary: "Built.", Short: "built", Outcome: "built", Next: "merge"}
-	done := entry(t, run.KindDone, run.EndData{At: ended.Format(time.RFC3339), Text: finish.Short}, ended)
+	finish := factory.Finish{Summary: "Built.", Short: "built", Outcome: "built", Next: "merge"}
+	done := entry(t, factory.KindDone, factory.EndData{At: ended.Format(time.RFC3339), Text: finish.Short}, ended)
 	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish,
-		run.Arrival{Station: finish.Next, Wait: run.WaitStation{WaitFor: run.WaitPRMerged, Next: "deploy"}}, ended); err != nil {
+		factory.Arrival{Station: finish.Next, Wait: factory.WaitStation{WaitFor: factory.WaitPRMerged, Next: "deploy"}}, ended); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
 
@@ -428,9 +426,9 @@ func TestActivity_LeavesOutAWorkItemHeldWhileItsChecksRun(t *testing.T) {
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	runID := startActivityRun(t, f, "G", start.Add(-2*time.Hour))
 	ended := start.Add(-time.Hour)
-	finish := run.Finish{Summary: "Checks run.", Short: "waits for GitHub", Next: "build"}
-	done := entry(t, run.KindDone, run.EndData{At: ended.Format(time.RFC3339), Text: finish.Short}, ended)
-	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, finish, run.WaitPRSettled, ended); err != nil {
+	finish := factory.Finish{Summary: "Checks run.", Short: "waits for GitHub", Next: "build"}
+	done := entry(t, factory.KindDone, factory.EndData{At: ended.Format(time.RFC3339), Text: finish.Short}, ended)
+	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, finish, factory.WaitPRSettled, ended); err != nil {
 		t.Fatalf("finish held: %v", err)
 	}
 

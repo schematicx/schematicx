@@ -85,14 +85,14 @@ var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Read loads every factory under dir/factories. A fault in the definition files comes back as a ProblemErrors error
 // holding every fault across all files; any other error means the folder itself could not be read.
-func Read(dir string) (Definition, error) {
+func Read(dir string) (factory.Definition, error) {
 	factoriesDir := filepath.Join(dir, "factories")
 	entries, err := os.ReadDir(factoriesDir)
 	if err != nil {
-		return Definition{}, fmt.Errorf("read definition %s: %w", dir, err)
+		return factory.Definition{}, fmt.Errorf("read definition %s: %w", dir, err)
 	}
 	r := reader{dir: dir}
-	var def Definition
+	var def factory.Definition
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -117,7 +117,7 @@ func (r *reader) add(file, key, message string) {
 	r.problems = append(r.problems, Problem{File: file, Key: key, Message: message})
 }
 
-func (r *reader) readFactory(key string) Factory {
+func (r *reader) readFactory(key string) factory.Factory {
 	rel := "factories/" + key
 	if !kebabCase.MatchString(key) {
 		r.add(rel, key, "factory folder name is not lowercase kebab-case")
@@ -132,13 +132,13 @@ func (r *reader) readFactory(key string) Factory {
 	} else {
 		r.decode(file, data, factoryKeys, requiredFactoryKeys, &written)
 	}
-	factory := written.factory(key)
-	factory.SubissueDoneLabel = factory.SubissueDone()
+	f := written.factory(key)
+	f.SubissueDoneLabel = f.SubissueDone()
 
 	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	switch {
 	case err == nil:
-		factory.PRSummary = string(summary)
+		f.PRSummary = string(summary)
 	case !errors.Is(err, os.ErrNotExist):
 		r.add(rel+"/pr-summary.md", "", fmt.Sprintf("read pr summary: %v", err))
 	}
@@ -146,19 +146,19 @@ func (r *reader) readFactory(key string) Factory {
 	entries, err := os.ReadDir(filepath.Join(dir, "stations"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		r.add(rel+"/stations", "", fmt.Sprintf("list stations: %v", err))
-		return factory
+		return f
 	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
 			continue
 		}
 		path := filepath.Join(dir, "stations", entry.Name())
-		factory.Stations = append(factory.Stations, r.readStation(rel+"/stations/"+entry.Name(), path))
+		f.Stations = append(f.Stations, r.readStation(rel+"/stations/"+entry.Name(), path))
 	}
-	return factory
+	return f
 }
 
-func (r *reader) readStation(file, path string) Station {
+func (r *reader) readStation(file, path string) factory.Station {
 	name := strings.TrimSuffix(filepath.Base(path), ".md")
 	if !kebabCase.MatchString(name) {
 		r.add(file, name, "station file name is not lowercase kebab-case")
@@ -166,12 +166,12 @@ func (r *reader) readStation(file, path string) Station {
 	data, err := os.ReadFile(path) //nolint:gosec // the path is a station file listed in the definition folder Read was given
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read station: %v", err))
-		return Station{Name: name}
+		return factory.Station{Name: name}
 	}
 	front, body, err := SplitFrontMatter(data)
 	if err != nil {
 		r.add(file, "", err.Error())
-		return Station{Name: name}
+		return factory.Station{Name: name}
 	}
 	var written fileStation
 	if root := r.decode(file, front, stationKeys, requiredStationKeys, &written); root != nil {
@@ -290,34 +290,34 @@ func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix st
 }
 
 // checkConsistency runs the rules that span files, as the Kotlin engine's ValidateDefinition did.
-func (r *reader) checkConsistency(def Definition) {
+func (r *reader) checkConsistency(def factory.Definition) {
 	letters := map[string]string{}
-	for _, factory := range def.Factories {
-		rel := "factories/" + factory.Key
-		if factory.Letter != "" {
+	for _, f := range def.Factories {
+		rel := "factories/" + f.Key
+		if f.Letter != "" {
 			// References show the letter in upper case (workitem.Ref), so g and G would both make G-1.
-			letter := strings.ToUpper(factory.Letter)
+			letter := strings.ToUpper(f.Letter)
 			if other, ok := letters[letter]; ok {
-				r.add(rel+"/factory.yaml", "letter", fmt.Sprintf("letter %s is also used by factory %s", factory.Letter, other))
+				r.add(rel+"/factory.yaml", "letter", fmt.Sprintf("letter %s is also used by factory %s", f.Letter, other))
 			} else {
-				letters[letter] = factory.Key
+				letters[letter] = f.Key
 			}
 		}
-		r.checkFactory(rel, factory)
+		r.checkFactory(rel, f)
 	}
 }
 
-func (r *reader) checkFactory(rel string, factory Factory) {
+func (r *reader) checkFactory(rel string, f factory.Factory) {
 	names := map[string]bool{"end": true}
-	for _, station := range factory.Stations {
+	for _, station := range f.Stations {
 		names[station.Name] = true
 	}
 	labels := map[string]string{}
 	started := false
-	for _, station := range factory.Stations {
+	for _, station := range f.Stations {
 		file := rel + "/stations/" + station.Name + ".md"
 		if station.Next.Station != "" && !names[station.Next.Station] {
-			r.add(file, "next", fmt.Sprintf("no station %s in factory %s", station.Next.Station, factory.Key))
+			r.add(file, "next", fmt.Sprintf("no station %s in factory %s", station.Next.Station, f.Key))
 		}
 		outcomes := make([]string, 0, len(station.Next.Outcomes))
 		for outcome := range station.Next.Outcomes {
@@ -327,25 +327,25 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		for _, outcome := range outcomes {
 			// checkNext refuses an exit that names no station.
 			if target := station.Next.Outcomes[outcome]; target != "" && !names[target] {
-				r.add(file, "next."+outcome, fmt.Sprintf("no station %s in factory %s", target, factory.Key))
+				r.add(file, "next."+outcome, fmt.Sprintf("no station %s in factory %s", target, f.Key))
 			}
 		}
 		r.checkWorktree(file, station.Tools)
 		r.checkWaits(file, station)
-		r.checkSpawns(file, station, factory)
+		r.checkSpawns(file, station, f)
 		r.checkProvider(file, station, r.written[file])
 		r.checkPostsAs(file, station)
 		if station.Priority < 0 {
 			r.add(file, "priority", fmt.Sprintf("priority %d is negative, it is a whole number 0 or higher", station.Priority))
 		}
-		if int64(station.Priority) > MaxPriority {
-			r.add(file, "priority", fmt.Sprintf("priority %d is above the largest, %d", station.Priority, MaxPriority))
+		if int64(station.Priority) > factory.MaxPriority {
+			r.add(file, "priority", fmt.Sprintf("priority %d is above the largest, %d", station.Priority, factory.MaxPriority))
 		}
 		keys, requires := conditions(station)
 		for i, key := range keys {
-			r.checkPassed(file, key, requires[i], factory)
+			r.checkPassed(file, key, requires[i], f)
 		}
-		r.checkSkip(file, r.written[file], names, factory.Key)
+		r.checkSkip(file, r.written[file], names, f.Key)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -369,12 +369,12 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 	if !started {
 		r.add(rel+"/factory.yaml", "starts_on", "no station has starts_on, so nothing can start the factory")
 	}
-	r.checkMergeRequires(rel, factory)
-	r.checkSkipCircles(rel, factory)
+	r.checkMergeRequires(rel, f)
+	r.checkSkipCircles(rel, f)
 }
 
 // checkSkip refuses a skip the engine cannot follow: one without conditions or without a station to lead to.
-func (r *reader) checkSkip(file string, written fileStation, names map[string]bool, factory string) {
+func (r *reader) checkSkip(file string, written fileStation, names map[string]bool, factoryKey string) {
 	skip := written.Skip
 	if skip == nil && written.SkipSet {
 		// A bare or null skip: decodes to no skip, which would hide its missing when and to.
@@ -393,20 +393,20 @@ func (r *reader) checkSkip(file string, written fileStation, names map[string]bo
 	case skip.To == "end":
 		r.add(file, "skip.to", "a skip leads to a station, not to end")
 	case !names[skip.To]:
-		r.add(file, "skip.to", fmt.Sprintf("no station %s in factory %s", skip.To, factory))
+		r.add(file, "skip.to", fmt.Sprintf("no station %s in factory %s", skip.To, factoryKey))
 	}
 }
 
 // checkSkipCircles refuses skips that lead round in a circle, once on each station file of the circle.
-func (r *reader) checkSkipCircles(rel string, factory Factory) {
+func (r *reader) checkSkipCircles(rel string, f factory.Factory) {
 	skipTo := map[string]string{}
-	for _, station := range factory.Stations {
+	for _, station := range f.Stations {
 		if station.Skip != nil && station.Skip.To != "" {
 			skipTo[station.Name] = station.Skip.To
 		}
 	}
 	seen := map[string]bool{}
-	for _, station := range factory.Stations {
+	for _, station := range f.Stations {
 		var path []string
 		for name := station.Name; name != "" && !seen[name]; name = skipTo[name] {
 			if i := slices.Index(path, name); i >= 0 {
@@ -461,14 +461,14 @@ func scheduleProblem(text string) string {
 
 // CheckRepos refuses a starts_on repo that the server does not serve; served is the GitHub owner/repo of each served
 // repository, matched case-insensitively.
-func CheckRepos(def Definition, served []string) ProblemErrors {
+func CheckRepos(def factory.Definition, served []string) ProblemErrors {
 	var problems ProblemErrors
-	for _, factory := range def.Factories {
-		for _, station := range factory.Stations {
+	for _, f := range def.Factories {
+		for _, station := range f.Stations {
 			for _, repo := range station.StartsOn.Repos {
 				if !slices.ContainsFunc(served, func(s string) bool { return strings.EqualFold(s, strings.TrimSpace(repo)) }) {
 					problems = append(problems, Problem{
-						File:    "factories/" + factory.Key + "/stations/" + station.Name + ".md",
+						File:    "factories/" + f.Key + "/stations/" + station.Name + ".md",
 						Key:     "starts_on.repos",
 						Message: fmt.Sprintf("repo %s is not served: add it to repos in config.yaml", repo),
 					})
@@ -482,17 +482,17 @@ func CheckRepos(def Definition, served []string) ProblemErrors {
 // CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives, and
 // an approved name of an exit's requires or a skip's when that is neither person nor among identities or
 // outsideReviewers.
-func CheckIdentities(def Definition, identities, outsideReviewers []string) ProblemErrors {
+func CheckIdentities(def factory.Definition, identities, outsideReviewers []string) ProblemErrors {
 	var problems ProblemErrors
-	for _, factory := range def.Factories {
-		for _, station := range factory.Stations {
-			file := "factories/" + factory.Key + "/stations/" + station.Name + ".md"
+	for _, f := range def.Factories {
+		for _, station := range f.Stations {
+			file := "factories/" + f.Key + "/stations/" + station.Name + ".md"
 			if station.PostsAs != "" && !slices.Contains(identities, station.PostsAs) {
 				problems = append(problems, Problem{
 					File: file,
 					Key:  "posts_as",
 					Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which config.yaml does not "+
-						"name: add it to identities in config.yaml", station.Name, factory.Key, station.PostsAs),
+						"name: add it to identities in config.yaml", station.Name, f.Key, station.PostsAs),
 				})
 			}
 			keys, requires := conditions(station)
@@ -511,7 +511,7 @@ var (
 
 // checkWaits refuses a waits_for value the engine cannot wait for, and a wait station that carries agent settings.
 // Recreates the WAITS_FOR rules of the Kotlin engine's FactoryDefinition.
-func (r *reader) checkWaits(file string, station Station) {
+func (r *reader) checkWaits(file string, station factory.Station) {
 	switch {
 	case station.WaitsFor == "", slices.Contains(implementedWaits, station.WaitsFor):
 	case slices.Contains(deferredWaits, station.WaitsFor):
@@ -544,7 +544,7 @@ func (r *reader) checkWaits(file string, station Station) {
 
 // checkSpawns refuses spawns no helper agent could run at, and spawn or wait listed as tools, as spawns gives them.
 // Recreates GraphValidation.spawnProblem of the Kotlin engine.
-func (r *reader) checkSpawns(file string, station Station, factory Factory) {
+func (r *reader) checkSpawns(file string, station factory.Station, f factory.Factory) {
 	for _, tool := range station.Tools {
 		if tool.Name == "spawn" || tool.Name == "wait" {
 			r.add(file, "tools", tool.Name+" comes with spawns: list the stations under spawns instead")
@@ -557,8 +557,8 @@ func (r *reader) checkSpawns(file string, station Station, factory Factory) {
 		r.add(file, "spawns", "a wait station has no agent to spawn helpers")
 		return
 	}
-	stations := map[string]Station{}
-	for _, s := range factory.Stations {
+	stations := map[string]factory.Station{}
+	for _, s := range f.Stations {
 		stations[s.Name] = s
 	}
 	seen := map[string]bool{}
@@ -570,7 +570,7 @@ func (r *reader) checkSpawns(file string, station Station, factory Factory) {
 		case name == station.Name:
 			r.add(file, "spawns", name+" spawns itself: list other stations")
 		case !ok:
-			r.add(file, "spawns", fmt.Sprintf("no station %s in factory %s", name, factory.Key))
+			r.add(file, "spawns", fmt.Sprintf("no station %s in factory %s", name, f.Key))
 		case target.IsWaitStation():
 			r.add(file, "spawns", name+" is a wait station: it has no agent to spawn")
 		}
@@ -579,7 +579,7 @@ func (r *reader) checkSpawns(file string, station Station, factory Factory) {
 }
 
 // checkProvider refuses an unknown provider, a writing tool on a codex station, and a provider on a wait station.
-func (r *reader) checkProvider(file string, station Station, written fileStation) {
+func (r *reader) checkProvider(file string, station factory.Station, written fileStation) {
 	if !written.ProviderSet && station.Provider == "" {
 		return
 	}
@@ -588,8 +588,8 @@ func (r *reader) checkProvider(file string, station Station, written fileStation
 		return
 	}
 	switch station.Provider {
-	case ProviderClaude:
-	case ProviderCodex:
+	case factory.ProviderClaude:
+	case factory.ProviderCodex:
 		for _, tool := range []string{"Edit", "Write", "Bash"} {
 			if station.Lists(tool) {
 				r.add(file, "provider", "provider codex runs read-only, so tools cannot list "+tool)
@@ -609,7 +609,7 @@ func (r *reader) checkContext(file, context string) {
 
 // checkPostsAs refuses review_pr without posts_as, as the main token's login opened the PR and GitHub refuses
 // that login's approve or request_changes review.
-func (r *reader) checkPostsAs(file string, station Station) {
+func (r *reader) checkPostsAs(file string, station factory.Station) {
 	if station.Lists("review_pr") && station.PostsAs == "" {
 		r.add(file, "posts_as", "review_pr needs posts_as: GitHub refuses an approve or request_changes review "+
 			"from the login that opened the pull request, which the main token is")
@@ -617,7 +617,7 @@ func (r *reader) checkPostsAs(file string, station Station) {
 }
 
 // checkWorktree refuses a pushing tool on a station without a worktree tool, as it would have no branch to push.
-func (r *reader) checkWorktree(file string, tools []Tool) {
+func (r *reader) checkWorktree(file string, tools []factory.Tool) {
 	listed := map[string]bool{}
 	for _, tool := range tools {
 		listed[tool.Name] = true
@@ -635,12 +635,12 @@ func (r *reader) checkWorktree(file string, tools []Tool) {
 // LabelNames is every GitHub label the definition's work items use, sorted, each once: a factory:<station> label
 // per station, each trigger label, factory:done, and a factory:<key> label and the sub-issue done label per factory.
 // Recreates labelNames of the Kotlin engine's LabelSuffixes.
-func LabelNames(def Definition) []string {
+func LabelNames(def factory.Definition) []string {
 	set := map[string]bool{"factory:done": true}
-	for _, factory := range def.Factories {
-		set["factory:"+factory.Key] = true
-		set[factory.SubissueDone()] = true
-		for _, station := range factory.Stations {
+	for _, f := range def.Factories {
+		set["factory:"+f.Key] = true
+		set[f.SubissueDone()] = true
+		for _, station := range f.Stations {
 			set["factory:"+station.Name] = true
 			if label := strings.TrimSpace(station.StartsOn.Label); label != "" {
 				set[label] = true

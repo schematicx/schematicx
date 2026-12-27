@@ -10,10 +10,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // updateRefused is merge_pr's answer when GitHub refuses the update of PR #5's behind branch with a 403.
@@ -45,15 +44,15 @@ func TestGetWorkItem_ShowsWhyGitHubRefusedTheBranchUpdate(t *testing.T) {
 	// Given a session and G-1 whose run's merge_pr call was refused as GitHub refused the update of its branch
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "No label.",
 		Station: "implement", CreatedAt: admitted,
 	})
-	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, factory.KindIssue, factory.IssueData{
 		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
 	}, admitted))
 	if err != nil {

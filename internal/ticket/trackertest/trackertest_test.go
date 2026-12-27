@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
@@ -27,7 +28,7 @@ func TestMemory_PuttingATicketInProgressAnswersErrUnsupported(t *testing.T) {
 	m := &trackertest.Memory{}
 
 	// When putting a ticket in progress
-	err := m.Put(ticket.Ticket{Key: "acme/widgets#1", State: ticket.InProgress}, nil)
+	err := m.Put(factory.Ticket{Key: "acme/widgets#1", State: factory.InProgress}, nil)
 
 	// Then it answers an error wrapping ErrUnsupported and holds no ticket
 	if !errors.Is(err, ticket.ErrUnsupported) {
@@ -41,18 +42,18 @@ func TestMemory_PuttingATicketInProgressAnswersErrUnsupported(t *testing.T) {
 func TestMemory_SettingATicketInProgressAnswersErrUnsupportedAndKeepsItsState(t *testing.T) {
 	// Given a memory tracker holding acme/widgets#1, to do
 	m := &trackertest.Memory{}
-	if err := m.Put(ticket.Ticket{Key: "acme/widgets#1", State: ticket.ToDo}, nil); err != nil {
+	if err := m.Put(factory.Ticket{Key: "acme/widgets#1", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
 
 	// When setting #1 in progress
-	err := m.SetState(t.Context(), "acme/widgets#1", ticket.StateChange{State: ticket.InProgress, To: "build"})
+	err := m.SetState(t.Context(), "acme/widgets#1", ticket.StateChange{State: factory.InProgress, To: "build"})
 
 	// Then it answers an error wrapping ErrUnsupported and #1 is still to do
 	if !errors.Is(err, ticket.ErrUnsupported) {
 		t.Errorf("SetState = %v, want an error wrapping ticket.ErrUnsupported", err)
 	}
-	if got, err := m.Read(t.Context(), "acme/widgets#1"); err != nil || got.State != ticket.ToDo {
+	if got, err := m.Read(t.Context(), "acme/widgets#1"); err != nil || got.State != factory.ToDo {
 		t.Errorf("Read = %+v, %v, want #1 to do", got, err)
 	}
 }
@@ -64,8 +65,8 @@ const brokenEnv = "TRACKERTEST_RUN_BROKEN"
 func refusingInProgress(t *testing.T) trackertest.Harness {
 	h := newMemory(t)
 	put := h.Put
-	h.Put = func(tk ticket.Ticket, startedBy map[string]string) error {
-		if tk.State == ticket.InProgress {
+	h.Put = func(tk factory.Ticket, startedBy map[string]string) error {
+		if tk.State == factory.InProgress {
 			return fmt.Errorf("put %s: refused", tk.Key)
 		}
 		return put(tk, startedBy)

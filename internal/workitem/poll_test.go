@@ -19,9 +19,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -241,11 +241,11 @@ func newPoller(t *testing.T, fake *fakeGitHub) pollFixture {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	var logs bytes.Buffer
-	def := definition.Definition{Factories: []definition.Factory{{
+	def := factory.Definition{Factories: []factory.Factory{{
 		Key: "g", Letter: "G",
-		Stations: []definition.Station{
-			{Name: "build", StartsOn: definition.StartsOn{Label: "ready"}},
-			{Name: "fix", StartsOn: definition.StartsOn{Label: "bug"}},
+		Stations: []factory.Station{
+			{Name: "build", StartsOn: factory.StartsOn{Label: "ready"}},
+			{Name: "fix", StartsOn: factory.StartsOn{Label: "bug"}},
 			{Name: "review"},
 		},
 	}}}
@@ -293,11 +293,11 @@ func TestPollOnce_AdmitsALabelledIssueAtItsStartingStation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []workitem.WorkItem{{
+	want := []factory.WorkItem{{
 		Factory: "g", Letter: "G", Number: 1, Repo: "acme/widgets",
-		Ticket: &ticket.Ticket{
+		Ticket: &factory.Ticket{
 			Tracker: "github", Key: "acme/widgets#7", URL: "https://github.com/acme/widgets/issues/7",
-			Title: "Issue 7", Text: "Body", Author: "octo", CreatedAt: issueCreated, State: ticket.InProgress,
+			Title: "Issue 7", Text: "Body", Author: "octo", CreatedAt: issueCreated, State: factory.InProgress,
 		},
 		Title: "Issue 7", Body: "Body",
 		Station: "build", StartStation: "build", CreatedAt: pollTime,
@@ -402,8 +402,8 @@ func TestPollOnce_LogsAnIssueInTwoDefinedFactoriesOnce(t *testing.T) {
 	f := newPoller(t, &fakeGitHub{repos: map[string][]fakeIssue{
 		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
 	}})
-	f.poller.Definition.Current().Factories = append(f.poller.Definition.Current().Factories, definition.Factory{
-		Key: "h", Letter: "H", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "ready"}}},
+	f.poller.Definition.Current().Factories = append(f.poller.Definition.Current().Factories, factory.Factory{
+		Key: "h", Letter: "H", Stations: []factory.Station{{Name: "start", StartsOn: factory.StartsOn{Label: "ready"}}},
 	})
 
 	// When polling once
@@ -426,11 +426,11 @@ func TestPollOnce_SkipsAnIssueInTwoFactoriesWhenOneFactoryLabelIsAlsoATrigger(t 
 		"acme/widgets": {{number: 4, labels: []string{"factory:g", "factory:h", "ready"}}},
 	}})
 	f.poller.Definition.Current().Factories = append(f.poller.Definition.Current().Factories,
-		definition.Factory{
-			Key: "h", Letter: "H", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "ready"}}},
+		factory.Factory{
+			Key: "h", Letter: "H", Stations: []factory.Station{{Name: "start", StartsOn: factory.StartsOn{Label: "ready"}}},
 		},
-		definition.Factory{
-			Key: "k", Letter: "K", Stations: []definition.Station{{Name: "start", StartsOn: definition.StartsOn{Label: "factory:h"}}},
+		factory.Factory{
+			Key: "k", Letter: "K", Stations: []factory.Station{{Name: "start", StartsOn: factory.StartsOn{Label: "factory:h"}}},
 		},
 	)
 
@@ -925,7 +925,7 @@ func (s failingStore) HasWorkItem(ctx context.Context, tracker, key string) (boo
 	return s.Store.HasWorkItem(ctx, tracker, key)
 }
 
-func (s failingStore) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, error) {
+func (s failingStore) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error) {
 	if s.failInsert {
 		return 0, errDiskFull
 	}

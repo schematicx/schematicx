@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
@@ -308,12 +309,12 @@ func hasLabel(issue map[string]any, label string) bool {
 }
 
 // wireIssue is tk as GitHub's issue JSON, with id 1000+n; a ticket in progress has no GitHub state.
-func wireIssue(tk ticket.Ticket) (map[string]any, error) {
+func wireIssue(tk factory.Ticket) (map[string]any, error) {
 	number, err := strconv.Atoi(tk.Key[strings.LastIndexByte(tk.Key, '#')+1:])
 	if err != nil {
 		return nil, err
 	}
-	states := map[ticket.State]string{ticket.ToDo: "open", ticket.Done: "closed"}
+	states := map[factory.State]string{factory.ToDo: "open", factory.Done: "closed"}
 	state, ok := states[tk.State]
 	if !ok {
 		return nil, fmt.Errorf("put %s %s: %w", tk.Key, tk.State, ticket.ErrUnsupported)
@@ -342,7 +343,7 @@ func TestIssueTracker_PassesTheSharedTrackerTests(t *testing.T) {
 		return trackertest.Harness{
 			Tracker: tracker,
 			Repo:    "acme/widgets",
-			Put: func(tk ticket.Ticket, startedBy map[string]string) error {
+			Put: func(tk factory.Ticket, startedBy map[string]string) error {
 				issue, err := wireIssue(tk)
 				if err != nil {
 					return err

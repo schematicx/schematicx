@@ -15,10 +15,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // fakeGitHub answers one pull request and the checks on its head, or err for both.
@@ -49,14 +47,14 @@ var readTools = []string{"list_work_items", "get_work_item", "read_run", "activi
 func newReadToolsServer(t *testing.T, gh fakeGitHub) oauthClient {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{
-		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []definition.Station{
-			{Name: "implement", Tools: []definition.Tool{{Name: "Edit"}, {Name: "open_pr"}}},
-			{Name: "review", Tools: []definition.Tool{{Name: "read_pr"}}},
-			{Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}}},
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
+		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []factory.Station{
+			{Name: "implement", Tools: []factory.Tool{{Name: "Edit"}, {Name: "open_pr"}}},
+			{Name: "review", Tools: []factory.Tool{{Name: "read_pr"}}},
+			{Name: "merge", Tools: []factory.Tool{{Name: "merge_pr"}}},
 		}},
-		{Key: "widget", Name: "Widget", Letter: "W", Stations: []definition.Station{
-			{Name: "build", Tools: []definition.Tool{{Name: "Edit"}}},
+		{Key: "widget", Name: "Widget", Letter: "W", Stations: []factory.Station{
+			{Name: "build", Tools: []factory.Tool{{Name: "Edit"}}},
 		}},
 	}})
 	workItems.Pulls = gh
@@ -68,20 +66,20 @@ func newReadToolsServer(t *testing.T, gh fakeGitHub) oauthClient {
 func seedReadTools(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-3 * time.Hour)
-	for _, w := range []workitem.WorkItem{
+	for _, w := range []factory.WorkItem{
 		{
 			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
-			Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7}, ticket.InProgress),
+			Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7}, factory.InProgress),
 			Title:  "Label the button", Station: "implement",
 		},
 		{
 			Factory: "widget", Letter: "W", Repo: "acme/gadgets",
-			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 4}, ticket.InProgress),
+			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 4}, factory.InProgress),
 			Title:  "Polish the widget", Station: "build",
 		},
 		{
 			Factory: "widget", Letter: "W", Repo: "acme/gadgets",
-			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 5}, ticket.InProgress),
+			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 5}, factory.InProgress),
 			Title:  "Paint the widget", Station: "build",
 		},
 	} {
@@ -95,11 +93,11 @@ func seedReadTools(t *testing.T, f fixture) {
 	if err := f.store.SetPullRequest(t.Context(), implement, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	moveRun(t, f, implement, run.Finish{Summary: "Implemented.", Short: "implemented", Outcome: "done", Next: "review"},
+	moveRun(t, f, implement, factory.Finish{Summary: "Implemented.", Short: "implemented", Outcome: "done", Next: "review"},
 		implemented)
 	reviewed := start.Add(-time.Hour)
 	review := startActivityRun(t, f, "G", reviewed.Add(-10*time.Minute))
-	moveRun(t, f, review, run.Finish{
+	moveRun(t, f, review, factory.Finish{
 		Summary: "The change labels the button.", Short: "approved", Outcome: "approved", Next: "merge",
 		ReviewedHead: "abc123",
 	}, reviewed)
@@ -107,7 +105,7 @@ func seedReadTools(t *testing.T, f fixture) {
 	failActivityRun(t, f, "W", start.Add(-90*time.Minute))
 
 	asked := start.Add(-30 * time.Minute)
-	first := entry(t, run.KindMessage, run.MessageData{Text: "Go."}, asked)
+	first := entry(t, factory.KindMessage, factory.MessageData{Text: "Go."}, asked)
 	waiting, _, err := f.store.StartRun(t.Context(), "W", 2, asked, first)
 	if err != nil {
 		t.Fatalf("start W-2: %v", err)
@@ -116,16 +114,16 @@ func seedReadTools(t *testing.T, f fixture) {
 	if err := f.store.SetRunMCPTokenHash(t.Context(), waiting, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatalf("set token: %v", err)
 	}
-	question := entry(t, run.KindQuestion, run.QuestionData{Text: "Which colour?", At: asked.Format(time.RFC3339)}, asked)
+	question := entry(t, factory.KindQuestion, factory.QuestionData{Text: "Which colour?", At: asked.Format(time.RFC3339)}, asked)
 	if _, _, err := f.store.ParkRun(t.Context(), waiting, question, "Which colour?"); err != nil {
 		t.Fatalf("park W-2: %v", err)
 	}
 }
 
-func moveRun(t *testing.T, f fixture, runID int64, finish run.Finish, at time.Time) {
+func moveRun(t *testing.T, f fixture, runID int64, finish factory.Finish, at time.Time) {
 	t.Helper()
-	done := entry(t, run.KindDone, run.EndData{At: at.Format(time.RFC3339), Text: finish.Short}, at)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
+	done := entry(t, factory.KindDone, factory.EndData{At: at.Format(time.RFC3339), Text: finish.Short}, at)
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next}, at); err != nil {
 		t.Fatalf("finish run %d: %v", runID, err)
 	}
 }

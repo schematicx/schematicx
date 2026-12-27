@@ -7,11 +7,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // postRetry posts to ref's retry path with a session, and with origin as its Origin when it is set, and returns the
@@ -96,7 +95,7 @@ func TestRetryWorkItem_RunsAFailedWorkItemAgainAndShowsOnlyTheNewRunsEntries(t *
 	if failed.Status != "failed" || d.Status != "done" {
 		t.Errorf("status %s then %s, want failed then done", failed.Status, d.Status)
 	}
-	if diff := cmp.Diff([]string{run.KindIssue, run.KindMessage, run.KindDone}, entryKinds(d)); diff != "" {
+	if diff := cmp.Diff([]string{factory.KindIssue, factory.KindMessage, factory.KindDone}, entryKinds(d)); diff != "" {
 		t.Errorf("entry kinds (-want +got):\n%s", diff)
 	}
 	if d.Seq <= failed.Seq {
@@ -137,16 +136,16 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 	}{
 		{name: "done", given: insertDoneRun, want: "done"},
 		{name: "running", given: func(t *testing.T, f fixture) {
-			insertWorkItem(t, f.store, workitem.WorkItem{
+			insertWorkItem(t, f.store, factory.WorkItem{
 				Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 				Ticket: github.Ticket("acme/widgets", github.Issue{
 					Number: 7, Author: "octocat", CreatedAt: start,
-				}, ticket.InProgress),
+				}, factory.InProgress),
 				Title:   "Label the button",
 				Station: "implement", CreatedAt: start,
 			})
 			if _, _, err := f.store.StartRun(t.Context(), "G", 1, start,
-				entry(t, run.KindIssue, run.IssueData{Title: "Label the button"}, start)); err != nil {
+				entry(t, factory.KindIssue, factory.IssueData{Title: "Label the button"}, start)); err != nil {
 				t.Fatalf("start run: %v", err)
 			}
 		}, want: "running"},
@@ -178,17 +177,17 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 // insertRunWaitingOnAFailedSpawn stores G-1 with a main-line run waiting on its spawns, whose only spawn failed.
 func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 	t.Helper()
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: start,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Label the button",
 		Station: "implement", CreatedAt: start,
 	})
 	ctx := t.Context()
 	runID, _, err := f.store.StartRun(ctx, "G", 1, start,
-		entry(t, run.KindIssue, run.IssueData{Title: "Label the button"}, start))
+		entry(t, factory.KindIssue, factory.IssueData{Title: "Label the button"}, start))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -202,8 +201,8 @@ func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 	if _, err := f.store.ParkRunOnSpawns(ctx, runID); err != nil {
 		t.Fatalf("park on spawns: %v", err)
 	}
-	failed := entry(t, run.KindFailed, run.EndData{Text: "review broke"}, start)
-	if _, _, err := f.store.EndRunWithEntry(ctx, spawnID, failed, run.Failed, "review broke", run.Finish{},
+	failed := entry(t, factory.KindFailed, factory.EndData{Text: "review broke"}, start)
+	if _, _, err := f.store.EndRunWithEntry(ctx, spawnID, failed, factory.RunFailed, "review broke", factory.Finish{},
 		start); err != nil {
 		t.Fatalf("fail spawn: %v", err)
 	}

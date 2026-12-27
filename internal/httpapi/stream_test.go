@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -67,19 +68,19 @@ func insertGizmoAndSprocketItems(t *testing.T, f fixture) {
 	t.Helper()
 	older := start.Add(-10 * time.Minute)
 	newer := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: older.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Older", Body: "b",
 		Station: "implement", CreatedAt: older,
 	})
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "sprocket", Letter: "S", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: newer.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Newer", Body: "b",
 		Station: "review", CreatedAt: newer,
 	})
@@ -115,11 +116,11 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude, and a stream open on it
 	f := newServer(t)
 	runner, gate := newStreamRunnerOf(t, f,
-		definition.Station{
-			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"},
+		factory.Station{
+			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
 		},
-		definition.Station{Name: "review", Next: definition.Next{Station: run.End}, Prompt: "Review it."},
+		factory.Station{Name: "review", Next: factory.Next{Station: factory.End}, Prompt: "Review it."},
 	)
 	movedAt := make(chan time.Time, 1)
 	all, unsubscribe := f.events.SubscribeAll()
@@ -252,17 +253,17 @@ func TestWorkItemsStream_SendsPingsWhileIdle(t *testing.T) {
 // labelledIssues lists one open issue, #7 labelled factory:gizmo and ready by octocat, on every repo and label.
 type labelledIssues struct{}
 
-func (labelledIssues) Started(_ context.Context, repo, _ string) ([]ticket.Ticket, error) {
+func (labelledIssues) Started(_ context.Context, repo, _ string) ([]factory.Ticket, error) {
 	tk := *github.Ticket(repo, github.Issue{
 		Number: 7, Title: "Label the button", Body: "b", State: "open", Author: "octocat",
 		CreatedAt: start.Add(-time.Hour),
-	}, ticket.ToDo)
+	}, factory.ToDo)
 	tk.Labels = []string{"factory:gizmo", "ready"}
-	return []ticket.Ticket{tk}, nil
+	return []factory.Ticket{tk}, nil
 }
 
-func (labelledIssues) Read(context.Context, string) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (labelledIssues) Read(context.Context, string) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
 func (labelledIssues) StartedBy(context.Context, string) (map[string]string, error) {
@@ -285,9 +286,9 @@ func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(
 	createdAt := make(chan time.Time, 1)
 	poller := &workitem.Poller{
 		Tracker: labelledIssues{}, Trust: trustEveryone{}, Store: f.store, Repos: []string{"acme/widgets"},
-		Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{{
-			Key: "gizmo", Letter: "G", Stations: []definition.Station{{
-				Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End},
+		Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+			Key: "gizmo", Letter: "G", Stations: []factory.Station{{
+				Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
 			}},
 		}}}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.clock.now,
@@ -325,11 +326,11 @@ func TestWorkItemsStream_SendsASnapshotShowingTheRecordedPRWithinASecond(t *test
 
 	// Given G-1 with a running run and no PR, and a stream open on it
 	f := newServer(t)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: start.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "b",
 		Station: "implement", CreatedAt: start,
 	})
@@ -365,11 +366,11 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 
 	// Given G-1 without a run, and its events stream open
 	f := newServer(t)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: start.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "b",
 		Station: "implement", CreatedAt: start,
 	})
@@ -377,7 +378,7 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 
 	// When G-1 changes outside its run, and then its run publishes a waiting status
 	f.events.Changed("G-1")
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 1000, Status: run.Waiting})
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 1000, Status: factory.RunWaiting})
 
 	// Then the stream's first event is that waiting status
 	got, ok := stream.next()
@@ -389,15 +390,15 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 	}
 }
 
-func (labelledIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (labelledIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
-func (labelledIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+func (labelledIssues) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
 func (labelledIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
-func (labelledIssues) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+func (labelledIssues) List(context.Context, string, ticket.ListQuery) ([]factory.Ticket, error) {
 	return nil, ticket.ErrUnsupported
 }
 

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -62,14 +62,14 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	held := d.WaitFor != ""
-	if d.Run != nil && !held && (d.Run.Status == run.Done || d.Run.Status == run.Failed) {
+	if d.Run != nil && !held && (d.Run.Status == factory.RunDone || d.Run.Status == factory.RunFailed) {
 		if err := stream.send(eventWire{Type: "status", Seq: d.Seq, Status: string(d.Run.Status)}); err != nil {
 			a.streamFailed(r, err)
 		}
 		return
 	}
-	if held || (d.Run != nil && d.Run.Status == run.Waiting) {
-		if err := stream.send(eventWire{Type: "status", Seq: d.Seq, Status: string(run.Waiting)}); err != nil {
+	if held || (d.Run != nil && d.Run.Status == factory.RunWaiting) {
+		if err := stream.send(eventWire{Type: "status", Seq: d.Seq, Status: string(factory.RunWaiting)}); err != nil {
 			a.streamFailed(r, err)
 			return
 		}
@@ -107,7 +107,7 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 				a.streamFailed(r, err)
 				return
 			}
-			if agent == nil && e.Entry == nil && e.Moved == nil && (e.Status == run.Done || e.Status == run.Failed) {
+			if agent == nil && e.Entry == nil && e.Moved == nil && (e.Status == factory.RunDone || e.Status == factory.RunFailed) {
 				return
 			}
 		}
@@ -123,12 +123,12 @@ type eventStream struct {
 	rc *http.ResponseController
 }
 
-func (s *eventStream) sendEntry(e run.Entry) error {
+func (s *eventStream) sendEntry(e factory.Entry) error {
 	return s.sendAgentEntry(e, nil)
 }
 
 // sendAgentEntry sends e as an entry of the spawned agent, or of the main line when agent is nil.
-func (s *eventStream) sendAgentEntry(e run.Entry, agent *parentWire) error {
+func (s *eventStream) sendAgentEntry(e factory.Entry, agent *parentWire) error {
 	entry, err := entryWire(e)
 	if err != nil {
 		return err

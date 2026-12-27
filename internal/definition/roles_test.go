@@ -3,13 +3,13 @@ package definition_test
 import (
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
-func tools(names ...string) []definition.Tool {
-	out := make([]definition.Tool, 0, len(names))
+func tools(names ...string) []factory.Tool {
+	out := make([]factory.Tool, 0, len(names))
 	for _, name := range names {
-		out = append(out, definition.Tool{Name: name})
+		out = append(out, factory.Tool{Name: name})
 	}
 	return out
 }
@@ -17,19 +17,19 @@ func tools(names ...string) []definition.Tool {
 func TestIsReviewStation_IsAnAgentStationThatReadsThePRAndCannotWrite(t *testing.T) {
 	cases := []struct {
 		name    string
-		station definition.Station
+		station factory.Station
 		want    bool
 	}{
-		{"read_pr with read tools", definition.Station{Prompt: "Review.", Tools: tools("read_pr", "Read", "Grep")}, true},
-		{"read_pr alone", definition.Station{Prompt: "Review.", Tools: tools("read_pr")}, true},
-		{"read_pr with Edit", definition.Station{Prompt: "Fix.", Tools: tools("read_pr", "Edit")}, false},
-		{"read_pr with Write", definition.Station{Prompt: "Fix.", Tools: tools("read_pr", "Write")}, false},
-		{"read_pr with Bash", definition.Station{Prompt: "Fix.", Tools: tools("read_pr", "Bash")}, false},
-		{"read_pr with merge_pr", definition.Station{Prompt: "Merge.", Tools: tools("read_pr", "merge_pr")}, true},
-		{"no read_pr", definition.Station{Prompt: "Look.", Tools: tools("Read", "Grep")}, false},
+		{"read_pr with read tools", factory.Station{Prompt: "Review.", Tools: tools("read_pr", "Read", "Grep")}, true},
+		{"read_pr alone", factory.Station{Prompt: "Review.", Tools: tools("read_pr")}, true},
+		{"read_pr with Edit", factory.Station{Prompt: "Fix.", Tools: tools("read_pr", "Edit")}, false},
+		{"read_pr with Write", factory.Station{Prompt: "Fix.", Tools: tools("read_pr", "Write")}, false},
+		{"read_pr with Bash", factory.Station{Prompt: "Fix.", Tools: tools("read_pr", "Bash")}, false},
+		{"read_pr with merge_pr", factory.Station{Prompt: "Merge.", Tools: tools("read_pr", "merge_pr")}, true},
+		{"no read_pr", factory.Station{Prompt: "Look.", Tools: tools("Read", "Grep")}, false},
 		{
 			"a wait station",
-			definition.Station{WaitsFor: "person_approval", Tools: tools("read_pr")},
+			factory.Station{WaitsFor: "person_approval", Tools: tools("read_pr")},
 			false,
 		},
 	}
@@ -51,14 +51,14 @@ func TestIsReviewStation_IsAnAgentStationThatReadsThePRAndCannotWrite(t *testing
 
 func TestMergeStation_IsTheStationThatListsMergePR(t *testing.T) {
 	// Given a factory whose third station lists merge_pr
-	factory := definition.Factory{Stations: []definition.Station{
+	f := factory.Factory{Stations: []factory.Station{
 		{Name: "build", Prompt: "B.", Tools: tools("Edit", "open_pr")},
 		{Name: "review", Prompt: "R.", Tools: tools("read_pr")},
 		{Name: "merge", Prompt: "M.", Tools: tools("read_pr", "merge_pr")},
 	}}
 
 	// When looking for its merge station
-	got, ok := definition.MergeStation(factory)
+	got, ok := factory.MergeStation(f)
 
 	// Then it is the merge station
 	if !ok || got.Name != "merge" {
@@ -68,12 +68,12 @@ func TestMergeStation_IsTheStationThatListsMergePR(t *testing.T) {
 
 func TestMergeStation_IsNoneWhenNoStationListsMergePR(t *testing.T) {
 	// Given a factory without merge_pr
-	factory := definition.Factory{Stations: []definition.Station{
+	f := factory.Factory{Stations: []factory.Station{
 		{Name: "build", Prompt: "B.", Tools: tools("Edit", "open_pr")},
 	}}
 
 	// When looking for its merge station
-	_, ok := definition.MergeStation(factory)
+	_, ok := factory.MergeStation(f)
 
 	// Then there is none
 	if ok {

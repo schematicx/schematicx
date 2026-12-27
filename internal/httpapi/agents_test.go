@@ -9,10 +9,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // agentWire mirrors AgentWire in web/src/types.ts.
@@ -52,32 +50,32 @@ func decodeRun(t *testing.T, body string) runWire {
 func insertBuildReviewBuild(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-21 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "No label.",
 		Station: "build", CreatedAt: admitted,
 	})
 	startAt := func(at time.Time, text string) int64 {
 		runID, _, err := f.store.StartRun(t.Context(), "G", 1, at,
-			entry(t, run.KindMessage, run.MessageData{Text: text}, at))
+			entry(t, factory.KindMessage, factory.MessageData{Text: text}, at))
 		if err != nil {
 			t.Fatalf("start run: %v", err)
 		}
 		return runID
 	}
-	finishAt := func(runID int64, at time.Time, finish run.Finish) {
-		done := entry(t, run.KindDone, run.EndData{At: at.UTC().Format(time.RFC3339), Text: finish.Short}, at)
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
+	finishAt := func(runID int64, at time.Time, finish factory.Finish) {
+		done := entry(t, factory.KindDone, factory.EndData{At: at.UTC().Format(time.RFC3339), Text: finish.Short}, at)
+		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next}, at); err != nil {
 			t.Fatalf("finish run %d: %v", runID, err)
 		}
 	}
 	finishAt(startAt(start.Add(-20*time.Minute), "Building."), start.Add(-15*time.Minute),
-		run.Finish{Summary: "Built.\nNext: **Review**", Short: "built it", Outcome: "built", Next: "review"})
+		factory.Finish{Summary: "Built.\nNext: **Review**", Short: "built it", Outcome: "built", Next: "review"})
 	finishAt(startAt(start.Add(-14*time.Minute), "Reviewing."), start.Add(-10*time.Minute),
-		run.Finish{Summary: "Needs tests.\nNext: **Build**", Short: "needs tests", Outcome: "changes", Next: "build"})
+		factory.Finish{Summary: "Needs tests.\nNext: **Build**", Short: "needs tests", Outcome: "changes", Next: "build"})
 	startAt(start.Add(-9*time.Minute), "Building again.")
 }
 
@@ -122,11 +120,11 @@ func TestGetWorkItem_ShowsOneRunningAgentForAWorkItemWithoutARun(t *testing.T) {
 	// Given a session and G-1 at build, admitted 5 minutes before now, with no run yet
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "No label.",
 		Station: "build", CreatedAt: admitted,
 	})
@@ -150,7 +148,7 @@ func TestGetWorkItem_ListsARetriedAgentOnceWithItsLatestRunsStatus(t *testing.T)
 	// Given a session and G-1 whose run failed and was queued again
 	f := newServer(t)
 	insertFailedRun(t, f)
-	if _, err := f.store.QueueRun(t.Context(), "G", 1, run.Failed, start.Add(-time.Minute)); err != nil {
+	if _, err := f.store.QueueRun(t.Context(), "G", 1, factory.RunFailed, start.Add(-time.Minute)); err != nil {
 		t.Fatalf("QueueRun: %v", err)
 	}
 
@@ -256,17 +254,17 @@ func TestGetAgent_AnswersAWaitingRunWithItsQuestionEntryAndNoEnd(t *testing.T) {
 func insertBuildWithTwoReviews(t *testing.T, f fixture) (build, review1, review2 int64) {
 	t.Helper()
 	admitted := start.Add(-11 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "No label.",
 		Station: "build", CreatedAt: admitted,
 	})
 	building := start.Add(-10 * time.Minute)
 	build, _, err := f.store.StartRun(t.Context(), "G", 1, building,
-		entry(t, run.KindMessage, run.MessageData{Text: "Building."}, building))
+		entry(t, factory.KindMessage, factory.MessageData{Text: "Building."}, building))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -287,7 +285,7 @@ func startSpawn(t *testing.T, f fixture, runID int64, at time.Time, text string)
 	if err := f.store.StartQueuedSpawn(t.Context(), runID, at); err != nil {
 		t.Fatalf("start spawn %d: %v", runID, err)
 	}
-	if _, err := f.store.AddRunEntry(t.Context(), runID, entry(t, run.KindMessage, run.MessageData{Text: text}, at)); err != nil {
+	if _, err := f.store.AddRunEntry(t.Context(), runID, entry(t, factory.KindMessage, factory.MessageData{Text: text}, at)); err != nil {
 		t.Fatalf("add entry to spawn %d: %v", runID, err)
 	}
 }

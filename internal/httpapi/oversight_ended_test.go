@@ -5,7 +5,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestListWorkItemsTool_AnswersAWorkItemFinishedTowardEndAsDone(t *testing.T) {
@@ -14,7 +14,7 @@ func TestListWorkItemsTool_AnswersAWorkItemFinishedTowardEndAsDone(t *testing.T)
 	// Given G-1 whose merge run finished toward end, which leaves it at merge, and a client granted the read tools
 	c := newReadToolsServer(t, fakeGitHub{})
 	merge := startActivityRun(t, c.f, "G", start)
-	moveRun(t, c.f, merge, run.Finish{Summary: "Merged.", Short: "merged", Outcome: "merged", Next: run.End}, start)
+	moveRun(t, c.f, merge, factory.Finish{Summary: "Merged.", Short: "merged", Outcome: "merged", Next: factory.End}, start)
 	bearer := c.connectWith(readTools)
 
 	// When it calls list_work_items for the done work items
@@ -35,7 +35,7 @@ func TestFactoryStatusTool_DoesNotCountAWorkItemFinishedTowardEndAsStalled(t *te
 	// Given G-1 whose merge run finished toward end, and a client granted factory_status
 	c := newReadToolsServer(t, fakeGitHub{})
 	merge := startActivityRun(t, c.f, "G", start)
-	moveRun(t, c.f, merge, run.Finish{Summary: "Merged.", Short: "merged", Outcome: "merged", Next: run.End}, start)
+	moveRun(t, c.f, merge, factory.Finish{Summary: "Merged.", Short: "merged", Outcome: "merged", Next: factory.End}, start)
 	bearer := c.connectWith([]string{"factory_status"})
 
 	// When it calls factory_status

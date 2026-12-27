@@ -15,12 +15,11 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates UsageTest of the old engine at 723c29a5, with run tokens stored where it read transcripts.
@@ -51,13 +50,13 @@ type usagePRWire struct {
 
 var usageSettings = httpapi.WorkItems{
 	Repos: []string{"acme/widgets", "acme/gadgets"},
-	Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{
-		{Key: "zeta", Name: "Zeta", Letter: "Z", Stations: []definition.Station{
-			{Name: "only", StartsOn: definition.StartsOn{Manual: true}, Next: definition.Next{Station: run.End}},
+	Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{
+		{Key: "zeta", Name: "Zeta", Letter: "Z", Stations: []factory.Station{
+			{Name: "only", StartsOn: factory.StartsOn{Manual: true}, Next: factory.Next{Station: factory.End}},
 		}},
-		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []definition.Station{
-			{Name: "review", Next: definition.Next{Outcomes: map[string]string{"changes": "build", "approved": run.End}}},
-			{Name: "build", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
+		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []factory.Station{
+			{Name: "review", Next: factory.Next{Outcomes: map[string]string{"changes": "build", "approved": factory.End}}},
+			{Name: "build", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"}},
 		}},
 	}}),
 	GitHub: func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
@@ -129,17 +128,17 @@ func squashMergedRemote(t *testing.T) (clone string) {
 func insertBuiltAndReviewed(t *testing.T, f fixture) {
 	t.Helper()
 	at := start.Add(-time.Hour)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 3, Author: "octocat", CreatedAt: at,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Work item 3", Body: "Do it.",
 		Station: "build", CreatedAt: at,
 	})
 	startRun := func(text string, tokens run.Usage) int64 {
 		runID, _, err := f.store.StartRun(t.Context(), "G", 1, at,
-			entry(t, run.KindMessage, run.MessageData{Text: text}, at))
+			entry(t, factory.KindMessage, factory.MessageData{Text: text}, at))
 		if err != nil {
 			t.Fatalf("start run: %v", err)
 		}
@@ -149,23 +148,23 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 		return runID
 	}
 	failed := startRun("Building.", run.Usage{InputTokens: 10, OutputTokens: 2})
-	if _, err := f.store.EndRun(t.Context(), failed, run.Failed, "boom", at); err != nil {
+	if _, err := f.store.EndRun(t.Context(), failed, factory.RunFailed, "boom", at); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
-	if _, err := f.store.QueueRun(t.Context(), "G", 1, run.Failed, at); err != nil {
+	if _, err := f.store.QueueRun(t.Context(), "G", 1, factory.RunFailed, at); err != nil {
 		t.Fatalf("queue retry: %v", err)
 	}
 	retry := startRun("Building again.", run.Usage{InputTokens: 100, CacheReadTokens: 1_000})
 	if err := f.store.SetPullRequest(t.Context(), retry, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	built := run.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
-	done := entry(t, run.KindDone, run.EndData{At: at.Format(time.RFC3339), Text: built.Short}, at)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), retry, done, built, run.Arrival{Station: built.Next}, at); err != nil {
+	built := factory.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
+	done := entry(t, factory.KindDone, factory.EndData{At: at.Format(time.RFC3339), Text: built.Short}, at)
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), retry, done, built, factory.Arrival{Station: built.Next}, at); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
 	review := startRun("Reviewing.", run.Usage{InputTokens: 1, CacheCreationTokens: 400, OutputTokens: 1})
-	if _, err := f.store.EndRun(t.Context(), review, run.Done, "", at); err != nil {
+	if _, err := f.store.EndRun(t.Context(), review, factory.RunDone, "", at); err != nil {
 		t.Fatalf("end review: %v", err)
 	}
 }
@@ -196,9 +195,9 @@ func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t 
 
 	// Then #12 carries G-1, its title without the number, its merge time, its two lines of code with the lockfile left
 	// out, and the weighted sums of build's two runs and review's run
-	ref, factory := "G-1", "gizmo"
+	ref, factoryKey := "G-1", "gizmo"
 	want := []usagePRWire{{
-		Repo: "acme/widgets", Number: 12, Ref: &ref, Title: "Add the thing", Factory: &factory,
+		Repo: "acme/widgets", Number: 12, Ref: &ref, Title: "Add the thing", Factory: &factoryKey,
 		MergedAt: "2026-12-06T22:00:00Z", ChangedLines: 2, Tokens: map[string]int64{"build": 220, "review": 506},
 	}}
 	if diff := cmp.Diff(want, got.PullRequests); diff != "" {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 )
@@ -36,7 +37,7 @@ type resolvingTrust interface {
 // Store keeps work items.
 type Store interface {
 	HasWorkItem(ctx context.Context, tracker, key string) (bool, error)
-	InsertWorkItem(ctx context.Context, w WorkItem) (int, error)
+	InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error)
 	// LastTick is when station's schedule last ticked for repo in factory, and false when it never has.
 	LastTick(ctx context.Context, factory, station, repo string) (time.Time, bool, error)
 	SetLastTick(ctx context.Context, factory, station, repo string, at time.Time) error
@@ -206,7 +207,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 // pollFactory admits repo's new tickets into f; skipped holds the ambiguous tickets already logged in this poll, by
 // key, since a ticket with two factory labels is listed for each factory. While paused it only lists them, so
 // the pass still sees GitHub fail.
-func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, repo string, f definition.Factory,
+func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo string, f factory.Factory,
 	skipped map[string]bool, paused bool,
 ) error {
 	starting := startingStations(f)
@@ -244,9 +245,9 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 			continue
 		}
 		stored := tk
-		stored.State = ticket.InProgress
+		stored.State = factory.InProgress
 		stored.Labels = nil
-		w := WorkItem{
+		w := factory.WorkItem{
 			Factory:      f.Key,
 			Letter:       f.Letter,
 			Repo:         repo,
@@ -272,15 +273,15 @@ func (p *Poller) pollFactory(ctx context.Context, def *definition.Definition, re
 		if !admitted {
 			return nil
 		}
-		SetTicketState(ctx, p.Tracker, p.Logger, w, ticket.StateChange{State: ticket.InProgress, Factory: f.Key, To: station})
+		SetTicketState(ctx, p.Tracker, p.Logger, w, ticket.StateChange{State: factory.InProgress, Factory: f.Key, To: station})
 	}
 	return nil
 }
 
 // labelledByTrusted reports whether the latest adders of station's trigger label and of f's label both may start work,
 // logging the first that is not once per issue and label set. A label never seen added counts as untrusted.
-func (p *Poller) labelledByTrusted(ctx context.Context, repo string, tk ticket.Ticket, station string,
-	f definition.Factory,
+func (p *Poller) labelledByTrusted(ctx context.Context, repo string, tk factory.Ticket, station string,
+	f factory.Factory,
 ) (bool, error) {
 	adders, err := p.Tracker.StartedBy(ctx, tk.Key)
 	if err != nil {
@@ -319,16 +320,16 @@ func (p *Poller) firstUntrustedLog(key string) bool {
 }
 
 // keyInRepo is tk's key without its repo, such as 7 for acme/widgets#7.
-func keyInRepo(repo string, tk ticket.Ticket) string {
+func keyInRepo(repo string, tk factory.Ticket) string {
 	return strings.TrimPrefix(tk.Key, repo+"#")
 }
 
-func untrustedKey(tk ticket.Ticket) string {
+func untrustedKey(tk factory.Ticket) string {
 	labels := slices.Sorted(slices.Values(tk.Labels))
 	return fmt.Sprintf("%s %s %q", tk.Tracker, strings.ToLower(tk.Key), labels)
 }
 
-func triggerLabel(f definition.Factory, station string) string {
+func triggerLabel(f factory.Factory, station string) string {
 	for _, st := range f.Stations {
 		if st.Name == station {
 			return st.StartsOn.Label
@@ -340,7 +341,7 @@ func triggerLabel(f definition.Factory, station string) string {
 // admittingStation returns the one starting station whose label tk carries, or "" when it carries none. A ticket
 // in two factories or at two starting stations is ambiguous, so it is left out with why rather than guessed at. A
 // starting station's label counts as a trigger, not a factory, even when it begins with factory: (factory:ready).
-func admittingStation(tk ticket.Ticket, starting []definition.Station, def definition.Definition) (station, why string) {
+func admittingStation(tk factory.Ticket, starting []factory.Station, def factory.Definition) (station, why string) {
 	factories := 0
 	for _, l := range tk.Labels {
 		if isFactorySelector(def, l) {
@@ -368,7 +369,7 @@ func admittingStation(tk ticket.Ticket, starting []definition.Station, def defin
 
 // Defined factory labels still select their factory when used as triggers; trigger-only ones like factory:ready don't,
 // nor do the station labels schematicx mirrors onto an admitted issue (factory:<station>, factory:done).
-func isFactorySelector(def definition.Definition, label string) bool {
+func isFactorySelector(def factory.Definition, label string) bool {
 	key, ok := strings.CutPrefix(label, FactoryLabelPrefix)
 	if !ok {
 		return false
@@ -381,7 +382,7 @@ func isFactorySelector(def definition.Definition, label string) bool {
 	return !isTriggerLabel(def, label) && !isStationLabel(def, label)
 }
 
-func isStationLabel(def definition.Definition, label string) bool {
+func isStationLabel(def factory.Definition, label string) bool {
 	if label == github.DoneLabel {
 		return true
 	}
@@ -395,7 +396,7 @@ func isStationLabel(def definition.Definition, label string) bool {
 	return false
 }
 
-func isTriggerLabel(def definition.Definition, label string) bool {
+func isTriggerLabel(def factory.Definition, label string) bool {
 	for _, f := range def.Factories {
 		for _, st := range f.Stations {
 			if st.StartsOn.Label == label {
@@ -407,8 +408,8 @@ func isTriggerLabel(def definition.Definition, label string) bool {
 }
 
 // starts_on.repos limits only a schedule's ticks, so a labelled issue starts work in any served repo.
-func startingStations(f definition.Factory) []definition.Station {
-	var starting []definition.Station
+func startingStations(f factory.Factory) []factory.Station {
+	var starting []factory.Station
 	for _, st := range f.Stations {
 		if st.StartsOn.Label != "" {
 			starting = append(starting, st)
@@ -424,7 +425,7 @@ func (p *Poller) admit(start func() error) (bool, error) {
 	return p.Admit(start)
 }
 
-func (p *Poller) created(w WorkItem) {
+func (p *Poller) created(w factory.WorkItem) {
 	if p.Created != nil {
 		p.Created(w.Ref())
 	}

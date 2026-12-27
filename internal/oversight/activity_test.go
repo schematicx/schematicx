@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -53,8 +54,8 @@ func callAt(t *testing.T, s *store.Store, runner *run.Runner, at time.Time, tool
 
 func failRun(t *testing.T, s *store.Store, runID int64, at time.Time) {
 	t.Helper()
-	last := newEntry(t, run.KindMessage, run.MessageData{Text: "Tests fail."})
-	if _, _, err := s.EndRunWithEntry(t.Context(), runID, last, run.Failed, "tests failed", run.Finish{}, at); err != nil {
+	last := newEntry(t, factory.KindMessage, factory.MessageData{Text: "Tests fail."})
+	if _, _, err := s.EndRunWithEntry(t.Context(), runID, last, factory.RunFailed, "tests failed", factory.Finish{}, at); err != nil {
 		t.Fatalf("end run %d: %v", runID, err)
 	}
 }

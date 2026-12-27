@@ -11,10 +11,10 @@ import (
 
 	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Store reads the work items, their runs, history and the activity feed, and adds to a work item's history;
@@ -25,15 +25,15 @@ type Store interface {
 	// WorkItemDetail reads one work item; an unknown one answers store.ErrNotFound.
 	WorkItemDetail(ctx context.Context, letter string, number int) (store.WorkItemDetail, error)
 	// Runs lists every run of a work item; an unknown one answers store.ErrNotFound.
-	Runs(ctx context.Context, letter string, number int) ([]run.Run, error)
+	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
 	// AgentRun reads an agent's latest run; an unknown work item or agent answers store.ErrNotFound.
 	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (store.AgentRun, error)
 	// Activity answers the newest limit events at or after since, and whether older ones were cut.
 	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
 	// FactoryEvents answers the newest limit pauses and resumes at or after since, and whether older ones were cut.
-	FactoryEvents(ctx context.Context, since *time.Time, limit int) ([]run.FactoryEvent, bool, error)
+	FactoryEvents(ctx context.Context, since *time.Time, limit int) ([]factory.PauseEvent, bool, error)
 	// WorkItemHistory lists what connections did to a work item, oldest first.
-	WorkItemHistory(ctx context.Context, letter string, number int) ([]workitem.HistoryEntry, error)
+	WorkItemHistory(ctx context.Context, letter string, number int) ([]factory.HistoryEntry, error)
 	// RunningAgents counts the agents still running: running runs, runs waiting on their spawns, and each run in active.
 	RunningAgents(ctx context.Context, active []int64) (int, error)
 }
@@ -44,31 +44,31 @@ type Store interface {
 type Runner interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
 	// run.ErrNotRetryable, and an unknown work item an error wrapping store.ErrNotFound.
-	Retry(ctx context.Context, letter string, number int, note string, history *workitem.HistoryEntry) error
+	Retry(ctx context.Context, letter string, number int, note string, history *factory.HistoryEntry) error
 	// RefreshIssue rereads a work item's issue from GitHub and stores it for its next run, reporting whether it
 	// changed. It answers run.ErrNoIssue, run.ErrIssueUnreadable or store.ErrNotFound when it cannot.
-	RefreshIssue(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (bool, error)
+	RefreshIssue(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (bool, error)
 	// Reply hands text to agent agentNumber at station of a work item as the person's reply. An agent that is not
 	// waiting answers run.ErrNotWaiting, and an unknown work item or agent an error wrapping store.ErrNotFound.
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
-		history *workitem.HistoryEntry) error
+		history *factory.HistoryEntry) error
 	// StopRun stops a running run and waits until it has ended as failed with reason; a run that is not running
 	// answers run.ErrNotRunning.
-	StopRun(ctx context.Context, runID int64, reason string, history *workitem.HistoryEntry) error
+	StopRun(ctx context.Context, runID int64, reason string, history *factory.HistoryEntry) error
 	// EndWorkItem moves a work item to End with summary as its last run's, only when GitHub says its PR is merged or
 	// its issue closed, and answers those grounds. It answers a *run.NotEndableError when neither holds, a
 	// *run.LiveRunError while a run has not ended, and an error wrapping store.ErrNotFound for an unknown work item.
 	EndWorkItem(ctx context.Context, letter string, number int, summary string,
-		history *workitem.HistoryEntry) (string, error)
+		history *factory.HistoryEntry) (string, error)
 	// GrantReviewRound gives a work item whose latest main-line run failed at a station's max_visits one more visit
 	// there and retries it, answering the station; station, when not empty, must be it. Any other work item answers a
 	// *run.NotAtLimitError, and an unknown one an error wrapping store.ErrNotFound.
 	GrantReviewRound(ctx context.Context, letter string, number int, station string,
-		history *workitem.HistoryEntry) (string, error)
+		history *factory.HistoryEntry) (string, error)
 	// AcceptHead moves a work item's latest passing review to its PR's current head when GitHub says both heads have
 	// the same tree. Any other work item answers a *run.NotAcceptedError, and an unknown one an error wrapping
 	// store.ErrNotFound.
-	AcceptHead(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (run.AcceptedHead,
+	AcceptHead(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (run.AcceptedHead,
 		error)
 	// Pause holds the factory's queued work from at on, for reason given by connection, while running agents finish; a
 	// paused factory answers run.ErrAlreadyPaused.

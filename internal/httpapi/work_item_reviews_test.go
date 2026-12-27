@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // countingGitHub is a fake GitHub that answers every request 404 and counts them.
@@ -24,7 +24,7 @@ func (g *countingGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // withPRReviews is G-1 with PR #12 and, unless reviews is nil, reviews stored as its reviewers, served by a router
 // whose work items and runner both read a counting fake GitHub.
-func withPRReviews(t *testing.T, reviews []run.PullRequestReview) (fixture, *countingGitHub) {
+func withPRReviews(t *testing.T, reviews []factory.PullRequestReview) (fixture, *countingGitHub) {
 	t.Helper()
 	gh := &countingGitHub{}
 	server := httptest.NewServer(gh)
@@ -78,12 +78,12 @@ func TestWorkItems_SendTheStoredReviewersOnThePullRequestWithoutAskingGitHub(t *
 	t.Parallel()
 
 	// Given G-1's PR #12 with bob's approval and an open request of the app coderabbitai stored
-	f, gh := withPRReviews(t, []run.PullRequestReview{
+	f, gh := withPRReviews(t, []factory.PullRequestReview{
 		{
-			Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved,
+			Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewApproved,
 			Avatar: "https://avatars.example.com/b", At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 		},
-		{Login: "coderabbitai[bot]", Name: "coderabbitai", Kind: run.ReviewerApp, State: run.ReviewRequested},
+		{Login: "coderabbitai[bot]", Name: "coderabbitai", Kind: factory.ReviewerApp, State: factory.ReviewRequested},
 	})
 
 	// When getting G-1 and the work items list
@@ -116,10 +116,10 @@ func TestWorkItems_LeaveOutReviewsUntilReadAndWithoutReviewers(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
-		reviews []run.PullRequestReview
+		reviews []factory.PullRequestReview
 	}{
 		{name: "never read"},
-		{name: "read without reviewers", reviews: []run.PullRequestReview{}},
+		{name: "read without reviewers", reviews: []factory.PullRequestReview{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

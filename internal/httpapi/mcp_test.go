@@ -12,10 +12,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
@@ -25,19 +24,19 @@ const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
 func newMCPServer(t *testing.T) fixture {
 	t.Helper()
 	f := newServer(t)
-	f.runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+	f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G",
-		Stations: []definition.Station{{Name: "implement", Tools: []definition.Tool{{Name: "Edit"}}}},
+		Stations: []factory.Station{{Name: "implement", Tools: []factory.Tool{{Name: "Edit"}}}},
 	}}})
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: start,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Label the button",
 		Station: "implement", CreatedAt: start,
 	})
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, start)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +235,7 @@ func TestMCP_ToolsListOffersFetchDesignAtAStationThatListsIt(t *testing.T) {
 
 	// Given a running run with an MCP token at a station that lists Edit and fetch_design
 	f := newMCPServer(t)
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
 
 	// When listing the tools
 	reply := call(t, f, "tools/list", "")
@@ -407,15 +406,15 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 
 	// Given a running run with an MCP token, and a second work item whose run has ended with its own token
 	f := newMCPServer(t)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: start,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Old",
 		Station: "implement", CreatedAt: start,
 	})
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Old"}, start)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Old"}, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +427,7 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 	if err := f.store.SetRunMCPTokenHash(t.Context(), endedID, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.EndRun(t.Context(), endedID, run.Done, "", start); err != nil {
+	if _, err := f.store.EndRun(t.Context(), endedID, factory.RunDone, "", start); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	ping := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
@@ -470,12 +469,12 @@ func TestMCP_ToolsListOffersCommentPROnlyAtAStationThatListsIt(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		tools []definition.Tool
+		tools []factory.Tool
 		want  []string
 	}{
-		{name: "not listed", tools: []definition.Tool{{Name: "Edit"}}, want: []string{"report", "finish"}},
+		{name: "not listed", tools: []factory.Tool{{Name: "Edit"}}, want: []string{"report", "finish"}},
 		{
-			name: "listed", tools: []definition.Tool{{Name: "Edit"}, {Name: "comment_pr"}},
+			name: "listed", tools: []factory.Tool{{Name: "Edit"}, {Name: "comment_pr"}},
 			want: []string{"report", "finish", "comment_pr"},
 		},
 	}

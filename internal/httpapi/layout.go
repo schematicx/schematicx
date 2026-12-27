@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/layout"
 	"github.com/schematicx/schematicx/internal/store"
 )
@@ -159,7 +159,7 @@ func (a *api) updateLayoutWith(w http.ResponseWriter, r *http.Request,
 // requireFactory answers the request's factory key, or answers 404 and false when the definition has no such factory.
 func (a *api) requireFactory(w http.ResponseWriter, r *http.Request) (string, bool) {
 	key := r.PathValue("key")
-	if !slices.ContainsFunc(a.workItems.Definition.Current().Factories, func(f definition.Factory) bool {
+	if !slices.ContainsFunc(a.workItems.Definition.Current().Factories, func(f factory.Factory) bool {
 		return f.Key == key
 	}) {
 		a.writeError(w, r, http.StatusNotFound, "no such factory")

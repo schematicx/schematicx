@@ -12,11 +12,9 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type factoryWire struct {
@@ -80,12 +78,12 @@ func newFactoriesServer(t *testing.T) fixture {
 	if err != nil {
 		t.Fatalf("read examples/full: %v", err)
 	}
-	assembly := definition.Factory{
+	assembly := factory.Factory{
 		Key: "assembly", Name: "Assembly", Letter: "A", Color: "oklch(0.7 0.1 30)", Description: "Puts parts together.",
-		Stations: []definition.Station{{Name: "fit", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End}}},
+		Stations: []factory.Station{{Name: "fit", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End}}},
 	}
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: append(def.Factories, assembly)})
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: append(def.Factories, assembly)})
 	workItems.Editor = factoryedit.New(copyFullExample(t), nil, nil, nil, "", nil)
 	return newServerWith(t, workItems)
 }
@@ -137,16 +135,16 @@ func TestListFactories_NamesEachFactorysStationsWithTheirKindInDefinitionOrder(t
 	t.Parallel()
 
 	// Given a session and a factory whose stations are the agent station review, the wait station sign_off, then build
-	shop := definition.Factory{
+	shop := factory.Factory{
 		Key: "shop", Name: "Shop", Letter: "S", Color: "oklch(0.7 0.1 30)",
-		Stations: []definition.Station{
-			{Name: "review", Prompt: "Review it.", Next: definition.Next{Station: "sign_off"}},
-			{Name: "sign_off", WaitsFor: "person_approval", Next: definition.Next{Station: run.End}},
-			{Name: "build", Prompt: "Build it.", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
+		Stations: []factory.Station{
+			{Name: "review", Prompt: "Review it.", Next: factory.Next{Station: "sign_off"}},
+			{Name: "sign_off", WaitsFor: "person_approval", Next: factory.Next{Station: factory.End}},
+			{Name: "build", Prompt: "Build it.", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"}},
 		},
 	}
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{shop}})
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{shop}})
 	workItems.Editor = factoryedit.New(copyFullExample(t), nil, nil, nil, "", nil)
 	f := newServerWith(t, workItems)
 
@@ -173,21 +171,21 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 
 	// Given a session, the full example, F-1 done, F-2 still running and A-1 of another factory
 	f := newFactoriesServer(t)
-	insertFinishedWorkItem(t, f, "F", "Shipped already", run.Done)
+	insertFinishedWorkItem(t, f, "F", "Shipped already", factory.RunDone)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: "F", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Still building", Body: "b",
 		Station: "build", CreatedAt: admitted,
 	})
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "assembly", Letter: "A", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 9, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Other factory", Body: "b",
 		Station: "fit", CreatedAt: admitted,
 	})
@@ -280,19 +278,19 @@ func TestFactoryMap_AnswersNotFoundForAnUnknownKey(t *testing.T) {
 }
 
 // insertFinishedWorkItem stores a work item of letter, admitted 10 minutes before now, whose one run ended with status.
-func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, status run.Status) {
+func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, status factory.Status) {
 	t.Helper()
 	admitted := start.Add(-10 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: letter, Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: title, Body: "b",
 		Station: "merge", CreatedAt: admitted,
 	})
 	started := admitted.Add(time.Minute)
-	runID, _, err := f.store.StartRun(t.Context(), letter, 1, started, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), letter, 1, started, entry(t, factory.KindIssue, factory.IssueData{
 		Title: title, Body: "b", Label: "ready", At: "2026-12-16T08:51:00Z",
 	}, started))
 	if err != nil {
@@ -309,16 +307,16 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 	// Given a session and F-1 whose build run spawned implement agents: one running, one queued and one done
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: "F", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Still building", Body: "b",
 		Station: "build", CreatedAt: admitted,
 	})
 	build, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
-		entry(t, run.KindMessage, run.MessageData{Text: "Building."}, admitted))
+		entry(t, factory.KindMessage, factory.MessageData{Text: "Building."}, admitted))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -330,7 +328,7 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 	}
 	startSpawn(t, f, spawns[0], admitted, "Implementing.")
 	startSpawn(t, f, spawns[2], admitted, "Implementing.")
-	if _, err := f.store.EndRun(t.Context(), spawns[2], run.Done, "", admitted); err != nil {
+	if _, err := f.store.EndRun(t.Context(), spawns[2], factory.RunDone, "", admitted); err != nil {
 		t.Fatalf("end implement 3: %v", err)
 	}
 
@@ -359,16 +357,16 @@ func TestFactoryMap_AnswersAWorkItemsPRAsTheWorkItemsListDoes(t *testing.T) {
 	// Given a session and F-1 of the full example, running, with PR #7 stored
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: "F", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Still building", Body: "b",
 		Station: "build", CreatedAt: admitted,
 	})
 	runID, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
-		entry(t, run.KindIssue, run.IssueData{Title: "Still building"}, admitted))
+		entry(t, factory.KindIssue, factory.IssueData{Title: "Still building"}, admitted))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}

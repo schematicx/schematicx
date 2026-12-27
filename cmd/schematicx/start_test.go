@@ -24,6 +24,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
@@ -439,11 +440,11 @@ func TestStart_RefusesAScheduleOnARepoItDoesNotServe(t *testing.T) {
 func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t *testing.T) {
 	// Given two repos and two factories out of key order, the first by key labelling only its second station
 	cfg := config.Config{Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
-	def := definition.Definition{Factories: []definition.Factory{
-		{Key: "zeta", Letter: "Z", Stations: []definition.Station{{StartsOn: definition.StartsOn{Label: "zeta-label"}}}},
-		{Key: "alpha", Letter: "A", Stations: []definition.Station{
-			{StartsOn: definition.StartsOn{Manual: true}},
-			{StartsOn: definition.StartsOn{Label: "ready"}},
+	def := factory.Definition{Factories: []factory.Factory{
+		{Key: "zeta", Letter: "Z", Stations: []factory.Station{{StartsOn: factory.StartsOn{Label: "zeta-label"}}}},
+		{Key: "alpha", Letter: "A", Stations: []factory.Station{
+			{StartsOn: factory.StartsOn{Manual: true}},
+			{StartsOn: factory.StartsOn{Label: "ready"}},
 		}},
 	}}
 
@@ -465,7 +466,7 @@ func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t
 
 func TestWorkItemsSettings_TakesTheDefinitionsFactories(t *testing.T) {
 	// Given a definition of gizmo and zeta
-	def := definition.Definition{Factories: []definition.Factory{{Key: "gizmo", Letter: "G"}, {Key: "zeta", Letter: "Z"}}}
+	def := factory.Definition{Factories: []factory.Factory{{Key: "gizmo", Letter: "G"}, {Key: "zeta", Letter: "Z"}}}
 
 	// When building the work items settings
 	got := workItemsSettings(config.Config{}, definition.Fixed(def))
@@ -478,9 +479,9 @@ func TestWorkItemsSettings_TakesTheDefinitionsFactories(t *testing.T) {
 
 func TestWorkItemsSettings_TakesTheLabelOfALaterFactoryWhenTheFirstHasNone(t *testing.T) {
 	// Given alpha starting only by hand and beta starting on the label ready
-	def := definition.Definition{Factories: []definition.Factory{
-		{Key: "beta", Letter: "B", Stations: []definition.Station{{StartsOn: definition.StartsOn{Label: "ready"}}}},
-		{Key: "alpha", Letter: "A", Stations: []definition.Station{{StartsOn: definition.StartsOn{Manual: true}}}},
+	def := factory.Definition{Factories: []factory.Factory{
+		{Key: "beta", Letter: "B", Stations: []factory.Station{{StartsOn: factory.StartsOn{Label: "ready"}}}},
+		{Key: "alpha", Letter: "A", Stations: []factory.Station{{StartsOn: factory.StartsOn{Manual: true}}}},
 	}}
 
 	// When building the work items settings

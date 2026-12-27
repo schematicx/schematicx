@@ -13,19 +13,19 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // fakeTickets answers every ticket read with tk, or with err, and sets no state.
 type fakeTickets struct {
-	tk  ticket.Ticket
+	tk  factory.Ticket
 	err error
 }
 
-func (g fakeTickets) Read(context.Context, string) (ticket.Ticket, error) { return g.tk, g.err }
+func (g fakeTickets) Read(context.Context, string) (factory.Ticket, error) { return g.tk, g.err }
 
 func (fakeTickets) SetState(context.Context, string, ticket.StateChange) error {
 	return ticket.ErrUnsupported
@@ -54,7 +54,7 @@ func failFirstClaudeRecording(t *testing.T, runner *run.Runner) (promptFile stri
 func newFailedRunServer(t *testing.T) (c oauthClient, runner *run.Runner, promptFile string) {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 	}})
 	f := newServerWith(t, workItems)
@@ -66,7 +66,7 @@ func newFailedRunServer(t *testing.T) (c oauthClient, runner *run.Runner, prompt
 	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner, promptFile
 }
 
-func historyOfG1(t *testing.T, f fixture) []workitem.HistoryEntry {
+func historyOfG1(t *testing.T, f fixture) []factory.HistoryEntry {
 	t.Helper()
 	history, err := f.store.WorkItemHistory(t.Context(), "G", 1)
 	if err != nil {
@@ -75,7 +75,7 @@ func historyOfG1(t *testing.T, f fixture) []workitem.HistoryEntry {
 	return history
 }
 
-func latestRunStatus(t *testing.T, f fixture) run.Status {
+func latestRunStatus(t *testing.T, f fixture) factory.Status {
 	t.Helper()
 	runs, err := f.store.Runs(t.Context(), "G", 1)
 	if err != nil || len(runs) == 0 {
@@ -98,12 +98,12 @@ func TestRetryTool_RecordsOneHistoryEntryWithTheConnectionsNameAndReason(t *test
 	if result.IsError {
 		t.Fatalf("retry = error %q", result.Content[0].Text)
 	}
-	if status := latestRunStatus(t, c.f); status != run.Queued {
+	if status := latestRunStatus(t, c.f); status != factory.RunQueued {
 		t.Errorf("latest run is %s, want queued", status)
 	}
 	history := historyOfG1(t, c.f)
-	want := []workitem.HistoryEntry{{At: start, Connection: "My laptop", Action: "retried", Reason: "PR #307 is merged"}}
-	if diff := cmp.Diff(want, history, cmpopts.IgnoreFields(workitem.HistoryEntry{}, "Detail")); diff != "" {
+	want := []factory.HistoryEntry{{At: start, Connection: "My laptop", Action: "retried", Reason: "PR #307 is merged"}}
+	if diff := cmp.Diff(want, history, cmpopts.IgnoreFields(factory.HistoryEntry{}, "Detail")); diff != "" {
 		t.Fatalf("history (-want +got):\n%s", diff)
 	}
 	if text, wantText := history[0].Text(), "via My laptop: retried — PR #307 is merged"; text != wantText {
@@ -171,7 +171,7 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 			// Given G-1 whose run failed, its issue edited on GitHub, and a connection given retry and refresh_issue
 			c := newOAuthServer(t)
 			failActivityRun(t, c.f, "G", start)
-			c.f.runner.Tickets = fakeTickets{tk: ticket.Ticket{Title: "Label the save button", Text: "Use Save."}}
+			c.f.runner.Tickets = fakeTickets{tk: factory.Ticket{Title: "Label the save button", Text: "Use Save."}}
 			token := c.connectWith([]string{"retry", "refresh_issue"})
 			tool, _, _ := strings.Cut(name, " ")
 
@@ -182,7 +182,7 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 			if !result.IsError || !strings.Contains(result.Content[0].Text, "reason") {
 				t.Errorf("%s = %+v, want a tool error asking for a reason", tool, result)
 			}
-			if status := latestRunStatus(t, c.f); status != run.Failed {
+			if status := latestRunStatus(t, c.f); status != factory.RunFailed {
 				t.Errorf("latest run is %s, want still failed", status)
 			}
 			w, err := c.f.store.WorkItem(t.Context(), "G", 1)
@@ -201,7 +201,7 @@ func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 
 	// Given G-1 whose issue was edited on GitHub, and a connection named "My laptop" given refresh_issue
 	c := newOAuthServer(t)
-	c.f.runner.Tickets = fakeTickets{tk: ticket.Ticket{Title: "Label the save button", Text: "Use Save."}}
+	c.f.runner.Tickets = fakeTickets{tk: factory.Ticket{Title: "Label the save button", Text: "Use Save."}}
 	token := c.connectWith([]string{"refresh_issue"})
 
 	// When it refreshes G-1's issue
@@ -219,7 +219,7 @@ func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := (run.IssueText{Title: w.Title, Body: w.Body}); got != (run.IssueText{
+	if got := (factory.IssueText{Title: w.Title, Body: w.Body}); got != (factory.IssueText{
 		Title: "Label the save button", Body: "Use Save.",
 	}) {
 		t.Errorf("G-1's issue text = %+v, want the edited one", got)
@@ -306,15 +306,15 @@ func TestGetWorkItemTool_AnswersTheWorkItemsHistory(t *testing.T) {
 	}
 }
 
-func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
-func (fakeTickets) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+func (fakeTickets) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
 func (fakeTickets) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
-func (fakeTickets) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+func (fakeTickets) List(context.Context, string, ticket.ListQuery) ([]factory.Ticket, error) {
 	return nil, ticket.ErrUnsupported
 }
 
