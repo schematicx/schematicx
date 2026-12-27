@@ -7,13 +7,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // request is a review request posted at at on the hold of G-1 that heldG1 began, in acme/widgets asking CodeRabbit,
 // two tries an hour apart.
-func request(at time.Time) run.ReviewRequestPost {
-	return run.ReviewRequestPost{
+func request(at time.Time) factory.ReviewRequestPost {
+	return factory.ReviewRequestPost{
 		HeldAt: admitted, Repo: "acme/widgets", Reviewer: "coderabbitai[bot]", Tries: 2, Every: time.Hour, At: at,
 	}
 }
@@ -132,7 +132,7 @@ func TestReviewAskings_CountsTheHoldsRequestsAndKeepsTheLatestsSettings(t *testi
 	if err := s.AddReviewRequest(t.Context(), runID, request(first)); err != nil {
 		t.Fatalf("AddReviewRequest: %v", err)
 	}
-	later := run.ReviewRequestPost{
+	later := factory.ReviewRequestPost{
 		HeldAt: admitted, Repo: "acme/widgets", Reviewer: "alice", Tries: 3, Every: 30 * time.Minute, At: last,
 	}
 	if err := s.AddReviewRequest(t.Context(), runID, later); err != nil {
@@ -145,7 +145,7 @@ func TestReviewAskings_CountsTheHoldsRequestsAndKeepsTheLatestsSettings(t *testi
 	if err != nil {
 		t.Fatalf("ReviewAskings: %v", err)
 	}
-	want := map[int64]run.ReviewAsking{runID: {
+	want := map[int64]factory.ReviewAsking{runID: {
 		Reviewer: "alice", Asked: 2, Tries: 3, Every: 30 * time.Minute, LastAsked: last,
 	}}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -244,7 +244,7 @@ func TestWorkItemDetail_CarriesTheReviewAskingOfTheHold(t *testing.T) {
 	}
 
 	// Then both carry the asking: once, of two tries, an hour apart
-	want := &run.ReviewAsking{Reviewer: "coderabbitai[bot]", Asked: 1, Tries: 2, Every: time.Hour, LastAsked: at}
+	want := &factory.ReviewAsking{Reviewer: "coderabbitai[bot]", Asked: 1, Tries: 2, Every: time.Hour, LastAsked: at}
 	if diff := cmp.Diff(want, d.ReviewAsking); diff != "" {
 		t.Errorf("detail asking (-want +got):\n%s", diff)
 	}
@@ -259,7 +259,7 @@ func TestWorkItemDetail_CarriesTheReviewAskingOfTheHold(t *testing.T) {
 // heldAgainAtMerge settles G-1's hold of run runID at at into the merge station, held there for a person's approval.
 func heldAgainAtMerge(t *testing.T, s *Store, runID int64, at time.Time) {
 	t.Helper()
-	to := run.Arrival{Station: "merge", Wait: run.WaitStation{WaitFor: run.WaitPersonApproval, Next: "end"}}
+	to := factory.Arrival{Station: "merge", Wait: factory.WaitStation{WaitFor: factory.WaitPersonApproval, Next: "end"}}
 	if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), to, at); err != nil {
 		t.Fatalf("SettleWait: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestAddReviewRequest_RecordsNothingOnceTheHoldEnded(t *testing.T) {
 	err := s.AddReviewRequest(t.Context(), runID, request(admitted.Add(2*time.Hour)))
 
 	// Then it is refused as an ended hold and nothing is recorded
-	if !errors.Is(err, run.ErrHoldEnded) {
+	if !errors.Is(err, factory.ErrHoldEnded) {
 		t.Errorf("AddReviewRequest = %v, want ErrHoldEnded", err)
 	}
 	if got, err := s.ReviewRequests(t.Context(), runID); err != nil || len(got) != 0 {

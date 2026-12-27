@@ -71,7 +71,7 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	}
 	parked = true
 	entry.Seq = entrySeq
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: s.run.spawnAgent()})
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: Waiting, Agent: s.run.spawnAgent()})
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: stationRunAgent(s.run)})
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: Waiting, Agent: stationRunAgent(s.run)})
 	return ToolResult{Text: "Your turn ends now: stop without writing anything more."}, nil
 }

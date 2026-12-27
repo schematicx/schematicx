@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WorkItemsResponse } from "../types";
 import { usePageVisible } from "./visibility";
 import { parseJson, readJson } from "./wireJson";
@@ -76,7 +76,7 @@ export interface FeedEvents {
  * Follows the work items of one factory, or of every factory without a key, until the returned function is called. A
  * hidden follow holds no stream and only asks for the list every half minute.
  */
-export type Follow = (factoryKey: string | undefined, events: FeedEvents, hidden: boolean) => () => void;
+export type Follow = (factoryKey: string | undefined, events: FeedEvents, hidden: boolean, listed: boolean) => () => void;
 
 const CLOSED = 2;
 const RETRY_MS = 3000;
@@ -91,10 +91,12 @@ interface Ask {
   onSnapshot: (snapshot: WorkItemsResponse) => void;
   onSignedOut: () => void;
   onFailed: () => void;
+  /** The server answered, but not with the list. */
+  onRefused: () => void;
   signal?: AbortSignal;
 }
 
-function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut, onFailed, signal }: Ask) {
+function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut, onFailed, onRefused, signal }: Ask) {
   probe(path, signal ? { signal } : undefined)
     .then(async (response) => {
       if (!current()) return;
@@ -102,7 +104,10 @@ function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut,
         onSignedOut();
         return;
       }
-      if (!response.ok) return;
+      if (!response.ok) {
+        onRefused();
+        return;
+      }
       const snapshot = await readJson<WorkItemsResponse>(response);
       if (current()) onSnapshot(snapshot);
     })
@@ -138,6 +143,7 @@ function pollWhileHidden(query: string, probe: Probe, { onSnapshot, onSignedOut 
       },
       onSignedOut,
       onFailed: () => {},
+      onRefused: () => {},
     });
   };
   poller = setTimeout(poll, HIDDEN_POLL_MS);
@@ -150,8 +156,8 @@ function pollWhileHidden(query: string, probe: Probe, { onSnapshot, onSignedOut 
 }
 
 // A closed stream is retried after checking that the session cookie still works. A stream that goes quiet (a proxy
-// that buffers or drops it) is covered by polling /api/work-items.
-export function followFactory(factoryKey: string | undefined, open: EventStreamFactory, probe: Probe, events: FeedEvents, hidden = false): () => void {
+// that buffers or drops it) is covered by polling /api/work-items. `listed` says the page already holds a list.
+export function followFactory(factoryKey: string | undefined, open: EventStreamFactory, probe: Probe, events: FeedEvents, hidden = false, listed = false): () => void {
   const query = listQuery(factoryKey);
   if (hidden) return pollWhileHidden(query, probe, events);
   const { onSnapshot, onSignedOut, onOffline } = events;
@@ -176,10 +182,15 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
       current: () => !stopped && mine > applied,
       onSnapshot: (snapshot) => {
         applied = mine;
+        listed = true;
         onSnapshot(snapshot);
       },
       onSignedOut,
       onFailed: onOffline,
+      // A refusal after a list keeps the list as it is; before one, the page has nothing to show and says so.
+      onRefused: () => {
+        if (!listed) onOffline();
+      },
     });
   };
   poller = setTimeout(poll, POLL_MS);
@@ -191,6 +202,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     current.addEventListener("work-items", (event) => {
       heard();
       applied = issued;
+      listed = true;
       onSnapshot(parseJson<WorkItemsResponse>(event.data ?? "null"));
     });
     current.addEventListener("ping", heard);
@@ -241,15 +253,20 @@ interface Held extends Feed {
 export function useFeed(factoryKey: string | null | undefined, follow: Follow): Feed {
   const [held, setHeld] = useState<Held>({ key: factoryKey, ...NO_FEED });
   const visible = usePageVisible();
+  // The key whose list came, so that following it again after the page was hidden keeps treating it as listed.
+  const listedFor = useRef<{ key: string | undefined } | null>(null);
 
   useEffect(() => {
     if (factoryKey === null) return;
     const kept = (f: Held) => (f.key === factoryKey ? f : { key: factoryKey, ...NO_FEED });
     return follow(factoryKey, {
-      onSnapshot: (snapshot) => setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false }),
+      onSnapshot: (snapshot) => {
+        listedFor.current = { key: factoryKey };
+        setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false });
+      },
       onSignedOut: () => setHeld((f) => ({ ...kept(f), signedOut: true })),
       onOffline: () => setHeld((f) => ({ ...kept(f), offline: true })),
-    }, !visible);
+    }, !visible, listedFor.current !== null && listedFor.current.key === factoryKey);
   }, [factoryKey, follow, visible]);
 
   return held.key === factoryKey && factoryKey !== null ? { snapshot: held.snapshot, signedOut: held.signedOut, offline: held.offline } : NO_FEED;

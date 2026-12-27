@@ -80,7 +80,7 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 	}
 	// GitHub is updating the branch, so the record must reach the store even when merge_pr's budget ran out meanwhile.
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	if err := s.runner.addRunEntry(context.WithoutCancel(ctx), s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+	if err := s.runner.addRunEntry(context.WithoutCancel(ctx), s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return s.holdUntilSettled(ctx, fmt.Sprintf("pull request #%d was behind its base, so merge_pr had GitHub update "+
@@ -159,8 +159,8 @@ func (s ToolSet) holdsInARow(ctx context.Context, counted func(Run, string) bool
 }
 
 // failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number
-// or a push that raced one, settled because GitHub did not report the new head, its merge state or its checks in time,
-// so a head nobody checked never merges.
+// or a push that raced one, settled because GitHub did not report the new head or its first check in time, so a head
+// nobody checked never merges.
 func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer ToolResult, failed bool, err error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {

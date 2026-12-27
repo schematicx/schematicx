@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/activity"
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // Activity returns the newest limit events at or after since, or of all time when since is nil, newest first, and
@@ -54,7 +54,7 @@ func activityEvent(row ListActivityRow) (activity.Event, error) {
 	}
 	e := activity.Event{
 		At: at, Station: row.Station,
-		Item: workitem.WorkItem{
+		Item: factory.WorkItem{
 			Factory: row.Factory, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo,
 			Ticket: t, Title: row.Title,
 		},

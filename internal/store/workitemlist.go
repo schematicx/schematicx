@@ -5,14 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // WorkItemRun is a work item with its latest run, when it has one.
 type WorkItemRun struct {
-	Item workitem.WorkItem
-	Run  *run.Run
+	Item factory.WorkItem
+	Run  *factory.Run
 	// WaitFor is what the work item is held at its station for, "" when it is not held; WaitPR is its PR, 0 for none.
 	WaitFor string
 	WaitPR  int
@@ -25,7 +24,7 @@ type WorkItemRun struct {
 	// SpawnStations holds the station of each spawn of Run's agent that has not ended, in start order; nil for none.
 	SpawnStations []string
 	// ReviewAsking is how the reviewer of the work item's hold was asked again, nil when it is not held or was not asked.
-	ReviewAsking *run.ReviewAsking
+	ReviewAsking *factory.ReviewAsking
 }
 
 // ListWorkItemsWithRuns returns every work item with its latest run, newest admission first.
@@ -78,10 +77,10 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 	if err != nil {
 		return nil, fmt.Errorf("list work items with runs: %w", err)
 	}
-	latest := make(map[int64]*run.Run, len(runRows))
+	latest := make(map[int64]*factory.Run, len(runRows))
 	replied := make(map[int64]bool, len(runRows))
 	for _, row := range runRows {
-		replied[row.WorkItemID] = row.Status == string(run.Waiting) && row.RepliedAt.Valid
+		replied[row.WorkItemID] = row.Status == string(factory.RunWaiting) && row.RepliedAt.Valid
 		r, err := toRun(row)
 		if err != nil {
 			return nil, fmt.Errorf("list work items with runs: %w", err)

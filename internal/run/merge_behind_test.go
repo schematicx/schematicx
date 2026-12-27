@@ -1,7 +1,9 @@
 package run_test
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -381,7 +383,36 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTimeEvenWhileTheMerg
 	}
 }
 
-func TestMergePR_FailsTheRunWithoutBlamingTheChecksWhenTheUpdatedHeadsMergeStateStaysUnknown(t *testing.T) {
+func TestCheckWaits_KeepsAnUpdateHoldWhileTheNewHeadsCheckRunsPastTenMinutesWithAnUnknownMergeState(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held after merge_pr updated PR #5's behind branch, a check on the new head running eleven minutes
+	// later, and GitHub not knowing the PR's mergeability
+	gh := &mergeGitHub{}
+	f := behindFixture(t, gh)
+	mergeRunOnce(t, f)
+	held := detail(t, f.store).Run.ID
+	gh.setCheckRuns([]map[string]any{checkRun("build", "in_progress", "")})
+	gh.setPullField("mergeable", nil)
+	gh.setPullField("mergeable_state", "unknown")
+	advanceClock(f, 11*time.Minute)
+
+	// When the runner checks the waits, and again once the check completed
+	checkWaits(t, f.runner)
+	assertHeldForSettled(t, f)
+	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+	checkWaits(t, f.runner)
+
+	// Then G-1 stayed held while the check ran, and the hold then settled as reported
+	if d := detail(t, f.store); d.WaitFor != "" {
+		t.Errorf("G-1 waits for %q after the check completed, want no wait", d.WaitFor)
+	}
+	if event := lastEvent(t, f, held); event.Event != run.EventSettled || event.Unreported {
+		t.Errorf("held run's last event = %+v, want settled without unreported", event)
+	}
+}
+
+func TestMergePR_HoldsForTheMergeStateAfterTheUpdatedHeadsChecksPassedWhileItStaysUnknown(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held after merge_pr updated PR #5's behind branch, the new head's checks passed, and GitHub not knowing
@@ -396,12 +427,18 @@ func TestMergePR_FailsTheRunWithoutBlamingTheChecksWhenTheUpdatedHeadsMergeState
 	checkWaits(t, f.runner)
 
 	// When G-1's next agent calls merge_pr
-	mergeRunOnce(t, f)
+	answer := mergeRunOnce(t, f)
 
-	// Then the run failed naming the merge state among what GitHub did not report, not saying the checks never ran
-	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
-		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
+	// Then the run did not fail: G-1 is held for the merge state, and nothing was merged
+	if !answer.IsError || answer.Content[0].Text != mergeStateHold {
+		t.Errorf("answer = %+v, want the error %q", answer, mergeStateHold)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done || d.Run.Finish.Short != "waits for merge state" {
+		t.Errorf("G-1's run = %+v, want done, held for the merge state", d.Run)
+	}
+	assertHeldForSettled(t, f)
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
 	}
 }
 
@@ -484,6 +521,29 @@ func TestCheckWaits_KeepsARaceHoldUntilThePushedHeadHasChecks(t *testing.T) {
 	mergeRunOnce(t, f)
 	gh.setPullField("mergeable_state", "clean")
 	advanceClock(f, 5*time.Minute)
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 is still held, and no merge was asked
+	assertHeldForSettled(t, f)
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
+
+func TestCheckWaits_KeepsARaceHoldWhileThePushedHeadsCheckRunsPastTenMinutesWithAnUnknownMergeState(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held after a push moved PR #5 to push1 before merge_pr's update, a check on push1 running eleven
+	// minutes later, and GitHub not knowing the PR's mergeability
+	gh := &mergeGitHub{updateReplies: []updateReply{raceReply}}
+	f := behindFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setCheckRuns([]map[string]any{checkRun("build", "in_progress", "")})
+	gh.setPullField("mergeable", nil)
+	gh.setPullField("mergeable_state", "unknown")
+	advanceClock(f, 11*time.Minute)
 
 	// When the runner checks the waits
 	checkWaits(t, f.runner)
@@ -850,4 +910,25 @@ func TestMergePR_MergesTheUpdatedHeadOnceAPersonApprovedIt(t *testing.T) {
 	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "upd1"}}, gh.mergesAsked()); diff != "" {
 		t.Errorf("merges asked (-want +got):\n%s", diff)
 	}
+}
+
+// lastEvent is the last event entry of the run runID.
+func lastEvent(t *testing.T, f fixture, runID int64) run.EventData {
+	t.Helper()
+	entries, err := f.store.RunEntries(t.Context(), runID)
+	if err != nil {
+		t.Fatalf("entries of run %d: %v", runID, err)
+	}
+	for _, e := range slices.Backward(entries) {
+		if e.Kind != run.KindEvent {
+			continue
+		}
+		var data run.EventData
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatalf("event entry %s: %v", e.Data, err)
+		}
+		return data
+	}
+	t.Fatalf("run %d has no event entry", runID)
+	return run.EventData{}
 }

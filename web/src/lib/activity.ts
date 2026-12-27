@@ -3,6 +3,7 @@ import type { Api } from "../api";
 import type { WorkItemLink } from "../issueTypes";
 import type { ActivityEvent as ActivityEventWire } from "../types";
 import { issueUrl } from "./text";
+import { type LoadState, loadUntilLoaded } from "./useAnswer";
 import { searchKeys } from "./workItemLabel";
 
 export type ActivityKind = "merged" | "moved" | "need" | "fail";
@@ -34,6 +35,8 @@ export function eventLinks(event: ActivityEvent): WorkItemLink[] {
 export interface Activity {
   /** The factory's history, newest first; empty until it has loaded. */
   events: ActivityEvent[];
+  /** Whether the history has loaded, or its first load is still waiting or failed. */
+  state: LoadState;
   /** Loads the history again. */
   reload: () => void;
 }
@@ -334,6 +337,16 @@ export function activityHash(route: ActivityRoute): string {
   return segments.join("/");
 }
 
+const isString = (value: unknown): value is string => typeof value === "string";
+
+function isActivityEventWire(value: unknown): value is ActivityEventWire {
+  if (typeof value !== "object" || value === null) return false;
+  const wire: Record<string, unknown> = { ...value };
+  const texts = [wire['at'], wire['kind'], wire['workItem'], wire['factory'], wire['repo'], wire['title'], wire['text']];
+  const number = wire['issueNumber'];
+  return texts.every(isString) && !Number.isNaN(Date.parse(String(wire['at']))) && (number === undefined || typeof number === "number");
+}
+
 /** A `GET /api/activity` event as the page reads it: `at` in epoch ms, the work item's ref as both its id and label. */
 export function activityEvent(wire: ActivityEventWire): ActivityEvent {
   const event: ActivityEvent = {
@@ -350,26 +363,39 @@ export function activityEvent(wire: ActivityEventWire): ActivityEvent {
   return event;
 }
 
-// Loads the history on mount and again on each reload; a refused or unreadable answer keeps what was there.
-export function useActivity(api: Pick<Api, "getActivity">): Activity {
+// Loads the history on mount and again on each reload; a refused or unreadable answer keeps what was there. While no
+// history has loaded and `active` (the page is open), it asks again every POLL_INTERVAL_MS.
+export function useActivity(active: boolean, api: Pick<Api, "getActivity">): Activity {
   const [events, setEvents] = useState<ActivityEvent[]>([]);
+  const [state, setState] = useState<LoadState>("loading");
   const [round, setRound] = useState(0);
   const probe = useRef(api);
+  const hasEvents = useRef(false);
+  const retrying = useRef(active);
+  useEffect(() => {
+    retrying.current = active;
+  }, [active]);
 
   useEffect(() => {
-    let stopped = false;
-    probe.current
-      .getActivity()
-      .then((result) => {
-        if (stopped || result.kind !== "ok" || !Array.isArray(result.activity.events)) return;
-        setEvents(result.activity.events.map(activityEvent));
-      })
-      .catch(() => undefined);
-    return () => {
-      stopped = true;
-    };
+    if (!hasEvents.current) setState("loading");
+    return loadUntilLoaded(
+      async () => {
+        const result = await probe.current.getActivity();
+        const wire: unknown = result.kind === "ok" ? result.activity.events : null;
+        return Array.isArray(wire) && wire.every(isActivityEventWire) ? wire.map(activityEvent) : null;
+      },
+      (loaded) => {
+        hasEvents.current = true;
+        setEvents(loaded);
+        setState("loaded");
+      },
+      () => {
+        if (!hasEvents.current) setState("failed");
+      },
+      () => !hasEvents.current && retrying.current,
+    );
   }, [round]);
 
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  return { events, reload };
+  return { events, state, reload };
 }

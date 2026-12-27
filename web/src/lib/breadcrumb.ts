@@ -37,7 +37,8 @@ const PAGE_NAMES: Record<Exclude<BackPage, "building" | "floor">, string> = {
   activity: "Activity",
 };
 
-function originCrumbs(origin: BackPage | null, floor: BreadcrumbInput["floor"], actions: CrumbActions): Crumb[] {
+/** The crumbs of the page a work item was opened from, before the work item's own. */
+export function originCrumbs(origin: BackPage | null, floor: BreadcrumbInput["floor"], actions: Pick<CrumbActions, "building" | "back">): Crumb[] {
   if (origin === null) return [{ label: PAGE_NAMES.issues, open: actions.back }];
   if (origin === "building") return [{ label: "Factory Overview", open: actions.back }];
   if (origin === "floor") {
