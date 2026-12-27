@@ -89,6 +89,21 @@ func (m *Memory) SetState(_ context.Context, key string, change ticket.StateChan
 	return nil
 }
 
+// CreateSubTask answers an error wrapping ticket.ErrUnsupported: this tracker has no sub-tasks.
+func (m *Memory) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (ticket.Ticket, error) {
+	return ticket.Ticket{}, fmt.Errorf("create a sub-task of ticket %s: %w", parentKey, ticket.ErrUnsupported)
+}
+
+// SubTasks answers none, failing when there is no ticket with parentKey.
+func (m *Memory) SubTasks(_ context.Context, parentKey string) ([]ticket.Ticket, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.tickets[parentKey]; !ok {
+		return nil, fmt.Errorf("list the sub-tasks of ticket %s: no such ticket", parentKey)
+	}
+	return nil, nil
+}
+
 func clonedMap(m map[string]string) map[string]string {
 	clone := make(map[string]string, len(m))
 	for k, v := range m {
