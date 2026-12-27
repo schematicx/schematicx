@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/process"
 )
 
 // Recreates app/build/PullRequestBody.kt and the summary part of app/agents/BuildPullRequests.kt of the old engine.
@@ -88,7 +90,7 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = in.worktree
 	cmd.Env = withoutEnv(os.Environ(), r.TokenEnvs...)
-	killGroupOnCancel(cmd)
+	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = drainDelay
 	out, err := cmd.Output()
 	if ctx.Err() != nil {

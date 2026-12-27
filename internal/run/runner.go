@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/process"
+
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -836,7 +838,7 @@ func (r *Runner) removeTmpDir(dir string, log *slog.Logger) {
 		return
 	}
 	_ = root.Close()
-	killProcessesInTmp(r.Home, filepath.Base(dir), log)
+	killTmpProcesses(r.Home, filepath.Base(dir), log)
 	if err := r.removeRunTmp(dir); err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
 	}
@@ -862,9 +864,9 @@ func (r *Runner) removeRunWorktree(ctx context.Context, clone, worktree string, 
 	r.underCloneLock(ctx, clone, log, func() { r.gitRemoveWorktree(ctx, clone, worktree, log) })
 }
 
-// killRunProcesses is killProcessesIn holding the clone's lock, so a spawn's git read in the worktree is never killed.
+// killRunProcesses is process.KillProcessesIn holding the clone's lock, so a spawn's git read in the worktree is never killed.
 func (r *Runner) killRunProcesses(ctx context.Context, clone, worktree string, log *slog.Logger) {
-	r.underCloneLock(ctx, clone, log, func() { killProcessesIn(worktree, log) })
+	r.underCloneLock(ctx, clone, log, func() { process.KillProcessesIn(worktree, log) })
 }
 
 // underCloneLock runs cleanup holding the clone's lock. When the lock stays held past WorktreeRemoveLimit, it runs
@@ -886,7 +888,7 @@ func (r *Runner) underCloneLock(ctx context.Context, clone string, log *slog.Log
 // gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
 // WorktreeRemoveLimit, even after ctx is done, logging a failure.
 func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
-	killProcessesIn(worktree, log)
+	process.KillProcessesIn(worktree, log)
 	limit := r.worktreeRemoveLimit()
 	ctx, cancel := r.removeLimitContext(ctx)
 	defer cancel()
@@ -1711,7 +1713,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 	if t.provider == definition.ProviderCodex {
 		cmd.Stdin = strings.NewReader(t.stdin)
 	}
-	killGroupOnCancel(cmd)
+	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = drainDelay
 	// Pipes of our own, not exec's, so Wait returns when claude exits even while a child of it holds them open.
 	stdout, stdoutW, err := os.Pipe()
@@ -1754,7 +1756,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 	}
 	<-exited
 	// Background children of claude, such as a dev server, would outlive the turn and write into a removed worktree.
-	if err := killGroup(cmd); err != nil {
+	if err := process.KillGroup(cmd); err != nil {
 		r.Logger.Warn("kill claude's process group", "run", t.runID, "err", err)
 	}
 	<-stderrDone
@@ -2205,7 +2207,7 @@ func branchOf(ctx context.Context, clone string, w workitem.WorkItem, branchMade
 // git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
-	killGroupOnCancel(cmd)
+	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = drainDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil {
