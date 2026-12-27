@@ -1,6 +1,7 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -408,9 +410,10 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at
-// once, and returns when they have all ended and the PRs they ended are measured. A run that cannot start or fails is
-// stored as failed; only a failing store ends RunOnce early, after the runs already going have ended.
+// RunOnce runs every work item that has never had a run or has a queued one, at most MaxWorking at once, highest
+// station priority first and oldest work item first among equal ones, and returns when they have all ended and the PRs
+// they ended are measured. A run that cannot start or fails is stored as failed;
+// only a failing store ends RunOnce early, after the runs already going have ended.
 func (r *Runner) RunOnce(ctx context.Context) error {
 	var runs sync.WaitGroup
 	var mu sync.Mutex
@@ -446,141 +449,214 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 }
 
-// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking
-// are going. Each run goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says
-// whether work items may be waiting for a free place; the error is only a failing store or ctx ending. While paused,
-// only the work of agents still running starts: their replied spawned runs, collectable spawners and queued spawns;
-// each main-line start goes through Admit. Work held by the pause is not left, as only Resume, which wakes the runner,
-// can start it.
-func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
+// startWaiting starts runs for replied agents, spawners whose spawns have all ended, queued spawns and work items
+// without a run or with a queued one, while fewer than MaxWorking are going. They start highest station priority first,
+// a spawned run with its own station's priority; equal ones in that order of kinds, replies by reply time, spawners and
+// queued spawns by run, visits by work item age. A running agent is never stopped for a higher priority. Each run goes
+// on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work may be
+// waiting for a free place; the error is only a failing store or ctx ending. A start that fails does not keep the
+// others from starting; its error is returned after them. While paused, only the work of agents still running starts:
+// their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
+// it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
+// runner, can start it.
+func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
 	}
-	replied, err := r.Store.ListRepliedRuns(ctx)
+	starts, err := r.waitingStarts(ctx, runs, failed)
 	if err != nil {
 		return false, err
 	}
-	for _, rr := range replied {
+	priority := stationPriorities(*r.Definition.Current())
+	slices.SortStableFunc(starts, func(a, b waitingStart) int {
+		return cmp.Compare(priority(b.factory, b.station), priority(a.factory, a.station))
+	})
+	for _, w := range starts {
 		if r.workingCount() >= r.maxWorking() {
-			return true, nil
+			return true, startErr
 		}
 		if err := ctx.Err(); err != nil {
-			return true, err
+			return true, errors.Join(startErr, err)
 		}
-		if _, going := r.finishBox(rr.ID); going {
-			// The turn that asked has not ended yet; its end wakes the runner.
-			left = true
-			continue
-		}
-		admitted, err := r.admitUnlessSpawned(rr.Spawn, func() error {
-			return r.resumeRun(ctx, rr.ID, rr.Item.Ref(), spawnAgent(rr.Spawn))
-		})
+		outcome, err := w.start()
 		if err != nil {
-			return true, err
-		}
-		if !admitted {
+			startErr = errors.Join(startErr, err)
 			continue
 		}
-		r.addWorking(1)
-		runs.Go(func() {
-			defer r.Wake()
-			defer r.addWorking(-1)
-			start := agentStart{spawn: rr.Spawn, resume: &resumeTurn{
-				session: rr.Session, prompt: replyPrompt(rr.Reply), usage: rr.Usage, inPlace: true,
-			}}
-			if err := r.runStarted(ctx, rr.ID, rr.Item, start); err != nil {
-				failed(err)
-			}
-		})
+		if outcome == turnGoing {
+			left = true
+		}
+	}
+	return left, startErr
+}
+
+// startOutcome is what trying a waitingStart gave.
+type startOutcome int
+
+const (
+	started startOutcome = iota
+	// turnGoing is a run whose turn has not ended yet; its end wakes the runner.
+	turnGoing
+	// heldByPause is main-line work the pause keeps from starting until Resume.
+	heldByPause
+)
+
+// waitingStart is one run waiting for a free place: the station whose priority it starts with and how it starts.
+type waitingStart struct {
+	factory, station string
+	start            func() (startOutcome, error)
+}
+
+// waitingStarts lists every run waiting for a free place in the order equal priorities start in: replied runs,
+// collectable spawners, queued spawns and then waiting work items, each in the store's order.
+func (r *Runner) waitingStarts(ctx context.Context, runs *sync.WaitGroup, failed func(error)) ([]waitingStart, error) {
+	replied, err := r.Store.ListRepliedRuns(ctx)
+	if err != nil {
+		return nil, err
 	}
 	spawners, err := r.Store.ListCollectableSpawners(ctx)
 	if err != nil {
-		return false, err
-	}
-	for _, ws := range spawners {
-		if r.workingCount() >= r.maxWorking() {
-			return true, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return true, err
-		}
-		if _, going := r.finishBox(ws.ID); going {
-			// The turn that called wait has not ended yet; its end wakes the runner.
-			left = true
-			continue
-		}
-		c, err := r.collect(ctx, ws)
-		if err != nil {
-			return true, err
-		}
-		r.addWorking(1)
-		runs.Go(func() {
-			defer r.Wake()
-			defer r.addWorking(-1)
-			start := agentStart{spawn: ws.Spawn, resume: &resumeTurn{
-				session: c.Session, prompt: spawnResultsPrompt(c.Results), usage: c.Usage, inPlace: true,
-			}}
-			if err := r.runStarted(ctx, ws.ID, ws.Item, start); err != nil {
-				failed(err)
-			}
-		})
+		return nil, err
 	}
 	spawns, err := r.Store.ListQueuedSpawns(ctx)
 	if err != nil {
-		return false, err
-	}
-	for _, sp := range spawns {
-		if r.workingCount() >= r.maxWorking() {
-			return true, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return true, err
-		}
-		if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
-			return true, err
-		}
-		r.addWorking(1)
-		runs.Go(func() {
-			defer r.Wake()
-			defer r.addWorking(-1)
-			if err := r.runStarted(ctx, sp.ID, sp.Item, agentStart{spawn: &sp}); err != nil {
-				failed(err)
-			}
-		})
+		return nil, err
 	}
 	items, err := r.Store.ListWaitingWorkItems(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	for i, w := range items {
-		if r.workingCount() >= r.maxWorking() {
-			return i < len(items), nil
-		}
-		if err := ctx.Err(); err != nil {
-			return true, err
-		}
-		var runID int64
-		var start agentStart
-		admitted, err := r.Admit(func() (err error) {
-			runID, start, err = r.startRun(ctx, w)
-			return err
-		})
-		if err != nil {
-			return true, err
-		}
-		if !admitted {
-			return left, nil
-		}
-		r.addWorking(1)
-		runs.Go(func() {
-			defer r.Wake()
-			defer r.addWorking(-1)
-			if err := r.runStarted(ctx, runID, w, start); err != nil {
-				failed(err)
-			}
-		})
+	starts := make([]waitingStart, 0, len(replied)+len(spawners)+len(spawns)+len(items))
+	for _, rr := range replied {
+		starts = append(starts, waitingStart{rr.Item.Factory, runStation(rr.Item, rr.Spawn), func() (startOutcome, error) {
+			return r.startReplied(ctx, rr, runs, failed)
+		}})
 	}
-	return left, nil
+	for _, ws := range spawners {
+		starts = append(starts, waitingStart{ws.Item.Factory, runStation(ws.Item, ws.Spawn), func() (startOutcome, error) {
+			return r.startCollecting(ctx, ws, runs, failed)
+		}})
+	}
+	for _, sp := range spawns {
+		starts = append(starts, waitingStart{sp.Item.Factory, sp.Station, func() (startOutcome, error) {
+			return r.startQueuedSpawn(ctx, sp, runs, failed)
+		}})
+	}
+	for _, w := range items {
+		starts = append(starts, waitingStart{w.Factory, w.Station, func() (startOutcome, error) {
+			return r.startVisit(ctx, w, runs, failed)
+		}})
+	}
+	return starts, nil
+}
+
+// runStation is the station a run of item works at: its spawn's when it is a spawned run, else the work item's.
+func runStation(item workitem.WorkItem, spawn *QueuedSpawn) string {
+	if spawn != nil {
+		return spawn.Station
+	}
+	return item.Station
+}
+
+func (r *Runner) startReplied(ctx context.Context, rr RepliedRun, runs *sync.WaitGroup, failed func(error),
+) (startOutcome, error) {
+	if _, going := r.finishBox(rr.ID); going {
+		return turnGoing, nil
+	}
+	admitted, err := r.admitUnlessSpawned(rr.Spawn, func() error {
+		return r.resumeRun(ctx, rr.ID, rr.Item.Ref(), spawnAgent(rr.Spawn))
+	})
+	if err != nil || !admitted {
+		return heldByPause, err
+	}
+	r.addWorking(1)
+	runs.Go(func() {
+		defer r.Wake()
+		defer r.addWorking(-1)
+		start := agentStart{spawn: rr.Spawn, resume: &resumeTurn{
+			session: rr.Session, prompt: replyPrompt(rr.Reply), usage: rr.Usage, inPlace: true,
+		}}
+		if err := r.runStarted(ctx, rr.ID, rr.Item, start); err != nil {
+			failed(err)
+		}
+	})
+	return started, nil
+}
+
+func (r *Runner) startCollecting(ctx context.Context, ws WaitingSpawner, runs *sync.WaitGroup, failed func(error),
+) (startOutcome, error) {
+	if _, going := r.finishBox(ws.ID); going {
+		return turnGoing, nil
+	}
+	c, err := r.collect(ctx, ws)
+	if err != nil {
+		return started, err
+	}
+	r.addWorking(1)
+	runs.Go(func() {
+		defer r.Wake()
+		defer r.addWorking(-1)
+		start := agentStart{spawn: ws.Spawn, resume: &resumeTurn{
+			session: c.Session, prompt: spawnResultsPrompt(c.Results), usage: c.Usage, inPlace: true,
+		}}
+		if err := r.runStarted(ctx, ws.ID, ws.Item, start); err != nil {
+			failed(err)
+		}
+	})
+	return started, nil
+}
+
+func (r *Runner) startQueuedSpawn(ctx context.Context, sp QueuedSpawn, runs *sync.WaitGroup, failed func(error),
+) (startOutcome, error) {
+	if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
+		return started, err
+	}
+	r.addWorking(1)
+	runs.Go(func() {
+		defer r.Wake()
+		defer r.addWorking(-1)
+		if err := r.runStarted(ctx, sp.ID, sp.Item, agentStart{spawn: &sp}); err != nil {
+			failed(err)
+		}
+	})
+	return started, nil
+}
+
+func (r *Runner) startVisit(ctx context.Context, w workitem.WorkItem, runs *sync.WaitGroup, failed func(error),
+) (startOutcome, error) {
+	var runID int64
+	var start agentStart
+	admitted, err := r.Admit(func() (err error) {
+		runID, start, err = r.startRun(ctx, w)
+		return err
+	})
+	if err != nil || !admitted {
+		return heldByPause, err
+	}
+	r.addWorking(1)
+	runs.Go(func() {
+		defer r.Wake()
+		defer r.addWorking(-1)
+		if err := r.runStarted(ctx, runID, w, start); err != nil {
+			failed(err)
+		}
+	})
+	return started, nil
+}
+
+// stationPriorities returns the priority of a station of the factory with a key in def; a station or factory def no
+// longer has counts as 0.
+func stationPriorities(def definition.Definition) func(factory, station string) int {
+	type place struct{ factory, station string }
+	priorities := map[place]int{}
+	for _, f := range def.Factories {
+		for _, st := range f.Stations {
+			priorities[place{f.Key, st.Name}] = st.Priority
+		}
+	}
+	return func(factory, station string) int {
+		return priorities[place{factory, station}]
+	}
 }
 
 // resumeRun moves the replied waiting run runID of the work item ref back to running and publishes its status, for

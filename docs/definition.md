@@ -57,6 +57,7 @@ provider: claude
 posts_as: altair
 time_limit: 2h
 max_visits: 3
+priority: 10
 skip: { when: { approved: [altair] }, to: merge }
 ---
 The prompt.
@@ -75,9 +76,14 @@ The prompt.
 | `posts_as` | The identity, from `identities` in the home's `config.yaml`, whose token posts the station's `comment_pr` comments, its `review_pr` reviews and its `answer_thread` replies and resolves, so two reviewer stations can be told apart on GitHub. Every other GitHub call keeps the main token. Left out, the station posts with the main token. A station that lists `review_pr` needs `posts_as`, as GitHub refuses an approve or request_changes review from the login that opened the pull request, which the main token is; `check` refuses it without, with or without a home. `check` without a home does not read it; `start` and a reload refuse a `posts_as` naming an identity `config.yaml` does not have, naming the station and the identity. See [Identities](engine.md#identities). |
 | `time_limit` | How long one run may take, such as `90m` or `2h`. Default `1h`. |
 | `max_visits` | How many times one work item may enter this station. |
+| `priority` | Which waiting run starts first when a place under `max_working` is free: a whole number from 0 to 9007199254740991. Default 0. See [Priority](#priority). |
 | `skip` | Passes over the station: when every condition under `when` holds as a work item is about to enter it, it goes on to `to` instead, with no agent started (see [Skipping a station](#skipping-a-station)). |
 
 **Station kinds.** An agent station has a prompt: an agent runs there, and it may have any of the keys above, `waits_for` included, in which case the wait comes after the agent finishes. A wait station has `waits_for` and no prompt (front matter only): no agent runs there, the work item only waits. So a wait station has exactly one `next`, a station name or `end`, never an outcome map, and no `tools`, `starts_on`, `model`, `provider` or `spawns`; `check` refuses each of these naming its key.
+
+### Priority
+
+`priority` is a whole number from 0 to 9007199254740991, the largest a JSON number keeps exactly, so the definition editor saves it unchanged; left out, it is 0. When a place under `max_working` is free, the waiting run of the station with the highest priority starts first, compared across all factories. Runs at stations of equal priority keep the usual order: replied agents, spawners collecting their spawns' results, queued spawns and then visits; replied agents in the order of their replies, spawners and queued spawns in the order their runs were made, and visits oldest work item first (see [Running a station](engine.md#running-a-station)). A station with a low priority can wait long when there is always a run waiting at one with a higher priority. `check` refuses a negative number, a fraction, text and a number above that largest one. A priority changed on disk counts for runs already waiting from the next reload.
 
 ### Exits and conditions
 
