@@ -18,7 +18,7 @@ export const seeded = {
     summary: "Added x in PR #7.",
   },
   factory: { key: "minimal", name: "Minimal", station: "answer", stationTitle: "Answer" },
-  failedWorkItem: { ref: "M-2", title: "Fix y", issue: 4 },
+  failedWorkItem: { ref: "M-2", title: "Fix y", issue: 4, failure: "claude exited 1" },
 };
 
 function git(dir, args, env = {}) {
@@ -47,8 +47,8 @@ export function seedRepo(clone, origin) {
   git(clone, ["reset", "--quiet", "--hard", "HEAD^"]);
 }
 
-// Fills the database of an initialised home, before `schematicx start`: M-1 ended done with PR #7 after one run at
-// answer that spent 8000 input and 200 output tokens, whose chat holds one agent message and the final summary, and M-2 still at answer, its one run failed and waiting for Retry.
+// Fills the database of an initialised home, before `schematicx start`: M-1 ended done with PR #7, titled like it,
+// after one run at answer that spent 8000 input and 200 output tokens, whose chat holds one agent message and the final summary, and M-2 still at answer, its one run failed and waiting for Retry.
 export function seedDatabase(dbPath) {
   const { pr, title, inputTokens, outputTokens, message, summary } = seeded.mergedWorkItem;
   const db = new DatabaseSync(dbPath);
@@ -63,10 +63,10 @@ export function seedDatabase(dbPath) {
     const workItem = db
       .prepare(
         `INSERT INTO work_items (factory, letter, number, repo, ticket_id, title, body, station, created_at, ended,
-           pr_number)
-         VALUES ('minimal', 'M', 1, ?, ?, ?, '', 'answer', ?, 1, ?)`,
+           pr_number, pr_url, pr_title)
+         VALUES ('minimal', 'M', 1, ?, ?, ?, '', 'answer', ?, 1, ?, ?, ?)`,
       )
-      .run(seeded.repo, ticket.lastInsertRowid, title, now, pr);
+      .run(seeded.repo, ticket.lastInsertRowid, title, now, pr, `https://github.com/${seeded.repo}/pull/${pr}`, title);
     const run = db
       .prepare(
         `INSERT INTO runs (work_item_id, status, started_at, ended_at, station, input_tokens, output_tokens,
@@ -86,7 +86,7 @@ export function seedDatabase(dbPath) {
 }
 
 function seedFailedWorkItem(db, now) {
-  const { title, issue } = seeded.failedWorkItem;
+  const { title, issue, failure } = seeded.failedWorkItem;
   const ticket = db
     .prepare(
       `INSERT INTO tickets (tracker, key, tracker_id, url, title, text, author, created_at, state)
@@ -101,6 +101,6 @@ function seedFailedWorkItem(db, now) {
     .run(seeded.repo, ticket.lastInsertRowid, title, now);
   db.prepare(
     `INSERT INTO runs (work_item_id, status, failure_reason, started_at, ended_at, station)
-     VALUES (?, 'failed', 'claude exited 1', ?, ?, 'answer')`,
-  ).run(workItem.lastInsertRowid, now, now);
+     VALUES (?, 'failed', ?, ?, ?, 'answer')`,
+  ).run(workItem.lastInsertRowid, failure, now, now);
 }
