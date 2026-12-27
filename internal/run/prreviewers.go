@@ -53,32 +53,32 @@ type PullRequestReview = factory.PullRequestReview
 // author's own and, for a merged pr, those submitted after its merge are left out. A login of known's Agents is an agent; a bot is an app, by its name in known's Apps when
 // it has one; anyone else is a person by login, also one known's Apps names; logins compare without case. Agents come
 // first, then apps, then people; each kind in known's order, then GitHub's: the requested reviewers, then the others in the order they first reviewed.
-func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known ConfiguredReviewers) []PullRequestReview {
-	var out []PullRequestReview
+func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known ConfiguredReviewers) []factory.PullRequestReview {
+	var out []factory.PullRequestReview
 	index := map[string]int{}
 	add := func(user github.User) int {
 		key := strings.ToLower(user.Login)
 		if i, ok := index[key]; ok {
 			return i
 		}
-		kind, name := ReviewerPerson, user.Login
+		kind, name := factory.ReviewerPerson, user.Login
 		switch {
 		case knownName(known.Agents, user.Login) != "":
-			kind, name = ReviewerAgent, knownName(known.Agents, user.Login)
+			kind, name = factory.ReviewerAgent, knownName(known.Agents, user.Login)
 		case !user.IsBot && !strings.HasSuffix(strings.ToLower(user.Login), "[bot]"):
 		case knownName(known.Apps, user.Login) != "":
-			kind, name = ReviewerApp, knownName(known.Apps, user.Login)
+			kind, name = factory.ReviewerApp, knownName(known.Apps, user.Login)
 		default:
-			kind, name = ReviewerApp, strings.TrimSuffix(user.Login, "[bot]")
+			kind, name = factory.ReviewerApp, strings.TrimSuffix(user.Login, "[bot]")
 		}
 		index[key] = len(out)
-		out = append(out, PullRequestReview{Login: user.Login, Name: name, Kind: kind, Avatar: user.AvatarURL})
+		out = append(out, factory.PullRequestReview{Login: user.Login, Name: name, Kind: kind, Avatar: user.AvatarURL})
 		return len(out) - 1
 	}
 	isAuthor := func(login string) bool { return pr.Author.Login != "" && strings.EqualFold(login, pr.Author.Login) }
 	for _, user := range pr.RequestedReviewers {
 		if user.Login != "" && !isAuthor(user.Login) {
-			out[add(user)].State = ReviewRequested
+			out[add(user)].State = factory.ReviewRequested
 		}
 	}
 	for _, rv := range reviews {
@@ -91,12 +91,12 @@ func PullRequestReviews(pr github.PullRequest, reviews []github.Review, known Co
 		if rv.AuthorAvatarURL != "" {
 			out[i].Avatar = rv.AuthorAvatarURL
 		}
-		if out[i].State == ReviewRequested || state == ReviewCommented && out[i].State != "" && out[i].State != ReviewCommented {
+		if out[i].State == factory.ReviewRequested || state == factory.ReviewCommented && out[i].State != "" && out[i].State != factory.ReviewCommented {
 			continue
 		}
 		out[i].State, out[i].At = state, at
 	}
-	slices.SortStableFunc(out, func(a, b PullRequestReview) int {
+	slices.SortStableFunc(out, func(a, b factory.PullRequestReview) int {
 		return cmp.Or(cmp.Compare(kindRank(a.Kind), kindRank(b.Kind)),
 			cmp.Compare(knownPlace(known, a), knownPlace(known, b)))
 	})
@@ -115,18 +115,18 @@ func knownName(list []KnownReviewer, login string) string {
 
 func kindRank(kind string) int {
 	switch kind {
-	case ReviewerAgent:
+	case factory.ReviewerAgent:
 		return 0
-	case ReviewerApp:
+	case factory.ReviewerApp:
 		return 1
 	}
 	return 2
 }
 
 // knownPlace is where review stands among known's reviewers of its kind, after them all when known has none of it.
-func knownPlace(known ConfiguredReviewers, review PullRequestReview) int {
+func knownPlace(known ConfiguredReviewers, review factory.PullRequestReview) int {
 	list := known.Apps
-	if review.Kind == ReviewerAgent {
+	if review.Kind == factory.ReviewerAgent {
 		list = known.Agents
 	}
 	for i, k := range list {
@@ -171,13 +171,13 @@ func inOrder[V any](order []string, named map[string]V) []string {
 func reviewState(state string) string {
 	switch state {
 	case "APPROVED":
-		return ReviewApproved
+		return factory.ReviewApproved
 	case "CHANGES_REQUESTED":
-		return ReviewChangesRequested
+		return factory.ReviewChangesRequested
 	case "DISMISSED":
-		return ReviewDismissed
+		return factory.ReviewDismissed
 	case "COMMENTED":
-		return ReviewCommented
+		return factory.ReviewCommented
 	}
 	return ""
 }

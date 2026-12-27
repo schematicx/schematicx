@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
@@ -16,8 +17,8 @@ import (
 // those holds apart from the others: their wait judges the new head, not the one merge_pr read.
 const branchUpdateHoldShort = "waits for checks after update"
 
-func isBranchUpdateHold(r Run, station string) bool {
-	return r.Station == station && r.Status == Done && r.Finish.Short == branchUpdateHoldShort
+func isBranchUpdateHold(r factory.Run, station string) bool {
+	return r.Station == station && r.Status == factory.RunDone && r.Finish.Short == branchUpdateHoldShort
 }
 
 // behind reports whether GitHub says pr's branch lacks commits of its base, which a base branch protection that wants
@@ -72,8 +73,8 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 			"nothing was merged", number, answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(KindEvent, EventData{
-		Event: EventBranchUpdated, PR: number, Head: head, At: formatTime(at),
+	entry, err := NewEntry(factory.KindEvent, factory.EventData{
+		Event: factory.EventBranchUpdated, PR: number, Head: head, At: formatTime(at),
 	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
@@ -121,8 +122,8 @@ func (s ToolSet) holdForPushedHead(ctx context.Context, number int) ToolResult {
 // whose wait, like an update hold's, waits for GitHub to register the checks on the pushed head.
 const pushedHeadHoldShort = "waits for checks on pushed head"
 
-func isPushedHeadHold(r Run, station string) bool {
-	return r.Station == station && r.Status == Done && r.Finish.Short == pushedHeadHoldShort
+func isPushedHeadHold(r factory.Run, station string) bool {
+	return r.Station == station && r.Status == factory.RunDone && r.Finish.Short == pushedHeadHoldShort
 }
 
 // branchUpdatesInARow is how many of the latest ended main-line runs of the work item, counted back from the newest,
@@ -137,8 +138,8 @@ func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
 // holdsInARow is how many of the latest ended main-line runs of the work item, counted back from the newest, are holds
 // that counted accepts at this station, passing over those that one of passed accepts; any other run, such as one at
 // the station before, ends the count.
-func (s ToolSet) holdsInARow(ctx context.Context, counted func(Run, string) bool,
-	passed ...func(Run, string) bool,
+func (s ToolSet) holdsInARow(ctx context.Context, counted func(factory.Run, string) bool,
+	passed ...func(factory.Run, string) bool,
 ) (int, error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
@@ -147,7 +148,7 @@ func (s ToolSet) holdsInARow(ctx context.Context, counted func(Run, string) bool
 	n := 0
 	for _, prev := range slices.Backward(runs) {
 		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() ||
-			slices.ContainsFunc(passed, func(p func(Run, string) bool) bool { return p(prev, s.station.Name) }) {
+			slices.ContainsFunc(passed, func(p func(factory.Run, string) bool) bool { return p(prev, s.station.Name) }) {
 			continue
 		}
 		if !counted(prev, s.station.Name) {
@@ -170,7 +171,7 @@ func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer
 	minutes := int(mergeStateWaitLimit.Minutes())
 	// The hold settles unreported for any of several things missing, and which one is not recorded, so none is named.
 	for _, h := range []struct {
-		isHold func(Run, string) bool
+		isHold func(factory.Run, string) bool
 		why    string
 	}{
 		{isBranchUpdateHold, fmt.Sprintf("timed out after %d minutes waiting for GitHub after requesting an update of "+
@@ -178,7 +179,7 @@ func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer
 		{isPushedHeadHold, fmt.Sprintf("timed out after %d minutes waiting for GitHub on the head pushed to pull "+
 			"request #%d", minutes, number)},
 	} {
-		unreported, err := s.runner.unreportedHold(ctx, runs, func(r Run) bool { return h.isHold(r, s.station.Name) })
+		unreported, err := s.runner.unreportedHold(ctx, runs, func(r factory.Run) bool { return h.isHold(r, s.station.Name) })
 		if err != nil {
 			return ToolResult{}, false, err
 		}

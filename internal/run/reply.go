@@ -23,11 +23,11 @@ type RepliedRun = factory.RepliedRun
 //
 // history, when not nil, is added to the work item's history with the reply, in one change.
 func (r *Runner) Reply(ctx context.Context, letter string, number int, station string, agentNumber int,
-	text string, history *workitem.HistoryEntry,
+	text string, history *factory.HistoryEntry,
 ) error {
 	ref := workitem.Ref(letter, number)
 	at := r.now()
-	entry, err := NewEntry(KindReply, ReplyData{Text: text, At: formatTime(at)}, at)
+	entry, err := NewEntry(factory.KindReply, factory.ReplyData{Text: text, At: formatTime(at)}, at)
 	if err != nil {
 		return fmt.Errorf("reply to %s: %w", ref, err)
 	}
@@ -39,13 +39,13 @@ func (r *Runner) Reply(ctx context.Context, letter string, number int, station s
 }
 
 func (r *Runner) storeReply(ctx context.Context, letter string, number int, station string, agentNumber int,
-	entry Entry, text string, history *workitem.HistoryEntry,
+	entry factory.Entry, text string, history *factory.HistoryEntry,
 ) error {
 	ref := workitem.Ref(letter, number)
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, spawned, err := r.Store.ReplyToRun(ctx, letter, number, station, agentNumber, entry, text, history)
-	if errors.Is(err, ErrStatusDiffers) {
+	if errors.Is(err, factory.ErrStatusDiffers) {
 		return fmt.Errorf("reply to %s: %w", ref, ErrNotWaiting)
 	}
 	if err != nil {

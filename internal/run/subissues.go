@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -34,7 +34,7 @@ const noSubTasksReadable = "the tracker cannot list this work item's sub-tasks; 
 var createSubissueTool = mcpTool{
 	name:   createSubissueName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: createSubissueName,
 			Description: "File one task of the plan as a sub-issue of the work item's issue. A sub-issue with the same " +
@@ -64,7 +64,7 @@ type subissueInput struct {
 
 // subTasks answers the run's tracker and the sub-tasks of the work item's ticket, or tool's refusal when there is no
 // tracker, the work item has no ticket or the sub-tasks cannot be read.
-func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []ticket.Ticket, ToolResult, bool) {
+func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []factory.Ticket, ToolResult, bool) {
 	if s.run.TicketKey == "" {
 		return nil, nil, noIssue, false
 	}
@@ -84,7 +84,7 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []ti
 // subTask is the sub-task of subs numbered number in the repo of the work item's ticket, or tool's refusal when there is
 // none there. Numbers name sub-tasks only within that repo, so one in another repo is refused by its key and never
 // written to.
-func (s ToolSet) subTask(tool string, subs []ticket.Ticket, number int) (ticket.Ticket, ToolResult, bool) {
+func (s ToolSet) subTask(tool string, subs []factory.Ticket, number int) (factory.Ticket, ToolResult, bool) {
 	var elsewhere string
 	for _, sub := range subs {
 		if keyNumber(sub.Key) != number {
@@ -97,10 +97,10 @@ func (s ToolSet) subTask(tool string, subs []ticket.Ticket, number int) (ticket.
 	}
 	parent := keyNumber(s.run.TicketKey)
 	if elsewhere != "" {
-		return ticket.Ticket{}, refused(fmt.Sprintf("%s refuses %s: it lives in another repo than #%d, and only "+
+		return factory.Ticket{}, refused(fmt.Sprintf("%s refuses %s: it lives in another repo than #%d, and only "+
 			"sub-issues in the issue's own repo are built, so nothing is written to it.", tool, elsewhere, parent)), false
 	}
-	return ticket.Ticket{}, refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", number, parent)), false
+	return factory.Ticket{}, refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", number, parent)), false
 }
 
 // inTicketRepo reports whether the ticket key names a ticket in the repo of the work item's ticket.
@@ -151,7 +151,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
-		if !slices.ContainsFunc(subs, func(sub ticket.Ticket) bool { return keyNumber(sub.Key) == n }) {
+		if !slices.ContainsFunc(subs, func(sub factory.Ticket) bool { return keyNumber(sub.Key) == n }) {
 			return refused(fmt.Sprintf("blocked_by #%d is not a sub-issue of #%d.", n, keyNumber(s.run.TicketKey))), nil
 		}
 		blocker, refusal, ok := s.subTask(createSubissueName, subs, n)
@@ -185,8 +185,8 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	number := keyNumber(created.Key)
 	at := s.runner.now()
-	entry, err := NewEntry(KindSubissue, SubissueData{
-		Action: SubissuePlanned, Number: number, Title: in.Title, At: formatTime(at),
+	entry, err := NewEntry(factory.KindSubissue, factory.SubissueData{
+		Action: factory.SubissuePlanned, Number: number, Title: in.Title, At: formatTime(at),
 	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
@@ -331,7 +331,7 @@ func subissueBody(in subissueInput) string {
 // sub-issue yet. A work item without an issue, or whose tracker cannot create or list sub-tasks, is not held back.
 func (s ToolSet) needsSubIssue(ctx context.Context) string {
 	if s.run.TicketKey == "" ||
-		!slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == createSubissueName }) {
+		!slices.ContainsFunc(s.station.Tools, func(t factory.Tool) bool { return t.Name == createSubissueName }) {
 		return ""
 	}
 	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"
@@ -352,7 +352,7 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 	if err != nil {
 		return refusal + "; could not read GitHub: " + worktree.FirstLine(err.Error(), err)
 	}
-	if !slices.ContainsFunc(subs, func(sub ticket.Ticket) bool { return s.inTicketRepo(sub.Key) }) {
+	if !slices.ContainsFunc(subs, func(sub factory.Ticket) bool { return s.inTicketRepo(sub.Key) }) {
 		return refusal
 	}
 	return ""
@@ -366,7 +366,7 @@ func (s ToolSet) recordNoSubTasks(ctx context.Context) error {
 		return err
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(KindEvent, EventData{Event: EventNoSubTasks, At: formatTime(at)}, at)
+	entry, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventNoSubTasks, At: formatTime(at)}, at)
 	if err != nil {
 		return fmt.Errorf("record that run %d's tracker cannot create sub-tasks: %w", s.run.ID, err)
 	}
@@ -383,12 +383,12 @@ func (s ToolSet) trackerCannotCreateSubTasks(ctx context.Context) (bool, error) 
 	if err != nil {
 		return false, fmt.Errorf("read the entries of run %d: %w", s.run.ID, err)
 	}
-	return slices.ContainsFunc(entries, func(e Entry) bool {
-		if e.Kind != KindEvent {
+	return slices.ContainsFunc(entries, func(e factory.Entry) bool {
+		if e.Kind != factory.KindEvent {
 			return false
 		}
-		var data EventData
-		return json.Unmarshal(e.Data, &data) == nil && data.Event == EventNoSubTasks
+		var data factory.EventData
+		return json.Unmarshal(e.Data, &data) == nil && data.Event == factory.EventNoSubTasks
 	}), nil
 }
 
@@ -406,7 +406,7 @@ const (
 var listSubissuesTool = mcpTool{
 	name:   listSubissuesName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: listSubissuesName,
 			Description: "List the sub-issues of the work item's issue in order, each as #<n> [todo|merged|skipped] " +
@@ -444,11 +444,11 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 // progressOf is sub's progress, merged, skipped or todo, given the factory's done label and the sub-issue numbers that
 // commits of the work item's branch name. A sub-issue in another repo than the ticket's is never merged: trailers name
 // numbers only, and no tool labels it.
-func (s ToolSet) progressOf(sub ticket.Ticket, doneLabel string, merged map[int]bool) string {
+func (s ToolSet) progressOf(sub factory.Ticket, doneLabel string, merged map[int]bool) string {
 	switch {
 	case s.inTicketRepo(sub.Key) && (slices.Contains(sub.Labels, doneLabel) || merged[keyNumber(sub.Key)]):
 		return progressMerged
-	case sub.State == ticket.Done:
+	case sub.State == factory.Done:
 		return progressSkipped
 	default:
 		return progressTodo
@@ -461,7 +461,7 @@ func (s ToolSet) subissueDoneLabel() string {
 			return f.SubissueDone()
 		}
 	}
-	return definition.DefaultSubissueDoneLabel
+	return factory.DefaultSubissueDoneLabel
 }
 
 // mergedSubtasks is the numbers that commits of the work item's branch name in a `Subtask: #<n>` trailer; none when
@@ -501,7 +501,7 @@ const startSubissueName = "start_subissue"
 var startSubissueTool = mcpTool{
 	name:   startSubissueName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: startSubissueName,
 			Description: "Start building a todo sub-issue of the work item's issue: answers its text, to hand to a " +
@@ -544,8 +544,8 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 			number)), nil
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(KindSubissue, SubissueData{
-		Action: SubissueStarted, Number: number, Title: sub.Title, At: formatTime(at),
+	entry, err := NewEntry(factory.KindSubissue, factory.SubissueData{
+		Action: factory.SubissueStarted, Number: number, Title: sub.Title, At: formatTime(at),
 	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
@@ -565,7 +565,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 // not held back.
 func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 	if s.run.TicketKey == "" ||
-		!slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == startSubissueName }) {
+		!slices.ContainsFunc(s.station.Tools, func(t factory.Tool) bool { return t.Name == startSubissueName }) {
 		return ""
 	}
 	const refusal = "this station needs every sub-issue merged or skipped before finish"
@@ -619,7 +619,7 @@ const mergeSubissueName = "merge_subissue"
 var mergeSubissueTool = mcpTool{
 	name:   mergeSubissueName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: mergeSubissueName,
 			Description: "Take the work of an ended spawn that built a sub-issue: commit what it left uncommitted, merge " +
@@ -695,14 +695,14 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 			"merged. Spawn implement for it again, or skip it.", spawn.Branch, number)), nil
 	}
 	if res.conflict != "" {
-		if err := s.recordSubissue(ctx, SubissueFailed, sub); err != nil {
+		if err := s.recordSubissue(ctx, factory.SubissueFailed, sub); err != nil {
 			return ToolResult{}, err
 		}
 		return refused(fmt.Sprintf("Could not merge %s for #%d, so the merge was aborted and your worktree "+
 			"is as it was. Git said:\n%s", spawn.Branch, number, res.conflict)), nil
 	}
 	labelProblem := s.addDoneLabel(ctx, sub, doneLabel)
-	if err := s.recordSubissue(ctx, SubissueMerged, sub); err != nil {
+	if err := s.recordSubissue(ctx, factory.SubissueMerged, sub); err != nil {
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Merged %s as %s: sub-issue #%d %s is done.%s", spawn.Branch, res.commit,
@@ -711,32 +711,32 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 
 // ownEndedSpawn is the latest spawn of the run's agent on branch, or why it is refused: no spawn of the agent works on
 // branch, or that spawn has not ended. A spawn not started yet counts as on the branch it will get.
-func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (Spawn, string, error) {
+func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (factory.Spawn, string, error) {
 	spawns, err := s.runner.Store.ListSpawns(ctx, s.run.ID)
 	if err != nil {
-		return Spawn{}, "", err
+		return factory.Spawn{}, "", err
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	spawns = slices.DeleteFunc(spawns, func(sp Spawn) bool {
+	spawns = slices.DeleteFunc(spawns, func(sp factory.Spawn) bool {
 		if sp.Branch == "" && !sp.Ended {
 			return worktree.SpawnBranchFor(ref, sp.Station, sp.Number) != branch
 		}
 		return sp.Branch != branch
 	})
 	if len(spawns) == 0 {
-		return Spawn{}, fmt.Sprintf("%s is a branch you did not spawn; merge only the branch a spawn of yours "+
+		return factory.Spawn{}, fmt.Sprintf("%s is a branch you did not spawn; merge only the branch a spawn of yours "+
 			"names in its result.", tagEscaper.Replace(branch)), nil
 	}
 	spawn := spawns[len(spawns)-1]
 	if !spawn.Ended {
-		return Spawn{}, fmt.Sprintf("The spawn on %s is still running or queued; call wait for its result "+
+		return factory.Spawn{}, fmt.Sprintf("The spawn on %s is still running or queued; call wait for its result "+
 			"before merging it.", branch), nil
 	}
 	return spawn, "", nil
 }
 
 // addDoneLabel adds label to sub, answering a sentence on why it could not, else "".
-func (s ToolSet) addDoneLabel(ctx context.Context, sub ticket.Ticket, label string) string {
+func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label string) string {
 	if s.runner.Labels == nil {
 		return ""
 	}
@@ -747,10 +747,10 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub ticket.Ticket, label stri
 	return ""
 }
 
-func (s ToolSet) recordSubissue(ctx context.Context, action string, sub ticket.Ticket) error {
+func (s ToolSet) recordSubissue(ctx context.Context, action string, sub factory.Ticket) error {
 	number := keyNumber(sub.Key)
 	at := s.runner.now()
-	entry, err := NewEntry(KindSubissue, SubissueData{
+	entry, err := NewEntry(factory.KindSubissue, factory.SubissueData{
 		Action: action, Number: number, Title: sub.Title, At: formatTime(at),
 	}, at)
 	if err == nil {
@@ -773,7 +773,7 @@ type subtaskMerge struct {
 // removes that worktree, then merges branch into worktree without fast-forward, the merge commit carrying the
 // trailer Subtask: #<n> of sub. A merge that fails is aborted, leaving worktree's HEAD and status as they were. The
 // git calls hold the clone's lock, as they move refs of the clone.
-func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktreeDir, branch string, sub ticket.Ticket) (
+func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktreeDir, branch string, sub factory.Ticket) (
 	subtaskMerge, error,
 ) {
 	number := keyNumber(sub.Key)
@@ -854,7 +854,7 @@ const skipSubissueName = "skip_subissue"
 var skipSubissueTool = mcpTool{
 	name:   skipSubissueName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: skipSubissueName,
 			Description: "Skip a sub-issue that need not be built: comment the reason on it and close it as not planned, " +
@@ -908,11 +908,11 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err := tracker.Comment(ctx, sub.Key, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
 		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, worktree.FirstLine(err.Error(), err))), nil
 	}
-	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: ticket.Done, Reason: ticket.NotPlanned}); err != nil {
+	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}); err != nil {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
 			worktree.FirstLine(err.Error(), err))), nil
 	}
-	if err := s.recordSubissue(ctx, SubissueSkipped, sub); err != nil {
+	if err := s.recordSubissue(ctx, factory.SubissueSkipped, sub); err != nil {
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it is closed as not planned.", number,

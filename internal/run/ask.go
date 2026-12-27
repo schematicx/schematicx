@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -20,7 +20,7 @@ const (
 var askPersonTool = mcpTool{
 	name:   askPersonName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: askPersonName,
 			Description: "Ask the person a question and wait for the reply; your turn ends once you ask and goes on " +
@@ -58,7 +58,7 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	parked := false
 	defer func() { box.endAsking(parked) }()
 	at := s.runner.now()
-	entry, err := NewEntry(KindQuestion, QuestionData{Text: question, At: formatTime(at)}, at)
+	entry, err := NewEntry(factory.KindQuestion, factory.QuestionData{Text: question, At: formatTime(at)}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("ask for run %d: %w", s.run.ID, err)
 	}
@@ -72,6 +72,6 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	parked = true
 	entry.Seq = entrySeq
 	s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: stationRunAgent(s.run)})
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: Waiting, Agent: stationRunAgent(s.run)})
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: factory.RunWaiting, Agent: stationRunAgent(s.run)})
 	return ToolResult{Text: "Your turn ends now: stop without writing anything more."}, nil
 }

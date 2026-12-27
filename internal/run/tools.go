@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -27,7 +27,7 @@ var deferredTools = []string{
 }
 
 // firstDeferredTool is the first tool station lists that this engine does not implement yet.
-func firstDeferredTool(station definition.Station) (string, bool) {
+func firstDeferredTool(station factory.Station) (string, bool) {
 	for _, t := range station.Tools {
 		if slices.Contains(deferredTools, t.Name) {
 			return t.Name, true
@@ -37,7 +37,7 @@ func firstDeferredTool(station definition.Station) (string, bool) {
 }
 
 // builtinTools are the tools station lists that claude itself provides: neither the engine's nor deferred ones.
-func builtinTools(station definition.Station) []string {
+func builtinTools(station factory.Station) []string {
 	var tools []string
 	for _, t := range station.Tools {
 		engine := slices.ContainsFunc(offeredTools, func(o mcpTool) bool { return o.name == t.Name })
@@ -68,7 +68,7 @@ type mcpTool struct {
 	// others are given to every agent.
 	listed   bool
 	spawning bool
-	info     func(station definition.Station) ToolInfo
+	info     func(station factory.Station) ToolInfo
 	call     func(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error)
 }
 
@@ -77,7 +77,7 @@ type mcpTool struct {
 var offeredTools = []mcpTool{
 	{
 		name: "report",
-		info: func(definition.Station) ToolInfo {
+		info: func(factory.Station) ToolInfo {
 			return ToolInfo{
 				Name:        "report",
 				Description: "Tell the person watching what you are doing now. Changes nothing.",
@@ -95,7 +95,7 @@ var offeredTools = []mcpTool{
 	{
 		name:   "fetch_design",
 		listed: true,
-		info: func(definition.Station) ToolInfo {
+		info: func(factory.Station) ToolInfo {
 			return ToolInfo{
 				Name: "fetch_design",
 				Description: "Download the design files the issue names on `Design: <url> sha256:<hex>` lines into the " +
@@ -111,7 +111,7 @@ var offeredTools = []mcpTool{
 }
 
 // offeredAt are the offeredTools given to the agent at station.
-func offeredAt(station definition.Station) []mcpTool {
+func offeredAt(station factory.Station) []mcpTool {
 	var tools []mcpTool
 	for _, t := range offeredTools {
 		switch {
@@ -119,7 +119,7 @@ func offeredAt(station definition.Station) []mcpTool {
 			if len(station.Spawns) > 0 {
 				tools = append(tools, t)
 			}
-		case !t.listed || slices.ContainsFunc(station.Tools, func(st definition.Tool) bool { return st.Name == t.name }):
+		case !t.listed || slices.ContainsFunc(station.Tools, func(st factory.Tool) bool { return st.Name == t.name }):
 			tools = append(tools, t)
 		}
 	}
@@ -131,24 +131,24 @@ func offeredAt(station definition.Station) []mcpTool {
 var pushingTools = []string{openPRName, pushBranchName}
 
 // spawnedStation is station as a spawned agent works at it: without pushingTools.
-func spawnedStation(station definition.Station) definition.Station {
-	station.Tools = slices.DeleteFunc(slices.Clone(station.Tools), func(t definition.Tool) bool {
+func spawnedStation(station factory.Station) factory.Station {
+	station.Tools = slices.DeleteFunc(slices.Clone(station.Tools), func(t factory.Tool) bool {
 		return slices.Contains(pushingTools, t.Name)
 	})
 	return station
 }
 
 // writesCode reports whether station lets its agent change files: it lists Edit, Write or Bash.
-func writesCode(station definition.Station) bool {
-	return slices.ContainsFunc(station.Tools, func(t definition.Tool) bool {
+func writesCode(station factory.Station) bool {
+	return slices.ContainsFunc(station.Tools, func(t factory.Tool) bool {
 		return t.Name == "Edit" || t.Name == "Write" || t.Name == "Bash"
 	})
 }
 
 // ToolSet is the MCP tools offered to one running run.
 type ToolSet struct {
-	run     StationRun
-	station definition.Station
+	run     factory.StationRun
+	station factory.Station
 	runner  *Runner
 	// pending is a review handed in but not stored yet, which counts as the latest of its station; nil for none.
 	pending *pendingReview

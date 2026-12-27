@@ -47,7 +47,7 @@ func (r *Runner) Pause(ctx context.Context, at time.Time, connection, reason str
 	if r.pause != nil {
 		return fmt.Errorf("pause: %w", ErrAlreadyPaused)
 	}
-	e := FactoryEvent{At: at.UTC(), Kind: FactoryPaused, Connection: connection, Reason: reason}
+	e := factory.PauseEvent{At: at.UTC(), Kind: factory.FactoryPaused, Connection: connection, Reason: reason}
 	if err := r.Store.AddFactoryEvent(ctx, e); err != nil {
 		return fmt.Errorf("pause: %w", err)
 	}
@@ -73,7 +73,7 @@ func (r *Runner) endPause(ctx context.Context, at time.Time, connection, reason 
 	if r.pause == nil {
 		return Pause{}, fmt.Errorf("resume: %w", ErrNotPaused)
 	}
-	e := FactoryEvent{At: at.UTC(), Kind: FactoryResumed, Connection: connection, Reason: reason}
+	e := factory.PauseEvent{At: at.UTC(), Kind: factory.FactoryResumed, Connection: connection, Reason: reason}
 	if err := r.Store.AddFactoryEvent(ctx, e); err != nil {
 		return Pause{}, fmt.Errorf("resume: %w", err)
 	}
@@ -97,7 +97,7 @@ func (r *Runner) Admit(start func() error) (bool, error) {
 
 // admitUnlessSpawned calls start through Admit for main-line work, and at once for a spawned run, whose spawner's
 // agent is still running and finishes during a pause.
-func (r *Runner) admitUnlessSpawned(spawn *QueuedSpawn, start func() error) (bool, error) {
+func (r *Runner) admitUnlessSpawned(spawn *factory.QueuedSpawn, start func() error) (bool, error) {
 	if spawn != nil {
 		return true, start()
 	}

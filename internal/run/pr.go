@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
@@ -112,7 +112,7 @@ const openPRName = "open_pr"
 var openPRTool = mcpTool{
 	name:   openPRName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: openPRName,
 			Description: "Push the work item's branch and open a pull request that closes its issue. An open PR " +
@@ -182,7 +182,7 @@ const pushBranchName = "push_branch"
 var pushBranchTool = mcpTool{
 	name:   pushBranchName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: pushBranchName,
 			Description: "Push your new commits on the work item's branch onto its open pull request. Never forces: " +
@@ -233,7 +233,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 // needsPush is why a finish at a station listing push_branch is refused, or "" when the worktree has nothing
 // unpushed or the station does not list push_branch.
 func (s ToolSet) needsPush(ctx context.Context) string {
-	if !slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == pushBranchName }) {
+	if !slices.ContainsFunc(s.station.Tools, func(t factory.Tool) bool { return t.Name == pushBranchName }) {
 		return ""
 	}
 	const refusal = "commits are not pushed yet: call push_branch"
@@ -290,7 +290,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 // needsOpenPR is why a finish at a station listing open_pr is refused, or "" when the work item's stored PR is open
 // or merged, or the station does not list open_pr. A merged PR passes so a station can finish once a person merged it.
 func (s ToolSet) needsOpenPR(ctx context.Context) (string, error) {
-	if !slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == openPRName }) {
+	if !slices.ContainsFunc(s.station.Tools, func(t factory.Tool) bool { return t.Name == openPRName }) {
 		return "", nil
 	}
 	const refusal = "this station needs an open PR before finish: call open_pr"
@@ -338,7 +338,7 @@ const readPRName = "read_pr"
 var readPRTool = mcpTool{
 	name:   readPRName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: readPRName,
 			Description: "Read the work item's pull request: its diff, its review threads and its reviews' texts. Each " +
@@ -420,7 +420,7 @@ const (
 var commentPRTool = mcpTool{
 	name:   commentPRName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: commentPRName,
 			Description: "Post one comment on the work item's own open pull request. The text is plain Markdown of " +
@@ -478,7 +478,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return refused("comment_pr could not reach GitHub: " + worktree.FirstLine(err.Error(), err)), nil
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
+	entry, err := NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -494,7 +494,7 @@ const answerThreadName = "answer_thread"
 var answerThreadTool = mcpTool{
 	name:   answerThreadName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: answerThreadName,
 			Description: "Reply inside one review thread of the work item's own open pull request, so the thread " +
@@ -604,7 +604,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 			"whether the review thread on %s ends with its own answer before resolving it; nothing was posted, call it "+
 			"again later.", whose, threadPlace(thread))), nil
 	}
-	data := CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
+	data := factory.CommentData{PR: number, Text: in.Text, Thread: threadPlace(thread), ThreadID: thread.ID}
 	if !answered {
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
@@ -686,15 +686,15 @@ func answerThreadArgs(args json.RawMessage) (answerThreadInput, error) {
 
 // recordAnswer adds a comment entry for data to the run. Unless posted, it adds none when the run already holds one
 // for the same text in the same thread: a retry then records an answer whose posting the earlier call lost.
-func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool) error {
+func (s ToolSet) recordAnswer(ctx context.Context, data factory.CommentData, posted bool) error {
 	if !posted {
 		entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
-			var c CommentData
-			if e.Kind == KindComment && json.Unmarshal(e.Data, &c) == nil && c.ThreadID == data.ThreadID &&
+			var c factory.CommentData
+			if e.Kind == factory.KindComment && json.Unmarshal(e.Data, &c) == nil && c.ThreadID == data.ThreadID &&
 				c.Text == data.Text {
 				return nil
 			}
@@ -702,7 +702,7 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 	}
 	at := s.runner.now()
 	data.At = formatTime(at)
-	entry, err := NewEntry(KindComment, data, at)
+	entry, err := NewEntry(factory.KindComment, data, at)
 	if err != nil {
 		return err
 	}

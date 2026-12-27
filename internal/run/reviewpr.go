@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -19,7 +18,7 @@ const reviewPRName = "review_pr"
 var reviewPRTool = mcpTool{
 	name:   reviewPRName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: reviewPRName,
 			Description: "Post one review on the work item's pull request, on the commit your last read_pr read: " +
@@ -276,7 +275,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	}
 	// A review GitHub may already hold must reach the store even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
-	review := PostedReview{
+	review := factory.PostedReview{
 		Identity: s.station.PostsAs, Login: login, Verdict: in.Verdict, Commit: read, At: s.runner.now(),
 	}
 	// Stored before posting, so that a review GitHub created but whose answer was lost is found on the next call.
@@ -322,8 +321,8 @@ func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, si
 }
 
 // keepReview stores review, which GitHub holds, as the run's, and records text as posted on PR number of ref.
-func (s ToolSet) keepReview(ctx context.Context, number int, ref string, review PostedReview, text string) error {
-	entry, err := NewEntry(KindComment, CommentData{PR: number, Text: text, At: formatTime(review.At)}, review.At)
+func (s ToolSet) keepReview(ctx context.Context, number int, ref string, review factory.PostedReview, text string) error {
+	entry, err := NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: text, At: formatTime(review.At)}, review.At)
 	if err != nil {
 		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
