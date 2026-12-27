@@ -52,9 +52,6 @@ type ToolCall struct {
 	State  string
 }
 
-// Usage is the tokens a run's result reports, as factory defines them.
-type Usage = factory.Usage
-
 // Parser reads an agent program's output stream, one line at a time, into outputs and the turn's result.
 type Parser interface {
 	// Feed reads one line and returns the outputs it completes, read at at.
