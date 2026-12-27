@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 func finishReview(t *testing.T, s *Store, reviewedHead string) int64 {
@@ -23,7 +23,7 @@ func TestMoveReviewedHead_RefusesAReviewThatIsNoLongerTheLatestWithoutHistory(t 
 	s := openRunStore(t)
 	older := finishReview(t, s, "abc123")
 	newer := finishReview(t, s, "")
-	history := &workitem.HistoryEntry{At: admitted, Connection: "My laptop", Action: "accepted head", Reason: "Rebased"}
+	history := &factory.HistoryEntry{At: admitted, Connection: "My laptop", Action: "accepted head", Reason: "Rebased"}
 
 	// When moving the older review's reviewed head to def456
 	err := s.MoveReviewedHead(t.Context(), older, "abc123", "def456", func(run.Run) bool { return true }, history)

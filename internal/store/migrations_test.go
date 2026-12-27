@@ -10,9 +10,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
 )
 
 // insertRunAtSchema stores a run of G-1 with status, ended unless running, holding one issue entry, in SQL every schema
@@ -326,7 +326,7 @@ func TestTicketsMigration_MovesEachIssueToAGitHubTicketAndKeepsRunsAndWaits(t *t
 	}
 	type itemRun struct {
 		Ref     string
-		Ticket  *ticket.Ticket
+		Ticket  *factory.Ticket
 		Title   string
 		RunID   int64
 		Status  run.Status
@@ -336,8 +336,8 @@ func TestTicketsMigration_MovesEachIssueToAGitHubTicketAndKeepsRunsAndWaits(t *t
 	for _, it := range items {
 		got = append(got, itemRun{it.Item.Ref(), it.Item.Ticket, it.Item.Title, it.Run.ID, it.Run.Status, it.WaitFor})
 	}
-	issueTicket := func(issue int, title, text string, state ticket.State) *ticket.Ticket {
-		return &ticket.Ticket{
+	issueTicket := func(issue int, title, text string, state factory.State) *factory.Ticket {
+		return &factory.Ticket{
 			Tracker: "github", Key: "acme/widgets#" + strconv.Itoa(issue),
 			URL:   "https://github.com/acme/widgets/issues/" + strconv.Itoa(issue),
 			Title: title, Text: text, Author: "octocat", CreatedAt: admitted.Add(-time.Hour), State: state,
@@ -345,9 +345,9 @@ func TestTicketsMigration_MovesEachIssueToAGitHubTicketAndKeepsRunsAndWaits(t *t
 	}
 	want := []itemRun{
 		{"G-4", nil, "Title 4", scheduledRun, run.Queued, ""},
-		{"G-3", issueTicket(9, "Title 3", "Body 3", ticket.Done), "Title 3", endedRun, run.Done, ""},
-		{"G-2", issueTicket(8, "Title 2", "Body 2", ticket.InProgress), "Title 2", waitRun, run.Done, "person_approval"},
-		{"G-1", issueTicket(7, "Title 1", "Body 1", ticket.InProgress), "Title 1", runningRun, run.Running, ""},
+		{"G-3", issueTicket(9, "Title 3", "Body 3", factory.Done), "Title 3", endedRun, run.Done, ""},
+		{"G-2", issueTicket(8, "Title 2", "Body 2", factory.InProgress), "Title 2", waitRun, run.Done, "person_approval"},
+		{"G-1", issueTicket(7, "Title 1", "Body 1", factory.InProgress), "Title 1", runningRun, run.Running, ""},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)

@@ -3,8 +3,8 @@ package store
 import (
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // rejectHistory makes every insert into the work item history fail, as a full disk or a broken row would.
@@ -26,7 +26,7 @@ func latestRunOfG1(t *testing.T, s *Store) (run.Run, int) {
 }
 
 func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *testing.T) {
-	history := &workitem.HistoryEntry{At: admitted, Connection: "My laptop", Action: "acted", Reason: "Because"}
+	history := &factory.HistoryEntry{At: admitted, Connection: "My laptop", Action: "acted", Reason: "Because"}
 	for _, tc := range []struct {
 		name string
 		// given sets G-1 up and returns a run the change acts on.

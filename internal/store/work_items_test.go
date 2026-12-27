@@ -8,22 +8,21 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 var admitted = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 
-func newWorkItem(factory, repo string, issue int, created time.Time) workitem.WorkItem {
-	return workitem.WorkItem{
-		Factory: factory,
-		Letter:  strings.ToUpper(factory),
+func newWorkItem(factoryKey, repo string, issue int, created time.Time) factory.WorkItem {
+	return factory.WorkItem{
+		Factory: factoryKey,
+		Letter:  strings.ToUpper(factoryKey),
 		Repo:    repo,
 		Ticket: github.Ticket(repo, github.Issue{
 			Number: issue, Title: "Issue title", Body: "Issue body", Author: "octocat", CreatedAt: created.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:     "Issue title",
 		Body:      "Issue body",
 		Station:   "implement",
@@ -175,7 +174,7 @@ func TestListWorkItems_ReturnsEveryFieldNewestFirst(t *testing.T) {
 	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
 	older := newWorkItem("g", "acme/widgets", 1, admitted)
 	newer := newWorkItem("h", "acme/gadgets", 2, admitted.Add(time.Hour))
-	for _, w := range []workitem.WorkItem{older, newer} {
+	for _, w := range []factory.WorkItem{older, newer} {
 		if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
 			t.Fatalf("insert: %v", err)
 		}
@@ -189,7 +188,7 @@ func TestListWorkItems_ReturnsEveryFieldNewestFirst(t *testing.T) {
 
 	// Then both come back numbered, the 11:00 one first
 	older.Number, newer.Number = 1, 1
-	if diff := cmp.Diff([]workitem.WorkItem{newer, older}, got); diff != "" {
+	if diff := cmp.Diff([]factory.WorkItem{newer, older}, got); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)
 	}
 }
@@ -219,7 +218,7 @@ func TestListWorkItems_OrdersTheSameAdmissionTimeByInsertion(t *testing.T) {
 	}
 }
 
-func scheduledItem(station, repo string) workitem.WorkItem {
+func scheduledItem(station, repo string) factory.WorkItem {
 	w := newWorkItem("g", repo, 0, admitted)
 	w.Ticket, w.Title, w.Body, w.ScheduledBy = nil, "Sweep stale branches", "", station
 	return w
@@ -550,7 +549,7 @@ func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T
 	// Given G-1 filed by gizmo's triage station and G-2 with no origin
 	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
 	filed := newWorkItem("g", "acme/widgets", 1, admitted)
-	filed.Origin = &workitem.Origin{Factory: "gizmo", Station: "triage"}
+	filed.Origin = &factory.Origin{Factory: "gizmo", Station: "triage"}
 	if _, err := s.InsertWorkItem(t.Context(), filed); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
@@ -569,7 +568,7 @@ func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T
 	}
 
 	// Then G-1 names its origin station and G-2 has none
-	if diff := cmp.Diff(&workitem.Origin{Factory: "gizmo", Station: "triage"}, first.Origin); diff != "" {
+	if diff := cmp.Diff(&factory.Origin{Factory: "gizmo", Station: "triage"}, first.Origin); diff != "" {
 		t.Errorf("G-1 origin (-want +got):\n%s", diff)
 	}
 	if second.Origin != nil {
@@ -641,7 +640,7 @@ func TestEndWorkItem_MarksItsTicketDone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read G-1: %v", err)
 	}
-	if w.Ticket == nil || w.Ticket.State != ticket.Done {
+	if w.Ticket == nil || w.Ticket.State != factory.Done {
 		t.Errorf("ticket = %+v, want one that is done", w.Ticket)
 	}
 }

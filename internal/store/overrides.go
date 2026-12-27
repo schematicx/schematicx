@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // EndWorkItem ends the work item letter-number without an agent, as a run done toward run.End does, in one change: a
@@ -17,9 +17,9 @@ import (
 // whole change. A work item with a queued, running or waiting run answers run.ErrStatusDiffers and nothing changes; an
 // unknown one answers ErrNotFound. history, when not nil, is added to the work item's history in the same change.
 func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last run.Entry, finish run.Finish,
-	at time.Time, history *workitem.HistoryEntry,
+	at time.Time, history *factory.HistoryEntry,
 ) (runID, entrySeq, endSeq int64, err error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("end %s: %w", ref, err)
@@ -28,7 +28,7 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 		return 0, 0, 0, errors.Join(fmt.Errorf("end %s: %s: %w", ref, what, err), tx.Rollback())
 	}
 	q := New(tx)
-	row, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{Letter: workitem.NormalLetter(letter), Number: int64(number)})
+	row, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{Letter: factory.NormalLetter(letter), Number: int64(number)})
 	w := row.WorkItem
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
@@ -79,7 +79,7 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 // run.ErrStatusDiffers; one that is not run.LatestReview of its work item's runs by isReview answers a
 // *run.NewerReviewError; and nothing changes.
 func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string,
-	isReview func(r run.Run) bool, history *workitem.HistoryEntry,
+	isReview func(r run.Run) bool, history *factory.HistoryEntry,
 ) error {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
