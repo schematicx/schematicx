@@ -698,6 +698,25 @@ describe("a chat hidden and shown again", () => {
     expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Which rounding?"]]);
   });
 
+  it("Given a waiting chat whose stream ends on a failure after a missed change When the catch-up answer shows it running again after a retry Then it streams again", async () => {
+    // Given
+    const streams = itemStreams();
+    const waiting: Item = { issue: 118, status: "needs-input", station: "build", agents: [{ station: "build", number: 1, status: "waiting", entries: [say("Which rounding?")] }] };
+    let answer: Answer = { status: 200, body: { ...detailOf(waiting), seq: 2 } };
+    await open("#work-item/C-118/agent=build-1", waiting, { "GET /api/work-items/C-118": () => answer }, streams.factory);
+    streams.open();
+    await settle();
+    const retried: Item = { ...waiting, status: "running", agents: [{ station: "build", number: 1, status: "running", entries: [say("Which rounding?"), say("Rounding half up.")] }] };
+    answer = { status: 200, body: { ...detailOf(retried), seq: 6 } };
+
+    // When
+    streams.send({ type: "status", seq: 4, status: "failed" });
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Which rounding?", "Rounding half up."]]);
+  });
+
   it("Given a chat whose first answer has not come When it is hidden and shown and both streams send entries Then each shows once in order", async () => {
     // Given
     const streams = itemStreams();

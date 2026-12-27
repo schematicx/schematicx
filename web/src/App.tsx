@@ -441,10 +441,11 @@ function useLiveWorkItem(api: Api, id: string) {
     void refresh();
   }, [visible, refresh]);
 
+  // A stream can end on a failure the shown item lacks; a newer change that is still going means a retry came since.
   const going = live.item?.status === "running" || live.item?.status === "waiting";
   useEffect(() => {
     if (going) setEnded(false);
-  }, [going]);
+  }, [going, live.seq]);
 
   const behind = live.item !== undefined && live.pending.length > 0;
   useEffect(() => {
