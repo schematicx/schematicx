@@ -10,6 +10,7 @@ test("Activity: Given M-2's run at answer failed with claude exited 1, When open
 
   // Then
   const row = page.getByTestId("activity-row").filter({ hasText: ref });
+  await expect(row.locator(".ac-title")).toBeVisible();
   await expect(row.locator(".ac-title")).toHaveText(title);
   await expect(row.locator(".ac-what")).toHaveText(`failed at ${seeded.factory.station}: ${failure}`);
 });

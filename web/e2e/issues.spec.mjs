@@ -10,6 +10,7 @@ test("Issues: Given M-1 ended with PR #7, When opening Work items from the sideb
 
   // Then
   const row = page.getByTestId(`issue-row-${seeded.factory.key}-${ref}`);
+  await expect(row.locator(".is-title")).toBeVisible();
   await expect(row.locator(".is-title")).toContainText(ref);
   await expect(row.locator(".is-title")).toContainText(title);
 });

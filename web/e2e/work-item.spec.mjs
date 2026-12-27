@@ -10,6 +10,7 @@ test("Work item: Given M-1 ended with PR #7 after a run at answer, When clicking
   await page.getByTestId(`issue-row-${seeded.factory.key}-${ref}`).click();
 
   // Then
+  await expect(page.locator(".ticket-head-title")).toBeVisible();
   await expect(page.locator(".ticket-head-title")).toContainText(title);
   const banner = page.getByRole("region", { name: "Status" });
   await expect(banner.locator(".banner-title")).toHaveText("Done");

@@ -9,6 +9,7 @@ test("Building: Given the minimal factory with M-2 failed at answer, When openin
   await page.getByTestId("nav-overview").click();
 
   // Then
+  await expect(page.getByTestId(`floor-label-${key}`)).toBeVisible();
   await expect(page.getByTestId(`floor-label-${key}`)).toContainText(name);
   await expect(page.getByTestId(`bld-dot-${key}-${station}`)).toHaveClass(/\bfail\b/);
 });

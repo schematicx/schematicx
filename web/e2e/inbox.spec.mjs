@@ -10,6 +10,7 @@ test("Inbox: Given M-2 failed at answer and waiting for Retry, When opening Inbo
 
   // Then
   const row = page.getByTestId(`inbox-row-${ref}`);
+  await expect(row.locator(".is-title")).toBeVisible();
   await expect(row.locator(".is-title")).toHaveText(`${ref} ${title}`);
   await expect(row.locator(".is-sub")).toHaveText(`${seeded.factory.stationTitle} · ${failure}`);
 });

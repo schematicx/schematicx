@@ -11,5 +11,6 @@ test("Agent chat: Given M-1's done run at answer with an agent message and a sum
 
   // Then
   const conversation = page.getByRole("region", { name: `${seeded.factory.stationTitle} agent` }).getByRole("log", { name: "Conversation" });
+  await expect(conversation).toBeVisible();
   await expect(conversation.getByRole("paragraph")).toHaveText([message, summary]);
 });

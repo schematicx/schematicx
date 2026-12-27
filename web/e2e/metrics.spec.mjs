@@ -18,6 +18,7 @@ test("Metrics: Given M-1 ended with PR #7, whose squash commit an hour ago origi
   // Then
   await expect(page.locator("[data-testid^=metrics-pr-]")).toHaveCount(1);
   const card = page.getByTestId("metrics-card");
+  await expect(card.locator(".us-card-ref")).toBeVisible();
   await expect(card.locator(".us-card-ref")).toHaveText(ref);
   await expect(card.locator(".us-card-title")).toHaveText(title);
   await expect(card.locator(".us-card-v")).toHaveText("36k per 100 lines");

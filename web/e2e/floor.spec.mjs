@@ -11,6 +11,7 @@ test("Floor: Given the minimal factory with M-2 failed at answer, When clicking 
 
   // Then
   const card = page.getByTestId(`station-${station}`);
+  await expect(card.locator(".station-label")).toBeVisible();
   await expect(card.locator(".station-label")).toHaveText(stationTitle);
   await expect(card.locator(".chip")).toHaveText(seeded.failedWorkItem.ref);
 });

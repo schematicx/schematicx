@@ -11,6 +11,7 @@ test("Pull requests: Given M-1 ended with PR #7 merged, When opening the merged 
 
   // Then
   const row = page.getByTestId(`pr-row-${pr}`);
+  await expect(row.locator(".is-title")).toBeVisible();
   await expect(row.locator(".is-title")).toHaveText(`#${pr} ${title}`);
   await expect(row.locator(".is-sub")).toContainText(`Work item ${ref} · Merged`);
 });
