@@ -143,10 +143,11 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if !ok {
 		return refusal, nil
 	}
-	own := slices.DeleteFunc(slices.Clone(subs), func(sub ticket.Ticket) bool { return !s.inTicketRepo(sub.Key) })
-	if i := slices.IndexFunc(own, func(sub ticket.Ticket) bool { return strings.TrimSpace(sub.Title) == in.Title }); i >= 0 {
-		return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
-			keyNumber(own[i].Key), own[i].Title)}, nil
+	for _, sub := range subs {
+		if s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title {
+			return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
+				keyNumber(sub.Key), sub.Title)}, nil
+		}
 	}
 	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
@@ -175,10 +176,11 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		}
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
 	case err != nil && created.Key == "":
-		return refused("create_subissue could not create the issue: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused("create_subissue could not create the issue: " + oneLine(err)), nil
 	case err != nil:
-		return refused(fmt.Sprintf("create_subissue created #%d but could not add it as a sub-issue of #%d: %s",
-			keyNumber(created.Key), keyNumber(s.run.TicketKey), worktree.FirstLine(err.Error(), err))), nil
+		return refused(fmt.Sprintf("create_subissue created #%d but could not add it as a sub-issue of #%d: %s. "+
+			"#%d exists on GitHub unlinked; do not file it again.",
+			keyNumber(created.Key), keyNumber(s.run.TicketKey), oneLine(err), keyNumber(created.Key))), nil
 	}
 	number := keyNumber(created.Key)
 	at := s.runner.now()
@@ -196,6 +198,12 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, in.Title, blockerProblem)), nil
 	}
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, in.Title)}, nil
+}
+
+// oneLine is err's text with its line breaks and runs of spaces as single spaces, so that a refused request's
+// detail, such as GitHub's JSON spread over lines, reaches the agent whole.
+func oneLine(err error) string {
+	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
 const (

@@ -173,26 +173,24 @@ func TestCreateSubissue_FilesA13thTask(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Fatalf("POSTs (-want +got):\n%s", diff)
 	}
-	if body := gh.posts()[1].Body; !strings.Contains(body, `"sub_issue_id":1020`) {
-		t.Errorf("sub_issues body = %s, want the new issue's id 1020", body)
+	var link struct {
+		SubIssueID int64 `json:"sub_issue_id"`
+	}
+	if err := json.Unmarshal([]byte(gh.posts()[1].Body), &link); err != nil || link.SubIssueID != 1020 {
+		t.Errorf("sub_issues body = %s, want sub_issue_id 1020", gh.posts()[1].Body)
 	}
 }
 
 func TestCreateSubissue_SaysGitHubRefusedTheLinkAndNamesTheCreatedIssue(t *testing.T) {
 	t.Parallel()
 
-	// Given issue #7 on a GitHub that refuses adding sub-issues with a 422 "Sub-issue limit reached"
-	gh := newSubIssuesGitHub()
+	// Given issue #7 with one sub-issue, and GitHub refusing more with a multiline 422 "Sub-issue limit reached"
+	gh := newSubIssuesGitHub("Existing task")
 	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Sub-issue limit reached"}
 	f := planFixture(t, gh)
 
-	// When the agent creates a task, once: finish is refused while #7 has no sub-issue, so the turn runs again
-	path := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, f.runner, "[ -e '"+path+"' ] || tool create_subissue '"+subissueArgs("Add the label")+"' '"+path+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-	answer := readToolAnswer(t, path)
+	// When the agent creates a task
+	answer := createSubissueRun(t, f, subissueArgs("Add the label"))[0]
 
 	// Then the answer is an error naming the created #20, the parent #7 and GitHub's message
 	text := answer.Content[0].Text
