@@ -22,21 +22,9 @@ type Pause struct {
 	Reason     string
 }
 
-// FactoryEventKind is what happened to the whole factory.
-type FactoryEventKind = factory.PauseEventKind
-
-// The kinds of factory event.
-const (
-	FactoryPaused  = factory.FactoryPaused
-	FactoryResumed = factory.FactoryResumed
-)
-
-// FactoryEvent is a pause or resume of the whole factory.
-type FactoryEvent = factory.PauseEvent
-
 // Pause holds the runner's queued work from at on, for reason given by the connection named connection: runs already
 // going finish, with the agents they spawn, but no queued main-line run starts until Resume. The pause is kept only in
-// memory, so a new Runner is not paused; its FactoryEvent is stored first, and a store that fails leaves the runner as
+// memory, so a new Runner is not paused; its PauseEvent is stored first, and a store that fails leaves the runner as
 // it was. A paused runner answers ErrAlreadyPaused, keeps its pause and stores nothing.
 // Pause first waits for every Admit already admitting to return.
 func (r *Runner) Pause(ctx context.Context, at time.Time, connection, reason string) error {
@@ -56,7 +44,7 @@ func (r *Runner) Pause(ctx context.Context, at time.Time, connection, reason str
 }
 
 // Resume ends the pause at at, for reason given by the connection named connection, returns the pause it ended, and
-// wakes the runner, so the held work starts at once. Its FactoryEvent is stored first, and a store that fails keeps the
+// wakes the runner, so the held work starts at once. Its PauseEvent is stored first, and a store that fails keeps the
 // pause. A runner that is not paused answers ErrNotPaused and stores nothing.
 func (r *Runner) Resume(ctx context.Context, at time.Time, connection, reason string) (Pause, error) {
 	ended, err := r.endPause(ctx, at, connection, reason)

@@ -44,9 +44,6 @@ var reviewEvents = map[string]string{
 	"comment":         "COMMENT",
 }
 
-// PostedReview is a review a run posted on its work item's PR, as the engine keeps it.
-type PostedReview = factory.PostedReview
-
 type reviewPRInput struct {
 	Verdict  string
 	Text     string

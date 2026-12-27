@@ -18,7 +18,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/usage"
 )
 
@@ -136,7 +135,7 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 		Title: "Work item 3", Body: "Do it.",
 		Station: "build", CreatedAt: at,
 	})
-	startRun := func(text string, tokens run.Usage) int64 {
+	startRun := func(text string, tokens factory.Usage) int64 {
 		runID, _, err := f.store.StartRun(t.Context(), "G", 1, at,
 			entry(t, factory.KindMessage, factory.MessageData{Text: text}, at))
 		if err != nil {
@@ -147,14 +146,14 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 		}
 		return runID
 	}
-	failed := startRun("Building.", run.Usage{InputTokens: 10, OutputTokens: 2})
+	failed := startRun("Building.", factory.Usage{InputTokens: 10, OutputTokens: 2})
 	if _, err := f.store.EndRun(t.Context(), failed, factory.RunFailed, "boom", at); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	if _, err := f.store.QueueRun(t.Context(), "G", 1, factory.RunFailed, at); err != nil {
 		t.Fatalf("queue retry: %v", err)
 	}
-	retry := startRun("Building again.", run.Usage{InputTokens: 100, CacheReadTokens: 1_000})
+	retry := startRun("Building again.", factory.Usage{InputTokens: 100, CacheReadTokens: 1_000})
 	if err := f.store.SetPullRequest(t.Context(), retry, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
@@ -163,7 +162,7 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), retry, done, built, factory.Arrival{Station: built.Next}, at); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
-	review := startRun("Reviewing.", run.Usage{InputTokens: 1, CacheCreationTokens: 400, OutputTokens: 1})
+	review := startRun("Reviewing.", factory.Usage{InputTokens: 1, CacheCreationTokens: 400, OutputTokens: 1})
 	if _, err := f.store.EndRun(t.Context(), review, factory.RunDone, "", at); err != nil {
 		t.Fatalf("end review: %v", err)
 	}
