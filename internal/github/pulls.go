@@ -681,3 +681,31 @@ func statusMessage(detail string) string {
 	}
 	return detail
 }
+
+// UpdateAnswer is how GitHub answered an update of a PR's branch: 202 Accepted when it took it on, else the HTTP status
+// and GitHub's message of its refusal.
+type UpdateAnswer struct {
+	Status  int
+	Message string
+}
+
+// UpdatePullRequestBranch asks GitHub to merge the base of pull request number of repo (owner/repo) into its head
+// branch, only if its head is still expectedHeadSHA. GitHub does the update in the background after answering 202.
+// GitHub's refusal, such as 422 for a head that moved, is an answer, not an error; the error is a request that got no
+// answer.
+func (c *Client) UpdatePullRequestBranch(ctx context.Context, repo string, number int, expectedHeadSHA string,
+) (UpdateAnswer, error) {
+	request := struct {
+		ExpectedHeadSHA string `json:"expected_head_sha"`
+	}{ExpectedHeadSHA: expectedHeadSHA}
+	_, err := c.send(ctx, http.MethodPut,
+		c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number)+"/update-branch", request, nil)
+	// send counts only 200, 201 and 204 as success, so GitHub's 202 arrives as a StatusError.
+	if status := (*StatusError)(nil); errors.As(err, &status) {
+		return UpdateAnswer{Status: status.Code, Message: statusMessage(status.Detail)}, nil
+	}
+	if err != nil {
+		return UpdateAnswer{}, fmt.Errorf("update the branch of PR #%d in %s: %w", number, repo, err)
+	}
+	return UpdateAnswer{Status: http.StatusOK}, nil
+}

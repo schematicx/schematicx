@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -28,7 +30,9 @@ import (
 // path in hangs gets no answer until the client gives up on it, and one for a path in hangsAfterMerge does so once a
 // merge was asked. A merge answered with a 5xx still merges pull when appliedBehind5xx is set. A merge is never
 // answered when mergeLost is set: mergeApplied merges pull first, mergeClosed closes
-// it without merging and mergeIgnored leaves it.
+// it without merging and mergeIgnored leaves it. Each update of PR #5's branch is recorded with its body. The nth is
+// answered with the nth of updateReplies while they last; otherwise it is answered 202 and gives pull the new head
+// upd<n>, mergeable and clean, with no check runs on it yet.
 type mergeGitHub struct {
 	mu               sync.Mutex
 	hangs            map[string]bool
@@ -50,6 +54,9 @@ type mergeGitHub struct {
 	checksDown bool
 	requests   []string
 	puts       []map[string]string
+	// updates are the bodies of the updates of PR #5's branch, in order.
+	updates       []map[string]string
+	updateReplies []updateReply
 	// threads is the GraphQL answer to a review-threads read, one with no threads when "", and a 500 when threadsDown.
 	threads     string
 	threadsDown bool
@@ -70,6 +77,16 @@ const (
 	mergeClosed
 	mergeIgnored
 )
+
+// updateReply is GitHub's answer to an update of PR #5's branch, its status and message, with pushed, when set, the
+// head a push moved the PR to before the update arrived, which conflicts with the base when conflicts is set. A zero
+// status is the update answered 202 as usual.
+type updateReply struct {
+	status    int
+	message   string
+	pushed    string
+	conflicts bool
+}
 
 // mergeReply is GitHub's answer to a merge: its status and message.
 type mergeReply struct {
@@ -96,6 +113,8 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	g.mu.Unlock()
 	if hang {
+		// The server notices the client giving up only once the request body has been read.
+		_, _ = io.Copy(io.Discard, r.Body)
 		<-r.Context().Done()
 		return
 	}
@@ -132,6 +151,32 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"merged": reply.status == http.StatusOK, "message": reply.message, "sha": "merged1",
 		})
+		return
+	case "/repos/acme/widgets/pulls/5/update-branch":
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		g.updates = append(g.updates, body)
+		if n := len(g.updates); n <= len(g.updateReplies) && g.updateReplies[n-1].status != 0 {
+			reply := g.updateReplies[n-1]
+			if reply.pushed != "" && g.pull != nil {
+				g.pull["head"] = map[string]any{"sha": reply.pushed, "ref": branch}
+				g.checkRuns, g.checkReads = nil, 0
+			}
+			if reply.conflicts && g.pull != nil {
+				g.pull["mergeable"], g.pull["mergeable_state"] = false, "dirty"
+			}
+			w.WriteHeader(reply.status)
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": reply.message})
+			return
+		}
+		if g.pull != nil {
+			made := fmt.Sprintf("upd%d", len(g.updates))
+			g.pull["head"] = map[string]any{"sha": made, "ref": branch}
+			g.pull["mergeable"], g.pull["mergeable_state"] = true, "clean"
+		}
+		g.checkRuns, g.checkReads = nil, 0
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"message":"Updating pull request branch.","url":"https://github.com/acme/widgets/pull/5"}`))
 		return
 	case "/graphql":
 		if g.threadsDown {
@@ -215,6 +260,26 @@ func (g *mergeGitHub) mergesAsked() []map[string]string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]map[string]string(nil), g.puts...)
+}
+
+func (g *mergeGitHub) updatesAsked() []map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]map[string]string(nil), g.updates...)
+}
+
+// setCheckRuns makes runs the answers to the next reads of the head's check runs, as checkRuns is.
+func (g *mergeGitHub) setCheckRuns(runs ...[]map[string]any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.checkRuns, g.checkReads = runs, 0
+}
+
+// setPullField sets PR #5's field key to value.
+func (g *mergeGitHub) setPullField(key string, value any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pull[key] = value
 }
 
 func (g *mergeGitHub) commentsPosted() []string {

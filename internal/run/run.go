@@ -297,6 +297,8 @@ const (
 	EventSkipped           = "skipped"
 	EventSessionNotResumed = "session_not_resumed"
 	EventNoSubTasks        = "no_sub_tasks"
+	// EventBranchUpdated records that GitHub accepted merge_pr's request to update a behind PR's branch from its head Head.
+	EventBranchUpdated = "branch_updated"
 )
 
 // EventData is an event entry's data: what happened that a held work item waited for, the PR it happened to, if any,
@@ -309,6 +311,8 @@ type EventData struct {
 	Unreported bool `json:"unreported,omitempty"`
 	// Station is the station a skipped event passed over.
 	Station string `json:"station,omitempty"`
+	// Head is the PR's head before the update a branch_updated event records.
+	Head string `json:"head,omitempty"`
 }
 
 // The actions a subissue entry records.
