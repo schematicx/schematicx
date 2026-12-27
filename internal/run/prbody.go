@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -67,7 +68,7 @@ func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 }
 
 func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
-	claude, err := r.claudeProgram()
+	claude, err := agentcli.ClaudeProgram(r.ClaudeCommand)
 	if err != nil {
 		return "", fmt.Errorf("find claude: %w", err)
 	}
@@ -90,7 +91,7 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = in.worktree
-	cmd.Env = withoutEnv(os.Environ(), r.TokenEnvs...)
+	cmd.Env = agentcli.WithoutEnv(os.Environ(), r.TokenEnvs...)
 	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = process.DrainDelay
 	out, err := cmd.Output()
