@@ -9,14 +9,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // startDueStations starts one work item for each due tick of each station's schedule on each repo it serves. Recreates
 // AgentsScheduler.startDueStations and ScheduledWorkItems.startScheduled of the Kotlin engine. A failure on one
 // station and repo is in the returned error and the others carry on.
-func (p *Poller) startDueStations(ctx context.Context, def *definition.Definition) error {
+func (p *Poller) startDueStations(ctx context.Context, def *factory.Definition) error {
 	var errs []error
 	for _, f := range def.Factories {
 		for _, st := range f.Stations {
@@ -45,7 +44,7 @@ func (p *Poller) startDueStations(ctx context.Context, def *definition.Definitio
 // tick starts st's work item on repo when its schedule has run since the stored tick. The tick is stored before the
 // item is started, so a failure or restart in between skips that tick rather than starting it twice. It only reads and
 // writes the store, so it can run inside the poller's Admit.
-func (p *Poller) tick(ctx context.Context, f definition.Factory, st definition.Station, cron factory.Cron,
+func (p *Poller) tick(ctx context.Context, f factory.Factory, st factory.Station, cron factory.Cron,
 	repo string,
 ) error {
 	now := p.now()

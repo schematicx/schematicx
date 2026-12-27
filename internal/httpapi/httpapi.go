@@ -19,6 +19,7 @@ import (
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/connection"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
@@ -401,7 +402,7 @@ func (a *api) listWorkItems(w http.ResponseWriter, r *http.Request) {
 }
 
 // workItemsSnapshot is GET /api/work-items's body, with only the items of factory when factory is not empty.
-func (a *api) workItemsSnapshot(ctx context.Context, factory string) (workItemsResponse, error) {
+func (a *api) workItemsSnapshot(ctx context.Context, factoryKey string) (workItemsResponse, error) {
 	stored, err := a.store.ListWorkItemsWithRuns(ctx)
 	if err != nil {
 		return workItemsResponse{}, fmt.Errorf("list work items: %w", err)
@@ -409,7 +410,7 @@ func (a *api) workItemsSnapshot(ctx context.Context, factory string) (workItemsR
 	now := a.now()
 	items := make([]workItemWire, 0, len(stored))
 	for _, item := range stored {
-		if factory != "" && item.Item.Factory != factory {
+		if factoryKey != "" && item.Item.Factory != factoryKey {
 			continue
 		}
 		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking}, item.PR, now)
@@ -585,7 +586,7 @@ func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
 	if len(agents) == 0 {
 		return []agentWire{{
 			Station: item.Station, Number: 1, Status: string(run.Running), StartedAt: formatTime(item.CreatedAt),
-			Provider: definition.ProviderClaude,
+			Provider: factory.ProviderClaude,
 		}}
 	}
 	wires := make([]agentWire, 0, len(agents))
@@ -645,7 +646,7 @@ func toRunWire(shown *run.Run, entries []run.Entry, now time.Time) (runWire, err
 // providerOf is the CLI r's agent ran on; a run stored without one, or not stored yet, ran on claude.
 func providerOf(r *run.Run) string {
 	if r.Provider == "" {
-		return definition.ProviderClaude
+		return factory.ProviderClaude
 	}
 	return r.Provider
 }

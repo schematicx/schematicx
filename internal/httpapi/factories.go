@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
@@ -74,7 +74,7 @@ type factoryMapResponse struct {
 // asked then. When GitHub cannot be read every pendingEdits is [] and the failure is logged, so the factories are still
 // listed.
 func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
-	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y definition.Factory) int {
+	factories := slices.SortedFunc(slices.Values(a.workItems.Definition.Current().Factories), func(x, y factory.Factory) int {
 		return cmp.Compare(x.Key, y.Key)
 	})
 	pending, err := a.workItems.Editor.PendingEdits(r.Context())
@@ -104,12 +104,12 @@ func (a *api) listFactories(w http.ResponseWriter, r *http.Request) {
 // the running and queued agents spawned at it for those work items. An unknown key answers 404.
 func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 	factories := a.workItems.Definition.Current().Factories
-	i := slices.IndexFunc(factories, func(f definition.Factory) bool { return f.Key == r.PathValue("key") })
+	i := slices.IndexFunc(factories, func(f factory.Factory) bool { return f.Key == r.PathValue("key") })
 	if i < 0 {
 		a.writeError(w, r, http.StatusNotFound, "no such factory")
 		return
 	}
-	factory := factories[i]
+	found := factories[i]
 	stored, err := a.store.ListWorkItemsWithRuns(r.Context())
 	if err != nil {
 		a.internalError(w, r, err)
@@ -118,7 +118,7 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	items := []workItemWire{}
 	for _, item := range stored {
-		if workitem.NormalLetter(item.Item.Letter) != workitem.NormalLetter(factory.Letter) {
+		if workitem.NormalLetter(item.Item.Letter) != workitem.NormalLetter(found.Letter) {
 			continue
 		}
 		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking}, item.PR, now)
@@ -126,24 +126,24 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 			items = append(items, wire)
 		}
 	}
-	spawned, err := a.store.CountLiveSpawns(r.Context(), factory.Letter)
+	spawned, err := a.store.CountLiveSpawns(r.Context(), found.Letter)
 	if err != nil {
 		a.internalError(w, r, err)
 		return
 	}
-	stations := make([]mapStationWire, 0, len(factory.Stations))
-	for _, st := range factory.Stations {
+	stations := make([]mapStationWire, 0, len(found.Stations))
+	for _, st := range found.Stations {
 		stations = append(stations, mapStationWire{
 			Name: st.Name, Title: workitem.StationTitle(st.Name), Kind: st.Kind(), WaitsFor: st.WaitsFor,
 			StartsOn: toStartsOnWire(st.StartsOn), Spawned: spawned[st.Name],
 		})
 	}
 	edges := []mapEdgeWire{}
-	for _, e := range factory.Edges() {
+	for _, e := range found.Edges() {
 		edges = append(edges, mapEdgeWire{From: e.From, To: e.To, Outcome: e.Outcome, Kind: e.Kind})
 	}
 	a.writeJSON(w, r, http.StatusOK, factoryMapResponse{
-		Key: factory.Key, Name: factory.Name, Letter: factory.Letter, Color: factory.Color,
+		Key: found.Key, Name: found.Name, Letter: found.Letter, Color: found.Color,
 		Stations: stations, Edges: edges, WorkItems: items,
 	})
 }
@@ -184,7 +184,7 @@ func (a *api) factoryStations(w http.ResponseWriter, r *http.Request) {
 	}
 	var model string
 	factories := a.workItems.Definition.Current().Factories
-	if i := slices.IndexFunc(factories, func(f definition.Factory) bool { return f.Key == key }); i >= 0 {
+	if i := slices.IndexFunc(factories, func(f factory.Factory) bool { return f.Key == key }); i >= 0 {
 		model = factories[i].Model
 	}
 	a.writeJSON(w, r, http.StatusOK, factoryStationsResponse{
@@ -192,7 +192,7 @@ func (a *api) factoryStations(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func toStartsOnWire(s definition.StartsOn) *startsOnWire {
+func toStartsOnWire(s factory.StartsOn) *startsOnWire {
 	if s.IsZero() {
 		return nil
 	}

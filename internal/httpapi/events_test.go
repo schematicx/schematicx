@@ -17,6 +17,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
@@ -110,14 +111,14 @@ func streamContext(t *testing.T) (context.Context, context.CancelFunc) {
 // recorded successful stream one line every 50ms.
 func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) {
 	t.Helper()
-	return newStreamRunnerOf(t, f, definition.Station{
-		Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End},
+	return newStreamRunnerOf(t, f, factory.Station{
+		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End},
 		Prompt: "Build it.",
 	})
 }
 
 // newStreamRunnerOf is newStreamRunner with stations as gizmo's stations, the first being implement.
-func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) (runner *run.Runner, gate string) {
+func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (runner *run.Runner, gate string) {
 	t.Helper()
 	clone, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{
@@ -150,7 +151,7 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...definition.Station) 
 	runner = f.runner
 	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
 	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
-	runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+	runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
 	}}})
 	runner.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}
@@ -243,11 +244,11 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude before printing
 	f := newServer(t)
 	runner, gate := newStreamRunnerOf(t, f,
-		definition.Station{
-			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"},
+		factory.Station{
+			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
 		},
-		definition.Station{Name: "review", Next: definition.Next{Station: run.End}, Prompt: "Review it."},
+		factory.Station{Name: "review", Next: factory.Next{Station: run.End}, Prompt: "Review it."},
 	)
 	ran := make(chan error, 1)
 	go func() { ran <- runner.RunOnce(t.Context()) }()

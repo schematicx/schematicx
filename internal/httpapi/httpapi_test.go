@@ -24,6 +24,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
@@ -952,9 +953,9 @@ func newPollingServer(t *testing.T) pollingServer {
 	gh := httptest.NewServer(fake)
 	t.Cleanup(gh.Close)
 	poller := &workitem.Poller{
-		Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+		Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 			Key: "gizmo", Letter: "G",
-			Stations: []definition.Station{{Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}}},
+			Stations: []factory.Station{{Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}}},
 		}}}),
 		Repos:  []string{"acme/widgets"},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),

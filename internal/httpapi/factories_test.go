@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
@@ -80,12 +81,12 @@ func newFactoriesServer(t *testing.T) fixture {
 	if err != nil {
 		t.Fatalf("read examples/full: %v", err)
 	}
-	assembly := definition.Factory{
+	assembly := factory.Factory{
 		Key: "assembly", Name: "Assembly", Letter: "A", Color: "oklch(0.7 0.1 30)", Description: "Puts parts together.",
-		Stations: []definition.Station{{Name: "fit", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End}}},
+		Stations: []factory.Station{{Name: "fit", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End}}},
 	}
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: append(def.Factories, assembly)})
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: append(def.Factories, assembly)})
 	workItems.Editor = factoryedit.New(copyFullExample(t), nil, nil, nil, "", nil)
 	return newServerWith(t, workItems)
 }
@@ -137,16 +138,16 @@ func TestListFactories_NamesEachFactorysStationsWithTheirKindInDefinitionOrder(t
 	t.Parallel()
 
 	// Given a session and a factory whose stations are the agent station review, the wait station sign_off, then build
-	shop := definition.Factory{
+	shop := factory.Factory{
 		Key: "shop", Name: "Shop", Letter: "S", Color: "oklch(0.7 0.1 30)",
-		Stations: []definition.Station{
-			{Name: "review", Prompt: "Review it.", Next: definition.Next{Station: "sign_off"}},
-			{Name: "sign_off", WaitsFor: "person_approval", Next: definition.Next{Station: run.End}},
-			{Name: "build", Prompt: "Build it.", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
+		Stations: []factory.Station{
+			{Name: "review", Prompt: "Review it.", Next: factory.Next{Station: "sign_off"}},
+			{Name: "sign_off", WaitsFor: "person_approval", Next: factory.Next{Station: run.End}},
+			{Name: "build", Prompt: "Build it.", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"}},
 		},
 	}
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{shop}})
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{shop}})
 	workItems.Editor = factoryedit.New(copyFullExample(t), nil, nil, nil, "", nil)
 	f := newServerWith(t, workItems)
 

@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -25,9 +26,9 @@ const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
 func newMCPServer(t *testing.T) fixture {
 	t.Helper()
 	f := newServer(t)
-	f.runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+	f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G",
-		Stations: []definition.Station{{Name: "implement", Tools: []definition.Tool{{Name: "Edit"}}}},
+		Stations: []factory.Station{{Name: "implement", Tools: []factory.Tool{{Name: "Edit"}}}},
 	}}})
 	insertWorkItem(t, f.store, workitem.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
@@ -236,7 +237,7 @@ func TestMCP_ToolsListOffersFetchDesignAtAStationThatListsIt(t *testing.T) {
 
 	// Given a running run with an MCP token at a station that lists Edit and fetch_design
 	f := newMCPServer(t)
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
 
 	// When listing the tools
 	reply := call(t, f, "tools/list", "")
@@ -470,12 +471,12 @@ func TestMCP_ToolsListOffersCommentPROnlyAtAStationThatListsIt(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name  string
-		tools []definition.Tool
+		tools []factory.Tool
 		want  []string
 	}{
-		{name: "not listed", tools: []definition.Tool{{Name: "Edit"}}, want: []string{"report", "finish"}},
+		{name: "not listed", tools: []factory.Tool{{Name: "Edit"}}, want: []string{"report", "finish"}},
 		{
-			name: "listed", tools: []definition.Tool{{Name: "Edit"}, {Name: "comment_pr"}},
+			name: "listed", tools: []factory.Tool{{Name: "Edit"}, {Name: "comment_pr"}},
 			want: []string{"report", "finish", "comment_pr"},
 		},
 	}

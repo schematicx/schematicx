@@ -7,6 +7,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestRead_AcceptsEachProvider(t *testing.T) {
@@ -38,27 +39,27 @@ func TestRead_AcceptsEachProvider(t *testing.T) {
 
 func TestStation_RunsOnClaudeWhenNoProviderIsSet(t *testing.T) {
 	// Given a station with no provider
-	station := definition.Station{}
+	station := factory.Station{}
 
 	// When asking what it runs on
 	got := station.RunsOn()
 
 	// Then it is claude
-	if got != definition.ProviderClaude {
-		t.Errorf("RunsOn() = %q, want %q", got, definition.ProviderClaude)
+	if got != factory.ProviderClaude {
+		t.Errorf("RunsOn() = %q, want %q", got, factory.ProviderClaude)
 	}
 }
 
 func TestStation_RunsOnTheProviderItSets(t *testing.T) {
 	// Given a station with provider codex
-	station := definition.Station{Provider: "codex"}
+	station := factory.Station{Provider: "codex"}
 
 	// When asking what it runs on
 	got := station.RunsOn()
 
 	// Then it is codex
-	if got != definition.ProviderCodex {
-		t.Errorf("RunsOn() = %q, want %q", got, definition.ProviderCodex)
+	if got != factory.ProviderCodex {
+		t.Errorf("RunsOn() = %q, want %q", got, factory.ProviderCodex)
 	}
 }
 

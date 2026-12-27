@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -63,7 +63,7 @@ func (a *api) getUsage(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	factories := definition.ByKey(a.workItems.Definition.Current().Factories)
+	factories := factory.ByKey(a.workItems.Definition.Current().Factories)
 	body := usageResponse{
 		Factories:    make([]usageFactoryWire, 0, len(factories)),
 		PullRequests: make([]usagePRWire, 0, len(prs)),
@@ -79,8 +79,8 @@ func (a *api) getUsage(w http.ResponseWriter, r *http.Request) {
 			ChangedLines: pr.Size.ChangedLines, Tokens: usage.WeightedByStation(pr.Tokens),
 		}
 		if item := pr.WorkItem; item != nil {
-			ref, factory := workitem.Ref(item.Letter, item.Number), item.Factory
-			wire.Ref, wire.Factory = &ref, &factory
+			ref, factoryKey := workitem.Ref(item.Letter, item.Number), item.Factory
+			wire.Ref, wire.Factory = &ref, &factoryKey
 		}
 		body.PullRequests = append(body.PullRequests, wire)
 	}

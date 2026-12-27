@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -115,11 +116,11 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude, and a stream open on it
 	f := newServer(t)
 	runner, gate := newStreamRunnerOf(t, f,
-		definition.Station{
-			Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"},
+		factory.Station{
+			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
 		},
-		definition.Station{Name: "review", Next: definition.Next{Station: run.End}, Prompt: "Review it."},
+		factory.Station{Name: "review", Next: factory.Next{Station: run.End}, Prompt: "Review it."},
 	)
 	movedAt := make(chan time.Time, 1)
 	all, unsubscribe := f.events.SubscribeAll()
@@ -285,9 +286,9 @@ func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(
 	createdAt := make(chan time.Time, 1)
 	poller := &workitem.Poller{
 		Tracker: labelledIssues{}, Trust: trustEveryone{}, Store: f.store, Repos: []string{"acme/widgets"},
-		Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{{
-			Key: "gizmo", Letter: "G", Stations: []definition.Station{{
-				Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End},
+		Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+			Key: "gizmo", Letter: "G", Stations: []factory.Station{{
+				Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End},
 			}},
 		}}}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.clock.now,

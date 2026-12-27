@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestRead_ReadsAStationsSkipWithItsConditionsAndTarget(t *testing.T) {
@@ -21,7 +22,7 @@ func TestRead_ReadsAStationsSkipWithItsConditionsAndTarget(t *testing.T) {
 	}
 
 	// Then the station's skip holds the condition and the target
-	want := &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review"}
+	want := &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review"}
 	if diff := cmp.Diff(want, got.Skip); diff != "" {
 		t.Errorf("skip (-want +got):\n%s", diff)
 	}
@@ -38,7 +39,7 @@ func TestRead_ReadsSkipConditionsAMergeKeyBringsIn(t *testing.T) {
 	}
 
 	// Then the skip holds the merged condition
-	want := &definition.Skip{When: &definition.Requires{ChecksPassed: true}, To: "review"}
+	want := &factory.Skip{When: &factory.Requires{ChecksPassed: true}, To: "review"}
 	if diff := cmp.Diff(want, got.Skip); diff != "" {
 		t.Errorf("skip (-want +got):\n%s", diff)
 	}
@@ -123,7 +124,7 @@ func TestCheckIdentities_RefusesASkipApprovedNameThatIsNeitherAnIdentityNorAnOut
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	def := definition.Definition{Factories: []definition.Factory{{Key: "minimal", Stations: []definition.Station{station}}}}
+	def := factory.Definition{Factories: []factory.Factory{{Key: "minimal", Stations: []factory.Station{station}}}}
 
 	// When checking its identities against altair
 	problems := definition.CheckIdentities(def, []string{"altair"}, nil)

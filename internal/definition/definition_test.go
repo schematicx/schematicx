@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestRead_ReadsTheMinimalExample(t *testing.T) {
@@ -23,17 +24,17 @@ func TestRead_ReadsTheMinimalExample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	want := definition.Definition{Factories: []definition.Factory{{
+	want := factory.Definition{Factories: []factory.Factory{{
 		Key:    "minimal",
 		Name:   "Minimal",
 		Letter: "M",
 		Color:  "oklch(0.68 0.12 230)",
 		// The default, as the example leaves subissue_done_label out
 		SubissueDoneLabel: "factory:subissue-done",
-		Stations: []definition.Station{{
+		Stations: []factory.Station{{
 			Name:     "answer",
-			StartsOn: definition.StartsOn{Label: "ready"},
-			Next:     definition.Next{Station: "end"},
+			StartsOn: factory.StartsOn{Label: "ready"},
+			Next:     factory.Next{Station: "end"},
 			Prompt:   "Read the issue and answer it in a short summary.\n",
 		}},
 	}}}
@@ -81,7 +82,7 @@ The prompt.
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	want := definition.Definition{Factories: []definition.Factory{{
+	want := factory.Definition{Factories: []factory.Factory{{
 		Key:               "feature",
 		Name:              "Feature",
 		Letter:            "F",
@@ -90,25 +91,25 @@ The prompt.
 		Model:             "claude-opus-5-5",
 		SubissueDoneLabel: "done-x",
 		PRSummary:         "Summarise the PR.\n",
-		Stations: []definition.Station{
+		Stations: []factory.Station{
 			{
 				Name:   "merge",
-				Next:   definition.Next{Station: "end"},
+				Next:   factory.Next{Station: "end"},
 				Prompt: "Merge it.\n",
 			},
 			{
 				Name: "review",
-				StartsOn: definition.StartsOn{
+				StartsOn: factory.StartsOn{
 					Label:    "ready",
 					Schedule: "@hourly",
 					Repos:    []string{"owner/repo"},
 					Manual:   true,
 				},
-				Tools: []definition.Tool{
+				Tools: []factory.Tool{
 					{Name: "Bash"},
-					{Name: "create_issue", Settings: definition.ToolSettings{MaxOpen: 3, Approval: "none", Into: "feature"}},
+					{Name: "create_issue", Settings: factory.ToolSettings{MaxOpen: 3, Approval: "none", Into: "feature"}},
 				},
-				Next:      definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},
+				Next:      factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},
 				WaitsFor:  "pr_merged",
 				Spawns:    []string{"merge"},
 				Context:   "resume",

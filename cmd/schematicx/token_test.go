@@ -18,6 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -98,7 +99,7 @@ func serveRouter(t *testing.T, home string) string {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	runner := &agentrun.Runner{Store: s}
 	server.Config.Handler = httpapi.New(logger, s, &agentrun.Events{}, server.Listener.Addr().String(), 90, time.Now,
-		workItemsSettings(config.Config{}, definition.Fixed(definition.Definition{})), runner, runner, runner)
+		workItemsSettings(config.Config{}, definition.Fixed(factory.Definition{})), runner, runner, runner)
 	server.Start()
 	t.Cleanup(server.Close)
 	return server.URL

@@ -21,6 +21,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
@@ -113,8 +114,8 @@ func workItemsSettings(cfg config.Config, def *definition.Holder) httpapi.WorkIt
 	}
 }
 
-func triggerLabels(def definition.Definition) (factoryLabel, trigger string) {
-	factories := slices.SortedFunc(slices.Values(def.Factories), func(a, b definition.Factory) int {
+func triggerLabels(def factory.Definition) (factoryLabel, trigger string) {
+	factories := slices.SortedFunc(slices.Values(def.Factories), func(a, b factory.Factory) int {
 		return strings.Compare(a.Key, b.Key)
 	})
 	for _, f := range factories {

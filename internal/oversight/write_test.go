@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -30,7 +31,7 @@ func TestWriteTool_RunsItsActionToTheEndWhenTheCallerGoesAway(t *testing.T) {
 	// Given a retry during which the caller's context is cancelled
 	callCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	tools := oversight.New(listed{}, definition.Fixed(definition.Definition{}), nil, cancellingRunner{cancel: cancel},
+	tools := oversight.New(listed{}, definition.Fixed(factory.Definition{}), nil, cancellingRunner{cancel: cancel},
 		time.Now).For("My laptop", []string{"retry"})
 
 	// When retry is called
@@ -44,7 +45,7 @@ func TestWriteTool_RunsItsActionToTheEndWhenTheCallerGoesAway(t *testing.T) {
 
 // pauseTools is the pause and resume tools over runner, given to the connection ops, with the clock at.
 func pauseTools(runner *run.Runner, at time.Time) oversight.ToolSet {
-	return oversight.New(listed{}, definition.Fixed(definition.Definition{}), nil, runner, func() time.Time { return at }).
+	return oversight.New(listed{}, definition.Fixed(factory.Definition{}), nil, runner, func() time.Time { return at }).
 		For("ops", []string{"pause", "resume"})
 }
 
