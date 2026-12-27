@@ -276,3 +276,220 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTime(t *testing.T) {
 		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
 	}
 }
+
+// raceReply is GitHub's refusal of an update pinned to a head that a push to the branch moved to push1 meanwhile.
+var raceReply = updateReply{
+	status: http.StatusUnprocessableEntity, message: "expected head sha didn't match current head ref.", pushed: "push1",
+}
+
+func TestMergePR_DoesNotOverwriteAPushThatCameInBeforeTheUpdate(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 at head abc, behind its base, and a push moving it to push1, up to date, before merge_pr's update
+	gh := &mergeGitHub{updateReplies: []updateReply{raceReply}}
+	f := behindFixture(t, gh)
+
+	// When the agent calls merge_pr, the checks on push1 run and then pass, and G-1's next agent calls merge_pr
+	held := mergeRunOnce(t, f)
+	gh.setPullField("mergeable_state", "clean")
+	gh.setCheckRuns([]map[string]any{checkRun("build", "in_progress", "")})
+	checkWaits(t, f.runner)
+	whileRunning := detail(t, f.store)
+	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+	checkWaits(t, f.runner)
+	answer := mergeRunOnce(t, f)
+
+	// Then the first merge_pr held G-1 without merging, it stayed held while push1's checks ran, and the next merge_pr
+	// merged push1 pinned to it after the one refused update
+	wantHold := "a push moved pull request #5's head to push1 before merge_pr could update its branch, so GitHub did " +
+		"not update it; the checks on that head have to finish first. The run is over and the work item waits until " +
+		"GitHub has finished, then merge runs again: end your turn without another tool call. Do not work around this."
+	if !held.IsError || held.Content[0].Text != wantHold {
+		t.Errorf("first answer = %+v, want the error %q", held, wantHold)
+	}
+	if whileRunning.WaitFor != run.WaitPRSettled {
+		t.Errorf("G-1 waits for %q while push1's checks run, want pr_settled", whileRunning.WaitFor)
+	}
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "push1"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]map[string]string{{"expected_head_sha": "abc"}}, gh.updatesAsked()); diff != "" {
+		t.Errorf("updates asked (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergePR_SendsAConflictWithTheBaseWhereAConflictGoesToday(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]updateReply{
+		"the update refused for a merge conflict": {
+			status: http.StatusUnprocessableEntity, message: "merge conflict between base and head",
+		},
+		"a pushed head that conflicts": {
+			status: raceReply.status, message: raceReply.message, pushed: "push1", conflicts: true,
+		},
+	}
+	for name, reply := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given PR #5 at head abc, behind its base, and GitHub answering its update as the case says
+			gh := &mergeGitHub{updateReplies: []updateReply{reply}}
+			f := behindFixture(t, gh)
+
+			// When the agent calls merge_pr
+			answer := mergeRunOnce(t, f)
+
+			// Then it is refused for the conflict, nothing merged, and G-1 is not held, so its agent picks the exit
+			want := "pull request #5 cannot be merged now: it has conflicts with its base. Do not work around this."
+			if !answer.IsError || answer.Content[0].Text != want {
+				t.Errorf("answer = %+v, want the error %q", answer, want)
+			}
+			if len(gh.mergesAsked()) != 0 {
+				t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+			}
+			if d := detail(t, f.store); d.WaitFor != "" {
+				t.Errorf("G-1 waits for %q, want no wait", d.WaitFor)
+			}
+		})
+	}
+}
+
+func TestCheckWaits_SendsAnUpdatedPullRequestThatConflictsWithItsBaseWhereAConflictGoesToday(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held after merge_pr updated PR #5's behind branch, and GitHub then reporting the PR as conflicting
+	gh := &mergeGitHub{}
+	f := behindFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPullField("mergeable", false)
+	gh.setPullField("mergeable_state", "dirty")
+
+	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.runner)
+	data := heldEvent(t, f)
+	answer := mergeRunOnce(t, f)
+
+	// Then the hold ended with the conflict event of PR #5 and led back to implement under a second agent, whose
+	// merge_pr is refused for the conflict and merges nothing
+	want := map[string]any{"event": "conflict", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if implement := implementVisits(t, f); len(implement) != 2 || implement[0].Next != "implement" ||
+		implement[1].Number != 2 {
+		t.Errorf("implement visits = %+v, want the held one leading back to implement and a second agent", implement)
+	}
+	wantAnswer := "pull request #5 cannot be merged now: it has conflicts with its base. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != wantAnswer {
+		t.Errorf("answer = %+v, want the error %q", answer, wantAnswer)
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
+
+func TestMergePR_SaysWhyGitHubRefusedTheUpdate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		reply updateReply
+		want  string
+	}{
+		{
+			reply: updateReply{status: http.StatusForbidden, message: "Resource not accessible by integration"},
+			want:  "403 Resource not accessible by integration",
+		},
+		{reply: updateReply{status: http.StatusNotFound, message: "Not Found"}, want: "404 Not Found"},
+		{
+			reply: updateReply{status: http.StatusUnprocessableEntity, message: "Validation Failed"},
+			want:  "422 Validation Failed",
+		},
+		{reply: updateReply{status: http.StatusBadGateway, message: "Server Error"}, want: "502 Server Error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			t.Parallel()
+
+			// Given PR #5 at head abc, behind its base, and GitHub refusing its update as the case says
+			gh := &mergeGitHub{updateReplies: []updateReply{tt.reply}}
+			f := behindFixture(t, gh)
+
+			// When the agent calls merge_pr
+			answer := mergeRunOnce(t, f)
+
+			// Then it is refused with GitHub's status and message, nothing merged, and G-1 is not held
+			want := "pull request #5 was not updated: GitHub refused the update: " + tt.want + "; nothing was merged. " +
+				"Do not work around this."
+			if !answer.IsError || answer.Content[0].Text != want {
+				t.Errorf("answer = %+v, want the error %q", answer, want)
+			}
+			if len(gh.mergesAsked()) != 0 {
+				t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+			}
+			if d := detail(t, f.store); d.WaitFor != "" {
+				t.Errorf("G-1 waits for %q, want no wait", d.WaitFor)
+			}
+		})
+	}
+}
+
+func TestMergePR_SaysGitHubGaveNoAnswerToTheUpdate(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 at head abc, behind its base, and GitHub never answering its update within the 50ms request limit
+	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5/update-branch": true}}
+	f := behindFixture(t, gh)
+	f.runner.GitHubRequestTimeout = 50 * time.Millisecond
+
+	// When the agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then it is refused saying GitHub gave no answer to the update, and nothing merged
+	want := "pull request #5 was not updated: GitHub gave no answer to the update of its branch within 50ms; nothing " +
+		"was merged. Call merge_pr again, which reads the PR first. Do not work around this."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
+
+func TestMergePR_FailsTheRunAfterTheBaseMovedThreeTimesInARow(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 behind its base, updated by three merge_prs in a row, the base moving again after the checks passed
+	// on each updated head
+	gh := &mergeGitHub{}
+	f := behindFixture(t, gh)
+	for range 3 {
+		mergeRunOnce(t, f)
+		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+		checkWaits(t, f.runner)
+		gh.setPullField("mergeable_state", "behind")
+	}
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then the run failed naming the moving base, no fourth update was asked, and nothing merged
+	want := "the base of pull request #5 moved 3 times in a row while the checks ran on its updated branch, so " +
+		"merge_pr does not update it again"
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
+	}
+	if !answer.IsError {
+		t.Errorf("answer = %+v, want an error", answer)
+	}
+	if n := len(gh.updatesAsked()); n != 3 {
+		t.Errorf("updates asked = %v, want three", gh.updatesAsked())
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
