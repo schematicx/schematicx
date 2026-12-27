@@ -300,7 +300,7 @@ A plan station splits a work item into tasks filed as GitHub sub-issues of its i
 
 `skip_subissue` takes a sub-issue's `number` and a `reason`, comments `Skipped: <reason>` on it with a marker naming the work item, and closes it as not planned, so it counts as skipped. A merged sub-issue is refused; a skipped one is answered as already skipped.
 
-**Finish checks.** At a station listing `create_subissue`, `finish` is refused until the issue has at least one sub-issue. At a station listing `start_subissue`, `finish` is refused while a sub-issue is todo, naming each: `Sub-issues still to build: #<n>, …`. A work item without an issue is not held back by either, nor is an issue without sub-issues at a build station.
+**Finish checks.** At a station listing `create_subissue`, `finish` is refused until the issue has at least one sub-issue, unless the work item's tracker cannot create or list sub-tasks. At a station listing `start_subissue`, `finish` is refused while a sub-issue is todo, naming each: `Sub-issues still to build: #<n>, …`. A work item without an issue is not held back by either, nor is an issue without sub-issues at a build station.
 
 A plan and build pair looks like this:
 

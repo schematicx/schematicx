@@ -122,8 +122,9 @@ support it. Text the engine hands a tracker, such as a comment or a sub-task's t
 converts to its own format; GitHub shows it as it is.
 
 Not every tracker can refuse a comment posted twice, so the engine keeps its own record of the comments it posted,
-one per kind per ticket per work item, and a retried post looks there first. A listing such as Started or List may
-miss a very recent change, so a ticket left out of one is looked for again in the next.
+one per kind and text per ticket per work item, so the same comment is never posted twice, and a retried post looks
+there first. A listing such as Started or List may miss a very recent change, so a ticket left out of one is looked
+for again in the next.
 
 A work item a station's schedule started has no ticket: no ticket is read, no state set and nothing commented.
 

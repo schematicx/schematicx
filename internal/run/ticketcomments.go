@@ -3,6 +3,8 @@ package run
 import (
 	"context"
 	"fmt"
+
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // commentOnce posts markdown on the ticket with key through tracker as the run's work item's comment of kind, unless
@@ -11,6 +13,10 @@ import (
 func (s ToolSet) commentOnce(ctx context.Context, tracker TicketTracker, key, kind, markdown string) (
 	problem string, err error,
 ) {
+	// Held from the lookup to the record, so an overlapping request cannot post the same comment again; the key is apart
+	// from the work item's own lock, which is never held while a tracker is reached.
+	unlock := s.runner.lockRef("ticket comment " + workitem.Ref(s.run.Letter, s.run.Number) + " " + key)
+	defer unlock()
 	posted, err := s.runner.Store.TicketCommentPosted(ctx, s.run.ID, key, kind, markdown)
 	if err != nil {
 		return "", err

@@ -102,7 +102,8 @@ func TestGitHubClient_HasEveryExportedMethodListedAsIssueOrNonIssue(t *testing.T
 }
 
 func TestUnlistedClientMethods_FindsAnUnlistedOrMislistedMethod(t *testing.T) {
-	// Given a client with a listed issue method, an unlisted method and a non-issue-listed method calling /issues
+	// Given a client with a listed issue method, an unlisted method, a non-issue-listed method calling /issues and one
+	// wrapping the issue method
 	dir := t.TempDir()
 	writeGo(t, dir, "client.go", `package github
 type Client struct{}
@@ -110,20 +111,22 @@ func (c *Client) issueURL(repo string) string { return "/repos/" + repo + "/issu
 func (c *Client) CloseIssue() { _ = c.issueURL("o/r") }
 func (c *Client) PinIssue() {}
 func (c *Client) Sneaky() { _ = c.issueURL("o/r") }
+func (c *Client) Wrapper() { c.CloseIssue() }
 func (c *Client) Checks() { _ = "/repos/o/r/commits" }
 `)
 	writeGo(t, dir, "client_test.go", "package github\nfunc (c *Client) TestOnly() {}\n")
 
 	// When checking each method against the lists
-	found, err := unlistedClientMethods(dir, []string{"CloseIssue"}, []string{"Sneaky", "Checks"})
+	found, err := unlistedClientMethods(dir, []string{"CloseIssue"}, []string{"Sneaky", "Wrapper", "Checks"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Then the unlisted and the mislisted method are reported
+	// Then the unlisted and the mislisted methods are reported
 	want := []string{
 		"github.Client.PinIssue is neither an issue nor a non-issue method; list it in boundary_test.go",
 		"github.Client.Sneaky calls an issue endpoint but is not listed as an issue method",
+		"github.Client.Wrapper calls an issue endpoint but is not listed as an issue method",
 	}
 	if diff := cmp.Diff(want, found); diff != "" {
 		t.Errorf("reports (-want +got):\n%s", diff)
@@ -197,7 +200,8 @@ func boundaryViolations(root string, methods []string, allowed []allowedCall) ([
 }
 
 // unlistedClientMethods reports each exported method of *Client in dir's non-test files that is in neither list, and
-// each one that calls an issue endpoint, directly or through issueURL, without being in issues.
+// each one that calls an issue endpoint, directly, through issueURL or through a method in issues, without being in
+// issues.
 func unlistedClientMethods(dir string, issues, nonIssues []string) ([]string, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
@@ -220,7 +224,7 @@ func unlistedClientMethods(dir string, issues, nonIssues []string) ([]string, er
 			}
 			name := fn.Name.Name
 			switch {
-			case callsIssueEndpoint(fn) && !slices.Contains(issues, name):
+			case callsIssueEndpoint(fn, issues) && !slices.Contains(issues, name):
 				found = append(found, "github.Client."+name+" calls an issue endpoint but is not listed as an issue method")
 			case !slices.Contains(issues, name) && !slices.Contains(nonIssues, name):
 				found = append(found,
@@ -244,7 +248,7 @@ func isClientMethod(fn *ast.FuncDecl) bool {
 	return ok && ident.Name == "Client"
 }
 
-func callsIssueEndpoint(fn *ast.FuncDecl) bool {
+func callsIssueEndpoint(fn *ast.FuncDecl, issues []string) bool {
 	if fn.Body == nil {
 		return false
 	}
@@ -256,7 +260,7 @@ func callsIssueEndpoint(fn *ast.FuncDecl) bool {
 				calls = true
 			}
 		case *ast.SelectorExpr:
-			if n.Sel.Name == "issueURL" {
+			if n.Sel.Name == "issueURL" || slices.Contains(issues, n.Sel.Name) {
 				calls = true
 			}
 		}
