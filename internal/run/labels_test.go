@@ -134,7 +134,7 @@ func labelWith(t *testing.T, f fixture, labels issueLabeler, rest http.Handler) 
 	}
 	mux.Handle("/", rest)
 	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, mux)}
-	f.runner.Labels = labels
+	f.runner.Labels = github.IssueTracker{Client: githubClient(t, mux)}
 }
 
 func (f *fakeLabeler) recorded() []string {

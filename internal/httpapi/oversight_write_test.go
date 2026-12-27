@@ -298,4 +298,10 @@ func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (ti
 
 func (fakeTickets) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
 
+func (fakeTickets) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
+
+func (fakeTickets) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+	return nil, ticket.ErrUnsupported
+}
+
 func (fakeTickets) Comment(context.Context, string, string) error { return nil }
