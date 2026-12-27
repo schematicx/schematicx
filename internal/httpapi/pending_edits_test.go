@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
@@ -25,8 +26,8 @@ func pendingEditsByKey(t *testing.T, f fixture) map[string][]pendingEditWire {
 	var factories []factoryWire
 	decodeStrict(t, body, &factories)
 	byKey := map[string][]pendingEditWire{}
-	for _, factory := range factories {
-		byKey[factory.Key] = factory.PendingEdits
+	for _, f := range factories {
+		byKey[f.Key] = f.PendingEdits
 	}
 	return byKey
 }
@@ -34,12 +35,12 @@ func pendingEditsByKey(t *testing.T, f fixture) map[string][]pendingEditWire {
 // withFactory adds a factory keyed key to the served definition besides the full example's.
 func withFactory(key, letter string) func(*httpapi.WorkItems) {
 	return func(w *httpapi.WorkItems) {
-		extra := definition.Factory{
+		extra := factory.Factory{
 			Key: key, Name: key, Letter: letter, Color: "oklch(0.7 0.1 30)",
-			Stations: []definition.Station{{Name: "fit", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End}}},
+			Stations: []factory.Station{{Name: "fit", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End}}},
 		}
 		factories := append(slices.Clone(w.Definition.Current().Factories), extra)
-		w.Definition = definition.Fixed(definition.Definition{Factories: factories})
+		w.Definition = definition.Fixed(factory.Definition{Factories: factories})
 	}
 }
 

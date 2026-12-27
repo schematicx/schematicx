@@ -7,6 +7,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -14,9 +15,9 @@ import (
 func newLimitServer(t *testing.T) oauthClient {
 	t.Helper()
 	c := newOAuthServer(t)
-	c.f.runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+	c.f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Name: "Gizmo", Letter: "G",
-		Stations: []definition.Station{{Name: "implement", MaxVisits: 1, Next: definition.Next{Station: run.End}}},
+		Stations: []factory.Station{{Name: "implement", MaxVisits: 1, Next: factory.Next{Station: run.End}}},
 	}}})
 	return c
 }

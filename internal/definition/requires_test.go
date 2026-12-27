@@ -9,10 +9,11 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // readStation reads a factory with build, merge, the review station review and the station answer written with front, and returns answer.
-func readStation(t *testing.T, front string) (definition.Station, error) {
+func readStation(t *testing.T, front string) (factory.Station, error) {
 	t.Helper()
 	dir := t.TempDir()
 	writeMinimalFactory(t, dir)
@@ -27,77 +28,77 @@ func readStation(t *testing.T, front string) (definition.Station, error) {
 		}
 	}
 	t.Fatalf("no station answer in %+v", def)
-	return definition.Station{}, err
+	return factory.Station{}, err
 }
 
 func TestRead_ReadsExitsWrittenAsNamesAndAsMapsWithRequires(t *testing.T) {
 	tests := []struct {
 		name  string
 		front string
-		want  definition.Next
+		want  factory.Next
 	}{
 		{
 			name:  "outcome exits with and without requires",
 			front: "next: { done: { to: end, requires: { approved: [altair, polaris] } }, other: build }",
-			want: definition.Next{
+			want: factory.Next{
 				Outcomes: map[string]string{"done": "end", "other": "build"},
-				Requires: map[string]*definition.Requires{"done": {Approved: []string{"altair", "polaris"}}},
+				Requires: map[string]*factory.Requires{"done": {Approved: []string{"altair", "polaris"}}},
 			},
 		},
 		{
 			name:  "single exit with requires",
 			front: "next: { to: merge, requires: { approved: [altair] } }",
-			want: definition.Next{
+			want: factory.Next{
 				Station:  "merge",
-				Requires: map[string]*definition.Requires{"": {Approved: []string{"altair"}}},
+				Requires: map[string]*factory.Requires{"": {Approved: []string{"altair"}}},
 			},
 		},
 		{
 			name:  "an empty requires",
 			front: "next: { to: merge, requires: {} }",
-			want:  definition.Next{Station: "merge", Requires: map[string]*definition.Requires{"": {}}},
+			want:  factory.Next{Station: "merge", Requires: map[string]*factory.Requires{"": {}}},
 		},
 		{
 			name:  "a map exit without requires",
 			front: "next: { pass: { to: merge } }",
-			want:  definition.Next{Outcomes: map[string]string{"pass": "merge"}},
+			want:  factory.Next{Outcomes: map[string]string{"pass": "merge"}},
 		},
 		{
 			name:  "an outcome a merge key brings in that the map sets itself",
 			front: "next: { <<: { pass: null, other: { to: build, when: x } }, pass: end, other: build }",
-			want:  definition.Next{Outcomes: map[string]string{"pass": "end", "other": "build"}},
+			want:  factory.Next{Outcomes: map[string]string{"pass": "end", "other": "build"}},
 		},
 		{
 			name:  "a single exit whose requires a merge key brings in",
 			front: "next: { <<: { requires: { approved: [altair] } }, to: merge }",
-			want: definition.Next{
+			want: factory.Next{
 				Station:  "merge",
-				Requires: map[string]*definition.Requires{"": {Approved: []string{"altair"}}},
+				Requires: map[string]*factory.Requires{"": {Approved: []string{"altair"}}},
 			},
 		},
 		{
 			name:  "a single exit only a merge key brings in",
 			front: "next: { <<: { to: merge, requires: { checks_passed: true } } }",
-			want: definition.Next{
+			want: factory.Next{
 				Station:  "merge",
-				Requires: map[string]*definition.Requires{"": {ChecksPassed: true}},
+				Requires: map[string]*factory.Requires{"": {ChecksPassed: true}},
 			},
 		},
 		{
 			name:  "a single exit's to that wins over the one a merge key brings in",
 			front: "next: { <<: { to: build }, to: merge }",
-			want:  definition.Next{Station: "merge"},
+			want:  factory.Next{Station: "merge"},
 		},
 		{
 			name:  "a single exit whose merged map repeats requires through an alias, where the first wins",
 			front: "next: { to: end, <<: { &r requires: {}, *r : { typo: true } } }",
-			want:  definition.Next{Station: "end", Requires: map[string]*definition.Requires{"": {}}},
+			want:  factory.Next{Station: "end", Requires: map[string]*factory.Requires{"": {}}},
 		},
 		{
 			name: "every key of requires",
 			front: "next: { to: merge, requires: { approved: [person], passed: [review], threads_answered: true, " +
 				"checks_passed: true } }",
-			want: definition.Next{Station: "merge", Requires: map[string]*definition.Requires{"": {
+			want: factory.Next{Station: "merge", Requires: map[string]*factory.Requires{"": {
 				Approved: []string{"person"}, Passed: []string{"review"}, ThreadsAnswered: true, ChecksPassed: true,
 			}}},
 		},
@@ -208,7 +209,7 @@ func TestCheckIdentities_RefusesAnApprovedNameThatIsNeitherAnIdentityNorAnOutsid
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	def := definition.Definition{Factories: []definition.Factory{{Key: "minimal", Stations: []definition.Station{station}}}}
+	def := factory.Definition{Factories: []factory.Factory{{Key: "minimal", Stations: []factory.Station{station}}}}
 
 	// When checking its identities against altair and coderabbit
 	problems := definition.CheckIdentities(def, []string{"altair"}, []string{"coderabbit"})
@@ -230,7 +231,7 @@ func TestCheckIdentities_RefusesAPostsAsNamingAnOutsideReviewer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	def := definition.Definition{Factories: []definition.Factory{{Key: "minimal", Stations: []definition.Station{station}}}}
+	def := factory.Definition{Factories: []factory.Factory{{Key: "minimal", Stations: []factory.Station{station}}}}
 
 	// When checking its identities against no identity and the outside reviewer coderabbit
 	problems := definition.CheckIdentities(def, nil, []string{"coderabbit"})
@@ -383,7 +384,7 @@ func TestRead_ReadsRequiresOnAWaitStationsExit(t *testing.T) {
 	if approve.Name != "approve" {
 		approve = def.Factories[0].Stations[1]
 	}
-	want := &definition.Requires{Approved: []string{"person"}}
+	want := &factory.Requires{Approved: []string{"person"}}
 	if diff := cmp.Diff(want, approve.Next.ExitRequires("")); approve.Next.Station != "end" || diff != "" {
 		t.Errorf("approve next = %q, requires (-want +got):\n%s", approve.Next.Station, diff)
 	}

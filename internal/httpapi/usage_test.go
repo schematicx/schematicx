@@ -15,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
@@ -51,13 +52,13 @@ type usagePRWire struct {
 
 var usageSettings = httpapi.WorkItems{
 	Repos: []string{"acme/widgets", "acme/gadgets"},
-	Definition: definition.Fixed(definition.Definition{Factories: []definition.Factory{
-		{Key: "zeta", Name: "Zeta", Letter: "Z", Stations: []definition.Station{
-			{Name: "only", StartsOn: definition.StartsOn{Manual: true}, Next: definition.Next{Station: run.End}},
+	Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{
+		{Key: "zeta", Name: "Zeta", Letter: "Z", Stations: []factory.Station{
+			{Name: "only", StartsOn: factory.StartsOn{Manual: true}, Next: factory.Next{Station: run.End}},
 		}},
-		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []definition.Station{
-			{Name: "review", Next: definition.Next{Outcomes: map[string]string{"changes": "build", "approved": run.End}}},
-			{Name: "build", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: "review"}},
+		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []factory.Station{
+			{Name: "review", Next: factory.Next{Outcomes: map[string]string{"changes": "build", "approved": run.End}}},
+			{Name: "build", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"}},
 		}},
 	}}),
 	GitHub: func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
@@ -196,9 +197,9 @@ func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t 
 
 	// Then #12 carries G-1, its title without the number, its merge time, its two lines of code with the lockfile left
 	// out, and the weighted sums of build's two runs and review's run
-	ref, factory := "G-1", "gizmo"
+	ref, factoryKey := "G-1", "gizmo"
 	want := []usagePRWire{{
-		Repo: "acme/widgets", Number: 12, Ref: &ref, Title: "Add the thing", Factory: &factory,
+		Repo: "acme/widgets", Number: 12, Ref: &ref, Title: "Add the thing", Factory: &factoryKey,
 		MergedAt: "2026-12-06T22:00:00Z", ChangedLines: 2, Tokens: map[string]int64{"build": 220, "review": 506},
 	}}
 	if diff := cmp.Diff(want, got.PullRequests); diff != "" {

@@ -40,7 +40,7 @@ type Run struct {
 	// InputTokens; claude's runs stored before migration 0025 have both folded into InputTokens.
 	CacheReadTokens     int64
 	CacheCreationTokens int64
-	// Provider is the CLI the run's agent ran on, definition.ProviderClaude or ProviderCodex; Model is the model it
+	// Provider is the CLI the run's agent ran on, ProviderClaude or ProviderCodex; Model is the model it
 	// was given, empty for the CLI's default.
 	Provider string
 	Model    string

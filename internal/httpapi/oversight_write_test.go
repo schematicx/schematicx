@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -54,7 +55,7 @@ func failFirstClaudeRecording(t *testing.T, runner *run.Runner) (promptFile stri
 func newFailedRunServer(t *testing.T) (c oauthClient, runner *run.Runner, promptFile string) {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 	}})
 	f := newServerWith(t, workItems)

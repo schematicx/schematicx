@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // Holder is the current definition of a folder, safe for concurrent use. It keeps the last good definition when a
@@ -20,7 +22,7 @@ type Holder struct {
 	outside    []string
 	logger     *slog.Logger
 
-	current atomic.Pointer[Definition]
+	current atomic.Pointer[factory.Definition]
 	// mu serialises reloads, so a slower read never replaces a newer one.
 	mu          sync.Mutex
 	fingerprint string
@@ -46,14 +48,14 @@ func NewHolder(dir string, served, identities, outsideReviewers []string, logger
 }
 
 // Fixed holds def with no folder behind it; its reloads keep def.
-func Fixed(def Definition) *Holder {
+func Fixed(def factory.Definition) *Holder {
 	h := &Holder{}
 	h.current.Store(&def)
 	return h
 }
 
 // Current is the last good definition. It is shared by every caller and must not be changed.
-func (h *Holder) Current() *Definition {
+func (h *Holder) Current() *factory.Definition {
 	return h.current.Load()
 }
 
@@ -99,16 +101,16 @@ func (h *Holder) reload(force bool) {
 	h.logger.Info("definition reloaded", "dir", h.dir)
 }
 
-func (h *Holder) read() (Definition, error) {
+func (h *Holder) read() (factory.Definition, error) {
 	def, err := Read(h.dir)
 	if err != nil {
-		return Definition{}, err
+		return factory.Definition{}, err
 	}
 	if problems := CheckRepos(def, h.served); len(problems) > 0 {
-		return Definition{}, problems
+		return factory.Definition{}, problems
 	}
 	if problems := CheckIdentities(def, h.identities, h.outside); len(problems) > 0 {
-		return Definition{}, problems
+		return factory.Definition{}, problems
 	}
 	return def, nil
 }

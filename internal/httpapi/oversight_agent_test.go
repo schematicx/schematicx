@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
@@ -29,13 +30,13 @@ func installClaude(t *testing.T, runner *run.Runner, script string) {
 func newOversightRunServer(t *testing.T) (c oauthClient, runner *run.Runner) {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 	}})
 	f := newServerWith(t, workItems)
-	runner, _ = newStreamRunnerOf(t, f, definition.Station{
-		Name: "implement", StartsOn: definition.StartsOn{Label: "ready"}, Next: definition.Next{Station: run.End},
-		Prompt: "Build it.", Tools: []definition.Tool{{Name: "ask_person"}},
+	runner, _ = newStreamRunnerOf(t, f, factory.Station{
+		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End},
+		Prompt: "Build it.", Tools: []factory.Tool{{Name: "ask_person"}},
 	})
 	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -39,10 +40,10 @@ func (g acceptGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func newAcceptServer(t *testing.T, gh acceptGitHub) oauthClient {
 	t.Helper()
 	c := newOAuthServer(t)
-	c.f.runner.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{{
+	c.f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Name: "Gizmo", Letter: "G",
-		Stations: []definition.Station{{
-			Name: "implement", Tools: []definition.Tool{{Name: "read_pr"}}, Next: definition.Next{Station: run.End},
+		Stations: []factory.Station{{
+			Name: "implement", Tools: []factory.Tool{{Name: "read_pr"}}, Next: factory.Next{Station: run.End},
 		}},
 	}}})
 	server := httptest.NewServer(gh)

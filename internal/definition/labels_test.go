@@ -6,19 +6,20 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestLabelNames_ListsEveryLabelOfEveryFactorySortedOnce(t *testing.T) {
 	// Given two factories, both starting on ready, one also on bug, with a shared station name
-	def := definition.Definition{Factories: []definition.Factory{
-		{Key: "feature", Stations: []definition.Station{
-			{Name: "plan", StartsOn: definition.StartsOn{Label: "ready"}},
+	def := factory.Definition{Factories: []factory.Factory{
+		{Key: "feature", Stations: []factory.Station{
+			{Name: "plan", StartsOn: factory.StartsOn{Label: "ready"}},
 			{Name: "build"},
 		}},
-		{Key: "fix", Stations: []definition.Station{
-			{Name: "build", StartsOn: definition.StartsOn{Label: " bug "}},
-			{Name: "triage", StartsOn: definition.StartsOn{Label: "ready"}},
-			{Name: "sweep", StartsOn: definition.StartsOn{Schedule: "@daily"}},
+		{Key: "fix", Stations: []factory.Station{
+			{Name: "build", StartsOn: factory.StartsOn{Label: " bug "}},
+			{Name: "triage", StartsOn: factory.StartsOn{Label: "ready"}},
+			{Name: "sweep", StartsOn: factory.StartsOn{Schedule: "@daily"}},
 		}},
 	}}
 

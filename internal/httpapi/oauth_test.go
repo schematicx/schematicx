@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -51,7 +52,7 @@ type oauthClient struct {
 func newOAuthServer(t *testing.T) oauthClient {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 	}})
 	f := newServerWith(t, workItems)

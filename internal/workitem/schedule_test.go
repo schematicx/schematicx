@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -45,11 +46,11 @@ func newSchedulePoller(t *testing.T, repos ...string) scheduleFixture {
 func scheduleFixtureOn(s *store.Store, repos ...string) scheduleFixture {
 	var logs bytes.Buffer
 	clock := new(time.Time)
-	def := definition.Definition{Factories: []definition.Factory{{
+	def := factory.Definition{Factories: []factory.Factory{{
 		Key: "g", Letter: "G",
-		Stations: []definition.Station{{
+		Stations: []factory.Station{{
 			Name:     "sweep",
-			StartsOn: definition.StartsOn{Schedule: "0 9 * * *", Repos: repos},
+			StartsOn: factory.StartsOn{Schedule: "0 9 * * *", Repos: repos},
 		}},
 	}}}
 	p := &workitem.Poller{

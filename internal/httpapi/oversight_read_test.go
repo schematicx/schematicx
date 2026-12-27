@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -49,14 +50,14 @@ var readTools = []string{"list_work_items", "get_work_item", "read_run", "activi
 func newReadToolsServer(t *testing.T, gh fakeGitHub) oauthClient {
 	t.Helper()
 	workItems := testWorkItems
-	workItems.Definition = definition.Fixed(definition.Definition{Factories: []definition.Factory{
-		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []definition.Station{
-			{Name: "implement", Tools: []definition.Tool{{Name: "Edit"}, {Name: "open_pr"}}},
-			{Name: "review", Tools: []definition.Tool{{Name: "read_pr"}}},
-			{Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}}},
+	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
+		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []factory.Station{
+			{Name: "implement", Tools: []factory.Tool{{Name: "Edit"}, {Name: "open_pr"}}},
+			{Name: "review", Tools: []factory.Tool{{Name: "read_pr"}}},
+			{Name: "merge", Tools: []factory.Tool{{Name: "merge_pr"}}},
 		}},
-		{Key: "widget", Name: "Widget", Letter: "W", Stations: []definition.Station{
-			{Name: "build", Tools: []definition.Tool{{Name: "Edit"}}},
+		{Key: "widget", Name: "Widget", Letter: "W", Stations: []factory.Station{
+			{Name: "build", Tools: []factory.Tool{{Name: "Edit"}}},
 		}},
 	}})
 	workItems.Pulls = gh

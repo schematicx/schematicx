@@ -103,7 +103,7 @@ func check(opts checkOptions, folders []string, stdout, stderr io.Writer, logger
 }
 
 // printSchedules writes the next three runs of each scheduled station, in RFC 3339 in zone.
-func printSchedules(w io.Writer, def definition.Definition, now time.Time, zone *time.Location) {
+func printSchedules(w io.Writer, def factory.Definition, now time.Time, zone *time.Location) {
 	for _, f := range def.Factories {
 		for _, station := range f.Stations {
 			text := strings.TrimSpace(station.StartsOn.Schedule)

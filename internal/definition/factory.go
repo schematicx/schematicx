@@ -22,25 +22,15 @@ type (
 	Next = factory.Next
 	// Requires is factory.Requires.
 	Requires = factory.Requires
-	// Edge is factory.Edge.
-	Edge = factory.Edge
 )
 
 // The factory constants under their old names.
 const (
-	MaxPriority              = factory.MaxPriority
 	DefaultSubissueDoneLabel = factory.DefaultSubissueDoneLabel
 	ProviderClaude           = factory.ProviderClaude
 	ProviderCodex            = factory.ProviderCodex
 	PersonApprover           = factory.PersonApprover
-	EdgeNext                 = factory.EdgeNext
-	EdgeSpawn                = factory.EdgeSpawn
-	KindAgent                = factory.KindAgent
-	KindWait                 = factory.KindWait
 )
 
-// The factory functions under their old names.
-var (
-	MergeStation = factory.MergeStation
-	ByKey        = factory.ByKey
-)
+// MergeStation is factory.MergeStation under its old name.
+var MergeStation = factory.MergeStation

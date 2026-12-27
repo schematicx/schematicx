@@ -12,6 +12,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
@@ -59,7 +60,7 @@ func ended(w store.WorkItemRun) store.WorkItemRun {
 
 func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 	// Given factories gizmo (G) and widget (W) with work items in every state
-	def := definition.Fixed(definition.Definition{Factories: []definition.Factory{
+	def := definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"}, {Key: "widget", Name: "Widget", Letter: "W"},
 	}})
 	items := listed{
@@ -163,7 +164,7 @@ func askThePerson(t *testing.T, s *store.Store, runID int64) {
 	}
 }
 
-var gizmo = definition.Fixed(definition.Definition{Factories: []definition.Factory{
+var gizmo = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 	{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 }})
 
@@ -302,7 +303,7 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 	for _, name := range []string{"factory_status", "retry", "no_such_tool"} {
 		t.Run(name, func(t *testing.T) {
 			// Given a connection given no factory_status
-			def := definition.Fixed(definition.Definition{})
+			def := definition.Fixed(factory.Definition{})
 			tools := oversight.New(listed{}, def, nil, nil, time.Now).For("My laptop", []string{"list_work_items"})
 
 			// When calling a tool it was not given
@@ -318,7 +319,7 @@ func TestToolSet_RefusesAToolTheConnectionWasNotGiven(t *testing.T) {
 
 func TestToolSet_ListsOnlyTheGivenTools(t *testing.T) {
 	// Given a connection given factory_status
-	tools := oversight.New(listed{}, definition.Fixed(definition.Definition{}), nil, nil, time.Now).For("My laptop",
+	tools := oversight.New(listed{}, definition.Fixed(factory.Definition{}), nil, nil, time.Now).For("My laptop",
 		[]string{"factory_status"})
 
 	// When listing its tools
