@@ -1,6 +1,6 @@
 import "@fontsource-variable/geist/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
-import { StrictMode } from "react";
+import { StrictMode, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../App";
 import { parseRoute } from "../router";
@@ -89,11 +89,30 @@ const pageStart = new Date().toISOString();
 let root: Root | undefined;
 let shown: Route | undefined;
 
+// pixel-diff waits for `data-shown` to be the address before each next step, so no step acts on a page about to go.
+const recordShown = (hash: string) => {
+  document.documentElement.dataset['shown'] = hash;
+};
+
+// The hash at commit, not at build: one the same server answers can land before the first render; the App follows it.
+function RecordShown({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => recordShown(window.location.hash), []);
+  return children;
+}
+
+// The App writes some addresses with replaceState, which fires no hashchange and rebuilds nothing.
+const replaceState = window.history.replaceState.bind(window.history);
+window.history.replaceState = (...args: Parameters<History["replaceState"]>) => {
+  replaceState(...args);
+  recordShown(window.location.hash);
+};
+
 // A hash the same server answers is left to the App, which follows it and keeps the focus, as in a search field.
 function show() {
   const route = parseRoute(window.location.hash);
   if (shown !== undefined && sameServer(shown, route)) {
     shown = route;
+    recordShown(window.location.hash);
     return;
   }
   shown = route;
@@ -104,7 +123,11 @@ function show() {
   keepDraft(route);
   const allow = allowFixtureState(route);
   root.render(
-    <StrictMode>{allow !== null ? <AllowFixture state={allow} /> : <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />}</StrictMode>,
+    <StrictMode>
+      <RecordShown>
+        {allow !== null ? <AllowFixture state={allow} /> : <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />}
+      </RecordShown>
+    </StrictMode>,
   );
   if (focused !== undefined) void whenRendered(`[data-testid="${focused}"]`).then((field) => field.focus());
   const state = route.params['state'];

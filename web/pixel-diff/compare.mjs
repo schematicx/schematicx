@@ -124,9 +124,9 @@ async function blankExempt(sides, names) {
 }
 
 // Both pages are fixture pages of the same shape, so both take the live side's selectors.
-async function drive({ page, gotoHash }, state) {
+async function drive({ page, gotoHash, waitForShown }, state) {
   await page.evaluate(() => document.fonts.ready);
-  await playSteps(state.steps, (name, arg) => TARGETS[name](page, "live", arg), gotoHash);
+  await playSteps(state.steps, (name, arg) => TARGETS[name](page, "live", arg), gotoHash, waitForShown);
   await page.clock.runFor(state.settle ?? SETTLE);
   await page.evaluate(() => document.fonts.ready);
   await restPointer(page, state.steps, VIEWPORT);
