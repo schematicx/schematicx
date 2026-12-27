@@ -3,6 +3,7 @@ package run
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -455,12 +457,12 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 	}
 }
 
-// startWaiting starts runs for work items without one or with a queued one, oldest first, while fewer than MaxWorking
-// are going. Each run goes on in runs, reports a failing store to failed and wakes the runner when it ends. left says
-// whether work items may be waiting for a free place; the error is only a failing store or ctx ending. While paused,
-// only the work of agents still running starts: their replied spawned runs, collectable spawners and queued spawns;
-// each main-line start goes through Admit. Work held by the pause is not left, as only Resume, which wakes the runner,
-// can start it.
+// startWaiting starts runs for work items without one or with a queued one, highest station priority first and then
+// oldest first, while fewer than MaxWorking are going. Each run goes on in runs, reports a failing store to failed and
+// wakes the runner when it ends. left says whether work items may be waiting for a free place; the error is only a
+// failing store or ctx ending. While paused, only the work of agents still running starts: their replied spawned runs,
+// collectable spawners and queued spawns; each main-line start goes through Admit. Work held by the pause is not
+// left, as only Resume, which wakes the runner, can start it.
 func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
@@ -561,6 +563,7 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 	if err != nil {
 		return false, err
 	}
+	byPriority(items, *r.Definition.Current())
 	for i, w := range items {
 		if r.workingCount() >= r.maxWorking() {
 			return i < len(items), nil
@@ -590,6 +593,22 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		})
 	}
 	return left, nil
+}
+
+// byPriority orders items by the priority of their station in def, highest first, keeping the order of equal ones. A
+// station or factory def no longer has counts as 0.
+func byPriority(items []workitem.WorkItem, def definition.Definition) {
+	type place struct{ letter, station string }
+	priorities := map[place]int{}
+	for _, f := range def.Factories {
+		for _, st := range f.Stations {
+			priorities[place{strings.ToUpper(f.Letter), st.Name}] = st.Priority
+		}
+	}
+	slices.SortStableFunc(items, func(a, b workitem.WorkItem) int {
+		return cmp.Compare(priorities[place{strings.ToUpper(b.Letter), b.Station}],
+			priorities[place{strings.ToUpper(a.Letter), a.Station}])
+	})
 }
 
 // resumeRun moves the replied waiting run runID of the work item ref back to running and publishes its status, for
