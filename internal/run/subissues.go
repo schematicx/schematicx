@@ -158,11 +158,14 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
-		i := slices.IndexFunc(subs, func(sub ticket.Ticket) bool { return keyNumber(sub.Key) == n })
-		if i < 0 {
+		if !slices.ContainsFunc(subs, func(sub ticket.Ticket) bool { return keyNumber(sub.Key) == n }) {
 			return refused(fmt.Sprintf("blocked_by #%d is not a sub-issue of #%d.", n, keyNumber(s.run.TicketKey))), nil
 		}
-		blockers = append(blockers, subs[i].Key)
+		blocker, refusal, ok := s.subTask(subs, n)
+		if !ok {
+			return refusal, nil
+		}
+		blockers = append(blockers, blocker.Key)
 	}
 	if len(subs) >= maxPlanTasks {
 		return refused(fmt.Sprintf("The plan already has %d tasks, the most a plan may have; finish with these.",

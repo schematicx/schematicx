@@ -249,3 +249,25 @@ func TestFinish_IsRefusedAtABuildStationNamingAnOpenSubIssueInARepoTheFactoryDoe
 		t.Errorf("finish = %+v, want the refusal %q", answer, want)
 	}
 }
+
+func TestCreateSubissue_RefusesABlockerNumberThatSubIssuesInTwoReposShareWithoutFiling(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issues acme/widgets#8 and acme/other#8
+	gh := newSubIssuesGitHub("Add the label")
+	withTwinOf8(gh, true)
+	f := planFixture(t, gh)
+
+	// When the agent files a task blocked by #8
+	answers := createSubissueRun(t, f, subissueArgs("New task", 8))
+
+	// Then it is refused naming both, and nothing is filed
+	text := answers[0].Content[0].Text
+	if !answers[0].IsError || !strings.Contains(text, twinRefusal) ||
+		!strings.Contains(text, "acme/widgets#8") || !strings.Contains(text, "acme/other#8") {
+		t.Errorf("create_subissue = %+v, want a refusal naming acme/widgets#8 and acme/other#8", answers[0])
+	}
+	if posts := gh.posts(); len(posts) != 0 {
+		t.Errorf("POSTs = %v, want none", posts)
+	}
+}
