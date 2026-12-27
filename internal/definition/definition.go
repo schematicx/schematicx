@@ -258,14 +258,25 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		pair := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: root.Content[i : i+2]}
 		if err := pair.Decode(out); err != nil {
-			r.add(file, resolve(root.Content[i]).Value, fileTypeNames.Replace(err.Error()))
+			r.add(file, resolve(root.Content[i]).Value, withExportedTypeNames(err.Error()))
 		}
 	}
 	return root
 }
 
-// fileTypeNames gives yaml's errors the exported names the file types had before they moved to package factory, so
-// a faulty definition's problem text stays the same.
+// withExportedTypeNames gives yaml's errors the exported names the file types had before they moved to package factory,
+// so a faulty definition's problem text stays the same. Only the target type after the last " into " of a line is
+// renamed: keys and values quoted from the file stay as written.
+func withExportedTypeNames(message string) string {
+	lines := strings.Split(message, "\n")
+	for i, line := range lines {
+		if at := strings.LastIndex(line, " into "); at >= 0 && strings.Contains(line, "cannot unmarshal ") {
+			lines[i] = line[:at] + fileTypeNames.Replace(line[at:])
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 var fileTypeNames = strings.NewReplacer(
 	"definition.fileFactory", "definition.Factory",
 	"definition.fileStation", "definition.Station",
