@@ -8,6 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 export const seeded = {
   repo: "acme/widgets",
   mergedWorkItem: { ref: "M-1", title: "Add x", pr: 7, lines: 25, inputTokens: 8000, outputTokens: 200 },
+  factory: { key: "minimal", name: "Minimal", station: "answer", stationTitle: "Answer" },
+  failedWorkItem: { ref: "M-2", title: "Fix y", issue: 4 },
 };
 
 function git(dir, args, env = {}) {
@@ -37,7 +39,7 @@ export function seedRepo(clone, origin) {
 }
 
 // Fills the database of an initialised home, before `schematicx start`: M-1 ended done with PR #7 after one run at
-// answer that spent 8000 input and 200 output tokens.
+// answer that spent 8000 input and 200 output tokens, and M-2 still at answer, its one run failed and waiting for Retry.
 export function seedDatabase(dbPath) {
   const { pr, title, inputTokens, outputTokens } = seeded.mergedWorkItem;
   const db = new DatabaseSync(dbPath);
@@ -56,12 +58,33 @@ export function seedDatabase(dbPath) {
          VALUES ('minimal', 'M', 1, ?, ?, ?, '', 'answer', ?, 1, ?)`,
       )
       .run(seeded.repo, ticket.lastInsertRowid, title, now, pr);
-    db.prepare("INSERT INTO letter_counters (letter, last_number) VALUES ('M', 1)").run();
     db.prepare(
       `INSERT INTO runs (work_item_id, status, started_at, ended_at, station, input_tokens, output_tokens)
        VALUES (?, 'done', ?, ?, 'answer', ?, ?)`,
     ).run(workItem.lastInsertRowid, now, now, inputTokens, outputTokens);
+    seedFailedWorkItem(db, now);
+    db.prepare("INSERT INTO letter_counters (letter, last_number) VALUES ('M', 2)").run();
   } finally {
     db.close();
   }
+}
+
+function seedFailedWorkItem(db, now) {
+  const { title, issue } = seeded.failedWorkItem;
+  const ticket = db
+    .prepare(
+      `INSERT INTO tickets (tracker, key, tracker_id, url, title, text, author, created_at, state)
+       VALUES ('github', ?, '', ?, ?, '', 'octo', ?, 'in_progress')`,
+    )
+    .run(`${seeded.repo}#${issue}`, `https://github.com/${seeded.repo}/issues/${issue}`, title, now);
+  const workItem = db
+    .prepare(
+      `INSERT INTO work_items (factory, letter, number, repo, ticket_id, title, body, station, created_at, ended)
+       VALUES ('minimal', 'M', 2, ?, ?, ?, '', 'answer', ?, 0)`,
+    )
+    .run(seeded.repo, ticket.lastInsertRowid, title, now);
+  db.prepare(
+    `INSERT INTO runs (work_item_id, status, failure_reason, started_at, ended_at, station)
+     VALUES (?, 'failed', 'claude exited 1', ?, ?, 'answer')`,
+  ).run(workItem.lastInsertRowid, now, now);
 }
