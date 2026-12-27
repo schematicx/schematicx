@@ -22,9 +22,6 @@ import (
 
 const createSubissueName = "create_subissue"
 
-// maxPlanTasks is the most sub-issues a plan may have.
-const maxPlanTasks = 12
-
 const (
 	maxSubissueTitle = 256
 	maxSubissueText  = 20000
@@ -41,7 +38,7 @@ var createSubissueTool = mcpTool{
 		return ToolInfo{
 			Name: createSubissueName,
 			Description: "File one task of the plan as a sub-issue of the work item's issue. A sub-issue with the same " +
-				"title is answered as it is. At most 12 per plan.",
+				"title is answered as it is.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 				`"title":{"type":"string","description":"One line, at most 256 characters."},` +
 				`"why":{"type":"string","description":"Why the task is needed."},` +
@@ -161,10 +158,6 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			return refusal, nil
 		}
 		blockers = append(blockers, blocker.Key)
-	}
-	if len(own) >= maxPlanTasks {
-		return refused(fmt.Sprintf("The plan already has %d tasks, the most a plan may have; finish with these.",
-			len(own))), nil
 	}
 	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
 		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})

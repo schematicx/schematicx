@@ -39,6 +39,13 @@ type subIssuesGitHub struct {
 	requests []prRequest
 	// link is the Link header of the sub-issues list, naming a next page when the issue has more than one page.
 	link string
+	// refuseLink, when set, is the status and JSON message GitHub answers a POST to #7's sub_issues with.
+	refuseLink *githubRefusal
+}
+
+type githubRefusal struct {
+	status  int
+	message string
 }
 
 func newSubIssuesGitHub(existing ...string) *subIssuesGitHub {
@@ -68,6 +75,10 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.next++
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(issue)
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues" && g.refuseLink != nil:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(g.refuseLink.status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": g.refuseLink.message})
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues":
 		id, ok := in["sub_issue_id"].(float64)
 		if !ok {
