@@ -1,6 +1,6 @@
 //go:build linux
 
-package run
+package process
 
 import (
 	"bytes"
@@ -15,23 +15,23 @@ import (
 	"time"
 )
 
-// killProcessesIn SIGKILLs every process other than this one whose working directory is dir or below it. Tools an
+// KillProcessesIn SIGKILLs every process other than this one whose working directory is dir or below it. Tools an
 // agent runs may leave its process group, and would otherwise go on writing into dir after it is removed. A symbolic
 // link at dir is not followed, so the processes of the folder it points to are left alone.
-func killProcessesIn(dir string, log *slog.Logger) {
+func KillProcessesIn(dir string, log *slog.Logger) {
 	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
 	if err != nil {
 		parent = filepath.Dir(dir)
 	}
-	killProcessesAt(filepath.Join(parent, filepath.Base(dir)), log)
+	KillProcessesAt(filepath.Join(parent, filepath.Base(dir)), log)
 }
 
-// exitWait bounds how long killProcessesAt waits for the processes it killed to exit.
+// exitWait bounds how long KillProcessesAt waits for the processes it killed to exit.
 const exitWait = 5 * time.Second
 
-// killProcessesAt SIGKILLs every process other than this one whose working directory is root or below it, comparing
+// KillProcessesAt SIGKILLs every process other than this one whose working directory is root or below it, comparing
 // root as given: nothing in it is resolved. It returns once they have all exited, or after exitWait, logging those left.
-func killProcessesAt(root string, log *slog.Logger) {
+func KillProcessesAt(root string, log *slog.Logger) {
 	prefix := strings.TrimSuffix(root, string(filepath.Separator)) + string(filepath.Separator)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
