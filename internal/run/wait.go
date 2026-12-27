@@ -273,7 +273,8 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 // updateSettled reports whether GitHub has finished with the head of w's PR, read as pr, that the branch update held
 // run made: the head is no longer the one updated from, GitHub reports its mergeability, and it has checks of which
 // none runs. GitHub registers a new head's check suites a little after the push, so a head without checks keeps
-// waiting. Until then the hold settles only, marked unreported, once mergeStateWaitLimit has passed since it began.
+// waiting. Until then the hold settles only, marked unreported, once mergeStateWaitLimit has passed since it began. A
+// conflict with the base settles it at once with the conflict event.
 func (r *Runner) updateSettled(ctx context.Context, w Wait, held Run, pr github.PullRequest, event EventData,
 	log *slog.Logger,
 ) (EventData, bool) {
@@ -281,6 +282,10 @@ func (r *Runner) updateSettled(ctx context.Context, w Wait, held Run, pr github.
 	if err != nil {
 		log.Error("read the head a waiting work item's PR was updated from", "err", err)
 		return EventData{}, false
+	}
+	// GitHub will not merge a conflicting PR, so the hold ends for merge_pr to refuse it and its agent to pick the exit.
+	if hasConflicts(pr) {
+		return r.event(EventConflict, w), true
 	}
 	unreported := event
 	unreported.Unreported = true

@@ -563,6 +563,19 @@ checks on the updated branch. Otherwise the next `merge_pr` reads the PR afresh,
 head and the check gate judges that head's checks; a base that moved again during the hold reads `behind` once more and
 leads to another update and hold. A merged or closed PR settles the hold as any other.
 
+GitHub's refusals of the update each end differently. A 422 saying the expected head SHA does not match means a push
+came in between the read and the update; GitHub left the push as it was, since the update was pinned to the head read.
+`merge_pr` then reads the PR again, merges nothing, and ends the run held for `pr_settled` as for running checks, so the
+next `merge_pr` judges every gate on the pushed head and pins its merge to it. A 422 for a merge conflict, or a PR that
+GitHub reports `dirty` or not mergeable after the update, is refused with the conflict gate's wording, "it has conflicts
+with its base", so the station's rules send the work item where a conflict goes; an update hold that ends on a
+conflict settles with `{ event: "conflict" }`. Any other refusal (403, 404, another 422, a 5xx) is refused as `pull
+request #n was not updated: GitHub refused the update: <status> <message>`, and an update that gets no answer within
+the request timeout says so. Updates are bounded: when the last three ended runs at the station are update holds in
+a row, the next `merge_pr` that finds the PR behind fails the run rather than update a fourth time, saying the base
+moved three times in a row while the checks ran. Any other run, such as one at the station before, starts the count
+again.
+
 `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a station
 can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a
 listing included, gives up after 20 seconds of its own, and no merge retry starts that the budget cannot hold. The `check` in `.factory/repo.yaml`
