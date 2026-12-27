@@ -3,7 +3,7 @@ import type { Api } from "../api";
 import type { WorkItemLink } from "../issueTypes";
 import type { ActivityEvent as ActivityEventWire } from "../types";
 import { issueUrl } from "./text";
-import { type LoadState, POLL_INTERVAL_MS } from "./useAnswer";
+import { type LoadState, loadUntilLoaded } from "./useAnswer";
 import { searchKeys } from "./workItemLabel";
 
 export type ActivityKind = "merged" | "moved" | "need" | "fail";
@@ -354,39 +354,38 @@ export function activityEvent(wire: ActivityEventWire): ActivityEvent {
 }
 
 // Loads the history on mount and again on each reload; a refused or unreadable answer keeps what was there. While no
-// history has loaded, it asks again every POLL_INTERVAL_MS.
-export function useActivity(api: Pick<Api, "getActivity">): Activity {
+// history has loaded and `active` (the page is open), it asks again every POLL_INTERVAL_MS.
+export function useActivity(active: boolean, api: Pick<Api, "getActivity">): Activity {
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [state, setState] = useState<LoadState>("loading");
   const [round, setRound] = useState(0);
   const probe = useRef(api);
   const hasEvents = useRef(false);
-
+  const retrying = useRef(active);
   useEffect(() => {
-    let stopped = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const failed = () => {
-      if (stopped || hasEvents.current) return;
-      setState("failed");
-      retry = setTimeout(attempt, POLL_INTERVAL_MS);
-    };
-    const attempt = () =>
-      void probe.current.getActivity().then((result) => {
-        if (stopped) return;
-        if (result.kind !== "ok" || !Array.isArray(result.activity.events)) {
-          failed();
-          return;
-        }
-        hasEvents.current = true;
-        setEvents(result.activity.events.map(activityEvent));
-        setState("loaded");
-      }, failed);
-    attempt();
-    return () => {
-      stopped = true;
-      clearTimeout(retry);
-    };
-  }, [round]);
+    retrying.current = active;
+  }, [active]);
+
+  useEffect(
+    () =>
+      loadUntilLoaded(
+        async () => {
+          const result = await probe.current.getActivity();
+          return result.kind === "ok" && Array.isArray(result.activity.events) ? result.activity.events.map(activityEvent) : null;
+        },
+        (loaded) => {
+          hasEvents.current = true;
+          setEvents(loaded);
+          setState("loaded");
+        },
+        () => {
+          if (hasEvents.current) return false;
+          setState("failed");
+          return retrying.current;
+        },
+      ),
+    [round],
+  );
 
   const reload = useCallback(() => setRound((n) => n + 1), []);
   return { events, state, reload };

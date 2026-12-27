@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, isInaccessible, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createSnapshotApi } from "./fixtures/workItemsStreams";
 import { App, PAGES } from "./App";
@@ -34,7 +34,10 @@ const DETAIL: WorkItemDetailResponse = {
   seq: 1,
   waitingOnSpawns: 0,
   run: { provider: "claude", startedAt, elapsedSeconds: 60, entries: [] },
-  agents: [{ station: "build", number: 1, status: "running", startedAt, provider: "claude" }],
+  agents: [
+    { station: "spec", number: 1, status: "done", startedAt, provider: "claude" },
+    { station: "build", number: 1, status: "running", startedAt, provider: "claude" },
+  ],
 };
 
 const MAP = { key: "core", name: "Core", stations: [], lines: [] };
@@ -66,8 +69,7 @@ async function advance(ms: number) {
   await act(() => vi.advanceTimersByTimeAsync(ms));
 }
 
-// #work-items shows the Issues page, which waits on the same request as #issues.
-const PAGES_COVERED = () => [...PAGES_WAITING.map(({ hash }) => parseRoute(hash).page), "work-items"];
+const PAGES_COVERED = () => PAGES_WAITING.map(({ hash }) => parseRoute(hash).page);
 
 // Each page with no data yet, the request it waits on, and the title or crumb shown above its message.
 const PAGES_WAITING: { hash: string; request: string; top: string }[] = [
@@ -80,7 +82,8 @@ const PAGES_WAITING: { hash: string; request: string; top: string }[] = [
   { hash: "#overview/factory=core", request: "GET /api/factories/core/map", top: "Overview" },
   { hash: "#work-item/C-7", request: "GET /api/work-items/C-7", top: "Work items" },
   { hash: "#work-item/C-7/agent=build", request: "GET /api/work-items/C-7", top: "Work items" },
-  { hash: "#work-item/C-7/build/1", request: "GET /api/work-items/C-7", top: "Work items" },
+  { hash: "#work-item/C-7/agent/build/1", request: "GET /api/work-items/C-7", top: "Work items" },
+  { hash: "#work-item/C-7/agent=spec", request: "GET /api/work-items/C-7/agents/spec/1", top: "Work items" },
   { hash: "#metrics", request: "GET /api/usage", top: "Metrics" },
   { hash: "#activity", request: "GET /api/activity", top: "Activity" },
 ];
@@ -96,6 +99,16 @@ test("Given the table of pages When compared with the pages the client routes to
   expect(missing).toEqual([]);
 });
 
+// The page's status saying `text`, found only when neither it nor its text is hidden from the person.
+function visibleStatus(text: string): HTMLElement {
+  const status = within(screen.getByTestId("main"))
+    .getAllByRole("status")
+    .find((element) => element.textContent.includes(text));
+  if (status === undefined) throw new Error(`no visible status says "${text}"`);
+  expect(isInaccessible(within(status).getByText(text))).toBe(false);
+  return status;
+}
+
 describe.each(PAGES_WAITING)("$hash waiting on $request", ({ hash, request, top }) => {
   test("Given the request is never answered When a second passes Then the page says it is loading under its title", async () => {
     // Given the page's request is never answered
@@ -105,7 +118,8 @@ describe.each(PAGES_WAITING)("$hash waiting on $request", ({ hash, request, top 
     await advance(LOADING_DELAY_MS + 100);
 
     // Then the loading message shows, with the page's title or breadcrumb
-    expect((await screen.findByTestId("page-loading")).textContent).toBe("Loading…");
+    await screen.findByTestId("page-loading");
+    expect(visibleStatus("Loading…")).toBeTruthy();
     expect(within(screen.getByTestId("main")).getAllByText(top).length).toBeGreaterThan(0);
   });
 
@@ -114,11 +128,10 @@ describe.each(PAGES_WAITING)("$hash waiting on $request", ({ hash, request, top 
     renderAt(hash, { ...ANSWERED, [request]: { status: 500 } });
 
     // When the page opens
-    const message = await screen.findByTestId("page-failed");
+    await screen.findByTestId("page-failed");
 
     // Then the can't-load message shows, with the page's title or breadcrumb
-    expect(message.textContent).toContain("Can't load this page.");
-    expect(message.getAttribute("role")).toBe("status");
+    expect(visibleStatus("Can't load this page.")).toBeTruthy();
     expect(within(screen.getByTestId("main")).getAllByText(top).length).toBeGreaterThan(0);
   });
 });
@@ -182,4 +195,16 @@ test("Given the activity never answered When the page has waited Then Activity s
   expect(screen.queryByTestId("activity-empty")).toBeNull();
   expect(early).toBeNull();
   expect(await screen.findByTestId("page-loading")).toBeTruthy();
+});
+
+test("Given a work item opened from Activity is never answered When a second passes Then its crumb goes back to Activity", async () => {
+  // Given the work item, opened from Activity, is never answered
+  renderAt("#work-item/C-7/back=activity", { ...ANSWERED, "GET /api/work-items/C-7": never });
+
+  // When more than the loading delay passes
+  await advance(LOADING_DELAY_MS + 100);
+
+  // Then the first crumb is Activity
+  await screen.findByTestId("page-loading");
+  expect(screen.getByTestId("crumb-activity").textContent).toBe("Activity");
 });

@@ -44,3 +44,26 @@ export function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { 
   return { answer, offline, reload };
 }
 
+
+/**
+ * Calls `load` until it gives a value; null, a throw or a rejection is a failure. After each failure `failed` says whether
+ * to try again in POLL_INTERVAL_MS. Returns the function that stops it, for an effect's cleanup.
+ */
+export function loadUntilLoaded<T>(load: () => Promise<T | null>, loaded: (value: T) => void, failed: () => boolean): () => void {
+  let stopped = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const attempt = () =>
+    void Promise.resolve()
+      .then(load)
+      .catch(() => null)
+      .then((value) => {
+        if (stopped) return;
+        if (value !== null) loaded(value);
+        else if (failed()) retry = setTimeout(attempt, POLL_INTERVAL_MS);
+      });
+  attempt();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+  };
+}

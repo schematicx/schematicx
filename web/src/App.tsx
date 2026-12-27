@@ -20,7 +20,7 @@ import { Breadcrumb } from "./components/Breadcrumb";
 import { TopBar } from "./components/TopBar";
 import { agentHref, agentName, agentPageHref, isCurrentAgent, chatAgent, otherAgent, stationTitle, stationTitleIn } from "./lib/agents";
 import type { BackPage } from "./lib/backRoute";
-import { breadcrumb, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
+import { breadcrumb, originCrumbs, otherAgentCrumb, type Crumb } from "./lib/breadcrumb";
 import { organisationOf } from "./lib/organisation";
 import { originFloor, originHash, originOf, originSegments, type WorkItemOrigin } from "./lib/workItemOrigin";
 import { askedOf, sendReply } from "./lib/chatFeed";
@@ -254,10 +254,17 @@ function NotFound() {
   );
 }
 
-// The breadcrumb of a work item or agent page that has no work item yet to name.
-function WorkItemWaiting({ offline }: { offline: boolean }) {
-  const crumbs = [{ label: "Work items", open: openHash("#issues"), testId: "crumb-work-items" }, { label: "Work item", open: null, testId: "crumb-current" }];
-  return <PageWaiting state={waitingState(offline)} top={<Breadcrumb crumbs={crumbs} />} />;
+// The breadcrumb of a work item or agent page that has no work item yet to name: the trail's page, then "Work item".
+function WorkItemWaiting({ offline, trail }: { offline: boolean; trail: Trail }) {
+  const { origin, floors } = trail;
+  const back = openHash(trailBack(trail, null));
+  const floorKey = originFloor(origin, null);
+  const floor = floorKey === null ? null : { key: floorKey, name: floors.find((f) => f.key === floorKey)?.name ?? null };
+  const crumbs = originCrumbs(origin.page, floor, { building: openHash(trail.building), back }).map((crumb) => ({
+    ...crumb,
+    testId: crumb.open === back ? BACK_TEST_IDS[origin.page ?? "issues"] : "crumb-overview",
+  }));
+  return <PageWaiting state={waitingState(offline)} top={<Breadcrumb crumbs={[...crumbs, { label: "Work item", open: null, testId: "crumb-current" }]} />} />;
 }
 
 const isTypingTarget = (target: EventTarget | null) =>
@@ -307,7 +314,7 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
     if (result.ok) reload();
     return result;
   }, [api, id, reload]);
-  if (!answer) return <WorkItemWaiting offline={offline} />;
+  if (!answer) return <WorkItemWaiting offline={offline} trail={trail} />;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
   const factory = factories.find((f) => f.key === wire.factory);
@@ -364,7 +371,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
   const { answer, offline } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
   const back = `#work-item/${id}${originSegments(trail.origin)}`;
   useEscapeTo(back);
-  if (!answer) return <WorkItemWaiting offline={offline} />;
+  if (!answer) return <WorkItemWaiting offline={offline} trail={trail} />;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
   const summary = item.agents.find((a) => a.station === wanted.station && a.number === wanted.number);
@@ -539,7 +546,7 @@ function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
   const { retry, failed } = useRetry(api, id, refresh);
   const agent = item ? chatAgent(item.agents, param) : undefined;
   const reply = useReply(api, id, agent);
-  if (item === undefined) return <WorkItemWaiting offline={offline} />;
+  if (item === undefined) return <WorkItemWaiting offline={offline} trail={trail} />;
   if (!item || !agent) return <NotFound />;
   if (agent !== item.agents.findLast((a) => !a.parent)) {
     const key = `${agent.station}-${agent.number}`;
@@ -777,7 +784,7 @@ function Pages({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const usage = useUsage(route.page === "metrics", api);
   const lists = useLists(api, onSignedOut);
   // Held above the page and reloaded on each return to it, so a refused reload keeps the events last shown.
-  const activity = useActivity(api);
+  const activity = useActivity(route.page === "activity", api);
   const { reload: reloadActivity } = activity;
   const onActivity = useRef(route.page === "activity");
   useEffect(() => {

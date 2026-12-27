@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api } from "../api";
-import { type LoadState, POLL_INTERVAL_MS } from "./useAnswer";
+import { type LoadState, loadUntilLoaded } from "./useAnswer";
 import type { MergedPullRequestWire, UsageFactoryWire } from "../types";
 
 /** A station as the page names it: its name in `tokens` and its title. */
@@ -537,28 +537,21 @@ export function useUsage(active: boolean, api: Api): LoadedUsage {
 
   useEffect(() => {
     if (!active) return;
-    let stopped = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const failed = () => {
-      if (stopped || hasUsage.current) return;
-      setLoaded({ state: "failed" });
-      retry = setTimeout(attempt, POLL_INTERVAL_MS);
-    };
-    const attempt = () =>
-      void api.getUsage().then((result) => {
-        if (stopped) return;
-        if (result.kind !== "ok") {
-          failed();
-          return;
-        }
+    return loadUntilLoaded(
+      async () => {
+        const result = await api.getUsage();
+        return result.kind === "ok" ? result.usage : null;
+      },
+      (usage) => {
         hasUsage.current = true;
-        setLoaded({ state: "loaded", usage: result.usage });
-      }, failed);
-    attempt();
-    return () => {
-      stopped = true;
-      clearTimeout(retry);
-    };
+        setLoaded({ state: "loaded", usage });
+      },
+      () => {
+        if (hasUsage.current) return false;
+        setLoaded({ state: "failed" });
+        return true;
+      },
+    );
   }, [active, api]);
 
   return loaded;

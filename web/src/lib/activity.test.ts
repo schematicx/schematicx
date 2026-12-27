@@ -637,7 +637,7 @@ describe("useActivity", () => {
     const api = createApi(() => Promise.resolve(answer(events)));
 
     // When
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
 
     // Then
     await waitFor(() => expect(result.current.events).toEqual(events));
@@ -648,7 +648,7 @@ describe("useActivity", () => {
     const api = createApi(() => new Promise<Response>(() => {}));
 
     // When
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
 
     // Then
     expect(result.current.state).toBe("loading");
@@ -664,7 +664,7 @@ describe("useActivity", () => {
     const api = createApi(fetcher);
 
     // When
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
 
     // Then
     await waitFor(() => expect(result.current.state).toBe("failed"));
@@ -675,7 +675,7 @@ describe("useActivity", () => {
     const api = createApi(() => Promise.resolve(answer([])));
 
     // When
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
 
     // Then
     await waitFor(() => expect(result.current.state).toBe("loaded"));
@@ -694,7 +694,7 @@ describe("useActivity", () => {
       const shown = event(at(23, 14), { workItem: "C-1" });
       let calls = 0;
       const api = createApi(() => Promise.resolve(calls++ === 0 ? json({ message: "broken" }, 500) : answer([shown])));
-      const { result } = renderHook(() => useActivity(api));
+      const { result } = renderHook(() => useActivity(true, api));
       await advance(0);
       expect(result.current.state).toBe("failed");
 
@@ -705,12 +705,51 @@ describe("useActivity", () => {
       expect(result.current).toMatchObject({ state: "loaded", events: [shown] });
     });
 
+    it.each([
+      { malformed: "a null event", body: { events: [null], more: false } },
+      { malformed: "a null body", body: null },
+    ])("Given a first answer with $malformed When the next try answers one event Then the hook holds it", async ({ body }) => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const shown = event(at(23, 14), { workItem: "C-1" });
+      let calls = 0;
+      const api = createApi(() => Promise.resolve(calls++ === 0 ? json(body) : answer([shown])));
+      const { result } = renderHook(() => useActivity(true, api));
+      await advance(0);
+      expect(result.current.state).toBe("failed");
+
+      // When
+      await advance(POLL_INTERVAL_MS);
+
+      // Then
+      expect(result.current).toMatchObject({ state: "loaded", events: [shown] });
+    });
+
+    it("Given the page is not open and the first answer is refused When time passes Then it does not ask again", async () => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let calls = 0;
+      const api = createApi(() => {
+        calls++;
+        return Promise.resolve(json({ message: "broken" }, 500));
+      });
+      const { result } = renderHook(() => useActivity(false, api));
+      await advance(0);
+
+      // When
+      await advance(POLL_INTERVAL_MS * 3);
+
+      // Then
+      expect(result.current.state).toBe("failed");
+      expect(calls).toBe(1);
+    });
+
     it("Given events loaded and a refused reload When time passes Then it does not ask again", async () => {
       // Given
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       let calls = 0;
       const api = createApi(() => Promise.resolve(calls++ === 0 ? answer([]) : json({ message: "broken" }, 500)));
-      const { result } = renderHook(() => useActivity(api));
+      const { result } = renderHook(() => useActivity(true, api));
       await advance(0);
       act(() => result.current.reload());
       await advance(0);
@@ -733,7 +772,7 @@ describe("useActivity", () => {
     });
 
     // When
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
     await waitFor(() => expect(answered).toHaveLength(1));
     await settle();
 
@@ -747,7 +786,7 @@ describe("useActivity", () => {
     const answers = [[], [later]];
     let calls = 0;
     const api = createApi(() => Promise.resolve(answer(answers[Math.min(calls++, 1)]!)));
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
     await waitFor(() => expect(calls).toBe(1));
 
     // When
@@ -762,7 +801,7 @@ describe("useActivity", () => {
     const shown = event(at(23, 14), { workItem: "C-1" });
     let calls = 0;
     const api = createApi(() => Promise.resolve(calls++ === 0 ? answer([shown]) : json({ message: "broken" }, 500)));
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
     await waitFor(() => expect(result.current.events).toEqual([shown]));
 
     // When
@@ -779,7 +818,7 @@ describe("useActivity", () => {
     const shown = event(at(23, 14), { workItem: "C-1" });
     let calls = 0;
     const api = createApi(() => (calls++ === 0 ? Promise.resolve(answer([shown])) : Promise.reject(new TypeError("Failed to fetch"))));
-    const { result } = renderHook(() => useActivity(api));
+    const { result } = renderHook(() => useActivity(true, api));
     await waitFor(() => expect(result.current.events).toEqual([shown]));
 
     // When
