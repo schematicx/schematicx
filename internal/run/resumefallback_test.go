@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 )
@@ -32,10 +33,10 @@ func runEvents(t *testing.T, f fixture, runID int64) []string {
 	}
 	var events []string
 	for _, e := range entries {
-		if e.Kind != run.KindEvent {
+		if e.Kind != factory.KindEvent {
 			continue
 		}
-		var data run.EventData
+		var data factory.EventData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("event entry %s: %v", e.Data, err)
 		}
@@ -45,7 +46,7 @@ func runEvents(t *testing.T, f fixture, runID int64) []string {
 }
 
 // secondBuildRun is G-1's second run at build.
-func secondBuildRun(t *testing.T, f fixture) run.Run {
+func secondBuildRun(t *testing.T, f fixture) factory.Run {
 	t.Helper()
 	runs, err := f.store.Runs(t.Context(), "G", 1)
 	if err != nil {
@@ -57,7 +58,7 @@ func secondBuildRun(t *testing.T, f fixture) run.Run {
 		}
 	}
 	t.Fatalf("G-1 has no second build run in %+v", runs)
-	return run.Run{}
+	return factory.Run{}
 }
 
 func TestRunOnce_AReturnVisitWhoseSessionIsGoneStartsAFreshSessionWithTheFullPrompt(t *testing.T) {
@@ -92,11 +93,11 @@ func TestRunOnce_AReturnVisitWhoseSessionIsGoneStartsAFreshSessionWithTheFullPro
 		}
 	}
 	build := secondBuildRun(t, f)
-	if build.Status != run.Done {
+	if build.Status != factory.RunDone {
 		t.Errorf("second build = %s (%q), want done", build.Status, build.FailureReason)
 	}
-	if events := runEvents(t, f, build.ID); !slices.Contains(events, run.EventSessionNotResumed) {
-		t.Errorf("second build's events = %v, want one %s", events, run.EventSessionNotResumed)
+	if events := runEvents(t, f, build.ID); !slices.Contains(events, factory.EventSessionNotResumed) {
+		t.Errorf("second build's events = %v, want one %s", events, factory.EventSessionNotResumed)
 	}
 }
 
@@ -118,7 +119,7 @@ func TestRunOnce_FailsAReturnVisitWhoseFreshFallbackAlsoFailsWithoutAThirdCall(t
 		t.Fatalf("claude started %d times, want 4", len(got))
 	}
 	build := secondBuildRun(t, f)
-	if build.Status != run.Failed || build.FailureReason != "Out of credit" {
+	if build.Status != factory.RunFailed || build.FailureReason != "Out of credit" {
 		t.Errorf("second build = %s (%q), want failed with Out of credit", build.Status, build.FailureReason)
 	}
 }
@@ -143,7 +144,7 @@ sed -n 3p '`+stream+`'`))
 	runOnce(t, f.runner)
 
 	// Then the run failed with claude's error and claude was not started fresh
-	if d := detail(t, f.store); d.Run.Status != run.Failed ||
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed ||
 		!strings.HasPrefix(d.Run.FailureReason, "No conversation found with session ID:") {
 		t.Errorf("G-1 run = %s (%q), want failed with claude's error", d.Run.Status, d.Run.FailureReason)
 	}
@@ -160,7 +161,7 @@ type reloadingStore struct {
 }
 
 func (s reloadingStore) EarlierSession(ctx context.Context, letter string, number int, station, provider string) (
-	run.EarlierSession, bool, error,
+	factory.EarlierSession, bool, error,
 ) {
 	earlier, ok, err := s.Store.EarlierSession(ctx, letter, number, station, provider)
 	if ok && err == nil {
@@ -171,11 +172,11 @@ func (s reloadingStore) EarlierSession(ctx context.Context, letter string, numbe
 
 // withBuildContext is def with a new factory and station list whose first station has context value, leaving def's own
 // lists as they are, as a reload publishes a new definition and never changes the one it replaces.
-func withBuildContext(def definition.Definition, value string) definition.Definition {
-	factory := def.Factories[0]
-	factory.Stations = slices.Clone(factory.Stations)
-	factory.Stations[0].Context = value
-	def.Factories = append([]definition.Factory{factory}, def.Factories[1:]...)
+func withBuildContext(def factory.Definition, value string) factory.Definition {
+	fac := def.Factories[0]
+	fac.Stations = slices.Clone(fac.Stations)
+	fac.Stations[0].Context = value
+	def.Factories = append([]factory.Factory{fac}, def.Factories[1:]...)
 	return def
 }
 

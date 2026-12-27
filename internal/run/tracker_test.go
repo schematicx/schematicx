@@ -8,23 +8,22 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // memoryTicket is G-1's ticket in the memory tracker, as it was when G-1 was admitted.
-var memoryTicket = ticket.Ticket{
+var memoryTicket = factory.Ticket{
 	Tracker: "memory", Key: "acme/widgets#7", Title: "Label the button", Text: "The save button has no label.",
-	State: ticket.InProgress,
+	State: factory.InProgress,
 }
 
 // newMemoryFixture is newFixture with G-1 admitted from memoryTicket and tracker as the runner's tracker.
 func newMemoryFixture(t *testing.T, tracker *trackertest.Memory) fixture {
 	t.Helper()
 	tk := memoryTicket
-	f := newFixtureForItem(t, "", workitem.WorkItem{
+	f := newFixtureForItem(t, "", factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Ticket: &tk,
 		Title: tk.Title, Body: tk.Text, Station: "implement", CreatedAt: now.Add(-time.Minute),
 	}, nil)
@@ -32,7 +31,7 @@ func newMemoryFixture(t *testing.T, tracker *trackertest.Memory) fixture {
 	return f
 }
 
-func putTicket(t *testing.T, tracker *trackertest.Memory, tk ticket.Ticket) {
+func putTicket(t *testing.T, tracker *trackertest.Memory, tk factory.Ticket) {
 	t.Helper()
 	if err := tracker.Put(tk, nil); err != nil {
 		t.Fatalf("put ticket: %v", err)
@@ -46,7 +45,7 @@ func TestRefreshIssue_StoresTheChangedTextOfATicketFromAnyTracker(t *testing.T) 
 	tracker := &trackertest.Memory{}
 	f := newMemoryFixture(t, tracker)
 	changedTicket := memoryTicket
-	changedTicket.State, changedTicket.Text = ticket.ToDo, "Label it Save."
+	changedTicket.State, changedTicket.Text = factory.ToDo, "Label it Save."
 	putTicket(t, tracker, changedTicket)
 
 	// When refreshing G-1's issue
@@ -90,7 +89,7 @@ func TestEndWorkItem_EndsAWorkItemWhoseTicketIsDoneInItsTracker(t *testing.T) {
 	tracker := &trackertest.Memory{}
 	f := newMemoryFixture(t, tracker)
 	doneTicket := memoryTicket
-	doneTicket.State = ticket.Done
+	doneTicket.State = factory.Done
 	putTicket(t, tracker, doneTicket)
 	failFirstRun(t, f)
 
@@ -123,7 +122,7 @@ func TestEndWorkItem_RefusesNamingTheErrorWhenTheTrackerCannotReadTheTicket(t *t
 	if !errors.As(err, &notEndable) || notEndable.Why != want {
 		t.Fatalf("err = %v, want a NotEndableError saying %q", err, want)
 	}
-	visits := []visit{{Station: "implement", Number: 1, Status: run.Failed}}
+	visits := []visit{{Station: "implement", Number: 1, Status: factory.RunFailed}}
 	if diff := cmp.Diff(visits, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -85,7 +86,7 @@ func TestRunOnce_GivesAnAgentThatNeverCallsFinishOneReminderTurnThenFailsTheRun(
 	}
 	d := detail(t, f.store)
 	want := "the agent ended its turn without calling finish"
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
 }
@@ -105,7 +106,7 @@ func TestRunOnce_EndsTheRunDoneWhenTheAgentCallsFinishOnTheReminderTurn(t *testi
 
 	// Then the run is done
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done {
+	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
 	}
 }
@@ -129,7 +130,7 @@ func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopp
 	}
 	d := detail(t, f.store)
 	want := "I stopped: the issue names a file that is not in the repository."
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
 }
@@ -153,7 +154,7 @@ func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing
 	}
 	d := detail(t, f.store)
 	want := "stopped at the time limit of 200ms"
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
 }

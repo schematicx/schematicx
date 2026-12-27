@@ -20,12 +20,11 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
@@ -91,11 +90,11 @@ func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
 // newFixtureWithStore is newFixtureWithBody with the runner's store made by wrap from the real one; nil uses it as is.
 func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*store.Store) run.Store) fixture {
 	t.Helper()
-	return newFixtureForItem(t, stationModel, workitem.WorkItem{
+	return newFixtureForItem(t, stationModel, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Label the button",
 		Body:    body,
 		Station: "implement", CreatedAt: now.Add(-time.Minute),
@@ -103,7 +102,7 @@ func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*sto
 }
 
 // newFixtureForItem is newFixtureWithStore with item stored as G-1.
-func newFixtureForItem(t *testing.T, stationModel string, item workitem.WorkItem, wrap func(*store.Store) run.Store,
+func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem, wrap func(*store.Store) run.Store,
 ) fixture {
 	t.Helper()
 	clone := cloneWithOrigin(t)
@@ -120,13 +119,13 @@ func newFixtureForItem(t *testing.T, stationModel string, item workitem.WorkItem
 	if _, err := s.InsertWorkItem(t.Context(), item); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	def := definition.Definition{Factories: []definition.Factory{{
+	def := factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G", Model: "claude-opus-5-5",
-		Stations: []definition.Station{{
+		Stations: []factory.Station{{
 			Name:     "implement",
-			StartsOn: definition.StartsOn{Label: "ready"},
-			Tools:    []definition.Tool{{Name: "Edit"}, {Name: "Bash"}},
-			Next:     definition.Next{Station: run.End},
+			StartsOn: factory.StartsOn{Label: "ready"},
+			Tools:    []factory.Tool{{Name: "Edit"}, {Name: "Bash"}},
+			Next:     factory.Next{Station: factory.End},
 			Model:    stationModel,
 			Prompt:   "Build what the issue asks for.",
 		}},
@@ -182,7 +181,7 @@ func TestRunOnce_RunsTheClaudeOnPATHWithoutAClaudeCommand(t *testing.T) {
 	}
 
 	// Then the run is done
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
@@ -202,7 +201,7 @@ func TestRunOnce_EndsTheRunDoneWithTheIssueMessageAndDoneEntriesInOrder(t *testi
 	// Then the run is done and holds the issue, the assistant's text and finish's summary with its Next line and exit,
 	// in order
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done || !d.Run.EndedAt.Equal(now) {
+	if d.Run == nil || d.Run.Status != factory.RunDone || !d.Run.EndedAt.Equal(now) {
 		t.Fatalf("run = %+v, want done, ended at %v", d.Run, now)
 	}
 	type entry struct {
@@ -413,7 +412,7 @@ func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
 
 	// Then the run is done with the issue, the message, the tools and the done entries
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done {
+	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
 	}
 	kinds := make([]string, 0, len(d.Entries))
@@ -456,11 +455,11 @@ func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *
 	// Then the run is failed with that line as reason and a failed entry, and the worktree is gone
 	d := detail(t, f.store)
 	want := "boom: bad credentials"
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want || !d.Run.EndedAt.Equal(now) {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want || !d.Run.EndedAt.Equal(now) {
 		t.Fatalf("run = %+v, want failed with %q, ended at %v", d.Run, want, now)
 	}
 	wantEntries := []map[string]string{{"at": "2026-12-16T09:00:00Z", "text": want}}
-	if diff := cmp.Diff(wantEntries, entriesOfKind(t, d, run.KindFailed)); diff != "" {
+	if diff := cmp.Diff(wantEntries, entriesOfKind(t, d, factory.KindFailed)); diff != "" {
 		t.Errorf("failed entries (-want +got):\n%s", diff)
 	}
 	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
@@ -503,10 +502,10 @@ func TestRunOnce_EndsTheRunFailed(t *testing.T) {
 
 			// Then the run is failed with the case's reason and holds no done entry
 			d := detail(t, f.store)
-			if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != tt.want {
+			if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != tt.want {
 				t.Fatalf("run = %+v, want failed with %q", d.Run, tt.want)
 			}
-			if done := entriesOfKind(t, d, run.KindDone); len(done) != 0 {
+			if done := entriesOfKind(t, d, factory.KindDone); len(done) != 0 {
 				t.Errorf("done entries = %v, want none", done)
 			}
 		})
@@ -549,7 +548,7 @@ func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 	// Then the run is failed at the time limit and the child sleep is gone
 	d := detail(t, f.store)
 	want := "stopped at the time limit of 1s"
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
 	pid, err := os.ReadFile(pidFile)
@@ -599,7 +598,7 @@ func TestRunOnce_LeavesTheRunRunningWhenShutDown(t *testing.T) {
 
 	// Then the run is still running
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Running {
+	if d.Run == nil || d.Run.Status != factory.RunRunning {
 		t.Fatalf("run = %+v, want running", d.Run)
 	}
 }
@@ -622,11 +621,11 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 	// beside it on start and waits for a release file
 	f := newFixture(t, "")
 	for issue := 8; issue <= 9; issue++ {
-		_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+		_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 			Ticket: github.Ticket("acme/widgets", github.Issue{
 				Number: issue, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-			}, ticket.InProgress),
+			}, factory.InProgress),
 			Title: "Another", Body: "More.",
 			Station: "implement", CreatedAt: now,
 		})
@@ -669,7 +668,7 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 	waitFor(t, "three runs ended", func() bool {
 		for number := 1; number <= 3; number++ {
 			d, err := f.store.WorkItemDetail(t.Context(), "G", number)
-			if err != nil || d.Run == nil || d.Run.Status == run.Running {
+			if err != nil || d.Run == nil || d.Run.Status == factory.RunRunning {
 				return false
 			}
 		}
@@ -690,7 +689,7 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d.Run.Status != run.Done {
+		if d.Run.Status != factory.RunDone {
 			t.Errorf("G-%d run = %+v, want done", number, d.Run)
 		}
 	}
@@ -715,7 +714,7 @@ func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.
 	type published struct {
 		Seq   int64
 		Kind  string
-		State run.Status
+		State factory.Status
 	}
 	var got []published
 	for len(got) < 4 {
@@ -727,10 +726,10 @@ func TestRunOnce_PublishesEachStoredEntryAndTheEndStatusWithTheirSeq(t *testing.
 		got = append(got, p)
 	}
 	want := []published{
-		{Seq: 1, Kind: run.KindIssue},
-		{Seq: 2, Kind: run.KindMessage},
-		{Seq: 3, Kind: run.KindDone},
-		{Seq: 4, State: run.Done},
+		{Seq: 1, Kind: factory.KindIssue},
+		{Seq: 2, Kind: factory.KindMessage},
+		{Seq: 3, Kind: factory.KindDone},
+		{Seq: 4, State: factory.RunDone},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
@@ -744,8 +743,8 @@ func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T
 	stored, release := make(chan struct{}), make(chan struct{})
 	var first sync.Once
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.endRunWithEntry = func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
-			finish run.Finish, at time.Time,
+		fs.endRunWithEntry = func(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string,
+			finish factory.Finish, at time.Time,
 		) (int64, int64, error) {
 			entrySeq, endSeq, err := fs.Store.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
 			first.Do(func() {
@@ -782,11 +781,11 @@ func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T
 	// Then the subscriber gets the failed entry, the failed status and then the running status, with rising seq
 	type published struct {
 		Kind  string
-		State run.Status
+		State factory.Status
 	}
 	var got []published
 	var lastSeq int64
-	for len(got) == 0 || got[len(got)-1].State != run.Running {
+	for len(got) == 0 || got[len(got)-1].State != factory.RunRunning {
 		e := <-events
 		if e.Seq <= lastSeq {
 			t.Errorf("seq %d after seq %d, want strictly rising", e.Seq, lastSeq)
@@ -798,7 +797,7 @@ func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T
 		}
 		got = append(got, p)
 	}
-	want := []published{{Kind: run.KindIssue}, {Kind: run.KindFailed}, {State: run.Failed}, {State: run.Running}}
+	want := []published{{Kind: factory.KindIssue}, {Kind: factory.KindFailed}, {State: factory.RunFailed}, {State: factory.RunRunning}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
@@ -834,14 +833,14 @@ func TestRetry_RunsAFailedWorkItemAgainAsANewRunThatEndsDone(t *testing.T) {
 
 	// Then G-1's latest run is a new one, done, with only its own issue, message and done entries
 	d := detail(t, f.store)
-	if failed.Run.Status != run.Failed || d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+	if failed.Run.Status != factory.RunFailed || d.Run.ID == failed.Run.ID || d.Run.Status != factory.RunDone {
 		t.Fatalf("runs = %+v then %+v, want failed then a new done run", failed.Run, d.Run)
 	}
 	kinds := make([]string, 0, len(d.Entries))
 	for _, e := range d.Entries {
 		kinds = append(kinds, e.Kind)
 	}
-	if diff := cmp.Diff([]string{run.KindIssue, run.KindMessage, run.KindDone}, kinds); diff != "" {
+	if diff := cmp.Diff([]string{factory.KindIssue, factory.KindMessage, factory.KindDone}, kinds); diff != "" {
 		t.Errorf("entry kinds (-want +got):\n%s", diff)
 	}
 }
@@ -868,7 +867,7 @@ func TestRetry_PublishesTheRunningStatusAtAHigherSeq(t *testing.T) {
 	// Then the subscriber gets the running status at the stored seq, above the seq before
 	e := <-events
 	after := detail(t, f.store).Seq
-	if e.Entry != nil || e.Status != run.Running || e.Seq != after || after <= before {
+	if e.Entry != nil || e.Status != factory.RunRunning || e.Seq != after || after <= before {
 		t.Errorf("event %+v with stored seq %d, want running status at a seq above %d", e, after, before)
 	}
 }
@@ -891,7 +890,7 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 	if !errors.Is(err, run.ErrNotRetryable) {
 		t.Errorf("Retry = %v, want ErrNotRetryable", err)
 	}
-	if d := detail(t, f.store); d.Run.ID != before.Run.ID || d.Run.Status != run.Done || d.Seq != before.Seq {
+	if d := detail(t, f.store); d.Run.ID != before.Run.ID || d.Run.Status != factory.RunDone || d.Seq != before.Seq {
 		t.Errorf("G-1 = %+v at seq %d, want run %d done at seq %d", d.Run, d.Seq, before.Run.ID, before.Seq)
 	}
 }
@@ -941,7 +940,7 @@ func TestRunOnce_RefusesABranchOfItsNameThatItDidNotMakeWithoutStartingClaude(t 
 
 	// Then the run failed on the worktree, claude never ran and the branch still holds its commit
 	d := detail(t, f.store)
-	if d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
+	if d.Run.Status != factory.RunFailed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
 		t.Errorf("run = %+v, want failed adding the worktree", d.Run)
 	}
 	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
@@ -989,7 +988,7 @@ func TestRetry_GoesOnFromTheCommitOfTheFailedRun(t *testing.T) {
 	if strings.TrimSpace(string(seen)) != strings.TrimSpace(string(committed)) {
 		t.Errorf("retry started on %s, want the first run's commit %s", seen, committed)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("retry run = %+v, want done", d.Run)
 	}
 }
@@ -1014,13 +1013,13 @@ func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterARes
 	for _, e := range detail(t, f.store).Entries {
 		kinds = append(kinds, e.Kind)
 	}
-	if diff := cmp.Diff([]string{run.KindIssue, run.KindMessage, run.KindFailed}, kinds); diff != "" {
+	if diff := cmp.Diff([]string{factory.KindIssue, factory.KindMessage, factory.KindFailed}, kinds); diff != "" {
 		t.Errorf("stored entries (-want +got):\n%s", diff)
 	}
 	type published struct {
 		Seq   int64
 		Kind  string
-		State run.Status
+		State factory.Status
 	}
 	var got []published
 	for len(got) < 4 {
@@ -1032,10 +1031,10 @@ func TestRunOnce_StoresAndPublishesOnlyTheFailureWhenClaudeExitsNonZeroAfterARes
 		got = append(got, p)
 	}
 	want := []published{
-		{Seq: 1, Kind: run.KindIssue},
-		{Seq: 2, Kind: run.KindMessage},
-		{Seq: 3, Kind: run.KindFailed},
-		{Seq: 4, State: run.Failed},
+		{Seq: 1, Kind: factory.KindIssue},
+		{Seq: 2, Kind: factory.KindMessage},
+		{Seq: 3, Kind: factory.KindFailed},
+		{Seq: 4, State: factory.RunFailed},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
@@ -1057,7 +1056,7 @@ func TestRunOnce_SkipsALineOverTheLimitAndKeepsTheResultAfterIt(t *testing.T) {
 
 	// Then the run is done with the result's tokens
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done || d.Run.InputTokens != 120 || d.Run.OutputTokens != 18 {
+	if d.Run == nil || d.Run.Status != factory.RunDone || d.Run.InputTokens != 120 || d.Run.OutputTokens != 18 {
 		t.Errorf("run = %+v, want done with 120 input and 18 output tokens", d.Run)
 	}
 }

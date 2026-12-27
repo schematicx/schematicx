@@ -6,8 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // skippingReviews makes f's factory build → review-altair → review-polaris → end, review-altair skipped on to
@@ -15,9 +14,9 @@ import (
 func skippingReviews(t *testing.T, f fixture, maxVisits int) {
 	t.Helper()
 	altair := station("review-altair", to("review-polaris"))
-	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
 	altair.MaxVisits = maxVisits
-	withStations(t, f, station("build", to("review-altair")), altair, station("review-polaris", to(run.End)))
+	withStations(t, f, station("build", to("review-altair")), altair, station("review-polaris", to(factory.End)))
 }
 
 // skippedStations are the stations named by the skipped event entries of G-1's run runID, in order.
@@ -29,14 +28,14 @@ func skippedStations(t *testing.T, f fixture, runID int64) []string {
 	}
 	var stations []string
 	for _, e := range entries {
-		if e.Kind != run.KindEvent {
+		if e.Kind != factory.KindEvent {
 			continue
 		}
-		var data run.EventData
+		var data factory.EventData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("event entry %s: %v", e.Data, err)
 		}
-		if data.Event == run.EventSkipped {
+		if data.Event == factory.EventSkipped {
 			stations = append(stations, data.Station)
 		}
 	}
@@ -62,8 +61,8 @@ func TestFinish_SkipsAStationWhoseSkipConditionsAreMet(t *testing.T) {
 	// started there, and G-1's next run was at review-polaris
 	runs := mainRuns(t, f, 1)
 	want := []visit{
-		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
-		{Station: "review-polaris", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-polaris", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, runs); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -106,9 +105,9 @@ func TestFinish_RunsASkippableStationWhenItsConditionsAreNotMet(t *testing.T) {
 			// Then G-1 ran at review-altair after build, and the build run holds no skipped entry
 			kept := len(tt.reviews)
 			want := []visit{
-				{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
-				{Station: "review-altair", Number: 1, Status: run.Done, Next: "review-polaris"},
-				{Station: "review-polaris", Number: 1, Status: run.Done, Next: run.End},
+				{Station: "build", Number: 2, Status: factory.RunDone, Next: "review-altair"},
+				{Station: "review-altair", Number: 1, Status: factory.RunDone, Next: "review-polaris"},
+				{Station: "review-polaris", Number: 1, Status: factory.RunDone, Next: factory.End},
 			}
 			if diff := cmp.Diff(want, mainRuns(t, f, kept)); diff != "" {
 				t.Errorf("runs (-want +got):\n%s", diff)
@@ -127,8 +126,8 @@ func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHo
 	// agent at review-polaris then failed, and altair's later request_changes kept
 	f := newFixture(t, "")
 	skippingReviews(t, f, 1)
-	f.runner.Definition.Current().Factories[0].Stations[2].Next = definition.Next{
-		Outcomes: map[string]string{"pass": run.End, "changes": "build"},
+	f.runner.Definition.Current().Factories[0].Stations[2].Next = factory.Next{
+		Outcomes: map[string]string{"pass": factory.End, "changes": "build"},
 	}
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
 	scriptedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", "finish_ok", finishWith("pass"))
@@ -136,7 +135,7 @@ func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHo
 		t.Fatalf("RunOnce: %v", err)
 	}
 	runs := runsOfG1(t, f)
-	review := run.PostedReview{
+	review := factory.PostedReview{
 		Identity: "altair", Login: "altair-bot", Verdict: "request_changes", Commit: "bbb", ReviewID: 200,
 		URL: "https://github.com/acme/widgets/pull/12", At: now,
 	}
@@ -154,12 +153,12 @@ func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHo
 
 	// Then an agent ran at review-altair as its first visit and G-1 went on to review-polaris and end
 	want := []visit{
-		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
-		{Station: "review-polaris", Number: 1, Status: run.Failed},
-		{Station: "review-polaris", Number: 1, Status: run.Done, Outcome: "changes", Next: "build"},
-		{Station: "build", Number: 3, Status: run.Done, Next: "review-altair"},
-		{Station: "review-altair", Number: 1, Status: run.Done, Next: "review-polaris"},
-		{Station: "review-polaris", Number: 2, Status: run.Done, Outcome: "pass", Next: run.End},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-polaris", Number: 1, Status: factory.RunFailed},
+		{Station: "review-polaris", Number: 1, Status: factory.RunDone, Outcome: "changes", Next: "build"},
+		{Station: "build", Number: 3, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-altair", Number: 1, Status: factory.RunDone, Next: "review-polaris"},
+		{Station: "review-polaris", Number: 2, Status: factory.RunDone, Outcome: "pass", Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -192,7 +191,7 @@ func TestSpawn_StartsAnAgentAtASkippableStationWhileItsConditionsHold(t *testing
 			spawned = append(spawned, visit{Station: r.Station, Number: r.Number, Status: r.Status})
 		}
 	}
-	want := []visit{{Station: "review-altair", Number: 1, Status: run.Done}}
+	want := []visit{{Station: "review-altair", Number: 1, Status: factory.RunDone}}
 	if diff := cmp.Diff(want, spawned); diff != "" {
 		t.Errorf("spawned runs (-want +got):\n%s", diff)
 	}
@@ -204,11 +203,11 @@ func TestSpawn_StartsAnAgentAtASkippableStationWhileItsConditionsHold(t *testing
 func twoReviewers(t *testing.T, f fixture) {
 	t.Helper()
 	altair := station("review-altair", to("review-polaris"))
-	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
 	polaris := station("review-polaris", to("merge"))
-	polaris.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"polaris"}}, To: "merge"}
-	merge := station("merge", to(run.End))
-	merge.WaitsFor = run.WaitPRMerged
+	polaris.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"polaris"}}, To: "merge"}
+	merge := station("merge", to(factory.End))
+	merge.WaitsFor = factory.WaitPRMerged
 	withStations(t, f, station("build", to("review-altair")), altair, polaris, merge)
 	f.runner.Definition.Current().Factories[0].Stations[3].Prompt = ""
 }
@@ -230,10 +229,10 @@ func TestFinish_FollowsSkipsThroughBothReviewStationsToMerge(t *testing.T) {
 
 	// Then G-1 waits at merge, only the build run ran, and it holds skipped entries for review-altair then
 	// review-polaris
-	if d := detail(t, f.store); d.Item.Station != "merge" || d.WaitFor != run.WaitPRMerged {
+	if d := detail(t, f.store); d.Item.Station != "merge" || d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 at %q waiting for %q, want merge waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
-	want := []visit{{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"}}
+	want := []visit{{Station: "build", Number: 2, Status: factory.RunDone, Next: "review-altair"}}
 	if diff := cmp.Diff(want, mainRuns(t, f, 2)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -263,8 +262,8 @@ func TestFinish_StopsTheSkipChainAtTheFirstStationWhoseConditionsAreNotMet(t *te
 
 	// Then the build run skipped only review-altair, and G-1's next run was queued and run at review-polaris
 	want := []visit{
-		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
-		{Station: "review-polaris", Number: 1, Status: run.Done, Next: "merge"},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-polaris", Number: 1, Status: factory.RunDone, Next: "merge"},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -284,11 +283,11 @@ func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.
 	// Given G-1 at build of build → review-altair ⇄ review-polaris, each review skipped to the other when altair
 	// approved, a circle the definition check would refuse, with altair's approve kept, and agents that finish
 	f := newFixture(t, "")
-	when := &definition.Requires{Approved: []string{"altair"}}
-	altair := station("review-altair", to(run.End))
-	altair.Skip = &definition.Skip{When: when, To: "review-polaris"}
-	polaris := station("review-polaris", to(run.End))
-	polaris.Skip = &definition.Skip{When: when, To: "review-altair"}
+	when := &factory.Requires{Approved: []string{"altair"}}
+	altair := station("review-altair", to(factory.End))
+	altair.Skip = &factory.Skip{When: when, To: "review-polaris"}
+	polaris := station("review-polaris", to(factory.End))
+	polaris.Skip = &factory.Skip{When: when, To: "review-altair"}
 	withStations(t, f, station("build", to("review-altair")), altair, polaris)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
@@ -300,8 +299,8 @@ func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.
 
 	// Then the build run skipped each review once and G-1's next run was at review-altair, where the chain began
 	want := []visit{
-		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
-		{Station: "review-altair", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-altair", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -319,15 +318,15 @@ func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t
 	// then failed, and altair's approve kept since
 	f := newFixture(t, "")
 	skippingReviews(t, f, 1)
-	f.runner.Definition.Current().Factories[0].Stations[2].Next = definition.Next{
-		Outcomes: map[string]string{"pass": run.End, "changes": "build"},
+	f.runner.Definition.Current().Factories[0].Stations[2].Next = factory.Next{
+		Outcomes: map[string]string{"pass": factory.End, "changes": "build"},
 	}
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	runs := runsOfG1(t, f)
-	review := run.PostedReview{
+	review := factory.PostedReview{
 		Identity: "altair", Login: "altair-bot", Verdict: "approve", Commit: "aaa", ReviewID: 200,
 		URL: "https://github.com/acme/widgets/pull/12", At: now,
 	}
@@ -345,12 +344,12 @@ func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t
 
 	// Then build's second finish passed review-altair by, on to review-polaris, rather than failing at its limit
 	want := []visit{
-		{Station: "build", Number: 1, Status: run.Done, Next: "review-altair"},
-		{Station: "review-altair", Number: 1, Status: run.Done, Next: "review-polaris"},
-		{Station: "review-polaris", Number: 1, Status: run.Failed},
-		{Station: "review-polaris", Number: 1, Status: run.Done, Outcome: "changes", Next: "build"},
-		{Station: "build", Number: 2, Status: run.Done, Next: "review-altair"},
-		{Station: "review-polaris", Number: 2, Status: run.Done, Outcome: "pass", Next: run.End},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-altair", Number: 1, Status: factory.RunDone, Next: "review-polaris"},
+		{Station: "review-polaris", Number: 1, Status: factory.RunFailed},
+		{Station: "review-polaris", Number: 1, Status: factory.RunDone, Outcome: "changes", Next: "build"},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-polaris", Number: 2, Status: factory.RunDone, Outcome: "pass", Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -366,13 +365,13 @@ func TestFinish_RunsASkippableStationWhoseSkipLeadsToAStationThatHasReachedItsMa
 	skippingReviews(t, f, 0)
 	polaris := &f.runner.Definition.Current().Factories[0].Stations[2]
 	polaris.MaxVisits = 1
-	polaris.Next = definition.Next{Outcomes: map[string]string{"pass": run.End, "changes": "build"}}
+	polaris.Next = factory.Next{Outcomes: map[string]string{"pass": factory.End, "changes": "build"}}
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", finishWith("changes"), "exit 1", "finish_ok", "finish_ok")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	runs := runsOfG1(t, f)
-	review := run.PostedReview{
+	review := factory.PostedReview{
 		Identity: "altair", Login: "altair-bot", Verdict: "approve", Commit: "aaa", ReviewID: 200,
 		URL: "https://github.com/acme/widgets/pull/12", At: now,
 	}
@@ -403,8 +402,8 @@ func TestFinish_RunsASkippableStationWhoseSkipLeadsToAStationThatHasReachedItsMa
 func skippedCheck(t *testing.T, f fixture) {
 	t.Helper()
 	check := station("check", to("ship"))
-	check.Skip = &definition.Skip{When: &definition.Requires{Passed: []string{"review"}}, To: "ship"}
-	ship := station("ship", definition.Next{Outcomes: map[string]string{"done": run.End, "back": "review"}})
+	check.Skip = &factory.Skip{When: &factory.Requires{Passed: []string{"review"}}, To: "ship"}
+	ship := station("ship", factory.Next{Outcomes: map[string]string{"done": factory.End, "back": "review"}})
 	passingStations(t, f, "aaa")
 	withStations(t, f, check, reviewStation("check", "check"), ship)
 }
@@ -426,8 +425,8 @@ func TestFinish_CountsTheFinishingReviewTowardASkipThatRequiresItsPass(t *testin
 
 	// Then review's pass passed check by, on to ship
 	want := []visit{
-		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "check"},
-		{Station: "ship", Number: 1, Status: run.Done, Outcome: "done", Next: run.End},
+		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "pass", Next: "check"},
+		{Station: "ship", Number: 1, Status: factory.RunDone, Outcome: "done", Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -453,11 +452,11 @@ func TestFinish_RunsAStationWhoseSkipRequiresAPassWhenTheFinishingReviewFindsCha
 
 	// Then the changes found, not the earlier pass, are review's latest review, so an agent ran at check
 	want := []visit{
-		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "check"},
-		{Station: "ship", Number: 1, Status: run.Done, Outcome: "back", Next: "review"},
-		{Station: "review", Number: 2, Status: run.Done, Outcome: "changes", Next: "check"},
-		{Station: "check", Number: 1, Status: run.Done, Next: "ship"},
-		{Station: "ship", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
+		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "pass", Next: "check"},
+		{Station: "ship", Number: 1, Status: factory.RunDone, Outcome: "back", Next: "review"},
+		{Station: "review", Number: 2, Status: factory.RunDone, Outcome: "changes", Next: "check"},
+		{Station: "check", Number: 1, Status: factory.RunDone, Next: "ship"},
+		{Station: "ship", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -471,11 +470,11 @@ func TestFinish_FollowsTheSkipOfAStationThatHasReachedItsMaxVisits(t *testing.T)
 	// skipped when its reviewer approved, with both approves kept, and agents that finish
 	f := newFixture(t, "")
 	altair := station("review-altair", to("review-polaris"))
-	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
 	polaris := station("review-polaris", to("ship"))
-	polaris.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"polaris"}}, To: "ship"}
+	polaris.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"polaris"}}, To: "ship"}
 	polaris.MaxVisits = 1
-	withStations(t, f, station("build", to("review-altair")), altair, polaris, station("ship", to(run.End)))
+	withStations(t, f, station("build", to("review-altair")), altair, polaris, station("ship", to(factory.End)))
 	setStation(t, f, "review-polaris")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"}, keptReview{"polaris", "approve", "aaa"})
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
@@ -487,8 +486,8 @@ func TestFinish_FollowsTheSkipOfAStationThatHasReachedItsMaxVisits(t *testing.T)
 
 	// Then build's finish passed both reviews by, on to ship
 	want := []visit{
-		{Station: "build", Number: 1, Status: run.Done, Next: "review-altair"},
-		{Station: "ship", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "ship", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 2)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -519,11 +518,11 @@ func TestFinish_RefusesAnOutcomeIntoAFullStationWhileAnotherOutcomeToItIsSkipped
 
 	// Then the second review's changes were refused rather than failing the run, and its pass went past check to ship
 	want := []visit{
-		{Station: "review", Number: 1, Status: run.Done, Outcome: "changes", Next: "check"},
-		{Station: "check", Number: 1, Status: run.Done, Next: "ship"},
-		{Station: "ship", Number: 1, Status: run.Done, Outcome: "back", Next: "review"},
-		{Station: "review", Number: 2, Status: run.Done, Outcome: "pass", Next: "check"},
-		{Station: "ship", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
+		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "changes", Next: "check"},
+		{Station: "check", Number: 1, Status: factory.RunDone, Next: "ship"},
+		{Station: "ship", Number: 1, Status: factory.RunDone, Outcome: "back", Next: "review"},
+		{Station: "review", Number: 2, Status: factory.RunDone, Outcome: "pass", Next: "check"},
+		{Station: "ship", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 0)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -537,11 +536,11 @@ func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testi
 	// to review-polaris when altair approved, with altair's approve kept, PR #12 open, and an agent that finishes
 	f := newFixture(t, "")
 	review := station("review", to("review-altair"))
-	review.WaitsFor = run.WaitPRMerged
+	review.WaitsFor = factory.WaitPRMerged
 	altair := station("review-altair", to("review-polaris"))
-	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
 	altair.MaxVisits = 1
-	withStations(t, f, review, altair, station("review-polaris", to(run.End)))
+	withStations(t, f, review, altair, station("review-polaris", to(factory.End)))
 	setStation(t, f, "review-altair")
 	keepReviewsAt(t, f, "review", keptReview{"altair", "approve", "aaa"})
 	setPR(t, f, 12)
@@ -556,11 +555,11 @@ func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testi
 	}
 
 	// Then the review run ended done and G-1 is held at review, waiting for its PR to merge
-	want := []visit{{Station: "review", Number: 1, Status: run.Done, Next: "review-altair"}}
+	want := []visit{{Station: "review", Number: 1, Status: factory.RunDone, Next: "review-altair"}}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
-	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }
@@ -573,9 +572,9 @@ func TestFinish_StopsAtTheSkippedStationWhenItsSkipLeadsBackToTheFinishingStatio
 	f := newFixture(t, "")
 	build := station("build", to("review-altair"))
 	build.MaxVisits = 1
-	altair := station("review-altair", to(run.End))
-	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "build"}
-	withStations(t, f, build, altair, station("ship", to(run.End)))
+	altair := station("review-altair", to(factory.End))
+	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "build"}
+	withStations(t, f, build, altair, station("ship", to(factory.End)))
 	setStation(t, f, "ship")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
@@ -587,8 +586,8 @@ func TestFinish_StopsAtTheSkippedStationWhenItsSkipLeadsBackToTheFinishingStatio
 
 	// Then build's visit counted toward its limit, so G-1 ran at review-altair and the build run holds no skipped entry
 	want := []visit{
-		{Station: "build", Number: 1, Status: run.Done, Next: "review-altair"},
-		{Station: "review-altair", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: "review-altair"},
+		{Station: "review-altair", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)

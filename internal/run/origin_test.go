@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -129,7 +130,7 @@ func TestRunOnce_FailsTheFirstVisitWithGitsReasonAndLeavesNoBranchWhenOriginIsGo
 	// Then the run failed adding the worktree with git's reason and the clone has no branch for G-1
 	d := detail(t, f.store)
 	const prefix = "Could not add a git worktree for G-1: "
-	if d.Run == nil || d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, prefix) ||
+	if d.Run == nil || d.Run.Status != factory.RunFailed || !strings.HasPrefix(d.Run.FailureReason, prefix) ||
 		!strings.Contains(d.Run.FailureReason, "repository") {
 		t.Errorf("run = %+v, want failed with %q and git's reason", d.Run, prefix)
 	}

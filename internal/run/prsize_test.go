@@ -13,13 +13,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates the measuring cases of PullRequestSizes and MergedPullRequestSizing of the old engine at 723c29a5.
@@ -81,7 +79,7 @@ func sizeOf(t *testing.T, f fixture) (usage.PullRequestSize, bool) {
 
 func assertEndedDone(t *testing.T, f fixture) {
 	t.Helper()
-	want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
+	want := []visit{{Station: "implement", Number: 1, Status: factory.RunDone, Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("visits (-want +got):\n%s", diff)
 	}
@@ -247,9 +245,9 @@ func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T
 	t.Parallel()
 
 	// Given G-1 on other/repo with PR #7, and a configured clone of acme/widgets whose main has "Add x (#7)"
-	f := newFixtureForItem(t, "", workitem.WorkItem{
+	f := newFixtureForItem(t, "", factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "other/repo",
-		Ticket:  github.Ticket("other/repo", github.Issue{Number: 7, Author: "octocat"}, ticket.InProgress),
+		Ticket:  github.Ticket("other/repo", github.Issue{Number: 7, Author: "octocat"}, factory.InProgress),
 		Title:   "Label the button",
 		Station: "implement",
 	}, nil)
@@ -301,8 +299,8 @@ func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
 	// whose upload-pack blocks until released
 	gh := &prGitHub{}
 	f := newFixture(t, "")
-	review := station("review", to(run.End))
-	review.WaitsFor = run.WaitPRMerged
+	review := station("review", to(factory.End))
+	review.WaitsFor = factory.WaitPRMerged
 	withStations(t, f, review)
 	startedAt(t, f, "review", "factory:ready")
 	pushSquash(t, squashOrigin(t, f.clone), "Add x (#12)", addXFiles)

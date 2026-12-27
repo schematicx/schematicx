@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -20,8 +20,8 @@ func waitStationFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *byte
 	t.Helper()
 	f := newFixture(t, "")
 	merge := station("merge", to("deploy"))
-	merge.WaitsFor = run.WaitPRMerged
-	withStations(t, f, station("build", to("merge")), merge, station("deploy", to(run.End)))
+	merge.WaitsFor = factory.WaitPRMerged
+	withStations(t, f, station("build", to("merge")), merge, station("deploy", to(factory.End)))
 	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	if withPR {
 		setPR(t, f, 12)
@@ -43,11 +43,11 @@ func runOnce(t *testing.T, r *run.Runner) {
 // assertAtWaitStation fails unless G-1 is at merge waiting for pr_merged, with only build's run, done.
 func assertAtWaitStation(t *testing.T, f fixture) {
 	t.Helper()
-	want := []visit{{Station: "build", Number: 1, Status: run.Done, Next: "merge"}}
+	want := []visit{{Station: "build", Number: 1, Status: factory.RunDone, Next: "merge"}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
-	if d := detail(t, f.store); d.Item.Station != "merge" || d.WaitFor != run.WaitPRMerged {
+	if d := detail(t, f.store); d.Item.Station != "merge" || d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 at %q waiting for %q, want merge waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }
@@ -84,10 +84,10 @@ func TestRunOnce_MovesIntoAWaitStationWithoutStartingClaudeThere(t *testing.T) {
 		t.Fatalf("events = %+v, want them to end with the move and waiting", published)
 	}
 	moved, waiting := published[len(published)-2], published[len(published)-1]
-	if diff := cmp.Diff(&run.Move{Station: "merge"}, moved.Moved); diff != "" {
+	if diff := cmp.Diff(&factory.Move{Station: "merge"}, moved.Moved); diff != "" {
 		t.Errorf("move (-want +got):\n%s", diff)
 	}
-	if waiting.Moved != nil || waiting.Entry != nil || waiting.Status != run.Waiting || waiting.Seq <= moved.Seq {
+	if waiting.Moved != nil || waiting.Entry != nil || waiting.Status != factory.RunWaiting || waiting.Seq <= moved.Seq {
 		t.Errorf("last event %+v after the move at seq %d, want the waiting status at a higher seq", waiting, moved.Seq)
 	}
 }
@@ -117,18 +117,18 @@ func TestCheckWaits_MovesFromAWaitStationToItsNextOnlyOnThePassAfterThePRMerges(
 	// Then the merged event entry is published, then the move to deploy's agent 1; the event is build's run's last entry
 	// before its end, the settling moved G-1's label from merge to deploy, and claude started at build and deploy, never at merge
 	entry := <-events
-	if entry.Entry == nil || entry.Entry.Kind != run.KindEvent {
+	if entry.Entry == nil || entry.Entry.Kind != factory.KindEvent {
 		t.Fatalf("first event = %+v, want the event entry", entry)
 	}
 	moved := <-events
-	if diff := cmp.Diff(&run.Move{Station: "deploy", Number: 1}, moved.Moved); diff != "" || moved.Seq <= entry.Seq {
+	if diff := cmp.Diff(&factory.Move{Station: "deploy", Number: 1}, moved.Moved); diff != "" || moved.Seq <= entry.Seq {
 		t.Errorf("second event at seq %d after %d; move (-want +got):\n%s", moved.Seq, entry.Seq, diff)
 	}
 	build, err := f.store.AgentRun(t.Context(), "g", 1, "build", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if last := build.Entries[len(build.Entries)-1]; last.Kind != run.KindEvent {
+	if last := build.Entries[len(build.Entries)-1]; last.Kind != factory.KindEvent {
 		t.Errorf("build's last entry is %s, want the event", last.Kind)
 	}
 	want := []string{"add factory:deploy to acme/widgets#7", "remove factory:merge from acme/widgets#7"}
@@ -180,7 +180,7 @@ func TestRunOnce_FailsAQueuedRunAtAWaitStationWithoutStartingClaude(t *testing.T
 		t.Errorf("claude started at %v, want never", got)
 	}
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Failed || !strings.Contains(d.Run.FailureReason, "wait station") {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || !strings.Contains(d.Run.FailureReason, "wait station") {
 		t.Errorf("latest run %+v, want failed as merge is a wait station", d.Run)
 	}
 }
@@ -192,10 +192,10 @@ func waitIntoSkippingReview(t *testing.T, reviews ...keptReview) (fixture, func(
 	t.Helper()
 	f := newFixture(t, "")
 	merged := station("merged", to("review-altair"))
-	merged.WaitsFor = run.WaitPRMerged
+	merged.WaitsFor = factory.WaitPRMerged
 	altair := station("review-altair", to("review-polaris"))
-	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
-	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(run.End)))
+	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(factory.End)))
 	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	keepReviewsAt(t, f, "build", reviews...)
 	setPR(t, f, 12)
@@ -216,10 +216,10 @@ func eventsOf(t *testing.T, f fixture, runID int64) []string {
 	}
 	var events []string
 	for _, e := range entries {
-		if e.Kind != run.KindEvent {
+		if e.Kind != factory.KindEvent {
 			continue
 		}
-		var data run.EventData
+		var data factory.EventData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("event entry %s: %v", e.Data, err)
 		}
@@ -242,8 +242,8 @@ func TestCheckWaits_SkipsTheStationASettledWaitSendsTheWorkItemToWhenItsSkipCond
 	// Then G-1 is at review-polaris with a run queued there and none at review-altair, and the held build run holds
 	// the merged event entry followed by a skipped entry naming review-altair
 	want := []visit{
-		{Station: "build", Number: 2, Status: run.Done, Next: "merged"},
-		{Station: "review-polaris", Number: 1, Status: run.Queued},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "merged"},
+		{Station: "review-polaris", Number: 1, Status: factory.RunQueued},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -252,7 +252,7 @@ func TestCheckWaits_SkipsTheStationASettledWaitSendsTheWorkItemToWhenItsSkipCond
 		t.Errorf("G-1 at %q waiting for %q, want review-polaris, not waiting", d.Item.Station, d.WaitFor)
 	}
 	held := runsOfG1(t, f)[1].ID
-	if diff := cmp.Diff([]string{run.EventMerged, "skipped review-altair"}, eventsOf(t, f, held)); diff != "" {
+	if diff := cmp.Diff([]string{factory.EventMerged, "skipped review-altair"}, eventsOf(t, f, held)); diff != "" {
 		t.Errorf("event entries of the held run (-want +got):\n%s", diff)
 	}
 }
@@ -270,8 +270,8 @@ func TestCheckWaits_EntersTheSkippableStationASettledWaitSendsTheWorkItemToWhenI
 
 	// Then G-1 is at review-altair with a run queued there, and the held build run holds no skipped entry
 	want := []visit{
-		{Station: "build", Number: 2, Status: run.Done, Next: "merged"},
-		{Station: "review-altair", Number: 1, Status: run.Queued},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "merged"},
+		{Station: "review-altair", Number: 1, Status: factory.RunQueued},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -279,7 +279,7 @@ func TestCheckWaits_EntersTheSkippableStationASettledWaitSendsTheWorkItemToWhenI
 	if d := detail(t, f.store); d.Item.Station != "review-altair" {
 		t.Errorf("G-1 at %q, want review-altair", d.Item.Station)
 	}
-	if diff := cmp.Diff([]string{run.EventMerged}, eventsOf(t, f, runsOfG1(t, f)[1].ID)); diff != "" {
+	if diff := cmp.Diff([]string{factory.EventMerged}, eventsOf(t, f, runsOfG1(t, f)[1].ID)); diff != "" {
 		t.Errorf("event entries of the held run (-want +got):\n%s", diff)
 	}
 }
@@ -291,11 +291,11 @@ func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *t
 	// to review-polaris when altair approved, with altair's latest review a request_changes, and PR #12 merged
 	f := newFixture(t, "")
 	merged := station("merged", to("review-altair"))
-	merged.WaitsFor = run.WaitPRMerged
+	merged.WaitsFor = factory.WaitPRMerged
 	altair := station("review-altair", to("review-polaris"))
-	altair.Skip = &definition.Skip{When: &definition.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
+	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
 	altair.MaxVisits = 1
-	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(run.End)))
+	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(factory.End)))
 	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setStation(t, f, "review-altair")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "request_changes", "aaa"})
@@ -311,7 +311,7 @@ func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *t
 	checkWaits(t, f.runner)
 	kept := detail(t, f.store)
 	held := runsOfG1(t, f)[1].ID
-	review := run.PostedReview{
+	review := factory.PostedReview{
 		Identity: "altair", Login: "altair-bot", Verdict: "approve", Commit: "bbb", ReviewID: 300,
 		URL: "https://github.com/acme/widgets/pull/12", At: now,
 	}
@@ -322,13 +322,13 @@ func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *t
 
 	// Then G-1 was still held at merged after the first check, and after the second it is at review-polaris with a run
 	// queued there and none at review-altair
-	if kept.Item.Station != "merged" || kept.WaitFor != run.WaitPRMerged {
+	if kept.Item.Station != "merged" || kept.WaitFor != factory.WaitPRMerged {
 		t.Errorf("after the first check G-1 at %q waiting for %q, want merged waiting for pr_merged",
 			kept.Item.Station, kept.WaitFor)
 	}
 	want := []visit{
-		{Station: "build", Number: 1, Status: run.Done, Next: "merged"},
-		{Station: "review-polaris", Number: 1, Status: run.Queued},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: "merged"},
+		{Station: "review-polaris", Number: 1, Status: factory.RunQueued},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)

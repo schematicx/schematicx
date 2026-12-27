@@ -16,12 +16,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type prRequest struct {
@@ -96,7 +94,7 @@ func prFixture(t *testing.T, gh http.Handler) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "open_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -164,7 +162,7 @@ func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t 
 	if answer := readToolAnswer(t, finishOut); answer.IsError {
 		t.Errorf("finish answer = %+v, want it accepted", answer)
 	}
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
@@ -580,7 +578,7 @@ func TestOpenPR_BodyOfAnItemWithoutAnIssueHasNoClosingLine(t *testing.T) {
 			// Given a scheduled G-1 without an issue at a station listing open_pr, and the case's PR summary claude
 			gh := &pullsGitHub{}
 			f := newScheduledFixture(t)
-			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}
+			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "open_pr"}}
 			server := httptest.NewServer(gh)
 			t.Cleanup(server.Close)
 			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -610,11 +608,11 @@ func TestOpenPR_FallbackBodyLeavesOutATitleHoldingToolCallMarkup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given G-1 titled with tool-call markup at a station listing open_pr, and a claude that fails at the summary
 			gh := &pullsGitHub{}
-			item := workitem.WorkItem{
+			item := factory.WorkItem{
 				Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 				Ticket: github.Ticket("acme/widgets", github.Issue{
 					Number: tt.issue, CreatedAt: now.Add(-time.Hour),
-				}, ticket.InProgress),
+				}, factory.InProgress),
 				Title:   `Remove <invoke name="Bash">`,
 				Station: "implement", CreatedAt: now.Add(-time.Minute),
 			}
@@ -622,7 +620,7 @@ func TestOpenPR_FallbackBodyLeavesOutATitleHoldingToolCallMarkup(t *testing.T) {
 				item.Ticket, item.ScheduledBy = nil, "implement"
 			}
 			f := newFixtureForItem(t, "", item, nil)
-			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "open_pr"}}
+			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "open_pr"}}
 			server := httptest.NewServer(gh)
 			t.Cleanup(server.Close)
 			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -644,7 +642,7 @@ func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "push_branch"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "push_branch"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -775,7 +773,7 @@ func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testi
 	if answer := readToolAnswer(t, late); answer.IsError {
 		t.Errorf("second finish answer = %+v, want it accepted", answer)
 	}
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }

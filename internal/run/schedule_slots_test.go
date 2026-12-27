@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -22,10 +22,10 @@ import (
 
 type noIssues struct{}
 
-func (noIssues) Started(context.Context, string, string) ([]ticket.Ticket, error) { return nil, nil }
+func (noIssues) Started(context.Context, string, string) ([]factory.Ticket, error) { return nil, nil }
 
-func (noIssues) Read(context.Context, string) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (noIssues) Read(context.Context, string) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
 func (noIssues) StartedBy(context.Context, string) (map[string]string, error) { return nil, nil }
@@ -100,12 +100,12 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 	// Given max_working 1, scheduled G-1 waiting, and labelled G-2 admitted after it
 	f := newScheduledFixture(t)
 	f.runner.MaxWorking = 1
-	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = definition.StartsOn{Label: "ready", Schedule: "@daily"}
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = factory.StartsOn{Label: "ready", Schedule: "@daily"}
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.",
 		Station: "implement", CreatedAt: now,
 	})
@@ -125,15 +125,15 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 	}
 }
 
-func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
-func (noIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+func (noIssues) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
 func (noIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
-func (noIssues) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+func (noIssues) List(context.Context, string, ticket.ListQuery) ([]factory.Ticket, error) {
 	return nil, ticket.ErrUnsupported
 }
 

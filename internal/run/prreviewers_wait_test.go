@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 )
@@ -16,8 +17,8 @@ func reviewsWaitFixture(t *testing.T, gh *mergeGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	review := station("review", to("deploy"))
-	review.WaitsFor = run.WaitPRMerged
-	withStations(t, f, review, station("deploy", to(run.End)))
+	review.WaitsFor = factory.WaitPRMerged
+	withStations(t, f, review, station("deploy", to(factory.End)))
 	setPR(t, f, 5)
 	gh.pull = mergePull(branch, "open", false)
 	f.runner.Pulls = githubClient(t, gh)
@@ -25,8 +26,8 @@ func reviewsWaitFixture(t *testing.T, gh *mergeGitHub) fixture {
 	return f
 }
 
-func bobApproved() run.PullRequestReview {
-	return run.PullRequestReview{Login: "bob", Name: "bob", Kind: run.ReviewerPerson, State: run.ReviewApproved}
+func bobApproved() factory.PullRequestReview {
+	return factory.PullRequestReview{Login: "bob", Name: "bob", Kind: factory.ReviewerPerson, State: factory.ReviewApproved}
 }
 
 func TestCheckWaits_StoresANewReviewAndTellsTheSubscribersWhileWaitingForTheMerge(t *testing.T) {
@@ -44,13 +45,13 @@ func TestCheckWaits_StoresANewReviewAndTellsTheSubscribersWhileWaitingForTheMerg
 	checkWaits(t, f.runner)
 
 	// Then G-1's PR has bob's approval, G-1 was told as changed, and G-1 still waits for the merge
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
 		t.Errorf("changed work items (-want +got):\n%s", diff)
 	}
-	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }
@@ -73,10 +74,10 @@ func TestCheckWaits_KeepsTheStoredReviewsAndWaitingWhenGitHubsReviewsCannotBeRea
 
 	// Then G-1's PR still has bob's approval and G-1 still waits for the merge
 	d := detail(t, f.store)
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, d.PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, d.PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
-	if d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+	if d.Item.Station != "review" || d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }
@@ -95,7 +96,7 @@ func TestCheckWaits_LeavesOutARequiredReviewerWhoHasNeitherReviewedNorBeenReques
 	checkWaits(t, f.runner)
 
 	// Then G-1's PR has bob alone as reviewer
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
@@ -112,7 +113,7 @@ func TestMergePR_StoresThePRsReviewersAsGitHubGivesThemAtTheMerge(t *testing.T) 
 	callMergePR(t, f, 5, "{}")
 
 	// Then G-1's PR has bob's approval
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
@@ -136,7 +137,7 @@ func TestCheckWaits_StoresANewReviewOfAWorkItemThatNoWaitHolds(t *testing.T) {
 	checkWaits(t, f.runner)
 
 	// Then G-1's PR has bob's approval and G-1 was told as changed
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {
@@ -159,7 +160,7 @@ func TestMergePR_StoresTheReviewersAsGitHubGivesThemOnceItMerged(t *testing.T) {
 	if answer.Text != mergedAnswer {
 		t.Fatalf("answer = %+v, want %q", answer, mergedAnswer)
 	}
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
@@ -181,7 +182,7 @@ func TestCheckWaits_KeepsTheReviewersOfAMergedPRWhenAReviewFollowsTheMerge(t *te
 	checkWaits(t, f.runner)
 
 	// Then G-1's PR keeps bob's approval alone, as at the merge
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
@@ -203,7 +204,7 @@ func TestCheckWaits_LeavesOutAReviewSubmittedAfterTheMergeOnTheFirstPassThatSees
 	checkWaits(t, f.runner)
 
 	// Then G-1's PR has bob's approval alone, as at the merge
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
@@ -223,15 +224,15 @@ func TestMergePR_KeepsTheReviewersStoredAtTheMergeOnALaterCall(t *testing.T) {
 	callMergePR(t, f, 5, "{}")
 
 	// Then G-1's PR keeps bob's approval alone
-	if diff := cmp.Diff([]run.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
+	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
 
 // requestedOnOpenPR is G-1 running with its open PR #5 on gh and bob's request stored; it returns the stored reviewers.
-func requestedOnOpenPR(t *testing.T, f fixture) []run.PullRequestReview {
+func requestedOnOpenPR(t *testing.T, f fixture) []factory.PullRequestReview {
 	t.Helper()
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func requestedOnOpenPR(t *testing.T, f fixture) []run.PullRequestReview {
 		t.Fatalf("Recover: %v", err)
 	}
 	setPR(t, f, 5)
-	requested := []run.PullRequestReview{bobAs(run.ReviewRequested, time.Time{})}
+	requested := []factory.PullRequestReview{bobAs(factory.ReviewRequested, time.Time{})}
 	if _, err := f.store.SetPullRequestReviews(t.Context(), runID, requested, false); err != nil {
 		t.Fatalf("store bob's request: %v", err)
 	}
@@ -252,11 +253,11 @@ func requestedOnOpenPR(t *testing.T, f fixture) []run.PullRequestReview {
 
 func endG1(t *testing.T, s *store.Store) {
 	t.Helper()
-	done, err := run.NewEntry(run.KindDone, run.EndData{Text: "Ended."}, now)
+	done, err := run.NewEntry(factory.KindDone, factory.EndData{Text: "Ended."}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, done, run.Finish{Summary: "Ended.", Next: run.End},
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, done, factory.Finish{Summary: "Ended.", Next: factory.End},
 		now, nil); err != nil {
 		t.Fatalf("end G-1: %v", err)
 	}
@@ -290,7 +291,7 @@ type endsAfterListing struct {
 	end func()
 }
 
-func (s endsAfterListing) UnwaitedPullRequests(ctx context.Context) ([]run.UnwaitedPullRequest, error) {
+func (s endsAfterListing) UnwaitedPullRequests(ctx context.Context) ([]factory.UnwaitedPullRequest, error) {
 	prs, err := s.Store.UnwaitedPullRequests(ctx)
 	s.end()
 	return prs, err

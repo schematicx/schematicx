@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -98,40 +99,40 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 			name:  "tool calls, a failing tool and two tool calls in one message",
 			lines: recordedLines(t, "tools.jsonl"),
 			want: []parsedEntry{
-				{Kind: "message", Data: run.MessageData{Text: "I will look at the button first."}},
-				{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+				{Kind: "message", Data: factory.MessageData{Text: "I will look at the button first."}},
+				{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 					{Name: "Read", Arg: "web/src/Button.tsx", Detail: "export function Button() {", State: "ok"},
 				}}},
-				{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+				{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 					{Name: "Grep", Arg: "web/src", Detail: "No matches found", State: "ok"},
 					{Name: "Bash", Arg: "npm test", Detail: "npm ERR! missing script: test", State: "failed"},
 				}}},
-				{Kind: "message", Data: run.MessageData{Text: "The button needs an aria-label."}},
-				{Kind: "done", Data: run.EndData{At: "2026-12-16T09:00:00Z", Text: "The button gets the label Save."}},
+				{Kind: "message", Data: factory.MessageData{Text: "The button needs an aria-label."}},
+				{Kind: "done", Data: factory.EndData{At: "2026-12-16T09:00:00Z", Text: "The button gets the label Save."}},
 			},
 		},
 		{
 			name:  "malformed and unknown lines are skipped",
 			lines: recordedLines(t, "malformed.jsonl"),
 			want: []parsedEntry{
-				{Kind: "message", Data: run.MessageData{Text: "Looking around."}},
-				{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+				{Kind: "message", Data: factory.MessageData{Text: "Looking around."}},
+				{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 					{Name: "Glob", Arg: "**/*.go", Detail: "main.go", State: "ok"},
 				}}},
-				{Kind: "done", Data: run.EndData{At: "2026-12-16T09:00:00Z", Text: "Nothing to change."}},
+				{Kind: "done", Data: factory.EndData{At: "2026-12-16T09:00:00Z", Text: "Nothing to change."}},
 			},
 		},
 		{
 			name:  "an input without a known field is shown as compact JSON",
 			lines: []string{toolUse("t1", "TodoWrite", `{ "todos" : [ "a" ] }`), toolResult("t1", `"saved"`)},
-			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "TodoWrite", Arg: `{"todos":["a"]}`, Detail: "saved", State: "ok"},
 			}}}},
 		},
 		{
 			name:  "a long arg and detail are cut to 200 characters",
 			lines: []string{toolUse("t1", "WebFetch", `{"url":"`+long+`"}`), toolResult("t1", `"`+long+`"`)},
-			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "WebFetch", Arg: long[:199] + "…", Detail: long[:199] + "…", State: "ok"},
 			}}}},
 		},
@@ -140,7 +141,7 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 			lines: []string{
 				toolUse("t1", "mcp__schematicx__report", `{"progress":"Writing the tests."}`), toolResult("t1", `"ok"`),
 			},
-			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "report", Arg: "Writing the tests.", Detail: "ok", State: "ok"},
 			}}}},
 		},
@@ -151,7 +152,7 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 				toolUse("b", "Read", `{"file_path":"b.go"}`),
 				toolResult("b", `"package b"`),
 			},
-			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "Read", Arg: "b.go", Detail: "package b", State: "ok"},
 			}}}},
 		},

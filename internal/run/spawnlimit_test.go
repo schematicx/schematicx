@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -79,9 +79,9 @@ func TestSpawn_RefusesASpawnAtDepthTwoAndLetsASpawnAtDepthOneSpawn(t *testing.T)
 	// agent
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"plan"}},
-		definition.Station{Name: "plan", Next: to(run.End), Spawns: []string{"check"}},
-		definition.Station{Name: "check", Next: to(run.End), Spawns: []string{"plan"}},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"plan"}},
+		factory.Station{Name: "plan", Next: to(factory.End), Spawns: []string{"check"}},
+		factory.Station{Name: "check", Next: to(factory.End), Spawns: []string{"plan"}},
 	)
 	dir := t.TempDir()
 	depthOne, depthTwo := filepath.Join(dir, "depth1"), filepath.Join(dir, "depth2")
@@ -112,8 +112,8 @@ func TestSpawn_RefusesAFifthWaitingSpawnUntilWaitCollectsThem(t *testing.T) {
 	// Given G-1 at build, whose agent spawns four reviews and a fifth, then waits, and resumed spawns once more
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
-		definition.Station{Name: "review", Next: to(run.End)},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{Name: "review", Next: to(factory.End)},
 	)
 	dir := t.TempDir()
 	fifth, after := filepath.Join(dir, "fifth"), filepath.Join(dir, "after")
@@ -141,8 +141,8 @@ func TestSpawn_RefusesTheThirteenthSpawnOfAnAgentCountingCollectedOnes(t *testin
 	// Given G-1 at build, whose agent spawns four reviews and waits three times over, then spawns a thirteenth
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
-		definition.Station{Name: "review", Next: to(run.End)},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{Name: "review", Next: to(factory.End)},
 	)
 	dir := t.TempDir()
 	twelfth, thirteenth := filepath.Join(dir, "twelfth"), filepath.Join(dir, "thirteenth")
@@ -171,9 +171,9 @@ func TestSpawn_RefusesTheThirteenthSpawnOfAnAgentCountingCollectedOnes(t *testin
 func withReviewSpawns(t *testing.T, f fixture) {
 	t.Helper()
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review", "implement"}},
-		definition.Station{Name: "review", Next: to(run.End), Tools: []definition.Tool{{Name: "read_pr"}}},
-		definition.Station{Name: "implement", Next: to(run.End)},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review", "implement"}},
+		factory.Station{Name: "review", Next: to(factory.End), Tools: []factory.Tool{{Name: "read_pr"}}},
+		factory.Station{Name: "implement", Next: to(factory.End)},
 	)
 }
 
@@ -288,10 +288,10 @@ func TestSpawn_RefusesAReviewSpawnAtDepthTwo(t *testing.T) {
 	// Given G-1 at build, which spawns a plan agent; the plan agent spawns a check agent, which tries to spawn a review
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"plan"}},
-		definition.Station{Name: "plan", Next: to(run.End), Spawns: []string{"check"}},
-		definition.Station{Name: "check", Next: to(run.End), Spawns: []string{"review"}},
-		definition.Station{Name: "review", Next: to(run.End), Tools: []definition.Tool{{Name: "read_pr"}}},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"plan"}},
+		factory.Station{Name: "plan", Next: to(factory.End), Spawns: []string{"check"}},
+		factory.Station{Name: "check", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{Name: "review", Next: to(factory.End), Tools: []factory.Tool{{Name: "read_pr"}}},
 	)
 	depthTwo := filepath.Join(t.TempDir(), "depth2")
 	spawningClaude(t, f.runner, spawnCall("plan", "Plan", "")+"\nfinish_ok", `case "$prompt" in

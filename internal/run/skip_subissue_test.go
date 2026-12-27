@@ -13,8 +13,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
@@ -23,7 +22,7 @@ import (
 func skipFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := buildFixture(t, gh, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"}, {Name: "start_subissue"}, {Name: "skip_subissue"},
 	}
 	return f
@@ -107,7 +106,7 @@ func TestSkipSubissue_StoresASkippedSubissueEntry(t *testing.T) {
 
 	// Then the run holds one skipped subissue entry for #8
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
-	want := []run.SubissueData{{Action: "skipped", Number: 8, Title: "Add the label", At: at}}
+	want := []factory.SubissueData{{Action: "skipped", Number: 8, Title: "Add the label", At: at}}
 	if diff := cmp.Diff(want, subissueEntries(t, f)); diff != "" {
 		t.Errorf("subissue entries (-want +got):\n%s", diff)
 	}
@@ -236,11 +235,11 @@ func memorySkipFixture(t *testing.T, tr *refusingTracker) fixture {
 	t.Helper()
 	f := skipFixture(t, newSubIssuesGitHub())
 	tr.Memory = &trackertest.Memory{}
-	if err := tr.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+	if err := tr.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := tr.PutSubTask("acme/widgets#7",
-		ticket.Ticket{Key: "acme/widgets#8", Title: "Add the label", State: ticket.ToDo}); err != nil {
+		factory.Ticket{Key: "acme/widgets#8", Title: "Add the label", State: factory.ToDo}); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.Tickets = tr
@@ -279,7 +278,7 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsItsNewReason(t *t
 	f := memorySkipFixture(t, tracker)
 	dir := t.TempDir()
 	skipSubissueRun(t, f, skipCall(dir, "first", "skip_subissue", skipArgs(8, "covered by #9")), "exit 1")
-	if err := tracker.SetState(t.Context(), "acme/widgets#8", ticket.StateChange{State: ticket.ToDo}); err != nil {
+	if err := tracker.SetState(t.Context(), "acme/widgets#8", ticket.StateChange{State: factory.ToDo}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -310,7 +309,7 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsTheSameReasonAgai
 	f := memorySkipFixture(t, tracker)
 	dir := t.TempDir()
 	skipSubissueRun(t, f, skipCall(dir, "first", "skip_subissue", skipArgs(8, "covered by #9")), "exit 1")
-	if err := tracker.SetState(t.Context(), "acme/widgets#8", ticket.StateChange{State: ticket.ToDo}); err != nil {
+	if err := tracker.SetState(t.Context(), "acme/widgets#8", ticket.StateChange{State: factory.ToDo}); err != nil {
 		t.Fatal(err)
 	}
 

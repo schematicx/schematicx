@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 )
@@ -68,7 +69,7 @@ func buildAndReview(t *testing.T, f fixture, buildContext string) {
 	build := station("build", to("review"))
 	build.Context = buildContext
 	withStations(t, f, build,
-		station("review", definition.Next{Outcomes: map[string]string{"pass": run.End, "changes": "build"}}))
+		station("review", factory.Next{Outcomes: map[string]string{"pass": factory.End, "changes": "build"}}))
 }
 
 // execSQL runs query on f's database.
@@ -370,9 +371,9 @@ func TestReply_ResumesTheSessionOfAResumedReturnVisitThatAskedThePerson(t *testi
 	f := newFixture(t, "")
 	build := station("build", to("review"))
 	build.Context = "resume"
-	build.Tools = []definition.Tool{{Name: "ask_person"}}
+	build.Tools = []factory.Tool{{Name: "ask_person"}}
 	withStations(t, f, build,
-		station("review", definition.Next{Outcomes: map[string]string{"pass": run.End, "changes": "build"}}))
+		station("review", factory.Next{Outcomes: map[string]string{"pass": factory.End, "changes": "build"}}))
 	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), `tool ask_person '{"question":"Which colour?"}'`,
 		"finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
@@ -395,7 +396,7 @@ func TestReply_ResumesTheSessionOfAResumedReturnVisitThatAskedThePerson(t *testi
 	if err != nil {
 		t.Fatalf("read build 2: %v", err)
 	}
-	if build2.Run.Status != run.Done {
+	if build2.Run.Status != factory.RunDone {
 		t.Errorf("build 2 = %+v, want done", build2.Run)
 	}
 }
@@ -406,7 +407,7 @@ func TestRunOnce_AStationThatSendsTheWorkItemBackToItselfResumesItsLastSession(t
 	// Given G-1 at a context: resume build station whose exit "again" leads back to build, and a build that takes it
 	// once
 	f := newFixture(t, "")
-	build := station("build", definition.Next{Outcomes: map[string]string{"again": "build", "done": run.End}})
+	build := station("build", factory.Next{Outcomes: map[string]string{"again": "build", "done": factory.End}})
 	build.Context = "resume"
 	withStations(t, f, build)
 	starts := recordedClaude(t, f.runner, finishWith("again"), finishWith("done"))
@@ -486,10 +487,10 @@ func newFixtureWithChangedBuildPrompt(t *testing.T) fixture {
 	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
 		return reloadingStore{Store: s, reload: func() {
 			def := *f.runner.Definition.Current()
-			factory := def.Factories[0]
-			factory.Stations = slices.Clone(factory.Stations)
-			factory.Stations[0].Prompt = changedBuildPrompt
-			def.Factories = append([]definition.Factory{factory}, def.Factories[1:]...)
+			fac := def.Factories[0]
+			fac.Stations = slices.Clone(fac.Stations)
+			fac.Stations[0].Prompt = changedBuildPrompt
+			def.Factories = append([]factory.Factory{fac}, def.Factories[1:]...)
 			f.runner.Definition = definition.Fixed(def)
 		}}
 	})

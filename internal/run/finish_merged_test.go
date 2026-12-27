@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // mergedWithout is G-1 at implement, the merge station, whose exit to end requires requires, with coderabbit an
@@ -91,8 +90,8 @@ func TestFinish_MovesOnFromAStationThatIsNotTheMergeStationWhenItsPRIsMergedThou
 			Outcomes: map[string]string{"done": "verify", "other": "build"},
 			Requires: map[string]*factory.Requires{"done": {Approved: []string{"altair"}}},
 		}),
-		station("verify", to(run.End)),
-		station("build", to(run.End)),
+		station("verify", to(factory.End)),
+		station("build", to(factory.End)),
 	)
 	setPR(t, f, 5)
 	f.runner.Pulls = githubClient(t, &mergeGitHub{pull: mergePull(branch, "closed", true)})
