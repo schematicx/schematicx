@@ -1,4 +1,4 @@
-package run
+package agentcli
 
 import (
 	"bytes"
@@ -14,17 +14,8 @@ const maxToolText = 200
 // argFields are the input fields that say best what a tool call is about, in the order they are looked for.
 var argFields = []string{"file_path", "path", "pattern", "command", "url", "progress"}
 
-// Usage is the tokens a run's result reports, each kind apart: InputTokens holds neither the cache read nor the cache
-// creation. codex reports no cache creation.
-type Usage struct {
-	InputTokens         int64
-	OutputTokens        int64
-	CacheReadTokens     int64
-	CacheCreationTokens int64
-}
-
-// StreamParser turns claude's stream-json output, fed one line at a time, into run entries: assistant text, tool calls
-// with their results, and the final result with its token usage. It recreates the old engine's StreamJsonParser.
+// StreamParser turns claude's stream-json output, fed one line at a time, into outputs: assistant text, tool calls with
+// their results, and the final result with its token usage. It recreates the old engine's StreamJsonParser.
 type StreamParser struct {
 	log       *slog.Logger
 	pending   []*toolGroup
@@ -80,13 +71,13 @@ type parsedLine struct {
 	} `json:"usage"`
 }
 
-// Feed reads one line and returns the entries it completes, made at at. A line that is not JSON or of a type the
-// parser does not know is skipped; the error is only an entry that cannot be encoded.
-func (p *StreamParser) Feed(line []byte, at time.Time) ([]Entry, error) {
+// Feed reads one line and returns the outputs it completes, read at at. A line that is not JSON or of a type the
+// parser does not know is skipped.
+func (p *StreamParser) Feed(line []byte, at time.Time) []Output {
 	var l parsedLine
 	if err := json.Unmarshal(line, &l); err != nil {
 		p.log.Debug("skip a claude output line that is not JSON", "err", err)
-		return nil, nil
+		return nil
 	}
 	if l.SessionID != "" {
 		p.sessionID = l.SessionID
@@ -109,16 +100,12 @@ func (p *StreamParser) Feed(line []byte, at time.Time) ([]Entry, error) {
 			if p.errorText == "" {
 				p.errorText = "claude ended with an error result"
 			}
-			return nil, nil
+			return nil
 		}
-		e, err := NewEntry(KindDone, EndData{At: formatTime(at), Text: l.Result}, at)
-		if err != nil {
-			return nil, err
-		}
-		return []Entry{e}, nil
+		return []Output{{Kind: End, Text: l.Result, At: at}}
 	default:
 		p.log.Debug("skip a claude output line of an unknown type", "type", l.Type)
-		return nil, nil
+		return nil
 	}
 }
 
@@ -142,8 +129,8 @@ func (p *StreamParser) LastMessage() string {
 	return p.lastText
 }
 
-func (p *StreamParser) assistant(l parsedLine, at time.Time) ([]Entry, error) {
-	var entries []Entry
+func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
+	var outputs []Output
 	for _, c := range l.Message.Content {
 		switch c.Type {
 		case "text":
@@ -151,17 +138,13 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) ([]Entry, error) {
 				continue
 			}
 			p.lastText = c.Text
-			e, err := NewEntry(KindMessage, MessageData{Text: c.Text}, at)
-			if err != nil {
-				return nil, err
-			}
-			entries = append(entries, e)
+			outputs = append(outputs, Output{Kind: Text, Text: c.Text, At: at})
 		case "tool_use":
 			g := p.group(l.Message.ID)
 			g.calls = append(g.calls, pendingCall{id: c.ID, call: ToolCall{Name: strings.TrimPrefix(c.Name, mcpToolPrefix), Arg: toolArg(c.Input)}})
 		}
 	}
-	return entries, nil
+	return outputs
 }
 
 // group is the waiting group of the assistant message messageID, added when there is none. claude streams each
@@ -179,14 +162,14 @@ func (p *StreamParser) group(messageID string) *toolGroup {
 	return g
 }
 
-func (p *StreamParser) user(l parsedLine, at time.Time) ([]Entry, error) {
+func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
 	for _, c := range l.Message.Content {
 		if c.Type == "tool_result" {
 			p.resolve(c)
 		}
 	}
 	// A group whose result line was skipped never completes; it must not hold back the groups after it.
-	var entries []Entry
+	var outputs []Output
 	var waiting []*toolGroup
 	for _, g := range p.pending {
 		if !g.complete() {
@@ -197,14 +180,10 @@ func (p *StreamParser) user(l parsedLine, at time.Time) ([]Entry, error) {
 		for _, c := range g.calls {
 			tools = append(tools, c.call)
 		}
-		e, err := NewEntry(KindTools, ToolsData{Tools: tools}, at)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, e)
+		outputs = append(outputs, Output{Kind: Tools, Tools: tools, At: at})
 	}
 	p.pending = waiting
-	return entries, nil
+	return outputs
 }
 
 func (p *StreamParser) resolve(result contentBlock) {

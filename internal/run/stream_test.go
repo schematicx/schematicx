@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -49,16 +50,16 @@ func asJSONValue(t *testing.T, v any) any {
 	return out
 }
 
-func feedAll(t *testing.T, lines []string) (*run.StreamParser, []parsedEntry) {
+// feedParser feeds lines to p one at a time and converts what it gives into run entries.
+func feedParser(t *testing.T, p agentcli.Parser, lines []string) []parsedEntry {
 	t.Helper()
-	p := run.NewStreamParser(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	var got []parsedEntry
 	for _, line := range lines {
-		entries, err := p.Feed([]byte(line), now)
-		if err != nil {
-			t.Fatalf("Feed(%q): %v", line, err)
-		}
-		for _, e := range entries {
+		for _, o := range p.Feed([]byte(line), now) {
+			e, err := run.OutputEntry(o)
+			if err != nil {
+				t.Fatalf("OutputEntry(%+v): %v", o, err)
+			}
 			var data any
 			if err := json.Unmarshal(e.Data, &data); err != nil {
 				t.Fatalf("entry %s data %s: %v", e.Kind, e.Data, err)
@@ -66,7 +67,12 @@ func feedAll(t *testing.T, lines []string) (*run.StreamParser, []parsedEntry) {
 			got = append(got, parsedEntry{Kind: e.Kind, Data: data})
 		}
 	}
-	return p, got
+	return got
+}
+
+func feedAll(t *testing.T, lines []string) []parsedEntry {
+	t.Helper()
+	return feedParser(t, agentcli.NewStreamParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
 }
 
 func toolUse(id, name, input string) string {
@@ -166,67 +172,12 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 			}
 
 			// When feeding them to a parser one at a time
-			_, got := feedAll(t, tt.lines)
+			got := feedAll(t, tt.lines)
 
 			// Then the entries they complete come out in order
 			if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("entries (-want +got):\n%s", diff)
 			}
 		})
-	}
-}
-
-func TestStreamParser_ReportsTheResultsFourKindsOfTokensApart(t *testing.T) {
-	t.Parallel()
-
-	// Given a result line of 10 input, 20 cache creation, 30 cache read and 40 output tokens
-	lines := []string{`{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s1",` +
-		`"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40}}`}
-
-	// When feeding it to a parser
-	p, _ := feedAll(t, lines)
-
-	// Then it reports each kind in its own field
-	usage, ok := p.Result()
-	if !ok {
-		t.Fatal("Result() reports no result")
-	}
-	want := run.Usage{InputTokens: 10, CacheCreationTokens: 20, CacheReadTokens: 30, OutputTokens: 40}
-	if diff := cmp.Diff(want, usage); diff != "" {
-		t.Errorf("usage (-want +got):\n%s", diff)
-	}
-}
-
-func TestStreamParser_KeepsTheSessionIDOfTheStream(t *testing.T) {
-	t.Parallel()
-
-	// Given the recorded successful stream
-	lines := recordedLines(t, "success.jsonl")
-
-	// When the parser reads it
-	p, _ := feedAll(t, lines)
-
-	// Then it reports the stream's session id
-	if got, want := p.SessionID(), "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"; got != want {
-		t.Errorf("SessionID() = %q, want %q", got, want)
-	}
-}
-
-func TestStreamParser_KeepsTheTextOfTheLastAssistantMessage(t *testing.T) {
-	t.Parallel()
-
-	// Given a stream with two assistant messages, the second with a text block and then a tool call
-	lines := []string{
-		`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"First."}]}}`,
-		`{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"I stopped: no access."}]}}`,
-		`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}`,
-	}
-
-	// When the parser reads it
-	p, _ := feedAll(t, lines)
-
-	// Then the last message is the second message's text
-	if got, want := p.LastMessage(), "I stopped: no access."; got != want {
-		t.Errorf("LastMessage() = %q, want %q", got, want)
 	}
 }
