@@ -13,7 +13,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/schedule"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 const examplesDir = "examples"
@@ -104,13 +104,13 @@ func check(opts checkOptions, folders []string, stdout, stderr io.Writer, logger
 
 // printSchedules writes the next three runs of each scheduled station, in RFC 3339 in zone.
 func printSchedules(w io.Writer, def definition.Definition, now time.Time, zone *time.Location) {
-	for _, factory := range def.Factories {
-		for _, station := range factory.Stations {
+	for _, f := range def.Factories {
+		for _, station := range f.Stations {
 			text := strings.TrimSpace(station.StartsOn.Schedule)
 			if text == "" {
 				continue
 			}
-			cron, err := schedule.Parse(text)
+			cron, err := factory.Parse(text)
 			if err != nil {
 				continue
 			}

@@ -1,46 +1,16 @@
 package definition
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
-// Next is where a work item goes when the agent finishes: one exit, or an exit per outcome. An exit is a station name
-// (or "end"), or a map {to, requires} that also sets what must hold before a work item leaves through it.
-type Next struct {
-	Station  string
-	Outcomes map[string]string
-	// Requires holds the conditions of each exit that has a requires key, by its outcome, "" for the single exit. An
-	// exit without the key is absent; one written requires: {} holds an empty Requires.
-	Requires map[string]*Requires
-}
-
-// Requires is what must hold before a work item may leave through an exit.
-type Requires struct {
-	// Approved names the identities and outside reviewers whose latest review must approve; person is the person.
-	Approved        []string `yaml:"approved"`
-	Passed          []string `yaml:"passed"`
-	ThreadsAnswered bool     `yaml:"threads_answered"`
-	ChecksPassed    bool     `yaml:"checks_passed"`
-}
-
-// PersonApprover is the name in approved that stands for the person rather than a config.yaml identity or outside
-// reviewer.
-const PersonApprover = "person"
-
-// ExitRequires returns the conditions on the exit of outcome, "" for the single exit, and nil when it has no requires.
-func (n Next) ExitRequires(outcome string) *Requires {
-	return n.Requires[outcome]
-}
-
 type exit struct {
-	To       string    `yaml:"to"`
-	Requires *Requires `yaml:"requires"`
+	To       string        `yaml:"to"`
+	Requires *fileRequires `yaml:"requires"`
 }
 
 func (e *exit) UnmarshalYAML(node *yaml.Node) error {
@@ -143,7 +113,7 @@ func (r *reader) checkMergedKeys(file string, node *yaml.Node, allowed keys, pre
 }
 
 // UnmarshalYAML reads next written as one exit or as a map from outcome to exit.
-func (n *Next) UnmarshalYAML(node *yaml.Node) error {
+func (n *fileNext) UnmarshalYAML(node *yaml.Node) error {
 	node = resolve(node)
 	switch {
 	case node.Kind == yaml.ScalarNode:
@@ -156,7 +126,7 @@ func (n *Next) UnmarshalYAML(node *yaml.Node) error {
 		}
 		n.Station = e.To
 		if e.Requires != nil {
-			n.Requires = map[string]*Requires{"": e.Requires}
+			n.Requires = map[string]*Requires{"": (*Requires)(e.Requires)}
 		}
 		return nil
 	case node.Kind == yaml.MappingNode:
@@ -171,7 +141,7 @@ func (n *Next) UnmarshalYAML(node *yaml.Node) error {
 				if n.Requires == nil {
 					n.Requires = map[string]*Requires{}
 				}
-				n.Requires[outcome] = e.Requires
+				n.Requires[outcome] = (*Requires)(e.Requires)
 			}
 		}
 		return nil
@@ -280,32 +250,6 @@ func (r *reader) checkMergeRequires(rel string, factory Factory) {
 			"none)."+note+" The conditions closest to the built-in rules, ready to paste:\nnext:\n"+exit+indent+"to: "+
 			to+"\n"+indent+"requires:\n"+passed+indent+"  threads_answered: true\n"+indent+"  checks_passed: true")
 	}
-}
-
-// MergeExit is the outcome of the exit whose conditions merge_pr judges, "" for a single exit: the exit to end, else
-// the station's only exit. merge_pr judges them before the agent names an outcome, so there is exactly one such exit;
-// the error says why there is none.
-func (s Station) MergeExit() (string, error) {
-	if s.Next.Station != "" {
-		return "", nil
-	}
-	keys := slices.Sorted(maps.Keys(s.Next.Outcomes))
-	var toEnd []string
-	for _, key := range keys {
-		if s.Next.Outcomes[key] == "end" {
-			toEnd = append(toEnd, key)
-		}
-	}
-	switch {
-	case len(toEnd) == 1:
-		return toEnd[0], nil
-	case len(toEnd) > 1:
-		return "", fmt.Errorf("a merge station has one exit to end, as merge_pr checks its conditions before the "+
-			"outcome is named; %s all lead to end", strings.Join(toEnd, ", "))
-	case len(keys) == 1:
-		return keys[0], nil
-	}
-	return "", errors.New("a merge station needs an exit to end, or a single exit, whose conditions merge_pr checks")
 }
 
 // conditions returns a station's sets of conditions, each exit's requires and its skip's when, with the key a problem

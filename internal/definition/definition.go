@@ -17,101 +17,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/schematicx/schematicx/internal/schedule"
+	"github.com/schematicx/schematicx/internal/factory"
 )
-
-// Definition is every factory in a definition folder, sorted by key.
-type Definition struct {
-	Factories []Factory
-}
-
-// Factory is one folder under factories/: its factory.yaml, its optional pr-summary.md and its stations.
-type Factory struct {
-	Key         string `yaml:"-"`
-	Name        string `yaml:"name"`
-	Letter      string `yaml:"letter"`
-	Color       string `yaml:"color"`
-	Description string `yaml:"description"`
-	Model       string `yaml:"model"`
-	// SubissueDoneLabel marks a sub-issue whose work is merged; DefaultSubissueDoneLabel when factory.yaml leaves it out.
-	SubissueDoneLabel string    `yaml:"subissue_done_label"`
-	PRSummary         string    `yaml:"-"`
-	Stations          []Station `yaml:"-"`
-}
-
-// MaxPriority is the largest station priority: the largest integer a JSON number, and so the definition editor, keeps
-// exactly.
-const MaxPriority int64 = 1<<53 - 1
-
-// Station is one stations/<name>.md file: its front matter and the prompt after it.
-type Station struct {
-	Name     string   `yaml:"-"`
-	StartsOn StartsOn `yaml:"starts_on"`
-	Tools    []Tool   `yaml:"tools"`
-	Next     Next     `yaml:"next"`
-	WaitsFor string   `yaml:"waits_for"`
-	Spawns   []string `yaml:"spawns"`
-	Context  string   `yaml:"context"`
-	Model    string   `yaml:"model"`
-	Provider string   `yaml:"provider"`
-	// PostsAs names the config.yaml identity whose token posts the station's PR comments; empty for the main token.
-	PostsAs string `yaml:"posts_as"`
-	// ProviderSet is whether the station's front matter has the provider key, even with no value.
-	ProviderSet bool          `yaml:"-"`
-	TimeLimit   time.Duration `yaml:"time_limit"`
-	MaxVisits   int           `yaml:"max_visits"`
-	// Priority is a whole number from 0 to MaxPriority, 0 when left out; a waiting visit at a higher one starts first.
-	Priority int `yaml:"priority"`
-	// Skip, when set, passes over the station for a work item a finish sends there while its conditions hold.
-	Skip   *Skip  `yaml:"skip"`
-	Prompt string `yaml:"-"`
-}
-
-// Skip is when a finish that sends a work item to a station sends it on to To instead, with no agent started there.
-type Skip struct {
-	When *Requires `yaml:"when"`
-	To   string    `yaml:"to"`
-}
-
-// StartsOn says what starts a work item at a station.
-type StartsOn struct {
-	Label    string   `yaml:"label"`
-	Schedule string   `yaml:"schedule"`
-	Repos    []string `yaml:"repos"`
-	Manual   bool     `yaml:"manual"`
-}
-
-// Tool is a tool a station's agent may use, with its settings when it has any.
-type Tool struct {
-	Name     string
-	Settings ToolSettings
-}
-
-// ToolSettings are the settings a tool may carry; create_issue uses all three.
-type ToolSettings struct {
-	MaxOpen  int    `yaml:"max_open"`
-	Approval string `yaml:"approval"`
-	Into     string `yaml:"into"`
-}
-
-// UnmarshalYAML reads a tool written as a bare name or as a one-key map from the name to its settings.
-func (t *Tool) UnmarshalYAML(node *yaml.Node) error {
-	switch node.Kind {
-	case yaml.ScalarNode:
-		t.Name = node.Value
-		return nil
-	case yaml.MappingNode:
-		if len(node.Content) != 2 {
-			return fmt.Errorf("line %d: a tool with settings is a map with one key", node.Line)
-		}
-		t.Name = node.Content[0].Value
-		return node.Content[1].Decode(&t.Settings)
-	case yaml.DocumentNode, yaml.SequenceNode, yaml.AliasNode:
-		fallthrough
-	default:
-		return fmt.Errorf("line %d: a tool is a name or a map from its name to settings", node.Line)
-	}
-}
 
 // Problem is one fault in a definition: the file it is in, relative to the definition folder, and the key at fault.
 type Problem struct {
@@ -174,17 +81,6 @@ var (
 	requiredStationKeys = []string{"next"}
 )
 
-// DefaultSubissueDoneLabel is the label of a merged sub-issue for a factory that sets no subissue_done_label.
-const DefaultSubissueDoneLabel = "factory:subissue-done"
-
-// SubissueDone is the label that marks a sub-issue of this factory's work items as merged.
-func (f Factory) SubissueDone() string {
-	if label := strings.TrimSpace(f.SubissueDoneLabel); label != "" {
-		return label
-	}
-	return DefaultSubissueDoneLabel
-}
-
 var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Read loads every factory under dir/factories. A fault in the definition files comes back as a ProblemErrors error
@@ -213,6 +109,8 @@ func Read(dir string) (Definition, error) {
 type reader struct {
 	dir      string
 	problems ProblemErrors
+	// written is each station file's front matter as written, by its file.
+	written map[string]fileStation
 }
 
 func (r *reader) add(file, key, message string) {
@@ -220,20 +118,21 @@ func (r *reader) add(file, key, message string) {
 }
 
 func (r *reader) readFactory(key string) Factory {
-	factory := Factory{Key: key}
 	rel := "factories/" + key
 	if !kebabCase.MatchString(key) {
 		r.add(rel, key, "factory folder name is not lowercase kebab-case")
 	}
 	dir := filepath.Join(r.dir, filepath.FromSlash(rel))
 
+	var written fileFactory
 	file := rel + "/factory.yaml"
 	data, err := os.ReadFile(filepath.Join(dir, "factory.yaml")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read factory: %v", err))
 	} else {
-		r.decode(file, data, factoryKeys, requiredFactoryKeys, &factory)
+		r.decode(file, data, factoryKeys, requiredFactoryKeys, &written)
 	}
+	factory := written.factory(key)
 	factory.SubissueDoneLabel = factory.SubissueDone()
 
 	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
@@ -260,29 +159,26 @@ func (r *reader) readFactory(key string) Factory {
 }
 
 func (r *reader) readStation(file, path string) Station {
-	station := Station{Name: strings.TrimSuffix(filepath.Base(path), ".md")}
-	if !kebabCase.MatchString(station.Name) {
-		r.add(file, station.Name, "station file name is not lowercase kebab-case")
+	name := strings.TrimSuffix(filepath.Base(path), ".md")
+	if !kebabCase.MatchString(name) {
+		r.add(file, name, "station file name is not lowercase kebab-case")
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // the path is a station file listed in the definition folder Read was given
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read station: %v", err))
-		return station
+		return Station{Name: name}
 	}
 	front, body, err := SplitFrontMatter(data)
 	if err != nil {
 		r.add(file, "", err.Error())
-		return station
+		return Station{Name: name}
 	}
-	station.Prompt = string(body)
-	if root := r.decode(file, front, stationKeys, requiredStationKeys, &station); root != nil {
-		station.ProviderSet = mapValue(root, "provider") != nil
+	var written fileStation
+	if root := r.decode(file, front, stationKeys, requiredStationKeys, &written); root != nil {
+		written.ProviderSet = mapValue(root, "provider") != nil
+		written.SkipSet = mapValue(root, "skip") != nil
 		if mapValue(root, "context") != nil {
-			r.checkContext(file, station.Context)
-		}
-		if mapValue(root, "skip") != nil && station.Skip == nil {
-			// A bare or null skip: decodes to no skip, which would hide its missing when and to.
-			station.Skip = &Skip{}
+			r.checkContext(file, written.Context)
 		}
 		r.checkNext(file, mapValue(root, "next"))
 		if priority := mapValue(root, "priority"); priority != nil && priority.ShortTag() == "!!float" {
@@ -290,7 +186,11 @@ func (r *reader) readStation(file, path string) Station {
 			r.add(file, "priority", fmt.Sprintf("priority %s is not a whole number", priority.Value))
 		}
 	}
-	return station
+	if r.written == nil {
+		r.written = map[string]fileStation{}
+	}
+	r.written[file] = written
+	return written.station(name, string(body))
 }
 
 // decode checks the keys of a YAML map before decoding it, so a fault names its key rather than only a line.
@@ -433,7 +333,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkWorktree(file, station.Tools)
 		r.checkWaits(file, station)
 		r.checkSpawns(file, station, factory)
-		r.checkProvider(file, station)
+		r.checkProvider(file, station, r.written[file])
 		r.checkPostsAs(file, station)
 		if station.Priority < 0 {
 			r.add(file, "priority", fmt.Sprintf("priority %d is negative, it is a whole number 0 or higher", station.Priority))
@@ -445,7 +345,7 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		for i, key := range keys {
 			r.checkPassed(file, key, requires[i], factory)
 		}
-		r.checkSkip(file, station, names, factory.Key)
+		r.checkSkip(file, r.written[file], names, factory.Key)
 		on := station.StartsOn
 		on.Label, on.Schedule = strings.TrimSpace(on.Label), strings.TrimSpace(on.Schedule)
 		if on.Label != "" || on.Schedule != "" || on.Manual {
@@ -474,8 +374,12 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 }
 
 // checkSkip refuses a skip the engine cannot follow: one without conditions or without a station to lead to.
-func (r *reader) checkSkip(file string, station Station, names map[string]bool, factory string) {
-	skip := station.Skip
+func (r *reader) checkSkip(file string, written fileStation, names map[string]bool, factory string) {
+	skip := written.Skip
+	if skip == nil && written.SkipSet {
+		// A bare or null skip: decodes to no skip, which would hide its missing when and to.
+		skip = &fileSkip{}
+	}
 	if skip == nil {
 		return
 	}
@@ -531,9 +435,9 @@ var scheduleGapStart = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // scheduleProblem says what is wrong with a schedule, or "" when it is fine. Recreates Schedule.parse of the Kotlin
 // engine: the gap is checked over a fixed window in UTC, so the verdict does not depend on the day check runs.
 func scheduleProblem(text string) string {
-	cron, err := schedule.Parse(text)
+	cron, err := factory.Parse(text)
 	switch {
-	case errors.Is(err, schedule.ErrShape):
+	case errors.Is(err, factory.ErrShape):
 		return fmt.Sprintf(`starts_on schedule must be a five-field cron string such as "0 6 * * *" or a macro such as @daily, got "%s"`, text)
 	case err != nil:
 		return fmt.Sprintf(`starts_on schedule is not a valid cron string "%s": %v`, text, err)
@@ -625,7 +529,7 @@ func (r *reader) checkWaits(file string, station Station) {
 	if len(station.Tools) > 0 {
 		r.add(file, "tools", "a wait station has no agent to use tools")
 	}
-	if station.StartsOn.isSet() {
+	if !station.StartsOn.IsZero() {
 		r.add(file, "starts_on", "a wait station has no agent to start: a work item only waits there")
 	}
 	if station.Model != "" {
@@ -674,23 +578,9 @@ func (r *reader) checkSpawns(file string, station Station, factory Factory) {
 	}
 }
 
-// The CLIs a station's agent can run on.
-const (
-	ProviderClaude = "claude"
-	ProviderCodex  = "codex"
-)
-
-// RunsOn is the CLI the station's agent runs on: its provider, ProviderClaude when it sets none.
-func (s Station) RunsOn() string {
-	if s.Provider == "" {
-		return ProviderClaude
-	}
-	return s.Provider
-}
-
 // checkProvider refuses an unknown provider, a writing tool on a codex station, and a provider on a wait station.
-func (r *reader) checkProvider(file string, station Station) {
-	if !station.ProviderSet && station.Provider == "" {
+func (r *reader) checkProvider(file string, station Station, written fileStation) {
+	if !written.ProviderSet && station.Provider == "" {
 		return
 	}
 	if station.IsWaitStation() {
@@ -701,7 +591,7 @@ func (r *reader) checkProvider(file string, station Station) {
 	case ProviderClaude:
 	case ProviderCodex:
 		for _, tool := range []string{"Edit", "Write", "Bash"} {
-			if station.lists(tool) {
+			if station.Lists(tool) {
 				r.add(file, "provider", "provider codex runs read-only, so tools cannot list "+tool)
 			}
 		}
@@ -720,43 +610,10 @@ func (r *reader) checkContext(file, context string) {
 // checkPostsAs refuses review_pr without posts_as, as the main token's login opened the PR and GitHub refuses
 // that login's approve or request_changes review.
 func (r *reader) checkPostsAs(file string, station Station) {
-	if station.lists("review_pr") && station.PostsAs == "" {
+	if station.Lists("review_pr") && station.PostsAs == "" {
 		r.add(file, "posts_as", "review_pr needs posts_as: GitHub refuses an approve or request_changes review "+
 			"from the login that opened the pull request, which the main token is")
 	}
-}
-
-// IsWaitStation reports whether the station only waits: it has waits_for and no prompt, so no agent runs there.
-func (s Station) IsWaitStation() bool {
-	return s.WaitsFor != "" && strings.TrimSpace(s.Prompt) == ""
-}
-
-// IsReviewStation reports whether the station reviews: an agent station that lists read_pr and none of Edit, Write
-// and Bash, so it reads the PR and cannot change it.
-func (s Station) IsReviewStation() bool {
-	if s.IsWaitStation() || !s.lists("read_pr") {
-		return false
-	}
-	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash")
-}
-
-// Merges reports whether the station lists merge_pr.
-func (s Station) Merges() bool {
-	return s.lists("merge_pr")
-}
-
-func (s Station) lists(tool string) bool {
-	return slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == tool })
-}
-
-// MergeStation returns the factory's station that lists merge_pr, false when none does.
-func MergeStation(factory Factory) (Station, bool) {
-	for _, station := range factory.Stations {
-		if station.Merges() {
-			return station, true
-		}
-	}
-	return Station{}, false
 }
 
 // checkWorktree refuses a pushing tool on a station without a worktree tool, as it would have no branch to push.
