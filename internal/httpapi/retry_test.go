@@ -7,11 +7,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // postRetry posts to ref's retry path with a session, and with origin as its Origin when it is set, and returns the
@@ -137,11 +136,11 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 	}{
 		{name: "done", given: insertDoneRun, want: "done"},
 		{name: "running", given: func(t *testing.T, f fixture) {
-			insertWorkItem(t, f.store, workitem.WorkItem{
+			insertWorkItem(t, f.store, factory.WorkItem{
 				Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 				Ticket: github.Ticket("acme/widgets", github.Issue{
 					Number: 7, Author: "octocat", CreatedAt: start,
-				}, ticket.InProgress),
+				}, factory.InProgress),
 				Title:   "Label the button",
 				Station: "implement", CreatedAt: start,
 			})
@@ -178,11 +177,11 @@ func TestRetryWorkItem_AnswersConflictForARunningOrDoneWorkItemAndStartsNothing(
 // insertRunWaitingOnAFailedSpawn stores G-1 with a main-line run waiting on its spawns, whose only spawn failed.
 func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 	t.Helper()
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: start,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Label the button",
 		Station: "implement", CreatedAt: start,
 	})

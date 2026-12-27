@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/ticket"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // Tracker is the ticket tracker name of GitHub's issues.
@@ -16,12 +16,12 @@ func TicketKey(repo string, number int) string {
 }
 
 // Ticket is issue of repo (owner/repo) as a ticket in state.
-func Ticket(repo string, issue Issue, state ticket.State) *ticket.Ticket {
+func Ticket(repo string, issue Issue, state factory.State) *factory.Ticket {
 	var trackerID string
 	if issue.ID != 0 {
 		trackerID = strconv.FormatInt(issue.ID, 10)
 	}
-	return &ticket.Ticket{
+	return &factory.Ticket{
 		Tracker:   Tracker,
 		Key:       TicketKey(repo, issue.Number),
 		TrackerID: trackerID,
@@ -35,7 +35,7 @@ func Ticket(repo string, issue Issue, state ticket.State) *ticket.Ticket {
 }
 
 // IssueNumber is the number of the GitHub issue t is, read from its key; 0 when t is nil or not a GitHub issue.
-func IssueNumber(t *ticket.Ticket) int {
+func IssueNumber(t *factory.Ticket) int {
 	if t == nil || t.Tracker != Tracker {
 		return 0
 	}

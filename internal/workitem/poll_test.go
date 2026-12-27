@@ -22,7 +22,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -294,11 +293,11 @@ func TestPollOnce_AdmitsALabelledIssueAtItsStartingStation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []workitem.WorkItem{{
+	want := []factory.WorkItem{{
 		Factory: "g", Letter: "G", Number: 1, Repo: "acme/widgets",
-		Ticket: &ticket.Ticket{
+		Ticket: &factory.Ticket{
 			Tracker: "github", Key: "acme/widgets#7", URL: "https://github.com/acme/widgets/issues/7",
-			Title: "Issue 7", Text: "Body", Author: "octo", CreatedAt: issueCreated, State: ticket.InProgress,
+			Title: "Issue 7", Text: "Body", Author: "octo", CreatedAt: issueCreated, State: factory.InProgress,
 		},
 		Title: "Issue 7", Body: "Body",
 		Station: "build", StartStation: "build", CreatedAt: pollTime,
@@ -926,7 +925,7 @@ func (s failingStore) HasWorkItem(ctx context.Context, tracker, key string) (boo
 	return s.Store.HasWorkItem(ctx, tracker, key)
 }
 
-func (s failingStore) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, error) {
+func (s failingStore) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error) {
 	if s.failInsert {
 		return 0, errDiskFull
 	}

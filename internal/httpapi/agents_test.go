@@ -9,10 +9,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // agentWire mirrors AgentWire in web/src/types.ts.
@@ -52,11 +51,11 @@ func decodeRun(t *testing.T, body string) runWire {
 func insertBuildReviewBuild(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-21 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "No label.",
 		Station: "build", CreatedAt: admitted,
 	})
@@ -122,11 +121,11 @@ func TestGetWorkItem_ShowsOneRunningAgentForAWorkItemWithoutARun(t *testing.T) {
 	// Given a session and G-1 at build, admitted 5 minutes before now, with no run yet
 	f := newServer(t)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "No label.",
 		Station: "build", CreatedAt: admitted,
 	})
@@ -256,11 +255,11 @@ func TestGetAgent_AnswersAWaitingRunWithItsQuestionEntryAndNoEnd(t *testing.T) {
 func insertBuildWithTwoReviews(t *testing.T, f fixture) (build, review1, review2 int64) {
 	t.Helper()
 	admitted := start.Add(-11 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Label the button", Body: "No label.",
 		Station: "build", CreatedAt: admitted,
 	})

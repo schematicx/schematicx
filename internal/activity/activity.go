@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Limit is the most events one answer of the feed holds; older ones are cut.
@@ -30,7 +30,7 @@ const (
 type Event struct {
 	At       time.Time
 	Kind     Kind
-	Item     workitem.WorkItem
+	Item     factory.WorkItem
 	Station  string
 	To       string
 	Reason   string

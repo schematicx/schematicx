@@ -70,7 +70,7 @@ func (p *Poller) tick(ctx context.Context, f factory.Factory, st factory.Station
 		p.Logger.Info(fmt.Sprintf("skipping the tick of %s on %s: its previous work item is still open", st.Name, repo))
 		return nil
 	}
-	w := WorkItem{
+	w := factory.WorkItem{
 		Factory:     f.Key,
 		Letter:      f.Letter,
 		Repo:        repo,

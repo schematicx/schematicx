@@ -12,7 +12,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // cancellingRunner retries by cancelling the caller's context, as a client that disconnects mid-retry, and fails the
@@ -22,7 +21,7 @@ type cancellingRunner struct {
 	cancel context.CancelFunc
 }
 
-func (r cancellingRunner) Retry(ctx context.Context, _ string, _ int, _ string, _ *workitem.HistoryEntry) error {
+func (r cancellingRunner) Retry(ctx context.Context, _ string, _ int, _ string, _ *factory.HistoryEntry) error {
 	r.cancel()
 	return ctx.Err()
 }

@@ -10,11 +10,10 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type activityEventWire struct {
@@ -68,14 +67,14 @@ func getSignedIn(t *testing.T, f fixture, path string) (int, string) {
 }
 
 // insertActivityItem stores the work item letter-1 of factory on acme/widgets, issue issue, at station build.
-func insertActivityItem(t *testing.T, f fixture, factory, letter string, issue int) {
+func insertActivityItem(t *testing.T, f fixture, factoryName, letter string, issue int) {
 	t.Helper()
 	at := start.Add(-24 * time.Hour)
-	insertWorkItem(t, f.store, workitem.WorkItem{
-		Factory: factory, Letter: letter, Repo: "acme/widgets",
+	insertWorkItem(t, f.store, factory.WorkItem{
+		Factory: factoryName, Letter: letter, Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: issue, Author: "octocat", CreatedAt: at,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Work item " + letter,
 		Body:  "Do it.", Station: "build", CreatedAt: at,
 	})

@@ -16,8 +16,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type factoryWire struct {
@@ -176,19 +174,19 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 	f := newFactoriesServer(t)
 	insertFinishedWorkItem(t, f, "F", "Shipped already", run.Done)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: "F", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Still building", Body: "b",
 		Station: "build", CreatedAt: admitted,
 	})
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "assembly", Letter: "A", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 9, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Other factory", Body: "b",
 		Station: "fit", CreatedAt: admitted,
 	})
@@ -284,11 +282,11 @@ func TestFactoryMap_AnswersNotFoundForAnUnknownKey(t *testing.T) {
 func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, status run.Status) {
 	t.Helper()
 	admitted := start.Add(-10 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: letter, Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: title, Body: "b",
 		Station: "merge", CreatedAt: admitted,
 	})
@@ -310,11 +308,11 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 	// Given a session and F-1 whose build run spawned implement agents: one running, one queued and one done
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: "F", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Still building", Body: "b",
 		Station: "build", CreatedAt: admitted,
 	})
@@ -360,11 +358,11 @@ func TestFactoryMap_AnswersAWorkItemsPRAsTheWorkItemsListDoes(t *testing.T) {
 	// Given a session and F-1 of the full example, running, with PR #7 stored
 	f := newFactoriesServer(t)
 	admitted := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: "F", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Still building", Body: "b",
 		Station: "build", CreatedAt: admitted,
 	})

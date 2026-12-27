@@ -8,11 +8,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testing.T) {
@@ -24,11 +23,11 @@ func TestListWorkItems_AnswersEachItemsFactoryAndItsPROnlyWhenItHasOne(t *testin
 	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets",
 		Ticket: github.Ticket("acme/gadgets", github.Issue{
 			Number: 3, Author: "octocat", CreatedAt: start.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "No PR", Body: "b",
 		Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})
@@ -75,11 +74,11 @@ func TestListWorkItems_SendsThePullRequestsTitleAndSize(t *testing.T) {
 	if err := f.store.SetPullRequestDetails(t.Context(), runID, "Fix crash", &additions, &deletions); err != nil {
 		t.Fatalf("set PR details: %v", err)
 	}
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets",
 		Ticket: github.Ticket("acme/gadgets", github.Issue{
 			Number: 3, Author: "octocat", CreatedAt: start.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "No PR", Body: "b",
 		Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})
@@ -149,11 +148,11 @@ func TestListWorkItems_AnswersMergedOnlyForAPRRecordedAsMerged(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("record size: %v", err)
 	}
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 3, Author: "octocat", CreatedAt: start.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Open", Body: "b",
 		Station: "implement", CreatedAt: start.Add(-time.Minute),
 	})

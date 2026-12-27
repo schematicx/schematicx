@@ -19,6 +19,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
@@ -31,20 +32,20 @@ import (
 // readyIssue is issue 9 of every polled repository, labelled into the full factory's triage by factory-bot.
 type readyIssue struct{}
 
-func (readyIssue) Started(_ context.Context, repo, signal string) ([]ticket.Ticket, error) {
+func (readyIssue) Started(_ context.Context, repo, signal string) ([]factory.Ticket, error) {
 	if signal != "factory:full" {
 		return nil, nil
 	}
 	tk := *github.Ticket(repo, github.Issue{
 		Number: 9, Title: "Probe it", State: "open", Author: "octo",
 		CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
-	}, ticket.ToDo)
+	}, factory.ToDo)
 	tk.Labels = []string{"factory:full", "factory:ready"}
-	return []ticket.Ticket{tk}, nil
+	return []factory.Ticket{tk}, nil
 }
 
-func (readyIssue) Read(context.Context, string) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (readyIssue) Read(context.Context, string) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
 func (readyIssue) StartedBy(context.Context, string) (map[string]string, error) {
@@ -206,15 +207,15 @@ func TestSaveEdit_WritesTheFolderAndTheRunningEngineTakesTheNewRoute(t *testing.
 	}
 }
 
-func (readyIssue) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (readyIssue) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
-func (readyIssue) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+func (readyIssue) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
 func (readyIssue) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
-func (readyIssue) List(context.Context, string, ticket.ListQuery) ([]ticket.Ticket, error) {
+func (readyIssue) List(context.Context, string, ticket.ListQuery) ([]factory.Ticket, error) {
 	return nil, ticket.ErrUnsupported
 }
 

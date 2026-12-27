@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
@@ -21,14 +21,14 @@ type listingTracker struct {
 	times  int
 }
 
-func (l *listingTracker) Started(ctx context.Context, repo, signal string) ([]ticket.Ticket, error) {
+func (l *listingTracker) Started(ctx context.Context, repo, signal string) ([]factory.Ticket, error) {
 	all, err := l.Memory.Started(ctx, repo, signal)
 	if err != nil {
 		return nil, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	var listed []ticket.Ticket
+	var listed []factory.Ticket
 	for _, tk := range all {
 		if l.hidden[tk.Key] {
 			continue
@@ -52,8 +52,8 @@ func newListingPoller(t *testing.T, tracker *listingTracker) pollFixture {
 	t.Helper()
 	f := newPoller(t, &fakeGitHub{})
 	tracker.Memory = &trackertest.Memory{}
-	err := tracker.Put(ticket.Ticket{
-		Tracker: "test", Key: "acme/widgets#7", Title: "Issue 7", CreatedAt: issueCreated, State: ticket.ToDo,
+	err := tracker.Put(factory.Ticket{
+		Tracker: "test", Key: "acme/widgets#7", Title: "Issue 7", CreatedAt: issueCreated, State: factory.ToDo,
 		Labels: []string{"factory:g", "ready"},
 	}, map[string]string{"factory:g": "alice", "ready": "alice"})
 	if err != nil {

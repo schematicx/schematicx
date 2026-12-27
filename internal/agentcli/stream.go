@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // maxToolText is how many characters of a tool call's arg or detail are kept.
@@ -19,7 +21,7 @@ var argFields = []string{"file_path", "path", "pattern", "command", "url", "prog
 type StreamParser struct {
 	log       *slog.Logger
 	pending   []*toolGroup
-	usage     Usage
+	usage     factory.Usage
 	sawResult bool
 	errorText string
 	sessionID string
@@ -89,7 +91,7 @@ func (p *StreamParser) Feed(line []byte, at time.Time) []Output {
 		return p.user(l, at)
 	case "result":
 		p.sawResult = true
-		p.usage = Usage{
+		p.usage = factory.Usage{
 			InputTokens:         l.Usage.InputTokens,
 			OutputTokens:        l.Usage.OutputTokens,
 			CacheReadTokens:     l.Usage.CacheReadInputTokens,
@@ -110,7 +112,7 @@ func (p *StreamParser) Feed(line []byte, at time.Time) []Output {
 }
 
 // Result reports the usage of the result line and whether one came.
-func (p *StreamParser) Result() (Usage, bool) {
+func (p *StreamParser) Result() (factory.Usage, bool) {
 	return p.usage, p.sawResult
 }
 

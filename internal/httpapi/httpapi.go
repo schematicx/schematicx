@@ -64,7 +64,7 @@ type Replier interface {
 	// Reply answers run.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
 	// store.ErrNotFound for an unknown work item or agent. history, when not nil, is added to the work item's history.
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
-		history *workitem.HistoryEntry) error
+		history *factory.HistoryEntry) error
 }
 
 // WorkItems is what GET /api/work-items, GET /api/factories and GET /api/usage answer besides what is stored.
@@ -321,7 +321,7 @@ type workItemsResponse struct {
 
 // shownRun is r as the client sees it: a work item without a run is running since it was admitted, and a queued run
 // is running since it was queued. Any other status, waiting included, is shown as it is.
-func shownRun(item workitem.WorkItem, r *run.Run) *run.Run {
+func shownRun(item factory.WorkItem, r *run.Run) *run.Run {
 	if r == nil {
 		return &run.Run{Status: run.Running, StartedAt: item.CreatedAt}
 	}
@@ -338,7 +338,7 @@ const needsInput = "needs-input"
 
 // toWorkItemWire shows item at the state of r, its latest run: running, also while r waits on its spawns, needs-input
 // while r waits for the person or item is held by wait, done or failed, with its pull request pr, nil for none.
-func toWorkItemWire(item workitem.WorkItem, r *run.Run, wait heldWait, pr *store.PullRequest, now time.Time) workItemWire {
+func toWorkItemWire(item factory.WorkItem, r *run.Run, wait heldWait, pr *store.PullRequest, now time.Time) workItemWire {
 	r = shownRun(item, r)
 	status := string(r.Status)
 	switch {
@@ -582,7 +582,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 
 // toAgentWires shows each agent at the state of its latest run, a waiting run as waiting and a queued spawned run as
 // queued, a spawned one with its parent and title; a work item without a run has one running agent.
-func toAgentWires(item workitem.WorkItem, agents []run.Run) []agentWire {
+func toAgentWires(item factory.WorkItem, agents []run.Run) []agentWire {
 	if len(agents) == 0 {
 		return []agentWire{{
 			Station: item.Station, Number: 1, Status: string(run.Running), StartedAt: formatTime(item.CreatedAt),

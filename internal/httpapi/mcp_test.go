@@ -15,8 +15,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
@@ -30,11 +28,11 @@ func newMCPServer(t *testing.T) fixture {
 		Key: "gizmo", Letter: "G",
 		Stations: []factory.Station{{Name: "implement", Tools: []factory.Tool{{Name: "Edit"}}}},
 	}}})
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: start,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Label the button",
 		Station: "implement", CreatedAt: start,
 	})
@@ -408,11 +406,11 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 
 	// Given a running run with an MCP token, and a second work item whose run has ended with its own token
 	f := newMCPServer(t)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: start,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Old",
 		Station: "implement", CreatedAt: start,
 	})

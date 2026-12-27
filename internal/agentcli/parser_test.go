@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
@@ -63,7 +64,7 @@ func TestStreamParser_ReportsTheResultsFourKindsOfTokensApart(t *testing.T) {
 	if !ok {
 		t.Fatal("Result() reports no result")
 	}
-	want := agentcli.Usage{InputTokens: 10, CacheCreationTokens: 20, CacheReadTokens: 30, OutputTokens: 40}
+	want := factory.Usage{InputTokens: 10, CacheCreationTokens: 20, CacheReadTokens: 30, OutputTokens: 40}
 	if diff := cmp.Diff(want, usage); diff != "" {
 		t.Errorf("usage (-want +got):\n%s", diff)
 	}
@@ -147,7 +148,7 @@ func TestCodexParser_ReportsACompletedTurnsUsageWithCachedInputKeptApart(t *test
 
 	// Then the result came, with the uncached input, the cache read and the output apart
 	usage, ok := p.Result()
-	want := agentcli.Usage{InputTokens: 24763 - 24448, OutputTokens: 122, CacheReadTokens: 24448}
+	want := factory.Usage{InputTokens: 24763 - 24448, OutputTokens: 122, CacheReadTokens: 24448}
 	if !ok || usage != want {
 		t.Errorf("Result() = %+v, %v, want %+v, true", usage, ok, want)
 	}
