@@ -26,6 +26,9 @@ type Tracker interface {
 	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (Ticket, error)
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
 	SubTasks(ctx context.Context, parentKey string) ([]Ticket, error)
+	// Comment posts markdown as a comment on the ticket with key, converted to the tracker's own format. A tracker may
+	// post a retried comment again, so the engine keeps its own record of what it posted.
+	Comment(ctx context.Context, key, markdown string) error
 }
 
 // NewSubTask is a sub-task to be created.

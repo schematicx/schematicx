@@ -21,6 +21,8 @@ type Harness struct {
 	// Put adds tk to the tracker, with each start signal given by the login startedBy names. It answers an error
 	// wrapping ticket.ErrUnsupported when the tracker cannot hold tk's state.
 	Put func(tk ticket.Ticket, startedBy map[string]string) error
+	// Comments answers the comments the ticket with key got, oldest first, each as the tracker keeps it.
+	Comments func(key string) []string
 }
 
 var created = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -234,6 +236,37 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		}
 		if diff := cmp.Diff(want, []ticket.Ticket{first, second}, subTaskFields); diff != "" {
 			t.Errorf("created (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("CommentArrivesAsMarkdown", func(t *testing.T) {
+		// Given #11, to do
+		h := newTracker(t)
+		tk := sample(h, 11, ticket.ToDo, "factory:g")
+		put(t, h, tk, nil)
+
+		// When commenting Markdown on it
+		markdown := "Skipped: **covered** by #9\n\n- one\n- two\n\n<!-- schematicx kind=skip ref=G-1 -->"
+		if err := h.Tracker.Comment(t.Context(), tk.Key, markdown); err != nil {
+			t.Fatal(err)
+		}
+
+		// Then #11 has that one comment, as Markdown
+		if diff := cmp.Diff([]string{markdown}, h.Comments(tk.Key)); diff != "" {
+			t.Errorf("comments (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("CommentOnATicketThatIsNotThereFails", func(t *testing.T) {
+		// Given a tracker without #12
+		h := newTracker(t)
+
+		// When commenting on #12
+		err := h.Tracker.Comment(t.Context(), key(h, 12), "Hello")
+
+		// Then it fails
+		if err == nil {
+			t.Error("Comment = nil error, want a failure")
 		}
 	})
 }
