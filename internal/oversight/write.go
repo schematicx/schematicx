@@ -357,7 +357,7 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	case err != nil:
 		return run.ToolResult{}, fmt.Errorf("end %s: %w", ref, err)
 	}
-	return answer("end work item", map[string]any{"ref": ref, "station": run.End, "grounds": grounds})
+	return answer("end work item", map[string]any{"ref": ref, "station": factory.End, "grounds": grounds})
 }
 
 // liveRunHint is what a caller can do about live so the work item can be ended; stop_run stops only a running run.

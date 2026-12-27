@@ -15,7 +15,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 type factoryWire struct {
@@ -81,7 +80,7 @@ func newFactoriesServer(t *testing.T) fixture {
 	}
 	assembly := factory.Factory{
 		Key: "assembly", Name: "Assembly", Letter: "A", Color: "oklch(0.7 0.1 30)", Description: "Puts parts together.",
-		Stations: []factory.Station{{Name: "fit", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End}}},
+		Stations: []factory.Station{{Name: "fit", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End}}},
 	}
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(factory.Definition{Factories: append(def.Factories, assembly)})
@@ -140,7 +139,7 @@ func TestListFactories_NamesEachFactorysStationsWithTheirKindInDefinitionOrder(t
 		Key: "shop", Name: "Shop", Letter: "S", Color: "oklch(0.7 0.1 30)",
 		Stations: []factory.Station{
 			{Name: "review", Prompt: "Review it.", Next: factory.Next{Station: "sign_off"}},
-			{Name: "sign_off", WaitsFor: "person_approval", Next: factory.Next{Station: run.End}},
+			{Name: "sign_off", WaitsFor: "person_approval", Next: factory.Next{Station: factory.End}},
 			{Name: "build", Prompt: "Build it.", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"}},
 		},
 	}

@@ -12,7 +12,6 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // acceptGitHub is a fake GitHub for acme/widgets with PR #12 open at head, where commit abc123 has tree t1, def456
@@ -43,7 +42,7 @@ func newAcceptServer(t *testing.T, gh acceptGitHub) oauthClient {
 	c.f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Name: "Gizmo", Letter: "G",
 		Stations: []factory.Station{{
-			Name: "implement", Tools: []factory.Tool{{Name: "read_pr"}}, Next: factory.Next{Station: run.End},
+			Name: "implement", Tools: []factory.Tool{{Name: "read_pr"}}, Next: factory.Next{Station: factory.End},
 		}},
 	}}})
 	server := httptest.NewServer(gh)
@@ -54,7 +53,7 @@ func newAcceptServer(t *testing.T, gh acceptGitHub) oauthClient {
 		t.Fatal(err)
 	}
 	last := entry(t, factory.KindDone, factory.EndData{At: start.Format("2006-01-02T15:04:05Z"), Text: "Passed."}, start)
-	finish := factory.Finish{Summary: "Passed.", Short: "review passed", Next: run.End, ReviewedHead: "abc123"}
+	finish := factory.Finish{Summary: "Passed.", Short: "review passed", Next: factory.End, ReviewedHead: "abc123"}
 	if _, _, err := c.f.store.EndRunWithEntry(t.Context(), runID, last, factory.RunDone, "", finish, start); err != nil {
 		t.Fatalf("end run: %v", err)
 	}

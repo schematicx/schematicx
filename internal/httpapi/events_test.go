@@ -110,7 +110,7 @@ func streamContext(t *testing.T) (context.Context, context.CancelFunc) {
 func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) {
 	t.Helper()
 	return newStreamRunnerOf(t, f, factory.Station{
-		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End},
+		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
 		Prompt: "Build it.",
 	})
 }
@@ -246,7 +246,7 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
 		},
-		factory.Station{Name: "review", Next: factory.Next{Station: run.End}, Prompt: "Review it."},
+		factory.Station{Name: "review", Next: factory.Next{Station: factory.End}, Prompt: "Review it."},
 	)
 	ran := make(chan error, 1)
 	go func() { ran <- runner.RunOnce(t.Context()) }()

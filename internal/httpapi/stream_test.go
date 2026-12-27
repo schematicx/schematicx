@@ -120,7 +120,7 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
 		},
-		factory.Station{Name: "review", Next: factory.Next{Station: run.End}, Prompt: "Review it."},
+		factory.Station{Name: "review", Next: factory.Next{Station: factory.End}, Prompt: "Review it."},
 	)
 	movedAt := make(chan time.Time, 1)
 	all, unsubscribe := f.events.SubscribeAll()
@@ -288,7 +288,7 @@ func TestWorkItemsStream_SendsASnapshotWithinASecondOfThePollerAdmittingAnIssue(
 		Tracker: labelledIssues{}, Trust: trustEveryone{}, Store: f.store, Repos: []string{"acme/widgets"},
 		Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 			Key: "gizmo", Letter: "G", Stations: []factory.Station{{
-				Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End},
+				Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
 			}},
 		}}}),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.clock.now,

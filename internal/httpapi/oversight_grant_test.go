@@ -8,7 +8,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // newLimitServer serves G-1 at implement, whose max_visits is 1 in the runner's definition.
@@ -17,7 +16,7 @@ func newLimitServer(t *testing.T) oauthClient {
 	c := newOAuthServer(t)
 	c.f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Name: "Gizmo", Letter: "G",
-		Stations: []factory.Station{{Name: "implement", MaxVisits: 1, Next: factory.Next{Station: run.End}}},
+		Stations: []factory.Station{{Name: "implement", MaxVisits: 1, Next: factory.Next{Station: factory.End}}},
 	}}})
 	return c
 }

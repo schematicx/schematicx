@@ -13,7 +13,6 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // endGitHub is a fake GitHub for acme/widgets with PR #12 in prState, merged when prMerged is set, and issue #7 in
@@ -104,7 +103,7 @@ func TestEndWorkItemTool_EndsAWorkItemWhosePRIsMergedAndRecordsIt(t *testing.T) 
 	if answer.Grounds != "PR #12 is merged" {
 		t.Errorf("grounds = %q, want PR #12 is merged", answer.Grounds)
 	}
-	if r := latestRun(t, c.f); r.Status != factory.RunDone || r.Finish.Next != run.End {
+	if r := latestRun(t, c.f); r.Status != factory.RunDone || r.Finish.Next != factory.End {
 		t.Errorf("latest run %+v, want done toward end", r)
 	}
 	if diff := cmp.Diff([]string{"via My laptop: ended work item — It was merged by hand"}, historyTexts(t, c.f)); diff != "" {
@@ -127,7 +126,7 @@ func TestEndWorkItemTool_EndsAWorkItemWithoutAPRWhoseIssueIsClosedAndRecordsIt(t
 	if result.IsError {
 		t.Fatalf("end_work_item = error %q", result.Content[0].Text)
 	}
-	if r := latestRun(t, c.f); r.Status != factory.RunDone || r.Finish.Next != run.End {
+	if r := latestRun(t, c.f); r.Status != factory.RunDone || r.Finish.Next != factory.End {
 		t.Errorf("latest run %+v, want done toward end", r)
 	}
 	if diff := cmp.Diff([]string{"via My laptop: ended work item — The issue was closed by hand"},

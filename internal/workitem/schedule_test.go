@@ -109,8 +109,8 @@ func (f scheduleFixture) closeItem(t *testing.T, number int) {
 	if err != nil {
 		t.Fatalf("start run of G-%d: %v", number, err)
 	}
-	_, _, _, err = f.store.FinishRunAndMove(t.Context(), runID, entry(factory.KindDone), factory.Finish{Next: run.End},
-		factory.Arrival{Station: run.End}, *f.clock)
+	_, _, _, err = f.store.FinishRunAndMove(t.Context(), runID, entry(factory.KindDone), factory.Finish{Next: factory.End},
+		factory.Arrival{Station: factory.End}, *f.clock)
 	if err != nil {
 		t.Fatalf("finish G-%d to end: %v", number, err)
 	}

@@ -35,7 +35,7 @@ func newOversightRunServer(t *testing.T) (c oauthClient, runner *run.Runner) {
 	}})
 	f := newServerWith(t, workItems)
 	runner, _ = newStreamRunnerOf(t, f, factory.Station{
-		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End},
+		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
 		Prompt: "Build it.", Tools: []factory.Tool{{Name: "ask_person"}},
 	})
 	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner

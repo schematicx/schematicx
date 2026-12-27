@@ -52,10 +52,10 @@ var usageSettings = httpapi.WorkItems{
 	Repos: []string{"acme/widgets", "acme/gadgets"},
 	Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "zeta", Name: "Zeta", Letter: "Z", Stations: []factory.Station{
-			{Name: "only", StartsOn: factory.StartsOn{Manual: true}, Next: factory.Next{Station: run.End}},
+			{Name: "only", StartsOn: factory.StartsOn{Manual: true}, Next: factory.Next{Station: factory.End}},
 		}},
 		{Key: "gizmo", Name: "Gizmo", Letter: "G", Stations: []factory.Station{
-			{Name: "review", Next: factory.Next{Outcomes: map[string]string{"changes": "build", "approved": run.End}}},
+			{Name: "review", Next: factory.Next{Outcomes: map[string]string{"changes": "build", "approved": factory.End}}},
 			{Name: "build", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"}},
 		}},
 	}}),

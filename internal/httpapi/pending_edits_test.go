@@ -13,7 +13,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // pendingEditsByKey gets /api/factories and answers each factory's pendingEdits by key.
@@ -37,7 +36,7 @@ func withFactory(key, letter string) func(*httpapi.WorkItems) {
 	return func(w *httpapi.WorkItems) {
 		extra := factory.Factory{
 			Key: key, Name: key, Letter: letter, Color: "oklch(0.7 0.1 30)",
-			Stations: []factory.Station{{Name: "fit", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: run.End}}},
+			Stations: []factory.Station{{Name: "fit", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End}}},
 		}
 		factories := append(slices.Clone(w.Definition.Current().Factories), extra)
 		w.Definition = definition.Fixed(factory.Definition{Factories: factories})
