@@ -923,3 +923,54 @@ func TestReviews_AnswersEachAuthorsAvatarAndWhetherItIsABot(t *testing.T) {
 		t.Errorf("reviews (-want +got):\n%s", diff)
 	}
 }
+
+func TestUpdatePullRequestBranch_PutsTheExpectedHeadAndAnswersAccepted(t *testing.T) {
+	// Given a fake GitHub that accepts the update
+	fake := &mergeAnswerGitHub{status: http.StatusAccepted, body: `{"message":"Updating pull request branch.","url":"u"}`}
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When updating PR #5's branch pinned to abc
+	answer, err := client.UpdatePullRequestBranch(t.Context(), "acme/widgets", 5, "abc")
+	// Then one PUT to the PR's update-branch carries the expected head, and the answer is 202 with GitHub's message
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodPut ||
+		fake.requests[0].Path != "/repos/acme/widgets/pulls/5/update-branch" {
+		t.Fatalf("requests = %+v, want one PUT to /repos/acme/widgets/pulls/5/update-branch", fake.requests)
+	}
+	var sent map[string]string
+	if err := json.Unmarshal([]byte(fake.requests[0].Body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(map[string]string{"expected_head_sha": "abc"}, sent); diff != "" {
+		t.Errorf("body (-want +got):\n%s", diff)
+	}
+	want := github.UpdateAnswer{Status: http.StatusAccepted, Message: "Updating pull request branch."}
+	if diff := cmp.Diff(want, answer); diff != "" {
+		t.Errorf("answer (-want +got):\n%s", diff)
+	}
+}
+
+func TestUpdatePullRequestBranch_AnswersARefusalWithGitHubsStatusAndMessage(t *testing.T) {
+	// Given a fake GitHub that refuses the update as the head moved
+	fake := &mergeAnswerGitHub{
+		status: http.StatusUnprocessableEntity, body: `{"message":"expected head sha didn't match current head ref."}`,
+	}
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
+
+	// When updating PR #5's branch
+	answer, err := client.UpdatePullRequestBranch(t.Context(), "acme/widgets", 5, "abc")
+	// Then the answer, not an error, is GitHub's status and message
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := github.UpdateAnswer{Status: 422, Message: "expected head sha didn't match current head ref."}
+	if diff := cmp.Diff(want, answer); diff != "" {
+		t.Errorf("answer (-want +got):\n%s", diff)
+	}
+}

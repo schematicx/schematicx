@@ -53,6 +53,17 @@ describe("chatEventsOf", () => {
     expect(entries.filter((e) => e.kind === "event").map((e) => e.text)).toEqual([`You merged PR #7 · ${clockTime(Date.parse(LATER))}`, "Merged #12 · Docs"]);
   });
 
+  it("Given a settled event entry marked unreported When translated Then its row says the wait on GitHub timed out", () => {
+    // Given
+    const run = runOf([{ kind: "event", event: "settled", pr: 5, unreported: true, at: LATER }]);
+
+    // When
+    const { entries } = transcriptOf(chatEventsOf(run, 1));
+
+    // Then
+    expect(entries.filter((e) => e.kind === "event").map((e) => e.text)).toEqual([`Timed out waiting for GitHub on PR #5 · ${clockTime(Date.parse(LATER))}`]);
+  });
+
   it("Given a comment entry When translated Then it is a tool row naming the PR followed by the comment's markdown", () => {
     // Given
     const run = runOf([{ kind: "comment", pr: 12, text: "## Review\n\nPlease look at `a.ts`.", at: LATER }]);

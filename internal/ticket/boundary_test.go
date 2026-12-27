@@ -37,7 +37,7 @@ var nonIssueMethods = []string{
 	"Login", "IdentityLogin", "CurrentLogin", "Checks", "FindPullRequest", "ListOpenPullRequests", "PullRequest",
 	"OpenPullRequest", "CompareDiff", "ReviewThreads", "ReviewThreadComments", "ReplyToReviewThread",
 	"ResolveReviewThread", "Reviews", "CreateReview", "PullRequestFiles", "MergePullRequest", "DefaultBranch",
-	"FileAt", "CommitTree",
+	"FileAt", "CommitTree", "UpdatePullRequestBranch",
 }
 
 // allowedCall is a call of an issue method's name that is not about a ticket.
