@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/config"
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // serveOther adds acme/other to the repos f's factory serves.
@@ -148,7 +148,7 @@ func TestSubissueTools_RefuseASubIssueInAnotherServedRepoWithTheNumberOfAMergedO
 	f := skipFixture(t, gh)
 	serveOther(t, f)
 	f.runner.Definition.Current().Factories[0].Stations[0].Tools = append(
-		f.runner.Definition.Current().Factories[0].Stations[0].Tools, definition.Tool{Name: "merge_subissue"})
+		f.runner.Definition.Current().Factories[0].Stations[0].Tools, factory.Tool{Name: "merge_subissue"})
 	dir := t.TempDir()
 
 	// When the agent lists the sub-issues, then starts, merges and skips #8

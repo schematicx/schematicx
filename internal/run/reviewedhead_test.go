@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -44,10 +44,10 @@ func (g *failingGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // reviewStation is a review station, listing read_pr and unable to write, whose pass leads to pass and changes to
 // changes.
-func reviewStation(pass, changes string) definition.Station {
-	return definition.Station{
-		Name: "review", Tools: []definition.Tool{{Name: "read_pr"}},
-		Next: definition.Next{Outcomes: map[string]string{"pass": pass, "changes": changes}},
+func reviewStation(pass, changes string) factory.Station {
+	return factory.Station{
+		Name: "review", Tools: []factory.Tool{{Name: "read_pr"}},
+		Next: factory.Next{Outcomes: map[string]string{"pass": pass, "changes": changes}},
 	}
 }
 
@@ -57,8 +57,8 @@ func withMainLineReview(t *testing.T, f fixture, failures int) string {
 	t.Helper()
 	withStations(t, f,
 		reviewStation("merge_pr", "build"),
-		definition.Station{Name: "merge_pr", Next: to(run.End), Tools: []definition.Tool{{Name: "merge_pr"}}},
-		station("build", to(run.End)),
+		factory.Station{Name: "merge_pr", Next: to(factory.End), Tools: []factory.Tool{{Name: "merge_pr"}}},
+		station("build", to(factory.End)),
 	)
 	return reviewGitHub(t, f, failures)
 }
@@ -88,8 +88,8 @@ func checkoutCommit(t *testing.T, f fixture) string {
 func withSpawnedReview(t *testing.T, f fixture) string {
 	t.Helper()
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
-		reviewStation(run.End, "build"),
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		reviewStation(factory.End, "build"),
 	)
 	return reviewGitHub(t, f, 0)
 }
@@ -391,10 +391,10 @@ func TestReview_HoldsACodexReviewResumedWithoutAThreadToItsCheckoutCommit(t *tes
 	// alice's reply on PR #12, whose head stays at the checkout commit, and a fresh exec that passes without read_pr
 	f := newFixture(t, "")
 	review := reviewStation("merge_pr", "build")
-	review.Provider, review.WaitsFor = definition.ProviderCodex, run.WaitPersonReply
+	review.Provider, review.WaitsFor = factory.ProviderCodex, factory.WaitPersonReply
 	withStations(t, f, review,
-		definition.Station{Name: "merge_pr", Next: to(run.End), Tools: []definition.Tool{{Name: "merge_pr"}}},
-		station("build", to(run.End)),
+		factory.Station{Name: "merge_pr", Next: to(factory.End), Tools: []factory.Tool{{Name: "merge_pr"}}},
+		station("build", to(factory.End)),
 	)
 	f.runner.Definition.Current().Factories[0].Model = ""
 	setPR(t, f, 12)
@@ -434,7 +434,7 @@ func TestReview_HoldsACodexReviewRepliedToWithoutAThreadToItsCheckoutCommitNotIt
 	f := newFixture(t, "")
 	headFile := withMainLineReview(t, f, 0)
 	codexStation(f, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "read_pr"}, {Name: "ask_person"},
 	}
 	second := filepath.Join(t.TempDir(), "second")
@@ -460,7 +460,7 @@ func TestReview_HoldsACodexReviewRemindedWithoutAThreadToItsCheckoutCommitNotIts
 	f := newFixture(t, "")
 	headFile := withMainLineReview(t, f, 0)
 	codexStation(f, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "read_pr"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "read_pr"}}
 	second := filepath.Join(t.TempDir(), "second")
 	countingCodex(t, `if [ "$n" -eq 1 ]; then echo def456 > '`+headFile+`'; tool read_pr '{}'
 else finish '`+passArgs+`' '`+second+`'; fi
@@ -480,7 +480,7 @@ func TestReview_AcceptsAPassFromTheCheckoutAloneOnAResumedReturnVisit(t *testing
 	// Given G-1 at a context: resume review that asks for changes, a build that sends it back, PR #12 at the checkout
 	// commit, and a second review that resumes the first one's session and passes without read_pr
 	f := newFixture(t, "")
-	review := reviewStation(run.End, "build")
+	review := reviewStation(factory.End, "build")
 	review.Context = "resume"
 	withStations(t, f, review, station("build", to("review")))
 	reviewGitHub(t, f, 0)

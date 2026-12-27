@@ -5,18 +5,17 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // skippingOnGitHub makes f's factory build → review → after → end, review skipped on to after when when holds, with
 // G-1 at build, its PR #5 at head abc on gh when withPR, and coderabbit an outside reviewer.
-func skippingOnGitHub(t *testing.T, f fixture, when definition.Requires, gh *mergeGitHub, withPR bool) {
+func skippingOnGitHub(t *testing.T, f fixture, when factory.Requires, gh *mergeGitHub, withPR bool) {
 	t.Helper()
 	review := station("review", to("after"))
-	review.Skip = &definition.Skip{When: &when, To: "after"}
-	withStations(t, f, station("build", to("review")), review, station("after", to(run.End)))
+	review.Skip = &factory.Skip{When: &when, To: "after"}
+	withStations(t, f, station("build", to("review")), review, station("after", to(factory.End)))
 	if withPR {
 		setPR(t, f, 5)
 	}
@@ -27,15 +26,15 @@ func skippingOnGitHub(t *testing.T, f fixture, when definition.Requires, gh *mer
 
 // ranReview is G-1's runs when review ran after build.
 var ranReview = []visit{
-	{Station: "build", Number: 1, Status: run.Done, Next: "review"},
-	{Station: "review", Number: 1, Status: run.Done, Next: "after"},
-	{Station: "after", Number: 1, Status: run.Done, Next: run.End},
+	{Station: "build", Number: 1, Status: factory.RunDone, Next: "review"},
+	{Station: "review", Number: 1, Status: factory.RunDone, Next: "after"},
+	{Station: "after", Number: 1, Status: factory.RunDone, Next: factory.End},
 }
 
 // skippedReview is G-1's runs when review was skipped after build.
 var skippedReview = []visit{
-	{Station: "build", Number: 1, Status: run.Done, Next: "review"},
-	{Station: "after", Number: 1, Status: run.Done, Next: run.End},
+	{Station: "build", Number: 1, Status: factory.RunDone, Next: "review"},
+	{Station: "after", Number: 1, Status: factory.RunDone, Next: factory.End},
 }
 
 func TestFinish_RunsAStationSkippedOnGitHubConditionsWhenGitHubCannotSayTheyHold(t *testing.T) {
@@ -44,28 +43,28 @@ func TestFinish_RunsAStationSkippedOnGitHubConditionsWhenGitHubCannotSayTheyHold
 	open := mergePull(branch, "open", false)
 	tests := []struct {
 		name   string
-		when   definition.Requires
+		when   factory.Requires
 		gh     *mergeGitHub
 		withPR bool
 		login  string
 	}{
-		{"the PR cannot be read", definition.Requires{ChecksPassed: true}, &mergeGitHub{}, true, "factory-bot"},
-		{"the checks cannot be read", definition.Requires{ChecksPassed: true}, &mergeGitHub{
+		{"the PR cannot be read", factory.Requires{ChecksPassed: true}, &mergeGitHub{}, true, "factory-bot"},
+		{"the checks cannot be read", factory.Requires{ChecksPassed: true}, &mergeGitHub{
 			pull: open, checksDown: true,
 		}, true, "factory-bot"},
-		{"the checks are still running", definition.Requires{ChecksPassed: true}, &mergeGitHub{
+		{"the checks are still running", factory.Requires{ChecksPassed: true}, &mergeGitHub{
 			pull: open, checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}},
 		}, true, "factory-bot"},
-		{"the work item has no pull request", definition.Requires{ChecksPassed: true}, &mergeGitHub{
+		{"the work item has no pull request", factory.Requires{ChecksPassed: true}, &mergeGitHub{
 			pull: open,
 		}, false, "factory-bot"},
-		{"the outside reviewer has not reviewed", definition.Requires{Approved: []string{"coderabbit"}}, &mergeGitHub{
+		{"the outside reviewer has not reviewed", factory.Requires{Approved: []string{"coderabbit"}}, &mergeGitHub{
 			pull: open,
 		}, true, "factory-bot"},
-		{"the reviews cannot be read", definition.Requires{Approved: []string{"coderabbit"}}, &mergeGitHub{
+		{"the reviews cannot be read", factory.Requires{Approved: []string{"coderabbit"}}, &mergeGitHub{
 			pull: open, reviewsDown: true,
 		}, true, "factory-bot"},
-		{"the token's own login is unknown", definition.Requires{ThreadsAnswered: true}, &mergeGitHub{
+		{"the token's own login is unknown", factory.Requires{ThreadsAnswered: true}, &mergeGitHub{
 			pull: open,
 		}, true, ""},
 	}
@@ -103,13 +102,13 @@ func TestFinish_SkipsAStationOnGitHubConditionsThatHold(t *testing.T) {
 	open := mergePull(branch, "open", false)
 	tests := []struct {
 		name string
-		when definition.Requires
+		when factory.Requires
 		gh   *mergeGitHub
 	}{
-		{"the checks all passed", definition.Requires{ChecksPassed: true}, &mergeGitHub{
+		{"the checks all passed", factory.Requires{ChecksPassed: true}, &mergeGitHub{
 			pull: open, checkRuns: [][]map[string]any{{checkRun("build", "completed", "success")}},
 		}},
-		{"the outside reviewer approved the head", definition.Requires{Approved: []string{"coderabbit"}}, &mergeGitHub{
+		{"the outside reviewer approved the head", factory.Requires{Approved: []string{"coderabbit"}}, &mergeGitHub{
 			pull: open, reviews: []map[string]any{ghReview(coderabbitLogin, "APPROVED", "abc")},
 		}},
 	}
@@ -159,7 +158,7 @@ func TestFinish_SkipsAStationOnAPersonsApprovalOnlyWhenItIsOfTheHead(t *testing.
 			gh := &mergeGitHub{
 				pull: mergePull(branch, "open", false), reviews: []map[string]any{ghReview("alice", "APPROVED", tt.commit)},
 			}
-			skippingOnGitHub(t, f, definition.Requires{Approved: []string{definition.PersonApprover}}, gh, true)
+			skippingOnGitHub(t, f, factory.Requires{Approved: []string{factory.PersonApprover}}, gh, true)
 			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
 			scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 

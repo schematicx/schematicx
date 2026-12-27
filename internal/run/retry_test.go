@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -64,21 +65,21 @@ func failFirstRunThenRetry(t *testing.T, f fixture, between func()) {
 }
 
 // latestIssueText is the title and body of the issue entry of G-1's latest run.
-func latestIssueText(t *testing.T, f fixture) run.IssueData {
+func latestIssueText(t *testing.T, f fixture) factory.IssueData {
 	t.Helper()
 	d := detail(t, f.store)
 	for _, e := range d.Entries {
-		if e.Kind != run.KindIssue {
+		if e.Kind != factory.KindIssue {
 			continue
 		}
-		var data run.IssueData
+		var data factory.IssueData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("issue entry %s: %v", e.Data, err)
 		}
-		return run.IssueData{Title: data.Title, Body: data.Body}
+		return factory.IssueData{Title: data.Title, Body: data.Body}
 	}
 	t.Fatalf("latest run %+v has no issue entry", d.Run)
-	return run.IssueData{}
+	return factory.IssueData{}
 }
 
 func TestRetry_GivesTheNextRunTheIssueBodyAsGitHubNowHasIt(t *testing.T) {
@@ -93,7 +94,7 @@ func TestRetry_GivesTheNextRunTheIssueBodyAsGitHubNowHasIt(t *testing.T) {
 	failFirstRunThenRetry(t, f, func() { gh.edit("Label the save button", "Use the label Save, as decided.") })
 
 	// Then the second run's issue entry carries the new title and body
-	want := run.IssueData{Title: "Label the save button", Body: "Use the label Save, as decided."}
+	want := factory.IssueData{Title: "Label the save button", Body: "Use the label Save, as decided."}
 	if diff := cmp.Diff(want, latestIssueText(t, f)); diff != "" {
 		t.Errorf("second run's issue (-want +got):\n%s", diff)
 	}
@@ -110,10 +111,10 @@ func TestRetry_KeepsTheStoredBodyAndStartsWhenGitHubFails(t *testing.T) {
 	failFirstRunThenRetry(t, f, func() {})
 
 	// Then the second run started and its issue entry carries the text stored at pickup
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Fatalf("second run = %+v, want done", d.Run)
 	}
-	want := run.IssueData{Title: "Label the button", Body: "The save button has no label."}
+	want := factory.IssueData{Title: "Label the button", Body: "The save button has no label."}
 	if diff := cmp.Diff(want, latestIssueText(t, f)); diff != "" {
 		t.Errorf("second run's issue (-want +got):\n%s", diff)
 	}
@@ -254,10 +255,10 @@ func latestEvents(t *testing.T, f fixture) []string {
 	d := detail(t, f.store)
 	var events []string
 	for i, e := range d.Entries {
-		if e.Kind != run.KindEvent {
+		if e.Kind != factory.KindEvent {
 			continue
 		}
-		var data run.EventData
+		var data factory.EventData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("event entry %s: %v", e.Data, err)
 		}
@@ -283,7 +284,7 @@ func TestRetry_OpensTheNextRunWithIssueUpdatedAfterItsIssueWhenGitHubChangedTheB
 
 	// Then the second run's first entries are its issue, then an issue_updated event
 	d := detail(t, f.store)
-	if len(d.Entries) < 2 || d.Entries[0].Kind != run.KindIssue {
+	if len(d.Entries) < 2 || d.Entries[0].Kind != factory.KindIssue {
 		t.Fatalf("second run's entries = %+v, want the issue first", d.Entries)
 	}
 	if diff := cmp.Diff([]string{"issue -> issue_updated"}, latestEvents(t, f)); diff != "" {

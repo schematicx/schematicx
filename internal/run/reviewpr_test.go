@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -142,7 +142,7 @@ func withReviewPR(t *testing.T, f fixture, gh *reviewPRGitHub, postsAs string) f
 	t.Helper()
 	t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "read_pr"}, definition.Tool{Name: "review_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "read_pr"}, factory.Tool{Name: "review_pr"})
 	station.PostsAs = postsAs
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
@@ -173,7 +173,7 @@ func runTools(t *testing.T, f fixture, runID int64) run.ToolSet {
 // startReviewRun starts a run of G-1, whose PR is #12, and answers its id and tools.
 func startReviewRun(t *testing.T, f fixture) (int64, run.ToolSet) {
 	t.Helper()
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestReviewPR_PostsOneReviewOnTheReadCommitAndStoresIt(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("stored review = %t, %v; want one", found, err)
 	}
-	want := run.PostedReview{
+	want := factory.PostedReview{
 		Login: "schematicx-bot", Verdict: "request_changes", Commit: "aaa111", ReviewID: 80,
 		URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80", At: now.UTC(),
 	}
@@ -388,7 +388,7 @@ func TestReviewPR_IsNotOfferedAtAStationThatDoesNotListIt(t *testing.T) {
 	gh := &reviewPRGitHub{head: "aaa111"}
 	f := reviewPRFixture(t, gh, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = slices.DeleteFunc(station.Tools, func(tool definition.Tool) bool { return tool.Name == "review_pr" })
+	station.Tools = slices.DeleteFunc(station.Tools, func(tool factory.Tool) bool { return tool.Name == "review_pr" })
 	_, tools := startReviewRun(t, f)
 
 	// When the agent lists its tools and calls review_pr
@@ -746,7 +746,7 @@ func TestReviewPR_RecordsAReviewWhoseRecordingFailedOnTheNextCallWithoutPostingA
 	gh := &reviewPRGitHub{head: "aaa111"}
 	failed := false
 	f := withReviewPR(t, newFaultFixture(t, func(fs *faultStore) {
-		fs.keepRunReview = func(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64, error) {
+		fs.keepRunReview = func(ctx context.Context, runID int64, review factory.PostedReview, e factory.Entry) (int64, error) {
 			if !failed {
 				failed = true
 				return 0, errors.New("disk full")
@@ -777,8 +777,8 @@ func TestReviewPR_RecordsAReviewWhoseRecordingFailedOnTheNextCallWithoutPostingA
 	}
 	var texts []string
 	for _, e := range entries {
-		if e.Kind == run.KindComment {
-			var data run.CommentData
+		if e.Kind == factory.KindComment {
+			var data factory.CommentData
 			if err := json.Unmarshal(e.Data, &data); err != nil {
 				t.Fatal(err)
 			}

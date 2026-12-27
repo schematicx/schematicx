@@ -10,12 +10,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // newPriorityFixture is newFixture with max_working 1, a merge station of the given priority next to implement, and G-2
@@ -24,10 +22,10 @@ func newPriorityFixture(t *testing.T, mergePriority int) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	f.runner.MaxWorking = 1
-	factory := &f.runner.Definition.Current().Factories[0]
-	merge := factory.Stations[0]
-	merge.Name, merge.StartsOn, merge.Priority = "merge", definition.StartsOn{}, mergePriority
-	factory.Stations = append(factory.Stations, merge)
+	fac := &f.runner.Definition.Current().Factories[0]
+	merge := fac.Stations[0]
+	merge.Name, merge.StartsOn, merge.Priority = "merge", factory.StartsOn{}, mergePriority
+	fac.Stations = append(fac.Stations, merge)
 	insertWaiting(t, f, "merge")
 	return f
 }
@@ -41,11 +39,11 @@ func insertWaiting(t *testing.T, f fixture, station string) {
 }
 
 func insertG2(ctx context.Context, s *store.Store, station string) error {
-	_, err := s.InsertWorkItem(ctx, workitem.WorkItem{
+	_, err := s.InsertWorkItem(ctx, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.",
 		Station: station, CreatedAt: now,
 	})
@@ -155,7 +153,7 @@ func TestRunOnce_AVisitAtARemovedStationDoesNotStopTheOthers(t *testing.T) {
 	}
 
 	// Then G-1's run failed and G-2 still ran to done
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed {
 		t.Errorf("G-1 run = %+v, want failed", d.Run)
 	}
 	if diff := cmp.Diff("start G-2\nend G-2\n", order()); diff != "" {
@@ -165,7 +163,7 @@ func TestRunOnce_AVisitAtARemovedStationDoesNotStopTheOthers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read G-2: %v", err)
 	}
-	if d.Run == nil || d.Run.Status != run.Done {
+	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-2 run = %+v, want done", d.Run)
 	}
 }
@@ -180,7 +178,7 @@ func newArrivingFixture(t *testing.T, p spawnPriorities) fixture {
 	t.Helper()
 	var once sync.Once
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.listWaitingWorkItems = func(ctx context.Context) ([]workitem.WorkItem, error) {
+		fs.listWaitingWorkItems = func(ctx context.Context) ([]factory.WorkItem, error) {
 			items, err := fs.Store.ListWaitingWorkItems(ctx)
 			if err != nil {
 				return nil, err
@@ -191,11 +189,11 @@ func newArrivingFixture(t *testing.T, p spawnPriorities) fixture {
 	})
 	f.runner.MaxWorking = 1
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}, Priority: p.build},
-		definition.Station{Name: "review", Priority: p.review, Next: definition.Next{
-			Outcomes: map[string]string{"approved": run.End, "changes": "build"},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}, Priority: p.build},
+		factory.Station{Name: "review", Priority: p.review, Next: factory.Next{
+			Outcomes: map[string]string{"approved": factory.End, "changes": "build"},
 		}},
-		definition.Station{Name: "merge", Next: to(run.End), Priority: p.merge},
+		factory.Station{Name: "merge", Next: to(factory.End), Priority: p.merge},
 	)
 	return f
 }
@@ -333,7 +331,7 @@ func TestRunOnce_NeverStopsARunningAgentForAHigherPriority(t *testing.T) {
 	}
 
 	// Then G-1's build run ended done, not stopped
-	if runs := runsOfG1(t, f); len(runs) == 0 || runs[0].Station != "build" || runs[0].Status != run.Done {
+	if runs := runsOfG1(t, f); len(runs) == 0 || runs[0].Station != "build" || runs[0].Status != factory.RunDone {
 		t.Errorf("runs of G-1 = %+v, want build done first", runs)
 	}
 }
@@ -368,11 +366,11 @@ func TestRunOnce_OrdersARepliedAgentAndAVisitByTheirStationsPriority(t *testing.
 			f := newFixture(t, "")
 			f.runner.MaxWorking = 1
 			withAskPerson(f)
-			factory := &f.runner.Definition.Current().Factories[0]
-			merge := factory.Stations[0]
-			merge.Name, merge.StartsOn, merge.Priority = "merge", definition.StartsOn{}, tt.mergePriority
-			factory.Stations[0].Priority = tt.implementPriority
-			factory.Stations = append(factory.Stations, merge)
+			fac := &f.runner.Definition.Current().Factories[0]
+			merge := fac.Stations[0]
+			merge.Name, merge.StartsOn, merge.Priority = "merge", factory.StartsOn{}, tt.mergePriority
+			fac.Stations[0].Priority = tt.implementPriority
+			fac.Stations = append(fac.Stations, merge)
 			resumableClaude(t, f.runner, "finish_ok")
 			parkG1(t, f)
 			if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
@@ -448,7 +446,7 @@ func TestRunOnce_ARepliedRunAtARemovedStationDoesNotStopTheOthers(t *testing.T) 
 	if err != nil {
 		t.Fatalf("read G-2: %v", err)
 	}
-	if d.Run == nil || d.Run.Status != run.Done {
+	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-2 run = %+v, want done", d.Run)
 	}
 }
@@ -492,7 +490,7 @@ func TestRunOnce_AFailedStartOfAHigherPriorityVisitDoesNotStopTheOthers(t *testi
 	if diff := cmp.Diff("start G-1\nend G-1\n", order()); diff != "" {
 		t.Errorf("run order (-want +got):\n%s", diff)
 	}
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 run = %+v, want done", d.Run)
 	}
 }

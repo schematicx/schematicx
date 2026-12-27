@@ -92,7 +92,7 @@ func TestRunOnce_EndsTheRunDoneWithWhatTheAgentHandedInThroughFinish(t *testing.
 	// and the exit station, and its done entry's text is that summary
 	d := detail(t, f.store)
 	summary := "Labelled the save button.\nNext: **End**"
-	want := factory.Finish{Summary: summary, Short: "labelled the button", Next: run.End}
+	want := factory.Finish{Summary: summary, Short: "labelled the button", Next: factory.End}
 	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
 		t.Fatalf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
@@ -308,7 +308,7 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 // withOutcomes makes f's implement station lead to end on approve and back to implement on rework.
 func withOutcomes(f fixture) {
 	f.runner.Definition.Current().Factories[0].Stations[0].Next = factory.Next{
-		Outcomes: map[string]string{"rework": "implement", "approve": run.End},
+		Outcomes: map[string]string{"rework": "implement", "approve": factory.End},
 	}
 }
 
@@ -332,7 +332,7 @@ func TestFinish_MatchesAnOutcomeIgnoringCaseQuotesBackticksAndTrailingPunctuatio
 
 			// Then the run is done with the outcome approve as the definition writes it, leading to end
 			d := detail(t, f.store)
-			if d.Run.Status != factory.RunDone || d.Run.Finish.Outcome != "approve" || d.Run.Finish.Next != run.End {
+			if d.Run.Status != factory.RunDone || d.Run.Finish.Outcome != "approve" || d.Run.Finish.Next != factory.End {
 				t.Errorf("run = %+v, want done with outcome approve leading to end", d.Run)
 			}
 		})
@@ -354,7 +354,7 @@ func TestFinish_ARunWithAValidOutcomeEndsDoneHoldingTheOutcomeAndItsExitStation(
 
 	// Then the run is done holding approve, its exit end and a summary naming End as next
 	d := detail(t, f.store)
-	want := factory.Finish{Summary: "Looked it over.\nNext: **End**", Short: "approved it", Outcome: "approve", Next: run.End}
+	want := factory.Finish{Summary: "Looked it over.\nNext: **End**", Short: "approved it", Outcome: "approve", Next: factory.End}
 	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
 		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
@@ -481,7 +481,7 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 1),
 		station("review", factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
-		station("merge", to(run.End)))
+		station("merge", to(factory.End)))
 	out := filepath.Join(t.TempDir(), "answer")
 	scriptedClaude(t, f.runner, "finish_ok", `finish '{"outcome":"changes","summary":"Did it.","short":"did it"}' '`+out+"'\n"+
 		finishWith("pass"), "finish_ok")
@@ -500,7 +500,7 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 	want := []visit{
 		{Station: "build", Number: 1, Status: factory.RunDone, Next: "review"},
 		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "pass", Next: "merge"},
-		{Station: "merge", Number: 1, Status: factory.RunDone, Next: run.End},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -572,7 +572,7 @@ func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
 	f := newFixture(t, "")
 	withStations(t, f, station("build", to("review")),
 		station("review", factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
-		station("merge", to(run.End)))
+		station("merge", to(factory.End)))
 	changes := finishWith("changes")
 	scriptedClaude(t, f.runner, "finish_ok", changes, "finish_ok", changes, "finish_ok", changes, "finish_ok",
 		finishWith("pass"), "finish_ok")
@@ -589,7 +589,7 @@ func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
 			t.Errorf("run %+v, want done", v)
 		}
 	}
-	want := visit{Station: "merge", Number: 1, Status: factory.RunDone, Next: run.End}
+	want := visit{Station: "merge", Number: 1, Status: factory.RunDone, Next: factory.End}
 	if diff := cmp.Diff(want, visits[len(visits)-1]); len(visits) != 9 || diff != "" {
 		t.Errorf("runs %+v; last (-want +got):\n%s", visits, diff)
 	}

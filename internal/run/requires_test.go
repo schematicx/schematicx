@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -30,7 +30,7 @@ func keepReviewsAt(t *testing.T, f fixture, station string, reviews ...keptRevie
 	t.Helper()
 	for i, r := range reviews {
 		at := now.Add(time.Duration(i-len(reviews)) * time.Minute)
-		start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, at)
+		start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,7 +38,7 @@ func keepReviewsAt(t *testing.T, f fixture, station string, reviews ...keptRevie
 		if err != nil {
 			t.Fatalf("start run %d: %v", i, err)
 		}
-		review := run.PostedReview{
+		review := factory.PostedReview{
 			Identity: r.identity, Login: r.identity + "-bot", Verdict: r.verdict, Commit: r.commit,
 			ReviewID: int64(100 + i), URL: "https://github.com/acme/widgets/pull/12", At: at,
 		}
@@ -49,12 +49,12 @@ func keepReviewsAt(t *testing.T, f fixture, station string, reviews ...keptRevie
 			endedDone(t, f, runID, "")
 			continue
 		}
-		done, err := run.NewEntry(run.KindDone, map[string]string{}, at)
+		done, err := run.NewEntry(factory.KindDone, map[string]string{}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: station}
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
+		finish := factory.Finish{Summary: "Reviewed.", Short: "reviewed", Next: station}
+		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next}, at); err != nil {
 			t.Fatalf("finish run %d: %v", i, err)
 		}
 	}
@@ -64,11 +64,11 @@ func keepReviewsAt(t *testing.T, f fixture, station string, reviews ...keptRevie
 func requiringStations(t *testing.T, f fixture, approved ...string) {
 	t.Helper()
 	withStations(t, f,
-		station("check", definition.Next{
-			Outcomes: map[string]string{"done": run.End, "other": "build"},
-			Requires: map[string]*definition.Requires{"done": {Approved: approved}},
+		station("check", factory.Next{
+			Outcomes: map[string]string{"done": factory.End, "other": "build"},
+			Requires: map[string]*factory.Requires{"done": {Approved: approved}},
 		}),
-		station("build", to(run.End)),
+		station("build", to(factory.End)),
 	)
 }
 
@@ -123,8 +123,8 @@ func TestFinish_TakesAnotherOutcomeAfterARefusedExitWithoutUsingATry(t *testing.
 
 	// Then check's run is done with other and G-1 moved on to build
 	want := []visit{
-		{Station: "check", Number: 1, Status: run.Done, Outcome: "other", Next: "build"},
-		{Station: "build", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "check", Number: 1, Status: factory.RunDone, Outcome: "other", Next: "build"},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -136,9 +136,9 @@ func TestFinish_LeavesThroughAnExitWhoseRequiresIsEmpty(t *testing.T) {
 
 	// Given G-1 at check, whose done has requires: {}, and an agent that finishes with done
 	f := newFixture(t, "")
-	withStations(t, f, station("check", definition.Next{
-		Outcomes: map[string]string{"done": run.End, "other": "check"},
-		Requires: map[string]*definition.Requires{"done": {}},
+	withStations(t, f, station("check", factory.Next{
+		Outcomes: map[string]string{"done": factory.End, "other": "check"},
+		Requires: map[string]*factory.Requires{"done": {}},
 	}))
 	scriptedClaude(t, f.runner, finishWith("done"))
 
@@ -148,7 +148,7 @@ func TestFinish_LeavesThroughAnExitWhoseRequiresIsEmpty(t *testing.T) {
 	}
 
 	// Then the run is done with done, leading to end
-	want := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{{Station: "check", Number: 1, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -158,10 +158,10 @@ func TestFinish_LeavesThroughAnExitWhoseRequiresIsEmpty(t *testing.T) {
 func singleExitToMerge(t *testing.T, f fixture) {
 	t.Helper()
 	withStations(t, f,
-		station("check", definition.Next{
-			Station: "merge", Requires: map[string]*definition.Requires{"": {Approved: []string{"altair"}}},
+		station("check", factory.Next{
+			Station: "merge", Requires: map[string]*factory.Requires{"": {Approved: []string{"altair"}}},
 		}),
-		station("merge", to(run.End)),
+		station("merge", to(factory.End)),
 	)
 }
 
@@ -182,8 +182,8 @@ func TestFinish_KeepsAnApprovalOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 
 	// Then check's run, its second visit after the reviewing ones, went on to merge
 	want := []visit{
-		{Station: "check", Number: 2, Status: run.Done, Next: "merge"},
-		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "check", Number: 2, Status: factory.RunDone, Next: "merge"},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, mainRuns(t, f, 2)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -221,11 +221,11 @@ func TestFinish_RefusesAnExitOnceTheApproverLaterRequestedChanges(t *testing.T) 
 func passingStations(t *testing.T, f fixture, head string) {
 	t.Helper()
 	withStations(t, f,
-		station("check", definition.Next{
-			Station: "merge", Requires: map[string]*definition.Requires{"": {Passed: []string{"review"}}},
+		station("check", factory.Next{
+			Station: "merge", Requires: map[string]*factory.Requires{"": {Passed: []string{"review"}}},
 		}),
 		reviewStation("check", "check"),
-		station("merge", to(run.End)),
+		station("merge", to(factory.End)),
 	)
 	setPR(t, f, 12)
 	headFile := filepath.Join(t.TempDir(), "head")
@@ -247,7 +247,7 @@ func keepReviewRuns(t *testing.T, f fixture, reviewedHeads ...string) {
 		if i == 0 {
 			setStation(t, f, "review")
 		}
-		start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, at)
+		start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -255,18 +255,18 @@ func keepReviewRuns(t *testing.T, f fixture, reviewedHeads ...string) {
 		if err != nil {
 			t.Fatalf("start run %d: %v", i, err)
 		}
-		done, err := run.NewEntry(run.KindDone, map[string]string{}, at)
+		done, err := run.NewEntry(factory.KindDone, map[string]string{}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Outcome: "pass", Next: "check", ReviewedHead: head}
+		finish := factory.Finish{Summary: "Reviewed.", Short: "reviewed", Outcome: "pass", Next: "check", ReviewedHead: head}
 		if head == "" {
 			finish.Outcome = "changes"
 		}
 		if i < len(reviewedHeads)-1 {
 			finish.Next = "review"
 		}
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
+		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next}, at); err != nil {
 			t.Fatalf("finish run %d: %v", i, err)
 		}
 	}
@@ -327,8 +327,8 @@ func TestFinish_LeavesThroughAnExitRequiringAPassOnceTheReviewPassed(t *testing.
 
 	// Then check's run went on to merge
 	want := []visit{
-		{Station: "check", Number: 1, Status: run.Done, Next: "merge"},
-		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "check", Number: 1, Status: factory.RunDone, Next: "merge"},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, checkRuns(t, f)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -351,8 +351,8 @@ func TestFinish_CountsAMainLineReviewThatPassedTowardAStationBeforeMerge(t *test
 
 	// Then check's run went on to merge
 	want := []visit{
-		{Station: "check", Number: 1, Status: run.Done, Next: "merge"},
-		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "check", Number: 1, Status: factory.RunDone, Next: "merge"},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, checkRuns(t, f)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -376,8 +376,8 @@ func TestFinish_KeepsAPassOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 
 	// Then check's run went on to merge
 	want := []visit{
-		{Station: "check", Number: 1, Status: run.Done, Next: "merge"},
-		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "check", Number: 1, Status: factory.RunDone, Next: "merge"},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, checkRuns(t, f)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)

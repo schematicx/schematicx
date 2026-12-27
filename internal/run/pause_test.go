@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // pauseGate is a pair of fifos a claude script uses to say it started and wait until the test lets it go on.
@@ -69,7 +69,7 @@ func TestPause_LetsARunningAgentFinishButHoldsTheNextStationsRunUntilResume(t *t
 
 	// Given G-1 at build, which leads to review, and a claude whose first agent waits at a gate before it finishes
 	f := newFixture(t, "")
-	withStations(t, f, station("build", to("review")), station("review", to(run.End)))
+	withStations(t, f, station("build", to("review")), station("review", to(factory.End)))
 	gate := newPauseGate(t)
 	marker := filepath.Join(t.TempDir(), "first")
 	fakeClaude(t, f.runner, "if [ ! -e '"+marker+"' ]; then touch '"+marker+"'\n"+gate.script()+"\nfi")
@@ -82,8 +82,8 @@ func TestPause_LetsARunningAgentFinishButHoldsTheNextStationsRunUntilResume(t *t
 
 	// Then build ended done with its result, and G-1 is at review with its run still queued
 	runs := runsOfG1(t, f)
-	if len(runs) != 2 || runs[0].Station != "build" || runs[0].Status != run.Done || runs[0].Finish.Summary == "" ||
-		runs[1].Station != "review" || runs[1].Status != run.Queued {
+	if len(runs) != 2 || runs[0].Station != "build" || runs[0].Status != factory.RunDone || runs[0].Finish.Summary == "" ||
+		runs[1].Station != "review" || runs[1].Status != factory.RunQueued {
 		t.Fatalf("runs = %+v, want build done with its result, then review queued", runs)
 	}
 	if d := detail(t, f.store); d.Item.Station != "review" {
@@ -95,7 +95,7 @@ func TestPause_LetsARunningAgentFinishButHoldsTheNextStationsRunUntilResume(t *t
 	runOnce(t, f.runner)
 
 	// Then review's run started and ended done
-	if d := detail(t, f.store); d.Run.Station != "review" || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Station != "review" || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 latest run = %+v, want review done", d.Run)
 	}
 }
@@ -148,7 +148,7 @@ func TestPause_HoldsAWorkItemAPassListedBeforeThePause(t *testing.T) {
 	// Given G-1 without a run, and a store whose listing of waiting work items blocks until the test lets it go on
 	listed, proceed := make(chan struct{}), make(chan struct{})
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.listWaitingWorkItems = func(ctx context.Context) ([]workitem.WorkItem, error) {
+		fs.listWaitingWorkItems = func(ctx context.Context) ([]factory.WorkItem, error) {
 			items, err := fs.Store.ListWaitingWorkItems(ctx)
 			close(listed)
 			<-proceed
@@ -212,7 +212,7 @@ func TestPause_HoldsARetriedWorkItemUntilResume(t *testing.T) {
 	runOnce(t, f.runner)
 
 	// Then the new run stays queued
-	if d := detail(t, f.store); d.Run.Status != run.Queued {
+	if d := detail(t, f.store); d.Run.Status != factory.RunQueued {
 		t.Fatalf("G-1 run = %+v, want queued", d.Run)
 	}
 
@@ -221,7 +221,7 @@ func TestPause_HoldsARetriedWorkItemUntilResume(t *testing.T) {
 	runOnce(t, f.runner)
 
 	// Then the new run ends done
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 run = %+v, want done", d.Run)
 	}
 }
@@ -245,7 +245,7 @@ func TestPause_HoldsAReplyToAMainLineAgentUntilResume(t *testing.T) {
 	runOnce(t, f.runner)
 
 	// Then the run still waits
-	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
 		t.Fatalf("G-1 run = %+v, want waiting", d.Run)
 	}
 
@@ -254,13 +254,13 @@ func TestPause_HoldsAReplyToAMainLineAgentUntilResume(t *testing.T) {
 	runOnce(t, f.runner)
 
 	// Then the run is resumed and ends done
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 run = %+v, want done", d.Run)
 	}
 }
 
 // factoryEvents lists every factory event stored, newest first.
-func factoryEvents(t *testing.T, s *store.Store) []run.FactoryEvent {
+func factoryEvents(t *testing.T, s *store.Store) []factory.PauseEvent {
 	t.Helper()
 	events, _, err := s.FactoryEvents(t.Context(), nil, 100)
 	if err != nil {
@@ -303,7 +303,7 @@ func TestPause_StoresAPausedEventWithTheConnectionAndReason(t *testing.T) {
 	}
 
 	// Then one paused event by ops for updating is stored
-	want := []run.FactoryEvent{{At: now.UTC(), Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"}}
+	want := []factory.PauseEvent{{At: now.UTC(), Kind: factory.FactoryPaused, Connection: "ops", Reason: "updating"}}
 	if diff := cmp.Diff(want, factoryEvents(t, f.store)); diff != "" {
 		t.Errorf("factory events (-want +got):\n%s", diff)
 	}
@@ -322,7 +322,7 @@ func TestPause_ARefusedPauseStoresNoEvent(t *testing.T) {
 	_ = f.runner.Pause(t.Context(), now.Add(time.Hour), "other", "again")
 
 	// Then only the first paused event is stored
-	want := []run.FactoryEvent{{At: now.UTC(), Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"}}
+	want := []factory.PauseEvent{{At: now.UTC(), Kind: factory.FactoryPaused, Connection: "ops", Reason: "updating"}}
 	if diff := cmp.Diff(want, factoryEvents(t, f.store)); diff != "" {
 		t.Errorf("factory events (-want +got):\n%s", diff)
 	}
@@ -334,7 +334,7 @@ func TestPause_AFailingStoreLeavesTheFactoryNotPaused(t *testing.T) {
 	// Given a runner whose store fails to add a factory event
 	failure := errors.New("disk full")
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.addFactoryEvent = func(context.Context, run.FactoryEvent) error { return failure }
+		fs.addFactoryEvent = func(context.Context, factory.PauseEvent) error { return failure }
 	})
 
 	// When pausing it
@@ -364,9 +364,9 @@ func TestResume_StoresAResumedEventWithTheConnectionAndReason(t *testing.T) {
 	}
 
 	// Then a resumed event by laptop is stored after the paused one
-	want := []run.FactoryEvent{
-		{At: now.Add(time.Hour).UTC(), Kind: run.FactoryResumed, Connection: "laptop", Reason: "updated"},
-		{At: now.UTC(), Kind: run.FactoryPaused, Connection: "ops", Reason: "updating"},
+	want := []factory.PauseEvent{
+		{At: now.Add(time.Hour).UTC(), Kind: factory.FactoryResumed, Connection: "laptop", Reason: "updated"},
+		{At: now.UTC(), Kind: factory.FactoryPaused, Connection: "ops", Reason: "updating"},
 	}
 	if diff := cmp.Diff(want, factoryEvents(t, f.store)); diff != "" {
 		t.Errorf("factory events (-want +got):\n%s", diff)
@@ -423,7 +423,7 @@ func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
 	failure := errors.New("disk full")
 	failing := false
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.addFactoryEvent = func(ctx context.Context, e run.FactoryEvent) error {
+		fs.addFactoryEvent = func(ctx context.Context, e factory.PauseEvent) error {
 			if failing {
 				return failure
 			}
@@ -479,7 +479,7 @@ func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueue
 	if paused {
 		t.Error("the restarted runner is paused, want not paused")
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 run = %+v, want done", d.Run)
 	}
 }

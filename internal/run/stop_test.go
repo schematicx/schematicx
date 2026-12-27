@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 var errDiskFull = errors.New("disk full")
@@ -21,8 +21,8 @@ var errDiskFull = errors.New("disk full")
 // failingEndOnce is a faultStore setup whose EndRunWithHistory fails the first time with errDiskFull.
 func failingEndOnce(fs *faultStore) {
 	var calls atomic.Int32
-	fs.endRunWithHistory = func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
-		finish run.Finish, at time.Time, history *workitem.HistoryEntry,
+	fs.endRunWithHistory = func(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string,
+		finish factory.Finish, at time.Time, history *factory.HistoryEntry,
 	) (int64, int64, error) {
 		if calls.Add(1) == 1 {
 			return 0, 0, errDiskFull
@@ -48,8 +48,8 @@ func startHangingRun(t *testing.T, f fixture, script string) <-chan error {
 	return ran
 }
 
-func stopHistoryEntry(reason string) *workitem.HistoryEntry {
-	return &workitem.HistoryEntry{At: now, Connection: "My laptop", Action: workitem.ActionStoppedRun, Reason: reason}
+func stopHistoryEntry(reason string) *factory.HistoryEntry {
+	return &factory.HistoryEntry{At: now, Connection: "My laptop", Action: factory.ActionStoppedRun, Reason: reason}
 }
 
 func TestStopRun_ReportsTheStoresErrorWhenStoringTheStoppedRunFails(t *testing.T) {
@@ -84,7 +84,7 @@ func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRet
 	if err := <-ran; !errors.Is(err, errDiskFull) {
 		t.Fatalf("RunOnce = %v, want the store's error", err)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Running {
+	if d := detail(t, f.store); d.Run.Status != factory.RunRunning {
 		t.Fatalf("run = %s, want still running after the failed end", d.Run.Status)
 	}
 
@@ -95,7 +95,7 @@ func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRet
 	if stopErr != nil {
 		t.Fatalf("second StopRun: %v", stopErr)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Failed || d.Run.FailureReason != "Still loops" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != "Still loops" {
 		t.Errorf("run = %s %q, want failed %q", d.Run.Status, d.Run.FailureReason, "Still loops")
 	}
 	history, err := f.store.WorkItemHistory(t.Context(), "G", 1)
@@ -164,14 +164,14 @@ func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCom
 	if stopErr != nil {
 		t.Errorf("StopRun = %v, want nil", stopErr)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Failed || d.Run.FailureReason != "It loops" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != "It loops" {
 		t.Errorf("run = %s %q, want failed %q", d.Run.Status, d.Run.FailureReason, "It loops")
 	}
 	history, err := f.store.WorkItemHistory(t.Context(), "G", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(history) != 1 || history[0].Reason != "It loops" || history[0].Action != workitem.ActionStoppedRun {
+	if len(history) != 1 || history[0].Reason != "It loops" || history[0].Action != factory.ActionStoppedRun {
 		t.Errorf("history = %+v, want the stop's entry only", history)
 	}
 }
@@ -190,7 +190,7 @@ func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testi
 	}
 
 	// Then the run is failed with claude's start error
-	if d := detail(t, f.store); d.Run.Status != run.Failed ||
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed ||
 		!strings.HasPrefix(d.Run.FailureReason, "Could not start claude: ") {
 		t.Errorf("run = %s %q, want failed with a reason starting %q", d.Run.Status, d.Run.FailureReason,
 			"Could not start claude: ")

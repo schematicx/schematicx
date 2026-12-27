@@ -9,9 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // Recreates ScheduledRunsTest of the old engine: a work item a station's schedule made runs like an issue's.
@@ -20,11 +18,11 @@ import (
 // issue and no body.
 func newScheduledFixture(t *testing.T) fixture {
 	t.Helper()
-	f := newFixtureForItem(t, "", workitem.WorkItem{
+	f := newFixtureForItem(t, "", factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Title: "Sweep stale branches", ScheduledBy: "implement",
 		Station: "implement", CreatedAt: now.Add(-time.Minute),
 	}, nil)
-	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = definition.StartsOn{
+	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = factory.StartsOn{
 		Schedule: "@daily", Repos: []string{"acme/widgets"},
 	}
 	return f
@@ -36,7 +34,7 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 	// Given a scheduled G-1 at a station with create_subissue, a labeler, a GitHub, and a claude that calls
 	// create_subissue and then finish
 	f := newScheduledFixture(t)
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "create_subissue"}}
 	labels := &fakeLabeler{}
 	gh := newSubIssuesGitHub()
 	labelWith(t, f, labels, gh)
@@ -46,7 +44,7 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 
 	// Then its run ended done to end, it is no longer open, create_subissue was refused, and nothing reached GitHub
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done || d.Run.Finish.Next != run.End {
+	if d.Run == nil || d.Run.Status != factory.RunDone || d.Run.Finish.Next != factory.End {
 		t.Errorf("run = %+v, want done to end", d.Run)
 	}
 	open, err := f.store.HasOpenScheduled(t.Context(), "gizmo", "implement", "acme/widgets")
@@ -128,7 +126,7 @@ func TestRunOnce_StoresAScheduledItemsIssueEntryWithItsTitleAndNoLabel(t *testin
 	}
 
 	// Then its issue entry holds the title, no body and no label
-	issues := entriesOfKind(t, detail(t, f.store), run.KindIssue)
+	issues := entriesOfKind(t, detail(t, f.store), factory.KindIssue)
 	want := map[string]string{"title": "Sweep stale branches", "body": "", "label": "", "at": "2026-12-16T09:00:00Z"}
 	if diff := cmp.Diff([]map[string]string{want}, issues); diff != "" {
 		t.Errorf("issue entries (-want +got):\n%s", diff)
@@ -187,7 +185,7 @@ func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
 
 			// Then the run is failed with the case's reason
 			d := detail(t, f.store)
-			if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != tt.want {
+			if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != tt.want {
 				t.Errorf("run = %+v, want failed with %q", d.Run, tt.want)
 			}
 		})

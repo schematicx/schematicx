@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
@@ -48,7 +48,7 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 	// Then the run is failed at the time limit, claude never ran and the hook's child sleep is gone
 	d := detail(t, f.store)
 	want := "stopped at the time limit of 500ms"
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
 	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
@@ -95,7 +95,7 @@ func TestRunOnce_EndsTheRunDoneWhenRemovingTheWorktreeHangsPastItsLimit(t *testi
 	}
 
 	// Then the run is done
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
@@ -148,7 +148,7 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 	}
 
 	// Then the first run failed adding the worktree and left neither folder nor branch, and the new run is done
-	if failed.Run.Status != run.Failed ||
+	if failed.Run.Status != factory.RunFailed ||
 		!strings.HasPrefix(failed.Run.FailureReason, "Could not add a git worktree for G-1") {
 		t.Errorf("first run = %+v, want failed adding the worktree", failed.Run)
 	}
@@ -159,7 +159,7 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 		t.Error("the branch is still there after the failed add")
 	}
 	d := detail(t, f.store)
-	if d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+	if d.Run.ID == failed.Run.ID || d.Run.Status != factory.RunDone {
 		t.Errorf("latest run = %+v, want a new done run", d.Run)
 	}
 }
@@ -184,7 +184,7 @@ func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
 
 	// Then the run failed and the branch still points at its own commit
 	d := detail(t, f.store)
-	if d.Run.Status != run.Failed {
+	if d.Run.Status != factory.RunFailed {
 		t.Errorf("run = %+v, want failed", d.Run)
 	}
 	if tip := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", branch)); tip != theirs {
@@ -212,7 +212,7 @@ func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
 
 	// Then the run failed adding the worktree and the edit is still there
 	d := detail(t, f.store)
-	if d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
+	if d.Run.Status != factory.RunFailed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
 		t.Errorf("run = %+v, want failed adding the worktree", d.Run)
 	}
 	if data, err := os.ReadFile(edit); err != nil || string(data) != "work in progress" {
@@ -243,7 +243,7 @@ func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T
 
 	// Then the review failed adding its checkout and the edit is still there
 	runs := runsOfG1(t, f)
-	if len(runs) < 2 || runs[1].Status != run.Failed ||
+	if len(runs) < 2 || runs[1].Status != factory.RunFailed ||
 		!strings.HasPrefix(runs[1].FailureReason, "Could not add a git worktree for G-1's spawned agent") {
 		t.Errorf("runs = %+v, want the review failed adding its checkout", runs)
 	}
@@ -274,7 +274,7 @@ func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *te
 
 	// Then the run is done and the leftover file is gone
 	d := detail(t, f.store)
-	if d.Run.Status != run.Done {
+	if d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
@@ -303,7 +303,7 @@ func TestRunOnce_KeepsAFileThatIsAtTheWorktreePath(t *testing.T) {
 
 	// Then the run failed adding the worktree and the file is still there
 	d := detail(t, f.store)
-	if d.Run.Status != run.Failed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
+	if d.Run.Status != factory.RunFailed || !strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1") {
 		t.Errorf("run = %+v, want failed adding the worktree", d.Run)
 	}
 	if data, err := os.ReadFile(file); err != nil || string(data) != "notes" {
@@ -339,10 +339,10 @@ func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 	}
 
 	// Then the first run failed and the retry made the branch afresh and ended done
-	if failed.Run.Status != run.Failed {
+	if failed.Run.Status != factory.RunFailed {
 		t.Errorf("first run = %+v, want failed", failed.Run)
 	}
-	if d := detail(t, f.store); d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.ID == failed.Run.ID || d.Run.Status != factory.RunDone {
 		t.Errorf("latest run = %+v, want a new done run", d.Run)
 	}
 }
@@ -374,10 +374,10 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 	}
 
 	// Then the first run failed and the retry ended done
-	if failed.Run.Status != run.Failed {
+	if failed.Run.Status != factory.RunFailed {
 		t.Errorf("first run = %+v, want failed", failed.Run)
 	}
-	if d := detail(t, f.store); d.Run.ID == failed.Run.ID || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.ID == failed.Run.ID || d.Run.Status != factory.RunDone {
 		t.Errorf("latest run = %+v, want a new done run", d.Run)
 	}
 }

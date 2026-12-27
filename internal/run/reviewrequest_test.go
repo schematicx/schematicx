@@ -12,12 +12,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/repoyaml"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // asksCodeRabbitAgain is a repo.yaml that holds for a person's approval and asks CodeRabbit again every hour, the
@@ -145,12 +144,12 @@ func TestCheckWaits_AsksAgainOnALaterHoldOfTheSameRunOnlyAnIntervalAfterItBegan(
 	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
 	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
 	moved := now.Add(2*time.Hour + 30*time.Minute)
-	event, err := run.NewEntry(run.KindEvent, run.EventData{Event: run.EventApproved, PR: 5, At: moved.Format(time.RFC3339)},
+	event, err := run.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: moved.Format(time.RFC3339)},
 		moved)
 	if err != nil {
 		t.Fatal(err)
 	}
-	to := run.Arrival{Station: "implement", Wait: run.WaitStation{WaitFor: run.WaitPersonApproval, Next: "end"}}
+	to := factory.Arrival{Station: "implement", Wait: factory.WaitStation{WaitFor: factory.WaitPersonApproval, Next: "end"}}
 	if _, _, _, err := f.store.SettleWait(t.Context(), heldRunID(t, f), event, to, moved); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
@@ -292,12 +291,12 @@ func TestCheckWaits_AsksAgainOnAnApprovedHoldWhoseWayOnIsAtItsMaxVisits(t *testi
 			f.runner.Definition.Current().Factories[0].Stations[i].MaxVisits = 1
 		}
 	}
-	event, err := run.NewEntry(run.KindEvent, run.EventData{Event: run.EventApproved, PR: 5, At: now.Format(time.RFC3339)},
+	event, err := run.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: now.Format(time.RFC3339)},
 		now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	to := run.Arrival{Station: "implement", Wait: run.WaitStation{WaitFor: run.WaitPersonApproval, Next: "review"}}
+	to := factory.Arrival{Station: "implement", Wait: factory.WaitStation{WaitFor: factory.WaitPersonApproval, Next: "review"}}
 	if _, _, _, err := f.store.SettleWait(t.Context(), heldRunID(t, f), event, to, now); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
@@ -307,7 +306,7 @@ func TestCheckWaits_AsksAgainOnAnApprovedHoldWhoseWayOnIsAtItsMaxVisits(t *testi
 	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
 
 	// Then G-1 is still held at implement and CodeRabbit was asked again
-	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPersonApproval {
 		t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
 	}
 	if diff := cmp.Diff([]string{"@coderabbitai review"}, gh.commentsPosted()); diff != "" {
@@ -508,11 +507,11 @@ type heldItem struct {
 func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testClock, []int64) {
 	t.Helper()
 	first := items[0]
-	f := newFixtureForItem(t, "", workitem.WorkItem{
+	f := newFixtureForItem(t, "", factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: first.repo,
 		Ticket: github.Ticket(first.repo, github.Issue{
 			Number: 1, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Item 1",
 		Station: "implement", CreatedAt: now.Add(-time.Hour),
 	}, nil)
@@ -524,11 +523,11 @@ func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testC
 		number := 1
 		if i > 0 {
 			var err error
-			number, err = f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+			number, err = f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 				Factory: "gizmo", Letter: "G", Repo: item.repo,
 				Ticket: github.Ticket(item.repo, github.Issue{
 					Number: i + 1, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-				}, ticket.InProgress),
+				}, factory.InProgress),
 				Title:   fmt.Sprintf("Item %d", i+1),
 				Station: "implement", CreatedAt: now.Add(-time.Hour),
 			})
@@ -553,7 +552,7 @@ func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
 		item.pr, fmt.Sprintf("https://github.com/%s/pull/%d", item.repo, item.pr), number); err != nil {
 		t.Fatal(err)
 	}
-	start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Item"}, item.heldAt.Add(-time.Minute))
+	start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Item"}, item.heldAt.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,12 +560,12 @@ func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
 	if err != nil {
 		t.Fatalf("start run of G-%d: %v", number, err)
 	}
-	done, err := run.NewEntry(run.KindDone, map[string]string{}, item.heldAt)
+	done, err := run.NewEntry(factory.KindDone, map[string]string{}, item.heldAt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	finish := run.Finish{Summary: "Opened the PR.", Short: "opened the pr", Next: run.End}
-	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, finish, run.WaitPersonApproval,
+	finish := factory.Finish{Summary: "Opened the PR.", Short: "opened the pr", Next: factory.End}
+	if _, _, err := f.store.FinishRunAndHold(t.Context(), runID, done, finish, factory.WaitPersonApproval,
 		item.heldAt); err != nil {
 		t.Fatalf("hold G-%d: %v", number, err)
 	}
@@ -710,14 +709,14 @@ func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *t
 		heldItem{repo: "acme/widgets", pr: 6, heldAt: now.Add(time.Minute)},
 	)
 	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	settled, err := run.NewEntry(run.KindEvent, run.EventData{
-		Event: run.EventApproved, PR: 5,
+	settled, err := run.NewEntry(factory.KindEvent, factory.EventData{
+		Event: factory.EventApproved, PR: 5,
 		At: now.Add(90 * time.Minute).Format(time.RFC3339),
 	}, now.Add(90*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := f.store.SettleWait(t.Context(), runIDs[0], settled, run.Arrival{Station: run.End},
+	if _, _, _, err := f.store.SettleWait(t.Context(), runIDs[0], settled, factory.Arrival{Station: factory.End},
 		now.Add(90*time.Minute)); err != nil {
 		t.Fatalf("SettleWait: %v", err)
 	}

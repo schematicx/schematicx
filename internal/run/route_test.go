@@ -13,24 +13,22 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates the move cases of FactoryToolsTest, TriageEndToEndTest, RenamedStationsTest and the re-entry case of
 // FailureHandlingTest of the old engine at 723c29a5.
 
 // withStations makes f's factory the stations, G-1 waiting at the first.
-func withStations(t *testing.T, f fixture, stations ...definition.Station) {
+func withStations(t *testing.T, f fixture, stations ...factory.Station) {
 	t.Helper()
 	for i := range stations {
 		stations[i].Prompt = "At station " + stations[i].Name + "."
 	}
-	stations[0].StartsOn = definition.StartsOn{Label: "ready"}
+	stations[0].StartsOn = factory.StartsOn{Label: "ready"}
 	f.runner.Definition.Current().Factories[0].Stations = stations
 	setStation(t, f, stations[0].Name)
 }
@@ -48,11 +46,11 @@ func setStation(t *testing.T, f fixture, station string) {
 	}
 }
 
-func station(name string, next definition.Next) definition.Station {
-	return definition.Station{Name: name, Next: next}
+func station(name string, next factory.Next) factory.Station {
+	return factory.Station{Name: name, Next: next}
 }
 
-func to(name string) definition.Next { return definition.Next{Station: name} }
+func to(name string) factory.Next { return factory.Next{Station: name} }
 
 // scriptedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful
 // stream. It returns a reader of the station each start was at, read from its prompt.
@@ -95,7 +93,7 @@ func finishWith(outcome string) string {
 type visit struct {
 	Station string
 	Number  int
-	Status  run.Status
+	Status  factory.Status
 	Outcome string
 	Next    string
 }
@@ -120,7 +118,7 @@ func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
 
 	// Given G-1 at station a of a factory a → b → c → end, and a claude that finishes at every station
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(factory.End)))
 	started := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
@@ -133,15 +131,15 @@ func TestRunOnce_TakesAWorkItemThroughEveryStationToEnd(t *testing.T) {
 		t.Errorf("stations of claude's starts (-want +got):\n%s", diff)
 	}
 	want := []visit{
-		{Station: "a", Number: 1, Status: run.Done, Next: "b"},
-		{Station: "b", Number: 1, Status: run.Done, Next: "c"},
-		{Station: "c", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "a", Number: 1, Status: factory.RunDone, Next: "b"},
+		{Station: "b", Number: 1, Status: factory.RunDone, Next: "c"},
+		{Station: "c", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 	d := detail(t, f.store)
-	if d.Item.Station != "c" || d.Run.Status != run.Done {
+	if d.Item.Station != "c" || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 at %q with latest run %s, want c and done", d.Item.Station, d.Run.Status)
 	}
 	if waiting, err := f.store.ListWaitingWorkItems(t.Context()); err != nil || len(waiting) != 0 {
@@ -159,8 +157,8 @@ func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit
 			// changes, and a claude that asks for changes once and then passes
 			f := newFixture(t, "")
 			withStations(t, f, station(build, to(review)),
-				station(review, definition.Next{Outcomes: map[string]string{"pass": merge, "changes": build}}),
-				station(merge, to(run.End)))
+				station(review, factory.Next{Outcomes: map[string]string{"pass": merge, "changes": build}}),
+				station(merge, to(factory.End)))
 			f.runner.Events = &run.Events{}
 			events, stop := f.runner.Events.Subscribe("G-1")
 			defer stop()
@@ -174,21 +172,21 @@ func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit
 			// Then changes queued build again as number 2 and pass went to merge, each review run holding its outcome
 			// and exit, as its done entry does
 			want := []visit{
-				{Station: build, Number: 1, Status: run.Done, Next: review},
-				{Station: review, Number: 1, Status: run.Done, Outcome: "changes", Next: build},
-				{Station: build, Number: 2, Status: run.Done, Next: review},
-				{Station: review, Number: 2, Status: run.Done, Outcome: "pass", Next: merge},
-				{Station: merge, Number: 1, Status: run.Done, Next: run.End},
+				{Station: build, Number: 1, Status: factory.RunDone, Next: review},
+				{Station: review, Number: 1, Status: factory.RunDone, Outcome: "changes", Next: build},
+				{Station: build, Number: 2, Status: factory.RunDone, Next: review},
+				{Station: review, Number: 2, Status: factory.RunDone, Outcome: "pass", Next: merge},
+				{Station: merge, Number: 1, Status: factory.RunDone, Next: factory.End},
 			}
 			if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 				t.Errorf("runs (-want +got):\n%s", diff)
 			}
 			var exits []visit
 			for _, e := range drain(events) {
-				if e.Entry == nil || e.Entry.Kind != run.KindDone {
+				if e.Entry == nil || e.Entry.Kind != factory.KindDone {
 					continue
 				}
-				var data run.EndData
+				var data factory.EndData
 				if err := json.Unmarshal(e.Entry.Data, &data); err != nil {
 					t.Fatalf("done entry %s: %v", e.Entry.Data, err)
 				}
@@ -199,7 +197,7 @@ func TestRunOnce_SendsTheWorkItemWhereTheChosenOutcomeLeadsAndNumbersEachRevisit
 				{Outcome: "changes", Next: build},
 				{Next: review},
 				{Outcome: "pass", Next: merge},
-				{Next: run.End},
+				{Next: factory.End},
 			}
 			if diff := cmp.Diff(wantExits, exits); diff != "" {
 				t.Errorf("done entries' outcome and next (-want +got):\n%s", diff)
@@ -226,7 +224,7 @@ func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
 
 	// Given G-1 that went from a to b, whose agent at b failed
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	scriptedClaude(t, f.runner, "finish_ok", "exit 1")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -239,7 +237,7 @@ func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
 
 	// Then a run is queued at b as number 1, the agent that failed
 	visits := visitsOf(t, f, 1)
-	want := visit{Station: "b", Number: 1, Status: run.Queued}
+	want := visit{Station: "b", Number: 1, Status: factory.RunQueued}
 	if diff := cmp.Diff(want, visits[len(visits)-1]); len(visits) != 3 || diff != "" {
 		t.Errorf("runs %+v; latest (-want +got):\n%s", visits, diff)
 	}
@@ -251,12 +249,12 @@ func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 	// Given MaxWorking 1, G-1 at a of a factory a → b → end, G-2 admitted after it at a, and a claude that logs when
 	// it starts and when it is about to exit
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Colour the button",
 		Body:    "The save button is grey.",
 		Station: "a", CreatedAt: now,
@@ -285,7 +283,7 @@ func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 	}
 	for _, n := range []int{1, 2} {
 		visits := visitsOf(t, f, n)
-		if last := visits[len(visits)-1]; last.Status != run.Done || last.Next != run.End {
+		if last := visits[len(visits)-1]; last.Status != factory.RunDone || last.Next != factory.End {
 			t.Errorf("G-%d runs %+v, want its last done at end", n, visits)
 		}
 	}
@@ -296,7 +294,7 @@ func TestRunOnce_TheNextStationsWorktreeHoldsWhatTheFirstStationCommitted(t *tes
 
 	// Given G-1 at a of a factory a → b → end, and a claude that commits a file at a and copies it out at b
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	seen := filepath.Join(t.TempDir(), "seen")
 	scriptedClaude(t, f.runner,
 		"echo from-a > handed.txt && git add handed.txt && "+
@@ -323,7 +321,7 @@ func TestRunOnce_TheNextStationsIssueEntryCarriesTheLabelTheWorkItemEnteredOn(t 
 
 	// Given G-1 at a, which starts on the label ready, of a factory a → b → end, where b starts on no label
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	f.runner.Events = &run.Events{}
 	events, stop := f.runner.Events.Subscribe("G-1")
 	defer stop()
@@ -337,10 +335,10 @@ func TestRunOnce_TheNextStationsIssueEntryCarriesTheLabelTheWorkItemEnteredOn(t 
 	// Then both runs' issue entries carry the label ready
 	var labels []string
 	for _, e := range drain(events) {
-		if e.Entry == nil || e.Entry.Kind != run.KindIssue {
+		if e.Entry == nil || e.Entry.Kind != factory.KindIssue {
 			continue
 		}
-		var data run.IssueData
+		var data factory.IssueData
 		if err := json.Unmarshal(e.Entry.Data, &data); err != nil {
 			t.Fatalf("issue entry %s: %v", e.Entry.Data, err)
 		}
@@ -359,9 +357,9 @@ type moveHeldStore struct {
 	events <-chan run.Event
 }
 
-func (s moveHeldStore) FinishRunAndMove(ctx context.Context, runID int64, last run.Entry, finish run.Finish,
-	to run.Arrival, at time.Time,
-) (int64, int64, *run.Move, error) {
+func (s moveHeldStore) FinishRunAndMove(ctx context.Context, runID int64, last factory.Entry, finish factory.Finish,
+	to factory.Arrival, at time.Time,
+) (int64, int64, *factory.Move, error) {
 	entrySeq, endSeq, moved, err := s.Store.FinishRunAndMove(ctx, runID, last, finish, to, at)
 	if err != nil || moved == nil {
 		return entrySeq, endSeq, moved, err
@@ -372,7 +370,7 @@ func (s moveHeldStore) FinishRunAndMove(ctx context.Context, runID int64, last r
 	for {
 		select {
 		case e := <-s.events:
-			if e.Entry != nil && e.Entry.Kind == run.KindIssue {
+			if e.Entry != nil && e.Entry.Kind == factory.KindIssue {
 				return entrySeq, endSeq, moved, err
 			}
 		case <-held:
@@ -387,7 +385,7 @@ func TestRunOnce_PublishesTheMoveBeforeTheNextStationsRunPublishesAnything(t *te
 	// Given G-1 at a of a factory a → b → end with a spare working slot, and a store that, right after the move
 	// commits, wakes the runner and holds back the move's events until b's run published its issue entry
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	f.runner.Events = &run.Events{}
 	barrier, stopBarrier := f.runner.Events.Subscribe("G-1")
 	defer stopBarrier()

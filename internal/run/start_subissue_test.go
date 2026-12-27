@@ -11,14 +11,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func startFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := buildFixture(t, gh, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"}, {Name: "start_subissue"},
 	}
 	return f
@@ -43,14 +42,14 @@ func startSubissueRun(t *testing.T, f fixture, numbers ...int) []toolAnswer {
 	return answers
 }
 
-func subissueEntries(t *testing.T, f fixture) []run.SubissueData {
+func subissueEntries(t *testing.T, f fixture) []factory.SubissueData {
 	t.Helper()
-	var got []run.SubissueData
+	var got []factory.SubissueData
 	for _, e := range detail(t, f.store).Entries {
-		if e.Kind != run.KindSubissue {
+		if e.Kind != factory.KindSubissue {
 			continue
 		}
-		var data run.SubissueData
+		var data factory.SubissueData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("entry data %s: %v", e.Data, err)
 		}
@@ -98,7 +97,7 @@ func TestStartSubissue_StoresAStartedSubissueEntry(t *testing.T) {
 
 	// Then the run holds one started subissue entry for #8
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
-	want := []run.SubissueData{{Action: "started", Number: 8, Title: "Add the label", At: at}}
+	want := []factory.SubissueData{{Action: "started", Number: 8, Title: "Add the label", At: at}}
 	if diff := cmp.Diff(want, subissueEntries(t, f)); diff != "" {
 		t.Errorf("subissue entries (-want +got):\n%s", diff)
 	}
@@ -220,7 +219,7 @@ func TestFinish_IsAcceptedAtABuildStationOnceEverySubIssueIsMergedOrSkipped(t *t
 	if answer.IsError {
 		t.Errorf("finish = %+v, want it accepted", answer)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }

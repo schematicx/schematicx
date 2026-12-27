@@ -16,7 +16,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -69,8 +69,8 @@ func waitFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *bytes.Buffe
 	t.Helper()
 	f := newFixture(t, "")
 	review := station("review", to("deploy"))
-	review.WaitsFor = run.WaitPRMerged
-	withStations(t, f, review, station("deploy", to(run.End)))
+	review.WaitsFor = factory.WaitPRMerged
+	withStations(t, f, review, station("deploy", to(factory.End)))
 	if withPR {
 		setPR(t, f, 12)
 	}
@@ -122,11 +122,11 @@ func checkWaits(t *testing.T, r *run.Runner) {
 func assertHeld(t *testing.T, f fixture) {
 	t.Helper()
 	d := detail(t, f.store)
-	want := []visit{{Station: "review", Number: 1, Status: run.Done, Next: "deploy"}}
+	want := []visit{{Station: "review", Number: 1, Status: factory.RunDone, Next: "deploy"}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
-	if d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+	if d.Item.Station != "review" || d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }
@@ -160,7 +160,7 @@ func TestRunOnce_HoldsTheWorkItemAtAPRMergedStationWhenItsAgentFinishes(t *testi
 			last = append(last, string(e.Status))
 		}
 	}
-	if len(last) < 2 || !cmp.Equal(last[len(last)-2:], []string{run.KindDone, string(run.Waiting)}) {
+	if len(last) < 2 || !cmp.Equal(last[len(last)-2:], []string{factory.KindDone, string(factory.RunWaiting)}) {
 		t.Errorf("events = %v, want them to end with done, waiting", last)
 	}
 }
@@ -218,7 +218,7 @@ func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *t
 	// Then the merged event entry of PR #12 is published, then the move to deploy at a higher seq; G-1 is at deploy
 	// with a queued run there, and its label moved from review to deploy
 	entry := <-events
-	if entry.Entry == nil || entry.Entry.Kind != run.KindEvent {
+	if entry.Entry == nil || entry.Entry.Kind != factory.KindEvent {
 		t.Fatalf("first event = %+v, want the event entry", entry)
 	}
 	var data map[string]any
@@ -229,11 +229,11 @@ func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *t
 		t.Errorf("event data (-want +got):\n%s", diff)
 	}
 	moved := <-events
-	if diff := cmp.Diff(&run.Move{Station: "deploy", Number: 1}, moved.Moved); diff != "" || moved.Seq <= entry.Seq {
+	if diff := cmp.Diff(&factory.Move{Station: "deploy", Number: 1}, moved.Moved); diff != "" || moved.Seq <= entry.Seq {
 		t.Errorf("second event at seq %d after %d; move (-want +got):\n%s", moved.Seq, entry.Seq, diff)
 	}
 	d := detail(t, f.store)
-	if d.Item.Station != "deploy" || d.Run.Station != "deploy" || d.Run.Status != run.Queued || d.WaitFor != "" {
+	if d.Item.Station != "deploy" || d.Run.Station != "deploy" || d.Run.Status != factory.RunQueued || d.WaitFor != "" {
 		t.Errorf("G-1 at %q waiting for %q, latest run %+v; want deploy, not waiting, a queued run there",
 			d.Item.Station, d.WaitFor, d.Run)
 	}
@@ -317,8 +317,8 @@ func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testin
 
 	// Then G-1 is at deploy with a queued run there
 	want := []visit{
-		{Station: "review", Number: 1, Status: run.Done, Next: "deploy"},
-		{Station: "deploy", Number: 1, Status: run.Queued},
+		{Station: "review", Number: 1, Status: factory.RunDone, Next: "deploy"},
+		{Station: "deploy", Number: 1, Status: factory.RunQueued},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -355,9 +355,9 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 	// Given G-1 with PR #12 at review, which waits for pr_merged and whose outcome again leads back to review and
 	// done to end, and a claude that finishes with again, then with done
 	f := newFixture(t, "")
-	review := definition.Station{
-		Name: "review", WaitsFor: run.WaitPRMerged,
-		Next: definition.Next{Outcomes: map[string]string{"again": "review", "done": run.End}},
+	review := factory.Station{
+		Name: "review", WaitsFor: factory.WaitPRMerged,
+		Next: factory.Next{Outcomes: map[string]string{"again": "review", "done": factory.End}},
 	}
 	withStations(t, f, review)
 	setPR(t, f, 12)
@@ -371,8 +371,8 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 
 	// Then the finish with again moved G-1 back to review at once, where a second agent ran
 	want := []visit{
-		{Station: "review", Number: 1, Status: run.Done, Outcome: "again", Next: "review"},
-		{Station: "review", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
+		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "again", Next: "review"},
+		{Station: "review", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -400,7 +400,7 @@ func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t
 	checkWaits(t, f.runner)
 
 	// Then the paused check left G-1 waiting at review, and the check after resume moved it to deploy
-	if heldWhilePaused.Item.Station != "review" || heldWhilePaused.WaitFor != run.WaitPRMerged {
+	if heldWhilePaused.Item.Station != "review" || heldWhilePaused.WaitFor != factory.WaitPRMerged {
 		t.Errorf("while paused G-1 at %q waiting for %q, want review waiting for pr_merged",
 			heldWhilePaused.Item.Station, heldWhilePaused.WaitFor)
 	}
@@ -429,7 +429,7 @@ func TestCheckWaits_KeepsAWaitHeldWhenThePauseComesDuringItsPRRead(t *testing.T)
 	checkWaits(t, f.runner)
 
 	// Then G-1 still waits at review for its PR to merge
-	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPRMerged {
+	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 at %q waiting for %q, want review waiting for pr_merged", d.Item.Station, d.WaitFor)
 	}
 }

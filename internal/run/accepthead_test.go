@@ -231,7 +231,7 @@ func finishNewerReview(t *testing.T, f fixture) {
 		t.Error(err)
 		return
 	}
-	finish := factory.Finish{Summary: "Changes needed.", Short: "changes", Next: run.End}
+	finish := factory.Finish{Summary: "Changes needed.", Short: "changes", Next: factory.End}
 	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next},
 		at.Add(time.Minute)); err != nil {
 		t.Errorf("finish newer review: %v", err)

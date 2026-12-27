@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // mcpServerURL is the URL of the one server named schematicx in the --mcp-config of args.
@@ -129,7 +128,7 @@ func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.
 			// Given a station that lists the deferred tool, and a claude that counts its calls
 			f := newFixture(t, "")
 			station := &f.runner.Definition.Current().Factories[0].Stations[0]
-			station.Tools = append(station.Tools, definition.Tool{Name: tool})
+			station.Tools = append(station.Tools, factory.Tool{Name: tool})
 			calls := filepath.Join(t.TempDir(), "calls")
 			fakeClaudeScript(t, f.runner, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
@@ -141,7 +140,7 @@ func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.
 			// Then the run failed naming the tool, and claude never ran
 			d := detail(t, f.store)
 			want := "station implement uses " + tool + ", which this engine does not implement yet"
-			if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+			if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 				t.Errorf("run = %+v, want failed with %q", d.Run, want)
 			}
 			if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {

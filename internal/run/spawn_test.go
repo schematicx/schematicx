@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -30,9 +30,9 @@ const (
 func withSpawns(t *testing.T, f fixture) {
 	t.Helper()
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
-		definition.Station{Name: "review", Next: definition.Next{
-			Outcomes: map[string]string{"approved": run.End, "changes": "build"},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{Name: "review", Next: factory.Next{
+			Outcomes: map[string]string{"approved": factory.End, "changes": "build"},
 		}},
 	)
 }
@@ -45,7 +45,7 @@ func spawningClaude(t *testing.T, runner *run.Runner, spawner, spawned string) {
 		"\n;;\nesac")
 }
 
-func runsOfG1(t *testing.T, f fixture) []run.Run {
+func runsOfG1(t *testing.T, f fixture) []factory.Run {
 	t.Helper()
 	runs, err := f.store.Runs(t.Context(), "G", 1)
 	if err != nil {
@@ -86,13 +86,13 @@ func TestSpawn_StartsASpawnedRunAtTheStationThatFinishesDoneWithItsOutcome(t *te
 		t.Fatalf("runs = %+v, want the build run and the spawned review run", runs)
 	}
 	got := runs[1]
-	want := run.Run{
-		Station: "review", Number: 1, Status: run.Done,
-		Finish:    run.Finish{Summary: "The label reads well.", Short: "approved the label", Outcome: "approved"},
-		SpawnedBy: &run.SpawnedBy{RunID: runs[0].ID, Station: "build", Number: 1}, SpawnTitle: "Review the label",
+	want := factory.Run{
+		Station: "review", Number: 1, Status: factory.RunDone,
+		Finish:    factory.Finish{Summary: "The label reads well.", Short: "approved the label", Outcome: "approved"},
+		SpawnedBy: &factory.SpawnedBy{RunID: runs[0].ID, Station: "build", Number: 1}, SpawnTitle: "Review the label",
 		Depth: 1,
 	}
-	got = run.Run{
+	got = factory.Run{
 		Station: got.Station, Number: got.Number, Status: got.Status, Finish: got.Finish, SpawnedBy: got.SpawnedBy,
 		SpawnTitle: got.SpawnTitle, Depth: got.Depth,
 	}
@@ -148,7 +148,7 @@ func TestSpawn_LeavesTheWorkItemOnItsMainLineWhileAndAfterTheSpawnRuns(t *testin
 	after := detail(t, f.store)
 	for when, d := range map[string]struct {
 		station string
-		run     *run.Run
+		run     *factory.Run
 	}{"during": {during.Item.Station, during.Run}, "after": {after.Item.Station, after.Run}} {
 		if d.station != "build" || d.run == nil || d.run.Station != "build" || d.run.Number != 1 {
 			t.Errorf("%s the spawn, G-1 at %s with run %+v; want at build with Build 1's run", when, d.station, d.run)
@@ -186,9 +186,9 @@ func TestSpawn_RefusesBadArgumentsAndStoresNoRun(t *testing.T) {
 			// arguments and finishes
 			f := newFixture(t, "")
 			withStations(t, f,
-				definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review", "docs"}},
-				definition.Station{Name: "review", Next: to(run.End)},
-				definition.Station{Name: "docs", Next: to(run.End)},
+				factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review", "docs"}},
+				factory.Station{Name: "review", Next: to(factory.End)},
+				factory.Station{Name: "docs", Next: to(factory.End)},
 			)
 			out := filepath.Join(t.TempDir(), "spawn")
 			spawningClaude(t, f.runner, "tool spawn '"+tc.args+"' '"+out+"'\nfinish_ok", "finish_ok")
@@ -232,7 +232,7 @@ func TestSpawn_QueuesTheSpawnUntilAWorkingSlotFrees(t *testing.T) {
 		t.Errorf("answer = %+v, want %q", answer, want)
 	}
 	runs := runsOfG1(t, f)
-	if len(runs) != 2 || runs[1].Station != "review" || runs[1].Status != run.Done {
+	if len(runs) != 2 || runs[1].Station != "review" || runs[1].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want the spawned review run done after the build run", runs)
 	}
 }
@@ -273,7 +273,7 @@ func TestSpawnedFinish_RefusesWhatItsResultCannotBe(t *testing.T) {
 				t.Errorf("answer = %+v, want the error %q", answer, tc.want)
 			}
 			runs := runsOfG1(t, f)
-			if len(runs) != 2 || runs[1].Status != run.Done || runs[1].Finish.Outcome != "approved" {
+			if len(runs) != 2 || runs[1].Status != factory.RunDone || runs[1].Finish.Outcome != "approved" {
 				t.Errorf("runs = %+v, want the spawned review run done approved", runs)
 			}
 		})
@@ -287,18 +287,18 @@ const (
 )
 
 // writingTools are the tools of a station whose agent changes code.
-var writingTools = []definition.Tool{{Name: "Edit"}, {Name: "Write"}, {Name: "Bash"}}
+var writingTools = []factory.Tool{{Name: "Edit"}, {Name: "Write"}, {Name: "Bash"}}
 
 // withWritingSpawns makes f's factory a build station that may spawn at implement, an implement station with
 // writingTools and open_pr and push_branch that may spawn at fix, and a fix station with writingTools, with G-1 at
 // build.
 func withWritingSpawns(t *testing.T, f fixture) {
 	t.Helper()
-	implementTools := append(slices.Clone(writingTools), definition.Tool{Name: "open_pr"}, definition.Tool{Name: "push_branch"})
+	implementTools := append(slices.Clone(writingTools), factory.Tool{Name: "open_pr"}, factory.Tool{Name: "push_branch"})
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"implement"}},
-		definition.Station{Name: "implement", Next: to(run.End), Tools: implementTools, Spawns: []string{"fix"}},
-		definition.Station{Name: "fix", Next: to(run.End), Tools: writingTools},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"implement"}},
+		factory.Station{Name: "implement", Next: to(factory.End), Tools: implementTools, Spawns: []string{"fix"}},
+		factory.Station{Name: "fix", Next: to(factory.End), Tools: writingTools},
 	)
 }
 
@@ -547,7 +547,7 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 			// Then the review run failed with the reason, Build was resumed with it as Outcome: failed, and G-1 stayed
 			// at build
 			runs := runsOfG1(t, f)
-			if len(runs) != 2 || runs[1].Status != run.Failed || runs[1].FailureReason != tc.reason {
+			if len(runs) != 2 || runs[1].Status != factory.RunFailed || runs[1].FailureReason != tc.reason {
 				t.Errorf("runs = %+v, want build and a review failed with %q", runs, tc.reason)
 			}
 			want := resultsIntro + "Station: review\nTitle: Review the label\nOutcome: failed\nBranch: none\nReason: " +
@@ -598,10 +598,10 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 	// and finishes approved once replied to
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
-		definition.Station{
-			Name: "review", Tools: append(slices.Clone(writingTools), definition.Tool{Name: "ask_person"}),
-			Next: definition.Next{Outcomes: map[string]string{"approved": run.End, "changes": "build"}},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{
+			Name: "review", Tools: append(slices.Clone(writingTools), factory.Tool{Name: "ask_person"}),
+			Next: factory.Next{Outcomes: map[string]string{"approved": factory.End, "changes": "build"}},
 		},
 	)
 	dir := t.TempDir()
@@ -622,8 +622,8 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 
 	// Then the ask parked only the review while Build waited on it, a reply to Build was refused, the review resumed
 	// its session on its own branch and folder and finished as a spawn, and only then was Build resumed with its result
-	if len(parked) != 2 || parked[0].Status != run.Waiting || !parked[0].WaitsOnSpawns ||
-		parked[1].Status != run.Waiting || parked[1].Question != "Which colour?" {
+	if len(parked) != 2 || parked[0].Status != factory.RunWaiting || !parked[0].WaitsOnSpawns ||
+		parked[1].Status != factory.RunWaiting || parked[1].Question != "Which colour?" {
 		t.Errorf("runs after the ask = %+v, want build waiting on spawns and review waiting on its question", parked)
 	}
 	if !errors.Is(refusal, run.ErrNotWaiting) {
@@ -645,7 +645,7 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 	if diff := cmp.Diff(want, readNote(t, dir, "build-prompt")); diff != "" {
 		t.Errorf("Build's resumed prompt (-want +got):\n%s", diff)
 	}
-	if runs := runsOfG1(t, f); len(runs) != 2 || runs[0].Status != run.Done || runs[1].Status != run.Done {
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[0].Status != factory.RunDone || runs[1].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want build and review done", runs)
 	}
 }
@@ -656,10 +656,10 @@ func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
 	// Given G-1 at build, whose build agent spawned a review that asked the person and waits on the reply
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{Name: "build", Next: to(run.End), Spawns: []string{"review"}},
-		definition.Station{
-			Name: "review", Tools: append(slices.Clone(writingTools), definition.Tool{Name: "ask_person"}),
-			Next: definition.Next{Outcomes: map[string]string{"approved": run.End, "changes": "build"}},
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{
+			Name: "review", Tools: append(slices.Clone(writingTools), factory.Tool{Name: "ask_person"}),
+			Next: factory.Next{Outcomes: map[string]string{"approved": factory.End, "changes": "build"}},
 		},
 	)
 	askingSpawnClaude(t, f.runner, t.TempDir())
@@ -677,7 +677,7 @@ func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
 
 	// Then the reply entry is published for review 1
 	e := <-events
-	if e.Entry == nil || e.Entry.Kind != run.KindReply || e.Agent == nil ||
+	if e.Entry == nil || e.Entry.Kind != factory.KindReply || e.Agent == nil ||
 		*e.Agent != (run.AgentRef{Station: "review", Number: 1}) {
 		t.Errorf("event = %+v, want the reply entry for review 1", e)
 	}
