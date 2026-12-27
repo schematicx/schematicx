@@ -10,22 +10,24 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // heldCloneWithSleep makes a clone with a worktree whose lock the test holds and a sleep working inside the worktree.
 // It returns the worktree, the lock's release and a channel closed when the sleep has exited, after which status holds
 // how it ended.
-func heldCloneWithSleep(t *testing.T) (clone, worktree string, release func(), exited <-chan struct{}, status *syscall.WaitStatus) {
+func heldCloneWithSleep(t *testing.T) (clone, worktreeDir string, release func(), exited <-chan struct{}, status *syscall.WaitStatus) {
 	t.Helper()
 	ctx := t.Context()
 	clone = t.TempDir()
-	worktree = filepath.Join(t.TempDir(), "G-4")
+	worktreeDir = filepath.Join(t.TempDir(), "G-4")
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"},
-		{"worktree", "add", "--quiet", "-b", "schematicx/G-4-work", worktree},
+		{"worktree", "add", "--quiet", "-b", "schematicx/G-4-work", worktreeDir},
 	} {
-		if out, err := git(ctx, clone, args...); err != nil {
+		if out, err := worktree.Git(ctx, clone, args...); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
@@ -44,7 +46,7 @@ func heldCloneWithSleep(t *testing.T) (clone, worktree string, release func(), e
 	}
 	t.Cleanup(release)
 	sleep := exec.CommandContext(context.WithoutCancel(ctx), "sleep", "300")
-	sleep.Dir = worktree
+	sleep.Dir = worktreeDir
 	if err := sleep.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +63,7 @@ func heldCloneWithSleep(t *testing.T) (clone, worktree string, release func(), e
 		_ = sleep.Process.Kill()
 		<-done
 	})
-	return clone, worktree, release, done, status
+	return clone, worktreeDir, release, done, status
 }
 
 // assertKilledOnlyAfterRelease fails when cleanup ends or the sleep exits while the clone's lock is held, then releases

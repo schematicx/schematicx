@@ -16,6 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/repoyaml"
 	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates FactoryTools.mergePr and RepoPolicies.policyFor of the old engine at 723c29a5, plus a new check gate.
@@ -69,7 +70,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if err != nil {
 		return s.readFailed(ctx, err, fmt.Sprintf("pull request #%d", number), "merge_pr could not read GitHub")
 	}
-	if !isWorkItemBranch(pr.HeadRef, workitem.Ref(s.run.Letter, s.run.Number)) {
+	if !worktree.IsWorkItemBranch(pr.HeadRef, workitem.Ref(s.run.Letter, s.run.Number)) {
 		return mergeRefused(fmt.Sprintf("pull request #%d is on branch %s, not this work item's branch; the factory "+
 			"merges only the work item's own pull request", number, pr.HeadRef)), nil
 	}
@@ -310,7 +311,7 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		}
 		if err != nil {
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",
-				number, firstLine(err.Error(), err))), nil
+				number, worktree.FirstLine(err.Error(), err))), nil
 		}
 		if answer.Status >= http.StatusInternalServerError {
 			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
@@ -394,7 +395,7 @@ func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer strin
 	case ctx.Err() != nil:
 		return ToolResult{}, ctx.Err()
 	default:
-		why := firstLine(err.Error(), err)
+		why := worktree.FirstLine(err.Error(), err)
 		if s.timedOut(ctx, err) {
 			why = fmt.Sprintf("the request for pull request #%d got no answer within %s", number, s.githubTimeout())
 		}
@@ -637,12 +638,6 @@ func hasConflicts(pr github.PullRequest) bool {
 	return (pr.Mergeable != nil && !*pr.Mergeable) || pr.MergeableState == "dirty"
 }
 
-// isWorkItemBranch reports whether branch is the work item ref's own branch: its prefix, and not a spawn's.
-func isWorkItemBranch(branch, ref string) bool {
-	slug, ok := strings.CutPrefix(branch, branchPrefix(ref))
-	return ok && slug != "" && !spawnSlug.MatchString(slug)
-}
-
 // repoSettings are the run's repo's settings from repo.yaml on the default branch, with why the factory may not merge
 // its pull requests, "" when it may, or the error that kept them from being read. They are read on every call, never
 // from a pull request's branch, so a PR cannot change them.
@@ -726,7 +721,7 @@ func (s ToolSet) readFailed(ctx context.Context, err error, what, prefix string)
 	if s.timedOut(ctx, err) {
 		return mergeRefused(s.noAnswer(what)), nil
 	}
-	return mergeRefused(prefix + ": " + firstLine(err.Error(), err)), nil
+	return mergeRefused(prefix + ": " + worktree.FirstLine(err.Error(), err)), nil
 }
 
 // mayMerge reports whether MayMerge lists repo, matched case-insensitively as GitHub matches repository names.

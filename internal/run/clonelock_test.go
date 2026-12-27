@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 func TestAddWorktree_GivesUpAtItsTimeLimitWhileAnotherRunHoldsTheClone(t *testing.T) {
@@ -41,13 +43,13 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 	// Given a run's worktree in a clone whose git calls another run holds past the removal's time limit
 	ctx := t.Context()
 	clone := t.TempDir()
-	worktree := filepath.Join(t.TempDir(), "G-3")
+	worktreeDir := filepath.Join(t.TempDir(), "G-3")
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"},
-		{"worktree", "add", "--quiet", "-b", "schematicx/G-3-work", worktree},
+		{"worktree", "add", "--quiet", "-b", "schematicx/G-3-work", worktreeDir},
 	} {
-		if out, err := git(ctx, clone, args...); err != nil {
+		if out, err := worktree.Git(ctx, clone, args...); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
@@ -61,10 +63,10 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 	r := &Runner{WorktreeRemoveLimit: 2 * time.Second}
 
 	// When the run's worktree is removed
-	r.removeRunWorktree(ctx, clone, worktree, slog.New(slog.DiscardHandler))
+	r.removeRunWorktree(ctx, clone, worktreeDir, slog.New(slog.DiscardHandler))
 
 	// Then the worktree is gone
-	if _, err := os.Stat(worktree); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(worktreeDir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat worktree error = %v, want it gone", err)
 	}
 }

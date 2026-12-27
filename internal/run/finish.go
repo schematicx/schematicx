@@ -15,6 +15,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates FactoryTools.finish, FinishShort.kt and FinishSection.kt of the old engine at 723c29a5.
@@ -357,7 +358,7 @@ func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
 	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return fmt.Sprintf("cannot leave %s yet: pull request #%d could not be read (%s); call finish again", title,
-			number, firstLine(err.Error(), err)), nil
+			number, worktree.FirstLine(err.Error(), err)), nil
 	}
 	if !pr.Merged {
 		return fmt.Sprintf("cannot leave %s yet: pull request #%d is not merged; call merge_pr first", title, number), nil
