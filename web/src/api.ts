@@ -509,10 +509,11 @@ export function createApi(
 
     /**
      * GET /api/work-items/stream[?factory=<key>]: server-sent events named work-items with GET /api/work-items's body,
-     * one on connect and one after each change, and pings while quiet; a quiet stream is polled from /api/work-items.
+     * one on connect and one after each change, and pings while quiet; a quiet stream is polled from /api/work-items,
+     * and a hidden follow only polls it every half minute.
      */
-    followWorkItems(factoryKey, events) {
-      return followFactory(factoryKey, eventStreams, fetcher, events);
+    followWorkItems(factoryKey, events, hidden) {
+      return followFactory(factoryKey, eventStreams, fetcher, events, hidden);
     },
   };
 }

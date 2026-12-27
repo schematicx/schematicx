@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Fetcher } from "./api";
 import { createSnapshotApi } from "./fixtures/workItemsStreams";
 import { App } from "./App";
-import type { StreamFactory } from "./lib/feed";
+import type { Stream, StreamFactory } from "./lib/feed";
 import { strictFetch, type Answer, type RouteTable, type SentRequest } from "./lib/strictFetch";
-import type { AgentWire, FactoryWire, RunEntryWire, WorkItemDetailResponse, WorkItemWire } from "./types";
+import type { AgentWire, FactoryWire, RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "./types";
 import { settle as settleAfter } from "./test/settle";
+import { POLL_INTERVAL_MS } from "./lib/useAnswer";
+import { hidePage, showPage } from "./test/visibility";
 
 const T0 = Date.parse("2026-11-02T11:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -77,7 +79,7 @@ const posts = () => sent.filter((r) => r.method === "POST").map((r) => [r.path, 
 const asked = (path: string) => sent.some((r) => r.method === "GET" && r.path === path);
 
 // Renders App at `hash` on a server that knows the one work item `item`; `routes` adds to or overrides its answers.
-async function open(hash: string, item: Item, routes: RouteTable = {}) {
+async function open(hash: string, item: Item, routes: RouteTable = {}, streams: StreamFactory = silentStreams) {
   const id = `C-${item.issue}`;
   const table: RouteTable = {
     "GET /api/session": { status: 204 },
@@ -96,7 +98,7 @@ async function open(hash: string, item: Item, routes: RouteTable = {}) {
     return answer(path, init);
   };
   window.location.hash = hash;
-  render(<App api={createSnapshotApi(fetcher, silentStreams)} />);
+  render(<App api={createSnapshotApi(fetcher, streams)} />);
   await settle();
 }
 
@@ -121,6 +123,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   window.location.hash = "";
+  showPage();
 });
 
 describe("agent pages", () => {
@@ -562,5 +565,179 @@ describe("the status row and the message box", () => {
     // Then
     await waitFor(() => expect(composer().value).toBe("hello"));
     expect(screen.getByRole("alert").textContent).toBe("Not sent: the agent is not waiting for a reply.");
+  });
+});
+
+describe("a chat hidden and shown again", () => {
+  beforeEach(() => showPage());
+
+  // The work item streams the chat opens, which a test opens and feeds by hand.
+  function itemStreams() {
+    const opened: Stream[] = [];
+    const factory: StreamFactory = (url) => {
+      const stream: Stream = { onopen: null, onmessage: null, onerror: null, close: () => {} };
+      if (url.endsWith("/events")) opened.push(stream);
+      return stream;
+    };
+    const latest = () => opened.at(-1)!;
+    return {
+      factory,
+      count: () => opened.length,
+      open: () => act(() => latest().onopen?.(new Event("open"))),
+      send: (event: WorkItemEventWire) => act(() => latest().onmessage?.(new MessageEvent("message", { data: JSON.stringify(event) }))),
+    };
+  }
+  const messages = () => [...document.querySelectorAll(".ch-msg:not(.ch-msg-person) .ch-text")].map((message) => message.textContent);
+  const building = (texts: string[]): Item => ({
+    issue: 118, status: "running", station: "build", agents: [{ station: "build", number: 1, status: "running", entries: texts.map(say) }],
+  });
+  const answerOf = (texts: string[]): Answer => ({ status: 200, body: { ...detailOf(building(texts)), seq: texts.length } });
+
+  it("Given a chat hidden while three entries came in When it is shown and the new stream sends the last again Then each shows once in order", async () => {
+    // Given
+    const streams = itemStreams();
+    let answer = answerOf(["Reading the export."]);
+    await open("#work-item/C-118/agent=build-1", building(["Reading the export."]), { "GET /api/work-items/C-118": () => answer }, streams.factory);
+    streams.open();
+    await settle();
+    act(() => hidePage());
+    await settle();
+    answer = answerOf(["Reading the export.", "Found the rounding.", "Fixed it.", "Tests pass."]);
+
+    // When
+    act(() => showPage());
+    streams.open();
+    await settle();
+    streams.send({ type: "entry", seq: 4, entry: say("Tests pass.") });
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Found the rounding.", "Fixed it.", "Tests pass."]]);
+  });
+
+  it("Given a chat whose stream ended failed When it is hidden, retried elsewhere and shown Then it shows the retry's entries and streams again", async () => {
+    // Given
+    const streams = itemStreams();
+    const failed: Item = { issue: 118, status: "failed", station: "build", agents: [{ station: "build", number: 1, status: "failed", entries: [say("Reading the export.")] }] };
+    let answer = answerOf(["Reading the export."]);
+    await open("#work-item/C-118/agent=build-1", building(["Reading the export."]), { "GET /api/work-items/C-118": () => answer }, streams.factory);
+    streams.open();
+    await settle();
+    answer = { status: 200, body: { ...detailOf(failed), seq: 2 } };
+    streams.send({ type: "status", seq: 2, status: "failed" });
+    await settle();
+    act(() => hidePage());
+    const retried: Item = { ...failed, status: "needs-input", agents: [{ station: "build", number: 1, status: "waiting", entries: [say("Reading the export."), say("Which rounding?")] }] };
+    answer = { status: 200, body: { ...detailOf(retried), seq: 4 } };
+
+    // When
+    act(() => showPage());
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Which rounding?"]]);
+  });
+
+  it("Given a failed chat hidden and retried elsewhere When the first ask on return gets a 503 and the next poll an answer Then the question shows once and it streams again", async () => {
+    // Given
+    const streams = itemStreams();
+    const failed: Item = { issue: 118, status: "failed", station: "build", agents: [{ station: "build", number: 1, status: "failed", entries: [say("Reading the export.")] }] };
+    let answer = answerOf(["Reading the export."]);
+    await open("#work-item/C-118/agent=build-1", building(["Reading the export."]), { "GET /api/work-items/C-118": () => answer }, streams.factory);
+    streams.open();
+    await settle();
+    answer = { status: 200, body: { ...detailOf(failed), seq: 2 } };
+    streams.send({ type: "status", seq: 2, status: "failed" });
+    await settle();
+    act(() => hidePage());
+    const retried: Item = { ...failed, status: "needs-input", agents: [{ station: "build", number: 1, status: "waiting", entries: [say("Reading the export."), say("Which rounding?")] }] };
+    answer = { status: 503 };
+
+    // When
+    act(() => showPage());
+    await settle();
+    answer = { status: 200, body: { ...detailOf(retried), seq: 4 } };
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Which rounding?"]]);
+  });
+
+  it("Given a failed chat whose ask on an earlier return is held When the next return gets a 503 and the held failed answer comes before the poll Then the question shows once and it streams again", async () => {
+    // Given
+    const streams = itemStreams();
+    const failed: Item = { issue: 118, status: "failed", station: "build", agents: [{ station: "build", number: 1, status: "failed", entries: [say("Reading the export.")] }] };
+    let answer: () => Answer | Promise<Answer> = () => answerOf(["Reading the export."]);
+    await open("#work-item/C-118/agent=build-1", building(["Reading the export."]), { "GET /api/work-items/C-118": () => answer() }, streams.factory);
+    streams.open();
+    await settle();
+    answer = () => ({ status: 200, body: { ...detailOf(failed), seq: 2 } });
+    streams.send({ type: "status", seq: 2, status: "failed" });
+    await settle();
+    act(() => hidePage());
+    let release!: () => void;
+    answer = () => new Promise<Answer>((resolve) => (release = () => resolve({ status: 200, body: { ...detailOf(failed), seq: 2 } })));
+    act(() => showPage());
+    await settle();
+    act(() => hidePage());
+    const retried: Item = { ...failed, status: "needs-input", agents: [{ station: "build", number: 1, status: "waiting", entries: [say("Reading the export."), say("Which rounding?")] }] };
+    const held = release;
+    answer = () => ({ status: 503 });
+
+    // When
+    act(() => showPage());
+    await settle();
+    act(() => held());
+    await settle();
+    answer = () => ({ status: 200, body: { ...detailOf(retried), seq: 4 } });
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Which rounding?"]]);
+  });
+
+  it("Given a waiting chat whose stream ends on a failure after a missed change When the catch-up answer shows it running again after a retry Then it streams again", async () => {
+    // Given
+    const streams = itemStreams();
+    const waiting: Item = { issue: 118, status: "needs-input", station: "build", agents: [{ station: "build", number: 1, status: "waiting", entries: [say("Which rounding?")] }] };
+    let answer: Answer = { status: 200, body: { ...detailOf(waiting), seq: 2 } };
+    await open("#work-item/C-118/agent=build-1", waiting, { "GET /api/work-items/C-118": () => answer }, streams.factory);
+    streams.open();
+    await settle();
+    const retried: Item = { ...waiting, status: "running", agents: [{ station: "build", number: 1, status: "running", entries: [say("Which rounding?"), say("Rounding half up.")] }] };
+    answer = { status: 200, body: { ...detailOf(retried), seq: 6 } };
+
+    // When
+    streams.send({ type: "status", seq: 4, status: "failed" });
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Which rounding?", "Rounding half up."]]);
+  });
+
+  it("Given a chat whose first answer has not come When it is hidden and shown and both streams send entries Then each shows once in order", async () => {
+    // Given
+    const streams = itemStreams();
+    const held: ((answer: Answer) => void)[] = [];
+    const texts = ["Reading the export.", "Found the rounding.", "Fixed it."];
+    await open("#work-item/C-118/agent=build-1", building(texts), {
+      "GET /api/work-items/C-118": () => new Promise<Answer>((resolve) => held.push(resolve)),
+    }, streams.factory);
+    streams.open();
+    streams.send({ type: "entry", seq: 2, entry: say("Found the rounding.") });
+
+    // When
+    act(() => hidePage());
+    act(() => showPage());
+    streams.open();
+    streams.send({ type: "entry", seq: 2, entry: say("Found the rounding.") });
+    streams.send({ type: "entry", seq: 3, entry: say("Fixed it.") });
+    act(() => held.forEach((resolve) => resolve(answerOf(texts.slice(0, 2)))));
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, texts]);
   });
 });

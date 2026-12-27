@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import { followFactory, openFeed, useFeed, type EventStream, type Follow, type Probe, type Stream } from "./feed";
 import type { WorkItemsResponse, WorkItemWire } from "../types";
 import { settle } from "../test/settle";
+import { hidePage, showPage } from "../test/visibility";
 
 function fakeStream() {
   const stream = { onopen: null, onmessage: null, onerror: null, closes: 0, close: () => (stream.closes += 1) };
@@ -82,7 +83,7 @@ function probing(answer: (path: string) => Promise<Response>) {
     served.push(path);
     return answer(path);
   };
-  const follow: Follow = (key, events) => followFactory(key, open, probe, events);
+  const follow: Follow = (key, events, hidden) => followFactory(key, open, probe, events, hidden);
   return { follow, served };
 }
 const unasked = () => probing(() => Promise.reject(new Error("not expected"))).follow;
@@ -94,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  showPage();
 });
 
 describe("useFeed", () => {
@@ -394,5 +396,144 @@ describe("useFeed", () => {
 
     // Then
     expect(result.current.offline).toBe(true);
+  });
+
+  it("Given a followed feed When the page stays hidden for a minute Then the stream closes, none opens and the list is asked for twice", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+
+    // When
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(60_000));
+
+    // Then
+    expect(streams.map((stream) => stream.closed)).toEqual([true]);
+    expect(served).toEqual(["/api/work-items?factory=core", "/api/work-items?factory=core"]);
+  });
+
+  it("Given a hidden page When half a minute passes Then the asked list becomes the snapshot", async () => {
+    // Given
+    const { follow } = probing(() => respond(200, snapshot("polled while hidden")));
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]?.emit("work-items", snapshot("before"));
+    act(() => hidePage());
+
+    // When
+    await settle(() => vi.advanceTimersByTime(30_000));
+
+    // Then
+    expect(result.current).toEqual({ snapshot: snapshot("polled while hidden"), signedOut: false, offline: false });
+  });
+
+  it("Given a hidden page When its ask is answered 401 Then the feed reads as signed out", async () => {
+    // Given
+    const { follow } = probing(() => respond(401));
+    const { result } = renderHook(() => useFeed("core", follow));
+    act(() => hidePage());
+
+    // When
+    await settle(() => vi.advanceTimersByTime(30_000));
+
+    // Then
+    expect(result.current.signedOut).toBe(true);
+  });
+
+  it("Given a hidden page When its ask fails Then the feed does not read as offline", async () => {
+    // Given
+    const { follow } = probing(() => Promise.reject(new TypeError("Failed to fetch")));
+    const { result } = renderHook(() => useFeed("core", follow));
+    act(() => hidePage());
+
+    // When
+    await settle(() => vi.advanceTimersByTime(30_000));
+
+    // Then
+    expect(result.current.offline).toBe(false);
+  });
+
+  it("Given a hidden page whose ask gets no answer When ten seconds pass Then the ask is cancelled before the next one starts", async () => {
+    // Given
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const probe: Probe = (_path, init) => {
+      signals.push(init?.signal);
+      return new Promise<Response>(() => {});
+    };
+    renderHook(() => useFeed("core", (key, events, hidden) => followFactory(key, open, probe, events, hidden)));
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(30_000));
+
+    // When
+    await settle(() => vi.advanceTimersByTime(10_000));
+
+    // Then
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
+  });
+
+  it("Given a hidden page that polls When the page is shown again Then a stream opens and the list is not asked for any more", async () => {
+    // Given
+    const { follow, served } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(30_000));
+    const askedWhileHidden = served.length;
+
+    // When the page is shown and its stream pings for a minute
+    act(() => showPage());
+    for (let second = 0; second < 60; second += 3) {
+      streams[1]?.emit("ping");
+      await settle(() => vi.advanceTimersByTime(3000));
+    }
+
+    // Then
+    expect([askedWhileHidden, served.length, streams.map((stream) => stream.closed)]).toEqual([1, 1, [true, false]]);
+  });
+
+  it("Given a hidden ask in flight When the page is shown and the stream's snapshot arrives first Then the stream's snapshot is kept", async () => {
+    // Given
+    let answer!: (response: Response) => void;
+    const { follow } = probing(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useFeed("core", follow));
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(30_000));
+
+    // When
+    act(() => showPage());
+    streams[1]?.emit("work-items", snapshot("from the stream"));
+    await settle(() => answer(new Response(JSON.stringify(snapshot("stale hidden poll")), { status: 200 })));
+
+    // Then
+    expect(result.current.snapshot?.items[0]?.title).toBe("from the stream");
+  });
+
+  it("Given a feed whose stream closed When the page is hidden before the retry Then no stream is opened again", async () => {
+    // Given
+    const { follow } = probing(() => respond(200, snapshot("polled")));
+    renderHook(() => useFeed("core", follow));
+    streams[0]!.readyState = 2;
+    streams[0]?.emit("error");
+
+    // When
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(60_000));
+
+    // Then
+    expect(streams).toHaveLength(1);
+  });
+
+  it("Given a feed hidden after its snapshot When the page is shown again Then the snapshot is kept until the new stream's one replaces it", () => {
+    // Given
+    const follow = unasked();
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]?.emit("work-items", snapshot("before"));
+    act(() => hidePage());
+
+    // When
+    act(() => showPage());
+    const kept = result.current.snapshot?.items[0]?.title;
+    streams[1]?.emit("work-items", snapshot("after"));
+
+    // Then
+    expect([kept, result.current.snapshot?.items[0]?.title]).toEqual(["before", "after"]);
   });
 });

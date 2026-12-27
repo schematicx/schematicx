@@ -36,6 +36,7 @@ import { buildingFloors, floorSnapshot, issueFloors, issueWorkItems } from "./li
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { useFeed } from "./lib/feed";
+import { usePageVisible } from "./lib/visibility";
 import { buildingHash, overviewHash, overviewRouteFromHash, workItemFromOverviewHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
 import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
@@ -272,18 +273,19 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
   const [timelineExpanded, setTimelineExpanded] = useState(false);
   useEscapeTo(trailBack(trail, answer?.kind === "ok" ? answer.item.factory : null));
-  // The issue entry marks the actual start of a queued visit, which can differ from its move time.
-  useEffect(
-    () =>
-      api.subscribeWorkItem(id, {
-        onEvent: (event) =>
-          (event.type === "moved" || event.type === "status" || event.entry.kind === "issue") &&
-          reload(),
-        onOpen: reload,
-        onError: () => {},
-      }),
-    [api, id, reload],
-  );
+  const visible = usePageVisible();
+  // The issue entry marks the actual start of a queued visit, which can differ from its move time. A hidden page holds
+  // no stream, so background tabs leave the browser's connections to the address free; opening again asks again.
+  useEffect(() => {
+    if (!visible) return;
+    return api.subscribeWorkItem(id, {
+      onEvent: (event) =>
+        (event.type === "moved" || event.type === "status" || event.entry.kind === "issue") &&
+        reload(),
+      onOpen: reload,
+      onError: () => {},
+    });
+  }, [api, id, reload, visible]);
   const retry = useCallback(async () => {
     const result = await api.retryItem(id);
     if (result.ok) reload();
@@ -377,7 +379,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
 // The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
 // made before the stream was listening are not sent; until that answer comes, while the stream is down, or while an
 // event shows a change was missed, it is polled. `offline` is set while the stream is down or no answer can be had.
-// The stream ends once the item is done or failed; it is opened again when the item shows running again.
+// The stream ends once the item is done or failed; it is opened again when the item shows running or waiting again.
 function useLiveWorkItem(api: Api, id: string) {
   const [live, dispatch] = useReducer(reduceLiveWorkItem, NO_LIVE_WORK_ITEM);
   const [streamDown, setStreamDown] = useState(false);
@@ -401,8 +403,11 @@ function useLiveWorkItem(api: Api, id: string) {
     }
   }, [api, id]);
 
+  const visible = usePageVisible();
+
+  // A hidden page holds no stream; showing it again opens one, whose open asks for the item again.
   useEffect(() => {
-    if (ended) return;
+    if (ended || !visible) return;
     void refresh();
     return api.subscribeWorkItem(id, {
       onEvent: (event) => dispatch({ type: "event", event }),
@@ -420,12 +425,27 @@ function useLiveWorkItem(api: Api, id: string) {
         setEnded(true);
       },
     });
-  }, [api, id, refresh, ended]);
+  }, [api, id, refresh, ended, visible]);
 
-  const running = live.item?.status === "running";
+  // Another tab may have retried an ended item while this one was hidden, so showing it owes an answer, polled until one
+  // comes; an answer that is running or waiting opens the stream again. Like an open, each return starts a new request
+  // generation, so an answer asked for on an earlier return cannot clear this one's debt.
+  const endedNow = useRef(ended);
   useEffect(() => {
-    if (running) setEnded(false);
-  }, [running]);
+    endedNow.current = ended;
+  }, [ended]);
+  useEffect(() => {
+    if (!visible || !endedNow.current) return;
+    opens.current += 1;
+    setOwed(true);
+    void refresh();
+  }, [visible, refresh]);
+
+  // A stream can end on a failure the shown item lacks; a newer change that is still going means a retry came since.
+  const going = live.item?.status === "running" || live.item?.status === "waiting";
+  useEffect(() => {
+    if (going) setEnded(false);
+  }, [going, live.seq]);
 
   const behind = live.item !== undefined && live.pending.length > 0;
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WorkItemsResponse } from "../types";
+import { usePageVisible } from "./visibility";
 import { parseJson, readJson } from "./wireJson";
 
 /** The part of the browser's EventSource a feed uses. */
@@ -62,7 +63,7 @@ export type EventStreamFactory = (url: string) => EventStream;
 export const browserEventStreams: EventStreamFactory = (url) => new EventSource(url);
 
 /** Asks the server once; the browser's fetch or a fake. */
-export type Probe = (path: string) => Promise<Response>;
+export type Probe = (path: string, init?: RequestInit) => Promise<Response>;
 
 export interface FeedEvents {
   onSnapshot: (snapshot: WorkItemsResponse) => void;
@@ -71,18 +72,89 @@ export interface FeedEvents {
   onOffline: () => void;
 }
 
-/** Follows the work items of one factory, or of every factory without a key, until the returned function is called. */
-export type Follow = (factoryKey: string | undefined, events: FeedEvents) => () => void;
+/**
+ * Follows the work items of one factory, or of every factory without a key, until the returned function is called. A
+ * hidden follow holds no stream and only asks for the list every half minute.
+ */
+export type Follow = (factoryKey: string | undefined, events: FeedEvents, hidden: boolean) => () => void;
 
 const CLOSED = 2;
 const RETRY_MS = 3000;
 const QUIET_MS = 6000;
 const POLL_MS = 3000;
+const HIDDEN_POLL_MS = 30_000;
+const HIDDEN_ASK_MS = 10_000;
+
+interface Ask {
+  /** Whether the answer may still count; checked again after the body is read. */
+  current: () => boolean;
+  onSnapshot: (snapshot: WorkItemsResponse) => void;
+  onSignedOut: () => void;
+  onFailed: () => void;
+  signal?: AbortSignal;
+}
+
+function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut, onFailed, signal }: Ask) {
+  probe(path, signal ? { signal } : undefined)
+    .then(async (response) => {
+      if (!current()) return;
+      if (response.status === 401) {
+        onSignedOut();
+        return;
+      }
+      if (!response.ok) return;
+      const snapshot = await readJson<WorkItemsResponse>(response);
+      if (current()) onSnapshot(snapshot);
+    })
+    .catch(() => {
+      if (current()) onFailed();
+    });
+}
+
+const listQuery = (factoryKey: string | undefined) => (factoryKey === undefined ? "" : `?factory=${encodeURIComponent(factoryKey)}`);
+
+// A hidden tab still shows the inbox count in its title, so it keeps that current without holding a connection open.
+// A failed ask is not reported as offline: the next one, or the stream once the page is shown, settles it. An ask is
+// cancelled before the next starts, so a slow answer never makes a hidden tab hold more than one connection.
+function pollWhileHidden(query: string, probe: Probe, { onSnapshot, onSignedOut }: FeedEvents): () => void {
+  let poller: ReturnType<typeof setTimeout> | undefined;
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  let asking: AbortController | undefined;
+  let stopped = false;
+  let issued = 0;
+  let applied = 0;
+  const poll = () => {
+    poller = setTimeout(poll, HIDDEN_POLL_MS);
+    const mine = ++issued;
+    const ask = new AbortController();
+    asking = ask;
+    limit = setTimeout(() => ask.abort(), HIDDEN_ASK_MS);
+    askList(probe, `/api/work-items${query}`, {
+      signal: ask.signal,
+      current: () => !stopped && mine > applied,
+      onSnapshot: (snapshot) => {
+        applied = mine;
+        onSnapshot(snapshot);
+      },
+      onSignedOut,
+      onFailed: () => {},
+    });
+  };
+  poller = setTimeout(poll, HIDDEN_POLL_MS);
+  return () => {
+    stopped = true;
+    clearTimeout(poller);
+    clearTimeout(limit);
+    asking?.abort();
+  };
+}
 
 // A closed stream is retried after checking that the session cookie still works. A stream that goes quiet (a proxy
 // that buffers or drops it) is covered by polling /api/work-items.
-export function followFactory(factoryKey: string | undefined, open: EventStreamFactory, probe: Probe, { onSnapshot, onSignedOut, onOffline }: FeedEvents): () => void {
-  const query = factoryKey === undefined ? "" : `?factory=${encodeURIComponent(factoryKey)}`;
+export function followFactory(factoryKey: string | undefined, open: EventStreamFactory, probe: Probe, events: FeedEvents, hidden = false): () => void {
+  const query = listQuery(factoryKey);
+  if (hidden) return pollWhileHidden(query, probe, events);
+  const { onSnapshot, onSignedOut, onOffline } = events;
   let stream: EventStream | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let poller: ReturnType<typeof setTimeout> | undefined;
@@ -100,23 +172,15 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     poller = setTimeout(poll, POLL_MS);
     if (Date.now() - lastEvent < QUIET_MS) return;
     const mine = ++issued;
-    const current = () => !stopped && mine > applied;
-    probe(`/api/work-items${query}`)
-      .then(async (response) => {
-        if (!current()) return;
-        if (response.status === 401) {
-          onSignedOut();
-          return;
-        }
-        if (!response.ok) return;
-        const snapshot = await readJson<WorkItemsResponse>(response);
-        if (!current()) return;
+    askList(probe, `/api/work-items${query}`, {
+      current: () => !stopped && mine > applied,
+      onSnapshot: (snapshot) => {
         applied = mine;
         onSnapshot(snapshot);
-      })
-      .catch(() => {
-        if (current()) onOffline();
-      });
+      },
+      onSignedOut,
+      onFailed: onOffline,
+    });
   };
   poller = setTimeout(poll, POLL_MS);
 
@@ -172,9 +236,11 @@ interface Held extends Feed {
 }
 
 // A new factory key reconnects and drops the snapshot of the previous one at once; a null key follows nothing, while
-// an undefined one follows every factory.
+// an undefined one follows every factory. A hidden page follows hidden, keeping its snapshot, so that background tabs
+// hold no connection (a browser allows six per address over HTTP/1.1); the stream's first event catches up on return.
 export function useFeed(factoryKey: string | null | undefined, follow: Follow): Feed {
   const [held, setHeld] = useState<Held>({ key: factoryKey, ...NO_FEED });
+  const visible = usePageVisible();
 
   useEffect(() => {
     if (factoryKey === null) return;
@@ -183,8 +249,8 @@ export function useFeed(factoryKey: string | null | undefined, follow: Follow): 
       onSnapshot: (snapshot) => setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false }),
       onSignedOut: () => setHeld((f) => ({ ...kept(f), signedOut: true })),
       onOffline: () => setHeld((f) => ({ ...kept(f), offline: true })),
-    });
-  }, [factoryKey, follow]);
+    }, !visible);
+  }, [factoryKey, follow, visible]);
 
   return held.key === factoryKey && factoryKey !== null ? { snapshot: held.snapshot, signedOut: held.signedOut, offline: held.offline } : NO_FEED;
 }
