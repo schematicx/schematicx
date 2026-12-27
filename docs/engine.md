@@ -10,8 +10,9 @@ process and its own entries. A visit's agent has a number, 1, 2, … per station
 back to `build` a second time gets `build`'s agent 2.
 
 A new work item's first visit starts when a working slot is free (`max_working` in the config). A visit queued by a move
-waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs.
-A work item a station's schedule started takes a working slot like any other, in the same oldest-first order.
+waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs at
+stations of equal priority; at a station with a higher `priority` it does, as the next paragraph says. A work item a
+station's schedule started takes a working slot like any other, in the same order.
 
 When a slot is free, the waiting run of the station with the highest `priority` (see
 [definition.md](definition.md#priority)) starts first, compared across all factories. Every run that waits for a slot
@@ -850,8 +851,9 @@ The count and the new run are stored under the work item's lock, so two spawn ca
 
 ### Resume with spawns
 
-Each time the engine looks for work, before queued spawns and new work items, it looks for runs waiting on their spawns
-whose uncollected spawns have all ended, done or failed. Every spawn that ends wakes it, so a spawner goes on as soon as
+Each time the engine looks for work, before queued spawns and new work items at stations of equal priority (see
+[Running a station](#running-a-station)), it looks for runs waiting on their spawns whose uncollected spawns have all
+ended, done or failed. Every spawn that ends wakes it, so a spawner goes on as soon as
 its last spawn has ended. When a working slot is free, in one change it marks those spawns collected and moves the
 spawner back to `running`. The turn then goes on as a reply's does, in the run's worktree with a new MCP token, and
 resumes the stored claude session with this prompt:
@@ -888,7 +890,7 @@ item's main line, so a failed spawn has no retry of its own: while its spawner w
 A restart fails a running spawn with `stopped by a restart`, as it does any running run, and removes the spawn's own
 worktree; its branch stays. A queued spawn stays queued, and a spawner waiting on its spawns stays waiting. On the
 next pass the spawner whose spawns have all ended is resumed with their results, and queued spawns start before new
-work items.
+work items at stations of equal priority.
 
 ### Spawned questions
 

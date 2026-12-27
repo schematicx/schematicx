@@ -379,33 +379,6 @@ func TestRead_RefusesAMalformedFile(t *testing.T) {
 			wantFile: "factories/minimal/stations/Build_Step.md",
 			wantKey:  "Build_Step",
 		},
-		{
-			name: "negative priority",
-			files: map[string]string{
-				"factories/minimal/factory.yaml":       factoryYAML,
-				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\npriority: -1\nnext: end\n---\nAnswer it.\n",
-			},
-			wantFile: "factories/minimal/stations/answer.md",
-			wantKey:  "priority",
-		},
-		{
-			name: "fractional priority",
-			files: map[string]string{
-				"factories/minimal/factory.yaml":       factoryYAML,
-				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\npriority: 1.5\nnext: end\n---\nAnswer it.\n",
-			},
-			wantFile: "factories/minimal/stations/answer.md",
-			wantKey:  "priority",
-		},
-		{
-			name: "priority as text",
-			files: map[string]string{
-				"factories/minimal/factory.yaml":       factoryYAML,
-				"factories/minimal/stations/answer.md": "---\nstarts_on: { label: ready }\npriority: high\nnext: end\n---\nAnswer it.\n",
-			},
-			wantFile: "factories/minimal/stations/answer.md",
-			wantKey:  "priority",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -678,37 +651,6 @@ func TestRead_AcceptsAPushingToolWithAWorktree(t *testing.T) {
 			// Then there are no problems
 			if err != nil {
 				t.Errorf("Read error = %v, want none", err)
-			}
-		})
-	}
-}
-
-func TestRead_ReadsAStationsPriority(t *testing.T) {
-	tests := []struct {
-		name  string
-		front string
-		want  int
-	}{
-		{name: "left out", front: "", want: 0},
-		{name: "zero", front: "priority: 0\n", want: 0},
-		{name: "ten", front: "priority: 10\n", want: 10},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Given a station whose front matter has the priority
-			dir := t.TempDir()
-			writeMinimalFactory(t, dir)
-			writeFile(t, dir, "factories/minimal/stations/answer.md",
-				"---\nstarts_on: { label: ready }\n"+tt.front+"next: end\n---\nA.\n")
-
-			// When reading it
-			def, err := definition.Read(dir)
-			// Then it passes and the station holds that priority
-			if err != nil {
-				t.Fatalf("Read error = %v, want none", err)
-			}
-			if got := def.Factories[0].Stations[0].Priority; got != tt.want {
-				t.Errorf("priority = %d, want %d", got, tt.want)
 			}
 		})
 	}

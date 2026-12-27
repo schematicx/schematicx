@@ -87,6 +87,26 @@ func TestRunOnce_StartsTheOldestWorkItemFirstWithoutPriorities(t *testing.T) {
 	}
 }
 
+func TestRunOnce_KeepsAStationsPriorityAfterItsFactoryChangesLetter(t *testing.T) {
+	t.Parallel()
+
+	// Given max_working 1, G-1 at implement and newer G-2 at merge with priority 10, after which the factory's letter
+	// changes to H in the held definition
+	f := newPriorityFixture(t, 10)
+	f.runner.Definition.Current().Factories[0].Letter = "H"
+	order := orderLoggingClaude(t, f.runner)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-2 still starts first, with its station's priority
+	if diff := cmp.Diff("start G-2\nend G-2\nstart G-1\nend G-1\n", order()); diff != "" {
+		t.Errorf("run order (-want +got):\n%s", diff)
+	}
+}
+
 func TestRunOnce_FollowsAPriorityChangedWhileTheVisitsWait(t *testing.T) {
 	t.Parallel()
 
@@ -271,16 +291,21 @@ func TestRunOnce_OrdersARepliedAgentAndAVisitByTheirStationsPriority(t *testing.
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		mergePriority int
-		want          string
+		name              string
+		implementPriority int
+		mergePriority     int
+		want              string
 	}{
 		{
-			"a priority 10 visit starts before a replied agent at a station without one", 10,
+			"a priority 10 visit starts before a replied agent at a station without one", 0, 10,
 			"start G-2\nend G-2\nstart G-1\nend G-1\n",
 		},
 		{
-			"without priorities the replied agent starts before the visit", 0,
+			"a replied agent at a priority 10 station starts before a priority 5 visit", 10, 5,
+			"start G-1\nend G-1\nstart G-2\nend G-2\n",
+		},
+		{
+			"without priorities the replied agent starts before the visit", 0, 0,
 			"start G-1\nend G-1\nstart G-2\nend G-2\n",
 		},
 	}
@@ -288,13 +313,14 @@ func TestRunOnce_OrdersARepliedAgentAndAVisitByTheirStationsPriority(t *testing.
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Given max_working 1, G-1's agent at implement replied to, and G-2 waiting at merge with the case's priority
+			// Given max_working 1, G-1's agent at implement replied to, and G-2 waiting at merge, with the case's priorities
 			f := newFixture(t, "")
 			f.runner.MaxWorking = 1
 			withAskPerson(f)
 			factory := &f.runner.Definition.Current().Factories[0]
 			merge := factory.Stations[0]
 			merge.Name, merge.StartsOn, merge.Priority = "merge", definition.StartsOn{}, tt.mergePriority
+			factory.Stations[0].Priority = tt.implementPriority
 			factory.Stations = append(factory.Stations, merge)
 			resumableClaude(t, f.runner, "finish_ok")
 			parkG1(t, f)

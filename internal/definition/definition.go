@@ -39,6 +39,10 @@ type Factory struct {
 	Stations          []Station `yaml:"-"`
 }
 
+// MaxPriority is the largest station priority: the largest integer a JSON number, and so the definition editor, keeps
+// exactly.
+const MaxPriority int64 = 1<<53 - 1
+
 // Station is one stations/<name>.md file: its front matter and the prompt after it.
 type Station struct {
 	Name     string   `yaml:"-"`
@@ -56,7 +60,7 @@ type Station struct {
 	ProviderSet bool          `yaml:"-"`
 	TimeLimit   time.Duration `yaml:"time_limit"`
 	MaxVisits   int           `yaml:"max_visits"`
-	// Priority is a whole number, 0 or higher and 0 when left out; a waiting visit at a higher one starts first.
+	// Priority is a whole number from 0 to MaxPriority, 0 when left out; a waiting visit at a higher one starts first.
 	Priority int `yaml:"priority"`
 	// Skip, when set, passes over the station for a work item a finish sends there while its conditions hold.
 	Skip   *Skip  `yaml:"skip"`
@@ -433,6 +437,9 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkPostsAs(file, station)
 		if station.Priority < 0 {
 			r.add(file, "priority", fmt.Sprintf("priority %d is negative, it is a whole number 0 or higher", station.Priority))
+		}
+		if int64(station.Priority) > MaxPriority {
+			r.add(file, "priority", fmt.Sprintf("priority %d is above the largest, %d", station.Priority, MaxPriority))
 		}
 		keys, requires := conditions(station)
 		for i, key := range keys {

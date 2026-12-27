@@ -419,9 +419,10 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs every work item that has never had a run or has a queued one, oldest first and at most MaxWorking at
-// once, and returns when they have all ended and the PRs they ended are measured. A run that cannot start or fails is
-// stored as failed; only a failing store ends RunOnce early, after the runs already going have ended.
+// RunOnce runs every work item that has never had a run or has a queued one, at most MaxWorking at once, highest
+// station priority first and oldest work item first among equal ones, and returns when they have all ended and the PRs
+// they ended are measured. A run that cannot start or fails is stored as failed;
+// only a failing store ends RunOnce early, after the runs already going have ended.
 func (r *Runner) RunOnce(ctx context.Context) error {
 	var runs sync.WaitGroup
 	var mu sync.Mutex
@@ -475,7 +476,7 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 	}
 	priority := stationPriorities(*r.Definition.Current())
 	slices.SortStableFunc(starts, func(a, b waitingStart) int {
-		return cmp.Compare(priority(b.letter, b.station), priority(a.letter, a.station))
+		return cmp.Compare(priority(b.factory, b.station), priority(a.factory, a.station))
 	})
 	for _, w := range starts {
 		if r.workingCount() >= r.maxWorking() {
@@ -508,8 +509,8 @@ const (
 
 // waitingStart is one run waiting for a free place: the station whose priority it starts with and how it starts.
 type waitingStart struct {
-	letter, station string
-	start           func() (startOutcome, error)
+	factory, station string
+	start            func() (startOutcome, error)
 }
 
 // waitingStarts lists every run waiting for a free place in the order equal priorities start in: replied runs,
@@ -533,22 +534,22 @@ func (r *Runner) waitingStarts(ctx context.Context, runs *sync.WaitGroup, failed
 	}
 	starts := make([]waitingStart, 0, len(replied)+len(spawners)+len(spawns)+len(items))
 	for _, rr := range replied {
-		starts = append(starts, waitingStart{rr.Item.Letter, runStation(rr.Item, rr.Spawn), func() (startOutcome, error) {
+		starts = append(starts, waitingStart{rr.Item.Factory, runStation(rr.Item, rr.Spawn), func() (startOutcome, error) {
 			return r.startReplied(ctx, rr, runs, failed)
 		}})
 	}
 	for _, ws := range spawners {
-		starts = append(starts, waitingStart{ws.Item.Letter, runStation(ws.Item, ws.Spawn), func() (startOutcome, error) {
+		starts = append(starts, waitingStart{ws.Item.Factory, runStation(ws.Item, ws.Spawn), func() (startOutcome, error) {
 			return r.startCollecting(ctx, ws, runs, failed)
 		}})
 	}
 	for _, sp := range spawns {
-		starts = append(starts, waitingStart{sp.Item.Letter, sp.Station, func() (startOutcome, error) {
+		starts = append(starts, waitingStart{sp.Item.Factory, sp.Station, func() (startOutcome, error) {
 			return r.startQueuedSpawn(ctx, sp, runs, failed)
 		}})
 	}
 	for _, w := range items {
-		starts = append(starts, waitingStart{w.Letter, w.Station, func() (startOutcome, error) {
+		starts = append(starts, waitingStart{w.Factory, w.Station, func() (startOutcome, error) {
 			return r.startVisit(ctx, w, runs, failed)
 		}})
 	}
@@ -649,18 +650,18 @@ func (r *Runner) startVisit(ctx context.Context, w workitem.WorkItem, runs *sync
 	return started, nil
 }
 
-// stationPriorities returns the priority of a station of the factory with a letter in def; a station or factory def no
+// stationPriorities returns the priority of a station of the factory with a key in def; a station or factory def no
 // longer has counts as 0.
-func stationPriorities(def definition.Definition) func(letter, station string) int {
-	type place struct{ letter, station string }
+func stationPriorities(def definition.Definition) func(factory, station string) int {
+	type place struct{ factory, station string }
 	priorities := map[place]int{}
 	for _, f := range def.Factories {
 		for _, st := range f.Stations {
-			priorities[place{strings.ToUpper(f.Letter), st.Name}] = st.Priority
+			priorities[place{f.Key, st.Name}] = st.Priority
 		}
 	}
-	return func(letter, station string) int {
-		return priorities[place{strings.ToUpper(letter), station}]
+	return func(factory, station string) int {
+		return priorities[place{factory, station}]
 	}
 }
 
