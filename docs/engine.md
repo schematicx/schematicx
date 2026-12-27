@@ -575,8 +575,12 @@ GitHub never ran the checks on the updated branch. Otherwise the next `merge_pr`
 pinned to the updated head and the check gate judges that head's checks; a base that moved again during the hold reads
 `behind` once more and leads to another update and hold. A merged or closed PR settles the hold as any other. A merge
 GitHub refuses with 405 because the head branch is not up to date updates nothing in that call: GitHub's merge state may
-still be the one from before the base moved, so `merge_pr` ends the run held for the PR's mergeability as the
-mergeability gate does, and the next `merge_pr` starts over with a fresh read, where `behind` leads to an update.
+still be the one from before the base moved, so `merge_pr` ends the run held for the PR's mergeability, its finish
+short `waits for merge state after refusal`. That hold settles as the mergeability gate's does, and the next
+`merge_pr` starts over with a fresh read, where `behind` leads to an update. An earlier mergeability hold that settled
+unreported does not fail this hold, as GitHub has reported the merge state since. Such refusals are bounded: when the
+last three ended runs at the station are holds after one, passing over holds for the mergeability or the checks, the
+next refusal fails the run, saying GitHub refused the merge as not up to date four times in a row.
 
 GitHub's refusals of the update each end differently. A 422 saying the expected head SHA does not match means a push
 came in between the read and the update; GitHub left the push as it was, since the update was pinned to the head read.
@@ -591,7 +595,8 @@ refused the update: <status> <message>`, and an update that gets no answer withi
 `merge_pr` reads the PR afresh. Updates are bounded: when the last three ended runs at the station are update holds in a
 row, the next `merge_pr` that finds the PR behind fails the run rather than update a fourth time, saying the base moved
 three times in a row while the checks ran. A hold for the PR's mergeability or for its checks between them keeps the
-count; any other run, such as one at the station before, starts the count again.
+count, as does a hold after a merge refused as not up to date; any other run, such as one at the station before,
+starts the count again.
 
 `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a station
 can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a

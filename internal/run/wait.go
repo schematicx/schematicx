@@ -239,8 +239,8 @@ func (r *Runner) threadsOpen(ctx context.Context, w Wait, trust *github.Trust) (
 }
 
 // settled reports whether GitHub has finished with w's PR as read in pr, with the settled event. A hold for its
-// mergeability is over once GitHub has worked that out, or, marked unreported, once mergeStateWaitLimit has passed since
-// the hold began. A hold after a branch update, or after a push that raced one, is over as newHeadSettled says. Any
+// mergeability, also after a merge GitHub refused as not up to date, is over once GitHub has worked that out, or,
+// marked unreported, once mergeStateWaitLimit has passed since the hold began. A hold after a branch update, or after a push that raced one, is over as newHeadSettled says. Any
 // other is over once no check on the PR's head still runs. A failed read is not settled.
 func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
 	event := r.event(EventSettled, w)
@@ -251,7 +251,7 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 	}
 	if i := slices.IndexFunc(runs, func(h Run) bool { return h.ID == w.RunID }); i >= 0 {
 		switch held := runs[i]; {
-		case isMergeStateHold(held, w.Item.Station):
+		case isMergeStateHold(held, w.Item.Station) || isOutOfDateHold(held, w.Item.Station):
 			if !mergeStateUnknown(pr) {
 				return event, true
 			}

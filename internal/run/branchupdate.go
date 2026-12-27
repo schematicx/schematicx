@@ -125,22 +125,31 @@ func isPushedHeadHold(r Run, station string) bool {
 }
 
 // branchUpdatesInARow is how many of the latest ended main-line runs of the work item, counted back from the newest,
-// are holds after a branch update at this station, passing over holds for the merge state; any other run, such as one
-// at the station before, ends the count.
+// are holds after a branch update at this station, passing over holds for the merge state, also after a merge GitHub
+// refused as not up to date, and for checks.
 func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
+	// GitHub often reports the mergeability as unknown after the base moves, and a check can register after an update
+	// hold settled, so such holds keep the count.
+	return s.holdsInARow(ctx, isBranchUpdateHold, isMergeStateHold, isOutOfDateHold, isChecksHold)
+}
+
+// holdsInARow is how many of the latest ended main-line runs of the work item, counted back from the newest, are holds
+// that counted accepts at this station, passing over those that one of passed accepts; any other run, such as one at
+// the station before, ends the count.
+func (s ToolSet) holdsInARow(ctx context.Context, counted func(Run, string) bool,
+	passed ...func(Run, string) bool,
+) (int, error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return 0, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
 	n := 0
 	for _, prev := range slices.Backward(runs) {
-		// GitHub often reports the mergeability as unknown after the base moves, and a check can register after an
-		// update hold settled, so such holds keep the count.
-		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() || isMergeStateHold(prev, s.station.Name) ||
-			isChecksHold(prev, s.station.Name) {
+		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() ||
+			slices.ContainsFunc(passed, func(p func(Run, string) bool) bool { return p(prev, s.station.Name) }) {
 			continue
 		}
-		if !isBranchUpdateHold(prev, s.station.Name) {
+		if !counted(prev, s.station.Name) {
 			break
 		}
 		n++

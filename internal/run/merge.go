@@ -324,7 +324,7 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		}
 		// GitHub's merge state may still predate the base's move, so the next merge_pr starts over with a fresh read.
 		if headOutOfDate(answer) {
-			return s.holdForMergeState(ctx, context.WithoutCancel(ctx), number)
+			return s.holdAfterOutOfDate(ctx, number)
 		}
 		refusal = mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
 			answer.Status, strings.TrimSuffix(answer.Message, ".")))
@@ -547,7 +547,7 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
 	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r Run) bool {
-		return isMergeStateHold(r, s.station.Name)
+		return isMergeStateHold(r, s.station.Name) || isOutOfDateHold(r, s.station.Name)
 	})
 	if err != nil {
 		return ToolResult{}, err
@@ -564,6 +564,41 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 	}
 	return s.holdUntilSettled(ctx, fmt.Sprintf("GitHub has not yet worked out whether pull request #%d can merge",
 		number), mergeStateHoldShort), nil
+}
+
+// outOfDateHoldShort is the finish short of a run held after GitHub refused the merge because the head branch is not
+// up to date. It waits as a merge-state hold does, and is told apart so that such refusals in a row are bounded.
+const outOfDateHoldShort = "waits for merge state after refusal"
+
+func isOutOfDateHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == outOfDateHoldShort
+}
+
+// maxOutOfDateRefusals is how many merges in a row GitHub may refuse as not up to date before merge_pr fails the run,
+// so a merge state GitHub keeps reporting as clean does not start agent runs forever.
+const maxOutOfDateRefusals = 3
+
+// holdAfterOutOfDate holds the work item until GitHub has worked out whether PR number, whose merge it just refused as
+// not up to date, can merge, or fails the run when it refused the last maxOutOfDateRefusals merges in a row too.
+func (s ToolSet) holdAfterOutOfDate(ctx context.Context, number int) (ToolResult, error) {
+	// ctx may be merge_pr's spent time budget; this local read must still run.
+	refusals, err := s.holdsInARow(context.WithoutCancel(ctx), isOutOfDateHold, isMergeStateHold, isChecksHold)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if refusals >= maxOutOfDateRefusals {
+		reason := fmt.Sprintf("GitHub refused to merge pull request #%d as not up to date with its base %d times in "+
+			"a row, though it then reported it could merge", number, refusals+1)
+		box, ok := s.runner.finishBox(s.run.ID)
+		if !ok || !box.fail(reason) {
+			return runEnded, nil
+		}
+		return refused(reason + ", so the run has failed and nothing was merged. Stop now: end your turn without " +
+			"another tool call."), nil
+	}
+	return s.holdUntilSettled(ctx, fmt.Sprintf("GitHub refused to merge pull request #%d as its branch is not up to "+
+		"date with its base; merge_pr reads it afresh once GitHub has worked out whether it can merge", number),
+		outOfDateHoldShort), nil
 }
 
 // unreportedHold reports whether the latest ended main-line run among runs is a hold that isHold accepts whose wait

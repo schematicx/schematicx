@@ -15,6 +15,12 @@ const updateHold = "pull request #5 was behind its base, so merge_pr had GitHub 
 	"new head have to finish first. The run is over and the work item waits until GitHub has finished, then merge " +
 	"runs again: end your turn without another tool call. Do not work around this."
 
+// outOfDateHold is merge_pr's answer once GitHub refused to merge PR #5 as not up to date with its base.
+const outOfDateHold = "GitHub refused to merge pull request #5 as its branch is not up to date with its base; " +
+	"merge_pr reads it afresh once GitHub has worked out whether it can merge. The run is over and the work item " +
+	"waits until GitHub has finished, then merge runs again: end your turn without another tool call. Do not work " +
+	"around this."
+
 // behindPull is PR #5 open at head abc, mergeable but behind its base.
 func behindPull() map[string]any {
 	pr := mergePull(branch, "open", false)
@@ -240,13 +246,64 @@ func TestMergePR_HoldsForTheMergeStateWithoutAnUpdateWhenGitHubRefusesTheMergeAs
 	answer := mergeRunOnce(t, f)
 
 	// Then no update was asked, and G-1 is held at implement for the merge state
-	if !answer.IsError || answer.Content[0].Text != mergeStateHold {
-		t.Errorf("answer = %+v, want the error %q", answer, mergeStateHold)
+	if !answer.IsError || answer.Content[0].Text != outOfDateHold {
+		t.Errorf("answer = %+v, want the error %q", answer, outOfDateHold)
 	}
 	if len(gh.updatesAsked()) != 0 {
 		t.Errorf("updates asked = %v, want none", gh.updatesAsked())
 	}
 	assertHeldForSettled(t, f)
+}
+
+func TestMergePR_HoldsAfterANotUpToDateRefusalThatFollowsAnUnreportedMergeStateHold(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held for PR #5's merge state until the hold settled unreported, then PR #5 reading clean, and GitHub
+	// refusing its merge as the head branch is not up to date
+	gh := &mergeGitHub{merges: []mergeReply{{http.StatusMethodNotAllowed, "Head branch is not up to date with the base branch"}}}
+	f := unknownMergeStateFixture(t, gh)
+	mergeRunOnce(t, f)
+	advanceClock(f, 11*time.Minute)
+	checkWaits(t, f.runner)
+	gh.setPull(mergePull(branch, "open", false))
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then G-1 is held at implement for the merge state rather than failed
+	if !answer.IsError || answer.Content[0].Text != outOfDateHold {
+		t.Errorf("answer = %+v, want the error %q", answer, outOfDateHold)
+	}
+	assertHeldForSettled(t, f)
+}
+
+func TestMergePR_FailsTheRunAfterGitHubRefusedTheMergeAsNotUpToDateThreeTimesInARow(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 reading clean, whose merge GitHub refused as not up to date three times in a row, each hold settling
+	// at once on the clean read
+	gh := &mergeGitHub{merges: []mergeReply{{http.StatusMethodNotAllowed, "Head branch is not up to date with the base branch"}}}
+	f := queuedChecksFixture(t, gh)
+	for range 3 {
+		mergeRunOnce(t, f)
+		checkWaits(t, f.runner)
+	}
+
+	// When G-1's next agent calls merge_pr and GitHub refuses the merge again
+	answer := mergeRunOnce(t, f)
+
+	// Then the run failed naming the refusals, after four merges asked
+	want := "GitHub refused to merge pull request #5 as not up to date with its base 4 times in a row, though it " +
+		"then reported it could merge"
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
+	}
+	if !answer.IsError {
+		t.Errorf("answer = %+v, want an error", answer)
+	}
+	if n := len(gh.mergesAsked()); n != 4 {
+		t.Errorf("merges asked = %v, want four", gh.mergesAsked())
+	}
 }
 
 func TestMergePR_UpdatesTheBranchOnTheNextCallAfterGitHubRefusedTheMergeAsNotUpToDate(t *testing.T) {
