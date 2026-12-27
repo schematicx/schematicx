@@ -180,6 +180,8 @@ func recordSize(t *testing.T, f fixture, repo string, number int, mergedAt time.
 }
 
 func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 of gizmo with a failed build, its retry and a review, whose PR #12 is squash-merged on origin's main
 	// and measured there
 	f := newServerWith(t, usageSettings)
@@ -205,6 +207,8 @@ func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t 
 }
 
 func TestUsage_ListsAPRWithoutAWorkItemWithNullRefAndFactoryAndNoTokens(t *testing.T) {
+	t.Parallel()
+
 	// Given a stored size of acme/widgets#12, which no work item has
 	f := newServerWith(t, usageSettings)
 	recordSize(t, f, "acme/widgets", 12, start)
@@ -232,6 +236,8 @@ func TestUsage_ListsAPRWithoutAWorkItemWithNullRefAndFactoryAndNoTokens(t *testi
 }
 
 func TestUsage_ListsThePRsMergedFromFromUpToButNotAtTo(t *testing.T) {
+	t.Parallel()
+
 	// Given PRs #1, #2 and #3 merged at 21:00, 22:00 and 23:00 UTC
 	f := newServerWith(t, usageSettings)
 	day := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
@@ -249,6 +255,8 @@ func TestUsage_ListsThePRsMergedFromFromUpToButNotAtTo(t *testing.T) {
 }
 
 func TestUsage_ListsNoneWhenFromEqualsTo(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #1 merged at 22:00 UTC
 	f := newServerWith(t, usageSettings)
 	recordSize(t, f, "acme/widgets", 1, time.Date(2026, 12, 6, 22, 0, 0, 0, time.UTC))
@@ -263,6 +271,8 @@ func TestUsage_ListsNoneWhenFromEqualsTo(t *testing.T) {
 }
 
 func TestUsage_ListsNoneWhenFromEqualsToAtTheZeroTime(t *testing.T) {
+	t.Parallel()
+
 	// Given PR #1 merged at 22:00 UTC
 	f := newServerWith(t, usageSettings)
 	recordSize(t, f, "acme/widgets", 1, time.Date(2026, 12, 6, 22, 0, 0, 0, time.UTC))
@@ -277,6 +287,8 @@ func TestUsage_ListsNoneWhenFromEqualsToAtTheZeroTime(t *testing.T) {
 }
 
 func TestUsage_ListsOnlyThePRsOfTheConfiguredReposInAnyLetterCase(t *testing.T) {
+	t.Parallel()
+
 	// Given PRs of ACME/Widgets, acme/gadgets and acme/other, merged in that order, the last not in the config
 	f := newServerWith(t, usageSettings)
 	recordSize(t, f, "ACME/Widgets", 1, start)
@@ -293,6 +305,8 @@ func TestUsage_ListsOnlyThePRsOfTheConfiguredReposInAnyLetterCase(t *testing.T) 
 }
 
 func TestUsage_ListsTheFactoriesByKeyWithTheirStationsInRouteOrder(t *testing.T) {
+	t.Parallel()
+
 	// Given zeta and gizmo, gizmo's review listed before build, which starts and leads to review
 	f := newServerWith(t, usageSettings)
 
@@ -310,6 +324,7 @@ func TestUsage_ListsTheFactoriesByKeyWithTheirStationsInRouteOrder(t *testing.T)
 }
 
 func TestUsage_AnswersABadRangeWith400(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		query string
@@ -325,6 +340,8 @@ func TestUsage_AnswersABadRangeWith400(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a session
 			f := newServerWith(t, usageSettings)
 

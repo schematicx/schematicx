@@ -11,6 +11,7 @@ import (
 )
 
 func TestGetWorkItem_SendsTheSamePullRequestsAsTheList(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		merged bool
@@ -20,6 +21,8 @@ func TestGetWorkItem_SendsTheSamePullRequestsAsTheList(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given G-1 with PR #12 read from GitHub as Fix crash, +214 -38, recorded as merged or not
 			f := newServer(t)
 			runID := insertRunningRun(t, f)
@@ -67,6 +70,8 @@ func TestGetWorkItem_SendsTheSamePullRequestsAsTheList(t *testing.T) {
 }
 
 func TestGetWorkItem_OmitsPullRequestsWhenNoPRIsStored(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and G-1 without a PR
 	f := newServer(t)
 	insertRunningRun(t, f)

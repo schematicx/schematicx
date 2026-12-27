@@ -32,9 +32,7 @@ type factoryStationsResponse struct {
 // copyFullExample copies examples/full into a new folder and returns it, outside any git work tree above it.
 func copyFullExample(t *testing.T) string {
 	t.Helper()
-	parent := t.TempDir()
-	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(parent))
-	dir := filepath.Join(parent, "definition")
+	dir := filepath.Join(t.TempDir(), "definition")
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "examples", "full"))); err != nil {
 		t.Fatalf("copy examples/full: %v", err)
 	}
@@ -90,6 +88,8 @@ func gitRepoWithOrigin(t *testing.T, dir, origin string) {
 }
 
 func TestFactoryStations_ListsEveryStationFileInFileNameOrderWithItsPath(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newStationsServer(t, copyFullExample(t))
 
@@ -116,6 +116,8 @@ func TestFactoryStations_ListsEveryStationFileInFileNameOrderWithItsPath(t *test
 }
 
 func TestFactoryStations_AnswersTheFileAsRawAndTheTextAfterTheFrontMatterAsPrompt(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	dir := copyFullExample(t)
 	f := newStationsServer(t, dir)
@@ -139,6 +141,8 @@ func TestFactoryStations_AnswersTheFileAsRawAndTheTextAfterTheFrontMatterAsPromp
 }
 
 func TestFactoryStations_KeepsTheFrontMattersKeyOrderListsAndMaps(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newStationsServer(t, copyFullExample(t))
 
@@ -154,6 +158,8 @@ func TestFactoryStations_KeepsTheFrontMattersKeyOrderListsAndMaps(t *testing.T) 
 }
 
 func TestFactoryStations_AnswersOnlyTheNamedFactorysStations(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example with a second factory, assembly, holding one station
 	dir := copyFullExample(t)
 	stations := filepath.Join(dir, "factories", "assembly", "stations")
@@ -185,6 +191,8 @@ func TestFactoryStations_AnswersOnlyTheNamedFactorysStations(t *testing.T) {
 }
 
 func TestFactoryStations_AnswersNotFoundForAnUnknownFactory(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example
 	f := newStationsServer(t, copyFullExample(t))
 
@@ -198,6 +206,8 @@ func TestFactoryStations_AnswersNotFoundForAnUnknownFactory(t *testing.T) {
 }
 
 func TestFactoryStations_SavesByPullRequestOnlyInACloneOfAGitHubRepository(t *testing.T) {
+	t.Parallel()
+
 	cases := map[string]struct {
 		origin string
 		want   string
@@ -209,6 +219,8 @@ func TestFactoryStations_SavesByPullRequestOnlyInACloneOfAGitHubRepository(t *te
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given a session and a copy of the full example, in a git repository with origin when there is one
 			dir := copyFullExample(t)
 			if c.origin != "" {
@@ -228,6 +240,8 @@ func TestFactoryStations_SavesByPullRequestOnlyInACloneOfAGitHubRepository(t *te
 }
 
 func TestFactoryStations_AnswersTheFactorysModel(t *testing.T) {
+	t.Parallel()
+
 	// Given a session and a copy of the full example, whose factory.yaml sets model claude-sonnet-5-5
 	f := newStationsServer(t, copyFullExample(t))
 
