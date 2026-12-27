@@ -203,16 +203,6 @@ type Ticket struct {
 	State     string
 }
 
-type TicketComment struct {
-	ID             int64
-	WorkItemID     int64
-	TicketKey      string
-	Kind           string
-	MarkdownSha256 string
-	PostedAt       string
-	SettledAt      sql.NullString
-}
-
 type VisitGrant struct {
 	ID      int64
 	RunID   int64

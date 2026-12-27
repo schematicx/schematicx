@@ -125,12 +125,11 @@ Two limits stay for now, until the first tracker that has them (#679): the engin
 number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
 skipped or merged sub-task still counts as pending at `finish`.
 
-Not every tracker can refuse a comment posted twice, so the engine keeps its own record of the comments it posted,
-one per kind and text per ticket per work item, and a retried post looks there first. Once the step a comment belongs
-to is done, such as closing a skipped sub-issue, its record is settled: a skip after a person reopened the sub-issue
-posts its reason again, even the same one. When the tracker took a comment but the engine could not record it, a retry
-may post it again: a double comment is better than a lost one. A listing
-such as Started or List may miss a very recent change, so a ticket left out of one is looked for again in the next.
+The engine keeps no record of the comments it posted. Each skip of a sub-issue posts its reason and then closes the
+sub-issue, so a skip after a person reopened it posts its reason again, even the same one, and a skip tried again after
+the closing failed posts it again too: a double comment is better than a lost one.
+
+A listing such as Started or List may miss a very recent change, so a ticket left out of one is looked for again in the next.
 
 A work item a station's schedule started has no ticket: no ticket is read, no state set and nothing commented.
 

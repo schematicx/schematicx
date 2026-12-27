@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -214,12 +213,11 @@ func TestSkipSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 	}
 }
 
-// refusingTracker is the memory tracker, except that it refuses the next refuseComments comments and refuseStates
-// state changes.
+// refusingTracker is the memory tracker, except that it refuses the next refuseComments comments.
 type refusingTracker struct {
 	*trackertest.Memory
-	mu                           sync.Mutex
-	refuseComments, refuseStates int
+	mu             sync.Mutex
+	refuseComments int
 }
 
 func (tr *refusingTracker) Comment(ctx context.Context, key, markdown string) error {
@@ -231,17 +229,6 @@ func (tr *refusingTracker) Comment(ctx context.Context, key, markdown string) er
 		return errors.New("comment refused")
 	}
 	return tr.Memory.Comment(ctx, key, markdown)
-}
-
-func (tr *refusingTracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
-	tr.mu.Lock()
-	refuse := tr.refuseStates > 0
-	tr.refuseStates--
-	tr.mu.Unlock()
-	if refuse {
-		return errors.New("state refused")
-	}
-	return tr.Memory.SetState(ctx, key, change)
 }
 
 // memorySkipFixture is skipFixture with its tickets in tr: acme/widgets#7 with the open sub-task #8.
@@ -258,33 +245,6 @@ func memorySkipFixture(t *testing.T, tr *refusingTracker) fixture {
 	}
 	f.runner.Tickets = tr
 	return f
-}
-
-func TestSkipSubissue_ARetryAfterClosingFailedDoesNotCommentAgain(t *testing.T) {
-	// Given acme/widgets#7 with open sub-task #8 in a tracker that refuses the first state change
-	tracker := &refusingTracker{refuseStates: 1}
-	f := memorySkipFixture(t, tracker)
-	dir := t.TempDir()
-
-	// When the agent skips #8, which fails at closing it, then skips it again
-	skipSubissueRun(t, f,
-		skipCall(dir, "first", "skip_subissue", skipArgs(8, "not needed")),
-		skipCall(dir, "second", "skip_subissue", skipArgs(8, "not needed")))
-
-	// Then the second skip is accepted, and #8 got exactly one comment and is done
-	if first := readToolAnswer(t, filepath.Join(dir, "first")); !first.IsError {
-		t.Fatalf("first skip_subissue = %+v, want it refused at closing", first)
-	}
-	if second := readToolAnswer(t, filepath.Join(dir, "second")); second.IsError {
-		t.Errorf("second skip_subissue = %+v, want it accepted", second)
-	}
-	want := []string{"Skipped: not needed\n\n<!-- schematicx kind=skip ref=G-1 -->"}
-	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
-		t.Errorf("comments on #8 (-want +got):\n%s", diff)
-	}
-	if got, err := tracker.Read(t.Context(), "acme/widgets#8"); err != nil || got.State != ticket.Done {
-		t.Errorf("Read #8 = %+v, %v; want it done", got, err)
-	}
 }
 
 func TestSkipSubissue_ACommentTheTrackerRefusedIsPostedByTheNextSkip(t *testing.T) {
@@ -365,76 +325,6 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsTheSameReasonAgai
 		"Skipped: covered by #9\n\n<!-- schematicx kind=skip ref=G-1 -->",
 		"Skipped: covered by #9\n\n<!-- schematicx kind=skip ref=G-1 -->",
 	}
-	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
-		t.Errorf("comments on #8 (-want +got):\n%s", diff)
-	}
-}
-
-// lookupGatedStore is the run store, except that it counts the lookups of posted ticket comments, closing second once
-// the second has read the store.
-type lookupGatedStore struct {
-	run.Store
-	mu      sync.Mutex
-	lookups int
-	second  chan struct{}
-}
-
-func (s *lookupGatedStore) TicketCommentPosted(ctx context.Context, runID int64, key, kind, markdown string) (
-	bool, error,
-) {
-	posted, err := s.Store.TicketCommentPosted(ctx, runID, key, kind, markdown)
-	s.mu.Lock()
-	s.lookups++
-	if s.lookups == 2 {
-		close(s.second)
-	}
-	s.mu.Unlock()
-	return posted, err
-}
-
-// overlapTracker is the memory tracker, except that a comment waits for overlap to close, or for a second at most when
-// nothing overlaps it.
-type overlapTracker struct {
-	*trackertest.Memory
-	overlap chan struct{}
-}
-
-func (tr *overlapTracker) Comment(ctx context.Context, key, markdown string) error {
-	select {
-	case <-tr.overlap:
-	case <-time.After(time.Second):
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return tr.Memory.Comment(ctx, key, markdown)
-}
-
-func TestSkipSubissue_TwoOverlappingSkipsWithTheSameReasonCommentOnce(t *testing.T) {
-	// Given acme/widgets#7 with open sub-task #8, in a tracker whose comment waits for a second skip to look up the
-	// comments posted
-	f := skipFixture(t, newSubIssuesGitHub())
-	gate := &lookupGatedStore{Store: f.runner.Store, second: make(chan struct{})}
-	f.runner.Store = gate
-	tracker := &overlapTracker{Memory: &trackertest.Memory{}, overlap: gate.second}
-	if err := tracker.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo},
-		nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := tracker.PutSubTask("acme/widgets#7",
-		ticket.Ticket{Key: "acme/widgets#8", Title: "Add the label", State: ticket.ToDo}); err != nil {
-		t.Fatal(err)
-	}
-	f.runner.Tickets = tracker
-	dir := t.TempDir()
-
-	// When the agent skips #8 twice at once with the same reason
-	skipSubissueRun(t, f,
-		skipCall(dir, "first", "skip_subissue", skipArgs(8, "not needed"))+" &",
-		skipCall(dir, "second", "skip_subissue", skipArgs(8, "not needed"))+" &",
-		"wait")
-
-	// Then #8 got the comment once
-	want := []string{"Skipped: not needed\n\n<!-- schematicx kind=skip ref=G-1 -->"}
 	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
 		t.Errorf("comments on #8 (-want +got):\n%s", diff)
 	}
