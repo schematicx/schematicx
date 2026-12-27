@@ -647,10 +647,13 @@ conflict and mergeability gates and before the approval gate, `merge_pr` asks Gi
 (`PUT /repos/{repo}/pulls/{n}/update-branch`, pinned with `expected_head_sha` to the head it read), merges nothing, and
 on GitHub's 202 records that it requested the update, from that head, in a `{ event: "branch_updated", head }` entry and ends the run held
 for `pr_settled`, its finish short `waits for checks after update`. That hold judges the new head, not the old one: it
-settles once the PR's head is no longer the head it updated from, GitHub reports its mergeability, and the new head has
-checks of which none still runs. A new head without checks keeps waiting, as GitHub registers its check suites a little
-after the update; past 10 minutes the hold settles with `unreported: true` and the next `merge_pr` fails the run, saying
-it timed out waiting for GitHub after requesting the update, as which of them was missing is not recorded. It checks
+settles once the PR's head is no longer the head it updated from and the new head has checks of which none still runs.
+The 10 minutes only bound how long the new head, or its first check, may be missing: GitHub registers a new head's check
+suites a little after the update, so a missing head or a head without checks keeps waiting, and past 10 minutes the hold
+settles with `unreported: true` and the next `merge_pr` fails the run, saying it timed out waiting for GitHub after
+requesting the update, as which of them was missing is not recorded. Once the new head has checks, the hold waits for as
+long as they run, whatever the merge state reads. When they have ended with the merge state unknown, the hold settles,
+and the next `merge_pr` holds for the merge state as the mergeability gate does, with its own 10 minutes. It checks
 this after the PR's files and a known blocker such as a conflict, which still leads to the conflict exit, and before it
 can hold for an unknown merge state, so such a hold cannot take the timed-out hold's place. Otherwise the next `merge_pr` reads the PR afresh, so the merge is
 pinned to the updated head and the check gate judges that head's checks; a base that moved again during the hold reads
@@ -667,8 +670,9 @@ GitHub's refusals of the update each end differently. A 422 saying the expected 
 came in between the read and the update; GitHub left the push as it was, since the update was pinned to the head read.
 `merge_pr` then reads the PR again, merges nothing, and ends the run held for `pr_settled`, its finish short `waits for
 checks on pushed head`, so the next `merge_pr` judges every gate on the pushed head and pins its merge to it. That hold
-settles as an update hold does, once the pushed head has checks of which none runs, or, unreported, past 10 minutes,
-after which the next `merge_pr` fails the run. A 422 for a merge conflict, or a PR that GitHub reports `dirty` or not
+settles as an update hold does, once the pushed head has checks of which none runs, whatever the merge state reads;
+only a pushed head still without checks past 10 minutes settles it unreported, after which the next `merge_pr` fails
+the run. A 422 for a merge conflict, or a PR that GitHub reports `dirty` or not
 mergeable after the update, is refused with the conflict gate's wording, "it has conflicts with its base", so the
 station's rules send the work item where a conflict goes; an update hold that ends on a conflict settles with `{ event:
 "conflict" }`. Any other refusal (403, 404, another 422, a 5xx) is refused as `pull request #n was not updated: GitHub
