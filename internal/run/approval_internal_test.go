@@ -91,7 +91,7 @@ func TestVerdictOf_ApprovesOnlyATrustedApprovalOfTheHeadAndTellsChangesRequested
 			// Given reviews of a PR at head by alice and bob, trusted, mallory, not, and the token's login factory-bot
 
 			// When judging the verdict on the PR
-			got := verdictOf(tt.reviews, "head", trust.Trusted, trust.TokenLogin())
+			got := verdictOf(tt.reviews, "head", nil, trust.Trusted, trust.TokenLogin())
 
 			// Then the verdict is as the case says
 			if got != tt.want {
@@ -109,7 +109,7 @@ func TestVerdictOf_ExcludesNobodyByLoginWhileTheTokensLoginIsUnknown(t *testing.
 	trust := github.NewTrust("", []string{"alice"})
 
 	// When deciding whether it approves the PR
-	got := verdictOf(reviews, "head", trust.Trusted, trust.TokenLogin())
+	got := verdictOf(reviews, "head", nil, trust.Trusted, trust.TokenLogin())
 
 	// Then it does
 	if got != approvedAtHead {

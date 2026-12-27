@@ -174,7 +174,7 @@ func (r *Runner) approvalVerdict(ctx context.Context, w Wait, pr github.PullRequ
 		log.Error("read reviews of a waiting work item's PR", "err", err)
 		return EventData{}, false
 	}
-	verdict := verdictOf(reviews, pr.HeadSHA, r.personApproves(trust), trust.TokenLogin())
+	verdict := verdictOf(reviews, pr.HeadSHA, nil, r.personApproves(trust), trust.TokenLogin())
 	// Changes requested on an older commit settle nothing, so the hold waits for that reviewer's new review of the head.
 	if verdict == changesRequestedAtHead && backToOwnStation {
 		return r.event(EventChangesRequested, w), true
@@ -278,7 +278,7 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 func (r *Runner) updateSettled(ctx context.Context, w Wait, held Run, pr github.PullRequest, event EventData,
 	log *slog.Logger,
 ) (EventData, bool) {
-	from, err := r.updatedFrom(ctx, held.ID)
+	from, _, err := r.branchUpdate(ctx, held.ID)
 	if err != nil {
 		log.Error("read the head a waiting work item's PR was updated from", "err", err)
 		return EventData{}, false
@@ -302,14 +302,16 @@ func (r *Runner) updateSettled(ctx context.Context, w Wait, held Run, pr github.
 		return unreported, waitedOut
 	}
 	_, running := checkVerdict(checks)
+	event.Head = pr.HeadSHA
 	return event, len(running) == 0
 }
 
-// updatedFrom is the head of the latest branch update that run runID recorded, "" when it recorded none.
-func (r *Runner) updatedFrom(ctx context.Context, runID int64) (string, error) {
+// branchUpdate is the head the latest branch update that run runID recorded was from, and the head that update made
+// as the run's settled event records it; each is "" when the run recorded none.
+func (r *Runner) branchUpdate(ctx context.Context, runID int64) (from, made string, err error) {
 	entries, err := r.Store.RunEntries(ctx, runID)
 	if err != nil {
-		return "", fmt.Errorf("read the entries of run %d: %w", runID, err)
+		return "", "", fmt.Errorf("read the entries of run %d: %w", runID, err)
 	}
 	for _, e := range slices.Backward(entries) {
 		if e.Kind != KindEvent {
@@ -317,13 +319,18 @@ func (r *Runner) updatedFrom(ctx context.Context, runID int64) (string, error) {
 		}
 		var data EventData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
-			return "", fmt.Errorf("read the event of run %d: %w", runID, err)
+			return "", "", fmt.Errorf("read the event of run %d: %w", runID, err)
 		}
-		if data.Event == EventBranchUpdated {
-			return data.Head, nil
+		switch data.Event {
+		case EventSettled:
+			if made == "" {
+				made = data.Head
+			}
+		case EventBranchUpdated:
+			return data.Head, made, nil
 		}
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none
@@ -390,7 +397,10 @@ const (
 )
 
 // verdictOf judges the latest verdict of each login person passes but tokenLogin; a COMMENTED review replaces none.
-func verdictOf(reviews []github.Review, headSHA string, person func(login string) bool, tokenLogin string,
+// An approval of a commit in updatedFrom, the heads the factory's own branch updates led from to headSHA, counts as
+// one of headSHA; a request for changes counts on headSHA alone.
+func verdictOf(reviews []github.Review, headSHA string, updatedFrom []string, person func(login string) bool,
+	tokenLogin string,
 ) reviewVerdict {
 	latest := map[string]github.Review{}
 	for _, rv := range reviews {
@@ -409,7 +419,7 @@ func verdictOf(reviews []github.Review, headSHA string, person func(login string
 			return changesRequestedAtHead
 		case rv.State == reviewChangesRequested:
 			verdict = changesRequestedEarlier
-		case rv.CommitID == headSHA && verdict == notApproved:
+		case (rv.CommitID == headSHA || slices.Contains(updatedFrom, rv.CommitID)) && verdict == notApproved:
 			verdict = approvedAtHead
 		}
 	}

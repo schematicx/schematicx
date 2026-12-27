@@ -493,3 +493,94 @@ func TestMergePR_FailsTheRunAfterTheBaseMovedThreeTimesInARow(t *testing.T) {
 		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
 	}
 }
+
+// approvedBehindFixture is mergeApprovalFixture in a review: person_approval repo, with alice's approval of PR #5's
+// head abc and the PR behind its base.
+func approvedBehindFixture(t *testing.T) (fixture, *mergeGitHub) {
+	t.Helper()
+	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
+	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
+	gh.setPull(behindPull())
+	return f, gh
+}
+
+// updateAndSettle has G-1's agent call merge_pr on the behind PR #5, which updates it to upd1, and settles the hold
+// once the checks on upd1 passed.
+func updateAndSettle(t *testing.T, f fixture, gh *mergeGitHub) {
+	t.Helper()
+	mergeRunOnce(t, f)
+	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+	checkWaits(t, f.runner)
+}
+
+// assertHeldForApproval fails unless merge_pr answered approvalHold and G-1 is held at implement for person_approval
+// with nothing merged.
+func assertHeldForApproval(t *testing.T, f fixture, gh *mergeGitHub, answer toolAnswer) {
+	t.Helper()
+	if answer.IsError || answer.Content[0].Text != approvalHold {
+		t.Errorf("answer = %+v, want %q", answer, approvalHold)
+	}
+	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+		t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
+	}
+	if asked := gh.mergesAsked(); len(asked) != 0 {
+		t.Errorf("merges asked = %v, want none", asked)
+	}
+}
+
+func TestMergePR_MergesAnUpdatedPullRequestWhosePersonsApprovalGitHubKept(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, merge_pr updated its behind branch to upd1, the checks on upd1 passed, and
+	// GitHub still reports the approval of abc as APPROVED
+	f, gh := approvedBehindFixture(t)
+	updateAndSettle(t, f, gh)
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then PR #5 merged pinned to upd1 with no new approval, and no agent ran anywhere but at implement and review
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "upd1"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	for _, v := range visitsOf(t, f, 1) {
+		if v.Station != "implement" && v.Station != "review" {
+			t.Errorf("visit %+v, want no run outside implement and review", v)
+		}
+	}
+}
+
+func TestMergePR_WaitsForAPersonWhenGitHubDismissedTheApprovalAfterTheUpdate(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, merge_pr updated its behind branch to upd1, the checks on upd1 passed, and
+	// GitHub dismissed the approval of abc
+	f, gh := approvedBehindFixture(t)
+	updateAndSettle(t, f, gh)
+	gh.setReviews(ghReview("alice", "DISMISSED", "abc"))
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then nothing merged and G-1 is held for person_approval, as a PR with no approval is
+	assertHeldForApproval(t, f, gh, answer)
+}
+
+func TestMergePR_WaitsForANewApprovalWhenSomeoneElsePushedAfterTheApproval(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, merge_pr updated its behind branch to upd1, the checks on upd1 passed, and
+	// then someone pushed psh1 onto the branch
+	f, gh := approvedBehindFixture(t)
+	updateAndSettle(t, f, gh)
+	gh.setPullField("head", map[string]any{"sha": "psh1", "ref": branch})
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then the approval of abc does not count for psh1: nothing merged and G-1 is held for person_approval
+	assertHeldForApproval(t, f, gh, answer)
+}
