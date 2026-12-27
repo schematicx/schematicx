@@ -1,0 +1,72 @@
+// Package agentcli starts the agents' programs (claude, codex) and reads their output. It is not a command line of
+// our own.
+package agentcli
+
+import "time"
+
+// MCPServerName is the name the agents' programs know the factory's MCP server by; its tools reach claude prefixed
+// with mcp__<name>__.
+const MCPServerName = "schematicx"
+
+const mcpToolPrefix = "mcp__" + MCPServerName + "__"
+
+// Kind is what an Output is.
+type Kind int
+
+// The kinds of output the readers give.
+const (
+	// Text is the agent's text.
+	Text Kind = iota + 1
+	// Report is the progress sentence of a report call.
+	Report
+	// Tools is a group of tool calls.
+	Tools
+	// End is the turn's result text.
+	End
+)
+
+// The states of a tool call.
+const (
+	ToolOK     = "ok"
+	ToolFailed = "failed"
+)
+
+// Output is one thing an agent's program printed that a reader completed, read at At. Text holds the text of a Text,
+// Report or End output, Tools the calls of a Tools output.
+type Output struct {
+	Kind  Kind
+	Text  string
+	Tools []ToolCall
+	At    time.Time
+}
+
+// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state.
+type ToolCall struct {
+	Name   string
+	Arg    string
+	Detail string
+	State  string
+}
+
+// Usage is the tokens a run's result reports, each kind apart: InputTokens holds neither the cache read nor the cache
+// creation. codex reports no cache creation.
+type Usage struct {
+	InputTokens         int64
+	OutputTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+}
+
+// Parser reads an agent program's output stream, one line at a time, into outputs and the turn's result.
+type Parser interface {
+	// Feed reads one line and returns the outputs it completes, read at at.
+	Feed(line []byte, at time.Time) []Output
+	// Result is the usage of the turn's result and whether one came.
+	Result() (Usage, bool)
+	// ResultError is why the program reported the turn failed, "" when it did not.
+	ResultError() string
+	// SessionID is the session or thread the turn can be resumed in, "" until the stream names it.
+	SessionID() string
+	// LastMessage is the agent's last text, "" when there was none.
+	LastMessage() string
+}

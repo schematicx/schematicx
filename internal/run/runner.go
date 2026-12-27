@@ -1,21 +1,17 @@
 package run
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,6 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -42,9 +39,6 @@ var alwaysAllowed = []string{"Read", "Grep", "Glob"}
 // DefaultTimeLimit is how long a run may take when its station sets no time_limit.
 const DefaultTimeLimit = time.Hour
 
-// maxStderrBytes is how much of the end of claude's stderr is kept for the failure reason.
-const maxStderrBytes = 16 << 10
-
 var errTimeLimit = errors.New("time limit reached")
 
 // DefaultFinishGrace is how long claude may take to exit after its agent called finish before it is stopped.
@@ -54,9 +48,6 @@ var errFinished = errors.New("the agent called finish")
 
 // DefaultWorktreeRemoveLimit is how long removing a run's worktree may take before git is stopped.
 const DefaultWorktreeRemoveLimit = time.Minute
-
-// claude's stream-json lines can carry whole files, far beyond bufio's 64 KiB default.
-const maxLineBytes = 10 << 20
 
 // Store keeps runs and their entries.
 type Store interface {
@@ -1316,7 +1307,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	if !ok {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
-	program, reason := r.agentProgram(provider)
+	program, reason := agentcli.Program(provider, r.ClaudeCommand, r.CodexCommand)
 	if reason != "" {
 		return reason, nil, nil
 	}
@@ -1402,7 +1393,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		program: program, provider: provider, dir: worktreeDir, runID: runID, ref: ref, log: log,
 		session: &sessionStore{}, agent: spawnAgent(start.spawn),
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-		env: append(withoutEnv(os.Environ(), append([]string{"TMPDIR"}, r.TokenEnvs...)...),
+		env: append(agentcli.WithoutEnv(os.Environ(), append([]string{"TMPDIR"}, r.TokenEnvs...)...),
 			fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds()), "TMPDIR="+tmpDir),
 	}
 	var prompt, session string
@@ -1428,15 +1419,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	var args []string
 	if provider == definition.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		t.env = append(withoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, r.TokenEnvs...)...),
+		t.env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, r.TokenEnvs...)...),
 			"TMPDIR="+tmpDir)
 		t.stdin = prompt
-		args = codexArgs(r.mcpURL(token), limit, model, session)
+		args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 	} else {
-		args = claudeArgs(prompt, factory, station, mcpConfig)
-		if session != "" {
-			args = append(args, "--resume", session)
-		}
+		args = claudeArgs(prompt, factory, station, mcpConfig, session)
 	}
 	var total Usage
 	var fallback string
@@ -1448,8 +1436,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if err != nil {
 			return "", nil, err
 		}
-		if end.startFailure != "" {
-			return orStopped(runCtx, end.startFailure), nil, nil
+		if end.StartFailure != "" {
+			return orStopped(runCtx, end.StartFailure), nil, nil
 		}
 		if box.hasAsked() {
 			return "", nil, nil
@@ -1463,10 +1451,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if why, ok := stopReason(runCtx); ok {
 			return why, nil, nil
 		}
-		_, sawResult := end.parser.Result()
-		if fallback != "" && resumeRefused(provider, end) && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+		if fallback != "" && end.ResumeRefused() && !errors.Is(context.Cause(runCtx), errTimeLimit) {
 			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
-				"reason", refusalReason(provider, end))
+				"reason", end.RefusalReason())
 			at := r.now()
 			event, err := NewEntry(KindEvent, EventData{Event: EventSessionNotResumed, At: formatTime(at)}, at)
 			if err != nil {
@@ -1479,9 +1466,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			t.session.stored = false
 			if provider == definition.ProviderCodex {
 				t.stdin = prompt
-				args = codexArgs(r.mcpURL(token), limit, model, "")
+				args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
 			} else {
-				args = claudeArgs(prompt, factory, station, mcpConfig)
+				args = claudeArgs(prompt, factory, station, mcpConfig, "")
 			}
 			continue
 		}
@@ -1489,20 +1476,18 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		switch {
 		case errors.Is(context.Cause(runCtx), errTimeLimit):
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
-		case end.parser.ResultError() != "":
-			return end.parser.ResultError(), nil, nil
-		case end.waitErr != nil && provider == definition.ProviderCodex:
-			return codexExitReason(end.stderr, end.waitErr), nil, nil
-		case end.waitErr != nil:
-			return exitReason(end.stderr, end.waitErr), nil, nil
-		case !sawResult:
+		case end.ResultError != "":
+			return end.ResultError, nil, nil
+		case end.WaitErr != nil:
+			return end.ExitReason(), nil, nil
+		case !end.SawResult:
 			return provider + " exited without a result", nil, nil
 		}
-		last := strings.TrimSpace(end.parser.LastMessage())
+		last := strings.TrimSpace(end.LastMessage)
 		if strings.HasPrefix(last, "I stopped:") {
 			return last, nil, nil
 		}
-		if named := end.parser.SessionID(); named != "" {
+		if named := end.Session; named != "" {
 			session = named
 		}
 		if reminded || (session == "" && provider != definition.ProviderCodex) {
@@ -1512,7 +1497,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		case provider == definition.ProviderCodex && session == "":
 			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
 			t.stdin = prompt + "\n\n" + finishReminder
-			args = codexArgs(r.mcpURL(token), limit, model, "")
+			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
 			if station.IsReviewStation() {
 				if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
 					return "", nil, err
@@ -1520,37 +1505,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			}
 		case provider == definition.ProviderCodex:
 			t.stdin = finishReminder
-			args = codexArgs(r.mcpURL(token), limit, model, session)
+			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 		default:
-			args = append(claudeArgs(finishReminder, factory, station, mcpConfig), "--resume", session)
+			args = claudeArgs(finishReminder, factory, station, mcpConfig, session)
 		}
 		reminded = true
 	}
-}
-
-// resumeRefused reports whether the turn end shows provider refused to resume its session: no session or thread named,
-// no result, and an error. claude's error is its exit; codex may also report it as an error line, and does not name the
-// thread when it cannot resume it.
-func resumeRefused(provider string, end turnEnd) bool {
-	_, sawResult := end.parser.Result()
-	if sawResult || end.parser.SessionID() != "" {
-		return false
-	}
-	if provider == definition.ProviderCodex {
-		return end.waitErr != nil || end.parser.ResultError() != ""
-	}
-	return end.waitErr != nil && end.parser.ResultError() == ""
-}
-
-// refusalReason is why provider refused to resume, for a turn end resumeRefused accepts.
-func refusalReason(provider string, end turnEnd) string {
-	switch {
-	case end.parser.ResultError() != "":
-		return end.parser.ResultError()
-	case provider == definition.ProviderCodex:
-		return codexExitReason(end.stderr, end.waitErr)
-	}
-	return exitReason(end.stderr, end.waitErr)
 }
 
 // addRunWorktree checks the work item w's branch out at worktree in clone under runCtx, making the branch when no
@@ -1646,156 +1606,54 @@ type sessionStore struct {
 	stored bool
 }
 
-// streamParser reads an agent CLI's output stream, one line at a time, into run entries and the turn's result.
-type streamParser interface {
-	Feed(line []byte, at time.Time) ([]Entry, error)
-	// Result is the usage of the turn's result and whether one came.
-	Result() (Usage, bool)
-	// ResultError is why the CLI reported the turn failed, "" when it did not.
-	ResultError() string
-	// SessionID is the session or thread the turn can be resumed in, "" until the stream names it.
-	SessionID() string
-	LastMessage() string
+// runTurn starts the agent's program with args under procCtx, stores its stream as run entries until it exits and adds
+// its result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds
+// the summary finish handed in. Its error is only a failing store.
+func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (agentcli.TurnEnd, error) {
+	storeCtx := context.WithoutCancel(ctx)
+	end, err := agentcli.Turn{
+		Program: t.program, Provider: t.provider, Args: args, Dir: t.dir, Env: t.env, Stdin: t.stdin, Now: r.now,
+		Log: t.log,
+	}.Run(procCtx, func(outputs []agentcli.Output, session string) error {
+		return r.storeOutputs(storeCtx, t, outputs, session)
+	})
+	if err != nil {
+		return agentcli.TurnEnd{}, err
+	}
+	if end.SawResult {
+		total.InputTokens += end.Usage.InputTokens
+		total.OutputTokens += end.Usage.OutputTokens
+		total.CacheReadTokens += end.Usage.CacheReadTokens
+		total.CacheCreationTokens += end.Usage.CacheCreationTokens
+		if err := r.Store.SetRunTokens(storeCtx, t.runID, *total); err != nil {
+			return agentcli.TurnEnd{}, err
+		}
+	}
+	return end, nil
 }
 
-// agentProgram is the path of the provider's CLI, or why it cannot be found.
-func (r *Runner) agentProgram(provider string) (path, reason string) {
-	if provider != definition.ProviderCodex {
-		path, err := r.claudeProgram()
-		if err != nil && r.ClaudeCommand == "" {
-			return "", "claude is not on PATH."
+// storeOutputs stores outputs of one line of t's stream as run entries, and session once the stream names it unless
+// t's run has it already.
+func (r *Runner) storeOutputs(ctx context.Context, t turn, outputs []agentcli.Output, session string) error {
+	if session != "" && !t.session.stored {
+		if err := r.Store.SetRunSession(ctx, t.runID, session); err != nil {
+			return err
 		}
+		t.session.stored = true
+	}
+	for _, o := range outputs {
+		if o.Kind == agentcli.End {
+			continue
+		}
+		e, err := OutputEntry(o)
 		if err != nil {
-			return "", startFailure(provider, err)
+			return fmt.Errorf("read output of run %d: %w", t.runID, err)
 		}
-		return path, ""
-	}
-	command := r.CodexCommand
-	if command == "" {
-		command = "codex"
-	}
-	path, err := exec.LookPath(command)
-	if err != nil {
-		return "", startFailure(provider, err)
-	}
-	return path, ""
-}
-
-// claudeProgram is the path of ClaudeCommand, or of claude on PATH when it is empty.
-func (r *Runner) claudeProgram() (string, error) {
-	command := r.ClaudeCommand
-	if command == "" {
-		command = "claude"
-	}
-	return exec.LookPath(command)
-}
-
-// startFailure is the failure reason of a provider's CLI that did not start with err.
-func startFailure(provider string, err error) string {
-	if provider == definition.ProviderCodex {
-		return fmt.Sprintf("cannot start codex: %v", err)
-	}
-	return fmt.Sprintf("Could not start claude: %v", err)
-}
-
-// turnEnd is how one claude process ended: startFailure when it never started, else the parser that read its stream,
-// its exit and the tail of its stderr.
-type turnEnd struct {
-	startFailure string
-	parser       streamParser
-	waitErr      error
-	stderr       string
-}
-
-// runTurn starts claude with args under procCtx, stores its stream as run entries until it exits and adds its result's
-// tokens to total, storing the sum. Its error is only a failing store.
-func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (turnEnd, error) {
-	procCtx, kill := context.WithCancelCause(procCtx)
-	defer kill(nil)
-	cmd := exec.CommandContext(procCtx, t.program, args...) //nolint:gosec // program is the configured claude or codex binary from agentProgram; arguments are built here, no shell
-	cmd.Dir = t.dir
-	cmd.Env = t.env
-	if t.provider == definition.ProviderCodex {
-		cmd.Stdin = strings.NewReader(t.stdin)
-	}
-	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = process.DrainDelay
-	// Pipes of our own, not exec's, so Wait returns when claude exits even while a child of it holds them open.
-	stdout, stdoutW, err := os.Pipe()
-	if err != nil {
-		return turnEnd{startFailure: startFailure(t.provider, err)}, nil
-	}
-	defer func() { _ = stdout.Close() }()
-	stderrR, stderrW, err := os.Pipe()
-	if err != nil {
-		_ = stdoutW.Close()
-		return turnEnd{startFailure: startFailure(t.provider, err)}, nil
-	}
-	defer func() { _ = stderrR.Close() }()
-	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
-	startErr := cmd.Start()
-	_, _ = stdoutW.Close(), stderrW.Close()
-	if startErr != nil {
-		return turnEnd{startFailure: startFailure(t.provider, startErr)}, nil
-	}
-	stderr := &tailBuffer{max: maxStderrBytes}
-	stderrDone := make(chan struct{})
-	go func() {
-		defer close(stderrDone)
-		_, _ = io.Copy(stderr, stderrR)
-	}()
-	var waitErr error
-	exited := make(chan struct{})
-	go func() {
-		defer close(exited)
-		waitErr = cmd.Wait()
-	}()
-	drained := make(chan struct{})
-	defer close(drained)
-	go closeAfterDrain(exited, drained, stdout, stderrR)
-
-	parser, readErr := r.readStream(ctx, t, stdout)
-	if readErr != nil {
-		// Nobody reads claude's stdout any more, so it would block on a full pipe until the time limit.
-		kill(readErr)
-	}
-	<-exited
-	// Background children of claude, such as a dev server, would outlive the turn and write into a removed worktree.
-	if err := process.KillGroup(cmd); err != nil {
-		r.Logger.Warn("kill claude's process group", "run", t.runID, "err", err)
-	}
-	<-stderrDone
-	if readErr != nil {
-		return turnEnd{}, readErr
-	}
-	if usage, ok := parser.Result(); ok {
-		total.InputTokens += usage.InputTokens
-		total.OutputTokens += usage.OutputTokens
-		total.CacheReadTokens += usage.CacheReadTokens
-		total.CacheCreationTokens += usage.CacheCreationTokens
-		if err := r.Store.SetRunTokens(context.WithoutCancel(ctx), t.runID, *total); err != nil {
-			return turnEnd{}, err
+		if err := r.addRunEntry(ctx, t.runID, t.ref, e, t.agent); err != nil {
+			return err
 		}
 	}
-	return turnEnd{parser: parser, waitErr: waitErr, stderr: stderr.String()}, nil
-}
-
-// closeAfterDrain closes files process.DrainDelay after exited, so their readers end, unless done comes first.
-func closeAfterDrain(exited, done <-chan struct{}, files ...*os.File) {
-	select {
-	case <-exited:
-	case <-done:
-		return
-	}
-	timer := time.NewTimer(process.DrainDelay)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		for _, f := range files {
-			_ = f.Close()
-		}
-	case <-done:
-	}
+	return nil
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.
@@ -1818,21 +1676,6 @@ func (r *Runner) stopAfterFinish(ctx context.Context, box *finishBox, stop conte
 	}
 }
 
-// exitReason is the first non-empty line claude printed to stderr, else how it exited.
-func exitReason(stderr string, waitErr error) string {
-	if line := firstNonEmptyLine(stderr); line != "" {
-		return line
-	}
-	var exitErr *exec.ExitError
-	if errors.As(waitErr, &exitErr) {
-		if code := exitErr.ExitCode(); code >= 0 {
-			return fmt.Sprintf("claude exited with code %d", code)
-		}
-		return "claude was stopped: " + exitErr.String()
-	}
-	return "claude failed: " + waitErr.Error()
-}
-
 // formatLimit is d without the zero units time.Duration's String adds, such as 1h for 1h0m0s.
 func formatLimit(d time.Duration) string {
 	s := d.String()
@@ -1843,91 +1686,6 @@ func formatLimit(d time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
-}
-
-// tailBuffer keeps the last max bytes written to it.
-type tailBuffer struct {
-	max int
-	buf []byte
-}
-
-func (b *tailBuffer) Write(p []byte) (int, error) {
-	b.buf = append(b.buf, p...)
-	if over := len(b.buf) - b.max; over > 0 {
-		b.buf = append(b.buf[:0], b.buf[over:]...)
-	}
-	return len(p), nil
-}
-
-func (b *tailBuffer) String() string {
-	return string(b.buf)
-}
-
-// readStream stores the entries of t's claude output as they complete, and claude's session once the stream names it
-// unless t's run has it already, and returns the parser that read them. The result's own done entry is not stored: a
-// run's done entry holds the summary finish handed in. Its error is only a failing store; a line it cannot read is
-// logged and skipped. stdout closed under it ends the stream as EOF does.
-func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (streamParser, error) {
-	ctx = context.WithoutCancel(ctx)
-	runID, ref, log := t.runID, t.ref, t.log
-	var parser streamParser = NewStreamParser(log)
-	if t.provider == definition.ProviderCodex {
-		parser = NewCodexParser(log)
-	}
-	reader := bufio.NewReaderSize(stdout, 64<<10)
-	for {
-		line, tooLong, readErr := readLine(reader, maxLineBytes)
-		if tooLong {
-			log.Warn("skip a claude output line over the limit", "limit_bytes", maxLineBytes)
-		} else if len(line) > 0 {
-			entries, err := parser.Feed(line, r.now())
-			if err != nil {
-				return nil, fmt.Errorf("read output of run %d: %w", runID, err)
-			}
-			if session := parser.SessionID(); session != "" && !t.session.stored {
-				if err := r.Store.SetRunSession(ctx, runID, session); err != nil {
-					return nil, err
-				}
-				t.session.stored = true
-			}
-			for _, e := range entries {
-				if e.Kind == KindDone {
-					continue
-				}
-				if err := r.addRunEntry(ctx, runID, ref, e, t.agent); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) && !errors.Is(readErr, os.ErrClosed) {
-				log.Warn("read claude output", "err", readErr)
-				// Drain the rest so claude is not blocked writing to a full pipe.
-				_, _ = io.Copy(io.Discard, stdout)
-			}
-			break
-		}
-	}
-	return parser, nil
-}
-
-// readLine reads up to the next newline and returns the line without it, or tooLong and no line when it is longer than
-// limit, having read past it all the same so the next call starts on the following line.
-func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
-	for {
-		chunk, err := r.ReadSlice('\n')
-		if !tooLong {
-			if len(line)+len(chunk) > limit+1 {
-				tooLong, line = true, nil
-			} else {
-				line = append(line, chunk...)
-			}
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return bytes.TrimRight(line, "\r\n"), tooLong, err
-	}
 }
 
 // newMCPToken is a random token of 32 bytes, hex encoded, that names one run's MCP endpoint.
@@ -1970,20 +1728,13 @@ func dialAddress(listen string) string {
 	return listen
 }
 
-func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig string) []string {
+func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig, session string) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, t := range offeredAt(station) {
 		tools = append(tools, mcpToolPrefix+t.name)
 	}
-	args := []string{
-		"-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
-		"--mcp-config", mcpConfig, "--strict-mcp-config",
-	}
-	if model := modelOf(factory, station); model != "" {
-		args = append(args, "--model", model)
-	}
-	return args
+	return agentcli.ClaudeArgs(prompt, tools, mcpConfig, modelOf(factory, station), session)
 }
 
 // modelOf is the model station's agent runs on: the station's own, else its factory's, "" for the CLI's default.

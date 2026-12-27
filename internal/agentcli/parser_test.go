@@ -1,0 +1,214 @@
+package agentcli_test
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/agentcli"
+)
+
+var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
+
+// recordedLines reads a recording of run's testdata, which run's runner tests share.
+func recordedLines(t *testing.T, name string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "run", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		lines = append(lines, scanner.Text())
+	}
+	return lines
+}
+
+func feed[P agentcli.Parser](p P, lines []string) P {
+	for _, line := range lines {
+		p.Feed([]byte(line), now)
+	}
+	return p
+}
+
+func feedAll(lines []string) *agentcli.StreamParser {
+	return feed(agentcli.NewStreamParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
+}
+
+func feedCodex(lines []string) *agentcli.CodexParser {
+	return feed(agentcli.NewCodexParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
+}
+
+func TestStreamParser_ReportsTheResultsFourKindsOfTokensApart(t *testing.T) {
+	t.Parallel()
+
+	// Given a result line of 10 input, 20 cache creation, 30 cache read and 40 output tokens
+	lines := []string{`{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s1",` +
+		`"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":40}}`}
+
+	// When feeding it to a parser
+	p := feedAll(lines)
+
+	// Then it reports each kind in its own field
+	usage, ok := p.Result()
+	if !ok {
+		t.Fatal("Result() reports no result")
+	}
+	want := agentcli.Usage{InputTokens: 10, CacheCreationTokens: 20, CacheReadTokens: 30, OutputTokens: 40}
+	if diff := cmp.Diff(want, usage); diff != "" {
+		t.Errorf("usage (-want +got):\n%s", diff)
+	}
+}
+
+func TestStreamParser_KeepsTheSessionIDOfTheStream(t *testing.T) {
+	t.Parallel()
+
+	// Given the recorded successful stream
+	lines := recordedLines(t, "success.jsonl")
+
+	// When the parser reads it
+	p := feedAll(lines)
+
+	// Then it reports the stream's session id
+	if got, want := p.SessionID(), "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"; got != want {
+		t.Errorf("SessionID() = %q, want %q", got, want)
+	}
+}
+
+func TestStreamParser_KeepsTheTextOfTheLastAssistantMessage(t *testing.T) {
+	t.Parallel()
+
+	// Given a stream with two assistant messages, the second with a text block and then a tool call
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"First."}]}}`,
+		`{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"I stopped: no access."}]}}`,
+		`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}`,
+	}
+
+	// When the parser reads it
+	p := feedAll(lines)
+
+	// Then the last message is the second message's text
+	if got, want := p.LastMessage(), "I stopped: no access."; got != want {
+		t.Errorf("LastMessage() = %q, want %q", got, want)
+	}
+}
+
+func TestCodexParser_TakesTheThreadStartedThreadIDAsItsSession(t *testing.T) {
+	t.Parallel()
+
+	// Given a recorded codex stream
+	lines := recordedLines(t, "codex/success.jsonl")
+
+	// When feeding it to a codex parser
+	p := feedCodex(lines)
+
+	// Then its session is the thread id
+	if got := p.SessionID(); got != "0199a213-81c0-7800-8aa1-bbab2a035a53" {
+		t.Errorf("SessionID() = %q, want the thread id", got)
+	}
+}
+
+func TestCodexParser_KeepsTheLastAgentMessage(t *testing.T) {
+	t.Parallel()
+
+	// Given two agent messages
+	lines := []string{
+		`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"First."}}`,
+		`{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"I stopped: no access."}}`,
+	}
+
+	// When feeding them to a codex parser
+	p := feedCodex(lines)
+
+	// Then the last message is the second
+	if got := p.LastMessage(); got != "I stopped: no access." {
+		t.Errorf("LastMessage() = %q, want the second message", got)
+	}
+}
+
+func TestCodexParser_ReportsACompletedTurnsUsageWithCachedInputKeptApart(t *testing.T) {
+	t.Parallel()
+
+	// Given a recorded stream whose turn completed with 24763 input tokens, 24448 of them cached, and 122 output
+	lines := recordedLines(t, "codex/success.jsonl")
+
+	// When feeding it to a codex parser
+	p := feedCodex(lines)
+
+	// Then the result came, with the uncached input, the cache read and the output apart
+	usage, ok := p.Result()
+	want := agentcli.Usage{InputTokens: 24763 - 24448, OutputTokens: 122, CacheReadTokens: 24448}
+	if !ok || usage != want {
+		t.Errorf("Result() = %+v, %v, want %+v, true", usage, ok, want)
+	}
+	if p.ResultError() != "" {
+		t.Errorf("ResultError() = %q, want none", p.ResultError())
+	}
+}
+
+func TestCodexParser_ReportsNoResultWithoutACompletedTurn(t *testing.T) {
+	t.Parallel()
+
+	// Given a stream that stops before its turn completed
+	lines := recordedLines(t, "codex/no_turn_completed.jsonl")
+
+	// When feeding it to a codex parser
+	p := feedCodex(lines)
+
+	// Then no result came
+	if usage, ok := p.Result(); ok {
+		t.Errorf("Result() = %+v, true, want no result", usage)
+	}
+}
+
+func TestCodexParser_GivesTheErrorOfAFailedTurnOrErrorLine(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("x", 400)
+	tests := []struct {
+		name string
+		line string
+		want string
+	}{
+		{
+			name: "a failed turn", line: `{"type":"turn.failed","error":{"message":"usage limit reached"}}`,
+			want: "usage limit reached",
+		},
+		{
+			name: "a failed turn's long message cut to 300 characters",
+			line: `{"type":"turn.failed","error":{"message":"` + long + `"}}`, want: long[:300],
+		},
+		{
+			name: "a failed turn without a message", line: `{"type":"turn.failed","error":{}}`,
+			want: "codex reported an error",
+		},
+		{name: "an error line", line: `{"type":"error","message":"stream disconnected"}`, want: "stream disconnected"},
+		{name: "an error line without a message", line: `{"type":"error"}`, want: "codex reported an error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given the line
+			lines := []string{tt.line}
+
+			// When feeding it to a codex parser
+			p := feedCodex(lines)
+
+			// Then the result error is its message
+			if got := p.ResultError(); got != tt.want {
+				t.Errorf("ResultError() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

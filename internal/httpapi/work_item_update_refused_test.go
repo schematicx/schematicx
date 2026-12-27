@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -58,13 +59,13 @@ func TestGetWorkItem_ShowsWhyGitHubRefusedTheBranchUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	parser := run.NewStreamParser(slog.New(slog.DiscardHandler))
+	parser := agentcli.NewStreamParser(slog.New(slog.DiscardHandler))
 	for _, line := range mergePRStream(t, updateRefused) {
-		entries, err := parser.Feed(line, admitted)
-		if err != nil {
-			t.Fatalf("feed %s: %v", line, err)
-		}
-		for _, e := range entries {
+		for _, o := range parser.Feed(line, admitted) {
+			e, err := run.OutputEntry(o)
+			if err != nil {
+				t.Fatalf("convert %+v: %v", o, err)
+			}
 			if _, err := f.store.AddRunEntry(t.Context(), runID, e); err != nil {
 				t.Fatalf("add entry: %v", err)
 			}
