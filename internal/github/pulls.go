@@ -34,6 +34,9 @@ type PullRequest struct {
 	Mergeable *bool
 	// MergeableState is GitHub's mergeable_state: clean, blocked, behind, dirty, unstable, unknown and the like.
 	MergeableState string
+	// MergeCommitSHA is GitHub's test merge of the head with the base, which it makes to work out Mergeable; "" while
+	// it has made none.
+	MergeCommitSHA string
 	// ChangedFiles is how many files the PR changes, which can exceed what PullRequestFiles lists (at most 3,000).
 	ChangedFiles int
 	// Additions and Deletions are the PR's added and deleted lines, nil when GitHub's answer leaves them out, as its
@@ -82,6 +85,7 @@ type pullWire struct {
 	Draft          bool       `json:"draft"`
 	Mergeable      *bool      `json:"mergeable"`
 	MergeableState string     `json:"mergeable_state"`
+	MergeCommitSHA string     `json:"merge_commit_sha"`
 	ChangedFiles   int        `json:"changed_files"`
 	Title          string     `json:"title"`
 	Additions      *int       `json:"additions"`
@@ -94,7 +98,7 @@ func (w pullWire) pullRequest() PullRequest {
 	return PullRequest{
 		Number: w.Number, URL: w.HTMLURL, State: w.State, Merged: w.MergedAt != nil,
 		HeadSHA: w.Head.SHA, HeadRef: w.Head.Ref, BaseSHA: w.Base.SHA, Draft: w.Draft, Mergeable: w.Mergeable,
-		MergeableState: w.MergeableState, ChangedFiles: w.ChangedFiles, Title: w.Title, Additions: w.Additions,
+		MergeableState: w.MergeableState, MergeCommitSHA: w.MergeCommitSHA, ChangedFiles: w.ChangedFiles, Title: w.Title, Additions: w.Additions,
 		Deletions: w.Deletions, Author: w.User.user(), RequestedReviewers: requested(w.Requested),
 		MergedAt: mergedAt(w.MergedAt),
 	}

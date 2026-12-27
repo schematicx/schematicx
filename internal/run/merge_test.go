@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -66,8 +68,15 @@ type mergeGitHub struct {
 	reviewsDown bool
 	// comments are the bodies of the comments posted on PR #5, in order.
 	comments []string
-	// parents are the parents of the commits GitHub's updates made, by sha; any other commit has one parent.
+	// parents are the parents of the commits GitHub's updates and test merges made, by sha; any other commit has one
+	// parent. A commit with two parents has the tree mergeTree of them unless trees names another.
 	parents map[string][]string
+	trees   map[string]string
+}
+
+// mergeTree is the tree the fake GitHub gives a clean merge of parents, in either order.
+func mergeTree(parents []string) string {
+	return "tree-of-" + strings.Join(slices.Sorted(slices.Values(parents)), "+")
 }
 
 // lostMerge is how a merge request that gets no answer ends on GitHub.
@@ -136,14 +145,20 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if sha, ok := strings.CutPrefix(r.URL.Path, "/repos/acme/widgets/git/commits/"); ok {
 		parents, made := g.parents[sha]
-		if !made {
+		tree := "tree-of-" + sha
+		if made {
+			tree = mergeTree(parents)
+		} else {
 			parents = []string{"parent-of-" + sha}
+		}
+		if t, ok := g.trees[sha]; ok {
+			tree = t
 		}
 		wire := []map[string]string{}
 		for _, p := range parents {
 			wire = append(wire, map[string]string{"sha": p})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"parents": wire})
+		_ = json.NewEncoder(w).Encode(map[string]any{"parents": wire, "tree": map[string]string{"sha": tree}})
 		return
 	}
 	switch r.URL.Path {
@@ -237,7 +252,7 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/repos/acme/widgets/pulls/5":
 		if g.pull != nil {
-			_ = json.NewEncoder(w).Encode(g.pull)
+			_ = json.NewEncoder(w).Encode(g.withTestMerge())
 			return
 		}
 	case "/repos/acme/widgets/contents/.factory/repo.yaml":
@@ -296,6 +311,25 @@ func (g *mergeGitHub) setCheckRuns(runs ...[]map[string]any) {
 }
 
 // setPullField sets PR #5's field key to value.
+// setCommit gives commit sha the parents and tree GitHub answers for it.
+func (g *mergeGitHub) setCommit(sha string, parents []string, tree string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.parents == nil {
+		g.parents = map[string][]string{}
+	}
+	if g.trees == nil {
+		g.trees = map[string]string{}
+	}
+	g.parents[sha], g.trees[sha] = parents, tree
+}
+
+func (g *mergeGitHub) parentsOf(sha string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.parents[sha])
+}
+
 func (g *mergeGitHub) setPullField(key string, value any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -315,6 +349,27 @@ func (g *mergeGitHub) checkRunReads() int {
 }
 
 // headSHA is the sha of pull's head, "" when there is none; g.mu is held.
+// withTestMerge is pull with GitHub's test merge of its head with its base, recorded as a commit whose parents are the
+// base and the head, unless pull names its own; g.mu is held.
+func (g *mergeGitHub) withTestMerge() map[string]any {
+	if _, ok := g.pull["merge_commit_sha"]; ok {
+		return g.pull
+	}
+	base, _ := g.pull["base"].(map[string]any)
+	baseSHA, _ := base["sha"].(string)
+	if baseSHA == "" {
+		return g.pull
+	}
+	sha := "test-" + g.headSHA() + "-" + baseSHA
+	if g.parents == nil {
+		g.parents = map[string][]string{}
+	}
+	g.parents[sha] = []string{baseSHA, g.headSHA()}
+	pull := maps.Clone(g.pull)
+	pull["merge_commit_sha"] = sha
+	return pull
+}
+
 func (g *mergeGitHub) headSHA() string {
 	head, _ := g.pull["head"].(map[string]any)
 	sha, _ := head["sha"].(string)

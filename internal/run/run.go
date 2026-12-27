@@ -302,6 +302,10 @@ type EventData struct {
 	// Head is the PR's head before the update a branch_updated event records, and on the settled event of a hold after
 	// that update, the head the update made.
 	Head string `json:"head,omitempty"`
+	// Base and Tree, on a branch_updated event, are the base commit and the tree of GitHub's test merge of Head with
+	// the base, read before the update; the update's merge commit keeps an approval only when it matches both.
+	Base string `json:"base,omitempty"`
+	Tree string `json:"tree,omitempty"`
 }
 
 // The actions a subissue entry records.

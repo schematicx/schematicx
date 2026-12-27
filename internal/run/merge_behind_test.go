@@ -575,6 +575,39 @@ func TestMergePR_CountsUpdatesInARowAcrossHoldsForTheMergeState(t *testing.T) {
 	}
 }
 
+func TestMergePR_CountsUpdatesInARowAcrossHoldsForChecksThatRegisteredLate(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 behind its base, updated by three merge_prs, each time followed by a hold for a check that
+	// registered on the new head after the update hold settled, and the PR behind again after it
+	gh := &mergeGitHub{}
+	f := behindFixture(t, gh)
+	for range 3 {
+		mergeRunOnce(t, f)
+		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+		checkWaits(t, f.runner)
+		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success"), checkRun("late", "queued", "")})
+		gh.setPullField("mergeable_state", "clean")
+		mergeRunOnce(t, f)
+		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success"), checkRun("late", "completed", "success")})
+		gh.setPullField("mergeable_state", "behind")
+		checkWaits(t, f.runner)
+	}
+
+	// When G-1's next agent calls merge_pr
+	mergeRunOnce(t, f)
+
+	// Then the run failed naming the moving base, and no fourth update was asked
+	want := "the base of pull request #5 moved 3 times in a row while the checks ran on its updated branch, so " +
+		"merge_pr does not update it again"
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
+	}
+	if n := len(gh.updatesAsked()); n != 3 {
+		t.Errorf("updates asked = %v, want three", gh.updatesAsked())
+	}
+}
+
 // approvedBehindFixture is mergeApprovalFixture in a review: person_approval repo, with alice's approval of PR #5's
 // head abc and the PR behind its base.
 func approvedBehindFixture(t *testing.T) (fixture, *mergeGitHub) {
@@ -681,5 +714,50 @@ func TestMergePR_WaitsForANewApprovalWhenSomeonePushedDuringTheUpdateHold(t *tes
 	answer := mergeRunOnce(t, f)
 
 	// Then the approval of abc does not count for psh1: nothing merged and G-1 is held for person_approval
+	assertHeldForApproval(t, f, gh, answer)
+}
+
+func TestMergePR_KeepsTheApprovalAcrossASecondUpdateWhenTheBaseMovedDuringTheFirstHold(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, merge_pr updated its behind branch to upd1, and the base moved to base2
+	// before the checks on upd1 passed, so the PR is behind again; merge_pr then updated upd1 to upd2, whose checks
+	// passed too, and GitHub still reports the approval of abc as APPROVED
+	f, gh := approvedBehindFixture(t)
+	mergeRunOnce(t, f)
+	gh.setPullField("base", map[string]any{"sha": "base2"})
+	gh.setPullField("mergeable_state", "behind")
+	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+	checkWaits(t, f.runner)
+	updateAndSettle(t, f, gh)
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then PR #5 merged pinned to upd2 with no new approval
+	if answer.IsError || answer.Content[0].Text != mergedAnswer {
+		t.Errorf("answer = %+v, want %q", answer, mergedAnswer)
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "upd2"}}, gh.mergesAsked()); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergePR_WaitsForANewApprovalWhenAMergeWithTheUpdatesParentsAndOtherContentReplacedIt(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, merge_pr updated its behind branch to upd1, and before the checks on upd1
+	// finished someone force-pushed amd1, a merge of abc with the same base holding another tree, whose checks passed
+	f, gh := approvedBehindFixture(t)
+	mergeRunOnce(t, f)
+	gh.setCommit("amd1", gh.parentsOf("upd1"), "tree-with-more")
+	gh.setPullField("head", map[string]any{"sha": "amd1", "ref": branch})
+	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+	checkWaits(t, f.runner)
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then the approval of abc does not count for amd1: nothing merged and G-1 is held for person_approval
 	assertHeldForApproval(t, f, gh, answer)
 }

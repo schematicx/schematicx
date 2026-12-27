@@ -258,14 +258,14 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 			event.Unreported = true
 			return event, r.now().Sub(held.EndedAt) >= mergeStateWaitLimit
 		case isBranchUpdateHold(held, w.Item.Station):
-			from, _, err := r.branchUpdate(ctx, held.ID)
+			update, _, err := r.branchUpdate(ctx, held.ID)
 			if err != nil {
 				log.Error("read the head a waiting work item's PR was updated from", "err", err)
 				return EventData{}, false
 			}
-			return r.newHeadSettled(ctx, w, held, pr, event, from, log)
+			return r.newHeadSettled(ctx, w, held, pr, event, update, log)
 		case isPushedHeadHold(held, w.Item.Station):
-			return r.newHeadSettled(ctx, w, held, pr, event, "", log)
+			return r.newHeadSettled(ctx, w, held, pr, event, EventData{}, log)
 		}
 	}
 	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, pr.HeadSHA)
@@ -278,14 +278,16 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 }
 
 // newHeadSettled reports whether GitHub has finished with the new head of w's PR, read as pr, that held run waits for:
-// the head is no longer from, the head a branch update was from ("" after a push that raced the update), GitHub
-// reports its mergeability, and it has checks of which none runs. The settled event records the head as the update's
-// result only when it is a merge of from with the PR's base. GitHub registers a new head's check suites a little after the push, so a head without checks keeps
+// the head is no longer the head update's branch_updated event was from (none after a push that raced the update),
+// GitHub reports its mergeability, and it has checks of which none runs. The settled event records the head as the
+// update's result only when its parents are that head and the base the update's test merge had, and its tree is that
+// test merge's tree. GitHub registers a new head's check suites a little after the push, so a head without checks keeps
 // waiting. Until then the hold settles only, marked unreported, once mergeStateWaitLimit has passed since it began. A
 // conflict with the base settles it at once with the conflict event.
 func (r *Runner) newHeadSettled(ctx context.Context, w Wait, held Run, pr github.PullRequest, event EventData,
-	from string, log *slog.Logger,
+	update EventData, log *slog.Logger,
 ) (EventData, bool) {
+	from := update.Head
 	// GitHub will not merge a conflicting PR, so the hold ends for merge_pr to refuse it and its agent to pick the exit.
 	if hasConflicts(pr) {
 		return r.event(EventConflict, w), true
@@ -305,27 +307,44 @@ func (r *Runner) newHeadSettled(ctx context.Context, w Wait, held Run, pr github
 		return unreported, waitedOut
 	}
 	_, running := checkVerdict(checks)
-	if len(running) > 0 || from == "" {
+	if len(running) > 0 || from == "" || update.Base == "" || update.Tree == "" {
 		return event, len(running) == 0
 	}
-	parents, err := r.Pulls.CommitParents(ctx, w.Item.Repo, pr.HeadSHA)
+	made, err := r.isCleanMerge(ctx, w.Item.Repo, pr.HeadSHA, update)
 	if err != nil {
-		log.Error("read the parents of a waiting work item's PR head", "err", err)
+		log.Error("read a waiting work item's PR head", "err", err)
 		return EventData{}, false
 	}
-	// Only the update's own merge commit carries an approval over; a push during the hold must not inherit it.
-	if slices.Equal(parents, []string{from, pr.BaseSHA}) {
+	if made {
 		event.Head = pr.HeadSHA
 	}
 	return event, true
 }
 
-// branchUpdate is the head the latest branch update that run runID recorded was from, and the head that update made
-// as the run's settled event records it; each is "" when the run recorded none.
-func (r *Runner) branchUpdate(ctx context.Context, runID int64) (from, made string, err error) {
+// isCleanMerge reports whether commit sha in repo merges update's head with the base it recorded and holds the tree of
+// GitHub's test merge of the two. Only such a commit carries an approval over: a push during the hold, also of a merge
+// commit with the same parents and changed content, must not inherit it.
+func (r *Runner) isCleanMerge(ctx context.Context, repo, sha string, update EventData) (bool, error) {
+	parents, err := r.Pulls.CommitParents(ctx, repo, sha)
+	if err != nil {
+		return false, err
+	}
+	if !slices.Equal(parents, []string{update.Head, update.Base}) {
+		return false, nil
+	}
+	tree, err := r.Pulls.CommitTree(ctx, repo, sha)
+	if err != nil {
+		return false, err
+	}
+	return tree == update.Tree, nil
+}
+
+// branchUpdate is the branch_updated event of the latest branch update that run runID recorded, and the head that
+// update made as the run's settled event records it; each is zero when the run recorded none.
+func (r *Runner) branchUpdate(ctx context.Context, runID int64) (update EventData, made string, err error) {
 	entries, err := r.Store.RunEntries(ctx, runID)
 	if err != nil {
-		return "", "", fmt.Errorf("read the entries of run %d: %w", runID, err)
+		return EventData{}, "", fmt.Errorf("read the entries of run %d: %w", runID, err)
 	}
 	for _, e := range slices.Backward(entries) {
 		if e.Kind != KindEvent {
@@ -333,7 +352,7 @@ func (r *Runner) branchUpdate(ctx context.Context, runID int64) (from, made stri
 		}
 		var data EventData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
-			return "", "", fmt.Errorf("read the event of run %d: %w", runID, err)
+			return EventData{}, "", fmt.Errorf("read the event of run %d: %w", runID, err)
 		}
 		switch data.Event {
 		case EventSettled:
@@ -341,10 +360,10 @@ func (r *Runner) branchUpdate(ctx context.Context, runID int64) (from, made stri
 				made = data.Head
 			}
 		case EventBranchUpdated:
-			return data.Head, made, nil
+			return data, made, nil
 		}
 	}
-	return "", "", nil
+	return EventData{}, "", nil
 }
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none

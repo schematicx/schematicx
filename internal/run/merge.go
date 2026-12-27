@@ -122,7 +122,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return failure, err
 	}
 	if behind(pr) {
-		return s.updateBranch(ctx, number, pr.HeadSHA)
+		return s.updateBranch(ctx, number, pr.HeadSHA, pr)
 	}
 	required, err := s.requiresApproval(runCtx, settings)
 	if err != nil {
@@ -203,7 +203,7 @@ func (s ToolSet) mergeWhenExitAllows(ctx context.Context, number int, head, appr
 	case approvalWanted != "":
 		return s.holdForApproval(ctx, number, approvalWanted), nil
 	case hold.waitFor == WaitPRSettled:
-		return s.holdUntilSettled(ctx, hold.why, "waits for GitHub"), nil
+		return s.holdUntilSettled(ctx, hold.why, checksHoldShort), nil
 	case hold.waitFor != "":
 		return s.holdForRequires(ctx, hold, outcome), nil
 	}
@@ -328,7 +328,11 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 				strings.TrimSuffix(answer.Message, ".")))
 		}
 		if headOutOfDate(answer) {
-			return s.updateBranch(ctx, number, head)
+			fresh, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+			if err != nil {
+				fresh = github.PullRequest{}
+			}
+			return s.updateBranch(ctx, number, head, fresh)
 		}
 		refusal = mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
 			answer.Status, strings.TrimSuffix(answer.Message, ".")))
@@ -601,6 +605,13 @@ func isMergeStateHold(r Run, station string) bool {
 	return r.Station == station && r.Status == Done && r.Finish.Short == mergeStateHoldShort
 }
 
+// checksHoldShort is the finish short of a run held until the PR's checks are done.
+const checksHoldShort = "waits for GitHub"
+
+func isChecksHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == checksHoldShort
+}
+
 // branchUpdateHoldShort is the finish short of a run held after merge_pr updated a behind PR's branch, which tells
 // those holds apart from the others: their wait judges the new head, not the one merge_pr read.
 const branchUpdateHoldShort = "waits for checks after update"
@@ -620,10 +631,10 @@ func behind(pr github.PullRequest) bool {
 const maxBranchUpdates = 3
 
 // updateBranch asks GitHub to bring PR number's branch up to date with its base, pinned to head, records head as the
-// one updated from, and holds the work item until GitHub has finished with the new head; merge_pr then runs again.
+// one updated from, with the base and tree of pr's test merge when that merges head, and holds the work item until GitHub has finished with the new head; merge_pr then runs again.
 // A push that came in after head was read makes GitHub refuse the pinned update, and the work item is held for the
 // checks on the pushed head instead; a conflict with the base is refused as mergeBlocker words it.
-func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (ToolResult, error) {
+func (s ToolSet) updateBranch(ctx context.Context, number int, head string, pr github.PullRequest) (ToolResult, error) {
 	// ctx may be merge_pr's spent time budget; this local read must still run.
 	updates, err := s.branchUpdatesInARow(context.WithoutCancel(ctx))
 	if err != nil {
@@ -639,6 +650,7 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 		return refused(reason + "; the run has failed and nothing was merged. Stop now: end your turn without " +
 			"another tool call."), nil
 	}
+	base, tree := s.testMerge(ctx, head, pr)
 	answer, err := s.runner.Pulls.UpdatePullRequestBranch(s.githubCtx(ctx), s.run.Repo, number, head)
 	switch {
 	case err != nil && ctx.Err() != nil && !spent(ctx):
@@ -661,7 +673,9 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 			"nothing was merged", number, answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(KindEvent, EventData{Event: EventBranchUpdated, PR: number, Head: head, At: formatTime(at)}, at)
+	entry, err := NewEntry(KindEvent, EventData{
+		Event: EventBranchUpdated, PR: number, Head: head, Base: base, Tree: tree, At: formatTime(at),
+	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -672,6 +686,31 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 	}
 	return s.holdUntilSettled(ctx, fmt.Sprintf("pull request #%d was behind its base, so merge_pr had GitHub update "+
 		"its branch; the checks on the new head have to finish first", number), branchUpdateHoldShort), nil
+}
+
+// testMerge is the base commit and the tree of GitHub's test merge of head with pr's base, both "" when pr has no
+// test merge of head with its current base or it cannot be read. GitHub makes the test merge itself, so its tree is
+// what a clean merge of the two holds, whoever pushes to the branch.
+func (s ToolSet) testMerge(ctx context.Context, head string, pr github.PullRequest) (base, tree string) {
+	if pr.HeadSHA != head || pr.MergeCommitSHA == "" {
+		return "", ""
+	}
+	parents, err := s.runner.Pulls.CommitParents(s.githubCtx(ctx), s.run.Repo, pr.MergeCommitSHA)
+	if err != nil || len(parents) != 2 || !slices.Contains(parents, head) {
+		return "", ""
+	}
+	base = parents[0]
+	if base == head {
+		base = parents[1]
+	}
+	if base != pr.BaseSHA {
+		return "", ""
+	}
+	tree, err = s.runner.Pulls.CommitTree(s.githubCtx(ctx), s.run.Repo, pr.MergeCommitSHA)
+	if err != nil {
+		return "", ""
+	}
+	return base, tree
 }
 
 // updateRaced reports whether GitHub refused a branch update because the PR's head is no longer the one it was pinned
@@ -722,8 +761,10 @@ func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, prev := range slices.Backward(runs) {
-		// GitHub often reports the mergeability as unknown after the base moves, so such a hold keeps the count.
-		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() || isMergeStateHold(prev, s.station.Name) {
+		// GitHub often reports the mergeability as unknown after the base moves, and a check can register after an
+		// update hold settled, so such holds keep the count.
+		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() || isMergeStateHold(prev, s.station.Name) ||
+			isChecksHold(prev, s.station.Name) {
 			continue
 		}
 		if !isBranchUpdateHold(prev, s.station.Name) {
@@ -747,10 +788,11 @@ func (s ToolSet) factoryUpdatesTo(ctx context.Context, head string) ([]string, e
 		if !isBranchUpdateHold(r, s.station.Name) {
 			continue
 		}
-		from, made, err := s.runner.branchUpdate(ctx, r.ID)
+		update, made, err := s.runner.branchUpdate(ctx, r.ID)
 		if err != nil {
 			return nil, err
 		}
+		from := update.Head
 		if from != "" && made != "" && made != from {
 			fromOf[made] = from
 		}
