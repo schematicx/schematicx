@@ -428,13 +428,15 @@ function useLiveWorkItem(api: Api, id: string) {
   }, [api, id, refresh, ended, visible]);
 
   // Another tab may have retried an ended item while this one was hidden, so showing it owes an answer, polled until one
-  // comes; an answer that is running or waiting opens the stream again.
+  // comes; an answer that is running or waiting opens the stream again. Like an open, each return starts a new request
+  // generation, so an answer asked for on an earlier return cannot clear this one's debt.
   const endedNow = useRef(ended);
   useEffect(() => {
     endedNow.current = ended;
   }, [ended]);
   useEffect(() => {
     if (!visible || !endedNow.current) return;
+    opens.current += 1;
     setOwed(true);
     void refresh();
   }, [visible, refresh]);

@@ -664,6 +664,40 @@ describe("a chat hidden and shown again", () => {
     expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Which rounding?"]]);
   });
 
+  it("Given a failed chat whose ask on an earlier return is held When the next return gets a 503 and the held failed answer comes before the poll Then the question shows once and it streams again", async () => {
+    // Given
+    const streams = itemStreams();
+    const failed: Item = { issue: 118, status: "failed", station: "build", agents: [{ station: "build", number: 1, status: "failed", entries: [say("Reading the export.")] }] };
+    let answer: () => Answer | Promise<Answer> = () => answerOf(["Reading the export."]);
+    await open("#work-item/C-118/agent=build-1", building(["Reading the export."]), { "GET /api/work-items/C-118": () => answer() }, streams.factory);
+    streams.open();
+    await settle();
+    answer = () => ({ status: 200, body: { ...detailOf(failed), seq: 2 } });
+    streams.send({ type: "status", seq: 2, status: "failed" });
+    await settle();
+    act(() => hidePage());
+    let release!: () => void;
+    answer = () => new Promise<Answer>((resolve) => (release = () => resolve({ status: 200, body: { ...detailOf(failed), seq: 2 } })));
+    act(() => showPage());
+    await settle();
+    act(() => hidePage());
+    const retried: Item = { ...failed, status: "needs-input", agents: [{ station: "build", number: 1, status: "waiting", entries: [say("Reading the export."), say("Which rounding?")] }] };
+    const held = release;
+    answer = () => ({ status: 503 });
+
+    // When
+    act(() => showPage());
+    await settle();
+    act(() => held());
+    await settle();
+    answer = () => ({ status: 200, body: { ...detailOf(retried), seq: 4 } });
+    await act(() => vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS));
+    await settle();
+
+    // Then
+    expect([streams.count(), messages()]).toEqual([2, ["Reading the export.", "Which rounding?"]]);
+  });
+
   it("Given a chat whose first answer has not come When it is hidden and shown and both streams send entries Then each shows once in order", async () => {
     // Given
     const streams = itemStreams();
