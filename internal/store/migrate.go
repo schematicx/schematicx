@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,22 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/sqlite/migrations"
 )
 
-//go:embed migrations/*.sql
-var embeddedMigrations embed.FS
+var migrationFiles fs.FS = migrations.Files
 
-var migrationFiles = mustSub(embeddedMigrations, "migrations")
-
-func mustSub(fsys fs.FS, dir string) fs.FS {
-	sub, err := fs.Sub(fsys, dir)
-	if err != nil {
-		panic(err) // impossible: dir is a valid, embedded path
-	}
-	return sub
-}
-
-// Must match the table in migrations/0001_init.sql, which declares it for sqlc.
+// Must match the table in internal/sqlite/migrations/0001_init.sql, which declares it for sqlc.
 const createSchemaMigrations = `CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL

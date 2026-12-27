@@ -205,7 +205,7 @@ func TestInit_FailsWhenTheRepoIsAFile(t *testing.T) {
 
 func migrationFileNumbers(t *testing.T) []int64 {
 	t.Helper()
-	names, err := filepath.Glob(filepath.Join("..", "..", "internal", "store", "migrations", "*.sql"))
+	names, err := filepath.Glob(filepath.Join("..", "..", "internal", "sqlite", "migrations", "*.sql"))
 	if err != nil || len(names) == 0 {
 		t.Fatalf("list migrations: %v, %d files", err, len(names))
 	}
