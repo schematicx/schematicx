@@ -1,6 +1,6 @@
 //go:build linux
 
-package run
+package process
 
 import (
 	"io"
@@ -37,7 +37,7 @@ func TestKillProcessesIn_LeavesTheProcessesOfTheFolderASymlinkAtDirPointsTo(t *t
 	})
 
 	// When killing the processes in G-1
-	killProcessesIn(link, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	KillProcessesIn(link, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	// Then the sleep in G-2 is still running
 	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(sleep.Process.Pid), "stat"))
