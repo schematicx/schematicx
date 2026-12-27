@@ -65,17 +65,19 @@ const rootRendered = (page) => page.locator("#root > *").first();
 
 // Opens a fixture page at a state's scene in the theme, on a paused clock at `start`, with animations frozen.
 // With `watchErrors`, a wait on the page fails at once with the page's own error. `gotoHash(hash)` reloads the page at
-// that hash, as the page reads its route only when it loads.
+// that hash, as the page reads its route only when it loads. `waitForShown()` waits until the fixture page has built
+// the page for the current address; the design app, which follows the hash without a rebuild, has no `data-shown`.
 export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
   let page;
+  let watcher;
   let waitForRoot;
   try {
     await context.addInitScript(themeInitScript(theme));
     await context.clock.install({ time: start });
     await context.clock.pauseAt(start + 1000);
     page = await context.newPage();
-    const watcher = watchErrors ? watchPageErrors(page) : undefined;
+    watcher = watchErrors ? watchPageErrors(page) : undefined;
     waitForRoot = async () => {
       const ready = rootRendered(page);
       await (watcher ? watcher.waitFor(ready, { state: "attached" }) : ready.waitFor({ state: "attached" }));
@@ -95,20 +97,33 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
     await page.goto(address.href);
     await waitForRoot();
   };
-  return { context, page, gotoHash };
+  const waitForShown = async () => {
+    if ((await page.locator("html[data-shown]").count()) === 0) return;
+    const hash = await page.evaluate(() => window.location.hash);
+    const shown = page.locator(`html[data-shown=${JSON.stringify(hash)}]`);
+    const options = { state: "attached", timeout: STEP_WAIT_MS };
+    try {
+      await (watcher ? watcher.waitFor(shown, options) : shown.waitFor(options));
+    } catch (error) {
+      throw new Error(`the fixture page never showed ${hash === "" ? "its address" : hash}: ${String(error?.message ?? error).split("\n")[0]}`, { cause: error });
+    }
+  };
+  return { context, page, gotoHash, waitForShown };
 }
 
 // The target a click, hover, type, wait or gone step acts on; a goto step has none.
 const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover ?? step.wait ?? step.gone));
 
 // A wait or gone step holds the shot until a type step's result is on screen, which can lag the typing under load.
-const STEP_WAIT_MS = 10_000;
+export const STEP_WAIT_MS = 10_000;
 
 // Runs a state's steps on one page. `resolve(name, arg)` gives a step's locator and `goto(hash)` reopens the page there.
-export async function playSteps(steps, resolve, goto) {
+// After a click or goto, `waitForShown()` holds the next step until the page for the new address is built.
+export async function playSteps(steps, resolve, goto, waitForShown) {
   for (const step of steps) {
     if (step.goto !== undefined) {
       await goto(step.goto);
+      await waitForShown();
       continue;
     }
     const target = resolve(stepTarget(step), step.arg);
@@ -116,7 +131,10 @@ export async function playSteps(steps, resolve, goto) {
     else if (step.wait !== undefined) await target.first().waitFor({ state: "visible", timeout: STEP_WAIT_MS });
     else if (step.gone !== undefined) await target.first().waitFor({ state: "detached", timeout: STEP_WAIT_MS });
     else if (step.hover !== undefined) await target.hover();
-    else await target.click();
+    else {
+      await target.click();
+      await waitForShown();
+    }
   }
 }
 
