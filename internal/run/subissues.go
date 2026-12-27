@@ -141,9 +141,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	switch {
 	case errors.Is(err, ticket.ErrUnsupported):
-		if box, ok := s.runner.finishBox(s.run.ID); ok {
-			box.markNoSubTasks()
-		}
+		s.runner.markNoSubTasks(s.run.ID)
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
 	case err != nil && created.Key == "":
 		return refused("create_subissue could not create the issue: " + firstLine(err.Error(), err)), nil
@@ -297,7 +295,7 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 		!slices.ContainsFunc(s.station.Tools, func(t definition.Tool) bool { return t.Name == createSubissueName }) {
 		return ""
 	}
-	if box, ok := s.runner.finishBox(s.run.ID); ok && box.trackerHasNoSubTasks() {
+	if s.runner.trackerHasNoSubTasks(s.run.ID) {
 		return ""
 	}
 	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"

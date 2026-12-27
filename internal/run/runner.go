@@ -343,7 +343,9 @@ type Runner struct {
 	working  int
 	started  int
 	finishes map[int64]*finishBox
-	stops    map[int64]*runStop
+	// noSubTasks holds the runs whose tracker answered that it cannot create sub-tasks.
+	noSubTasks map[int64]bool
+	stops      map[int64]*runStop
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -1073,7 +1075,7 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	box := r.openFinishBox(runID, w)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
-	defer r.closeFinishBox(runID)
+	defer r.closeFinishBox(runID, box)
 	var failedWith string
 	var endErr error
 	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }

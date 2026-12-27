@@ -358,3 +358,41 @@ func TestFinish_MovesThePlanOnWithoutASubIssueWhenTheTrackerCannotCreateSubTasks
 	}
 	assertEndedDone(t, f)
 }
+
+func TestFinish_MovesThePlanOnAfterAReplyWhenTheTrackerAnsweredBeforeTheAskThatItCannotCreateSubTasks(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station whose ticket acme/widgets#7 is in a tracker that cannot create sub-tasks, and an agent that
+	// creates a sub-issue and asks the person, then calls finish once resumed with the reply
+	f := newFixture(t, "")
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+		{Name: "create_subissue"}, {Name: "ask_person"},
+	}
+	tracker := &trackertest.Memory{}
+	if err := tracker.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.Tickets = tracker
+	out := filepath.Join(t.TempDir(), "finish")
+	askingClaude(t, f.runner, `if [ -n "$resume" ]; then
+  finish '{"summary":"Planned.","short":"planned"}' '`+out+`'
+else
+  tool create_subissue '`+subissueArgs("Add the label")+`'
+  tool ask_person '{"question":"Which colour?"}'
+fi`)
+	parkG1(t, f)
+
+	// When the person replies and the runner runs once
+	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then finish is accepted and G-1's run is done toward end
+	if answer := readToolAnswer(t, out); answer.IsError {
+		t.Errorf("finish = %+v, want it accepted", answer)
+	}
+	assertEndedDone(t, f)
+}

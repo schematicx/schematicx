@@ -344,8 +344,8 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsItsNewReason(t *t
 	}
 }
 
-// lookupGatedStore is the run store, except that it counts the lookups of posted ticket comments, closing second on
-// the second.
+// lookupGatedStore is the run store, except that it counts the lookups of posted ticket comments, closing second once
+// the second has read the store.
 type lookupGatedStore struct {
 	run.Store
 	mu      sync.Mutex
@@ -356,13 +356,14 @@ type lookupGatedStore struct {
 func (s *lookupGatedStore) TicketCommentPosted(ctx context.Context, runID int64, key, kind, markdown string) (
 	bool, error,
 ) {
+	posted, err := s.Store.TicketCommentPosted(ctx, runID, key, kind, markdown)
 	s.mu.Lock()
 	s.lookups++
 	if s.lookups == 2 {
 		close(s.second)
 	}
 	s.mu.Unlock()
-	return s.Store.TicketCommentPosted(ctx, runID, key, kind, markdown)
+	return posted, err
 }
 
 // overlapTracker is the memory tracker, except that a comment waits for overlap to close, or for a second at most when

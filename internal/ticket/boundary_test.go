@@ -86,6 +86,30 @@ func TestBoundaryViolations_FindIssueCallsInEveryPackageButGitHubAndTests(t *tes
 	}
 }
 
+func TestBoundaryViolations_FindIssueMethodsReachedThroughAMethodValueOrParentheses(t *testing.T) {
+	// Given a repo that takes ReopenIssue as a method value in one file and calls it in parentheses in another
+	root := t.TempDir()
+	writeGo(t, root, "internal/run/value.go",
+		"package run\nfunc f(c client) { reopen := c.ReopenIssue; _ = reopen(nil, \"o/r\", 1) }\n")
+	writeGo(t, root, "internal/run/paren.go",
+		"package run\nfunc g(c client) { _ = (c.ReopenIssue)(nil, \"o/r\", 1) }\n")
+
+	// When looking for calls of GitHub's issue methods
+	found, err := boundaryViolations(root, issueMethods, allowedCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then both are found
+	want := []string{
+		"internal/run/paren.go:2 calls ReopenIssue, an issue method of GitHub; go through ticket.Tracker instead",
+		"internal/run/value.go:2 calls ReopenIssue, an issue method of GitHub; go through ticket.Tracker instead",
+	}
+	if diff := cmp.Diff(want, found); diff != "" {
+		t.Errorf("violations (-want +got):\n%s", diff)
+	}
+}
+
 func TestGitHubClient_HasEveryExportedMethodListedAsIssueOrNonIssue(t *testing.T) {
 	// Given the methods of github.Client
 
@@ -145,10 +169,72 @@ func writeGo(t *testing.T, root, rel, src string) {
 }
 
 // boundaryViolations walks internal/ and cmd/ under root, leaving out internal/github, testdata and tests, and reports
-// each call of a method named in methods that allowed does not cover.
+// each call or method value of a method named in methods that allowed does not cover.
 func boundaryViolations(root string, methods []string, allowed []allowedCall) ([]string, error) {
-	fset := token.NewFileSet()
+	files, err := parseCode(root)
+	if err != nil {
+		return nil, err
+	}
+	fields := map[string]bool{}
+	for _, f := range files {
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			if st, ok := n.(*ast.StructType); ok {
+				for _, field := range st.Fields.List {
+					for _, name := range field.Names {
+						fields[name.Name] = true
+					}
+				}
+			}
+			return true
+		})
+	}
 	var found []string
+	for _, f := range files {
+		if strings.HasPrefix(f.rel, "internal/github/") {
+			continue
+		}
+		called := map[*ast.SelectorExpr]bool{}
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+					called[sel] = true
+				}
+			}
+			return true
+		})
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || !slices.Contains(methods, sel.Sel.Name) {
+				return true
+			}
+			// Without types a method value can't be told from a field of the same name, such as Issue, so only a call
+			// of such a name counts.
+			if !called[sel] && fields[sel.Sel.Name] {
+				return true
+			}
+			if slices.ContainsFunc(allowed, func(a allowedCall) bool { return a.file == f.rel && a.method == sel.Sel.Name }) {
+				return true
+			}
+			line := f.fset.Position(sel.Pos()).Line
+			found = append(found, fmt.Sprintf("%s:%d calls %s, an issue method of GitHub; go through ticket.Tracker instead",
+				f.rel, line, sel.Sel.Name))
+			return true
+		})
+	}
+	slices.Sort(found)
+	return found, nil
+}
+
+type codeFile struct {
+	rel  string
+	fset *token.FileSet
+	ast  *ast.File
+}
+
+// parseCode parses the non-test Go files under root's internal/ and cmd/, leaving out testdata and node_modules.
+func parseCode(root string) ([]codeFile, error) {
+	fset := token.NewFileSet()
+	var files []codeFile
 	for _, top := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -160,7 +246,7 @@ func boundaryViolations(root string, methods []string, allowed []allowedCall) ([
 			}
 			rel = filepath.ToSlash(rel)
 			if d.IsDir() {
-				if rel == "internal/github" || d.Name() == "testdata" || d.Name() == "node_modules" {
+				if d.Name() == "testdata" || d.Name() == "node_modules" {
 					return filepath.SkipDir
 				}
 				return nil
@@ -172,31 +258,14 @@ func boundaryViolations(root string, methods []string, allowed []allowedCall) ([
 			if err != nil {
 				return err
 			}
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || !slices.Contains(methods, sel.Sel.Name) {
-					return true
-				}
-				if slices.ContainsFunc(allowed, func(a allowedCall) bool { return a.file == rel && a.method == sel.Sel.Name }) {
-					return true
-				}
-				line := fset.Position(call.Pos()).Line
-				found = append(found, fmt.Sprintf("%s:%d calls %s, an issue method of GitHub; go through ticket.Tracker instead",
-					rel, line, sel.Sel.Name))
-				return true
-			})
+			files = append(files, codeFile{rel: rel, fset: fset, ast: f})
 			return nil
 		})
 		if err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("walk %s: %w", top, err)
 		}
 	}
-	slices.Sort(found)
-	return found, nil
+	return files, nil
 }
 
 // unlistedClientMethods reports each exported method of *Client in dir's non-test files that is in neither list, and
