@@ -17,7 +17,8 @@ station's schedule started takes a working slot like any other, in the same orde
 When a slot is free, the waiting run of the station with the highest `priority` (see
 [definition.md](definition.md#priority)) starts first, compared across all factories. Every run that waits for a slot
 counts: replied agents, spawners whose spawns have all ended, queued spawns and visits; a spawned run counts with its
-own station's priority, not its spawner's. Equal priorities start in that order of kinds, each oldest first, so a
+own station's priority, not its spawner's. Equal priorities start in that order of kinds: replied agents in the order of
+their replies, spawners and queued spawns in the order their runs were made, and visits oldest work item first, so a
 definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and
 `max_working` is never passed. A station with a low priority can wait long when there is always a run waiting at one
 with a higher priority.

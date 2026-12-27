@@ -268,6 +268,56 @@ func TestRunOnce_OrdersAWaitingSpawnAndAVisitByTheirStationsPriority(t *testing.
 	}
 }
 
+func TestRunOnce_OrdersACollectingSpawnerAndAVisitByTheirStationsPriority(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		buildPriority int
+		want          string
+	}{
+		{
+			"a spawner at a priority 10 station collects before a priority 5 visit", 10,
+			"start G-1\nend G-1\nstart review\nend review\nstart G-1\nend G-1\nstart G-2\nend G-2\n",
+		},
+		{
+			"a priority 5 visit starts before a spawner collecting at a station without one", 0,
+			"start G-1\nend G-1\nstart review\nend review\nstart G-2\nend G-2\nstart G-1\nend G-1\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given max_working 1, G-1's build agent at the case's priority spawning a priority 20 review and waiting
+			// for it, and G-2 arriving at a priority 5 merge while build runs
+			f := newArrivingFixture(t, spawnPriorities{build: tt.buildPriority, review: 20, merge: 5})
+			log := filepath.Join(t.TempDir(), "order")
+			fakeClaudeStream(t, f.runner, "success.jsonl", `case "$prompt" in
+*'<spawn_message>'*) agent=review ;;
+*) agent=$(basename "$PWD") ;;
+esac
+echo "start $agent" >> '`+log+`'
+case "$prompt" in
+*'<spawn_message>'*) finish '`+approvedArgs+`' ;;
+*'At station build.'*) if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi ;;
+*) finish_ok ;;
+esac
+echo "end $agent" >> '`+log+`'`)
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then the review runs first, and the collecting build and G-2 start in the case's order, each alone
+			if diff := cmp.Diff(tt.want, readFile(t, log)); diff != "" {
+				t.Errorf("run order (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestRunOnce_NeverStopsARunningAgentForAHigherPriority(t *testing.T) {
 	t.Parallel()
 
