@@ -4,15 +4,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
+
 	"github.com/google/go-cmp/cmp"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 func TestRunReview_AnswersTheReviewARunPostedOnACommit(t *testing.T) {
 	// Given a run of G-1 that posted a review requesting changes on abc123
 	s := openRunStore(t)
 	runID := startRun(t, s, 1)
-	posted := run.PostedReview{
+	posted := factory.PostedReview{
 		Identity: "altair", Login: "altair-bot", Verdict: "request_changes", Commit: "abc123", ReviewID: 80,
 		URL: "https://github.com/acme/widgets/pull/12#pullrequestreview-80", At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
 	}
@@ -53,17 +54,17 @@ func TestReviewVerdicts_AnswersEachIdentitysLatestApproveOrRequestChangesAcrossR
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	reviews := []struct {
 		runID int64
-		run.PostedReview
+		factory.PostedReview
 	}{
-		{altair, run.PostedReview{Identity: "altair", Verdict: "approve", Commit: "abc", ReviewID: 1, At: at}},
-		{polaris, run.PostedReview{Identity: "polaris", Verdict: "approve", Commit: "abc", ReviewID: 2, At: at}},
-		{altair, run.PostedReview{Identity: "altair", Verdict: "comment", Commit: "def", ReviewID: 3, At: at.Add(time.Hour)}},
-		{polaris, run.PostedReview{
+		{altair, factory.PostedReview{Identity: "altair", Verdict: "approve", Commit: "abc", ReviewID: 1, At: at}},
+		{polaris, factory.PostedReview{Identity: "polaris", Verdict: "approve", Commit: "abc", ReviewID: 2, At: at}},
+		{altair, factory.PostedReview{Identity: "altair", Verdict: "comment", Commit: "def", ReviewID: 3, At: at.Add(time.Hour)}},
+		{polaris, factory.PostedReview{
 			Identity: "polaris", Verdict: "request_changes", Commit: "def", ReviewID: 4,
 			At: at.Add(time.Hour),
 		}},
-		{vega, run.PostedReview{Identity: "vega", Verdict: "approve", Commit: "ghi", At: at.Add(time.Hour)}},
-		{other, run.PostedReview{Identity: "sirius", Verdict: "approve", Commit: "abc", ReviewID: 5, At: at}},
+		{vega, factory.PostedReview{Identity: "vega", Verdict: "approve", Commit: "ghi", At: at.Add(time.Hour)}},
+		{other, factory.PostedReview{Identity: "sirius", Verdict: "approve", Commit: "abc", ReviewID: 5, At: at}},
 	}
 	for _, r := range reviews {
 		if err := s.SaveRunReview(t.Context(), r.runID, r.PostedReview); err != nil {

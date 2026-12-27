@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // SpawnRun stores a queued run at station spawned by the run parentRunID on its work item, numbered one above the
@@ -62,20 +61,20 @@ func notFound(err error) error {
 }
 
 // ListQueuedSpawns returns the queued spawned runs with their work items, oldest first.
-func (s *Store) ListQueuedSpawns(ctx context.Context) ([]run.QueuedSpawn, error) {
+func (s *Store) ListQueuedSpawns(ctx context.Context) ([]factory.QueuedSpawn, error) {
 	rows, err := New(s.reader).ListQueuedSpawns(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list queued spawns: %w", err)
 	}
-	spawns := make([]run.QueuedSpawn, 0, len(rows))
+	spawns := make([]factory.QueuedSpawn, 0, len(rows))
 	for _, row := range rows {
 		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list queued spawns: %w", err)
 		}
-		spawns = append(spawns, run.QueuedSpawn{
+		spawns = append(spawns, factory.QueuedSpawn{
 			ID: row.RunID, Item: w, Station: row.RunStation, Number: int(row.AgentNumber),
-			SpawnedBy: run.SpawnedBy{
+			SpawnedBy: factory.SpawnedBy{
 				RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber),
 			},
 			Title: row.SpawnTitle, Message: row.SpawnMessage, Depth: int(row.Depth),
@@ -112,14 +111,14 @@ func (s *Store) SetSpawnBranch(ctx context.Context, runID int64, branch string) 
 
 // ListSpawns returns the spawns of the agent of run runID, made in any of its runs, with their branches and whether
 // each has ended, oldest first.
-func (s *Store) ListSpawns(ctx context.Context, runID int64) ([]run.Spawn, error) {
+func (s *Store) ListSpawns(ctx context.Context, runID int64) ([]factory.Spawn, error) {
 	rows, err := New(s.reader).ListSpawns(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list spawns of run %d's agent: %w", runID, err)
 	}
-	spawns := make([]run.Spawn, 0, len(rows))
+	spawns := make([]factory.Spawn, 0, len(rows))
 	for _, row := range rows {
-		spawns = append(spawns, run.Spawn{
+		spawns = append(spawns, factory.Spawn{
 			RunID: row.ID, Station: row.Station, Number: int(row.AgentNumber), Branch: row.SpawnBranch,
 			Ended: row.Ended == 1,
 		})
@@ -129,12 +128,12 @@ func (s *Store) ListSpawns(ctx context.Context, runID int64) ([]run.Spawn, error
 
 // SpawnTally counts the spawns of every run of the agent of run runID (its work item, station and agent number): those
 // not collected yet, and those at each station. Recreates RunQueries.spawnTally of the old engine at 723c29a5.
-func (s *Store) SpawnTally(ctx context.Context, runID int64) (run.SpawnTally, error) {
+func (s *Store) SpawnTally(ctx context.Context, runID int64) (factory.SpawnTally, error) {
 	rows, err := New(s.reader).SpawnTally(ctx, runID)
 	if err != nil {
-		return run.SpawnTally{}, fmt.Errorf("tally spawns of run %d's agent: %w", runID, err)
+		return factory.SpawnTally{}, fmt.Errorf("tally spawns of run %d's agent: %w", runID, err)
 	}
-	tally := run.SpawnTally{ByStation: map[string]int{}}
+	tally := factory.SpawnTally{ByStation: map[string]int{}}
 	for _, row := range rows {
 		tally.Uncollected += int(row.Uncollected)
 		tally.ByStation[row.Station] = int(row.Spawned)
@@ -176,18 +175,18 @@ func (s *Store) ParkRunOnSpawns(ctx context.Context, runID int64) (int64, error)
 
 // ListCollectableSpawners returns the runs waiting on their spawns that have at least one uncollected spawn and whose
 // uncollected spawns have all ended, done or failed, with their work items, oldest run first.
-func (s *Store) ListCollectableSpawners(ctx context.Context) ([]run.WaitingSpawner, error) {
+func (s *Store) ListCollectableSpawners(ctx context.Context) ([]factory.WaitingSpawner, error) {
 	rows, err := New(s.reader).ListCollectableSpawners(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list collectable spawners: %w", err)
 	}
-	spawners := make([]run.WaitingSpawner, 0, len(rows))
+	spawners := make([]factory.WaitingSpawner, 0, len(rows))
 	for _, row := range rows {
 		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
 			return nil, fmt.Errorf("list collectable spawners: %w", err)
 		}
-		spawners = append(spawners, run.WaitingSpawner{ID: row.RunID, Item: w, Spawn: spawnColumns{
+		spawners = append(spawners, factory.WaitingSpawner{ID: row.RunID, Item: w, Spawn: spawnColumns{
 			runID: row.RunID, station: row.RunStation, number: row.AgentNumber, parentRunID: row.ParentRunID,
 			parentStation: row.ParentStation, parentNumber: row.ParentNumber, title: row.SpawnTitle,
 			message: row.SpawnMessage, depth: row.Depth,
@@ -203,13 +202,13 @@ type spawnColumns struct {
 }
 
 // spawn is the run of w these columns describe as its spawn, nil when it is on w's main line.
-func (c spawnColumns) spawn(w workitem.WorkItem) *run.QueuedSpawn {
+func (c spawnColumns) spawn(w factory.WorkItem) *factory.QueuedSpawn {
 	if c.parentRunID == 0 {
 		return nil
 	}
-	return &run.QueuedSpawn{
+	return &factory.QueuedSpawn{
 		ID: c.runID, Item: w, Station: c.station, Number: int(c.number),
-		SpawnedBy: run.SpawnedBy{RunID: c.parentRunID, Station: c.parentStation, Number: int(c.parentNumber)},
+		SpawnedBy: factory.SpawnedBy{RunID: c.parentRunID, Station: c.parentStation, Number: int(c.parentNumber)},
 		Title:     c.title, Message: c.message, Depth: int(c.depth),
 	}
 }
@@ -220,10 +219,10 @@ func (c spawnColumns) spawn(w workitem.WorkItem) *run.QueuedSpawn {
 // in one transaction. It returns the collected spawns' results, oldest first, with the run's session and tokens and
 // the seq. A run that is not waiting on its spawns, has none uncollected, or has one that has not ended answers
 // ErrNotFound and nothing changes.
-func (s *Store) CollectSpawns(ctx context.Context, runID int64) (run.Collected, error) {
+func (s *Store) CollectSpawns(ctx context.Context, runID int64) (factory.Collected, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		var c run.Collected
+		var c factory.Collected
 		c, err = collectSpawns(ctx, New(tx), runID)
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
@@ -231,31 +230,31 @@ func (s *Store) CollectSpawns(ctx context.Context, runID int64) (run.Collected, 
 			return c, nil
 		}
 	}
-	return run.Collected{}, fmt.Errorf("collect spawns of run %d: %w", runID, err)
+	return factory.Collected{}, fmt.Errorf("collect spawns of run %d: %w", runID, err)
 }
 
-func collectSpawns(ctx context.Context, q *Queries, runID int64) (run.Collected, error) {
+func collectSpawns(ctx context.Context, q *Queries, runID int64) (factory.Collected, error) {
 	unended, err := q.CountUnendedSpawns(ctx, runID)
 	if err != nil {
-		return run.Collected{}, err
+		return factory.Collected{}, err
 	}
 	if unended > 0 {
-		return run.Collected{}, ErrNotFound
+		return factory.Collected{}, ErrNotFound
 	}
 	rows, err := q.ListEndedUncollectedSpawns(ctx, runID)
 	if err != nil {
-		return run.Collected{}, err
+		return factory.Collected{}, err
 	}
 	if len(rows) == 0 {
-		return run.Collected{}, ErrNotFound
+		return factory.Collected{}, ErrNotFound
 	}
-	c := run.Collected{Results: make([]run.SpawnResult, 0, len(rows))}
+	c := factory.Collected{Results: make([]factory.SpawnResult, 0, len(rows))}
 	for _, row := range rows {
 		if _, err := q.MarkSpawnCollected(ctx, row.ID); err != nil {
-			return run.Collected{}, fmt.Errorf("mark run %d collected: %w", row.ID, err)
+			return factory.Collected{}, fmt.Errorf("mark run %d collected: %w", row.ID, err)
 		}
-		c.Results = append(c.Results, run.SpawnResult{
-			Station: row.Station, Number: int(row.AgentNumber), Title: row.SpawnTitle, Status: run.Status(row.Status),
+		c.Results = append(c.Results, factory.SpawnResult{
+			Station: row.Station, Number: int(row.AgentNumber), Title: row.SpawnTitle, Status: factory.Status(row.Status),
 			Outcome: row.FinishOutcome, Summary: row.FinishSummary, Reason: row.FailureReason, Branch: row.SpawnBranch,
 		})
 	}
@@ -264,19 +263,19 @@ func collectSpawns(ctx context.Context, q *Queries, runID int64) (run.Collected,
 		err = ErrNotFound
 	}
 	if err != nil {
-		return run.Collected{}, err
+		return factory.Collected{}, err
 	}
 	spawner, err := q.SessionAndTokensOfRun(ctx, runID)
 	if err != nil {
-		return run.Collected{}, fmt.Errorf("session: %w", err)
+		return factory.Collected{}, fmt.Errorf("session: %w", err)
 	}
 	c.Session = spawner.SessionID
-	c.Usage = run.Usage{
+	c.Usage = factory.Usage{
 		InputTokens: spawner.InputTokens, OutputTokens: spawner.OutputTokens, CacheReadTokens: spawner.CacheReadTokens,
 		CacheCreationTokens: spawner.CacheCreationTokens,
 	}
 	if c.Seq, err = q.BumpWorkItemSeqForRun(ctx, runID); err != nil {
-		return run.Collected{}, fmt.Errorf("bump seq: %w", err)
+		return factory.Collected{}, fmt.Errorf("bump seq: %w", err)
 	}
 	return c, nil
 }

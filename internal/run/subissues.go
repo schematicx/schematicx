@@ -196,7 +196,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	if blockerProblem != "" {
@@ -370,7 +370,7 @@ func (s ToolSet) recordNoSubTasks(ctx context.Context) error {
 		return fmt.Errorf("record that run %d's tracker cannot create sub-tasks: %w", s.run.ID, err)
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return fmt.Errorf("record that run %d's tracker cannot create sub-tasks: %w", s.run.ID, err)
 	}
 	return nil
@@ -550,7 +550,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return ToolResult{Text: fmt.Sprintf("<subissue>\n#%d %s\n\n%s\n</subissue>\n\n"+
@@ -753,7 +753,7 @@ func (s ToolSet) recordSubissue(ctx context.Context, action string, sub ticket.T
 		Action: action, Number: number, Title: sub.Title, At: formatTime(at),
 	}, at)
 	if err == nil {
-		err = s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
+		err = s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
 	}
 	if err != nil {
 		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", action, number, s.run.ID, err)

@@ -8,22 +8,20 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 var admitted = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 
-func newWorkItem(factory, repo string, issue int, created time.Time) workitem.WorkItem {
-	return workitem.WorkItem{
-		Factory: factory,
-		Letter:  strings.ToUpper(factory),
+func newWorkItem(factoryKey, repo string, issue int, created time.Time) factory.WorkItem {
+	return factory.WorkItem{
+		Factory: factoryKey,
+		Letter:  strings.ToUpper(factoryKey),
 		Repo:    repo,
 		Ticket: github.Ticket(repo, github.Issue{
 			Number: issue, Title: "Issue title", Body: "Issue body", Author: "octocat", CreatedAt: created.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:     "Issue title",
 		Body:      "Issue body",
 		Station:   "implement",
@@ -175,7 +173,7 @@ func TestListWorkItems_ReturnsEveryFieldNewestFirst(t *testing.T) {
 	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
 	older := newWorkItem("g", "acme/widgets", 1, admitted)
 	newer := newWorkItem("h", "acme/gadgets", 2, admitted.Add(time.Hour))
-	for _, w := range []workitem.WorkItem{older, newer} {
+	for _, w := range []factory.WorkItem{older, newer} {
 		if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
 			t.Fatalf("insert: %v", err)
 		}
@@ -189,7 +187,7 @@ func TestListWorkItems_ReturnsEveryFieldNewestFirst(t *testing.T) {
 
 	// Then both come back numbered, the 11:00 one first
 	older.Number, newer.Number = 1, 1
-	if diff := cmp.Diff([]workitem.WorkItem{newer, older}, got); diff != "" {
+	if diff := cmp.Diff([]factory.WorkItem{newer, older}, got); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)
 	}
 }
@@ -219,7 +217,7 @@ func TestListWorkItems_OrdersTheSameAdmissionTimeByInsertion(t *testing.T) {
 	}
 }
 
-func scheduledItem(station, repo string) workitem.WorkItem {
+func scheduledItem(station, repo string) factory.WorkItem {
 	w := newWorkItem("g", repo, 0, admitted)
 	w.Ticket, w.Title, w.Body, w.ScheduledBy = nil, "Sweep stale branches", "", station
 	return w
@@ -245,7 +243,7 @@ func hasOpenScheduled(t *testing.T, s *Store, station, repo string) bool {
 
 func startRun(t *testing.T, s *Store, number int) int64 {
 	t.Helper()
-	runID, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run of G-%d: %v", number, err)
 	}
@@ -254,8 +252,8 @@ func startRun(t *testing.T, s *Store, number int) int64 {
 
 func finishToEnd(t *testing.T, s *Store, runID int64) {
 	t.Helper()
-	_, _, _, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: run.End},
-		run.Arrival{Station: run.End}, admitted)
+	_, _, _, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, factory.KindDone), factory.Finish{Next: factory.End},
+		factory.Arrival{Station: factory.End}, admitted)
 	if err != nil {
 		t.Fatalf("finish run %d to end: %v", runID, err)
 	}
@@ -263,7 +261,7 @@ func finishToEnd(t *testing.T, s *Store, runID int64) {
 
 func failRun(t *testing.T, s *Store, runID int64) {
 	t.Helper()
-	if _, err := s.EndRun(t.Context(), runID, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("fail run %d: %v", runID, err)
 	}
 }
@@ -339,24 +337,24 @@ func TestHasOpenScheduled_IsOpenUntilTheLatestItemReachesEnd(t *testing.T) {
 		{"queued after a failure", func(t *testing.T, s *Store) {
 			n := insertScheduled(t, s, "sweep", "acme/widgets")
 			failRun(t, s, startRun(t, s, n))
-			if _, err := s.QueueRun(t.Context(), "g", n, run.Failed, admitted); err != nil {
+			if _, err := s.QueueRun(t.Context(), "g", n, factory.RunFailed, admitted); err != nil {
 				t.Fatalf("queue run: %v", err)
 			}
 		}, true},
 		{"held at a wait station whose exit is end", func(t *testing.T, s *Store) {
 			runID := startRun(t, s, insertScheduled(t, s, "sweep", "acme/widgets"))
-			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone),
-				run.Finish{Next: run.End}, "pr_merged", admitted); err != nil {
+			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, factory.KindDone),
+				factory.Finish{Next: factory.End}, "pr_merged", admitted); err != nil {
 				t.Fatalf("finish and hold: %v", err)
 			}
 		}, true},
 		{"past a wait station whose exit is end", func(t *testing.T, s *Store) {
 			runID := startRun(t, s, insertScheduled(t, s, "sweep", "acme/widgets"))
-			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone),
-				run.Finish{Next: run.End}, "pr_merged", admitted); err != nil {
+			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, factory.KindDone),
+				factory.Finish{Next: factory.End}, "pr_merged", admitted); err != nil {
 				t.Fatalf("finish and hold: %v", err)
 			}
-			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.Arrival{Station: run.End},
+			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), factory.Arrival{Station: factory.End},
 				admitted); err != nil {
 				t.Fatalf("settle wait: %v", err)
 			}
@@ -550,7 +548,7 @@ func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T
 	// Given G-1 filed by gizmo's triage station and G-2 with no origin
 	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
 	filed := newWorkItem("g", "acme/widgets", 1, admitted)
-	filed.Origin = &workitem.Origin{Factory: "gizmo", Station: "triage"}
+	filed.Origin = &factory.Origin{Factory: "gizmo", Station: "triage"}
 	if _, err := s.InsertWorkItem(t.Context(), filed); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
@@ -569,7 +567,7 @@ func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T
 	}
 
 	// Then G-1 names its origin station and G-2 has none
-	if diff := cmp.Diff(&workitem.Origin{Factory: "gizmo", Station: "triage"}, first.Origin); diff != "" {
+	if diff := cmp.Diff(&factory.Origin{Factory: "gizmo", Station: "triage"}, first.Origin); diff != "" {
 		t.Errorf("G-1 origin (-want +got):\n%s", diff)
 	}
 	if second.Origin != nil {
@@ -631,8 +629,8 @@ func TestEndWorkItem_MarksItsTicketDone(t *testing.T) {
 	}
 
 	// When ending G-1
-	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, run.KindDone),
-		run.Finish{Summary: "Ended.", Next: run.End}, admitted, nil); err != nil {
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, factory.KindDone),
+		factory.Finish{Summary: "Ended.", Next: factory.End}, admitted, nil); err != nil {
 		t.Fatalf("end G-1: %v", err)
 	}
 
@@ -641,7 +639,7 @@ func TestEndWorkItem_MarksItsTicketDone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read G-1: %v", err)
 	}
-	if w.Ticket == nil || w.Ticket.State != ticket.Done {
+	if w.Ticket == nil || w.Ticket.State != factory.Done {
 		t.Errorf("ticket = %+v, want one that is done", w.Ticket)
 	}
 }
