@@ -9,7 +9,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -73,14 +72,14 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 			"nothing was merged", number, answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(factory.KindEvent, factory.EventData{
+	entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{
 		Event: factory.EventBranchUpdated, PR: number, Head: head, At: formatTime(at),
 	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	// GitHub is updating the branch, so the record must reach the store even when merge_pr's budget ran out meanwhile.
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if err := s.runner.addRunEntry(context.WithoutCancel(ctx), s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -143,7 +142,7 @@ func (s ToolSet) holdsInARow(ctx context.Context, counted func(factory.Run, stri
 ) (int, error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
-		return 0, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
+		return 0, fmt.Errorf("read the runs of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
 	}
 	n := 0
 	for _, prev := range slices.Backward(runs) {
@@ -165,7 +164,7 @@ func (s ToolSet) holdsInARow(ctx context.Context, counted func(factory.Run, stri
 func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer ToolResult, failed bool, err error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
-		return ToolResult{}, false, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
+		return ToolResult{}, false, fmt.Errorf("read the runs of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
 	}
 	reason := ""
 	minutes := int(mergeStateWaitLimit.Minutes())

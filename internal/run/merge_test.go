@@ -363,7 +363,7 @@ func withMergePR(t *testing.T, f fixture, gh *mergeGitHub, mayMerge ...string) f
 // to args through the run's tools.
 func callMergePR(t *testing.T, f fixture, prNumber int, args string) run.ToolResult {
 	t.Helper()
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

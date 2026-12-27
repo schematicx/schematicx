@@ -15,9 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 const (
@@ -88,7 +87,7 @@ func readPRFixture(t *testing.T, gh *readPRGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"}, definition.Tool{Name: "read_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "open_pr"}, factory.Tool{Name: "read_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -422,12 +421,12 @@ func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t
 		}
 	})
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "read_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "read_pr"})
 	server := httptest.NewServer(&readPRGitHub{threads: reviewThreadsAnswer()})
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	f.runner.Trust = github.NewTrust("", []string{"alice"})
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +689,7 @@ func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testin
 			// the case's reviews
 			f := readPRFixture(t, tt.github)
 			f.runner.Trust = github.NewTrust("", []string{"alice"})
-			issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+			issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 			if err != nil {
 				t.Fatal(err)
 			}

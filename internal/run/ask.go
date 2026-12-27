@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates FactoryTools.ask_person of the old engine at 723c29a5.
@@ -58,11 +57,11 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	parked := false
 	defer func() { box.endAsking(parked) }()
 	at := s.runner.now()
-	entry, err := NewEntry(factory.KindQuestion, factory.QuestionData{Text: question, At: formatTime(at)}, at)
+	entry, err := factory.NewEntry(factory.KindQuestion, factory.QuestionData{Text: question, At: formatTime(at)}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("ask for run %d: %w", s.run.ID, err)
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	unlock := s.runner.lockRef(ref)
 	defer unlock()
 	entrySeq, waitSeq, err := s.runner.Store.ParkRun(ctx, s.run.ID, entry, question)

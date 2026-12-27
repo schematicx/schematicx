@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -20,14 +20,14 @@ var aliceThread = reviewThreadsAnswer(`{"author":{"login":"alice"},"body":"Renam
 
 // githubRequiring makes f's factory check → end on done, which requires requires, or → build on other, with G-1 at
 // check and its PR #5 open at head abc on gh, trusting alice, with the token's login factory-bot.
-func githubRequiring(t *testing.T, f fixture, requires definition.Requires, gh *mergeGitHub) {
+func githubRequiring(t *testing.T, f fixture, requires factory.Requires, gh *mergeGitHub) {
 	t.Helper()
 	withStations(t, f,
-		station("check", definition.Next{
-			Outcomes: map[string]string{"done": run.End, "other": "build"},
-			Requires: map[string]*definition.Requires{"done": &requires},
+		station("check", factory.Next{
+			Outcomes: map[string]string{"done": factory.End, "other": "build"},
+			Requires: map[string]*factory.Requires{"done": &requires},
 		}),
-		station("build", to(run.End)),
+		station("build", to(factory.End)),
 	)
 	setPR(t, f, 5)
 	gh.pull = mergePull(branch, "open", false)
@@ -51,7 +51,7 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileATrustedReviewersThrea
 
 	// Given G-1 at check, whose done requires answered threads, and alice's open thread on made.txt:1
 	f := newFixture(t, "")
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{threads: aliceThread})
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, &mergeGitHub{threads: aliceThread})
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
@@ -70,7 +70,7 @@ func TestFinish_LeavesThroughAnExitRequiringAnsweredThreadsWhenNoneIsOpen(t *tes
 
 	// Given G-1 at check, whose done requires answered threads, and a PR without threads
 	f := newFixture(t, "")
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{})
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, &mergeGitHub{})
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
@@ -79,7 +79,7 @@ func TestFinish_LeavesThroughAnExitRequiringAnsweredThreadsWhenNoneIsOpen(t *tes
 	if answer.IsError {
 		t.Errorf("answer = %+v, want accepted", answer)
 	}
-	want := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{{Station: "check", Number: 1, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -90,7 +90,7 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheTokensLoginIsUnknow
 
 	// Given G-1 at check, whose done requires answered threads, a PR without threads, and the token's login unknown
 	f := newFixture(t, "")
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{})
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, &mergeGitHub{})
 	f.runner.Trust = github.NewTrust("", []string{"alice"})
 
 	// When G-1's agent finishes with done
@@ -110,7 +110,7 @@ func TestFinish_RefusesAnExitRequiringPassedChecksNamingTheFailedCheck(t *testin
 
 	// Given G-1 at check, whose done requires passed checks, with test failed on the head
 	f := newFixture(t, "")
-	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, &mergeGitHub{checkRuns: [][]map[string]any{{
+	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, &mergeGitHub{checkRuns: [][]map[string]any{{
 		checkRun("build", "completed", "success"), checkRun("test", "completed", "failure"),
 	}}})
 
@@ -132,11 +132,11 @@ func TestFinish_RefusesToHoldForRunningChecksWhileThePushingWorktreeHasUncommitt
 	// Given G-1 at check, which lists push_branch and whose done requires passed checks, with build running on the
 	// head, and an agent that leaves an uncommitted file before it finishes with done
 	f := newFixture(t, "")
-	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, &mergeGitHub{
+	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, &mergeGitHub{
 		checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}},
 	})
 	check := &f.runner.Definition.Current().Factories[0].Stations[0]
-	check.Tools = append(check.Tools, definition.Tool{Name: "push_branch"})
+	check.Tools = append(check.Tools, factory.Tool{Name: "push_branch"})
 	out := filepath.Join(t.TempDir(), "answer")
 	scriptedClaude(t, f.runner, "echo made > made.txt\n"+
 		`finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
@@ -165,10 +165,10 @@ func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsA
 		{checkRun("build", "in_progress", "")},
 		{checkRun("build", "completed", "success")},
 	}}
-	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, gh)
+	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, gh)
 	answer := finishDoneOnce(t, f)
-	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != run.WaitPRSettled || d.Run == nil ||
-		d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != factory.WaitPRSettled || d.Run == nil ||
+		d.Run.Status != factory.RunDone {
 		t.Fatalf("G-1 at %s waits for %q with run %+v, want a done run held at check for pr_settled",
 			d.Item.Station, d.WaitFor, d.Run)
 	}
@@ -184,8 +184,8 @@ func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsA
 
 	// Then the held run led back to check, and a second agent there left through done
 	want := []visit{
-		{Station: "check", Number: 1, Status: run.Done, Next: "check"},
-		{Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End},
+		{Station: "check", Number: 1, Status: factory.RunDone, Next: "check"},
+		{Station: "check", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -201,7 +201,7 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testi
 		{checkRun("build", "in_progress", "")},
 		{checkRun("build", "completed", "success")},
 	}}
-	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, gh)
+	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, gh)
 	finishDoneOnce(t, f)
 
 	// When a new runner on a newly opened store of the same database recovers and checks the waits once
@@ -221,8 +221,8 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testi
 
 	// Then G-1 is back at check with a queued run of its agent
 	want := []visit{
-		{Station: "check", Number: 1, Status: run.Done, Next: "check"},
-		{Station: "check", Number: 2, Status: run.Queued},
+		{Station: "check", Number: 1, Status: factory.RunDone, Next: "check"},
+		{Station: "check", Number: 2, Status: factory.RunQueued},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -235,7 +235,7 @@ func TestFinish_RefusesWithoutHoldingWhenAnExitHasAnOpenThreadAndRunningChecks(t
 	// Given G-1 at check, whose done requires answered threads and passed checks, with alice's open thread and build
 	// still running
 	f := newFixture(t, "")
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true, ChecksPassed: true}, &mergeGitHub{
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true, ChecksPassed: true}, &mergeGitHub{
 		threads: aliceThread, checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}},
 	})
 
@@ -257,11 +257,11 @@ func TestFinish_RefusesAnExitWhoseGitHubReadFailsCountingNoConditionAsMet(t *tes
 
 	tests := []struct {
 		name     string
-		requires definition.Requires
+		requires factory.Requires
 		gh       *mergeGitHub
 	}{
-		{"threads", definition.Requires{Approved: []string{"altair"}, ThreadsAnswered: true}, &mergeGitHub{threadsDown: true}},
-		{"checks", definition.Requires{Approved: []string{"altair"}, ChecksPassed: true}, &mergeGitHub{checksDown: true}},
+		{"threads", factory.Requires{Approved: []string{"altair"}, ThreadsAnswered: true}, &mergeGitHub{threadsDown: true}},
+		{"checks", factory.Requires{Approved: []string{"altair"}, ChecksPassed: true}, &mergeGitHub{checksDown: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -292,7 +292,7 @@ func TestFinish_RefusesAnExitRequiringPassedChecksWithoutAGitHubClient(t *testin
 
 	// Given G-1 at check, whose done requires passed checks, and no GitHub client
 	f := newFixture(t, "")
-	githubRequiring(t, f, definition.Requires{ChecksPassed: true}, &mergeGitHub{})
+	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, &mergeGitHub{})
 	f.runner.Pulls = nil
 
 	// When G-1's agent finishes with done
@@ -311,7 +311,7 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheOpenThreadIsOnTheSe
 	// and alice's open thread on later.txt:7 on the second page
 	f := newFixture(t, "")
 	pages := openThreadOnSecondPage()
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{threadPages: &pages})
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, &mergeGitHub{threadPages: &pages})
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
@@ -333,7 +333,7 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhenTheSecondPageFails(t *t
 	f := newFixture(t, "")
 	pages := openThreadOnSecondPage()
 	pages.down = 2
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, &mergeGitHub{threadPages: &pages})
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, &mergeGitHub{threadPages: &pages})
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)

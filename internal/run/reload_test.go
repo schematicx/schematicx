@@ -13,7 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -41,7 +41,7 @@ func newLiveDefinition(t *testing.T, f fixture, implementNext string) liveDefini
 	live.write(t, "factory.yaml", "name: Gizmo\nletter: G\ncolor: oklch(0.68 0.12 230)\n")
 	live.write(t, "stations/implement.md",
 		"---\nstarts_on: { label: ready }\nnext: "+implementNext+"\n---\nAt station implement.\n")
-	live.write(t, "stations/review.md", stationFile(run.End))
+	live.write(t, "stations/review.md", stationFile(factory.End))
 	holder, err := definition.NewHolder(dir, nil, nil, nil, slog.New(slog.NewTextHandler(live.logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
@@ -74,7 +74,7 @@ func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testi
 
 	// Given G-1 at implement of a live definition where implement ends, changed on disk to go next to a missing station
 	f := newFixture(t, "")
-	live := newLiveDefinition(t, f, run.End)
+	live := newLiveDefinition(t, f, factory.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: missing\n---\nAt station implement.\n")
 	scriptedClaude(t, f.runner, "finish_ok")
 
@@ -90,7 +90,7 @@ func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testi
 		!strings.Contains(logs, "missing") {
 		t.Errorf("logs = %q, want %q naming the missing station", logs, want)
 	}
-	want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
+	want := []visit{{Station: "implement", Number: 1, Status: factory.RunDone, Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -101,7 +101,7 @@ func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
 
 	// Given G-1 at implement of a live definition where implement ends, changed on disk to go next to review
 	f := newFixture(t, "")
-	live := newLiveDefinition(t, f, run.End)
+	live := newLiveDefinition(t, f, factory.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: review\n---\nAt station implement.\n")
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 
@@ -113,8 +113,8 @@ func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
 
 	// Then G-1 went from implement to review and ended there
 	want := []visit{
-		{Station: "implement", Number: 1, Status: run.Done, Next: "review"},
-		{Station: "review", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "implement", Number: 1, Status: factory.RunDone, Next: "review"},
+		{Station: "review", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -143,7 +143,7 @@ func TestRunOnce_FailsAWorkItemAtAStationRemovedFromTheDefinition(t *testing.T) 
 	// Then G-1's run failed because review is not in the definition
 	d := detail(t, f.store)
 	want := "Station review of factory gizmo is not in the definition."
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
 }

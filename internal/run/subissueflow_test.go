@@ -9,9 +9,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // subissueFlowClaude is the fake claude of the whole flow. Plan files three sub-issues, the third blocked by the first,
@@ -58,14 +57,14 @@ func subissueFlowFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{Name: "plan", Next: to("build"), Tools: []definition.Tool{{Name: "create_subissue"}}},
-		definition.Station{
-			Name: "build", Next: to(run.End), Spawns: []string{"implement"},
-			Tools: append(slices.Clone(writingTools), definition.Tool{Name: "list_subissues"},
-				definition.Tool{Name: "start_subissue"}, definition.Tool{Name: "merge_subissue"},
-				definition.Tool{Name: "skip_subissue"}),
+		factory.Station{Name: "plan", Next: to("build"), Tools: []factory.Tool{{Name: "create_subissue"}}},
+		factory.Station{
+			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
+			Tools: append(slices.Clone(writingTools), factory.Tool{Name: "list_subissues"},
+				factory.Tool{Name: "start_subissue"}, factory.Tool{Name: "merge_subissue"},
+				factory.Tool{Name: "skip_subissue"}),
 		},
-		definition.Station{Name: "implement", Next: to(run.End), Tools: writingTools},
+		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools},
 	)
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)

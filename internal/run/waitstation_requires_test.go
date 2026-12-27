@@ -4,14 +4,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // waitStationRequiring gives the exit of f's wait station, its second station, which leads to deploy, requires.
-func waitStationRequiring(f fixture, requires definition.Requires) {
-	f.runner.Definition.Current().Factories[0].Stations[1].Next = definition.Next{
-		Station: "deploy", Requires: map[string]*definition.Requires{"": &requires},
+func waitStationRequiring(f fixture, requires factory.Requires) {
+	f.runner.Definition.Current().Factories[0].Stations[1].Next = factory.Next{
+		Station: "deploy", Requires: map[string]*factory.Requires{"": &requires},
 	}
 }
 
@@ -22,7 +21,7 @@ func keepIdentityVerdict(t *testing.T, f fixture, identity, verdict string) {
 	if err != nil || len(runs) == 0 {
 		t.Fatalf("runs of G-1 = %v, %v", runs, err)
 	}
-	review := run.PostedReview{
+	review := factory.PostedReview{
 		Identity: identity, Login: identity + "-bot", Verdict: verdict, Commit: "abc123", ReviewID: 100,
 		URL: "https://github.com/acme/widgets/pull/12", At: now.Add(-time.Minute),
 	}
@@ -37,7 +36,7 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsIdentityHasNot
 	// Given G-1 waiting at approve, whose exit requires altair's approval, and alice's approval of the head
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{"altair"}})
 	gh.review("alice", "APPROVED", "abc123")
 
 	// When the runner checks the waits
@@ -54,7 +53,7 @@ func TestCheckWaits_MovesFromAnApprovalWaitStationOnceItsExitsIdentityApprovedTo
 	// approval kept in the store
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{"altair"}})
 	gh.review("alice", "APPROVED", "abc123")
 	keepIdentityVerdict(t, f, "altair", "approve")
 
@@ -74,7 +73,7 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsConditionsCann
 	// that cannot answer for the review threads
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	waitStationRequiring(f, definition.Requires{ThreadsAnswered: true})
+	waitStationRequiring(f, factory.Requires{ThreadsAnswered: true})
 	gh.review("alice", "APPROVED", "abc123")
 
 	// When the runner checks the waits
@@ -92,7 +91,7 @@ func TestCheckWaits_KeepsAPRMergedWaitStationWaitingOnTheMergeWhileItsExitsIdent
 	gh := &prGitHub{}
 	f, _, _ := waitStationFixture(t, gh, true)
 	runOnce(t, f.runner)
-	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{"altair"}})
 	gh.set("closed", true, 0)
 
 	// When the runner checks the waits
@@ -110,7 +109,7 @@ func TestCheckWaits_MovesFromAPRMergedWaitStationOnceThePRMergedAndItsExitsIdent
 	gh := &prGitHub{}
 	f, _, _ := waitStationFixture(t, gh, true)
 	runOnce(t, f.runner)
-	waitStationRequiring(f, definition.Requires{Approved: []string{"altair"}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{"altair"}})
 	keepIdentityVerdict(t, f, "altair", "approve")
 	gh.set("closed", true, 0)
 
@@ -130,7 +129,7 @@ func TestCheckWaits_MovesFromAWaitStationOnceAPersonMergedThePRTheyApprovedOnlyA
 	// merged at head abc123
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{factory.PersonApprover}})
 	gh.review("alice", "APPROVED", "old999")
 	gh.merge()
 
@@ -152,7 +151,7 @@ func TestCheckWaits_KeepsAWaitStationWaitingAfterAMergeOnAPersonsEarlierApproval
 	// only, no verdict of altair, and PR #12 merged at head abc123
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover, "altair"}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{factory.PersonApprover, "altair"}})
 	gh.review("alice", "APPROVED", "old999")
 	gh.merge()
 
@@ -172,7 +171,7 @@ func TestCheckWaits_KeepsAWaitStationWaitingAfterAMergeOnAPersonsEarlierApproval
 	// requested on old999, and PR #12 merged at head abc123
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{factory.PersonApprover}})
 	gh.review("alice", "APPROVED", "old999")
 	gh.review("bob", "CHANGES_REQUESTED", "old999")
 	gh.merge()

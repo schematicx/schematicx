@@ -59,18 +59,19 @@ type Store interface {
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
 	ListWaitingWorkItems(ctx context.Context) ([]factory.WorkItem, error)
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
-	// ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
+	// factory.ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
 	QueueRun(ctx context.Context, letter string, number int, after factory.Status, at time.Time) (int64, error)
 	// QueueRetry adds a queued run to the work item letter-number when its latest main-line run is still the failed run
-	// failedRunID, else answers ErrStatusDiffers. The queued run keeps note, the person's note on the retry. When text
-	// is not nil it also stores text as the work item's issue title and body and marks the queued run as starting from
-	// updated issue text, in one change. The branch keeps its name.
+	// failedRunID, else answers factory.ErrStatusDiffers. The queued run keeps note, the person's note on the retry.
+	// When text is not nil it also stores text as the work item's issue title and body and marks the queued run as
+	// starting from updated issue text, in one change. The branch keeps its name.
 	// history, when not nil, is added to the work item's history in the same change, as for the other stores below
 	// that take one.
 	QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time, text *factory.IssueText,
 		note string, history *factory.HistoryEntry) (int64, error)
 	// QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
-	// retry as QueueRetry does, in one change; a latest main-line run other than failedRunID answers ErrStatusDiffers.
+	// retry as QueueRetry does, in one change; a latest main-line run other than failedRunID answers
+	// factory.ErrStatusDiffers.
 	QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string, at time.Time,
 		text *factory.IssueText, history *factory.HistoryEntry) (int64, error)
 	// SetIssueText stores text as the work item's issue title and body for its next run.
@@ -89,11 +90,12 @@ type Store interface {
 	EarlierAgents(ctx context.Context, letter string, number int) ([]factory.Agent, error)
 	AddRunEntry(ctx context.Context, runID int64, e factory.Entry) (int64, error)
 	SetRunTokens(ctx context.Context, runID int64, usage factory.Usage) error
-	// SetRunProvider stores the CLI run runID's agent runs on, a definition.Provider value, and the model it is given.
+	// SetRunProvider stores the CLI run runID's agent runs on, factory.ProviderClaude or factory.ProviderCodex, and the
+	// model it is given.
 	SetRunProvider(ctx context.Context, runID int64, provider, model string) error
 	// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead; a run whose reviewed head is not
-	// oldHead answers ErrStatusDiffers, and one that is not LatestReview of its work item's runs by isReview answers a
-	// *NewerReviewError, and nothing changes.
+	// oldHead answers factory.ErrStatusDiffers, and one that is not factory.LatestReview of its work item's runs by
+	// isReview answers a *factory.NewerReviewError, and nothing changes.
 	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(r factory.Run) bool,
 		history *factory.HistoryEntry) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
@@ -153,7 +155,7 @@ type Store interface {
 	// EndWorkItem ends the work item letter-number without an agent, as FinishRunAndMove does toward End: a new
 	// main-line run at its station ends done with finish and last, the work item is ended and its wait cleared, in one
 	// change. It returns the run's id, the entry's seq and the seq after the change. A work item with a queued,
-	// running or waiting run answers ErrStatusDiffers and nothing changes.
+	// running or waiting run answers factory.ErrStatusDiffers and nothing changes.
 	EndWorkItem(ctx context.Context, letter string, number int, last factory.Entry, finish factory.Finish, at time.Time,
 		history *factory.HistoryEntry) (runID, entrySeq, endSeq int64, err error)
 	// FinishRunAndHold appends the done entry last and ends the running run done with finish in one change, holding
@@ -163,7 +165,7 @@ type Store interface {
 	// ListGitHubWaits returns every held work item that is not settled yet.
 	ListGitHubWaits(ctx context.Context) ([]factory.Wait, error)
 	// AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID,
-	// or answers ErrHoldEnded when the hold that began at request.HeldAt has ended.
+	// or answers factory.ErrHoldEnded when the hold that began at request.HeldAt has ended.
 	AddReviewRequest(ctx context.Context, waitRunID int64, request factory.ReviewRequestPost) error
 	// SetReviewLimits sets the tries and interval of the latest review request of run waitRunID's hold.
 	SetReviewLimits(ctx context.Context, waitRunID int64, tries int, every time.Duration) error
@@ -204,7 +206,7 @@ type Store interface {
 	ParkRun(ctx context.Context, runID int64, question factory.Entry, text string) (entrySeq, waitSeq int64, err error)
 	// ReplyToRun stores text as the pending reply to the waiting latest run of agent agentNumber at station of the work
 	// item letter-number and appends reply in one change, returning the entry's seq and whether the agent is a spawned
-	// one. A run not waiting, or with a reply pending already, answers ErrStatusDiffers.
+	// one. A run not waiting, or with a reply pending already, answers factory.ErrStatusDiffers.
 	ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int, reply factory.Entry,
 		text string, history *factory.HistoryEntry) (seq int64, spawned bool, err error)
 	// ListRepliedRuns returns the waiting runs with a pending reply, oldest reply first.
@@ -681,7 +683,7 @@ func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, agent *
 // history with the queued run, in one change, as for the other methods that take one.
 func (r *Runner) Retry(ctx context.Context, letter string, number int, note string, history *factory.HistoryEntry,
 ) error {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	failedRunID, err := r.latestFailedRun(ctx, letter, number)
 	if err != nil {
 		return fmt.Errorf("retry %s: %w", ref, err)
@@ -763,7 +765,7 @@ func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref 
 func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (bool,
 	error,
 ) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
@@ -812,7 +814,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 		return fmt.Errorf("recover running runs: %w", err)
 	}
 	for _, rr := range running {
-		ref := workitem.Ref(rr.Letter, rr.Number)
+		ref := factory.Ref(rr.Letter, rr.Number)
 		if rr.ParentRunID != 0 {
 			r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, rr.ID))
 			// Nothing subscribes before the runner starts, so the ended run's agent need not be named.
@@ -1027,14 +1029,14 @@ func (r *Runner) startRun(ctx context.Context, w factory.WorkItem) (int64, agent
 		_, entered, _ := r.findStation(w.Factory, entry)
 		label = entered.StartsOn.Label
 	}
-	issue, err := NewEntry(factory.KindIssue, factory.IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
 		started)
 	if err != nil {
 		return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
 	entries := []factory.Entry{issue}
 	if resume.IssueUpdated {
-		updated, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventIssueUpdated, At: formatTime(started)}, started)
+		updated, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventIssueUpdated, At: formatTime(started)}, started)
 		if err != nil {
 			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 		}
@@ -1047,7 +1049,7 @@ func (r *Runner) startRun(ctx context.Context, w factory.WorkItem) (int64, agent
 		if data.Conflict, err = r.heldConflict(ctx, w, earlier); err != nil {
 			return 0, agentStart{}, err
 		}
-		handoff, err := NewEntry(factory.KindHandoff, data, started)
+		handoff, err := factory.NewEntry(factory.KindHandoff, data, started)
 		if err != nil {
 			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 		}
@@ -1215,7 +1217,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w factory.WorkItem, reaso
 	if reason == "" {
 		reason = "claude exited without a result"
 	}
-	entry, err := NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
+	entry, err := factory.NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
@@ -1233,7 +1235,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w factory.WorkItem, reaso
 }
 
 func doneEntry(runID int64, finish factory.Finish, at time.Time) (factory.Entry, error) {
-	entry, err := NewEntry(factory.KindDone, factory.EndData{
+	entry, err := factory.NewEntry(factory.KindDone, factory.EndData{
 		At: formatTime(at), Text: finish.Summary, Outcome: finish.Outcome, Next: finish.Next,
 	}, at)
 	if err != nil {
@@ -1532,7 +1534,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
 				"reason", end.RefusalReason())
 			at := r.now()
-			event, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
+			event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
 			if err != nil {
 				return "", nil, fmt.Errorf("fall back from session %s: %w", session, err)
 			}

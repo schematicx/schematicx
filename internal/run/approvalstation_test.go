@@ -90,7 +90,7 @@ func approvalFixture(t *testing.T, gh *approvalGitHub) fixture {
 	f := newFixture(t, "")
 	approve := station("approve", to("deploy"))
 	approve.WaitsFor = factory.WaitPersonApproval
-	withStations(t, f, station("build", to("approve")), approve, station("deploy", to(run.End)))
+	withStations(t, f, station("build", to("approve")), approve, station("deploy", to(factory.End)))
 	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setPR(t, f, 12)
 	gh.state = "open"
@@ -201,7 +201,7 @@ func TestCheckWaits_KeepsAnAgentStationsApprovalWaitWithAForwardExitWhenATrusted
 	f := newFixture(t, "")
 	approve := station("approve", to("deploy"))
 	approve.WaitsFor = factory.WaitPersonApproval
-	withStations(t, f, approve, station("deploy", to(run.End)))
+	withStations(t, f, approve, station("deploy", to(factory.End)))
 	setPR(t, f, 12)
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
@@ -224,7 +224,7 @@ var approvalHolds = map[string]func(t *testing.T, gh *approvalGitHub) fixture{
 		f := newFixture(t, "")
 		approve := station("approve", to("deploy"))
 		approve.WaitsFor = factory.WaitPersonApproval
-		withStations(t, f, approve, station("deploy", to(run.End)))
+		withStations(t, f, approve, station("deploy", to(factory.End)))
 		setPR(t, f, 12)
 		f.runner.Pulls = githubClient(t, gh)
 		f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})

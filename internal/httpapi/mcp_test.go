@@ -36,7 +36,7 @@ func newMCPServer(t *testing.T) fixture {
 		Title:   "Label the button",
 		Station: "implement", CreatedAt: start,
 	})
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, start)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 		Title:   "Old",
 		Station: "implement", CreatedAt: start,
 	})
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Old"}, start)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Old"}, start)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // FactoryStatus is the counts of one factory's work items that factory_status answers.
@@ -92,10 +91,10 @@ func (o *Oversight) FactoryStatus(ctx context.Context) ([]FactoryStatus, error) 
 	byLetter := make(map[string]int, len(factories))
 	for i, f := range factories {
 		statuses = append(statuses, FactoryStatus{Key: f.Key, Name: f.Name})
-		byLetter[workitem.NormalLetter(f.Letter)] = i
+		byLetter[factory.NormalLetter(f.Letter)] = i
 	}
 	for _, item := range items {
-		i, ok := byLetter[workitem.NormalLetter(item.Item.Letter)]
+		i, ok := byLetter[factory.NormalLetter(item.Item.Letter)]
 		if !ok {
 			continue
 		}

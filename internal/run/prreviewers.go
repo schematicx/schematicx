@@ -12,14 +12,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
-)
-
-// The kinds of a pull request's reviewer.
-const (
-	ReviewerAgent  = factory.ReviewerAgent
-	ReviewerApp    = factory.ReviewerApp
-	ReviewerPerson = factory.ReviewerPerson
 )
 
 // KnownReviewer is a reviewer the configuration names: its name there and its GitHub login.
@@ -34,18 +26,6 @@ type ConfiguredReviewers struct {
 	Agents []KnownReviewer
 	Apps   []KnownReviewer
 }
-
-// The states of a pull request's reviewer: an open request, or what the reviewer's reviews add up to.
-const (
-	ReviewRequested        = factory.ReviewRequested
-	ReviewCommented        = factory.ReviewCommented
-	ReviewChangesRequested = factory.ReviewChangesRequested
-	ReviewApproved         = factory.ReviewApproved
-	ReviewDismissed        = factory.ReviewDismissed
-)
-
-// PullRequestReview is one reviewer of a pull request and where GitHub says their review stands.
-type PullRequestReview = factory.PullRequestReview
 
 // PullRequestReviews gives one entry for each reviewer of pr, from its requested reviewers and its reviews (oldest
 // first): requested while a request is open, even after an earlier review; else the latest of their approval,
@@ -249,7 +229,7 @@ func (r *Runner) refreshPullRequests(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ref := workitem.Ref(p.Letter, p.Number)
+		ref := factory.Ref(p.Letter, p.Number)
 		log := r.Logger.With("work_item", ref, "pr", p.PR)
 		// The list may be stale by now: a work item ended or held since is no longer read.
 		followed, err := r.Store.PullRequestFollowed(ctx, p.RunID)

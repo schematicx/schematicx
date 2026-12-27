@@ -11,7 +11,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // MCPServerName is the name claude knows the factory's MCP server by; its tools reach claude as mcp__<name>__<tool>.
@@ -164,7 +163,7 @@ func (s ToolSet) worktree() string {
 	if s.run.Spawner != nil {
 		spawnRunID = s.run.ID
 	}
-	return s.runner.worktreePath(workitem.Ref(s.run.Letter, s.run.Number), spawnRunID)
+	return s.runner.worktreePath(factory.Ref(s.run.Letter, s.run.Number), spawnRunID)
 }
 
 // MCPTools returns the tools of the run whose MCP token is token, and false when no run has it that is running or

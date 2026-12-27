@@ -150,7 +150,7 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
 	f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}}
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

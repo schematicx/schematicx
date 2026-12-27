@@ -434,7 +434,7 @@ const (
 // way leads away from w's station, the wait is left as it is, for a later check to settle, and moved is false.
 func (r *Runner) settle(ctx context.Context, w factory.Wait, data factory.EventData) (moved bool, err error) {
 	at := r.now()
-	entry, err := NewEntry(factory.KindEvent, data, at)
+	entry, err := factory.NewEntry(factory.KindEvent, data, at)
 	if err != nil {
 		return false, fmt.Errorf("settle wait of %s: %w", w.Item.Ref(), err)
 	}
@@ -489,7 +489,7 @@ func (r *Runner) settleLocked(ctx context.Context, w factory.Wait, entry factory
 // then the running status; the work item does not move. The replied comments are recorded so they wake it only once.
 func (r *Runner) resumeHeld(ctx context.Context, w factory.Wait, data factory.EventData, threads []github.ReviewThread) error {
 	at := r.now()
-	entry, err := NewEntry(factory.KindEvent, data, at)
+	entry, err := factory.NewEntry(factory.KindEvent, data, at)
 	if err != nil {
 		return fmt.Errorf("resume held run of %s: %w", w.Item.Ref(), err)
 	}

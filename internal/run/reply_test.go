@@ -8,12 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // resumableClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, then runs onResume
@@ -33,7 +31,7 @@ func parkG1(t *testing.T, f fixture) {
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
 		t.Fatalf("G-1 run = %+v, want waiting", d.Run)
 	}
 }
@@ -55,9 +53,9 @@ func TestReply_ResumesTheSessionWithTheEscapedReplyAndItsFinishMovesTheWorkItemO
 	f := newFixture(t, "")
 	withAskPerson(f)
 	stations := &f.runner.Definition.Current().Factories[0].Stations
-	(*stations)[0].Next = definition.Next{Station: "review"}
-	*stations = append(*stations, definition.Station{
-		Name: "review", Tools: []definition.Tool{{Name: "ask_person"}}, Next: definition.Next{Station: run.End},
+	(*stations)[0].Next = factory.Next{Station: "review"}
+	*stations = append(*stations, factory.Station{
+		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: factory.End},
 		Prompt: "Review it.",
 	})
 	dir := t.TempDir()
@@ -88,7 +86,7 @@ case "$prompt" in *"<person_reply>"*) finish_ok ;; esac`)
 	if err != nil {
 		t.Fatalf("read implement 1: %v", err)
 	}
-	if implement.Run.Status != run.Done || implement.Run.Finish.Next != "review" {
+	if implement.Run.Status != factory.RunDone || implement.Run.Finish.Next != "review" {
 		t.Errorf("implement 1 = %+v, want done for review", implement.Run)
 	}
 	d := detail(t, f.store)
@@ -121,11 +119,11 @@ else
   esac
 fi`)
 	parkG1(t, f)
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.",
 		Station: "implement", CreatedAt: now,
 	})
@@ -145,7 +143,7 @@ fi`)
 
 	// Then the reply entry is stored and G-1 still waits; once G-2 is released, G-1 resumes after it and ends done
 	d := detail(t, f.store)
-	if last := d.Entries[len(d.Entries)-1]; d.Run.Status != run.Waiting || last.Kind != run.KindReply {
+	if last := d.Entries[len(d.Entries)-1]; d.Run.Status != factory.RunWaiting || last.Kind != factory.KindReply {
 		t.Errorf("G-1 run %s with last entry %s, want waiting with the reply entry last", d.Run.Status, last.Kind)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
@@ -154,7 +152,7 @@ fi`)
 	if err := <-done; err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 run = %+v, want done", d.Run)
 	}
 	if _, err := os.Stat(resumedAfterRelease); err != nil {
@@ -180,7 +178,7 @@ func TestReply_AResumedRunThatAsksAgainWaitsWithTheSecondQuestion(t *testing.T) 
 	}
 
 	// Then the run waits again with the second question
-	if d := detail(t, f.store); d.Run.Status != run.Waiting || d.Run.Question != "Which shade of blue?" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting || d.Run.Question != "Which shade of blue?" {
 		t.Errorf("run = %+v, want waiting with the second question", d.Run)
 	}
 }
@@ -216,7 +214,7 @@ fi`)
 	if got := strings.TrimSpace(readFile(t, oldExit)); got != "9" {
 		t.Errorf("finish with the old token exited %s, want 9 for a refused call", got)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
@@ -238,7 +236,7 @@ func TestReply_AnswersErrNotWaitingForARunThatIsNotWaiting(t *testing.T) {
 	if !errors.Is(err, run.ErrNotWaiting) {
 		t.Errorf("Reply = %v, want ErrNotWaiting", err)
 	}
-	if replies := entriesOfKind(t, detail(t, f.store), run.KindReply); len(replies) != 0 {
+	if replies := entriesOfKind(t, detail(t, f.store), factory.KindReply); len(replies) != 0 {
 		t.Errorf("reply entries = %v, want none", replies)
 	}
 }

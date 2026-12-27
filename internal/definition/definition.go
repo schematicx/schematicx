@@ -295,7 +295,7 @@ func (r *reader) checkConsistency(def factory.Definition) {
 	for _, f := range def.Factories {
 		rel := "factories/" + f.Key
 		if f.Letter != "" {
-			// References show the letter in upper case (workitem.Ref), so g and G would both make G-1.
+			// References show the letter in upper case (factory.Ref), so g and G would both make G-1.
 			letter := strings.ToUpper(f.Letter)
 			if other, ok := letters[letter]; ok {
 				r.add(rel+"/factory.yaml", "letter", fmt.Sprintf("letter %s is also used by factory %s", f.Letter, other))

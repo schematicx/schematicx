@@ -12,7 +12,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -173,7 +172,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		existing.Deletions); err != nil {
 		return ToolResult{}, err
 	}
-	s.runner.Events.Changed(workitem.Ref(s.run.Letter, s.run.Number))
+	s.runner.Events.Changed(factory.Ref(s.run.Letter, s.run.Number))
 	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
 }
 
@@ -269,7 +268,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 	if !ok {
 		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	branch, err := worktree.FindBranch(ctx, clone.Path, ref)
 	if err != nil {
 		return prTarget{}, err.Error()
@@ -478,11 +477,11 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return refused("comment_pr could not reach GitHub: " + worktree.FirstLine(err.Error(), err)), nil
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
+	entry, err := factory.NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -566,7 +565,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refused(fmt.Sprintf("answer_thread: a person started the review thread on %s, so they decide when it "+
 			"is done; answer it without resolve.", threadPlace(thread))), nil
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	marker, err := github.CommentMarker("thread-answer", ref)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("answer thread of run %d: %w", s.run.ID, err)
@@ -702,11 +701,11 @@ func (s ToolSet) recordAnswer(ctx context.Context, data factory.CommentData, pos
 	}
 	at := s.runner.now()
 	data.At = formatTime(at)
-	entry, err := NewEntry(factory.KindComment, data, at)
+	entry, err := factory.NewEntry(factory.KindComment, data, at)
 	if err != nil {
 		return err
 	}
-	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
+	return s.runner.addRunEntry(ctx, s.run.ID, factory.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
 }
 
 const uncheckedIdentities = "the identities' GitHub logins are not yet checked to differ from the main login and " +

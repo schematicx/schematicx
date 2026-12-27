@@ -90,7 +90,7 @@ func latestReviewedHead(t *testing.T, f fixture) string {
 // latestReview is G-1's latest finished review, as the merge gate reads it.
 func latestReview(t *testing.T, f fixture) factory.Run {
 	t.Helper()
-	latest, ok := run.LatestReview(runsOfG1(t, f), func(r factory.Run) bool { return r.Station == "review" })
+	latest, ok := factory.LatestReview(runsOfG1(t, f), func(r factory.Run) bool { return r.Station == "review" })
 	if !ok {
 		t.Fatal("G-1 has no finished review")
 	}
@@ -216,7 +216,7 @@ func finishNewerReview(t *testing.T, f fixture) {
 	t.Helper()
 	setStation(t, f, "review")
 	at := now.Add(time.Minute)
-	start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
+	start, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 	if err != nil {
 		t.Error(err)
 		return
@@ -226,12 +226,12 @@ func finishNewerReview(t *testing.T, f fixture) {
 		t.Errorf("start newer review: %v", err)
 		return
 	}
-	done, err := run.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
+	done, err := factory.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
 	if err != nil {
 		t.Error(err)
 		return
 	}
-	finish := factory.Finish{Summary: "Changes needed.", Short: "changes", Next: run.End}
+	finish := factory.Finish{Summary: "Changes needed.", Short: "changes", Next: factory.End}
 	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next},
 		at.Add(time.Minute)); err != nil {
 		t.Errorf("finish newer review: %v", err)

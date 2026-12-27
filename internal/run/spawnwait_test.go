@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -77,7 +78,7 @@ fi`, review)
 
 // statusesOf drains the events published so far on events and returns the statuses of the work item's main line and
 // whether any event was a move.
-func statusesOf(events <-chan run.Event) (statuses []run.Status, moved bool) {
+func statusesOf(events <-chan run.Event) (statuses []factory.Status, moved bool) {
 	for {
 		select {
 		case e := <-events:
@@ -120,11 +121,11 @@ func TestWait_ResumesTheSpawnerOnceWithEverySpawnsResultWhileTheWorkItemStaysAtI
 		t.Errorf("wait answer = %+v, want %q", answer, want)
 	}
 	runs := runsOfG1(t, f)
-	if len(runs) != 3 || runs[1].Status != run.Done || runs[2].Status != run.Done {
+	if len(runs) != 3 || runs[1].Status != factory.RunDone || runs[2].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want build and two done reviews", runs)
 	}
 	statuses, moved := statusesOf(events)
-	if diff := cmp.Diff([]run.Status{run.Waiting, run.Running, run.Done}, statuses); diff != "" || moved {
+	if diff := cmp.Diff([]factory.Status{factory.RunWaiting, factory.RunRunning, factory.RunDone}, statuses); diff != "" || moved {
 		t.Errorf("statuses (-want +got):\n%s\nmoved = %v, want no move", diff, moved)
 	}
 	if station := detail(t, f.store).Item.Station; station != "build" {
@@ -180,8 +181,8 @@ func TestWait_PublishesEachSpawnsEntriesAndEndForItsAgent(t *testing.T) {
 		got[agent] = whats[max(0, len(whats)-2):]
 	}
 	want := map[run.AgentRef][]string{
-		{Station: "review", Number: 1}: {run.KindDone, string(run.Done)},
-		{Station: "review", Number: 2}: {run.KindDone, string(run.Done)},
+		{Station: "review", Number: 1}: {factory.KindDone, string(factory.RunDone)},
+		{Station: "review", Number: 2}: {factory.KindDone, string(factory.RunDone)},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("last events per spawned agent (-want +got):\n%s", diff)
@@ -204,8 +205,8 @@ func TestWait_DoesNotResumeTheSpawnerUntilItsLastSpawnHasEnded(t *testing.T) {
 	looked := make(chan struct{})
 	var lookedOnce sync.Once
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.endRunWithEntry = func(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
-			finish run.Finish, at time.Time,
+		fs.endRunWithEntry = func(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string,
+			finish factory.Finish, at time.Time,
 		) (int64, int64, error) {
 			entrySeq, endSeq, err := fs.Store.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
 			mu.Lock()
@@ -213,7 +214,7 @@ func TestWait_DoesNotResumeTheSpawnerUntilItsLastSpawnHasEnded(t *testing.T) {
 			mu.Unlock()
 			return entrySeq, endSeq, err
 		}
-		fs.listCollectableSpawners = func(ctx context.Context) ([]run.WaitingSpawner, error) {
+		fs.listCollectableSpawners = func(ctx context.Context) ([]factory.WaitingSpawner, error) {
 			mu.Lock()
 			after := firstEnded
 			mu.Unlock()
@@ -275,7 +276,7 @@ func TestWait_RefusesWhenNoSpawnedResultIsToComeAndTheRunGoesOn(t *testing.T) {
 	if answer := readToolAnswer(t, out); !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("wait answer = %+v, want the error %q", answer, want)
 	}
-	if runs := runsOfG1(t, f); len(runs) != 1 || runs[0].Status != run.Done {
+	if runs := runsOfG1(t, f); len(runs) != 1 || runs[0].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want only the build run, done", runs)
 	}
 }
@@ -299,7 +300,7 @@ func TestWait_FreesTheSpawnersSlotSoAQueuedSpawnStarts(t *testing.T) {
 
 	// Then the review ran done while Build waited, and Build was resumed with its result
 	runs := runsOfG1(t, f)
-	if len(runs) != 2 || runs[1].Status != run.Done || runs[0].Status != run.Done {
+	if len(runs) != 2 || runs[1].Status != factory.RunDone || runs[0].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want the build run and the review done", runs)
 	}
 	if diff := cmp.Diff([]string{"fresh", "resume"}, starts.starts(t)); diff != "" {

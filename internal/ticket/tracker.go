@@ -1,3 +1,4 @@
+// Package ticket reads and changes tickets in the trackers they are kept in, such as GitHub's issues.
 package ticket
 
 import (

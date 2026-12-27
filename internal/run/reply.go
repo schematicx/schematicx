@@ -7,14 +7,10 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // ErrNotWaiting is Reply's answer for an agent whose latest run is not waiting for a reply.
 var ErrNotWaiting = errors.New("the agent is not waiting for a reply")
-
-// RepliedRun is a waiting run whose reply is pending.
-type RepliedRun = factory.RepliedRun
 
 // Reply stores text as the person's reply to agent agentNumber at station of the work item letter-number, publishes
 // the reply entry and wakes the runner, which resumes the agent's claude session with it once a working slot is free.
@@ -25,9 +21,9 @@ type RepliedRun = factory.RepliedRun
 func (r *Runner) Reply(ctx context.Context, letter string, number int, station string, agentNumber int,
 	text string, history *factory.HistoryEntry,
 ) error {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	at := r.now()
-	entry, err := NewEntry(factory.KindReply, factory.ReplyData{Text: text, At: formatTime(at)}, at)
+	entry, err := factory.NewEntry(factory.KindReply, factory.ReplyData{Text: text, At: formatTime(at)}, at)
 	if err != nil {
 		return fmt.Errorf("reply to %s: %w", ref, err)
 	}
@@ -41,7 +37,7 @@ func (r *Runner) Reply(ctx context.Context, letter string, number int, station s
 func (r *Runner) storeReply(ctx context.Context, letter string, number int, station string, agentNumber int,
 	entry factory.Entry, text string, history *factory.HistoryEntry,
 ) error {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, spawned, err := r.Store.ReplyToRun(ctx, letter, number, station, agentNumber, entry, text, history)

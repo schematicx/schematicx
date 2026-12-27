@@ -8,7 +8,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // eventWire is WorkItemEventWire in web/src/types.ts.
@@ -40,7 +39,7 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Subscribing before reading the stored state means no change falls between the two.
-	live, unsubscribe := a.events.Subscribe(workitem.Ref(letter, number))
+	live, unsubscribe := a.events.Subscribe(factory.Ref(letter, number))
 	defer unsubscribe()
 	d, err := a.store.WorkItemDetail(r.Context(), letter, number)
 	if errors.Is(err, store.ErrNotFound) {

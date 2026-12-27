@@ -14,7 +14,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -185,13 +184,13 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	number := keyNumber(created.Key)
 	at := s.runner.now()
-	entry, err := NewEntry(factory.KindSubissue, factory.SubissueData{
+	entry, err := factory.NewEntry(factory.KindSubissue, factory.SubissueData{
 		Action: factory.SubissuePlanned, Number: number, Title: in.Title, At: formatTime(at),
 	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -366,11 +365,11 @@ func (s ToolSet) recordNoSubTasks(ctx context.Context) error {
 		return err
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventNoSubTasks, At: formatTime(at)}, at)
+	entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventNoSubTasks, At: formatTime(at)}, at)
 	if err != nil {
 		return fmt.Errorf("record that run %d's tracker cannot create sub-tasks: %w", s.run.ID, err)
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return fmt.Errorf("record that run %d's tracker cannot create sub-tasks: %w", s.run.ID, err)
 	}
@@ -475,7 +474,7 @@ func (s ToolSet) mergedSubtasks(ctx context.Context) (map[int]bool, error) {
 		}
 		dir = clone.Path
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	branch, err := worktree.FindBranch(ctx, dir, ref)
 	if err != nil || branch == "" {
 		return nil, err
@@ -544,13 +543,13 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 			number)), nil
 	}
 	at := s.runner.now()
-	entry, err := NewEntry(factory.KindSubissue, factory.SubissueData{
+	entry, err := factory.NewEntry(factory.KindSubissue, factory.SubissueData{
 		Action: factory.SubissueStarted, Number: number, Title: sub.Title, At: formatTime(at),
 	}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -684,7 +683,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if !ok {
 		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktreeDir, spawn.Branch,
 		sub)
 	if err != nil {
@@ -716,7 +715,7 @@ func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (factory.Spaw
 	if err != nil {
 		return factory.Spawn{}, "", err
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	spawns = slices.DeleteFunc(spawns, func(sp factory.Spawn) bool {
 		if sp.Branch == "" && !sp.Ended {
 			return worktree.SpawnBranchFor(ref, sp.Station, sp.Number) != branch
@@ -750,11 +749,11 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 func (s ToolSet) recordSubissue(ctx context.Context, action string, sub factory.Ticket) error {
 	number := keyNumber(sub.Key)
 	at := s.runner.now()
-	entry, err := NewEntry(factory.KindSubissue, factory.SubissueData{
+	entry, err := factory.NewEntry(factory.KindSubissue, factory.SubissueData{
 		Action: action, Number: number, Title: sub.Title, At: formatTime(at),
 	}, at)
 	if err == nil {
-		err = s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
+		err = s.runner.addRunEntry(ctx, s.run.ID, factory.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
 	}
 	if err != nil {
 		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", action, number, s.run.ID, err)
@@ -901,7 +900,7 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	case progressSkipped:
 		return ToolResult{Text: fmt.Sprintf("#%d is already skipped; nothing more to do.", number)}, nil
 	}
-	marker, err := github.CommentMarker("skip", workitem.Ref(s.run.Letter, s.run.Number))
+	marker, err := github.CommentMarker("skip", factory.Ref(s.run.Letter, s.run.Number))
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}

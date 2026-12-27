@@ -318,7 +318,7 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 	withAskPerson(f)
 	stations := &f.runner.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, factory.Station{
-		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: run.End},
+		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: factory.End},
 	})
 	out := filepath.Join(t.TempDir(), "answer")
 	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"Which colour?"}`+"' '"+out+"'")

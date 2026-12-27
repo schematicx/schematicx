@@ -17,17 +17,15 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // startRunningRun stores a running run of G-1 started an hour before now, as a process stopped mid-run leaves it.
 func startRunningRun(t *testing.T, f fixture) {
 	t.Helper()
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +49,7 @@ func TestRecover_FailsARunningRunWithTheRestartReasonAndAFailedEntry(t *testing.
 
 	// Then the run is failed with reason "stopped by a restart", ended now, with a failed entry saying it at a higher seq
 	d := detail(t, f.store)
-	if d.Run.ID != before.Run.ID || d.Run.Status != run.Failed || d.Run.FailureReason != "stopped by a restart" ||
+	if d.Run.ID != before.Run.ID || d.Run.Status != factory.RunFailed || d.Run.FailureReason != "stopped by a restart" ||
 		!d.Run.EndedAt.Equal(now) {
 		t.Fatalf("run = %+v, want run %d failed with the restart reason, ended at %v", d.Run, before.Run.ID, now)
 	}
@@ -61,7 +59,7 @@ func TestRecover_FailsARunningRunWithTheRestartReasonAndAFailedEntry(t *testing.
 		t.Fatal(err)
 	}
 	want := map[string]string{"at": "2026-12-16T09:00:00Z", "text": "stopped by a restart"}
-	if last.Kind != run.KindFailed || !cmp.Equal(want, data) || d.Seq <= before.Seq {
+	if last.Kind != factory.KindFailed || !cmp.Equal(want, data) || d.Seq <= before.Seq {
 		t.Errorf("last entry %s %v at seq %d, want failed %v above seq %d", last.Kind, data, d.Seq, want, before.Seq)
 	}
 }
@@ -102,7 +100,7 @@ func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
 	}
 
 	// Then the run is failed
-	if d := detail(t, f.store); d.Run.Status != run.Failed {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed {
 		t.Errorf("run = %+v, want failed", d.Run)
 	}
 }
@@ -149,7 +147,7 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 	}
 
 	// Then G-1's latest run is done
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
@@ -188,7 +186,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 	if got := strings.TrimSpace(string(data)); got != stopped {
 		t.Errorf("retry started on %s, want the stopped run's commit %s", got, stopped)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("retry run = %+v, want done", d.Run)
 	}
 }
@@ -228,7 +226,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 	if got := strings.TrimSpace(string(data)); got != stopped {
 		t.Errorf("retry started on %s, want the stopped run's commit %s", got, stopped)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("retry run = %+v, want done", d.Run)
 	}
 }
@@ -252,11 +250,11 @@ func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
 		t.Fatal("Recover = nil, want an error")
 	}
 	d := detail(t, f.store)
-	if d.Run.Status != run.Running {
+	if d.Run.Status != factory.RunRunning {
 		t.Errorf("run = %+v, want running", d.Run)
 	}
 	for _, e := range d.Entries {
-		if e.Kind == run.KindFailed {
+		if e.Kind == factory.KindFailed {
 			t.Errorf("entries hold a failed entry %+v, want none", e)
 		}
 	}
@@ -316,18 +314,18 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	if _, err := os.Stat(worktree); err != nil {
 		t.Fatalf("G-1's worktree after parking: %v", err)
 	}
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.",
 		Station: "implement", CreatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Another"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Another"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,11 +340,11 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 
 	// Then G-1 is still waiting with no failed entry and its worktree in place, and G-2 failed with the restart reason
 	d := detail(t, f.store)
-	if d.Run.Status != run.Waiting {
+	if d.Run.Status != factory.RunWaiting {
 		t.Errorf("G-1 run = %+v, want waiting", d.Run)
 	}
 	for _, e := range d.Entries {
-		if e.Kind == run.KindFailed {
+		if e.Kind == factory.KindFailed {
 			t.Errorf("G-1 entries hold a failed entry %+v, want none", e)
 		}
 	}
@@ -360,7 +358,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	if err != nil {
 		t.Fatalf("read G-2: %v", err)
 	}
-	if g2.Run.Status != run.Failed || g2.Run.FailureReason != "stopped by a restart" {
+	if g2.Run.Status != factory.RunFailed || g2.Run.FailureReason != "stopped by a restart" {
 		t.Errorf("G-2 run = %+v, want failed with %q", g2.Run, "stopped by a restart")
 	}
 }
@@ -373,9 +371,9 @@ func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.
 	f := newFixture(t, "")
 	withAskPerson(f)
 	stations := &f.runner.Definition.Current().Factories[0].Stations
-	(*stations)[0].Next = definition.Next{Station: "review"}
-	*stations = append(*stations, definition.Station{
-		Name: "review", Tools: []definition.Tool{{Name: "ask_person"}}, Next: definition.Next{Station: run.End},
+	(*stations)[0].Next = factory.Next{Station: "review"}
+	*stations = append(*stations, factory.Station{
+		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: factory.End},
 		Prompt: "Review it.",
 	})
 	resumeFile := filepath.Join(t.TempDir(), "resume")
@@ -403,7 +401,7 @@ finish_ok`)
 	if err != nil {
 		t.Fatalf("read implement 1: %v", err)
 	}
-	if implement.Run.Status != run.Done || implement.Run.Finish.Next != "review" {
+	if implement.Run.Status != factory.RunDone || implement.Run.Finish.Next != "review" {
 		t.Errorf("implement 1 = %+v, want done for review", implement.Run)
 	}
 	if d := detail(t, f.store); d.Item.Station != "review" {
@@ -462,7 +460,7 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 	// Then the review failed with the restart reason, its worktree is gone, and Build was resumed once in its session
 	// with the review as Outcome: failed
 	runs := runsOfG1(t, f)
-	if len(runs) != 2 || runs[1].Status != run.Failed || runs[1].FailureReason != "stopped by a restart" {
+	if len(runs) != 2 || runs[1].Status != factory.RunFailed || runs[1].FailureReason != "stopped by a restart" {
 		t.Errorf("runs = %+v, want build and a review failed with %q", runs, "stopped by a restart")
 	}
 	if _, err := os.Stat(worktree); !errors.Is(err, fs.ErrNotExist) {
@@ -490,11 +488,11 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 	withSpawns(t, f)
 	f.runner.MaxWorking = 1
 	spawnerWaitingOn(t, f, false)
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.",
 		Station: "build", CreatedAt: now.Add(-2 * time.Minute),
 	})
@@ -522,7 +520,7 @@ esac`)
 	if diff := cmp.Diff([]string{"spawn", "spawner", "item"}, strings.Fields(readFile(t, order))); diff != "" {
 		t.Errorf("start order (-want +got):\n%s", diff)
 	}
-	if runs := runsOfG1(t, f); len(runs) != 2 || runs[1].Status != run.Done {
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[1].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want build and a done review", runs)
 	}
 }
@@ -548,17 +546,17 @@ func leaveReadOnlyTmpFolder(t *testing.T, f fixture, name string) string {
 // startG2Running stores work item G-2 with a run left running and gives the run's id.
 func startG2Running(t *testing.T, f fixture) int64 {
 	t.Helper()
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.", Station: "implement", CreatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Another"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Another"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +588,7 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 	// Then both folders are gone, and G-1 is still waiting with its worktree in place
 	assertGone(t, waitingDir)
 	assertGone(t, runningDir)
-	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
 		t.Errorf("G-1 run = %+v, want waiting", d.Run)
 	}
 	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); err != nil {
@@ -629,7 +627,7 @@ finish_ok`)
 	if err != nil {
 		t.Fatalf("read implement 1: %v", err)
 	}
-	if implement.Run.Status != run.Done {
+	if implement.Run.Status != factory.RunDone {
 		t.Errorf("implement 1 = %+v, want done", implement.Run)
 	}
 }

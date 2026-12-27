@@ -366,7 +366,7 @@ func (s ToolSet) unmetPasses(ctx context.Context, passed []string) ([]string, er
 			}
 			continue
 		}
-		latest, ok := LatestReview(runs, func(r factory.Run) bool {
+		latest, ok := factory.LatestReview(runs, func(r factory.Run) bool {
 			if r.Station != name {
 				return false
 			}

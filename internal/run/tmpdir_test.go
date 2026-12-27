@@ -14,11 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // recordTmpdirs makes every fake claude append the TMPDIR it got to a file; the returned func reads them in order.
@@ -55,11 +53,11 @@ func assertGone(t *testing.T, path string) {
 func TestRun_GivesTwoRunsAtOnceTheirOwnTmpdirUnderHomeReadableByTheEngineOnly(t *testing.T) {
 	// Given two work items, max_working 2, and a claude that records its TMPDIR and waits for a release file
 	f := newFixture(t, "")
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.", Station: "implement", CreatedAt: now,
 	})
 	if err != nil {
@@ -135,7 +133,7 @@ func TestRunOnce_AGoCommandOfTheAgentWritesItsWorkFolderUnderTheAgentsTmpdir(t *
 	}
 
 	// Then go's go-build work folder was under the agent's TMPDIR, not the engine's
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
 	}
 	out, err := os.ReadFile(work)
@@ -185,13 +183,13 @@ func TestRunOnce_RemovesTheTmpdirWhenTheRunEnds(t *testing.T) {
 		name      string
 		timeLimit time.Duration
 		script    string
-		want      run.Status
+		want      factory.Status
 	}{
-		{name: "Done", script: `touch "$TMPDIR/scratch"`, want: run.Done},
-		{name: "Failed", script: `touch "$TMPDIR/scratch"; exit 3`, want: run.Failed},
+		{name: "Done", script: `touch "$TMPDIR/scratch"`, want: factory.RunDone},
+		{name: "Failed", script: `touch "$TMPDIR/scratch"; exit 3`, want: factory.RunFailed},
 		{
 			name: "PastItsTimeLimit", timeLimit: time.Second, script: `touch "$TMPDIR/scratch"; exec sleep 30`,
-			want: run.Failed,
+			want: factory.RunFailed,
 		},
 	}
 	for _, tt := range tests {
@@ -230,7 +228,7 @@ chmod 444 "$TMPDIR/gomodcache/mod@v1/go.mod"; chmod 555 "$TMPDIR/gomodcache/mod@
 	}
 
 	// Then the run is done and its TMPDIR is gone
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
 	}
 	assertGone(t, runTmpdir(t, f))
@@ -252,7 +250,7 @@ func TestStopRun_RemovesTheRunsTmpdir(t *testing.T) {
 	}
 
 	// Then the run is failed and its TMPDIR is gone
-	if d := detail(t, f.store); d.Run.Status != run.Failed {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed {
 		t.Errorf("run = %+v, want failed", d.Run)
 	}
 	assertGone(t, tmpdir)
@@ -270,7 +268,7 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 	}
 
 	// Then the run waits, its TMPDIR is gone and its worktree is still there
-	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
 		t.Fatalf("run = %+v, want waiting", d.Run)
 	}
 	assertGone(t, runTmpdir(t, f))
@@ -294,7 +292,7 @@ func TestRunOnce_LogsATmpdirItCannotRemoveAndEndsTheRunDoneAsWithout(t *testing.
 	}
 
 	// Then the run is done with no failure reason, and the failed removal is logged with the folder's path
-	if d := detail(t, f.store); d.Run.Status != run.Done || d.Run.FailureReason != "" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone || d.Run.FailureReason != "" {
 		t.Errorf("run = %+v, want done with no failure reason", d.Run)
 	}
 	tmpdir := runTmpdir(t, f)
@@ -345,7 +343,7 @@ func TestRunOnce_FailsTheRunAndLeavesTheTargetWhenHomesTmpIsALink(t *testing.T) 
 	}
 
 	// Then the run failed for its temporary folder, and the outside folder holds only its file
-	if d := detail(t, f.store); d.Run.Status != run.Failed ||
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed ||
 		!strings.Contains(d.Run.FailureReason, "temporary folder") {
 		t.Errorf("run = %+v, want failed for its temporary folder", d.Run)
 	}

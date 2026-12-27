@@ -11,7 +11,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // Recreates the approval cases of MergeStationTest, MergeOriginTest and RepoPolicyOriginTest of the old engine at
@@ -67,7 +66,7 @@ func reviewedThenQueued(t *testing.T, f fixture, head string) {
 	})
 	setStation(t, f, "review")
 	at := now.Add(-time.Hour)
-	start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
+	start, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +74,7 @@ func reviewedThenQueued(t *testing.T, f fixture, head string) {
 	if err != nil {
 		t.Fatalf("start review: %v", err)
 	}
-	done, err := run.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
+	done, err := factory.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

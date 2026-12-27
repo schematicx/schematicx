@@ -9,7 +9,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -43,9 +42,6 @@ var reviewEvents = map[string]string{
 	"request_changes": "REQUEST_CHANGES",
 	"comment":         "COMMENT",
 }
-
-// PostedReview is a review a run posted on its work item's PR, as the engine keeps it.
-type PostedReview = factory.PostedReview
 
 type reviewPRInput struct {
 	Verdict  string
@@ -229,7 +225,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	}
 	unlock := s.runner.lockRef(fmt.Sprintf("review_pr %d", s.run.ID))
 	defer unlock()
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	marker, err := github.CommentMarker("review", ref)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("review PR #%d of run %d: %w", number, s.run.ID, err)
@@ -322,7 +318,7 @@ func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, si
 
 // keepReview stores review, which GitHub holds, as the run's, and records text as posted on PR number of ref.
 func (s ToolSet) keepReview(ctx context.Context, number int, ref string, review factory.PostedReview, text string) error {
-	entry, err := NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: text, At: formatTime(review.At)}, review.At)
+	entry, err := factory.NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: text, At: formatTime(review.At)}, review.At)
 	if err != nil {
 		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
 	}

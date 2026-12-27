@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
@@ -77,7 +77,7 @@ func postsAsFixture(t *testing.T, gh *authGitHub, postsAs string) fixture {
 	t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "comment_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "comment_pr"})
 	station.PostsAs = postsAs
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
@@ -94,7 +94,7 @@ func TestCommentPR_PostsWithTheTokenOfTheIdentityTheStationPostsAs(t *testing.T)
 	gh := &authGitHub{}
 	f := postsAsFixture(t, gh, "altair")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "open_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "open_pr"})
 	dir := t.TempDir()
 	head, prOut, commentOut := filepath.Join(dir, "head"), filepath.Join(dir, "pr"), filepath.Join(dir, "comment")
 	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+

@@ -8,7 +8,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // endedShort is the short of the run that EndWorkItem stores in place of an agent's.
@@ -49,7 +48,7 @@ func (e *NotEndableError) Error() string { return e.Why }
 func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, summary string,
 	history *factory.HistoryEntry,
 ) (string, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
 		return "", fmt.Errorf("end %s: %w", ref, err)
@@ -173,7 +172,7 @@ func (r *Runner) storeEnd(ctx context.Context, w factory.WorkItem, summary strin
 	ref := w.Ref()
 	at := r.now()
 	finish := factory.Finish{Summary: summary, Short: endedShort, Next: factory.End}
-	entry, err := NewEntry(factory.KindDone, factory.EndData{At: formatTime(at), Text: summary, Next: factory.End}, at)
+	entry, err := factory.NewEntry(factory.KindDone, factory.EndData{At: formatTime(at), Text: summary, Next: factory.End}, at)
 	if err != nil {
 		return 0, fmt.Errorf("end %s: %w", ref, err)
 	}

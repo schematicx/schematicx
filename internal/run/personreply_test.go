@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -116,8 +117,8 @@ func personReplyFixture(t *testing.T, gh *replyGitHub) (fixture, claudeStarts) {
 	t.Helper()
 	f := newFixture(t, "")
 	review := station("review", to("deploy"))
-	review.WaitsFor = run.WaitPersonReply
-	withStations(t, f, review, station("deploy", to(run.End)))
+	review.WaitsFor = factory.WaitPersonReply
+	withStations(t, f, review, station("deploy", to(factory.End)))
 	setPR(t, f, 12)
 	f.runner.Pulls = githubClient(t, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
@@ -132,19 +133,19 @@ func assertHeldForReply(t *testing.T, f fixture, runs int) {
 	t.Helper()
 	var want []visit
 	for range runs {
-		want = append(want, visit{Station: "review", Number: 1, Status: run.Done, Next: "deploy"})
+		want = append(want, visit{Station: "review", Number: 1, Status: factory.RunDone, Next: "deploy"})
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
-	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != run.WaitPersonReply {
+	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != factory.WaitPersonReply {
 		t.Errorf("G-1 at %q waiting for %q, want review waiting for person_reply", d.Item.Station, d.WaitFor)
 	}
 }
 
 func eventOf(t *testing.T, e run.Event) map[string]any {
 	t.Helper()
-	if e.Entry == nil || e.Entry.Kind != run.KindEvent {
+	if e.Entry == nil || e.Entry.Kind != factory.KindEvent {
 		t.Fatalf("event = %+v, want the event entry", e)
 	}
 	var data map[string]any
@@ -239,8 +240,8 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 	// alice's reply on PR #12, and a subscriber
 	f := newFixture(t, "")
 	answer := station("answer", to("deploy"))
-	answer.WaitsFor = run.WaitPersonReply
-	withStations(t, f, station("build", to("answer")), answer, station("deploy", to(run.End)))
+	answer.WaitsFor = factory.WaitPersonReply
+	withStations(t, f, station("build", to("answer")), answer, station("deploy", to(factory.End)))
 	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setPR(t, f, 12)
 	gh := &replyGitHub{}
@@ -257,7 +258,7 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 	checkWaits(t, f.runner)
 
 	// Then the replied event is published first and G-1 moved to deploy
-	if got := eventOf(t, <-events)["event"]; got != run.EventReplied {
+	if got := eventOf(t, <-events)["event"]; got != factory.EventReplied {
 		t.Errorf("event = %v, want replied", got)
 	}
 	if d := detail(t, f.store); d.Item.Station != "deploy" || d.WaitFor != "" {
@@ -328,7 +329,7 @@ func TestCheckWaits_KeepsTheRepliedEventInTheResumedAgentsChat(t *testing.T) {
 	// Then reading G-1 again shows the replied event among its latest run's entries
 	var found bool
 	for _, e := range detail(t, f.store).Entries {
-		found = found || e.Kind == run.KindEvent
+		found = found || e.Kind == factory.KindEvent
 	}
 	if !found {
 		t.Errorf("latest run's entries hold no event entry")
