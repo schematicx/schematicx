@@ -10,7 +10,6 @@ import { WorkItemHeader } from "./components/WorkItemHeader";
 import { Overview } from "./components/Overview";
 import { AgentChat } from "./components/AgentChat";
 import { ChatView } from "./components/ChatView";
-import { OfflineBanner } from "./components/OfflineBanner";
 import { MetricsPage } from "./components/MetricsPage";
 import { IssuesPage } from "./components/IssuesPage";
 import { PullRequestsPage } from "./components/PullRequestsPage";
@@ -44,6 +43,7 @@ import { INBOX_START, inboxHash, inboxItems, inboxRouteFromHash } from "./lib/in
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { NoFactory } from "./components/NoFactory";
+import { PageWaiting } from "./components/PageWaiting";
 import { FactoryOverviewPage } from "./components/FactoryOverviewPage";
 import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
@@ -77,6 +77,15 @@ interface Lists {
   factories: Answered<FactoriesResult>;
 }
 
+// A page without its data yet: still loading, or failed to load (`offline`) and trying again.
+const waitingState = (offline: boolean) => (offline ? "failed" : "loading");
+
+const OVERVIEW_BAR = (
+  <div className="bar" data-testid="page-bar">
+    <h1 className="bar-title">Overview</h1>
+  </div>
+);
+
 // Without `fixed`, the route is read from the hash on each render. A choice re-renders the page from the hash it wrote
 // at once, rather than on the hashchange that fires later, so input that follows at once builds on the new route.
 function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
@@ -89,7 +98,7 @@ function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
   // Waits for the factories too, so a `floor=` route does not first show as All.
-  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
+  if (!answer || (!factories.answer && !factories.offline)) return <PageWaiting state={waitingState(offline)} />;
   const known = factories.answer?.factories ?? [];
   const list = answer.list;
   return (
@@ -117,7 +126,7 @@ function PullRequests({ lists }: { lists: Lists }) {
   const { answer, offline } = lists.workItems;
   const factories = lists.factories;
   // Waits for the factories too, so a `floor=` route does not first show as All.
-  if (!answer || (!factories.answer && !factories.offline)) return offline ? <OfflineBanner /> : null;
+  if (!answer || (!factories.answer && !factories.offline)) return <PageWaiting state={waitingState(offline)} />;
   const known = factories.answer?.factories ?? [];
   const route = prsRouteFromHash(window.location.hash) ?? PRS_START;
   return (
@@ -164,7 +173,7 @@ const JUMP_ORIGIN: WorkItemOrigin = { page: "issues", factory: null };
 
 function Inbox({ lists }: { lists: Lists }) {
   const { answer, offline } = lists.workItems;
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <PageWaiting state={waitingState(offline)} top={<TopBar title="Inbox" />} />;
   const factories = lists.factories.answer?.factories ?? [];
   const route = inboxRouteFromHash(window.location.hash) ?? INBOX_START;
   return (
@@ -244,6 +253,12 @@ function NotFound() {
   );
 }
 
+// The breadcrumb of a work item or agent page that has no work item yet to name.
+function WorkItemWaiting({ offline }: { offline: boolean }) {
+  const crumbs = [{ label: "Work items", open: openHash("#issues"), testId: "crumb-work-items" }, { label: "Work item", open: null, testId: "crumb-current" }];
+  return <PageWaiting state={waitingState(offline)} top={<Breadcrumb crumbs={crumbs} />} />;
+}
+
 const isTypingTarget = (target: EventTarget | null) =>
   target instanceof Element && (target.matches("input, textarea, select") || target.closest('[contenteditable]:not([contenteditable="false"])') !== null);
 
@@ -291,7 +306,7 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
     if (result.ok) reload();
     return result;
   }, [api, id, reload]);
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <WorkItemWaiting offline={offline} />;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
   const factory = factories.find((f) => f.key === wire.factory);
@@ -348,7 +363,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
   const { answer, offline } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
   const back = `#work-item/${id}${originSegments(trail.origin)}`;
   useEscapeTo(back);
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <WorkItemWaiting offline={offline} />;
   if (answer.kind !== "ok") return <NotFound />;
   const { item, wire } = answer;
   const summary = item.agents.find((a) => a.station === wanted.station && a.number === wanted.number);
@@ -484,7 +499,7 @@ function OtherAgentChat({ api, item, agent, offline, trail, onReply }: OtherAgen
   useEffect(() => {
     if (agent !== first.current) reload();
   }, [agent, reload]);
-  if (!answer) return unreachable ? <OfflineBanner /> : null;
+  if (!answer) return <PageWaiting state={waitingState(unreachable)} top={<Breadcrumb crumbs={workItemCrumbs(item, trail, agent)} />} />;
   if (answer.kind === "not-found") return <NotFound />;
   const chat = toAgentChat(issue, answer.run);
   // A waiting spawned agent asked the person when its latest question has no reply yet; else it waits on its spawns.
@@ -523,7 +538,7 @@ function Chat({ api, id, agent: param, trail, scrollTo }: ChatProps) {
   const { retry, failed } = useRetry(api, id, refresh);
   const agent = item ? chatAgent(item.agents, param) : undefined;
   const reply = useReply(api, id, agent);
-  if (item === undefined) return offline ? <OfflineBanner /> : null;
+  if (item === undefined) return <WorkItemWaiting offline={offline} />;
   if (!item || !agent) return <NotFound />;
   if (agent !== item.agents.findLast((a) => !a.parent)) {
     const key = `${agent.station}-${agent.number}`;
@@ -588,14 +603,14 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
   if (route.page === "overview") {
     if (isBuilding(window.location.hash)) {
       const factories = lists.factories;
-      if (!factories.answer && !factories.offline) return null;
+      if (!factories.answer && !factories.offline) return <PageWaiting state="loading" top={OVERVIEW_BAR} />;
       if ((factories.answer?.factories.length ?? 0) > 0) return <BuildingPage lists={lists} viewport={buildingViewport} />;
     }
     const factory = overviewRouteFromHash(window.location.hash)?.factory ?? null;
     if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
     // Edit mode without a factory edits the first factory's floor; with no factories, or offline, there is no floor.
     const { answer, offline } = lists.factories;
-    if (!answer) return offline ? <OfflineBanner /> : null;
+    if (!answer) return <PageWaiting state={waitingState(offline)} top={OVERVIEW_BAR} />;
     const first = answer.factories[0];
     if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
     return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
@@ -636,7 +651,7 @@ function Floor({ api, lists, factoryKey, buildingBack }: { api: Api; lists: List
     window.location.hash = buildingBack;
   }, [buildingBack]);
   if (answer?.kind === "not-found") return <NoFactory title="No such factory" text="Check the link, or open the first factory." back />;
-  if (!map || !snapshot) return offline || lists.workItems.offline ? <OfflineBanner /> : null;
+  if (!map || !snapshot) return <PageWaiting state={waitingState(offline || lists.workItems.offline)} top={OVERVIEW_BAR} />;
   return <FactoryOverviewPage snapshot={snapshot} onSelect={openWorkItemFromFloor} factoryKey={factoryKey} factoryName={map.name} api={api} onBuilding={onBuilding} />;
 }
 
@@ -660,7 +675,7 @@ function BuildingPage({ lists, viewport }: { lists: Lists; viewport: RefObject<V
   const onViewport = useCallback((next: Viewport) => {
     viewport.current = next;
   }, [viewport]);
-  if (!answer) return offline ? <OfflineBanner /> : null;
+  if (!answer) return <PageWaiting state={waitingState(offline)} top={OVERVIEW_BAR} />;
   return <Building floors={floors} snapshots={snapshots} onOpen={openFloor} onWorkItem={openWorkItemFromBuilding} initial={initial} onViewport={onViewport} />;
 }
 

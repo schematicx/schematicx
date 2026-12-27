@@ -91,10 +91,12 @@ interface Ask {
   onSnapshot: (snapshot: WorkItemsResponse) => void;
   onSignedOut: () => void;
   onFailed: () => void;
+  /** The server answered, but not with the list. */
+  onRefused: () => void;
   signal?: AbortSignal;
 }
 
-function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut, onFailed, signal }: Ask) {
+function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut, onFailed, onRefused, signal }: Ask) {
   probe(path, signal ? { signal } : undefined)
     .then(async (response) => {
       if (!current()) return;
@@ -102,7 +104,10 @@ function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut,
         onSignedOut();
         return;
       }
-      if (!response.ok) return;
+      if (!response.ok) {
+        onRefused();
+        return;
+      }
       const snapshot = await readJson<WorkItemsResponse>(response);
       if (current()) onSnapshot(snapshot);
     })
@@ -138,6 +143,7 @@ function pollWhileHidden(query: string, probe: Probe, { onSnapshot, onSignedOut 
       },
       onSignedOut,
       onFailed: () => {},
+      onRefused: () => {},
     });
   };
   poller = setTimeout(poll, HIDDEN_POLL_MS);
@@ -163,6 +169,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
   // Polls are numbered as they start; an answer counts only when no later poll and no stream snapshot has counted yet.
   let issued = 0;
   let applied = 0;
+  let listed = false;
   const heard = () => {
     lastEvent = Date.now();
   };
@@ -176,10 +183,15 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
       current: () => !stopped && mine > applied,
       onSnapshot: (snapshot) => {
         applied = mine;
+        listed = true;
         onSnapshot(snapshot);
       },
       onSignedOut,
       onFailed: onOffline,
+      // A refusal after a list keeps the list as it is; before one, the page has nothing to show and says so.
+      onRefused: () => {
+        if (!listed) onOffline();
+      },
     });
   };
   poller = setTimeout(poll, POLL_MS);
@@ -191,6 +203,7 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
     current.addEventListener("work-items", (event) => {
       heard();
       applied = issued;
+      listed = true;
       onSnapshot(parseJson<WorkItemsResponse>(event.data ?? "null"));
     });
     current.addEventListener("ping", heard);
