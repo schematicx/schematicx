@@ -1,6 +1,7 @@
-// Package schedule parses the cron schedules that start work items at a station and finds when they next run.
-// Recreates CronExpression, Schedule.parse and nextRuns of the Kotlin engine.
-package schedule
+// Recreates CronExpression, Schedule.parse and nextRuns of the Kotlin engine: parsing the cron schedules that start
+// work items at a station and finding when they next run.
+
+package factory
 
 import (
 	"errors"

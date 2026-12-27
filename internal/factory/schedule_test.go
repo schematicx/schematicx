@@ -1,4 +1,4 @@
-package schedule_test
+package factory_test
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/schedule"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func utc(text string) time.Time {
@@ -63,7 +63,7 @@ func TestNextRuns_FollowsTheCronRules(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given the parsed schedule
-			cron, err := schedule.Parse(tt.text)
+			cron, err := factory.Parse(tt.text)
 			if err != nil {
 				t.Fatalf("Parse(%q): %v", tt.text, err)
 			}
@@ -85,7 +85,7 @@ func TestNextRuns_FollowsTheCronRules(t *testing.T) {
 
 func TestNext_IsZeroForAScheduleThatNeverRuns(t *testing.T) {
 	// Given a schedule for 30 February
-	cron, err := schedule.Parse("0 0 30 2 *")
+	cron, err := factory.Parse("0 0 30 2 *")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestNext_IsZeroForAScheduleThatNeverRuns(t *testing.T) {
 
 func TestNext_TakesAStepLargerThanTheFieldAsItsStartOnly(t *testing.T) {
 	// Given a minute step far larger than an hour
-	cron, err := schedule.Parse("1/9223372036854775807 * * * *")
+	cron, err := factory.Parse("1/9223372036854775807 * * * *")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestNextRuns_ReadsTheWallClockInTheZoneAcrossDaylightSaving(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given the parsed schedule and the case's zone
-			cron, err := schedule.Parse(tt.text)
+			cron, err := factory.Parse(tt.text)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,10 +176,10 @@ func TestParse_RefusesTextOfTheWrongShape(t *testing.T) {
 		t.Run(text, func(t *testing.T) {
 			// Given text that is neither five fields nor a known macro
 			// When parsing it
-			_, err := schedule.Parse(text)
+			_, err := factory.Parse(text)
 
 			// Then the error is a shape error
-			if !errors.Is(err, schedule.ErrShape) {
+			if !errors.Is(err, factory.ErrShape) {
 				t.Errorf("Parse(%q) error = %v, want ErrShape", text, err)
 			}
 		})
@@ -206,10 +206,10 @@ func TestParse_RefusesABadFieldSayingWhy(t *testing.T) {
 		t.Run(tt.text, func(t *testing.T) {
 			// Given five fields, one of them malformed
 			// When parsing them
-			_, err := schedule.Parse(tt.text)
+			_, err := factory.Parse(tt.text)
 
 			// Then the error names the field and why, and is not a shape error
-			if err == nil || errors.Is(err, schedule.ErrShape) || !strings.Contains(err.Error(), tt.want) {
+			if err == nil || errors.Is(err, factory.ErrShape) || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Parse(%q) error = %v, want one saying %q", tt.text, err, tt.want)
 			}
 		})

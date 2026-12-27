@@ -17,7 +17,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/schematicx/schematicx/internal/schedule"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // Problem is one fault in a definition: the file it is in, relative to the definition folder, and the key at fault.
@@ -435,9 +435,9 @@ var scheduleGapStart = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 // scheduleProblem says what is wrong with a schedule, or "" when it is fine. Recreates Schedule.parse of the Kotlin
 // engine: the gap is checked over a fixed window in UTC, so the verdict does not depend on the day check runs.
 func scheduleProblem(text string) string {
-	cron, err := schedule.Parse(text)
+	cron, err := factory.Parse(text)
 	switch {
-	case errors.Is(err, schedule.ErrShape):
+	case errors.Is(err, factory.ErrShape):
 		return fmt.Sprintf(`starts_on schedule must be a five-field cron string such as "0 6 * * *" or a macro such as @daily, got "%s"`, text)
 	case err != nil:
 		return fmt.Sprintf(`starts_on schedule is not a valid cron string "%s": %v`, text, err)
