@@ -863,9 +863,14 @@ func (r *Runner) killRunProcesses(ctx context.Context, clone, worktree string, l
 // underCloneLock runs cleanup holding the clone's lock, or without it once the lock stays held past
 // WorktreeRemoveLimit.
 func (r *Runner) underCloneLock(ctx context.Context, clone string, log *slog.Logger, cleanup func()) {
-	if err := worktree.UnderCloneLock(ctx, clone, r.worktreeRemoveLimit(), cleanup); err != nil {
+	unlock, err := worktree.LockCloneWithin(ctx, clone, r.worktreeRemoveLimit())
+	if err != nil {
 		log.Warn("clean up the worktree without the clone's lock", "err", err)
+		cleanup()
+		return
 	}
+	defer unlock()
+	cleanup()
 }
 
 // gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within

@@ -29,20 +29,12 @@ func LockClone(ctx context.Context, clone string) (func(), error) {
 	}
 }
 
-// UnderCloneLock runs cleanup holding the clone's lock. When the lock stays held past limit, it runs cleanup without
-// it and returns why: a leftover worktree or processes are worse than a spawn's read failing. So cleanup can take up
-// to limit before it starts, on top of its own time.
-func UnderCloneLock(ctx context.Context, clone string, limit time.Duration, cleanup func()) error {
+// LockCloneWithin is LockClone waiting at most limit, even after ctx is done. Cleanup that gets ErrCloneBusy runs
+// without the lock: a leftover worktree or processes are worse than a spawn's read failing.
+func LockCloneWithin(ctx context.Context, clone string, limit time.Duration) (func(), error) {
 	lockCtx, cancel := removeLimitContext(ctx, limit)
 	defer cancel()
-	unlock, err := LockClone(lockCtx, clone)
-	if err != nil {
-		cleanup()
-		return err
-	}
-	defer unlock()
-	cleanup()
-	return nil
+	return LockClone(lockCtx, clone)
 }
 
 // removeLimitContext is ctx without its cancel, ended after limit.
