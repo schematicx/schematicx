@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
@@ -39,9 +39,9 @@ var (
 // asked the person through ask_person; done is closed once one of them is known.
 type finishBox struct {
 	mu     sync.Mutex
-	finish *Finish
+	finish *factory.Finish
 	// arrival is where finish's move takes the work item past its skips, judged when the agent finished.
-	arrival  *Arrival
+	arrival  *factory.Arrival
 	failure  string
 	refusals int
 	// asking is set while an ask_person call parks the run, asked once it has.
@@ -56,7 +56,7 @@ type finishBox struct {
 }
 
 // set keeps f and closes done, or answers false when the run has finished already.
-func (b *finishBox) set(f Finish) bool {
+func (b *finishBox) set(f factory.Finish) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.ended() {
@@ -68,7 +68,7 @@ func (b *finishBox) set(f Finish) bool {
 }
 
 // setArriving keeps f as set does, with to as where its move takes the work item.
-func (b *finishBox) setArriving(f Finish, to Arrival) bool {
+func (b *finishBox) setArriving(f factory.Finish, to factory.Arrival) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.ended() {
@@ -80,11 +80,11 @@ func (b *finishBox) setArriving(f Finish, to Arrival) bool {
 }
 
 // arrivalTo is where the kept finish's move toward next takes the work item, and false when none was judged for it.
-func (b *finishBox) arrivalTo(next string) (Arrival, bool) {
+func (b *finishBox) arrivalTo(next string) (factory.Arrival, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.finish == nil || b.arrival == nil || b.finish.Next != next {
-		return Arrival{}, false
+		return factory.Arrival{}, false
 	}
 	return *b.arrival, true
 }
@@ -170,17 +170,17 @@ func (b *finishBox) failed() string {
 	return b.failure
 }
 
-func (b *finishBox) result() (Finish, bool) {
+func (b *finishBox) result() (factory.Finish, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.finish == nil {
-		return Finish{}, false
+		return factory.Finish{}, false
 	}
 	return *b.finish, true
 }
 
 // openFinishBox makes the box where finish hands in run runID's result; until it is closed, finish calls go to it.
-func (r *Runner) openFinishBox(runID int64, w workitem.WorkItem) *finishBox {
+func (r *Runner) openFinishBox(runID int64, w factory.WorkItem) *finishBox {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.finishes == nil {
@@ -198,10 +198,10 @@ func (r *Runner) closeFinishBox(runID int64) {
 }
 
 // finishedArrival is where run runID's finish toward next takes its work item, as judged when its agent finished.
-func (r *Runner) finishedArrival(runID int64, next string) (Arrival, bool) {
+func (r *Runner) finishedArrival(runID int64, next string) (factory.Arrival, bool) {
 	box, ok := r.finishBox(runID)
 	if !ok {
-		return Arrival{}, false
+		return factory.Arrival{}, false
 	}
 	return box.arrivalTo(next)
 }
@@ -213,7 +213,7 @@ func (r *Runner) finishBox(runID int64) (*finishBox, bool) {
 	return box, ok
 }
 
-func finishInfo(station definition.Station) ToolInfo {
+func finishInfo(station factory.Station) ToolInfo {
 	properties := map[string]any{}
 	required := []string{"summary", "short"}
 	if len(station.Next.Outcomes) > 0 {
@@ -305,7 +305,7 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if refusal, err := s.needsMerged(ctx, next); err != nil || refusal != "" {
 		return refused(refusal), err
 	}
-	f := Finish{
+	f := factory.Finish{
 		Summary: withNextLine(truncateRunes(summary, summaryLimit), next), Short: short, Outcome: outcome, Next: next,
 	}
 	if s.approvesHead(outcome, next) {
@@ -331,8 +331,8 @@ func (s ToolSet) approvesHead(outcome, next string) bool {
 	if outcome == "pass" {
 		return true
 	}
-	factory, _, _ := s.runner.findStation(s.run.Factory, s.station.Name)
-	merge, ok := definition.MergeStation(factory)
+	fac, _, _ := s.runner.findStation(s.run.Factory, s.station.Name)
+	merge, ok := factory.MergeStation(fac)
 	return ok && merge.Name == next
 }
 
@@ -340,7 +340,7 @@ func (s ToolSet) approvesHead(outcome, next string) bool {
 // PR is not merged, cannot be read, or does not exist, as reaching End closes the issue as completed. The error is
 // only a failing store.
 func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
-	if next != End || !s.runner.isMergeStation(s.run.Factory, s.station.Name) {
+	if next != factory.End || !s.runner.isMergeStation(s.run.Factory, s.station.Name) {
 		return "", nil
 	}
 	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
@@ -367,12 +367,12 @@ func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
 }
 
 // isMergeStation reports whether station is the merge station of factory.
-func (r *Runner) isMergeStation(factory, station string) bool {
-	f, _, ok := r.findStation(factory, station)
+func (r *Runner) isMergeStation(factoryKey, station string) bool {
+	f, _, ok := r.findStation(factoryKey, station)
 	if !ok {
 		return false
 	}
-	merge, ok := definition.MergeStation(f)
+	merge, ok := factory.MergeStation(f)
 	return ok && merge.Name == station
 }
 
@@ -431,7 +431,7 @@ func (s ToolSet) readHeadIs(ctx context.Context, number int, head string) (read,
 // exitFor is the outcome, as the definition writes it, and the station the run's exit leads to, or why finish is
 // refused: a station with one exit takes no outcome. At a station with outcomes, a missing or unknown outcome answers
 // neither an exit nor a refusal.
-func exitFor(station definition.Station, outcomeGiven bool, given string) (outcome, next, refusal string) {
+func exitFor(station factory.Station, outcomeGiven bool, given string) (outcome, next, refusal string) {
 	if len(station.Next.Outcomes) > 0 {
 		if key, ok := matchOutcome(station.Next.Outcomes, given); ok {
 			return key, station.Next.Outcomes[key], ""
@@ -468,7 +468,7 @@ func matchOutcome(outcomes map[string]string, given string) (string, bool) {
 
 // refuseOutcome answers a finish whose outcome is missing or unknown: the outcomes to pick from and the tries left,
 // or, once they are used up, that the run has failed.
-func refuseOutcome(box *finishBox, station definition.Station, given string) ToolResult {
+func refuseOutcome(box *finishBox, station factory.Station, given string) ToolResult {
 	left, ok := box.refuseOutcome()
 	if !ok {
 		return runEnded
@@ -534,7 +534,7 @@ func limitResult(ctx context.Context, s ToolSet, box *finishBox, outcome, arrive
 // among them, have reached it, raised by one for each visit granted past it. End, stations without max_visits and
 // s.continuing are never full.
 func (s ToolSet) full(ctx context.Context, station string) (maxVisits int, full bool, err error) {
-	if station == End {
+	if station == factory.End {
 		return 0, false, nil
 	}
 	_, st, ok := s.runner.findStation(s.run.Factory, station)
@@ -559,7 +559,7 @@ func limitReason(next string) string {
 
 // limitRefusal answers a finish at station whose exit leads to full, which has had its maxVisits visits.
 // Recreates limitRefusal of the old engine's FactoryTools at 723c29a5.
-func limitRefusal(station definition.Station, full string, maxVisits int) string {
+func limitRefusal(station factory.Station, full string, maxVisits int) string {
 	visits := fmt.Sprintf("%d visits", maxVisits)
 	if maxVisits == 1 {
 		visits = "1 visit"
@@ -573,7 +573,7 @@ func limitRefusal(station definition.Station, full string, maxVisits int) string
 }
 
 // outcomeLines lists each outcome of station with the station it leads to, sorted, one per line.
-func outcomeLines(station definition.Station) string {
+func outcomeLines(station factory.Station) string {
 	lines := make([]string, 0, len(station.Next.Outcomes))
 	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
 		lines = append(lines, outcomeLine(outcome, station.Next.Outcomes[outcome]))
@@ -617,7 +617,7 @@ func stationTitle(name string) string {
 }
 
 // finishSection is the "How to finish" section appended to the prompt, written from the station's exits.
-func finishSection(station definition.Station) string {
+func finishSection(station factory.Station) string {
 	parts := []string{"## How to finish"}
 	if len(station.Next.Outcomes) == 0 {
 		parts = append(parts, fmt.Sprintf("Call `finish` once, as the last thing you do. It takes no outcome: "+

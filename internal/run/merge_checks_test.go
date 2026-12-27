@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -152,7 +152,7 @@ func TestMergePR_HoldsTheWorkItemAtOnceWhileChecksStillRun(t *testing.T) {
 		t.Errorf("check run reads = %d, want 1", reads)
 	}
 	d := detail(t, f.store)
-	if d.Item.Station != "implement" || d.WaitFor != run.WaitPRSettled || d.Run == nil || d.Run.Status != run.Done {
+	if d.Item.Station != "implement" || d.WaitFor != factory.WaitPRSettled || d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 at %s waits for %q with run %+v, want a done run held at implement for pr_settled",
 			d.Item.Station, d.WaitFor, d.Run)
 	}
@@ -235,7 +235,7 @@ func TestCheckWaits_KeepsAWorkItemHeldWhileItsChecksStillRun(t *testing.T) {
 	checkWaits(t, f.runner)
 
 	// Then G-1 is still held at implement for pr_settled, with no new visit
-	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPRSettled {
+	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPRSettled {
 		t.Errorf("G-1 at %s waits for %q, want held at implement for pr_settled", d.Item.Station, d.WaitFor)
 	}
 	if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
@@ -374,17 +374,17 @@ func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinished
 	var events []string
 	for _, entries := range entriesByRun(t, f) {
 		for _, e := range entries {
-			if e.Kind != run.KindEvent {
+			if e.Kind != factory.KindEvent {
 				continue
 			}
-			var data run.EventData
+			var data factory.EventData
 			if err := json.Unmarshal(e.Data, &data); err != nil {
 				t.Fatalf("event entry %s: %v", e.Data, err)
 			}
 			events = append(events, data.Event)
 		}
 	}
-	if diff := cmp.Diff([]string{run.EventClosed}, events); diff != "" {
+	if diff := cmp.Diff([]string{factory.EventClosed}, events); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
 }
@@ -393,7 +393,7 @@ func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinished
 // merge_pr answers through the spawned run's tools.
 func spawnedMergePR(t *testing.T, f fixture) run.ToolResult {
 	t.Helper()
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestCheckWaits_BringsAHeldWorkItemBackToItsStationWhenItsSkipLeadsToAStatio
 	for i := range stations {
 		stations[i].MaxVisits = 1
 		if stations[i].Name == "implement" {
-			stations[i].Skip = &definition.Skip{When: &definition.Requires{ChecksPassed: true}, To: "review"}
+			stations[i].Skip = &factory.Skip{When: &factory.Requires{ChecksPassed: true}, To: "review"}
 		}
 	}
 	if held := mergeRunOnce(t, f); held.Content[0].Text != checksHold {

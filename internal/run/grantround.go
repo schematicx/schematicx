@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -23,7 +24,7 @@ func (e *NotAtLimitError) Error() string { return e.Why }
 // a *NotAtLimitError and gets no grant, and an unknown one an error wrapping the store's not found. history, when not
 // nil, is added to the work item's history with the grant, in one change, its Detail naming the station.
 func (r *Runner) GrantReviewRound(ctx context.Context, letter string, number int, station string,
-	history *workitem.HistoryEntry,
+	history *factory.HistoryEntry,
 ) (string, error) {
 	ref := workitem.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
@@ -61,8 +62,8 @@ func (r *Runner) GrantReviewRound(ctx context.Context, letter string, number int
 
 // limitFailure finds the latest main-line run of runs and the station of factory whose max_visits failed it, or a
 // *NotAtLimitError when that run did not fail at a station's limit.
-func (r *Runner) limitFailure(factory string, runs []Run) (int64, string, error) {
-	var latest *Run
+func (r *Runner) limitFailure(factoryKey string, runs []factory.Run) (int64, string, error) {
+	var latest *factory.Run
 	for _, run := range slices.Backward(runs) {
 		if run.SpawnedBy == nil {
 			latest = &run
@@ -72,11 +73,11 @@ func (r *Runner) limitFailure(factory string, runs []Run) (int64, string, error)
 	if latest == nil {
 		return 0, "", &NotAtLimitError{Why: "it has no run yet"}
 	}
-	if latest.Status != Failed {
+	if latest.Status != factory.RunFailed {
 		return 0, "", &NotAtLimitError{Why: "its latest run is " + string(latest.Status)}
 	}
 	for _, f := range r.Definition.Current().Factories {
-		if f.Key != factory {
+		if f.Key != factoryKey {
 			continue
 		}
 		for _, st := range f.Stations {
@@ -88,19 +89,19 @@ func (r *Runner) limitFailure(factory string, runs []Run) (int64, string, error)
 	return 0, "", &NotAtLimitError{Why: fmt.Sprintf("its latest run failed with %q", latest.FailureReason)}
 }
 
-func (r *Runner) queueGrantedRetry(ctx context.Context, w workitem.WorkItem, failedRunID int64, station string,
-	text *IssueText, history *workitem.HistoryEntry,
+func (r *Runner) queueGrantedRetry(ctx context.Context, w factory.WorkItem, failedRunID int64, station string,
+	text *factory.IssueText, history *factory.HistoryEntry,
 ) error {
 	ref := w.Ref()
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, err := r.Store.QueueGrantedRetry(ctx, w.Letter, w.Number, failedRunID, station, r.now(), text, history)
-	if errors.Is(err, ErrStatusDiffers) {
+	if errors.Is(err, factory.ErrStatusDiffers) {
 		return &NotAtLimitError{Why: "its latest run changed meanwhile"}
 	}
 	if err != nil {
 		return fmt.Errorf("grant review round to %s: %w", ref, err)
 	}
-	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: factory.RunRunning})
 	return nil
 }

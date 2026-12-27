@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -22,20 +22,20 @@ const maxListedIssues = 30
 // TicketLister lists a repository's tickets; every ticket.Tracker is one.
 type TicketLister interface {
 	// List returns repo's tickets that query picks, newest first, as ticket.Tracker's List does.
-	List(ctx context.Context, repo string, query ticket.ListQuery) ([]ticket.Ticket, error)
+	List(ctx context.Context, repo string, query ticket.ListQuery) ([]factory.Ticket, error)
 }
 
 // TicketTracker reads one ticket from its tracker, sets its state, comments on it and creates and lists its
 // sub-tasks; every ticket.Tracker is one.
 type TicketTracker interface {
 	// Read returns the ticket with key as the tracker has it now.
-	Read(ctx context.Context, key string) (ticket.Ticket, error)
+	Read(ctx context.Context, key string) (factory.Ticket, error)
 	// SetState sets the ticket with key to change, as ticket.Tracker's SetState does.
 	SetState(ctx context.Context, key string, change ticket.StateChange) error
 	// CreateSubTask creates a sub-task of the ticket with parentKey, as ticket.Tracker's CreateSubTask does.
-	CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (ticket.Ticket, error)
+	CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error)
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
-	SubTasks(ctx context.Context, parentKey string) ([]ticket.Ticket, error)
+	SubTasks(ctx context.Context, parentKey string) ([]factory.Ticket, error)
 	// Comment posts markdown as a comment on the ticket with key, as ticket.Tracker's Comment does.
 	Comment(ctx context.Context, key, markdown string) error
 }
@@ -54,7 +54,7 @@ var issueStates = map[string]ticket.StateFilter{
 var listIssuesTool = mcpTool{
 	name:   "list_issues",
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: "list_issues",
 			Description: "List up to 30 issues of this run's repo, newest first, without pull requests. The answer " +
@@ -124,7 +124,7 @@ func listIssuesArgs(args json.RawMessage, repo string) (state, label, refusal st
 var tagEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 // issueList answers tickets inside an <issue> tag, escaping their text so it cannot close the tag.
-func issueList(repo, state string, tickets []ticket.Ticket) string {
+func issueList(repo, state string, tickets []factory.Ticket) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d %s issues of %s, newest first:\n<issue>\n", len(tickets), state, repo)
 	for _, tk := range tickets {
@@ -133,7 +133,7 @@ func issueList(repo, state string, tickets []ticket.Ticket) string {
 			labels = append(labels, tagEscaper.Replace(l))
 		}
 		openness := "open"
-		if tk.State == ticket.Done {
+		if tk.State == factory.Done {
 			openness = "closed"
 		}
 		number := strings.TrimPrefix(tk.Key, repo)

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 
@@ -54,47 +55,47 @@ const DefaultWorktreeRemoveLimit = time.Minute
 // Store keeps runs and their entries.
 type Store interface {
 	// WorkItem returns the work item letter-number.
-	WorkItem(ctx context.Context, letter string, number int) (workitem.WorkItem, error)
+	WorkItem(ctx context.Context, letter string, number int) (factory.WorkItem, error)
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
-	ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error)
+	ListWaitingWorkItems(ctx context.Context) ([]factory.WorkItem, error)
 	// QueueRun adds a queued run to the work item letter-number when its latest run has status after, else answers
 	// ErrStatusDiffers. QueueRun, StartRun, AddRunEntry and EndRun return the work item's seq after their change.
-	QueueRun(ctx context.Context, letter string, number int, after Status, at time.Time) (int64, error)
+	QueueRun(ctx context.Context, letter string, number int, after factory.Status, at time.Time) (int64, error)
 	// QueueRetry adds a queued run to the work item letter-number when its latest main-line run is still the failed run
 	// failedRunID, else answers ErrStatusDiffers. The queued run keeps note, the person's note on the retry. When text
 	// is not nil it also stores text as the work item's issue title and body and marks the queued run as starting from
 	// updated issue text, in one change. The branch keeps its name.
 	// history, when not nil, is added to the work item's history in the same change, as for the other stores below
 	// that take one.
-	QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time, text *IssueText,
-		note string, history *workitem.HistoryEntry) (int64, error)
+	QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time, text *factory.IssueText,
+		note string, history *factory.HistoryEntry) (int64, error)
 	// QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
 	// retry as QueueRetry does, in one change; a latest main-line run other than failedRunID answers ErrStatusDiffers.
 	QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string, at time.Time,
-		text *IssueText, history *workitem.HistoryEntry) (int64, error)
+		text *factory.IssueText, history *factory.HistoryEntry) (int64, error)
 	// SetIssueText stores text as the work item's issue title and body for its next run.
-	SetIssueText(ctx context.Context, letter string, number int, text IssueText, history *workitem.HistoryEntry) error
+	SetIssueText(ctx context.Context, letter string, number int, text factory.IssueText, history *factory.HistoryEntry) error
 	// SetRunStationPrompt stores prompt as the station prompt run runID's agent was given or its session already held;
 	// a nil prompt marks it as unknown.
 	SetRunStationPrompt(ctx context.Context, runID int64, prompt *string) error
 	// AddWorkItemHistory adds h to the history of the work item letter-number.
-	AddWorkItemHistory(ctx context.Context, letter string, number int, h workitem.HistoryEntry) error
+	AddWorkItemHistory(ctx context.Context, letter string, number int, h factory.HistoryEntry) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
 	// entries, each one seq above the one before; seq is the work item's seq after the last.
-	StartRun(ctx context.Context, letter string, number int, at time.Time, first Entry, more ...Entry) (runID,
+	StartRun(ctx context.Context, letter string, number int, at time.Time, first factory.Entry, more ...factory.Entry) (runID,
 		seq int64, err error)
 	// EarlierAgents returns the work item's agents other than the one its latest run belongs to, in the order they
 	// first started, each with its latest run.
-	EarlierAgents(ctx context.Context, letter string, number int) ([]Agent, error)
-	AddRunEntry(ctx context.Context, runID int64, e Entry) (int64, error)
-	SetRunTokens(ctx context.Context, runID int64, usage Usage) error
+	EarlierAgents(ctx context.Context, letter string, number int) ([]factory.Agent, error)
+	AddRunEntry(ctx context.Context, runID int64, e factory.Entry) (int64, error)
+	SetRunTokens(ctx context.Context, runID int64, usage factory.Usage) error
 	// SetRunProvider stores the CLI run runID's agent runs on, a definition.Provider value, and the model it is given.
 	SetRunProvider(ctx context.Context, runID int64, provider, model string) error
 	// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead; a run whose reviewed head is not
 	// oldHead answers ErrStatusDiffers, and one that is not LatestReview of its work item's runs by isReview answers a
 	// *NewerReviewError, and nothing changes.
-	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(r Run) bool,
-		history *workitem.HistoryEntry) error
+	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(r factory.Run) bool,
+		history *factory.HistoryEntry) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
@@ -105,7 +106,7 @@ type Store interface {
 	// SetRunMCPTokenHash stores the SHA-256 hex of run runID's MCP token; LiveRunByMCPTokenHash finds the running or
 	// waiting run with that hash, answering false when none has it.
 	SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error
-	LiveRunByMCPTokenHash(ctx context.Context, hash string) (StationRun, bool, error)
+	LiveRunByMCPTokenHash(ctx context.Context, hash string) (factory.StationRun, bool, error)
 	// SetPullRequest records the PR number at url as run runID's work item's pull request; PullRequest returns it,
 	// number 0 when it has none.
 	SetPullRequest(ctx context.Context, runID int64, number int, url string) error
@@ -117,57 +118,57 @@ type Store interface {
 	// replacing the ones recorded, and reports whether it did: once recorded with final, or once the work
 	// item has ended, they stay. SetMergedPullRequestReviews records them as final at a merge the factory made, also
 	// after the work item has ended.
-	SetPullRequestReviews(ctx context.Context, runID int64, reviews []PullRequestReview, final bool) (bool, error)
-	SetMergedPullRequestReviews(ctx context.Context, runID int64, reviews []PullRequestReview) (bool, error)
+	SetPullRequestReviews(ctx context.Context, runID int64, reviews []factory.PullRequestReview, final bool) (bool, error)
+	SetMergedPullRequestReviews(ctx context.Context, runID int64, reviews []factory.PullRequestReview) (bool, error)
 	// UnwaitedPullRequests returns the PR of every work item not held for GitHub and not ended, whose reviewers may change.
 	// PullRequestFollowed reports whether run runID's work item's PR is still one of them.
-	UnwaitedPullRequests(ctx context.Context) ([]UnwaitedPullRequest, error)
+	UnwaitedPullRequests(ctx context.Context) ([]factory.UnwaitedPullRequest, error)
 	PullRequestFollowed(ctx context.Context, runID int64) (bool, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
-	AddFactoryEvent(ctx context.Context, e FactoryEvent) error
+	AddFactoryEvent(ctx context.Context, e factory.PauseEvent) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
 	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.
 	UnmeasuredPullRequests(ctx context.Context, repos []string) (map[string][]int, error)
 	// Runs returns every run of the work item letter-number, oldest first.
-	Runs(ctx context.Context, letter string, number int) ([]Run, error)
+	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
 	// RunEntries returns the entries of run runID in the order they were added.
-	RunEntries(ctx context.Context, runID int64) ([]Entry, error)
+	RunEntries(ctx context.Context, runID int64) ([]factory.Entry, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
-	EndRunWithEntry(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
+	EndRunWithEntry(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string, finish factory.Finish,
 		at time.Time) (entrySeq, endSeq int64, err error)
 	// EndRunWithHistory ends the run as EndRunWithEntry does and adds history, when not nil, to its work item's history
 	// in the same change.
-	EndRunWithHistory(ctx context.Context, runID int64, last Entry, status Status, reason string, finish Finish,
-		at time.Time, history *workitem.HistoryEntry) (entrySeq, endSeq int64, err error)
+	EndRunWithHistory(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string, finish factory.Finish,
+		at time.Time, history *factory.HistoryEntry) (entrySeq, endSeq int64, err error)
 	// FinishRunAndMove appends the done entry last, then the skipped entries of to at the seqs following it, and ends
 	// the running run done with finish in one change, and unless to.Station is End, moves the work item there with a queued
 	// run of its next agent, returned as moved. When to.Station is a wait station, which to.Wait describes, no run is
 	// queued: the work item is held there by this run, the move numbered 0 at seq endSeq-1 and the hold at endSeq. It
 	// returns the done entry's seq and the seq after the whole change; a run already ended answers an error and
 	// nothing changes.
-	FinishRunAndMove(ctx context.Context, runID int64, last Entry, finish Finish, to Arrival, at time.Time) (
-		entrySeq, endSeq int64, moved *Move, err error)
+	FinishRunAndMove(ctx context.Context, runID int64, last factory.Entry, finish factory.Finish, to factory.Arrival, at time.Time) (
+		entrySeq, endSeq int64, moved *factory.Move, err error)
 	// EndWorkItem ends the work item letter-number without an agent, as FinishRunAndMove does toward End: a new
 	// main-line run at its station ends done with finish and last, the work item is ended and its wait cleared, in one
 	// change. It returns the run's id, the entry's seq and the seq after the change. A work item with a queued,
 	// running or waiting run answers ErrStatusDiffers and nothing changes.
-	EndWorkItem(ctx context.Context, letter string, number int, last Entry, finish Finish, at time.Time,
-		history *workitem.HistoryEntry) (runID, entrySeq, endSeq int64, err error)
+	EndWorkItem(ctx context.Context, letter string, number int, last factory.Entry, finish factory.Finish, at time.Time,
+		history *factory.HistoryEntry) (runID, entrySeq, endSeq int64, err error)
 	// FinishRunAndHold appends the done entry last and ends the running run done with finish in one change, holding
 	// the work item at its station until waitFor happens, with finish's exit kept for SettleWait; nothing moves.
-	FinishRunAndHold(ctx context.Context, runID int64, last Entry, finish Finish, waitFor string, at time.Time) (
+	FinishRunAndHold(ctx context.Context, runID int64, last factory.Entry, finish factory.Finish, waitFor string, at time.Time) (
 		entrySeq, endSeq int64, err error)
 	// ListGitHubWaits returns every held work item that is not settled yet.
-	ListGitHubWaits(ctx context.Context) ([]Wait, error)
+	ListGitHubWaits(ctx context.Context) ([]factory.Wait, error)
 	// AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID,
 	// or answers ErrHoldEnded when the hold that began at request.HeldAt has ended.
-	AddReviewRequest(ctx context.Context, waitRunID int64, request ReviewRequestPost) error
+	AddReviewRequest(ctx context.Context, waitRunID int64, request factory.ReviewRequestPost) error
 	// SetReviewLimits sets the tries and interval of the latest review request of run waitRunID's hold.
 	SetReviewLimits(ctx context.Context, waitRunID int64, tries int, every time.Duration) error
 	// ReviewAskings returns the ReviewAsking of each run in waitRunIDs whose hold got a review request.
-	ReviewAskings(ctx context.Context, waitRunIDs []int64) (map[int64]ReviewAsking, error)
+	ReviewAskings(ctx context.Context, waitRunIDs []int64) (map[int64]factory.ReviewAsking, error)
 	// AddReviewerVerdict records that reviewer was seen at at to have given a verdict on head of the PR of the work item
 	// held by run waitRunID.
 	AddReviewerVerdict(ctx context.Context, waitRunID int64, reviewer, head string, at time.Time) error
@@ -180,34 +181,34 @@ type Store interface {
 	// SettleWait appends event, then the skipped entries of to, to the held run runID, clears its work item's wait and
 	// moves it to to.Station as FinishRunAndMove does, in one change. A work item no longer held by the run answers an
 	// error and nothing changes.
-	SettleWait(ctx context.Context, runID int64, event Entry, to Arrival, at time.Time) (eventSeq, endSeq int64,
-		moved *Move, err error)
+	SettleWait(ctx context.Context, runID int64, event factory.Entry, to factory.Arrival, at time.Time) (eventSeq, endSeq int64,
+		moved *factory.Move, err error)
 	// ResumeHeldRun clears the wait of the work item held by run runID, queues a run of the same agent that resumes the
 	// held run's claude session with prompt, appends event to that queued run and records the answered review comment
 	// ids, in one change. A work item no longer held by the run answers an error and nothing changes.
-	ResumeHeldRun(ctx context.Context, runID int64, event Entry, prompt string, answered []string, at time.Time) (
+	ResumeHeldRun(ctx context.Context, runID int64, event factory.Entry, prompt string, answered []string, at time.Time) (
 		eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
-	QueuedResume(ctx context.Context, letter string, number int) (QueuedResume, error)
+	QueuedResume(ctx context.Context, letter string, number int) (factory.QueuedResume, error)
 	// EarlierSession returns the session of the work item's latest done main-line run at station, and the issue text of
 	// its issue entry; false when there is none, when that run ran on another provider or stored no session, or when the
 	// work item's latest started main-line run is a failed one at station, as on a Retry of a visit's failed run.
-	EarlierSession(ctx context.Context, letter string, number int, station, provider string) (EarlierSession, bool,
+	EarlierSession(ctx context.Context, letter string, number int, station, provider string) (factory.EarlierSession, bool,
 		error)
 	// ListRunningRuns returns every running run, oldest first.
-	ListRunningRuns(ctx context.Context) ([]RunningRun, error)
+	ListRunningRuns(ctx context.Context) ([]factory.RunningRun, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
 	SetRunSession(ctx context.Context, runID int64, session string) error
 	// ParkRun moves the running run to waiting with text as its question and appends the question entry in one
 	// change, returning the entry's seq and the seq after the status change; a run not running answers an error.
-	ParkRun(ctx context.Context, runID int64, question Entry, text string) (entrySeq, waitSeq int64, err error)
+	ParkRun(ctx context.Context, runID int64, question factory.Entry, text string) (entrySeq, waitSeq int64, err error)
 	// ReplyToRun stores text as the pending reply to the waiting latest run of agent agentNumber at station of the work
 	// item letter-number and appends reply in one change, returning the entry's seq and whether the agent is a spawned
 	// one. A run not waiting, or with a reply pending already, answers ErrStatusDiffers.
-	ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int, reply Entry,
-		text string, history *workitem.HistoryEntry) (seq int64, spawned bool, err error)
+	ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int, reply factory.Entry,
+		text string, history *factory.HistoryEntry) (seq int64, spawned bool, err error)
 	// ListRepliedRuns returns the waiting runs with a pending reply, oldest reply first.
-	ListRepliedRuns(ctx context.Context) ([]RepliedRun, error)
+	ListRepliedRuns(ctx context.Context) ([]factory.RepliedRun, error)
 	// ResumeRun moves the waiting run with a pending reply back to running, clearing the reply's pending mark and the
 	// run's MCP token, and returns the seq after the change.
 	ResumeRun(ctx context.Context, runID int64) (int64, error)
@@ -216,24 +217,24 @@ type Store interface {
 	SpawnRun(ctx context.Context, parentRunID int64, station, title, message string, at time.Time) (runID int64,
 		number int, err error)
 	// ListQueuedSpawns returns the queued spawned runs, oldest first; StartQueuedSpawn moves one of them to running.
-	ListQueuedSpawns(ctx context.Context) ([]QueuedSpawn, error)
+	ListQueuedSpawns(ctx context.Context) ([]factory.QueuedSpawn, error)
 	StartQueuedSpawn(ctx context.Context, runID int64, at time.Time) error
 	// SpawnTally counts the spawns of every run of run runID's agent that are not collected, and all of them by station.
-	SpawnTally(ctx context.Context, runID int64) (SpawnTally, error)
+	SpawnTally(ctx context.Context, runID int64) (factory.SpawnTally, error)
 	// CountUncollectedSpawns returns how many spawns of run runID's agent, made in any of its runs, are not collected.
 	CountUncollectedSpawns(ctx context.Context, runID int64) (int, error)
 	// ListSpawns returns the spawns of run runID's agent, made in any of its runs, oldest first.
-	ListSpawns(ctx context.Context, runID int64) ([]Spawn, error)
+	ListSpawns(ctx context.Context, runID int64) ([]factory.Spawn, error)
 	// ParkRunOnSpawns moves the running run to waiting on its spawns and returns the seq after the change; a run not
 	// running answers an error.
 	ParkRunOnSpawns(ctx context.Context, runID int64) (int64, error)
 	// ListCollectableSpawners returns the runs waiting on their spawns whose uncollected spawns, at least one, have all
 	// ended, oldest first.
-	ListCollectableSpawners(ctx context.Context) ([]WaitingSpawner, error)
+	ListCollectableSpawners(ctx context.Context) ([]factory.WaitingSpawner, error)
 	// CollectSpawns marks the ended spawns of the waiting run runID's agent collected and moves the run back to
 	// running, clearing its MCP token, in one change, returning their results, oldest first, its session and tokens,
 	// and the seq after the change. A run not waiting on spawns that have all ended answers an error; nothing changes.
-	CollectSpawns(ctx context.Context, runID int64) (Collected, error)
+	CollectSpawns(ctx context.Context, runID int64) (factory.Collected, error)
 	// SetSpawnBranch stores branch as the branch the spawned run runID works on.
 	SetSpawnBranch(ctx context.Context, runID int64, branch string) error
 	// SetReadHead stores head as the commit run runID last read: its checkout's HEAD or the PR head of a read_pr.
@@ -242,12 +243,12 @@ type Store interface {
 	ReadHead(ctx context.Context, runID int64) (string, error)
 	// SaveRunReview stores review as one run runID posted on its work item's PR, or is about to post when its ReviewID
 	// is 0, replacing what the run stored on the same commit.
-	SaveRunReview(ctx context.Context, runID int64, review PostedReview) error
+	SaveRunReview(ctx context.Context, runID int64, review factory.PostedReview) error
 	// KeepRunReview stores review, which GitHub holds, as one run runID posted, and adds e to the run in one change,
 	// returning e's seq; when it fails, neither is kept.
-	KeepRunReview(ctx context.Context, runID int64, review PostedReview, e Entry) (int64, error)
+	KeepRunReview(ctx context.Context, runID int64, review factory.PostedReview, e factory.Entry) (int64, error)
 	// RunReview returns the review run runID posted, or is posting, on commit, and false when it stored none there.
-	RunReview(ctx context.Context, runID int64, commit string) (PostedReview, bool, error)
+	RunReview(ctx context.Context, runID int64, commit string) (factory.PostedReview, bool, error)
 	// DeleteRunReview forgets the review run runID stored on commit, if any.
 	DeleteRunReview(ctx context.Context, runID int64, commit string) error
 	// ReviewVerdicts returns, by identity, the latest approve or request_changes kept on the work item of run runID,
@@ -551,14 +552,14 @@ func (r *Runner) waitingStarts(ctx context.Context, runs *sync.WaitGroup, failed
 }
 
 // runStation is the station a run of item works at: its spawn's when it is a spawned run, else the work item's.
-func runStation(item workitem.WorkItem, spawn *QueuedSpawn) string {
+func runStation(item factory.WorkItem, spawn *factory.QueuedSpawn) string {
 	if spawn != nil {
 		return spawn.Station
 	}
 	return item.Station
 }
 
-func (r *Runner) startReplied(ctx context.Context, rr RepliedRun, runs *sync.WaitGroup, failed func(error),
+func (r *Runner) startReplied(ctx context.Context, rr factory.RepliedRun, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	if _, going := r.finishBox(rr.ID); going {
 		return turnGoing, nil
@@ -583,7 +584,7 @@ func (r *Runner) startReplied(ctx context.Context, rr RepliedRun, runs *sync.Wai
 	return started, nil
 }
 
-func (r *Runner) startCollecting(ctx context.Context, ws WaitingSpawner, runs *sync.WaitGroup, failed func(error),
+func (r *Runner) startCollecting(ctx context.Context, ws factory.WaitingSpawner, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	if _, going := r.finishBox(ws.ID); going {
 		return turnGoing, nil
@@ -606,7 +607,7 @@ func (r *Runner) startCollecting(ctx context.Context, ws WaitingSpawner, runs *s
 	return started, nil
 }
 
-func (r *Runner) startQueuedSpawn(ctx context.Context, sp QueuedSpawn, runs *sync.WaitGroup, failed func(error),
+func (r *Runner) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
 		return started, err
@@ -622,7 +623,7 @@ func (r *Runner) startQueuedSpawn(ctx context.Context, sp QueuedSpawn, runs *syn
 	return started, nil
 }
 
-func (r *Runner) startVisit(ctx context.Context, w workitem.WorkItem, runs *sync.WaitGroup, failed func(error),
+func (r *Runner) startVisit(ctx context.Context, w factory.WorkItem, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	var runID int64
 	var start agentStart
@@ -646,7 +647,7 @@ func (r *Runner) startVisit(ctx context.Context, w workitem.WorkItem, runs *sync
 
 // stationPriorities returns the priority of a station of the factory with a key in def; a station or factory def no
 // longer has counts as 0.
-func stationPriorities(def definition.Definition) func(factory, station string) int {
+func stationPriorities(def factory.Definition) func(factoryKey, station string) int {
 	type place struct{ factory, station string }
 	priorities := map[place]int{}
 	for _, f := range def.Factories {
@@ -654,8 +655,8 @@ func stationPriorities(def definition.Definition) func(factory, station string) 
 			priorities[place{f.Key, st.Name}] = st.Priority
 		}
 	}
-	return func(factory, station string) int {
-		return priorities[place{factory, station}]
+	return func(factoryKey, station string) int {
+		return priorities[place{factoryKey, station}]
 	}
 }
 
@@ -668,7 +669,7 @@ func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, agent *
 	if err != nil {
 		return err
 	}
-	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running, Agent: agent})
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: factory.RunRunning, Agent: agent})
 	return nil
 }
 
@@ -678,7 +679,7 @@ func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, agent *
 // GitHub and stored with the queued run, so the run never starts from the text they replace. A non-empty note is
 // stored with the queued run, whose prompt gives it to the agent. history, when not nil, is added to the work item's
 // history with the queued run, in one change, as for the other methods that take one.
-func (r *Runner) Retry(ctx context.Context, letter string, number int, note string, history *workitem.HistoryEntry,
+func (r *Runner) Retry(ctx context.Context, letter string, number int, note string, history *factory.HistoryEntry,
 ) error {
 	ref := workitem.Ref(letter, number)
 	failedRunID, err := r.latestFailedRun(ctx, letter, number)
@@ -706,7 +707,7 @@ func (r *Runner) latestFailedRun(ctx context.Context, letter string, number int)
 		if runs[i].SpawnedBy != nil {
 			continue
 		}
-		if runs[i].Status != Failed {
+		if runs[i].Status != factory.RunFailed {
 			return 0, ErrNotRetryable
 		}
 		return runs[i].ID, nil
@@ -717,7 +718,7 @@ func (r *Runner) latestFailedRun(ctx context.Context, letter string, number int)
 // changedIssueText returns the work item's ticket title and text as its tracker has them now when they differ from
 // the stored ones, else nil. The tracker failing keeps the stored text, so a retry never waits on it; only a failing
 // store is an error.
-func (r *Runner) changedIssueText(ctx context.Context, letter string, number int, ref string) (*IssueText, error) {
+func (r *Runner) changedIssueText(ctx context.Context, letter string, number int, ref string) (*factory.IssueText, error) {
 	if r.Tickets == nil {
 		return nil, nil
 	}
@@ -736,22 +737,22 @@ func (r *Runner) changedIssueText(ctx context.Context, letter string, number int
 	if tk.Title == w.Title && tk.Text == w.Body {
 		return nil, nil
 	}
-	return &IssueText{Title: tk.Title, Body: tk.Text}, nil
+	return &factory.IssueText{Title: tk.Title, Body: tk.Text}, nil
 }
 
 func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref string, failedRunID int64,
-	text *IssueText, note string, history *workitem.HistoryEntry,
+	text *factory.IssueText, note string, history *factory.HistoryEntry,
 ) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, err := r.Store.QueueRetry(ctx, letter, number, failedRunID, r.now(), text, note, history)
-	if errors.Is(err, ErrStatusDiffers) {
+	if errors.Is(err, factory.ErrStatusDiffers) {
 		return fmt.Errorf("retry %s: %w", ref, ErrNotRetryable)
 	}
 	if err != nil {
 		return fmt.Errorf("retry %s: %w", ref, err)
 	}
-	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Running})
+	r.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: factory.RunRunning})
 	return nil
 }
 
@@ -759,7 +760,7 @@ func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref 
 // stores them for its next run without queueing one; it reports whether they changed. A work item without a ticket
 // answers ErrNoIssue, and the tracker failing, or no tracker, an error wrapping ErrIssueUnreadable. history, when not
 // nil, is added with the text, or alone when it did not change, with Detail saying whether it changed.
-func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (bool,
+func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (bool,
 	error,
 ) {
 	ref := workitem.Ref(letter, number)
@@ -786,7 +787,7 @@ func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, hi
 	}
 	switch {
 	case changed:
-		err = r.Store.SetIssueText(ctx, letter, number, IssueText{Title: tk.Title, Body: tk.Text}, history)
+		err = r.Store.SetIssueText(ctx, letter, number, factory.IssueText{Title: tk.Title, Body: tk.Text}, history)
 	case history != nil:
 		err = r.Store.AddWorkItemHistory(ctx, letter, number, *history)
 	}
@@ -824,7 +825,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 		r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, 0))
-		w := workitem.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
+		w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
 		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
@@ -1006,7 +1007,7 @@ func (r *Runner) addWorking(n int) {
 
 // startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the
 // handoff from them, which it returns.
-func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agentStart, error) {
+func (r *Runner) startRun(ctx context.Context, w factory.WorkItem) (int64, agentStart, error) {
 	started := r.now()
 	resume, err := r.Store.QueuedResume(ctx, w.Letter, w.Number)
 	if err != nil {
@@ -1026,14 +1027,14 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		_, entered, _ := r.findStation(w.Factory, entry)
 		label = entered.StartsOn.Label
 	}
-	issue, err := NewEntry(KindIssue, IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
+	issue, err := NewEntry(factory.KindIssue, factory.IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
 		started)
 	if err != nil {
 		return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
-	entries := []Entry{issue}
+	entries := []factory.Entry{issue}
 	if resume.IssueUpdated {
-		updated, err := NewEntry(KindEvent, EventData{Event: EventIssueUpdated, At: formatTime(started)}, started)
+		updated, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventIssueUpdated, At: formatTime(started)}, started)
 		if err != nil {
 			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 		}
@@ -1046,7 +1047,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 		if data.Conflict, err = r.heldConflict(ctx, w, earlier); err != nil {
 			return 0, agentStart{}, err
 		}
-		handoff, err := NewEntry(KindHandoff, data, started)
+		handoff, err := NewEntry(factory.KindHandoff, data, started)
 		if err != nil {
 			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 		}
@@ -1072,7 +1073,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 	case resume.Prompt != "":
 		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
 	case returning != nil:
-		var handoff *HandoffData
+		var handoff *factory.HandoffData
 		if hasHandoff {
 			handoff = &data
 		}
@@ -1086,7 +1087,7 @@ func (r *Runner) startRun(ctx context.Context, w workitem.WorkItem) (int64, agen
 // returningSession is the earlier visit's session or thread a new visit of w to a context: resume station goes on with,
 // nil when the visit starts fresh: at another station, a first visit, an earlier visit on another provider, a Retry of
 // the visit's own run, or a queued run that resumes a session of its own.
-func (r *Runner) returningSession(ctx context.Context, w workitem.WorkItem, resume QueuedResume) (*returningSession,
+func (r *Runner) returningSession(ctx context.Context, w factory.WorkItem, resume factory.QueuedResume) (*returningSession,
 	error,
 ) {
 	_, station, found := r.findStation(w.Factory, w.Station)
@@ -1103,14 +1104,14 @@ func (r *Runner) returningSession(ctx context.Context, w workitem.WorkItem, resu
 
 // returningSession is an earlier session a return visit goes on with, and the provider it was chosen for.
 type returningSession struct {
-	EarlierSession
+	factory.EarlierSession
 	Provider string
 }
 
 // returnStart is how the return visit v of w to station starts: resuming v's session, or as a fresh start when a reload
 // since v was chosen made station context: fresh or moved it to another provider. Its prompts are built from station,
 // the same snapshot the run executes with.
-func returnStart(station definition.Station, w workitem.WorkItem, v returnVisit) agentStart {
+func returnStart(station factory.Station, w factory.WorkItem, v returnVisit) agentStart {
 	if station.Context != "resume" || station.RunsOn() != v.earlier.Provider {
 		return agentStart{handoff: v.handoff}
 	}
@@ -1123,19 +1124,19 @@ func returnStart(station definition.Station, w workitem.WorkItem, v returnVisit)
 // runStarted runs the agent of the started run runID of w as start says, and ends the run. Its error is only a failing
 // store or a shutdown. A shutdown leaves the run running for the restart to pick up; a store failure ends it failed
 // when the store still accepts that, else leaves it running too.
-func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkItem, start agentStart) error {
+func (r *Runner) runStarted(ctx context.Context, runID int64, w factory.WorkItem, start agentStart) error {
 	stationName := w.Station
 	if start.spawn != nil {
 		stationName = start.spawn.Station
 	}
-	factory, station, found := r.findStation(w.Factory, stationName)
+	fac, station, found := r.findStation(w.Factory, stationName)
 	if start.spawn != nil {
 		station = spawnedStation(station)
 	}
 	if start.returning != nil {
 		start = returnStart(station, w, *start.returning)
 	}
-	end := func(ctx context.Context, reason string, finish *Finish) error {
+	end := func(ctx context.Context, reason string, finish *factory.Finish) error {
 		if start.spawn != nil {
 			return r.endSpawned(ctx, runID, w.Ref(), spawnAgent(start.spawn), reason, finish)
 		}
@@ -1150,12 +1151,12 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
 	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
 	var reason string
-	var finish *Finish
+	var finish *factory.Finish
 	if !found {
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", stationName, w.Factory)
 	} else {
 		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, start, factory, station, box, log)
+		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, box, log)
 		if box.hasAsked() {
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
@@ -1185,7 +1186,7 @@ func (r *Runner) runStarted(ctx context.Context, runID int64, w workitem.WorkIte
 // the entry, then the move, or the status when the run failed or its exit is End. At a station that waits_for something
 // a done run whose exit leaves the station holds w there instead, waiting, until CheckWaits settles it, as does a finish
 // with HoldFor.
-func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reason string, finish *Finish) error {
+func (r *Runner) end(ctx context.Context, runID int64, w factory.WorkItem, reason string, finish *factory.Finish) error {
 	at := r.now()
 	if reason == "" && finish != nil {
 		if finish.HoldFor != "" {
@@ -1214,36 +1215,36 @@ func (r *Runner) end(ctx context.Context, runID int64, w workitem.WorkItem, reas
 	if reason == "" {
 		reason = "claude exited without a result"
 	}
-	entry, err := NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
+	entry, err := NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
-	entrySeq, endSeq, err := r.Store.EndRunWithHistory(ctx, runID, entry, Failed, reason, Finish{}, at,
-		r.stopHistory(runID, Failed, reason))
+	entrySeq, endSeq, err := r.Store.EndRunWithHistory(ctx, runID, entry, factory.RunFailed, reason, factory.Finish{}, at,
+		r.stopHistory(runID, factory.RunFailed, reason))
 	if err != nil {
 		return err
 	}
 	entry.Seq = entrySeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Failed})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunFailed})
 	return nil
 }
 
-func doneEntry(runID int64, finish Finish, at time.Time) (Entry, error) {
-	entry, err := NewEntry(KindDone, EndData{
+func doneEntry(runID int64, finish factory.Finish, at time.Time) (factory.Entry, error) {
+	entry, err := NewEntry(factory.KindDone, factory.EndData{
 		At: formatTime(at), Text: finish.Summary, Outcome: finish.Outcome, Next: finish.Next,
 	}, at)
 	if err != nil {
-		return Entry{}, fmt.Errorf("end run %d: %w", runID, err)
+		return factory.Entry{}, fmt.Errorf("end run %d: %w", runID, err)
 	}
 	return entry, nil
 }
 
 // endHeld stores the run done and holds its work item ref at its station waiting for waitFor, then publishes the done
 // entry and the waiting status.
-func (r *Runner) endHeld(ctx context.Context, runID int64, ref string, finish Finish, waitFor string,
+func (r *Runner) endHeld(ctx context.Context, runID int64, ref string, finish factory.Finish, waitFor string,
 	at time.Time,
 ) error {
 	entry, err := doneEntry(runID, finish, at)
@@ -1258,11 +1259,11 @@ func (r *Runner) endHeld(ctx context.Context, runID int64, ref string, finish Fi
 	}
 	entry.Seq = entrySeq
 	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Waiting})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunWaiting})
 	return nil
 }
 
-func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Finish, to Arrival, at time.Time) error {
+func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish factory.Finish, to factory.Arrival, at time.Time) error {
 	entry, err := doneEntry(runID, finish, at)
 	if err != nil {
 		return err
@@ -1285,29 +1286,29 @@ func (r *Runner) endDone(ctx context.Context, runID int64, ref string, finish Fi
 
 // publishMove publishes where a change ending at endSeq sent the work item ref: the move, then the waiting status at a
 // wait station, or the done status when moved is nil.
-func (r *Runner) publishMove(ref string, endSeq int64, moved *Move) {
+func (r *Runner) publishMove(ref string, endSeq int64, moved *factory.Move) {
 	switch {
 	case moved == nil:
-		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Done})
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunDone})
 	case moved.Number == 0:
 		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq - 1, Moved: moved})
-		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: Waiting})
+		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunWaiting})
 	default:
 		r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Moved: moved})
 	}
 }
 
 // waitStation describes station of factory when it is a wait station, and is zero otherwise or when it is unknown.
-func (r *Runner) waitStation(factory, station string) WaitStation {
-	_, st, found := r.findStation(factory, station)
+func (r *Runner) waitStation(factoryKey, station string) factory.WaitStation {
+	_, st, found := r.findStation(factoryKey, station)
 	if !found || !st.IsWaitStation() {
-		return WaitStation{}
+		return factory.WaitStation{}
 	}
-	return WaitStation{WaitFor: st.WaitsFor, Next: st.Next.Station}
+	return factory.WaitStation{WaitFor: st.WaitsFor, Next: st.Next.Station}
 }
 
 // addRunEntry stores e in run runID of the work item ref and publishes it, for agent when the run is spawned.
-func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e Entry, agent *AgentRef) error {
+func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e factory.Entry, agent *AgentRef) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
 	seq, err := r.Store.AddRunEntry(ctx, runID, e)
@@ -1322,9 +1323,9 @@ func (r *Runner) addRunEntry(ctx context.Context, runID int64, ref string, e Ent
 // agentStart is how a run's claude starts: fresh, handed handoff when it is not nil, resuming a session when resume
 // is not nil, or as the spawned run spawn when that is not nil; with both, the spawned run resumes its own session.
 type agentStart struct {
-	handoff *HandoffData
+	handoff *factory.HandoffData
 	resume  *resumeTurn
-	spawn   *QueuedSpawn
+	spawn   *factory.QueuedSpawn
 	// returning is a return visit to a context: resume station, which runStarted turns into a resume or a fresh start.
 	returning *returnVisit
 	// thread is the codex thread a fresh start resumes with its prompt: a codex retry's, the failed run's thread.
@@ -1336,7 +1337,7 @@ type agentStart struct {
 // returnVisit is the earlier session a return visit chose and the visit's handoff.
 type returnVisit struct {
 	earlier returningSession
-	handoff *HandoffData
+	handoff *factory.HandoffData
 }
 
 // storeStationPrompt stores what station prompt the session of main-line run runID holds once its turn starts as
@@ -1358,7 +1359,7 @@ func (r *Runner) storeStationPrompt(ctx context.Context, runID int64, resume *re
 type resumeTurn struct {
 	session  string
 	prompt   string
-	usage    Usage
+	usage    factory.Usage
 	inPlace  bool
 	fallback string
 }
@@ -1366,16 +1367,16 @@ type resumeTurn struct {
 // runAgent runs claude for w in a fresh worktree, or in the waiting run's own one when resuming it, and stores its
 // output; it returns why the run failed, or "" and what the agent handed in through finish, which box receives. Its
 // error is only a failing store, which the caller turns into a failed run when the store still accepts it.
-func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem, start agentStart,
-	factory definition.Factory, station definition.Station, box *finishBox, log *slog.Logger,
-) (string, *Finish, error) {
+func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, start agentStart,
+	fac factory.Factory, station factory.Station, box *finishBox, log *slog.Logger,
+) (string, *factory.Finish, error) {
 	if station.IsWaitStation() {
 		return fmt.Sprintf("station %s is a wait station: no agent runs there", station.Name), nil, nil
 	}
 	if tool, ok := firstDeferredTool(station); ok {
 		return fmt.Sprintf("station %s uses %s, which this engine does not implement yet", station.Name, tool), nil, nil
 	}
-	provider, model := station.RunsOn(), modelOf(factory, station)
+	provider, model := station.RunsOn(), modelOf(fac, station)
 	if err := r.Store.SetRunProvider(context.WithoutCancel(ctx), runID, provider, model); err != nil {
 		return "", nil, err
 	}
@@ -1406,7 +1407,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
-	if start.resume != nil && start.resume.session == "" && provider != definition.ProviderCodex {
+	if start.resume != nil && start.resume.session == "" && provider != factory.ProviderCodex {
 		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
@@ -1482,7 +1483,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		prompt = spawnedPrompt(station, *start.spawn)
 	default:
 		prompt = freshPrompt(station, w, start.handoff, start.note)
-		if provider == definition.ProviderCodex {
+		if provider == factory.ProviderCodex {
 			session = start.thread
 			t.session.stored = session != ""
 		}
@@ -1493,16 +1494,16 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		}
 	}
 	var args []string
-	if provider == definition.ProviderCodex {
+	if provider == factory.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
 		t.env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, r.TokenEnvs...)...),
 			"TMPDIR="+tmpDir)
 		t.stdin = prompt
 		args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 	} else {
-		args = claudeArgs(prompt, factory, station, mcpConfig, session)
+		args = claudeArgs(prompt, fac, station, mcpConfig, session)
 	}
-	var total Usage
+	var total factory.Usage
 	var fallback string
 	if start.resume != nil {
 		total, fallback = start.resume.usage, start.resume.fallback
@@ -1531,7 +1532,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
 				"reason", end.RefusalReason())
 			at := r.now()
-			event, err := NewEntry(KindEvent, EventData{Event: EventSessionNotResumed, At: formatTime(at)}, at)
+			event, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
 			if err != nil {
 				return "", nil, fmt.Errorf("fall back from session %s: %w", session, err)
 			}
@@ -1540,11 +1541,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			}
 			prompt, session, fallback = fallback, "", ""
 			t.session.stored = false
-			if provider == definition.ProviderCodex {
+			if provider == factory.ProviderCodex {
 				t.stdin = prompt
 				args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
 			} else {
-				args = claudeArgs(prompt, factory, station, mcpConfig, "")
+				args = claudeArgs(prompt, fac, station, mcpConfig, "")
 			}
 			continue
 		}
@@ -1566,11 +1567,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		if named := end.Session; named != "" {
 			session = named
 		}
-		if reminded || (session == "" && provider != definition.ProviderCodex) {
+		if reminded || (session == "" && provider != factory.ProviderCodex) {
 			return "the agent ended its turn without calling finish", nil, nil
 		}
 		switch {
-		case provider == definition.ProviderCodex && session == "":
+		case provider == factory.ProviderCodex && session == "":
 			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
 			t.stdin = prompt + "\n\n" + finishReminder
 			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
@@ -1579,11 +1580,11 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 					return "", nil, err
 				}
 			}
-		case provider == definition.ProviderCodex:
+		case provider == factory.ProviderCodex:
 			t.stdin = finishReminder
 			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 		default:
-			args = claudeArgs(finishReminder, factory, station, mcpConfig, session)
+			args = claudeArgs(finishReminder, fac, station, mcpConfig, session)
 		}
 		reminded = true
 	}
@@ -1591,7 +1592,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 
 // addRunWorktree checks the work item w's branch out at worktree in clone under runCtx, making the branch when no
 // earlier run did and recording it, and returns why it could not. Its error is only a failing store.
-func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w workitem.WorkItem, clone, worktreeDir string,
+func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, clone, worktreeDir string,
 	limit time.Duration, log *slog.Logger,
 ) (string, error) {
 	storeCtx := context.WithoutCancel(ctx)
@@ -1663,7 +1664,7 @@ const finishReminder = "You ended your turn without calling `finish`, so your wo
 // turn is what every agent process of one run shares.
 type turn struct {
 	program string
-	// provider is the CLI program is, definition.ProviderClaude or ProviderCodex.
+	// provider is the CLI program is, factory.ProviderClaude or factory.ProviderCodex.
 	provider string
 	dir      string
 	env      []string
@@ -1685,7 +1686,7 @@ type sessionStore struct {
 // runTurn starts the agent's program with args under procCtx, stores its stream as run entries until it exits and adds
 // its result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds
 // the summary finish handed in. Its error is only a failing store.
-func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *Usage) (agentcli.TurnEnd, error) {
+func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *factory.Usage) (agentcli.TurnEnd, error) {
 	storeCtx := context.WithoutCancel(ctx)
 	end, err := agentcli.Turn{
 		Program: t.program, Provider: t.provider, Args: args, Dir: t.dir, Env: t.env, Stdin: t.stdin, Now: r.now,
@@ -1804,32 +1805,32 @@ func dialAddress(listen string) string {
 	return listen
 }
 
-func claudeArgs(prompt string, factory definition.Factory, station definition.Station, mcpConfig, session string) []string {
+func claudeArgs(prompt string, fac factory.Factory, station factory.Station, mcpConfig, session string) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, t := range offeredAt(station) {
 		tools = append(tools, mcpToolPrefix+t.name)
 	}
-	return agentcli.ClaudeArgs(prompt, tools, mcpConfig, modelOf(factory, station), session)
+	return agentcli.ClaudeArgs(prompt, tools, mcpConfig, modelOf(fac, station), session)
 }
 
 // modelOf is the model station's agent runs on: the station's own, else its factory's, "" for the CLI's default.
-func modelOf(factory definition.Factory, station definition.Station) string {
+func modelOf(fac factory.Factory, station factory.Station) string {
 	if station.Model != "" {
 		return station.Model
 	}
-	return factory.Model
+	return fac.Model
 }
 
-func (r *Runner) station(w workitem.WorkItem) (definition.Factory, definition.Station, bool) {
+func (r *Runner) station(w factory.WorkItem) (factory.Factory, factory.Station, bool) {
 	return r.findStation(w.Factory, w.Station)
 }
 
 // moveTicket sets w's ticket in progress, moved from its station to station to; at End it also hands on the trigger
 // that admitted w at its start station, to be taken off the ticket. The ticket is closed only by closeOutOnEnd.
-func (r *Runner) moveTicket(ctx context.Context, w workitem.WorkItem, to string) {
-	change := ticket.StateChange{State: ticket.InProgress, Factory: w.Factory, From: w.Station, To: to}
-	if to == End && w.StartStation != "" {
+func (r *Runner) moveTicket(ctx context.Context, w factory.WorkItem, to string) {
+	change := ticket.StateChange{State: factory.InProgress, Factory: w.Factory, From: w.Station, To: to}
+	if to == factory.End && w.StartStation != "" {
 		if _, st, found := r.findStation(w.Factory, w.StartStation); found {
 			change.Trigger = st.StartsOn.Label
 		}
@@ -1837,9 +1838,9 @@ func (r *Runner) moveTicket(ctx context.Context, w workitem.WorkItem, to string)
 	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, change)
 }
 
-func (r *Runner) findStation(factory, station string) (definition.Factory, definition.Station, bool) {
+func (r *Runner) findStation(factoryKey, station string) (factory.Factory, factory.Station, bool) {
 	for _, f := range r.Definition.Current().Factories {
-		if f.Key != factory {
+		if f.Key != factoryKey {
 			continue
 		}
 		for _, st := range f.Stations {
@@ -1848,7 +1849,7 @@ func (r *Runner) findStation(factory, station string) (definition.Factory, defin
 			}
 		}
 	}
-	return definition.Factory{}, definition.Station{}, false
+	return factory.Factory{}, factory.Station{}, false
 }
 
 // GitHub treats owner/repo case-insensitively.
@@ -1879,7 +1880,7 @@ func (r *Runner) worktreeRemoveLimit() time.Duration {
 
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
 // else a new name from w's title.
-func branchOf(ctx context.Context, clone string, w workitem.WorkItem, branchMade bool) (string, error) {
+func branchOf(ctx context.Context, clone string, w factory.WorkItem, branchMade bool) (string, error) {
 	if branchMade {
 		found, err := worktree.FindBranch(ctx, clone, w.Ref())
 		if err != nil {
@@ -1901,7 +1902,7 @@ func (r *Runner) now() time.Time {
 
 // issueBlock is the part of the first prompt about w's ticket; a scheduled item has none, so an <issue> block holds
 // only its title.
-func issueBlock(w workitem.WorkItem) string {
+func issueBlock(w factory.WorkItem) string {
 	if w.Ticket == nil {
 		return "<issue>\n" + w.Title + "\n</issue>\n\n"
 	}

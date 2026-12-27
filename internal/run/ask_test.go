@@ -14,12 +14,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // sessionOfSuccess is the session id in the init line of testdata/success.jsonl.
@@ -28,7 +26,7 @@ const sessionOfSuccess = "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"
 // withAskPerson makes f's implement station list ask_person.
 func withAskPerson(f fixture) {
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "ask_person"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "ask_person"})
 }
 
 // askingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, runs script and then
@@ -47,11 +45,11 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 	f := newFixture(t, "")
 	withAskPerson(f)
 	f.runner.MaxWorking = 1
-	_, err := f.store.InsertWorkItem(t.Context(), workitem.WorkItem{
+	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Another", Body: "More.",
 		Station: "implement", CreatedAt: now,
 	})
@@ -69,19 +67,19 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 	// Then G-1's run waits with the question and the session from its init line, its last entry is the question, it
 	// has no failed entry, claude ran once per work item with no reminder turn, and G-2's run started after it
 	d := detail(t, f.store)
-	if d.Run.Status != run.Waiting || d.Run.Question != "Which colour should it be?" ||
+	if d.Run.Status != factory.RunWaiting || d.Run.Question != "Which colour should it be?" ||
 		d.Run.SessionID != sessionOfSuccess {
 		t.Errorf("run = %+v, want waiting with the question and session %s", d.Run, sessionOfSuccess)
 	}
 	last := d.Entries[len(d.Entries)-1]
-	if last.Kind != run.KindQuestion {
+	if last.Kind != factory.KindQuestion {
 		t.Errorf("last entry kind = %s, want question", last.Kind)
 	}
 	want := []map[string]string{{"text": "Which colour should it be?", "at": now.Format(time.RFC3339)}}
-	if diff := cmp.Diff(want, entriesOfKind(t, d, run.KindQuestion)); diff != "" {
+	if diff := cmp.Diff(want, entriesOfKind(t, d, factory.KindQuestion)); diff != "" {
 		t.Errorf("question entries (-want +got):\n%s", diff)
 	}
-	if failed := entriesOfKind(t, d, run.KindFailed); len(failed) != 0 {
+	if failed := entriesOfKind(t, d, factory.KindFailed); len(failed) != 0 {
 		t.Errorf("failed entries = %v, want none", failed)
 	}
 	if data, err := os.ReadFile(calls); err != nil || strings.Count(string(data), "call") != 2 {
@@ -91,7 +89,7 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 	if err != nil {
 		t.Fatalf("read G-2: %v", err)
 	}
-	if second.Run == nil || second.Run.Status != run.Waiting {
+	if second.Run == nil || second.Run.Status != factory.RunWaiting {
 		t.Errorf("G-2 run = %+v, want started and waiting", second.Run)
 	}
 }
@@ -135,7 +133,7 @@ func TestAskPerson_RefusesABlankQuestionAndLeavesTheRunRunning(t *testing.T) {
 	if !answer.IsError || answer.Content[0].Text != "question must say what you need to know" {
 		t.Errorf("answer = %+v, want the error that the question must say what you need to know", answer)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done || d.Run.Question != "" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone || d.Run.Question != "" {
 		t.Errorf("run = %+v, want done with no question", d.Run)
 	}
 }
@@ -155,7 +153,7 @@ func TestAskPerson_CutsAQuestionOver4000CharactersThere(t *testing.T) {
 	}
 
 	// Then the run waits with the question's first 4,000 characters
-	if d := detail(t, f.store); d.Run.Status != run.Waiting || d.Run.Question != strings.Repeat("ä", 4000) {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting || d.Run.Question != strings.Repeat("ä", 4000) {
 		t.Errorf("run status %s with a question of %d characters, want waiting with 4000", d.Run.Status,
 			len([]rune(d.Run.Question)))
 	}
@@ -183,7 +181,7 @@ func TestAskPerson_ASecondAskInTheSameTurnAnswersThatTheAgentAlreadyAsked(t *tes
 	dir := t.TempDir()
 	parking, out := filepath.Join(dir, "parking"), filepath.Join(dir, "answer")
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.parkRun = func(ctx context.Context, runID int64, question run.Entry, text string) (int64, int64, error) {
+		fs.parkRun = func(ctx context.Context, runID int64, question factory.Entry, text string) (int64, int64, error) {
 			if err := os.WriteFile(parking, nil, 0o600); err != nil {
 				return 0, 0, err
 			}
@@ -208,7 +206,7 @@ func TestAskPerson_ASecondAskInTheSameTurnAnswersThatTheAgentAlreadyAsked(t *tes
 	if !answer.IsError || answer.Content[0].Text != "you already asked; end your turn" {
 		t.Errorf("answer = %+v, want the error that the agent already asked", answer)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Waiting || d.Run.Question != "First?" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting || d.Run.Question != "First?" {
 		t.Errorf("run = %+v, want waiting with the first question", d.Run)
 	}
 }
@@ -233,7 +231,7 @@ func TestAskPerson_AnAskAfterTheFirstHasParkedTheRunAnswersThatTheAgentAlreadyAs
 	if !answer.IsError || answer.Content[0].Text != "you already asked; end your turn" {
 		t.Errorf("answer = %+v, want the error that the agent already asked", answer)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Waiting || d.Run.Question != "First?" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting || d.Run.Question != "First?" {
 		t.Errorf("run = %+v, want waiting with the first question", d.Run)
 	}
 }
@@ -258,7 +256,7 @@ func TestAskPerson_AnotherToolCalledInTheTurnAfterTheAskAnswersThatTheRunHasEnde
 	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, "the run has ended") {
 		t.Errorf("answer = %+v, want the error that the run has ended", answer)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
 		t.Errorf("run = %+v, want waiting", d.Run)
 	}
 }
@@ -292,7 +290,7 @@ func TestAskPerson_TheTokenOfAWaitingRunAnswers404(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("status = %d, want 404", resp.StatusCode)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Waiting {
+	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
 		t.Errorf("run = %+v, want waiting", d.Run)
 	}
 }
@@ -319,8 +317,8 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 	dbPath = f.dbPath
 	withAskPerson(f)
 	stations := &f.runner.Definition.Current().Factories[0].Stations
-	*stations = append(*stations, definition.Station{
-		Name: "review", Tools: []definition.Tool{{Name: "ask_person"}}, Next: definition.Next{Station: run.End},
+	*stations = append(*stations, factory.Station{
+		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: run.End},
 	})
 	out := filepath.Join(t.TempDir(), "answer")
 	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"Which colour?"}`+"' '"+out+"'")
@@ -336,7 +334,7 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 		t.Errorf("answer = %+v, want the error that the ticket has moved", answer)
 	}
 	d := detail(t, f.store)
-	if d.Run.Status == run.Waiting || d.Run.Question != "" || len(entriesOfKind(t, d, run.KindQuestion)) != 0 {
+	if d.Run.Status == factory.RunWaiting || d.Run.Question != "" || len(entriesOfKind(t, d, factory.KindQuestion)) != 0 {
 		t.Errorf("run = %+v, want neither waiting nor a question", d.Run)
 	}
 }
@@ -355,7 +353,7 @@ func TestRunOnce_RunsAStationThatListsAskPerson(t *testing.T) {
 	}
 
 	// Then the run is done
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
@@ -386,7 +384,7 @@ func TestActiveRuns_KeepsARunParkedByAskPersonUntilItsClaudeExits(t *testing.T) 
 	activeAfterExit := f.runner.ActiveRuns()
 
 	// Then the parked run waits and is active until claude exits, and no run is active after
-	if parked.Status != run.Waiting {
+	if parked.Status != factory.RunWaiting {
 		t.Errorf("run status = %s, want waiting", parked.Status)
 	}
 	if diff := cmp.Diff([]int64{parked.ID}, activeWhileParked); diff != "" {

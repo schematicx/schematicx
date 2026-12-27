@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -26,7 +27,7 @@ func (r *Runner) AfterStopLands(runID int64, landed func()) bool {
 }
 
 // ReviewersOf gives the reviewers of pr with reviews as the runner names and orders them when it records them.
-func (r *Runner) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews []github.Review) []PullRequestReview {
+func (r *Runner) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews []github.Review) []factory.PullRequestReview {
 	return PullRequestReviews(pr, reviews, r.configuredReviewers(ctx))
 }
 

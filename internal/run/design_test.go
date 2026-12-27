@@ -20,7 +20,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -69,7 +69,7 @@ type designRun struct {
 	status string
 	// files are the design folder's files after the call, hidden ones included.
 	files map[string][]byte
-	run   *run.Run
+	run   *factory.Run
 }
 
 // fetchDesignRun runs G-1 with body at a station that lists fetch_design, with the runner set by setup, and a claude
@@ -78,7 +78,7 @@ func fetchDesignRun(t *testing.T, body, args string, setup func(*run.Runner)) de
 	t.Helper()
 	f := newFixtureWithBody(t, "", body)
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "fetch_design"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "fetch_design"})
 	setup(f.runner)
 	out := t.TempDir()
 	fakeClaude(t, f.runner, `tool fetch_design '`+args+`' '`+out+`/answer'
@@ -148,7 +148,7 @@ func TestFetchDesign_WritesAFileFromAListedHostWithTheRightHashIntoTheGitIgnored
 	if text := got.answer.Content[0].Text; got.answer.IsError || text != "wrote design/mock.png" {
 		t.Errorf("answer = %q (isError %v), want wrote design/mock.png", text, got.answer.IsError)
 	}
-	if got.run == nil || got.run.Status != run.Done {
+	if got.run == nil || got.run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", got.run)
 	}
 }
@@ -303,7 +303,7 @@ func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testi
 	// Given a station that lists fetch_design, and a claude that records how it was run
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "fetch_design"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "fetch_design"})
 	called := recordClaude(t, f.runner)
 
 	// When the runner runs once
@@ -320,7 +320,7 @@ func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testi
 	if diff := cmp.Diff(want, tools); diff != "" {
 		t.Errorf("--allowedTools (-want +got):\n%s", diff)
 	}
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }

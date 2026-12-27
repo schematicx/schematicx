@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -21,7 +21,7 @@ const endedShort = "ended by override"
 type LiveRunError struct {
 	Station       string
 	Number        int
-	Status        Status
+	Status        factory.Status
 	Spawned       bool
 	WaitsOnSpawns bool
 	Replied       bool
@@ -47,7 +47,7 @@ func (e *NotEndableError) Error() string { return e.Why }
 // closes the issue out as a finished run's move to End does. history, when not nil, is added to the work item's history
 // with the end, in one change, its Detail holding the grounds.
 func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, summary string,
-	history *workitem.HistoryEntry,
+	history *factory.HistoryEntry,
 ) (string, error) {
 	ref := workitem.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
@@ -82,16 +82,16 @@ func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, sum
 		return "", err
 	}
 	// Outside lockRef: GitHub may be slow, and a failed tracker call must not hold up or fail the move.
-	r.moveTicket(ctx, w, End)
-	r.closeOutOnEnd(ctx, w, runID, End)
-	r.measureOnEnd(ctx, w, runID, End)
+	r.moveTicket(ctx, w, factory.End)
+	r.closeOutOnEnd(ctx, w, runID, factory.End)
+	r.measureOnEnd(ctx, w, runID, factory.End)
 	return grounds, nil
 }
 
 // liveRun is the error naming the latest of runs that is queued, running or waiting, nil when none is.
-func liveRun(runs []Run) *LiveRunError {
+func liveRun(runs []factory.Run) *LiveRunError {
 	for _, run := range slices.Backward(runs) {
-		if run.Status == Queued || run.Status == Running || run.Status == Waiting {
+		if run.Status == factory.RunQueued || run.Status == factory.RunRunning || run.Status == factory.RunWaiting {
 			return &LiveRunError{
 				Station: run.Station, Number: run.Number, Status: run.Status, Spawned: run.SpawnedBy != nil,
 				WaitsOnSpawns: run.WaitsOnSpawns, Replied: run.Replied,
@@ -103,7 +103,7 @@ func liveRun(runs []Run) *LiveRunError {
 
 // endGrounds answers why w may end, its PR pr (0 for none) merged on GitHub or its ticket done in its tracker now, or
 // a *NotEndableError naming each check that failed.
-func (r *Runner) endGrounds(ctx context.Context, w workitem.WorkItem, pr int) (string, error) {
+func (r *Runner) endGrounds(ctx context.Context, w factory.WorkItem, pr int) (string, error) {
 	prWhy := "it has no PR"
 	if pr != 0 {
 		var merged bool
@@ -142,7 +142,7 @@ func (r *Runner) prCheck(ctx context.Context, repo string, number int) (bool, st
 
 // issueCheck reports whether tk is done as its tracker has it now, with what the tracker said of it. A GitHub issue
 // is named by its number and done when closed.
-func (r *Runner) issueCheck(ctx context.Context, tk ticket.Ticket) (bool, string) {
+func (r *Runner) issueCheck(ctx context.Context, tk factory.Ticket) (bool, string) {
 	name, from, client, states := "ticket "+tk.Key, "its tracker", "tracker", ticketStateWords
 	if n := github.IssueNumber(&tk); n != 0 {
 		name, from, client, states = fmt.Sprintf("issue #%d", n), "GitHub", "GitHub", issueStateWords
@@ -158,29 +158,29 @@ func (r *Runner) issueCheck(ctx context.Context, tk ticket.Ticket) (bool, string
 	if !ok {
 		word = string(now.State)
 	}
-	return now.State == ticket.Done, name + " is " + word
+	return now.State == factory.Done, name + " is " + word
 }
 
 var (
-	issueStateWords  = map[ticket.State]string{ticket.ToDo: "open", ticket.InProgress: "open", ticket.Done: "closed"}
-	ticketStateWords = map[ticket.State]string{ticket.ToDo: "to do", ticket.InProgress: "in progress", ticket.Done: "done"}
+	issueStateWords  = map[factory.State]string{factory.ToDo: "open", factory.InProgress: "open", factory.Done: "closed"}
+	ticketStateWords = map[factory.State]string{factory.ToDo: "to do", factory.InProgress: "in progress", factory.Done: "done"}
 )
 
 // storeEnd stores w ended with a done run holding summary and publishes its done entry and status. A run that became
 // live since the check answers a *LiveRunError.
-func (r *Runner) storeEnd(ctx context.Context, w workitem.WorkItem, summary string, history *workitem.HistoryEntry,
+func (r *Runner) storeEnd(ctx context.Context, w factory.WorkItem, summary string, history *factory.HistoryEntry,
 ) (int64, error) {
 	ref := w.Ref()
 	at := r.now()
-	finish := Finish{Summary: summary, Short: endedShort, Next: End}
-	entry, err := NewEntry(KindDone, EndData{At: formatTime(at), Text: summary, Next: End}, at)
+	finish := factory.Finish{Summary: summary, Short: endedShort, Next: factory.End}
+	entry, err := NewEntry(factory.KindDone, factory.EndData{At: formatTime(at), Text: summary, Next: factory.End}, at)
 	if err != nil {
 		return 0, fmt.Errorf("end %s: %w", ref, err)
 	}
 	unlock := r.lockRef(ref)
 	defer unlock()
 	runID, entrySeq, endSeq, err := r.Store.EndWorkItem(ctx, w.Letter, w.Number, entry, finish, at, history)
-	if errors.Is(err, ErrStatusDiffers) {
+	if errors.Is(err, factory.ErrStatusDiffers) {
 		runs, runsErr := r.Store.Runs(ctx, w.Letter, w.Number)
 		if live := liveRun(runs); runsErr == nil && live != nil {
 			return 0, live

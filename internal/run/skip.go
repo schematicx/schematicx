@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -17,10 +18,10 @@ type pendingReview struct {
 }
 
 // moveToolSet is the tool set that judges the skips of a move of w by its run runID, as finish does for that run.
-func (r *Runner) moveToolSet(w workitem.WorkItem, runID int64) ToolSet {
+func (r *Runner) moveToolSet(w factory.WorkItem, runID int64) ToolSet {
 	_, st, _ := r.findStation(w.Factory, w.Station)
-	return ToolSet{run: StationRun{
-		RunningRun: RunningRun{ID: runID, Letter: w.Letter, Number: w.Number, Repo: w.Repo},
+	return ToolSet{run: factory.StationRun{
+		RunningRun: factory.RunningRun{ID: runID, Letter: w.Letter, Number: w.Number, Repo: w.Repo},
 		Factory:    w.Factory, Station: w.Station, RunStation: w.Station, Issue: github.IssueNumber(w.Ticket),
 		TicketKey: ticketKey(w.Ticket),
 	}, station: st, runner: r}
@@ -30,7 +31,7 @@ func (r *Runner) moveToolSet(w workitem.WorkItem, runID int64) ToolSet {
 // of its station and its own visit toward that station's max_visits, and whether every station on the way has reached
 // its max_visits. A station that waits_for something holds the work item instead, and its settled wait judges the
 // skips of next again then.
-func (s ToolSet) finishArrival(ctx context.Context, outcome, next string) (to Arrival, full bool, err error) {
+func (s ToolSet) finishArrival(ctx context.Context, outcome, next string) (to factory.Arrival, full bool, err error) {
 	judge := s
 	judge.visiting = s.station.Name
 	if s.station.IsReviewStation() && !s.station.Merges() {
@@ -44,18 +45,18 @@ func (s ToolSet) finishArrival(ctx context.Context, outcome, next string) (to Ar
 // judged next. A station already passed over stops the chain there, so skips that lead in a circle cannot loop. When
 // the chain's last station has reached its max_visits, the move stops at the last station before it that has not, and
 // full reports that none on the chain is open, the move then going to the last. The error is only a failing store.
-func (s ToolSet) arrival(ctx context.Context, station string) (to Arrival, full bool, err error) {
+func (s ToolSet) arrival(ctx context.Context, station string) (to factory.Arrival, full bool, err error) {
 	chain := []string{station}
-	var skipped []Entry
-	for station != End && !slices.Contains(chain[:len(chain)-1], station) {
+	var skipped []factory.Entry
+	for station != factory.End && !slices.Contains(chain[:len(chain)-1], station) {
 		next, ok := s.skipTo(ctx, station)
 		if !ok {
 			break
 		}
 		at := s.runner.now()
-		entry, err := NewEntry(KindEvent, EventData{Event: EventSkipped, At: formatTime(at), Station: station}, at)
+		entry, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSkipped, At: formatTime(at), Station: station}, at)
 		if err != nil {
-			return Arrival{}, false, fmt.Errorf("skip %s for %s: %w", station, workitem.Ref(s.run.Letter, s.run.Number), err)
+			return factory.Arrival{}, false, fmt.Errorf("skip %s for %s: %w", station, workitem.Ref(s.run.Letter, s.run.Number), err)
 		}
 		skipped = append(skipped, entry)
 		station = next
@@ -65,7 +66,7 @@ func (s ToolSet) arrival(ctx context.Context, station string) (to Arrival, full 
 	for ; stop >= 0; stop-- {
 		_, stationFull, err := s.full(ctx, chain[stop])
 		if err != nil {
-			return Arrival{}, false, err
+			return factory.Arrival{}, false, err
 		}
 		if !stationFull {
 			break
@@ -75,7 +76,7 @@ func (s ToolSet) arrival(ctx context.Context, station string) (to Arrival, full 
 		stop = len(chain) - 1
 	}
 	station = chain[stop]
-	return Arrival{Station: station, Wait: s.runner.waitStation(s.run.Factory, station), Skipped: skipped[:stop]}, full,
+	return factory.Arrival{Station: station, Wait: s.runner.waitStation(s.run.Factory, station), Skipped: skipped[:stop]}, full,
 		nil
 }
 

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -144,7 +144,7 @@ func (s ToolSet) unreadLine(ctx context.Context, err error) (string, error) {
 }
 
 // workItemPR is the work item's PR as finish judges requires on it, its head read only when requires needs it.
-func (s ToolSet) workItemPR(ctx context.Context, requires *definition.Requires) (prOnGitHub, error) {
+func (s ToolSet) workItemPR(ctx context.Context, requires *factory.Requires) (prOnGitHub, error) {
 	names := s.runner.githubApprovers(requires.Approved)
 	if !requires.ThreadsAnswered && !requires.ChecksPassed && len(names) == 0 {
 		return prOnGitHub{}, nil
@@ -175,7 +175,7 @@ func (s ToolSet) workItemPR(ctx context.Context, requires *definition.Requires) 
 // hold what is only waited for when nothing else is unmet. On a pr that conflicts with its base, missing GitHub
 // approvals refuse rather than hold, as no approval can let it merge. A GitHub read that fails ends the judging with a
 // *githubUnreadError or *unknownTokenLoginError error, so nothing unread counts as met or as only waiting.
-func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, pr prOnGitHub) (unmet []string,
+func (s ToolSet) requiresOn(ctx context.Context, requires *factory.Requires, pr prOnGitHub) (unmet []string,
 	hold exitHold, err error,
 ) {
 	unmet, err = s.unmetApprovals(ctx, requires.Approved)
@@ -221,7 +221,7 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, 
 	unmet = append(unmet, changed...)
 	switch {
 	case len(unmet) == 0 && running != "":
-		return nil, exitHold{why: running, waitFor: WaitPRSettled}, nil
+		return nil, exitHold{why: running, waitFor: factory.WaitPRSettled}, nil
 	// Held instead, the wait pass would end the hold for the conflict and the agent's next finish would hold it again.
 	case len(unmet) == 0 && len(missing) > 0 && pr.conflicts:
 		unmet = append(unmet, fmt.Sprintf("- pull request #%d has conflicts with its base, so no approval can help: "+
@@ -230,7 +230,7 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *definition.Requires, 
 	case len(unmet) == 0 && len(missing) > 0:
 		return nil, exitHold{
 			why:     "approvals on GitHub are missing:\n" + strings.Join(missing, "\n"),
-			waitFor: WaitGitHubApprovals,
+			waitFor: factory.WaitGitHubApprovals,
 		}, nil
 	case len(unmet) == 0:
 		return nil, exitHold{}, nil
@@ -299,7 +299,7 @@ func (s ToolSet) unreadOnGitHub(ctx context.Context, err error, what string) (st
 // end goes back to its spawner, so it is refused instead.
 func (s ToolSet) holdForRequires(ctx context.Context, hold exitHold, outcome string) ToolResult {
 	until, short, holdOutcome, sep := "GitHub has finished", "waits for checks", "", ". "
-	if hold.waitFor == WaitGitHubApprovals {
+	if hold.waitFor == factory.WaitGitHubApprovals {
 		until, short, holdOutcome, sep = "they have all approved or one requests changes", "waits for approvals",
 			outcome, "\n"
 	}
@@ -310,7 +310,7 @@ func (s ToolSet) holdForRequires(ctx context.Context, hold exitHold, outcome str
 	if !ok {
 		return runEnded
 	}
-	f := Finish{
+	f := factory.Finish{
 		Summary: withNextLine(s.withHandoff(ctx, hold.why+sep+"The station's agent runs again once "+until+"."),
 			s.station.Name),
 		Short: short, Outcome: holdOutcome, Next: s.station.Name, HoldFor: hold.waitFor,
@@ -366,7 +366,7 @@ func (s ToolSet) unmetPasses(ctx context.Context, passed []string) ([]string, er
 			}
 			continue
 		}
-		latest, ok := LatestReview(runs, func(r Run) bool {
+		latest, ok := LatestReview(runs, func(r factory.Run) bool {
 			if r.Station != name {
 				return false
 			}
@@ -384,7 +384,7 @@ func (s ToolSet) unmetPasses(ctx context.Context, passed []string) ([]string, er
 }
 
 // otherOutcomeLines lists each outcome of station but skip with the station it leads to, as outcomeLines does.
-func otherOutcomeLines(station definition.Station, skip string) string {
+func otherOutcomeLines(station factory.Station, skip string) string {
 	var lines []string
 	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
 		if outcome != skip {

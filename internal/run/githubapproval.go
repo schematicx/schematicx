@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -40,7 +40,7 @@ type missingApproval struct {
 func (r *Runner) githubApprovers(approved []string) []string {
 	var names []string
 	for _, name := range approved {
-		if _, outside := r.OutsideReviewers[name]; outside || name == definition.PersonApprover {
+		if _, outside := r.OutsideReviewers[name]; outside || name == factory.PersonApprover {
 			names = append(names, name)
 		}
 	}
@@ -71,7 +71,7 @@ func (r *Runner) judgeApprovals(reviews []github.Review, headSHA string, names [
 ) {
 	for _, name := range names {
 		counts := func(login string) bool { return strings.EqualFold(login, r.OutsideReviewers[name]) }
-		onHeadOnly := name == definition.PersonApprover
+		onHeadOnly := name == factory.PersonApprover
 		if onHeadOnly {
 			person := r.personApproves(trust)
 			counts = func(login string) bool { return person(login) && !strings.EqualFold(login, trust.TokenLogin()) }
@@ -125,7 +125,7 @@ func approvalOf(reviews []github.Review, headSHA string, counts func(login strin
 
 // approverName is how a line names name of approved.
 func approverName(name string) string {
-	if name == definition.PersonApprover {
+	if name == factory.PersonApprover {
 		return "a trusted person"
 	}
 	return name
@@ -143,7 +143,7 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 		return nil, nil, nil
 	}
 	var trust *github.Trust
-	if slices.Contains(names, definition.PersonApprover) {
+	if slices.Contains(names, factory.PersonApprover) {
 		if s.runner.Trust != nil {
 			trust = s.runner.Trust.Resolved(s.githubCtx(ctx))
 		}
@@ -178,10 +178,10 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 // base, which no approval, failed read or unknown login hides, every one of them is in, or one requested changes on
 // pr's head. An exit that no longer requires any ends it too, so its agent decides again. Unknown mergeability and a
 // failed read are not over.
-func (r *Runner) approvalsOver(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
+func (r *Runner) approvalsOver(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
 	// GitHub will not merge a conflicting PR, so no approval can help the hold.
 	if hasConflicts(pr) {
-		return r.event(EventConflict, w), true
+		return r.event(factory.EventConflict, w), true
 	}
 	var approved []string
 	if _, st, found := r.findStation(w.Item.Factory, w.Item.Station); found {
@@ -191,26 +191,26 @@ func (r *Runner) approvalsOver(ctx context.Context, w Wait, pr github.PullReques
 	}
 	names := r.githubApprovers(approved)
 	if len(names) == 0 {
-		return r.event(EventApproved, w), true
+		return r.event(factory.EventApproved, w), true
 	}
 	var trust *github.Trust
-	if slices.Contains(names, definition.PersonApprover) {
+	if slices.Contains(names, factory.PersonApprover) {
 		var known bool
 		if trust, known = r.resolvedTrust(ctx, log); !known {
-			return EventData{}, false
+			return factory.EventData{}, false
 		}
 	}
 	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read reviews of a waiting work item's PR", "err", err)
-		return EventData{}, false
+		return factory.EventData{}, false
 	}
 	missing, changed := r.judgeApprovals(reviews, pr.HeadSHA, names, trust)
 	switch {
 	case len(changed) > 0:
-		return r.event(EventChangesRequested, w), true
+		return r.event(factory.EventChangesRequested, w), true
 	case len(missing) == 0:
-		return r.event(EventApproved, w), true
+		return r.event(factory.EventApproved, w), true
 	}
-	return EventData{}, false
+	return factory.EventData{}, false
 }

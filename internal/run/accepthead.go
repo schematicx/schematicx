@@ -33,7 +33,7 @@ type AcceptedHead struct {
 // re-made commit with the same content. Any other work item answers a *NotAcceptedError naming the check that failed,
 // and an unknown one an error wrapping the store's not found. history, when not nil, is added to the work item's
 // history with the move, in one change, its Detail holding the old and new head.
-func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, history *workitem.HistoryEntry) (
+func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (
 	AcceptedHead, error,
 ) {
 	ref := workitem.Ref(letter, number)
@@ -54,7 +54,7 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 	if pr == 0 {
 		return AcceptedHead{}, &NotAcceptedError{Why: "it has no PR"}
 	}
-	isReview := func(rn Run) bool {
+	isReview := func(rn factory.Run) bool {
 		_, st, ok := r.findStation(w.Factory, rn.Station)
 		return ok && IsReview(st, rn)
 	}
@@ -101,11 +101,11 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 		return AcceptedHead{}, fmt.Errorf("accept head of %s: %w", ref, err)
 	}
 	err = r.Store.MoveReviewedHead(ctx, review.ID, reviewed, head, isReview, history)
-	if newer := (*NewerReviewError)(nil); errors.As(err, &newer) {
+	if newer := (*factory.NewerReviewError)(nil); errors.As(err, &newer) {
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("its latest finished review, %s %d, finished after "+
 			"%s %d while accepting", newer.Latest.Station, newer.Latest.Number, review.Station, review.Number)}
 	}
-	if errors.Is(err, ErrStatusDiffers) {
+	if errors.Is(err, factory.ErrStatusDiffers) {
 		return AcceptedHead{}, &NotAcceptedError{Why: fmt.Sprintf("the reviewed head of %s %d changed from %s while "+
 			"accepting", review.Station, review.Number, reviewed)}
 	}

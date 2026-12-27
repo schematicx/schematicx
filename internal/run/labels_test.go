@@ -17,8 +17,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
@@ -148,7 +148,7 @@ func TestRunOnce_SwapsTheStationLabelOnEachMoveAndEndsOnFactoryDone(t *testing.T
 
 	// Given G-1 (acme/widgets#7) at station a of a factory a → b → end, a claude that finishes at both, and a labeler
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, nil)
@@ -175,7 +175,7 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 
 	// Given G-1 at station a of a factory a → b → end, a claude that finishes at both, and a labeler failing every call
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	labelWith(t, f, &fakeLabeler{err: errors.New("GitHub is down")}, nil)
 	var logs bytes.Buffer
@@ -188,8 +188,8 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 
 	// Then both runs are done, G-1 is at b, and the log names the label that could not be added and the work item
 	want := []visit{
-		{Station: "a", Number: 1, Status: run.Done, Next: "b"},
-		{Station: "b", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "a", Number: 1, Status: factory.RunDone, Next: "b"},
+		{Station: "b", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -227,7 +227,7 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 	// Given G-1 started at station a by factory:ready, a factory a → b → end, a claude that finishes at both, and an
 	// issue labelled factory:gizmo, factory:ready and factory:a
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	startedAt(t, f, "a", "factory:ready")
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:a")
@@ -249,7 +249,7 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 type recordingTracker struct {
 	trackertest.Memory
 	mu  sync.Mutex
-	set []ticket.State
+	set []factory.State
 }
 
 func (r *recordingTracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
@@ -259,7 +259,7 @@ func (r *recordingTracker) SetState(ctx context.Context, key string, change tick
 	return r.Memory.SetState(ctx, key, change)
 }
 
-func (r *recordingTracker) states() []ticket.State {
+func (r *recordingTracker) states() []factory.State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.set)
@@ -271,7 +271,7 @@ func TestRunOnce_MovesToTheNextStationAlthoughTheTrackerCannotShowInProgress(t *
 	// Given G-1 at station a of a factory a → b → end, a claude that finishes at both, and a tracker answering
 	// ErrUnsupported to in progress
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 	tracker := &recordingTracker{}
 	f.runner.Tickets = tracker
@@ -284,12 +284,12 @@ func TestRunOnce_MovesToTheNextStationAlthoughTheTrackerCannotShowInProgress(t *
 	}
 
 	// Then the tracker was asked for in progress on both moves, both runs are done, and nothing is logged as an error
-	if diff := cmp.Diff([]ticket.State{ticket.InProgress, ticket.InProgress}, tracker.states()); diff != "" {
+	if diff := cmp.Diff([]factory.State{factory.InProgress, factory.InProgress}, tracker.states()); diff != "" {
 		t.Errorf("states set (-want +got):\n%s", diff)
 	}
 	want := []visit{
-		{Station: "a", Number: 1, Status: run.Done, Next: "b"},
-		{Station: "b", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "a", Number: 1, Status: factory.RunDone, Next: "b"},
+		{Station: "b", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -314,7 +314,7 @@ func TestRunOnce_AScheduledItemReachingEndMakesNoTrackerCall(t *testing.T) {
 	}
 
 	// Then its run ended done to end and the tracker was not called
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done || d.Run.Finish.Next != run.End {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone || d.Run.Finish.Next != factory.End {
 		t.Errorf("run = %+v, want done to end", d.Run)
 	}
 	if states := tracker.states(); len(states) != 0 {
@@ -329,8 +329,8 @@ func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t 
 	// and an issue labelled factory:gizmo, factory:ready and factory:review
 	gh := &prGitHub{}
 	f := newFixture(t, "")
-	review := station("review", to(run.End))
-	review.WaitsFor = run.WaitPRMerged
+	review := station("review", to(factory.End))
+	review.WaitsFor = factory.WaitPRMerged
 	withStations(t, f, review)
 	startedAt(t, f, "review", "factory:ready")
 	setPR(t, f, 12)
@@ -358,7 +358,7 @@ func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t
 			// Given G-1 of factory gizmo started at station a by the trigger, a factory a → end, a claude that finishes,
 			// and an issue labelled factory:gizmo, factory:a and the trigger
 			f := newFixture(t, "")
-			withStations(t, f, station("a", to(run.End)))
+			withStations(t, f, station("a", to(factory.End)))
 			startedAt(t, f, "a", trigger)
 			scriptedClaude(t, f.runner, "finish_ok")
 			labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:a", trigger)
@@ -377,10 +377,10 @@ func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t
 	}
 }
 
-func (*recordingTracker) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, ticket.ErrUnsupported
+func (*recordingTracker) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
+	return factory.Ticket{}, ticket.ErrUnsupported
 }
 
-func (*recordingTracker) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+func (*recordingTracker) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
 func (*recordingTracker) Comment(context.Context, string, string) error { return nil }

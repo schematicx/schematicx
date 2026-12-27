@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // ErrNotRunning is StopRun's answer for a run whose agent is not running in this runner, or is already being stopped.
@@ -33,7 +33,7 @@ type runStop struct {
 	agentExited bool
 	// reason and history are the stop's, once stopping.
 	reason  string
-	history *workitem.HistoryEntry
+	history *factory.HistoryEntry
 }
 
 // StopRun stops the agent of run runID, killing its processes; the run ends as failed with reason, its worktree is
@@ -42,7 +42,7 @@ type runStop struct {
 // run whose end the store refused answers the store's error and stays stoppable, so a later StopRun can end it.
 // history, when not nil, is added to the work item's history in the same change that ends the run failed with reason,
 // and with nothing else.
-func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, history *workitem.HistoryEntry) error {
+func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, history *factory.HistoryEntry) error {
 	r.mu.Lock()
 	s, ok := r.stops[runID]
 	if ok && s.stopping {
@@ -135,11 +135,11 @@ func (r *Runner) endStopped(runID int64, cause error, endFailed func(reason stri
 
 // stopHistory is the history StopRun gave for run runID when the run ends with status and reason because of that stop,
 // else nil.
-func (r *Runner) stopHistory(runID int64, status Status, reason string) *workitem.HistoryEntry {
+func (r *Runner) stopHistory(runID int64, status factory.Status, reason string) *factory.HistoryEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.stops[runID]
-	if !ok || !s.stopping || status != Failed || reason != s.reason {
+	if !ok || !s.stopping || status != factory.RunFailed || reason != s.reason {
 		return nil
 	}
 	return s.history

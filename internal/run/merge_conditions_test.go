@@ -6,14 +6,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // requiresNothing makes the exit to end of f's implement station require no conditions.
 func requiresNothing(f fixture) {
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*definition.Requires{"": {}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{"": {}}
 }
 
 func TestMergePR_MergesAPRNoReviewLookedAtWhenItsExitRequiresNothingAndTheRepoNeedsNoReview(t *testing.T) {
@@ -51,8 +50,8 @@ func TestMergePR_HoldsForAPersonsApprovalWhenItsExitRequiresNothingAndTheRepoNee
 	if answer.Content[0].Text != approvalHold {
 		t.Errorf("answer = %+v, want %q", answer, approvalHold)
 	}
-	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
-		t.Errorf("G-1 waits for %q, want %q", d.WaitFor, run.WaitPersonApproval)
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
+		t.Errorf("G-1 waits for %q, want %q", d.WaitFor, factory.WaitPersonApproval)
 	}
 	if asked := gh.mergesAsked(); len(asked) != 0 {
 		t.Errorf("merges asked = %v, want none", asked)

@@ -4,27 +4,28 @@ import (
 	"fmt"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // Usage is the tokens a run's result reports, as the agents' programs report them.
-type Usage = agentcli.Usage
+type Usage = factory.Usage
 
 // OutputEntry is the run entry of what an agent's program printed, made at the output's time.
-func OutputEntry(o agentcli.Output) (Entry, error) {
+func OutputEntry(o agentcli.Output) (factory.Entry, error) {
 	switch o.Kind {
 	case agentcli.Text:
-		return NewEntry(KindMessage, MessageData{Text: o.Text}, o.At)
+		return NewEntry(factory.KindMessage, factory.MessageData{Text: o.Text}, o.At)
 	case agentcli.Report:
-		return NewEntry(KindReport, ReportData{Text: o.Text}, o.At)
+		return NewEntry(factory.KindReport, factory.ReportData{Text: o.Text}, o.At)
 	case agentcli.Tools:
-		tools := make([]ToolCall, 0, len(o.Tools))
+		tools := make([]factory.ToolCall, 0, len(o.Tools))
 		for _, c := range o.Tools {
-			tools = append(tools, ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
+			tools = append(tools, factory.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
 		}
-		return NewEntry(KindTools, ToolsData{Tools: tools}, o.At)
+		return NewEntry(factory.KindTools, factory.ToolsData{Tools: tools}, o.At)
 	case agentcli.End:
-		return NewEntry(KindDone, EndData{At: formatTime(o.At), Text: o.Text}, o.At)
+		return NewEntry(factory.KindDone, factory.EndData{At: formatTime(o.At), Text: o.Text}, o.At)
 	default:
-		return Entry{}, fmt.Errorf("agent output of unknown kind %d", o.Kind)
+		return factory.Entry{}, fmt.Errorf("agent output of unknown kind %d", o.Kind)
 	}
 }

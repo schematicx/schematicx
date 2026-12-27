@@ -16,7 +16,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -340,8 +340,8 @@ func mergePRFixture(t *testing.T, gh *mergeGitHub, mayMerge ...string) fixture {
 }
 
 // mergeConditions are the conditions the examples put on a merge station's exit to end.
-func mergeConditions() map[string]*definition.Requires {
-	return map[string]*definition.Requires{"": {Passed: []string{"review"}, ThreadsAnswered: true, ChecksPassed: true}}
+func mergeConditions() map[string]*factory.Requires {
+	return map[string]*factory.Requires{"": {Passed: []string{"review"}, ThreadsAnswered: true, ChecksPassed: true}}
 }
 
 // withMergePR is f with its implement station listing merge_pr, its exit to end requiring mergeConditions, reading gh,
@@ -349,7 +349,7 @@ func mergeConditions() map[string]*definition.Requires {
 func withMergePR(t *testing.T, f fixture, gh *mergeGitHub, mayMerge ...string) fixture {
 	t.Helper()
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "merge_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "merge_pr"})
 	station.Next.Requires = mergeConditions()
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
@@ -363,7 +363,7 @@ func withMergePR(t *testing.T, f fixture, gh *mergeGitHub, mayMerge ...string) f
 // to args through the run's tools.
 func callMergePR(t *testing.T, f fixture, prNumber int, args string) run.ToolResult {
 	t.Helper()
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,11 +623,11 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLUntilAPersonMergesIt(t *testing.T) {
 			if !answer.IsError || answer.Content[0].Text != repoYAMLHold {
 				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
 			}
-			want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
+			want := []visit{{Station: "implement", Number: 1, Status: factory.RunDone, Next: factory.End}}
 			if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 				t.Errorf("runs (-want +got):\n%s", diff)
 			}
-			if d := detail(t, f.store); d.WaitFor != run.WaitPRMerged {
+			if d := detail(t, f.store); d.WaitFor != factory.WaitPRMerged {
 				t.Errorf("G-1 waits for %q, want pr_merged", d.WaitFor)
 			}
 			for _, request := range gh.recorded() {
@@ -656,11 +656,11 @@ func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T
 
 	// Then G-1 waits no longer, its run is done and its last entry is the merged event
 	d := detail(t, f.store)
-	if d.WaitFor != "" || d.Run == nil || d.Run.Status != run.Done {
+	if d.WaitFor != "" || d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 waits for %q with run %+v, want no wait and a done run", d.WaitFor, d.Run)
 	}
-	if last := d.Entries[len(d.Entries)-1]; last.Kind != run.KindEvent ||
-		!strings.Contains(string(last.Data), `"`+run.EventMerged+`"`) {
+	if last := d.Entries[len(d.Entries)-1]; last.Kind != factory.KindEvent ||
+		!strings.Contains(string(last.Data), `"`+factory.EventMerged+`"`) {
 		t.Errorf("last entry = %s %s, want the merged event", last.Kind, last.Data)
 	}
 }
@@ -688,7 +688,7 @@ func TestMergePR_HoldsAPRWhoseFilesGitHubListsOnlyInPart(t *testing.T) {
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
-	if d := detail(t, f.store); d.WaitFor != run.WaitPRMerged {
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPRMerged {
 		t.Errorf("G-1 waits for %q, want pr_merged", d.WaitFor)
 	}
 	if puts := gh.mergesAsked(); len(puts) != 0 {
@@ -716,11 +716,11 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 				changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
 			}
 			f := mergePRFixture(t, gh, "acme/widgets")
-			factory := &f.runner.Definition.Current().Factories[0]
-			factory.Stations[0].Next = definition.Next{Outcomes: tt.outcomes}
-			factory.Stations = append(factory.Stations,
-				definition.Station{Name: "verify", Prompt: "Verify.", Next: to(run.End)},
-				definition.Station{Name: "docs", Prompt: "Docs.", Next: to(run.End)})
+			fac := &f.runner.Definition.Current().Factories[0]
+			fac.Stations[0].Next = factory.Next{Outcomes: tt.outcomes}
+			fac.Stations = append(fac.Stations,
+				factory.Station{Name: "verify", Prompt: "Verify.", Next: to(factory.End)},
+				factory.Station{Name: "docs", Prompt: "Docs.", Next: to(factory.End)})
 
 			// When the agent calls merge_pr and ends its turn, and a person then merges the PR before the waits are
 			// checked
@@ -734,7 +734,7 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 				t.Errorf("answer = %+v, want the error %q", answer, repoYAMLHold)
 			}
 			visits := visitsOf(t, f, 1)
-			if d.WaitFor != run.WaitPRMerged || visits[0].Next != tt.wantNext {
+			if d.WaitFor != factory.WaitPRMerged || visits[0].Next != tt.wantNext {
 				t.Errorf("G-1 waited for %q with first run %+v, want pr_merged toward %s", d.WaitFor, visits[0], tt.wantNext)
 			}
 			if after := detail(t, f.store); after.WaitFor != "" || after.Item.Station != tt.wantAfter {
@@ -762,7 +762,7 @@ func TestMergePR_DoesNotHoldAPRWhoseFilesLeaveRepoYAMLAlone(t *testing.T) {
 	if answer.Content[0].Text == repoYAMLHold {
 		t.Errorf("answer = %+v, want no hold", answer)
 	}
-	if d := detail(t, f.store); d.WaitFor == run.WaitPRMerged {
+	if d := detail(t, f.store); d.WaitFor == factory.WaitPRMerged {
 		t.Errorf("G-1 waits for %q, want no wait for a hand merge", d.WaitFor)
 	}
 }

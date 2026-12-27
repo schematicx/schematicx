@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
@@ -19,7 +19,7 @@ func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	f.runner.Definition.Current().Factories[0].SubissueDoneLabel = doneLabel
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"},
 	}
 	server := httptest.NewServer(gh)
@@ -185,7 +185,7 @@ func TestListSubissues_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 // unlistedTracker is a memory tracker that cannot list sub-tasks.
 type unlistedTracker struct{ *trackertest.Memory }
 
-func (unlistedTracker) SubTasks(_ context.Context, parentKey string) ([]ticket.Ticket, error) {
+func (unlistedTracker) SubTasks(_ context.Context, parentKey string) ([]factory.Ticket, error) {
 	return nil, fmt.Errorf("list the sub-tasks of %s: %w", parentKey, ticket.ErrUnsupported)
 }
 
@@ -194,9 +194,9 @@ func TestListSubissues_AnswersThatTheTrackerCannotListSubTasks(t *testing.T) {
 
 	// Given G-1's ticket acme/widgets#7 in a tracker that cannot list sub-tasks
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "list_subissues"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "list_subissues"}}
 	tracker := &trackertest.Memory{}
-	if err := tracker.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.Tickets = unlistedTracker{tracker}

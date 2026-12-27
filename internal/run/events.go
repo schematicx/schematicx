@@ -1,6 +1,10 @@
 package run
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/schematicx/schematicx/internal/factory"
+)
 
 // EventBuffer is how many events a subscriber may fall behind before it is dropped.
 const EventBuffer = 256
@@ -11,10 +15,10 @@ type Event struct {
 	WorkItem string
 	// Seq is the work item's change count after the change.
 	Seq   int64
-	Entry *Entry
+	Entry *factory.Entry
 	// Moved is where a done run sent the work item, with a new agent queued there.
-	Moved  *Move
-	Status Status
+	Moved  *factory.Move
+	Status factory.Status
 	// Agent is the spawned agent whose run the event is about, nil for the run on the work item's main line.
 	Agent *AgentRef
 }
@@ -26,7 +30,7 @@ type AgentRef struct {
 }
 
 // spawnAgent is the agent of the spawned run spawn, nil when spawn is nil, as a run on the main line has.
-func spawnAgent(spawn *QueuedSpawn) *AgentRef {
+func spawnAgent(spawn *factory.QueuedSpawn) *AgentRef {
 	if spawn == nil {
 		return nil
 	}
