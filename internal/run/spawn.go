@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -81,7 +80,7 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	title = truncateRunes(title, spawnTitleLimit)
 	message = truncateRunes(message, spawnMessageLimit)
 	queued := s.runner.workingCount() >= s.runner.maxWorking()
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	unlock := s.runner.lockRef(ref)
 	refusal, err := s.runner.spawnLimit(ctx, s.run, station)
 	var number int
@@ -200,7 +199,7 @@ func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, er
 	}
 	parked := false
 	defer func() { box.endAsking(parked) }()
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	unlock := s.runner.lockRef(ref)
 	defer unlock()
 	seq, err := s.runner.Store.ParkRunOnSpawns(ctx, s.run.ID)
@@ -256,7 +255,7 @@ func spawnResultsPrompt(results []factory.SpawnResult) string {
 // spawnBranch is the branch a spawn of the run sr reads: its work item's branch, named from title when the clone has
 // none yet.
 func (r *Runner) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
-	ref := workitem.Ref(sr.Letter, sr.Number)
+	ref := factory.Ref(sr.Letter, sr.Number)
 	if repo, ok := r.repo(sr.Repo); ok {
 		if found, err := worktree.FindBranch(ctx, repo.Path, ref); err == nil && found != "" {
 			return found
@@ -450,7 +449,7 @@ func (r *Runner) endSpawned(ctx context.Context, runID int64, ref string, agent 
 		if reason == "" {
 			reason = "claude exited without a result"
 		}
-		entry, err = NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
+		entry, err = factory.NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
 	}
 	if err != nil {
 		return fmt.Errorf("end spawned run %d: %w", runID, err)

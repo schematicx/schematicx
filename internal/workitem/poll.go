@@ -1,3 +1,4 @@
+// Package workitem finds new work items, schedules them and sets their tickets' state.
 package workitem
 
 import (

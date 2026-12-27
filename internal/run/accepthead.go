@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // NotAcceptedError is AcceptHead's answer when the PR's head cannot be accepted as reviewed: Why names the check that
@@ -33,7 +32,7 @@ type AcceptedHead struct {
 func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (
 	AcceptedHead, error,
 ) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
 		return AcceptedHead{}, fmt.Errorf("accept head of %s: %w", ref, err)

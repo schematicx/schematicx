@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // NotAtLimitError is GrantReviewRound's answer for a work item whose latest main-line run did not fail at a station's
@@ -26,7 +25,7 @@ func (e *NotAtLimitError) Error() string { return e.Why }
 func (r *Runner) GrantReviewRound(ctx context.Context, letter string, number int, station string,
 	history *factory.HistoryEntry,
 ) (string, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
 		return "", fmt.Errorf("grant review round to %s: %w", ref, err)

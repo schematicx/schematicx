@@ -8,7 +8,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // pendingReview is the review a finishing run hands in at station, not stored yet: whether it passes the PR's head.
@@ -54,9 +53,9 @@ func (s ToolSet) arrival(ctx context.Context, station string) (to factory.Arriva
 			break
 		}
 		at := s.runner.now()
-		entry, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSkipped, At: formatTime(at), Station: station}, at)
+		entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSkipped, At: formatTime(at), Station: station}, at)
 		if err != nil {
-			return factory.Arrival{}, false, fmt.Errorf("skip %s for %s: %w", station, workitem.Ref(s.run.Letter, s.run.Number), err)
+			return factory.Arrival{}, false, fmt.Errorf("skip %s for %s: %w", station, factory.Ref(s.run.Letter, s.run.Number), err)
 		}
 		skipped = append(skipped, entry)
 		station = next
@@ -89,7 +88,7 @@ func (s ToolSet) skipTo(ctx context.Context, station string) (string, bool) {
 	}
 	judge := s
 	judge.run.Station, judge.run.RunStation, judge.station = station, station, st
-	log := s.runner.Logger.With("work_item", workitem.Ref(s.run.Letter, s.run.Number), "station", station)
+	log := s.runner.Logger.With("work_item", factory.Ref(s.run.Letter, s.run.Number), "station", station)
 	pr, err := judge.workItemPR(ctx, st.Skip.When)
 	var unmet []string
 	var hold exitHold

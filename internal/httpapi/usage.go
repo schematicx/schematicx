@@ -6,7 +6,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type usageResponse struct {
@@ -79,7 +78,7 @@ func (a *api) getUsage(w http.ResponseWriter, r *http.Request) {
 			ChangedLines: pr.Size.ChangedLines, Tokens: usage.WeightedByStation(pr.Tokens),
 		}
 		if item := pr.WorkItem; item != nil {
-			ref, factoryKey := workitem.Ref(item.Letter, item.Number), item.Factory
+			ref, factoryKey := factory.Ref(item.Letter, item.Number), item.Factory
 			wire.Ref, wire.Factory = &ref, &factoryKey
 		}
 		body.PullRequests = append(body.PullRequests, wire)

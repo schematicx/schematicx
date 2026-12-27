@@ -144,7 +144,7 @@ func TestCheckWaits_AsksAgainOnALaterHoldOfTheSameRunOnlyAnIntervalAfterItBegan(
 	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
 	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
 	moved := now.Add(2*time.Hour + 30*time.Minute)
-	event, err := run.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: moved.Format(time.RFC3339)},
+	event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: moved.Format(time.RFC3339)},
 		moved)
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestCheckWaits_AsksAgainOnAnApprovedHoldWhoseWayOnIsAtItsMaxVisits(t *testi
 			f.runner.Definition.Current().Factories[0].Stations[i].MaxVisits = 1
 		}
 	}
-	event, err := run.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: now.Format(time.RFC3339)},
+	event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: now.Format(time.RFC3339)},
 		now)
 	if err != nil {
 		t.Fatal(err)
@@ -552,7 +552,7 @@ func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
 		item.pr, fmt.Sprintf("https://github.com/%s/pull/%d", item.repo, item.pr), number); err != nil {
 		t.Fatal(err)
 	}
-	start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Item"}, item.heldAt.Add(-time.Minute))
+	start, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Item"}, item.heldAt.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
 	if err != nil {
 		t.Fatalf("start run of G-%d: %v", number, err)
 	}
-	done, err := run.NewEntry(factory.KindDone, map[string]string{}, item.heldAt)
+	done, err := factory.NewEntry(factory.KindDone, map[string]string{}, item.heldAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +709,7 @@ func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *t
 		heldItem{repo: "acme/widgets", pr: 6, heldAt: now.Add(time.Minute)},
 	)
 	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	settled, err := run.NewEntry(factory.KindEvent, factory.EventData{
+	settled, err := factory.NewEntry(factory.KindEvent, factory.EventData{
 		Event: factory.EventApproved, PR: 5,
 		At: now.Add(90 * time.Minute).Format(time.RFC3339),
 	}, now.Add(90*time.Minute))

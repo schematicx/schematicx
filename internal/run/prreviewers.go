@@ -12,7 +12,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // KnownReviewer is a reviewer the configuration names: its name there and its GitHub login.
@@ -230,7 +229,7 @@ func (r *Runner) refreshPullRequests(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ref := workitem.Ref(p.Letter, p.Number)
+		ref := factory.Ref(p.Letter, p.Number)
 		log := r.Logger.With("work_item", ref, "pr", p.PR)
 		// The list may be stale by now: a work item ended or held since is no longer read.
 		followed, err := r.Store.PullRequestFollowed(ctx, p.RunID)

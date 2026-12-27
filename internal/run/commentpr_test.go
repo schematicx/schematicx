@@ -16,7 +16,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // commentPRGitHub is a fake GitHub that answers PR #12 in the state the test chooses, and records the body of each
@@ -262,7 +261,7 @@ func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt
 	defer cancel()
 	gh := &commentPRGitHub{state: "open", afterComment: cancel}
 	f := commentPRFixture(t, gh)
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

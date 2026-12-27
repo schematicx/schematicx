@@ -216,7 +216,7 @@ func finishNewerReview(t *testing.T, f fixture) {
 	t.Helper()
 	setStation(t, f, "review")
 	at := now.Add(time.Minute)
-	start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
+	start, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 	if err != nil {
 		t.Error(err)
 		return
@@ -226,7 +226,7 @@ func finishNewerReview(t *testing.T, f fixture) {
 		t.Errorf("start newer review: %v", err)
 		return
 	}
-	done, err := run.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
+	done, err := factory.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
 	if err != nil {
 		t.Error(err)
 		return

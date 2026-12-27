@@ -17,7 +17,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 const (
@@ -427,7 +426,7 @@ func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	f.runner.Trust = github.NewTrust("", []string{"alice"})
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +689,7 @@ func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testin
 			// the case's reviews
 			f := readPRFixture(t, tt.github)
 			f.runner.Trust = github.NewTrust("", []string{"alice"})
-			issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+			issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 			if err != nil {
 				t.Fatal(err)
 			}

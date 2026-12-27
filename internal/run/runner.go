@@ -93,7 +93,7 @@ type Store interface {
 	SetRunProvider(ctx context.Context, runID int64, provider, model string) error
 	// MoveReviewedHead replaces run runID's reviewed head oldHead with newHead; a run whose reviewed head is not
 	// oldHead answers ErrStatusDiffers, and one that is not LatestReview of its work item's runs by isReview answers a
-	// *NewerReviewError, and nothing changes.
+	// *factory.NewerReviewError, and nothing changes.
 	MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string, isReview func(r factory.Run) bool,
 		history *factory.HistoryEntry) error
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
@@ -681,7 +681,7 @@ func (r *Runner) resumeRun(ctx context.Context, runID int64, ref string, agent *
 // history with the queued run, in one change, as for the other methods that take one.
 func (r *Runner) Retry(ctx context.Context, letter string, number int, note string, history *factory.HistoryEntry,
 ) error {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	failedRunID, err := r.latestFailedRun(ctx, letter, number)
 	if err != nil {
 		return fmt.Errorf("retry %s: %w", ref, err)
@@ -763,7 +763,7 @@ func (r *Runner) queueRetry(ctx context.Context, letter string, number int, ref 
 func (r *Runner) RefreshIssue(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (bool,
 	error,
 ) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	w, err := r.Store.WorkItem(ctx, letter, number)
 	if err != nil {
 		return false, fmt.Errorf("refresh issue of %s: %w", ref, err)
@@ -812,7 +812,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 		return fmt.Errorf("recover running runs: %w", err)
 	}
 	for _, rr := range running {
-		ref := workitem.Ref(rr.Letter, rr.Number)
+		ref := factory.Ref(rr.Letter, rr.Number)
 		if rr.ParentRunID != 0 {
 			r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, rr.ID))
 			// Nothing subscribes before the runner starts, so the ended run's agent need not be named.
@@ -1027,14 +1027,14 @@ func (r *Runner) startRun(ctx context.Context, w factory.WorkItem) (int64, agent
 		_, entered, _ := r.findStation(w.Factory, entry)
 		label = entered.StartsOn.Label
 	}
-	issue, err := NewEntry(factory.KindIssue, factory.IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: w.Title, Body: w.Body, Label: label, At: formatTime(started)},
 		started)
 	if err != nil {
 		return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 	}
 	entries := []factory.Entry{issue}
 	if resume.IssueUpdated {
-		updated, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventIssueUpdated, At: formatTime(started)}, started)
+		updated, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventIssueUpdated, At: formatTime(started)}, started)
 		if err != nil {
 			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 		}
@@ -1047,7 +1047,7 @@ func (r *Runner) startRun(ctx context.Context, w factory.WorkItem) (int64, agent
 		if data.Conflict, err = r.heldConflict(ctx, w, earlier); err != nil {
 			return 0, agentStart{}, err
 		}
-		handoff, err := NewEntry(factory.KindHandoff, data, started)
+		handoff, err := factory.NewEntry(factory.KindHandoff, data, started)
 		if err != nil {
 			return 0, agentStart{}, fmt.Errorf("start run of %s: %w", w.Ref(), err)
 		}
@@ -1215,7 +1215,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w factory.WorkItem, reaso
 	if reason == "" {
 		reason = "claude exited without a result"
 	}
-	entry, err := NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
+	entry, err := factory.NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
 	if err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
 	}
@@ -1233,7 +1233,7 @@ func (r *Runner) end(ctx context.Context, runID int64, w factory.WorkItem, reaso
 }
 
 func doneEntry(runID int64, finish factory.Finish, at time.Time) (factory.Entry, error) {
-	entry, err := NewEntry(factory.KindDone, factory.EndData{
+	entry, err := factory.NewEntry(factory.KindDone, factory.EndData{
 		At: formatTime(at), Text: finish.Summary, Outcome: finish.Outcome, Next: finish.Next,
 	}, at)
 	if err != nil {
@@ -1532,7 +1532,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
 				"reason", end.RefusalReason())
 			at := r.now()
-			event, err := NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
+			event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
 			if err != nil {
 				return "", nil, fmt.Errorf("fall back from session %s: %w", session, err)
 			}

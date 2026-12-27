@@ -173,7 +173,7 @@ func runTools(t *testing.T, f fixture, runID int64) run.ToolSet {
 // startReviewRun starts a run of G-1, whose PR is #12, and answers its id and tools.
 func startReviewRun(t *testing.T, f fixture) (int64, run.ToolSet) {
 	t.Helper()
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -117,7 +117,7 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	items := []workItemWire{}
 	for _, item := range stored {
-		if workitem.NormalLetter(item.Item.Letter) != workitem.NormalLetter(found.Letter) {
+		if factory.NormalLetter(item.Item.Letter) != factory.NormalLetter(found.Letter) {
 			continue
 		}
 		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking}, item.PR, now)

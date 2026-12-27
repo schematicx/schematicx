@@ -13,7 +13,6 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -99,7 +98,7 @@ func (f scheduleFixture) items(t *testing.T) []scheduled {
 func (f scheduleFixture) closeItem(t *testing.T, number int) {
 	t.Helper()
 	entry := func(kind string) factory.Entry {
-		e, err := run.NewEntry(kind, factory.MessageData{Text: kind}, *f.clock)
+		e, err := factory.NewEntry(kind, factory.MessageData{Text: kind}, *f.clock)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 )
 
@@ -232,7 +231,7 @@ func TestMergePR_KeepsTheReviewersStoredAtTheMergeOnALaterCall(t *testing.T) {
 // requestedOnOpenPR is G-1 running with its open PR #5 on gh and bob's request stored; it returns the stored reviewers.
 func requestedOnOpenPR(t *testing.T, f fixture) []factory.PullRequestReview {
 	t.Helper()
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +252,7 @@ func requestedOnOpenPR(t *testing.T, f fixture) []factory.PullRequestReview {
 
 func endG1(t *testing.T, s *store.Store) {
 	t.Helper()
-	done, err := run.NewEntry(factory.KindDone, factory.EndData{Text: "Ended."}, now)
+	done, err := factory.NewEntry(factory.KindDone, factory.EndData{Text: "Ended."}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

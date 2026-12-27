@@ -12,7 +12,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // writeCall runs a write tool, handing history, with its Action and Detail filled in, to the action, which adds it to
@@ -87,7 +86,7 @@ func callRetry(ctx context.Context, o *Oversight, _ string, history *factory.His
 	if !ok {
 		return toolError("retry: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	note := strings.TrimSpace(in.Note)
 	history, err := withAction(history, factory.ActionRetried, struct {
 		Note string `json:"note,omitempty"`
@@ -139,7 +138,7 @@ func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *fact
 	if !ok {
 		return toolError("refresh_issue: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	history, err := withAction(history, factory.ActionRefreshedIssue, nil)
 	if err != nil {
 		return run.ToolResult{}, err
@@ -197,7 +196,7 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *factory.His
 	if !ok {
 		return toolError("reply: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	if in.Station == "" || in.Number <= 0 {
 		return toolError("reply needs a station and an agent number of 1 or more."), nil
 	}
@@ -242,7 +241,7 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, history *
 	if !ok {
 		return toolError("stop_run: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	if (in.Station == "") != (in.Number == 0) || in.Number < 0 {
 		return toolError("stop_run takes a station and an agent number of 1 or more together, or neither."), nil
 	}
@@ -278,7 +277,7 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, history *
 func (o *Oversight) runToStop(ctx context.Context, letter string, number int, station string, agentNumber int) (
 	factory.Run, string, error,
 ) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	var r factory.Run
 	if station != "" {
 		agent, err := o.workItems.AgentRun(ctx, letter, number, station, agentNumber)
@@ -337,7 +336,7 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	if !ok {
 		return toolError("end_work_item: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	summary := "Ended via " + connection + ": " + strings.TrimSpace(in.Reason)
 	history, err := withAction(history, factory.ActionEndedWorkItem, nil)
 	if err != nil {
@@ -400,7 +399,7 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *
 	if !ok {
 		return toolError("grant_review_round: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	history, err := withAction(history, factory.ActionGrantedRound, nil)
 	if err != nil {
 		return run.ToolResult{}, err
@@ -442,7 +441,7 @@ func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *factor
 	if !ok {
 		return toolError("accept_head: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	history, err := withAction(history, factory.ActionAcceptedHead, nil)
 	if err != nil {
 		return run.ToolResult{}, err

@@ -25,7 +25,7 @@ import (
 // startRunningRun stores a running run of G-1 started an hour before now, as a process stopped mid-run leaves it.
 func startRunningRun(t *testing.T, f fixture) {
 	t.Helper()
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Another"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Another"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +556,7 @@ func startG2Running(t *testing.T, f fixture) int64 {
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Another"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Another"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

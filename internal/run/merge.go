@@ -15,7 +15,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/repoyaml"
-	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -70,14 +69,14 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if err != nil {
 		return s.readFailed(ctx, err, fmt.Sprintf("pull request #%d", number), "merge_pr could not read GitHub")
 	}
-	if !worktree.IsWorkItemBranch(pr.HeadRef, workitem.Ref(s.run.Letter, s.run.Number)) {
+	if !worktree.IsWorkItemBranch(pr.HeadRef, factory.Ref(s.run.Letter, s.run.Number)) {
 		return mergeRefused(fmt.Sprintf("pull request #%d is on branch %s, not this work item's branch; the factory "+
 			"merges only the work item's own pull request", number, pr.HeadRef)), nil
 	}
 	if err := s.runner.Store.SetPullRequestDetails(runCtx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
 		return ToolResult{}, err
 	}
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	log := s.runner.Logger.With("work_item", ref, "pr", number)
 	s.runner.recordReviews(s.githubCtx(ctx), runCtx, s.run.ID, s.run.Repo, pr, false, log)
 	s.runner.Events.Changed(ref)
@@ -355,7 +354,7 @@ func (s ToolSet) recordMergedReviews(ctx context.Context, number int) {
 	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
 	if err != nil {
 		s.runner.Logger.Error("read the merged PR for its reviewers at the merge", "work_item",
-			workitem.Ref(s.run.Letter, s.run.Number), "pr", number, "err", err)
+			factory.Ref(s.run.Letter, s.run.Number), "pr", number, "err", err)
 		return
 	}
 	// GitHub may still call the PR open just after it answered the merge.
@@ -366,7 +365,7 @@ func (s ToolSet) recordMergedReviews(ctx context.Context, number int) {
 // recordFinalReviews stores the reviewers of the merged pr, which later reads keep. The store write outlives ctx's
 // budget, as the merge has happened.
 func (s ToolSet) recordFinalReviews(ctx context.Context, pr github.PullRequest) {
-	ref := workitem.Ref(s.run.Letter, s.run.Number)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	log := s.runner.Logger.With("work_item", ref, "pr", pr.Number)
 	if s.runner.recordReviews(s.githubCtx(ctx), context.WithoutCancel(ctx), s.run.ID, s.run.Repo, pr, true, log) {
 		s.runner.Events.Changed(ref)
@@ -533,7 +532,7 @@ func mergeStateUnknown(pr github.PullRequest) bool {
 func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (ToolResult, error) {
 	runs, err := s.runner.Store.Runs(runCtx, s.run.Letter, s.run.Number)
 	if err != nil {
-		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
+		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
 	}
 	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r factory.Run) bool {
 		return isMergeStateHold(r, s.station.Name) || isOutOfDateHold(r, s.station.Name)
@@ -637,7 +636,7 @@ func (s ToolSet) withHandoff(ctx context.Context, summary string) string {
 	earlier, err := s.runner.Store.EarlierAgents(context.WithoutCancel(ctx), s.run.Letter, s.run.Number)
 	if err != nil {
 		s.runner.Logger.Error("read the handoff to keep across a hold", "work_item",
-			workitem.Ref(s.run.Letter, s.run.Number), "err", err)
+			factory.Ref(s.run.Letter, s.run.Number), "err", err)
 		return summary
 	}
 	h, ok := newHandoff(earlier)

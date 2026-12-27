@@ -149,7 +149,7 @@ func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
 
 func newEntry(t *testing.T, kind string, data any) factory.Entry {
 	t.Helper()
-	e, err := run.NewEntry(kind, data, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC))
+	e, err := factory.NewEntry(kind, data, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}

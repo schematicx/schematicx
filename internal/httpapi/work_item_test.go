@@ -12,7 +12,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/usage"
 )
 
@@ -81,7 +80,7 @@ func decodeDetail(t *testing.T, body string) workItemDetailResponse {
 
 func entry(t *testing.T, kind string, data any, at time.Time) factory.Entry {
 	t.Helper()
-	e, err := run.NewEntry(kind, data, at)
+	e, err := factory.NewEntry(kind, data, at)
 	if err != nil {
 		t.Fatal(err)
 	}

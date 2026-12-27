@@ -393,7 +393,7 @@ func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinished
 // merge_pr answers through the spawned run's tools.
 func spawnedMergePR(t *testing.T, f fixture) run.ToolResult {
 	t.Helper()
-	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
+	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

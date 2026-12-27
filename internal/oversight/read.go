@@ -15,7 +15,6 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 const listWorkItemsDescription = "List the work items on every floor (factory), newest first, each with its ref, " +
@@ -228,7 +227,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	}
 	d, err := o.workItems.WorkItemDetail(ctx, letter, number)
 	if errors.Is(err, store.ErrNotFound) {
-		return toolError("There is no work item %s.", workitem.Ref(letter, number)), nil
+		return toolError("There is no work item %s.", factory.Ref(letter, number)), nil
 	}
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
@@ -362,7 +361,7 @@ func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (run.T
 	if !ok {
 		return toolError("read_run: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	if in.Station == "" || in.Number <= 0 {
 		return toolError("read_run needs a station and an agent number of 1 or more."), nil
 	}

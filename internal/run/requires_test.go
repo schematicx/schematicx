@@ -10,7 +10,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // keptReview is a review an earlier run of G-1 posted as identity on commit, verdict being review_pr's.
@@ -30,7 +29,7 @@ func keepReviewsAt(t *testing.T, f fixture, station string, reviews ...keptRevie
 	t.Helper()
 	for i, r := range reviews {
 		at := now.Add(time.Duration(i-len(reviews)) * time.Minute)
-		start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
+		start, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +48,7 @@ func keepReviewsAt(t *testing.T, f fixture, station string, reviews ...keptRevie
 			endedDone(t, f, runID, "")
 			continue
 		}
-		done, err := run.NewEntry(factory.KindDone, map[string]string{}, at)
+		done, err := factory.NewEntry(factory.KindDone, map[string]string{}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,7 +246,7 @@ func keepReviewRuns(t *testing.T, f fixture, reviewedHeads ...string) {
 		if i == 0 {
 			setStation(t, f, "review")
 		}
-		start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
+		start, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -255,7 +254,7 @@ func keepReviewRuns(t *testing.T, f fixture, reviewedHeads ...string) {
 		if err != nil {
 			t.Fatalf("start run %d: %v", i, err)
 		}
-		done, err := run.NewEntry(factory.KindDone, map[string]string{}, at)
+		done, err := factory.NewEntry(factory.KindDone, map[string]string{}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
