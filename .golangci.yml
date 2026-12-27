@@ -19,7 +19,35 @@ linters:
     - unparam
     - exhaustive
     - gosec
+    - depguard
+    - forbidigo
   settings:
+    depguard:
+      rules:
+        # internal/factory is the domain of factories and stations: it imports nothing from this repo, no I/O and no
+        # context, so the store, the runner and the HTTP layer can depend on it and never the other way round.
+        factory:
+          files:
+            - "**/internal/factory/*.go"
+            - "!$test"
+          list-mode: strict
+          allow:
+            - cmp$
+            - errors$
+            - fmt$
+            - maps$
+            - slices$
+            - sort$
+            - strconv$
+            - strings$
+            - time$
+    forbidigo:
+      analyze-types: true
+      forbid:
+        # Limited to internal/factory by the exclusion below; elsewhere the clock may be read.
+        - pattern: ^time\.(Now|Since|Until|After|AfterFunc|Tick|NewTimer|NewTicker|Sleep)$
+          pkg: ^time$
+          msg: internal/factory takes the time as a parameter; it never reads the clock or waits.
     errcheck:
       # A failed write to stdout or stderr leaves nowhere to report it.
       exclude-functions:
@@ -36,6 +64,11 @@ linters:
         - name: package-comments
   exclusions:
     rules:
+      # forbidigo's clock ban applies only to internal/factory's non-test files.
+      - path-except: ^internal/factory/[^/]+\.go$
+        linters: [forbidigo]
+      - path: ^internal/factory/.*_test\.go$
+        linters: [forbidigo]
       # Tests write fixtures under t.TempDir(), start git and fake binaries themselves, and hold test-only secrets.
       - path: _test\.go$
         linters: [gosec]

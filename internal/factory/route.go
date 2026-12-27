@@ -1,4 +1,4 @@
-package definition
+package factory
 
 import (
 	"cmp"
@@ -23,7 +23,7 @@ func (f Factory) RouteOrder() []string {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
-		if byName[name].StartsOn.isSet() {
+		if !byName[name].StartsOn.IsZero() {
 			visit(name)
 		}
 	}
@@ -41,10 +41,6 @@ func (f Factory) RouteOrder() []string {
 		visit(name)
 	}
 	return order
-}
-
-func (on StartsOn) isSet() bool {
-	return on.Label != "" || on.Schedule != "" || len(on.Repos) > 0 || on.Manual
 }
 
 // ByKey is factories sorted by key, in a new slice.
