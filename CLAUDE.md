@@ -16,6 +16,7 @@ Conventions for this repo. Agents and people follow them in every change.
 cmd/schematicx/        main: flags, wiring, start
 internal/workitem/     work items: the domain types and rules
 internal/run/          agent runs: `claude -p`, output stream, end state
+internal/agentcli/     starting the agents' programs (claude, codex) and reading their output
 internal/worktree/     git worktrees and branches of a clone
 internal/process/      process groups killed whole, and killing every process working in a folder
 internal/definition/   reading the factory definition

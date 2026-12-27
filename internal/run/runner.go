@@ -25,6 +25,7 @@ import (
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -1646,18 +1647,6 @@ type sessionStore struct {
 	stored bool
 }
 
-// streamParser reads an agent CLI's output stream, one line at a time, into run entries and the turn's result.
-type streamParser interface {
-	Feed(line []byte, at time.Time) ([]Entry, error)
-	// Result is the usage of the turn's result and whether one came.
-	Result() (Usage, bool)
-	// ResultError is why the CLI reported the turn failed, "" when it did not.
-	ResultError() string
-	// SessionID is the session or thread the turn can be resumed in, "" until the stream names it.
-	SessionID() string
-	LastMessage() string
-}
-
 // agentProgram is the path of the provider's CLI, or why it cannot be found.
 func (r *Runner) agentProgram(provider string) (path, reason string) {
 	if provider != definition.ProviderCodex {
@@ -1702,7 +1691,7 @@ func startFailure(provider string, err error) string {
 // its exit and the tail of its stderr.
 type turnEnd struct {
 	startFailure string
-	parser       streamParser
+	parser       agentcli.Parser
 	waitErr      error
 	stderr       string
 }
@@ -1818,6 +1807,15 @@ func (r *Runner) stopAfterFinish(ctx context.Context, box *finishBox, stop conte
 	}
 }
 
+func firstNonEmptyLine(s string) string {
+	for line := range strings.SplitSeq(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
 // exitReason is the first non-empty line claude printed to stderr, else how it exited.
 func exitReason(stderr string, waitErr error) string {
 	if line := firstNonEmptyLine(stderr); line != "" {
@@ -1867,12 +1865,12 @@ func (b *tailBuffer) String() string {
 // unless t's run has it already, and returns the parser that read them. The result's own done entry is not stored: a
 // run's done entry holds the summary finish handed in. Its error is only a failing store; a line it cannot read is
 // logged and skipped. stdout closed under it ends the stream as EOF does.
-func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (streamParser, error) {
+func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (agentcli.Parser, error) {
 	ctx = context.WithoutCancel(ctx)
 	runID, ref, log := t.runID, t.ref, t.log
-	var parser streamParser = NewStreamParser(log)
+	var parser agentcli.Parser = agentcli.NewStreamParser(log)
 	if t.provider == definition.ProviderCodex {
-		parser = NewCodexParser(log)
+		parser = agentcli.NewCodexParser(log)
 	}
 	reader := bufio.NewReaderSize(stdout, 64<<10)
 	for {
@@ -1880,19 +1878,20 @@ func (r *Runner) readStream(ctx context.Context, t turn, stdout io.Reader) (stre
 		if tooLong {
 			log.Warn("skip a claude output line over the limit", "limit_bytes", maxLineBytes)
 		} else if len(line) > 0 {
-			entries, err := parser.Feed(line, r.now())
-			if err != nil {
-				return nil, fmt.Errorf("read output of run %d: %w", runID, err)
-			}
+			outputs := parser.Feed(line, r.now())
 			if session := parser.SessionID(); session != "" && !t.session.stored {
 				if err := r.Store.SetRunSession(ctx, runID, session); err != nil {
 					return nil, err
 				}
 				t.session.stored = true
 			}
-			for _, e := range entries {
-				if e.Kind == KindDone {
+			for _, o := range outputs {
+				if o.Kind == agentcli.End {
 					continue
+				}
+				e, err := OutputEntry(o)
+				if err != nil {
+					return nil, fmt.Errorf("read output of run %d: %w", runID, err)
 				}
 				if err := r.addRunEntry(ctx, runID, ref, e, t.agent); err != nil {
 					return nil, err
