@@ -437,6 +437,20 @@ test("Given a run's session_not_resumed event entry When shown as a chat Then it
   ]);
 });
 
+test("Given a run's branch_updated event entry When shown as a chat Then it reads that the PR's branch was updated", () => {
+  // Given
+  const entry = { kind: "event", event: "branch_updated", pr: 5, head: "abc", at: "2026-12-03T14:30:00Z" } as const;
+  const run = { ...DETAIL.run, entries: [entry] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([
+    { kind: "event", event: "branch_updated", pr: 5, head: "abc", text: "Updated the branch of PR #5 with its base", label: "14:30" },
+  ]);
+});
+
 test("Given a run's skipped event entry When shown as a chat Then it reads that the station was skipped", () => {
   // Given
   const entry = { kind: "event", event: "skipped", station: "review-altair", at: "2026-12-03T14:30:00Z" } as const;

@@ -515,8 +515,10 @@ reviewers or `person`: a dismissed approval on GitHub counts no more, so the wor
 The factory's own branch update (see "Up-to-date gate") makes a new head, a merge commit of the base into the branch,
 so the approval gate does not ask for an approval of that commit itself. An APPROVED review of a head a chain of the
 factory's own updates led from counts as an approval of the head they made: each update hold records the head it
-updated from, and its settled event the head it found once the checks on it were done. A commit anyone else pushed
-is no update's result, so it ends the chain and needs a new approval as before; requested changes still count only on
+updated from, and its settled event the head it found once the checks on it were done, when that head's parents are
+the head updated from and the PR's base. A commit anyone else pushed, also one pushed during the hold, is no update's
+result, so it ends the chain and needs a new approval as before; so does an update whose base moved again before its
+hold settled, which is on the safe side; requested changes still count only on
 the head. Whether such an approval is still there is GitHub's to say. With dismiss stale approvals on, GitHub
 "records the state of the diff at the point when a pull request is approved", and dismisses the approval as stale "if
 the diff changes from this state (for example, because a contributor ... clicks **Update branch** ...)", and also "if
@@ -574,7 +576,9 @@ on GitHub's 202 records the head it updated from in a `{ event: "branch_updated"
 for `pr_settled`, its finish short `waits for checks after update`. A merge GitHub refuses with 405 because the head
 branch is not up to date does the same. That hold judges the new head, not the old one: it settles once the PR's head
 is no longer the head it updated from, GitHub reports its mergeability, and the new head has checks of which none still
-runs, and it settles with `{ event: "settled", head }`, the head the update made. A new head without checks keeps
+runs, and it settles with `{ event: "settled", head }`, the head the update made, read as such only when its parents
+are the head updated from and the PR's base; another head, such as one pushed during the hold, settles it without
+`head`. A new head without checks keeps
 waiting, as GitHub registers its check suites a little after the update; past 10
 minutes the hold settles with `unreported: true` and the next `merge_pr` fails the run, saying GitHub never ran the
 checks on the updated branch. Otherwise the next `merge_pr` reads the PR afresh, so the merge is pinned to the updated
@@ -583,16 +587,20 @@ leads to another update and hold. A merged or closed PR settles the hold as any 
 
 GitHub's refusals of the update each end differently. A 422 saying the expected head SHA does not match means a push
 came in between the read and the update; GitHub left the push as it was, since the update was pinned to the head read.
-`merge_pr` then reads the PR again, merges nothing, and ends the run held for `pr_settled` as for running checks, so the
-next `merge_pr` judges every gate on the pushed head and pins its merge to it. A 422 for a merge conflict, or a PR that
+`merge_pr` then reads the PR again, merges nothing, and ends the run held for `pr_settled`, its finish short `waits for
+checks on pushed head`, so the next `merge_pr` judges every gate on the pushed head and pins its merge to it. That hold
+settles as an update hold does, once the pushed head has checks of which none runs, or, unreported, past 10 minutes,
+after which the next `merge_pr` fails the run; its settled event names no head, so the pushed head carries no approval
+over. A 422 for a merge conflict, or a PR that
 GitHub reports `dirty` or not mergeable after the update, is refused with the conflict gate's wording, "it has conflicts
 with its base", so the station's rules send the work item where a conflict goes; an update hold that ends on a
 conflict settles with `{ event: "conflict" }`. Any other refusal (403, 404, another 422, a 5xx) is refused as `pull
 request #n was not updated: GitHub refused the update: <status> <message>`, and an update that gets no answer within
-the request timeout says so. Updates are bounded: when the last three ended runs at the station are update holds in
+the request timeout says so. Such an update records no `branch_updated` entry even when GitHub did apply it, so an
+approval of the old head does not carry over to the head it made and a person approves again. Updates are bounded: when the last three ended runs at the station are update holds in
 a row, the next `merge_pr` that finds the PR behind fails the run rather than update a fourth time, saying the base
-moved three times in a row while the checks ran. Any other run, such as one at the station before, starts the count
-again.
+moved three times in a row while the checks ran. A hold for the PR's mergeability between them keeps the count; any
+other run, such as one at the station before, starts the count again.
 
 `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a station
 can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a

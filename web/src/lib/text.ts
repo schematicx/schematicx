@@ -43,3 +43,8 @@ export function elapsed(seconds: number): string {
 export function skippedText(station: string): string {
   return `Skipped ${station}: its conditions were met`;
 }
+
+/** The line for the factory's own update of a PR's branch with its base; `pr` is the PR's number when known. */
+export function branchUpdatedText(pr: number | undefined): string {
+  return `Updated the branch of ${pr === undefined ? "the PR" : `PR #${pr}`} with its base`;
+}

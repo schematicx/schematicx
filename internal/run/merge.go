@@ -701,11 +701,20 @@ func (s ToolSet) holdForPushedHead(ctx context.Context, number int) ToolResult {
 	}
 	return s.holdUntilSettled(ctx, fmt.Sprintf("a push moved pull request #%d's head to %s before merge_pr could "+
 		"update its branch, so GitHub did not update it; the checks on that head have to finish first", number,
-		pushed), "waits for GitHub")
+		pushed), pushedHeadHoldShort)
+}
+
+// pushedHeadHoldShort is the finish short of a run held after a push raced merge_pr's update of a behind PR's branch,
+// whose wait, like an update hold's, waits for GitHub to register the checks on the pushed head.
+const pushedHeadHoldShort = "waits for checks on pushed head"
+
+func isPushedHeadHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == pushedHeadHoldShort
 }
 
 // branchUpdatesInARow is how many of the latest ended main-line runs of the work item, counted back from the newest,
-// are holds after a branch update at this station; any other run, such as one at the station before, ends the count.
+// are holds after a branch update at this station, passing over holds for the merge state; any other run, such as one
+// at the station before, ends the count.
 func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
@@ -713,7 +722,8 @@ func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, prev := range slices.Backward(runs) {
-		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
+		// GitHub often reports the mergeability as unknown after the base moves, so such a hold keeps the count.
+		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() || isMergeStateHold(prev, s.station.Name) {
 			continue
 		}
 		if !isBranchUpdateHold(prev, s.station.Name) {
@@ -752,19 +762,30 @@ func (s ToolSet) factoryUpdatesTo(ctx context.Context, head string) ([]string, e
 	return chain, nil
 }
 
-// failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number,
-// settled because GitHub never started the checks on the new head in time, so a head nobody checked never merges.
+// failIfUpdateUnreported fails the run, failed set, when the hold just before it, after a branch update of PR number
+// or a push that raced one, settled because GitHub never started the checks on the new head in time, so a head nobody
+// checked never merges.
 func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer ToolResult, failed bool, err error) {
 	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return ToolResult{}, false, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
-	unreported, err := s.runner.unreportedHold(ctx, runs, func(r Run) bool { return isBranchUpdateHold(r, s.station.Name) })
-	if err != nil || !unreported {
-		return ToolResult{}, false, err
+	reason := ""
+	for what, isHold := range map[string]func(Run, string) bool{
+		"updated branch": isBranchUpdateHold, "pushed head": isPushedHeadHold,
+	} {
+		unreported, err := s.runner.unreportedHold(ctx, runs, func(r Run) bool { return isHold(r, s.station.Name) })
+		if err != nil {
+			return ToolResult{}, false, err
+		}
+		if unreported {
+			reason = fmt.Sprintf("GitHub never ran the checks on the %s of pull request #%d within %d minutes", what,
+				number, int(mergeStateWaitLimit.Minutes()))
+		}
 	}
-	reason := fmt.Sprintf("GitHub never ran the checks on the updated branch of pull request #%d within %d minutes",
-		number, int(mergeStateWaitLimit.Minutes()))
+	if reason == "" {
+		return ToolResult{}, false, nil
+	}
 	box, ok := s.runner.finishBox(s.run.ID)
 	if !ok || !box.fail(reason) {
 		return runEnded, true, nil

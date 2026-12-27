@@ -56,3 +56,20 @@ func (c *Client) CommitTree(ctx context.Context, repo, sha string) (string, erro
 	}
 	return wire.Tree.SHA, nil
 }
+
+// CommitParents returns the SHAs of the parents of commit sha in repo (owner/repo), first parent first.
+func (c *Client) CommitParents(ctx context.Context, repo, sha string) ([]string, error) {
+	var wire struct {
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+	}
+	if _, err := c.get(ctx, c.base()+"/repos/"+repo+"/git/commits/"+url.PathEscape(sha), &wire); err != nil {
+		return nil, fmt.Errorf("read parents of %s at %s: %w", repo, sha, err)
+	}
+	parents := make([]string, 0, len(wire.Parents))
+	for _, p := range wire.Parents {
+		parents = append(parents, p.SHA)
+	}
+	return parents, nil
+}

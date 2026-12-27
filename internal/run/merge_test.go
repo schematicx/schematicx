@@ -32,7 +32,7 @@ import (
 // answered when mergeLost is set: mergeApplied merges pull first, mergeClosed closes
 // it without merging and mergeIgnored leaves it. Each update of PR #5's branch is recorded with its body. The nth is
 // answered with the nth of updateReplies while they last; otherwise it is answered 202 and gives pull the new head
-// upd<n>, mergeable and clean, with no check runs on it yet.
+// upd<n>, mergeable and clean, with no check runs on it yet, a merge of the head before it and the base.
 type mergeGitHub struct {
 	mu               sync.Mutex
 	hangs            map[string]bool
@@ -66,6 +66,8 @@ type mergeGitHub struct {
 	reviewsDown bool
 	// comments are the bodies of the comments posted on PR #5, in order.
 	comments []string
+	// parents are the parents of the commits GitHub's updates made, by sha; any other commit has one parent.
+	parents map[string][]string
 }
 
 // lostMerge is how a merge request that gets no answer ends on GitHub.
@@ -132,6 +134,18 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(readPRDiff))
 		return
 	}
+	if sha, ok := strings.CutPrefix(r.URL.Path, "/repos/acme/widgets/git/commits/"); ok {
+		parents, made := g.parents[sha]
+		if !made {
+			parents = []string{"parent-of-" + sha}
+		}
+		wire := []map[string]string{}
+		for _, p := range parents {
+			wire = append(wire, map[string]string{"sha": p})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"parents": wire})
+		return
+	}
 	switch r.URL.Path {
 	case "/repos/acme/widgets/pulls/5/merge":
 		var body map[string]string
@@ -170,7 +184,14 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if g.pull != nil {
-			g.pull["head"] = map[string]any{"sha": fmt.Sprintf("upd%d", len(g.updates)), "ref": branch}
+			made := fmt.Sprintf("upd%d", len(g.updates))
+			base, _ := g.pull["base"].(map[string]any)
+			baseSHA, _ := base["sha"].(string)
+			if g.parents == nil {
+				g.parents = map[string][]string{}
+			}
+			g.parents[made] = []string{g.headSHA(), baseSHA}
+			g.pull["head"] = map[string]any{"sha": made, "ref": branch}
 			g.pull["mergeable"], g.pull["mergeable_state"] = true, "clean"
 		}
 		g.checkRuns, g.checkReads = nil, 0

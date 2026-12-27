@@ -76,8 +76,11 @@ func TestCheckWaits_DoesNotSettleAnUpdateHoldBeforeTheNewHeadsChecksAreDone(t *t
 		given func(gh *mergeGitHub)
 	}{
 		{
-			name:  "the head is still the old commit",
-			given: func(gh *mergeGitHub) { gh.setPullField("head", map[string]any{"sha": "abc", "ref": branch}) },
+			name: "the head is still the old commit, whose checks passed",
+			given: func(gh *mergeGitHub) {
+				gh.setPullField("head", map[string]any{"sha": "abc", "ref": branch})
+				gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+			},
 		},
 		{name: "the new head has no checks yet", given: func(*mergeGitHub) {}},
 		{
@@ -321,6 +324,51 @@ func TestMergePR_DoesNotOverwriteAPushThatCameInBeforeTheUpdate(t *testing.T) {
 	}
 }
 
+func TestCheckWaits_KeepsARaceHoldUntilThePushedHeadHasChecks(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at implement after a push moved PR #5 to push1 before merge_pr's update, five minutes ago, and
+	// GitHub has not registered any check on push1 yet
+	gh := &mergeGitHub{updateReplies: []updateReply{raceReply}}
+	f := behindFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPullField("mergeable_state", "clean")
+	advanceClock(f, 5*time.Minute)
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 is still held, and no merge was asked
+	assertHeldForSettled(t, f)
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
+
+func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTime(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held after a push moved PR #5 to push1 before merge_pr's update, and no check on push1 for 10 minutes
+	gh := &mergeGitHub{updateReplies: []updateReply{raceReply}}
+	f := behindFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPullField("mergeable_state", "clean")
+	advanceClock(f, 10*time.Minute)
+	checkWaits(t, f.runner)
+
+	// When G-1's next agent calls merge_pr
+	mergeRunOnce(t, f)
+
+	// Then the run failed saying GitHub never ran the checks, and nothing merged
+	want := "GitHub never ran the checks on the pushed head of pull request #5 within 10 minutes"
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
+
 func TestMergePR_SendsAConflictWithTheBaseWhereAConflictGoesToday(t *testing.T) {
 	t.Parallel()
 
@@ -494,6 +542,39 @@ func TestMergePR_FailsTheRunAfterTheBaseMovedThreeTimesInARow(t *testing.T) {
 	}
 }
 
+func TestMergePR_CountsUpdatesInARowAcrossHoldsForTheMergeState(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 behind its base, updated by three merge_prs, each time followed by a hold while GitHub worked out the
+	// mergeability of the moved base, and the PR behind again after it
+	gh := &mergeGitHub{}
+	f := behindFixture(t, gh)
+	for range 3 {
+		mergeRunOnce(t, f)
+		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+		checkWaits(t, f.runner)
+		gh.setPullField("mergeable", nil)
+		gh.setPullField("mergeable_state", "unknown")
+		mergeRunOnce(t, f)
+		gh.setPullField("mergeable", true)
+		gh.setPullField("mergeable_state", "behind")
+		checkWaits(t, f.runner)
+	}
+
+	// When G-1's next agent calls merge_pr
+	mergeRunOnce(t, f)
+
+	// Then the run failed naming the moving base, and no fourth update was asked
+	want := "the base of pull request #5 moved 3 times in a row while the checks ran on its updated branch, so " +
+		"merge_pr does not update it again"
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
+	}
+	if n := len(gh.updatesAsked()); n != 3 {
+		t.Errorf("updates asked = %v, want three", gh.updatesAsked())
+	}
+}
+
 // approvedBehindFixture is mergeApprovalFixture in a review: person_approval repo, with alice's approval of PR #5's
 // head abc and the PR behind its base.
 func approvedBehindFixture(t *testing.T) (fixture, *mergeGitHub) {
@@ -577,6 +658,24 @@ func TestMergePR_WaitsForANewApprovalWhenSomeoneElsePushedAfterTheApproval(t *te
 	f, gh := approvedBehindFixture(t)
 	updateAndSettle(t, f, gh)
 	gh.setPullField("head", map[string]any{"sha": "psh1", "ref": branch})
+
+	// When G-1's next agent calls merge_pr
+	answer := mergeRunOnce(t, f)
+
+	// Then the approval of abc does not count for psh1: nothing merged and G-1 is held for person_approval
+	assertHeldForApproval(t, f, gh, answer)
+}
+
+func TestMergePR_WaitsForANewApprovalWhenSomeonePushedDuringTheUpdateHold(t *testing.T) {
+	t.Parallel()
+
+	// Given alice approved PR #5 at abc, merge_pr updated its behind branch to upd1, and before the checks on upd1
+	// finished someone pushed psh1, whose checks then passed and settled the hold
+	f, gh := approvedBehindFixture(t)
+	mergeRunOnce(t, f)
+	gh.setPullField("head", map[string]any{"sha": "psh1", "ref": branch})
+	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
+	checkWaits(t, f.runner)
 
 	// When G-1's next agent calls merge_pr
 	answer := mergeRunOnce(t, f)

@@ -240,7 +240,7 @@ func (r *Runner) threadsOpen(ctx context.Context, w Wait, trust *github.Trust) (
 
 // settled reports whether GitHub has finished with w's PR as read in pr, with the settled event. A hold for its
 // mergeability is over once GitHub has worked that out, or, marked unreported, once mergeStateWaitLimit has passed since
-// the hold began. A hold after a branch update is over as updateSettled says. Any other is over once no check on the
+// the hold began. A hold after a branch update, or after a push that raced one, is over as newHeadSettled says. Any other is over once no check on the
 // PR's head still runs. A failed read is not settled.
 func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
 	event := r.event(EventSettled, w)
@@ -258,7 +258,14 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 			event.Unreported = true
 			return event, r.now().Sub(held.EndedAt) >= mergeStateWaitLimit
 		case isBranchUpdateHold(held, w.Item.Station):
-			return r.updateSettled(ctx, w, held, pr, event, log)
+			from, _, err := r.branchUpdate(ctx, held.ID)
+			if err != nil {
+				log.Error("read the head a waiting work item's PR was updated from", "err", err)
+				return EventData{}, false
+			}
+			return r.newHeadSettled(ctx, w, held, pr, event, from, log)
+		case isPushedHeadHold(held, w.Item.Station):
+			return r.newHeadSettled(ctx, w, held, pr, event, "", log)
 		}
 	}
 	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, pr.HeadSHA)
@@ -270,19 +277,15 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 	return event, len(running) == 0
 }
 
-// updateSettled reports whether GitHub has finished with the head of w's PR, read as pr, that the branch update held
-// run made: the head is no longer the one updated from, GitHub reports its mergeability, and it has checks of which
-// none runs. GitHub registers a new head's check suites a little after the push, so a head without checks keeps
+// newHeadSettled reports whether GitHub has finished with the new head of w's PR, read as pr, that held run waits for:
+// the head is no longer from, the head a branch update was from ("" after a push that raced the update), GitHub
+// reports its mergeability, and it has checks of which none runs. The settled event records the head as the update's
+// result only when it is a merge of from with the PR's base. GitHub registers a new head's check suites a little after the push, so a head without checks keeps
 // waiting. Until then the hold settles only, marked unreported, once mergeStateWaitLimit has passed since it began. A
 // conflict with the base settles it at once with the conflict event.
-func (r *Runner) updateSettled(ctx context.Context, w Wait, held Run, pr github.PullRequest, event EventData,
-	log *slog.Logger,
+func (r *Runner) newHeadSettled(ctx context.Context, w Wait, held Run, pr github.PullRequest, event EventData,
+	from string, log *slog.Logger,
 ) (EventData, bool) {
-	from, _, err := r.branchUpdate(ctx, held.ID)
-	if err != nil {
-		log.Error("read the head a waiting work item's PR was updated from", "err", err)
-		return EventData{}, false
-	}
 	// GitHub will not merge a conflicting PR, so the hold ends for merge_pr to refuse it and its agent to pick the exit.
 	if hasConflicts(pr) {
 		return r.event(EventConflict, w), true
@@ -302,8 +305,19 @@ func (r *Runner) updateSettled(ctx context.Context, w Wait, held Run, pr github.
 		return unreported, waitedOut
 	}
 	_, running := checkVerdict(checks)
-	event.Head = pr.HeadSHA
-	return event, len(running) == 0
+	if len(running) > 0 || from == "" {
+		return event, len(running) == 0
+	}
+	parents, err := r.Pulls.CommitParents(ctx, w.Item.Repo, pr.HeadSHA)
+	if err != nil {
+		log.Error("read the parents of a waiting work item's PR head", "err", err)
+		return EventData{}, false
+	}
+	// Only the update's own merge commit carries an approval over; a push during the hold must not inherit it.
+	if slices.Equal(parents, []string{from, pr.BaseSHA}) {
+		event.Head = pr.HeadSHA
+	}
+	return event, true
 }
 
 // branchUpdate is the head the latest branch update that run runID recorded was from, and the head that update made

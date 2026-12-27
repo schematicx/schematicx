@@ -479,6 +479,7 @@ describe("event lines", () => {
     ["changes_requested", "Changes requested on the PR"],
     ["threads_open", "Review threads to answer on the PR"],
     ["conflict", "The PR has conflicts with its base"],
+    ["branch_updated", "Updated the branch of the PR with its base"],
     ["closed", "The PR was closed"],
   ])("Given a %s event without a valid pr When building Then the line names no PR", (kind, expected) => {
     // Given
@@ -499,6 +500,7 @@ describe("event lines", () => {
     ["changes_requested", "Changes requested on PR #12"],
     ["threads_open", "Review threads to answer on PR #12"],
     ["conflict", "PR #12 has conflicts with its base"],
+    ["branch_updated", "Updated the branch of PR #12 with its base"],
     ["closed", "PR #12 was closed"],
   ])("Given a %s event with a valid pr When building Then the line names the PR", (kind, expected) => {
     // Given

@@ -1,5 +1,5 @@
 import type { ChatEvent, Provider } from "../issueTypes";
-import { cleanText, clockTime, safePullUrl, skippedText } from "./text";
+import { branchUpdatedText, cleanText, clockTime, safePullUrl, skippedText } from "./text";
 
 export interface ToolStep {
   id?: string;
@@ -90,6 +90,8 @@ function eventLine(payload: Record<string, unknown>, stationTitle: (name: string
       return pr === undefined ? "The PR has conflicts with its base" : `PR #${pr} has conflicts with its base`;
     case "settled":
       return pr === undefined ? "GitHub finished the checks on the PR" : `GitHub finished the checks on PR #${pr}`;
+    case "branch_updated":
+      return branchUpdatedText(pr);
     case "closed":
       return pr === undefined ? "The PR was closed" : `PR #${pr} was closed`;
     case "issue_updated":
