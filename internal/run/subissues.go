@@ -22,9 +22,6 @@ import (
 
 const createSubissueName = "create_subissue"
 
-// maxPlanTasks is the most sub-issues a plan may have.
-const maxPlanTasks = 12
-
 const (
 	maxSubissueTitle = 256
 	maxSubissueText  = 20000
@@ -41,7 +38,7 @@ var createSubissueTool = mcpTool{
 		return ToolInfo{
 			Name: createSubissueName,
 			Description: "File one task of the plan as a sub-issue of the work item's issue. A sub-issue with the same " +
-				"title is answered as it is. At most 12 per plan.",
+				"title is answered as it is.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 				`"title":{"type":"string","description":"One line, at most 256 characters."},` +
 				`"why":{"type":"string","description":"Why the task is needed."},` +
@@ -146,10 +143,11 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if !ok {
 		return refusal, nil
 	}
-	own := slices.DeleteFunc(slices.Clone(subs), func(sub ticket.Ticket) bool { return !s.inTicketRepo(sub.Key) })
-	if i := slices.IndexFunc(own, func(sub ticket.Ticket) bool { return strings.TrimSpace(sub.Title) == in.Title }); i >= 0 {
-		return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
-			keyNumber(own[i].Key), own[i].Title)}, nil
+	for _, sub := range subs {
+		if s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title {
+			return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
+				keyNumber(sub.Key), sub.Title)}, nil
+		}
 	}
 	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
@@ -161,10 +159,6 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			return refusal, nil
 		}
 		blockers = append(blockers, blocker.Key)
-	}
-	if len(own) >= maxPlanTasks {
-		return refused(fmt.Sprintf("The plan already has %d tasks, the most a plan may have; finish with these.",
-			len(own))), nil
 	}
 	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
 		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})
@@ -182,10 +176,12 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		}
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
 	case err != nil && created.Key == "":
-		return refused("create_subissue could not create the issue: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused("create_subissue could not create the issue: " + oneLine(err)), nil
 	case err != nil:
-		return refused(fmt.Sprintf("create_subissue created #%d but could not add it as a sub-issue of #%d: %s",
-			keyNumber(created.Key), keyNumber(s.run.TicketKey), worktree.FirstLine(err.Error(), err))), nil
+		return refused(fmt.Sprintf("create_subissue created #%d but could not confirm it as a sub-issue of #%d: %s. "+
+			"File the task again once. If that fails too, stop the run and name #%d, any other issue created this way "+
+			"and GitHub's reason, so a person can link or close them.",
+			keyNumber(created.Key), keyNumber(s.run.TicketKey), oneLine(err), keyNumber(created.Key))), nil
 	}
 	number := keyNumber(created.Key)
 	at := s.runner.now()
@@ -203,6 +199,11 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, in.Title, blockerProblem)), nil
 	}
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, in.Title)}, nil
+}
+
+// GitHub's refusal may span several lines, so taking only the first can lose the reason.
+func oneLine(err error) string {
+	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
 const (

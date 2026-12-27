@@ -1,7 +1,6 @@
 package run_test
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -250,28 +249,6 @@ func TestCreateSubissue_FilesATaskWhoseTitleOnlyASubIssueInAnotherRepoHas(t *tes
 	answers := createSubissueRun(t, f, subissueArgs("Add the label"))
 
 	// Then it is filed in the ticket's own repo
-	if answers[0].IsError || !strings.Contains(answers[0].Content[0].Text, "#20") {
-		t.Errorf("create_subissue = %+v, want #20 filed", answers[0])
-	}
-}
-
-func TestCreateSubissue_FilesThe12thTaskBesideAClosedSubIssueInAnotherRepo(t *testing.T) {
-	t.Parallel()
-
-	// Given issue #7 with 11 sub-issues in its own repo and a closed #8 in acme/other
-	titles := make([]string, 0, 12)
-	for i := range 12 {
-		titles = append(titles, fmt.Sprint("Task ", i))
-	}
-	gh := newSubIssuesGitHub(titles...)
-	inOther(gh)
-	gh.subs[0]["state"] = "closed"
-	f := planFixture(t, gh)
-
-	// When the agent files a 12th task
-	answers := createSubissueRun(t, f, subissueArgs("One more"))
-
-	// Then it is filed
 	if answers[0].IsError || !strings.Contains(answers[0].Content[0].Text, "#20") {
 		t.Errorf("create_subissue = %+v, want #20 filed", answers[0])
 	}
