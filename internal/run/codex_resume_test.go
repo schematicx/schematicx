@@ -10,8 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
@@ -83,7 +82,7 @@ func TestRunOnce_ResumesACodexThreadWithTheFinishReminderAndEndsDoneWhenItCallsF
 	if calls[1].stdin != reminderPrompt {
 		t.Errorf("second codex stdin = %q, want the reminder %q", calls[1].stdin, reminderPrompt)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }
@@ -129,7 +128,7 @@ func TestRunOnce_FailsACodexRunWhoseReminderTurnAlsoSkipsFinish(t *testing.T) {
 		t.Errorf("codex was started %d times, want 2", n)
 	}
 	want := "the agent ended its turn without calling finish"
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Failed || r.FailureReason != want {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunFailed || r.FailureReason != want {
 		t.Errorf("run = %+v, want failed with %q", r, want)
 	}
 }
@@ -165,7 +164,7 @@ sed -n '$p' '`+stream+`'`)
 	if want := "<person_reply>\nBlue\n</person_reply>"; !strings.Contains(calls[1].stdin, want) {
 		t.Errorf("resumed codex stdin = %q, want it to hold %q", calls[1].stdin, want)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }
@@ -201,7 +200,7 @@ sed -n '$p' '`+stream+`'`)
 	if want := "<person_reply>\nBlue\n</person_reply>"; !strings.Contains(calls[1].stdin, want) {
 		t.Errorf("second codex stdin = %q, want it to hold %q", calls[1].stdin, want)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }
@@ -212,7 +211,7 @@ func TestSpawn_RunsASpawnAtACodexStationOnCodex(t *testing.T) {
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	f.runner.Definition.Current().Factories[0].Model = ""
-	f.runner.Definition.Current().Factories[0].Stations[1].Provider = definition.ProviderCodex
+	f.runner.Definition.Current().Factories[0].Stations[1].Provider = factory.ProviderCodex
 	fakeClaudeStream(t, f.runner, "success.jsonl", "tool spawn '"+spawnArgs+"'\nfinish_ok")
 	starts := countingCodex(t, "finish '"+approvedArgs+"'\n"+codexStream(t))
 
@@ -234,7 +233,7 @@ func TestSpawn_RunsASpawnAtACodexStationOnCodex(t *testing.T) {
 		t.Errorf("codex stdin = %q, want the spawned prompt", calls[0].stdin)
 	}
 	runs := runsOfG1(t, f)
-	if len(runs) != 2 || runs[1].Status != run.Done || runs[1].Provider != definition.ProviderCodex {
+	if len(runs) != 2 || runs[1].Status != factory.RunDone || runs[1].Provider != factory.ProviderCodex {
 		t.Errorf("runs = %+v, want a done spawned run on codex", runs)
 	}
 }
@@ -246,7 +245,7 @@ func TestWait_ResumesACodexSpawnersThreadWithTheSpawnResults(t *testing.T) {
 	withSpawns(t, f)
 	f.runner.Definition.Current().Factories[0].Model = ""
 	for i := range f.runner.Definition.Current().Factories[0].Stations {
-		f.runner.Definition.Current().Factories[0].Stations[i].Provider = definition.ProviderCodex
+		f.runner.Definition.Current().Factories[0].Stations[i].Provider = factory.ProviderCodex
 	}
 	starts := countingCodex(t, `case "$prompt" in
 *'<spawn_message>'*) finish '`+approvedArgs+`' ;;
@@ -272,7 +271,7 @@ esac
 	if diff := cmp.Diff(wantResults, calls[2].stdin); diff != "" {
 		t.Errorf("woken codex stdin (-want +got):\n%s", diff)
 	}
-	if runs := runsOfG1(t, f); len(runs) != 2 || runs[0].Status != run.Done {
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[0].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want build done", runs)
 	}
 }
@@ -310,7 +309,7 @@ func TestWait_AddsTheWokenCodexSpawnersCacheReadToItsEarlierTurns(t *testing.T) 
 	withSpawns(t, f)
 	f.runner.Definition.Current().Factories[0].Model = ""
 	for i := range f.runner.Definition.Current().Factories[0].Stations {
-		f.runner.Definition.Current().Factories[0].Stations[i].Provider = definition.ProviderCodex
+		f.runner.Definition.Current().Factories[0].Stations[i].Provider = factory.ProviderCodex
 	}
 	countingCodex(t, `case "$prompt" in
 *'<spawn_message>'*) finish '`+approvedArgs+`' ;;
@@ -355,7 +354,7 @@ sed -n '$p' '`+stream+`'`)
 	if want := calls[0].stdin + "\n\n" + reminderPrompt; calls[1].stdin != want {
 		t.Errorf("second codex stdin = %q, want %q", calls[1].stdin, want)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }
@@ -370,7 +369,7 @@ func TestRetry_ResumesTheFailedCodexRunsThreadWithTheNormalPrompt(t *testing.T) 
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Failed {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunFailed {
 		t.Fatalf("run = %+v, want failed", r)
 	}
 
@@ -393,7 +392,7 @@ func TestRetry_ResumesTheFailedCodexRunsThreadWithTheNormalPrompt(t *testing.T) 
 	if calls[2].stdin != calls[0].stdin {
 		t.Errorf("retry's codex stdin = %q, want the first prompt %q", calls[2].stdin, calls[0].stdin)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }
@@ -432,7 +431,7 @@ esac`)
 	if calls[3].stdin != reminderPrompt {
 		t.Errorf("reminder's codex stdin = %q, want the reminder %q", calls[3].stdin, reminderPrompt)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }

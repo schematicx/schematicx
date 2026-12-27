@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -18,15 +19,15 @@ func TestEvents_DeliversOnlyTheSubscribedWorkItemsEventsInOrder(t *testing.T) {
 	defer unsubscribe()
 
 	// When publishing a status of G-1, one of G-2 and another of G-1
-	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: run.Running})
-	events.Publish(run.Event{WorkItem: "G-2", Seq: 1, Status: run.Running})
-	events.Publish(run.Event{WorkItem: "G-1", Seq: 2, Status: run.Done})
+	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: factory.RunRunning})
+	events.Publish(run.Event{WorkItem: "G-2", Seq: 1, Status: factory.RunRunning})
+	events.Publish(run.Event{WorkItem: "G-1", Seq: 2, Status: factory.RunDone})
 
 	// Then the subscriber gets G-1's two events in order
 	got := []run.Event{<-ch, <-ch}
 	want := []run.Event{
-		{WorkItem: "G-1", Seq: 1, Status: run.Running},
-		{WorkItem: "G-1", Seq: 2, Status: run.Done},
+		{WorkItem: "G-1", Seq: 1, Status: factory.RunRunning},
+		{WorkItem: "G-1", Seq: 2, Status: factory.RunDone},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
@@ -43,7 +44,7 @@ func TestEvents_ClosesASubscriberThatFallsBehindWithoutBlocking(t *testing.T) {
 
 	// When publishing more events than its buffer holds
 	for seq := range int64(run.EventBuffer + 1) {
-		events.Publish(run.Event{WorkItem: "G-1", Seq: seq + 1, Status: run.Running})
+		events.Publish(run.Event{WorkItem: "G-1", Seq: seq + 1, Status: factory.RunRunning})
 	}
 
 	// Then its channel holds the buffered events and is then closed
@@ -65,7 +66,7 @@ func TestEvents_UnsubscribeClosesTheChannelAndStopsDelivery(t *testing.T) {
 
 	// When it unsubscribes and an event of G-1 is published
 	unsubscribe()
-	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: run.Done})
+	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: factory.RunDone})
 
 	// Then its channel is closed without the event
 	if e, ok := <-ch; ok {
@@ -82,14 +83,14 @@ func TestEventsSubscribeAll_DeliversEveryWorkItemsEventsInOrder(t *testing.T) {
 	defer unsubscribe()
 
 	// When publishing a status of G-1 and then one of G-2
-	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: run.Running})
-	events.Publish(run.Event{WorkItem: "G-2", Seq: 1, Moved: &run.Move{Station: "review", Number: 1}})
+	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: factory.RunRunning})
+	events.Publish(run.Event{WorkItem: "G-2", Seq: 1, Moved: &factory.Move{Station: "review", Number: 1}})
 
 	// Then the subscriber gets both events in order
 	got := []run.Event{<-ch, <-ch}
 	want := []run.Event{
-		{WorkItem: "G-1", Seq: 1, Status: run.Running},
-		{WorkItem: "G-2", Seq: 1, Moved: &run.Move{Station: "review", Number: 1}},
+		{WorkItem: "G-1", Seq: 1, Status: factory.RunRunning},
+		{WorkItem: "G-2", Seq: 1, Moved: &factory.Move{Station: "review", Number: 1}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
@@ -106,7 +107,7 @@ func TestEventsSubscribeAll_ClosesASubscriberThatFallsBehindWithoutBlocking(t *t
 
 	// When publishing more events than its buffer holds, across two work items
 	for seq := range int64(run.EventBuffer + 1) {
-		events.Publish(run.Event{WorkItem: fmt.Sprintf("G-%d", seq%2+1), Seq: seq + 1, Status: run.Running})
+		events.Publish(run.Event{WorkItem: fmt.Sprintf("G-%d", seq%2+1), Seq: seq + 1, Status: factory.RunRunning})
 	}
 
 	// Then its channel holds the buffered events and is then closed
@@ -128,7 +129,7 @@ func TestEventsSubscribeAll_UnsubscribeClosesTheChannelAndStopsDelivery(t *testi
 
 	// When it unsubscribes and an event of G-1 is published
 	unsubscribe()
-	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: run.Done})
+	events.Publish(run.Event{WorkItem: "G-1", Seq: 1, Status: factory.RunDone})
 
 	// Then its channel is closed without the event
 	if e, ok := <-ch; ok {

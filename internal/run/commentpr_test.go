@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -69,7 +69,7 @@ func commentPRFixture(t *testing.T, gh *commentPRGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "comment_pr"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "comment_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -116,14 +116,14 @@ func TestCommentPR_PostsOneCommentWithTheTextOnTheOpenPR(t *testing.T) {
 	}
 }
 
-func commentEntries(t *testing.T, f fixture) []run.CommentData {
+func commentEntries(t *testing.T, f fixture) []factory.CommentData {
 	t.Helper()
-	var got []run.CommentData
+	var got []factory.CommentData
 	for _, e := range detail(t, f.store).Entries {
-		if e.Kind != run.KindComment {
+		if e.Kind != factory.KindComment {
 			continue
 		}
-		var data run.CommentData
+		var data factory.CommentData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("entry data %s: %v", e.Data, err)
 		}
@@ -146,7 +146,7 @@ func TestCommentPR_RecordsACommentEntryWithTheFullText(t *testing.T) {
 
 	// Then the run holds one comment entry for #12 with the full text
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
-	want := []run.CommentData{{PR: 12, Text: text, At: at}}
+	want := []factory.CommentData{{PR: 12, Text: text, At: at}}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
@@ -262,7 +262,7 @@ func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt
 	defer cancel()
 	gh := &commentPRGitHub{state: "open", afterComment: cancel}
 	f := commentPRFixture(t, gh)
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt
 	if got := gh.posted(); len(got) != 1 {
 		t.Errorf("posted %d comments, want one", len(got))
 	}
-	want := []run.CommentData{{PR: 12, Text: "@coderabbitai review", At: now.UTC().Format(time.RFC3339)}}
+	want := []factory.CommentData{{PR: 12, Text: "@coderabbitai review", At: now.UTC().Format(time.RFC3339)}}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}

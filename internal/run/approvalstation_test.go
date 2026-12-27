@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -88,7 +89,7 @@ func approvalFixture(t *testing.T, gh *approvalGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	approve := station("approve", to("deploy"))
-	approve.WaitsFor = run.WaitPersonApproval
+	approve.WaitsFor = factory.WaitPersonApproval
 	withStations(t, f, station("build", to("approve")), approve, station("deploy", to(run.End)))
 	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setPR(t, f, 12)
@@ -102,7 +103,7 @@ func approvalFixture(t *testing.T, gh *approvalGitHub) fixture {
 
 func assertAtApprove(t *testing.T, f fixture) {
 	t.Helper()
-	if d := detail(t, f.store); d.Item.Station != "approve" || d.WaitFor != run.WaitPersonApproval {
+	if d := detail(t, f.store); d.Item.Station != "approve" || d.WaitFor != factory.WaitPersonApproval {
 		t.Errorf("G-1 at %q waiting for %q, want approve waiting for person_approval", d.Item.Station, d.WaitFor)
 	}
 }
@@ -158,7 +159,7 @@ func TestCheckWaits_MovesFromAPersonApprovalStationWithTheApprovedEventOnATruste
 
 	// Then the approved event entry of PR #12 is published and G-1 moved to deploy
 	entry := <-events
-	if entry.Entry == nil || entry.Entry.Kind != run.KindEvent {
+	if entry.Entry == nil || entry.Entry.Kind != factory.KindEvent {
 		t.Fatalf("first event = %+v, want the event entry", entry)
 	}
 	var data map[string]any
@@ -199,7 +200,7 @@ func TestCheckWaits_KeepsAnAgentStationsApprovalWaitWithAForwardExitWhenATrusted
 	gh := &approvalGitHub{state: "open"}
 	f := newFixture(t, "")
 	approve := station("approve", to("deploy"))
-	approve.WaitsFor = run.WaitPersonApproval
+	approve.WaitsFor = factory.WaitPersonApproval
 	withStations(t, f, approve, station("deploy", to(run.End)))
 	setPR(t, f, 12)
 	f.runner.Pulls = githubClient(t, gh)
@@ -222,7 +223,7 @@ var approvalHolds = map[string]func(t *testing.T, gh *approvalGitHub) fixture{
 	"an agent station with a forward exit": func(t *testing.T, gh *approvalGitHub) fixture {
 		f := newFixture(t, "")
 		approve := station("approve", to("deploy"))
-		approve.WaitsFor = run.WaitPersonApproval
+		approve.WaitsFor = factory.WaitPersonApproval
 		withStations(t, f, approve, station("deploy", to(run.End)))
 		setPR(t, f, 12)
 		f.runner.Pulls = githubClient(t, gh)

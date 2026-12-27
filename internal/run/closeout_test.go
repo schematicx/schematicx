@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
@@ -74,7 +74,7 @@ func assertDoneAtEnd(t *testing.T, f fixture) {
 	t.Helper()
 	visits := visitsOf(t, f, 1)
 	last := visits[len(visits)-1]
-	if d := detail(t, f.store); last.Status != run.Done || last.Next != run.End || d.WaitFor != "" {
+	if d := detail(t, f.store); last.Status != factory.RunDone || last.Next != run.End || d.WaitFor != "" {
 		t.Errorf("G-1's latest run %+v waiting for %q, want done toward end and no wait", last, d.WaitFor)
 	}
 }
@@ -131,7 +131,7 @@ func TestFinish_LeavesTheMergeStationForEndOnceThePRIsMerged(t *testing.T) {
 	if answer := readToolAnswer(t, out); answer.IsError {
 		t.Errorf("answer = %+v, want finish accepted", answer)
 	}
-	want := []visit{{Station: "implement", Number: 1, Status: run.Done, Next: run.End}}
+	want := []visit{{Station: "implement", Number: 1, Status: factory.RunDone, Next: run.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -143,7 +143,7 @@ func TestFinish_LeavesAStationThatIsNotTheMergeStationForEndWithThePROpen(t *tes
 	// Given G-1 at docs, which leads to end, in a factory whose merge station is implement, with its PR #5 open
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
 	withStations(t, f, f.runner.Definition.Current().Factories[0].Stations[0],
-		definition.Station{Name: "docs", Prompt: "Write the docs.", Next: to(run.End)})
+		factory.Station{Name: "docs", Prompt: "Write the docs.", Next: to(run.End)})
 	setStation(t, f, "docs")
 	out := filepath.Join(t.TempDir(), "finish.json")
 
@@ -154,7 +154,7 @@ func TestFinish_LeavesAStationThatIsNotTheMergeStationForEndWithThePROpen(t *tes
 	if answer := readToolAnswer(t, out); answer.IsError {
 		t.Errorf("answer = %+v, want finish accepted", answer)
 	}
-	want := []visit{{Station: "docs", Number: 1, Status: run.Done, Next: run.End}}
+	want := []visit{{Station: "docs", Number: 1, Status: factory.RunDone, Next: run.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -271,12 +271,12 @@ func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t 
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its reviewed open PR #5
 	// in a repo the factory merges without approval, and issue #7 with an open sub-issue #8 and a closed one #9
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	factory := &f.runner.Definition.Current().Factories[0]
-	factory.Stations[0].Next = definition.Next{
-		Station: "verify", Requires: map[string]*definition.Requires{"": {}},
+	fac := &f.runner.Definition.Current().Factories[0]
+	fac.Stations[0].Next = factory.Next{
+		Station: "verify", Requires: map[string]*factory.Requires{"": {}},
 	}
-	factory.Stations = append(factory.Stations,
-		definition.Station{Name: "verify", Prompt: "Verify the merge.", Next: to(run.End)})
+	fac.Stations = append(fac.Stations,
+		factory.Station{Name: "verify", Prompt: "Verify the merge.", Next: to(run.End)})
 	gh, labels := withCloseOut(t, f)
 
 	// When the agent at implement calls merge_pr, then finish, and the agent at verify finishes
@@ -293,9 +293,9 @@ func TestRunOnce_DoesNotCloseOutAWorkItemThatReachesEndWithItsPROpen(t *testing.
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its PR #5 open, and
 	// issue #7 with an open sub-issue #8
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
-	withStations(t, f, definition.Station{
-		Name: "implement", Tools: []definition.Tool{{Name: "merge_pr"}}, Next: to("verify"),
-	}, definition.Station{Name: "verify", Next: to(run.End)})
+	withStations(t, f, factory.Station{
+		Name: "implement", Tools: []factory.Tool{{Name: "merge_pr"}}, Next: to("verify"),
+	}, factory.Station{Name: "verify", Next: to(run.End)})
 	gh, _ := withCloseOut(t, f)
 
 	// When the agent at implement finishes without merging, and the agent at verify finishes

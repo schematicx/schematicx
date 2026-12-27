@@ -7,16 +7,16 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
 // mergedWithout is G-1 at implement, the merge station, whose exit to end requires requires, with coderabbit an
 // outside reviewer, its PR #5 merged by a person, and issue #7 to close out with an open sub-issue #8.
-func mergedWithout(t *testing.T, requires definition.Requires) (fixture, *subIssuesGitHub, *fakeLabeler) {
+func mergedWithout(t *testing.T, requires factory.Requires) (fixture, *subIssuesGitHub, *fakeLabeler) {
 	t.Helper()
 	f, pulls := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*definition.Requires{
+	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{
 		"": &requires,
 	}
 	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
@@ -39,7 +39,7 @@ func TestFinish_EndsAWorkItemWhosePRAPersonMergedWithoutTheApprovalItsExitRequir
 		t.Run(tt.name, func(t *testing.T) {
 			// Given G-1 at the merge station, whose exit to end requires the case's approval, which was never given,
 			// and PR #5 merged
-			f, gh, labels := mergedWithout(t, definition.Requires{Approved: []string{tt.approver}})
+			f, gh, labels := mergedWithout(t, factory.Requires{Approved: []string{tt.approver}})
 			out := filepath.Join(t.TempDir(), "finish.json")
 
 			// When the agent finishes toward end
@@ -61,7 +61,7 @@ func TestFinish_DoesNotReadTheReviewsOfAPRItKnowsIsMerged(t *testing.T) {
 	// Given G-1 at check, whose done requires coderabbit's approval on GitHub, and its PR #5 merged
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
-	githubRequiring(t, f, definition.Requires{Approved: []string{"coderabbit"}}, gh)
+	githubRequiring(t, f, factory.Requires{Approved: []string{"coderabbit"}}, gh)
 	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 	gh.setPull(mergePull(branch, "closed", true))
 
@@ -87,9 +87,9 @@ func TestFinish_MovesOnFromAStationThatIsNotTheMergeStationWhenItsPRIsMergedThou
 	// #5 merged
 	f := newFixture(t, "")
 	withStations(t, f,
-		station("check", definition.Next{
+		station("check", factory.Next{
 			Outcomes: map[string]string{"done": "verify", "other": "build"},
-			Requires: map[string]*definition.Requires{"done": {Approved: []string{"altair"}}},
+			Requires: map[string]*factory.Requires{"done": {Approved: []string{"altair"}}},
 		}),
 		station("verify", to(run.End)),
 		station("build", to(run.End)),
@@ -132,11 +132,11 @@ func TestFinish_RefusesOrHoldsAsBeforeWhileThePRIsNotMerged(t *testing.T) {
 		{name: "closed unmerged, identity missing", state: "closed", approved: "altair", want: altairRefusal},
 		{
 			name: "open, outside reviewer missing", state: "open", approved: "coderabbit", want: coderabbitHold,
-			waitFor: run.WaitGitHubApprovals,
+			waitFor: factory.WaitGitHubApprovals,
 		},
 		{
 			name: "closed unmerged, outside reviewer missing", state: "closed", approved: "coderabbit",
-			want: coderabbitHold, waitFor: run.WaitGitHubApprovals,
+			want: coderabbitHold, waitFor: factory.WaitGitHubApprovals,
 		},
 	}
 	for _, tt := range tests {
@@ -145,7 +145,7 @@ func TestFinish_RefusesOrHoldsAsBeforeWhileThePRIsNotMerged(t *testing.T) {
 			// case's state and not merged
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
-			githubRequiring(t, f, definition.Requires{Approved: []string{tt.approved}}, gh)
+			githubRequiring(t, f, factory.Requires{Approved: []string{tt.approved}}, gh)
 			f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 			gh.setPull(mergePull(branch, tt.state, false))
 
@@ -169,7 +169,7 @@ func TestFinish_RefusesWithoutHoldingWhenThePRsMergedStateCannotBeReadWhileACond
 	// Given G-1 at check, whose done requires altair's approval, which it never gave, and PR #5 unreadable on GitHub
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
-	githubRequiring(t, f, definition.Requires{Approved: []string{"altair"}}, gh)
+	githubRequiring(t, f, factory.Requires{Approved: []string{"altair"}}, gh)
 	gh.setPull(nil)
 
 	// When G-1's agent finishes with done
@@ -203,7 +203,7 @@ func TestFinish_ReadsThePRNoMoreOftenWhenEveryConditionHolds(t *testing.T) {
 			// Given G-1 at check, whose done requires the case's approval, which is given, and its PR #5 open
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
-			githubRequiring(t, f, definition.Requires{Approved: []string{tt.approved}}, gh)
+			githubRequiring(t, f, factory.Requires{Approved: []string{tt.approved}}, gh)
 			f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 			keepReviews(t, f, keptReview{"altair", "approve", "abc"})
 			gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
