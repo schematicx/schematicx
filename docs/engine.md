@@ -13,6 +13,14 @@ A new work item's first visit starts when a working slot is free (`max_working` 
 waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs.
 A work item a station's schedule started takes a working slot like any other, in the same oldest-first order.
 
+When a slot is free, the waiting run of the station with the highest `priority` (see
+[definition.md](definition.md#priority)) starts first, compared across all factories. Every run that waits for a slot
+counts: replied agents, spawners whose spawns have all ended, queued spawns and visits; a spawned run counts with its
+own station's priority, not its spawner's. Equal priorities start in that order of kinds, each oldest first, so a
+definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and
+`max_working` is never passed. A station with a low priority can wait long when there is always a run waiting at one
+with a higher priority.
+
 The agent works in a git worktree under `<home>/worktrees/<ref>` on the work item's branch `schematicx/<ref>-<slug>`, the
 slug being the issue title in lowercase words joined by `-`, at most 30 characters. The first visit fetches origin and
 makes the branch from `origin/<default branch>`; the name is then kept after a title edit. Every later visit, at any station, checks the same branch out again, so
@@ -733,7 +741,8 @@ starts, the engine rereads the issue's title and body from GitHub, keeping the s
 so an issue edited to answer a stopped ticket reaches the retried run. The person replies on the
 agent's chat page (`POST /api/work-items/{id}/agents/{station}/{number}/reply`, see [web-api.md](web-api.md)). The
 engine appends the reply entry at once and starts the run again when a working slot is free, sharing `max_working`
-with queued visits, so a reply never jumps past the limit. Starting it moves the run back to `running`; the turn:
+with queued visits, so a reply never jumps past the limit. A replied run waits in the station priority order of
+[Running a station](#running-a-station): before visits of equal priority, behind any run at a station with a higher one. Starting it moves the run back to `running`; the turn:
 
 - goes on in the run's worktree, checked out again from the work item's branch when it is gone;
 - gets a new MCP token, so the earlier turn's token is refused, and the station's `time_limit` afresh;
@@ -751,9 +760,10 @@ work. The pause lives only in the runner's memory, beside the `paused` and `resu
 a restarted server is never paused, whatever it was before.
 
 While paused, each time the engine looks for work it still starts the work of agents already running: replied spawned
-agents, spawners whose spawns have all ended, and queued spawns, in that order, within `max_working`. It skips
-replied main-line runs and queued work items, so a work item's own agent answered by a reply, or run again by a retry,
-stays queued. The poll pass reads the definition again and, for each factory with a labelled start, each repo's
+agents, spawners whose spawns have all ended, and queued spawns, within `max_working`, highest station priority
+first and equal priorities in that order. It skips replied main-line runs and queued work items, whatever their
+priority, so a work item's own agent answered by a reply, or run again by a retry, stays queued, and a held run at a
+high-priority station does not keep a spawned run behind it from starting. The poll pass reads the definition again and, for each factory with a labelled start, each repo's
 labelled issues, to keep GitHub's state current, but admits none of them: no station schedule ticks and no hold is
 checked. With no labelled start in any factory, the poller lists no issues, so a cleared problem does not establish
 that the GitHub connection works, paused or not. A schedule's last tick stays where it was, so a schedule that missed ticks
