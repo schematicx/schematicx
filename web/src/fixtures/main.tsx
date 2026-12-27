@@ -90,21 +90,31 @@ let root: Root | undefined;
 let shown: Route | undefined;
 
 // pixel-diff waits for `data-shown` to be the address before each next step, so no step acts on a page about to go.
-const recordShown = (hash: string) => {
-  document.documentElement.dataset['shown'] = hash;
+// `current` is the address the page shows or follows; it is marked once the page that shows it has committed.
+let current: string | undefined;
+let committed = false;
+const recordShown = () => {
+  if (committed && current !== undefined) document.documentElement.dataset['shown'] = current;
 };
 
-// The hash at commit, not at build: one the same server answers can land before the first render; the App follows it.
+// At commit, unless a hashchange is queued: one the same server answers can land before the first render.
 function RecordShown({ children }: { children: ReactNode }) {
-  useLayoutEffect(() => recordShown(window.location.hash), []);
+  useLayoutEffect(() => {
+    committed = true;
+    if (window.location.hash === current) recordShown();
+  }, []);
   return children;
 }
 
-// The App writes some addresses with replaceState, which fires no hashchange and rebuilds nothing.
+// The App writes some addresses with replaceState, which fires no hashchange and rebuilds nothing. Replacing an address
+// whose hashchange is still queued is left to that hashchange, as the page for it is not built yet.
 const replaceState = window.history.replaceState.bind(window.history);
 window.history.replaceState = (...args: Parameters<History["replaceState"]>) => {
+  const followed = window.location.hash === current;
   replaceState(...args);
-  recordShown(window.location.hash);
+  if (!followed) return;
+  current = window.location.hash;
+  recordShown();
 };
 
 // A hash the same server answers is left to the App, which follows it and keeps the focus, as in a search field.
@@ -112,10 +122,13 @@ function show() {
   const route = parseRoute(window.location.hash);
   if (shown !== undefined && sameServer(shown, route)) {
     shown = route;
-    recordShown(window.location.hash);
+    current = window.location.hash;
+    recordShown();
     return;
   }
   shown = route;
+  current = window.location.hash;
+  committed = false;
   // A step can type into the page the hashchange replaces, so the new page's same field takes the focus it had.
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset['testid'] : undefined;
   root?.unmount();

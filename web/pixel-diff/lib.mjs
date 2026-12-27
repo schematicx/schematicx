@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Records the page's first unhandled error; `waitFor(locator, options)` then fails at once with its message instead
-// of sitting out the locator's timeout. Errors thrown before a `waitFor` call count too.
+// Records the page's first unhandled error; `waitFor(locator, options)` and `until(promise)` then fail at once with its
+// message instead of sitting out their timeout. Errors thrown before such a call count too.
 export function watchPageErrors(page) {
   let reject;
   const thrown = new Promise((_, fail) => {
@@ -15,6 +15,7 @@ export function watchPageErrors(page) {
   page.on("pageerror", (error) => reject(new Error(`The page threw: ${error?.message ?? String(error)}`)));
   return {
     waitFor: (locator, options) => Promise.race([locator.waitFor(options), thrown]),
+    until: (promise) => Promise.race([promise, thrown]),
   };
 }
 
@@ -65,9 +66,10 @@ const rootRendered = (page) => page.locator("#root > *").first();
 
 // Opens a fixture page at a state's scene in the theme, on a paused clock at `start`, with animations frozen.
 // With `watchErrors`, a wait on the page fails at once with the page's own error. `gotoHash(hash)` reloads the page at
-// that hash, as the page reads its route only when it loads. `waitForShown()` waits until the fixture page has built
-// the page for the current address; the design app, which follows the hash without a rebuild, has no `data-shown`.
-export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false }) {
+// that hash, as the page reads its route only when it loads. With `showsAddress`, the page marks the address it has
+// built in `data-shown`, and `waitForShown()` waits until that is the current address; the design app follows the hash
+// without a rebuild and has no mark, so without it `waitForShown()` returns at once.
+export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false, showsAddress = false }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
   let page;
   let watcher;
@@ -97,14 +99,14 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
     await page.goto(address.href);
     await waitForRoot();
   };
+  // The address is read on each poll, as the App can move it again while its new page mounts.
   const waitForShown = async () => {
-    if ((await page.locator("html[data-shown]").count()) === 0) return;
-    const hash = await page.evaluate(() => window.location.hash);
-    const shown = page.locator(`html[data-shown=${JSON.stringify(hash)}]`);
-    const options = { state: "attached", timeout: STEP_WAIT_MS };
+    if (!showsAddress) return;
+    const shown = page.waitForFunction(() => document.documentElement.dataset["shown"] === window.location.hash, undefined, { timeout: STEP_WAIT_MS });
     try {
-      await (watcher ? watcher.waitFor(shown, options) : shown.waitFor(options));
+      await (watcher ? watcher.until(shown) : shown);
     } catch (error) {
+      const hash = await page.evaluate(() => window.location.hash);
       throw new Error(`the fixture page never showed ${hash === "" ? "its address" : hash}: ${String(error?.message ?? error).split("\n")[0]}`, { cause: error });
     }
   };

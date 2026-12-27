@@ -86,6 +86,7 @@ async function pageViolations(browser, url, state, theme, targets) {
     world: "old",
     start: stateStart(state, START),
     watchErrors: true,
+    showsAddress: true,
   });
   try {
     await playSteps(state.steps, (name, arg) => targets[name](page, "live", arg), gotoHash, waitForShown);

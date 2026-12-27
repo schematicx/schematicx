@@ -94,7 +94,7 @@ const TARGETS = stateSet.targets;
 
 // The live page asks for the old world on the building and floors too, as the design app has it.
 const prepare = (browser, url, { side, theme, scene, start = START }) =>
-  openStatePage(browser, url, { theme, scene, start, world: side === "live" ? "old" : undefined, watchErrors: side === "live" });
+  openStatePage(browser, url, { theme, scene, start, world: side === "live" ? "old" : undefined, watchErrors: side === "live", showsAddress: side === "live" });
 
 // A target is a locator, or for a region no one element covers, a promise of the region's box (null when absent).
 const exemptBox = async (page, side, name) => {

@@ -1,23 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { a11yDecision, checkStates } from "./check-a11y.mjs";
-import { openStatePage, playSteps, STEP_WAIT_MS } from "./lib.mjs";
+import { startFixturesServer } from "../explore/lib.mjs";
+import { browserUnavailable, openStatePage, playSteps, STEP_WAIT_MS } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-async function browserUnavailable() {
-  if (!existsSync(path.join(here, "node_modules"))) return "web/pixel-diff/node_modules is missing";
-  const { chromium } = await import("playwright-core");
-  return existsSync(chromium.executablePath()) ? undefined : "no Chromium is installed for playwright-core";
-}
-
 // A stand-in for the fixture page: Go sets the hash, and 300 ms after the hashchange the search field is replaced by a
 // new one, as `show()` builds a new page. A worker times the delay, since the state page's own clock is paused.
-const fixturePage = ({ recordsShown, records = true }) => `<!doctype html>
+const fixturePage = ({ recordsShown, records = true, rebuilds = true }) => `<!doctype html>
 <html><body><div id="root"><button data-testid="go">Go</button><input data-testid="search"></div>
 <script>
   const record = () => { ${records ? "document.documentElement.dataset.shown = location.hash;" : ""} };
@@ -31,20 +25,20 @@ const fixturePage = ({ recordsShown, records = true }) => `<!doctype html>
     ${recordsShown ? "record();" : ""}
   };
   document.querySelector("[data-testid=go]").addEventListener("click", () => { location.hash = "#issues/q=zzz"; });
-  addEventListener("hashchange", () => worker.postMessage(0));
+  ${rebuilds ? 'addEventListener("hashchange", () => worker.postMessage(0));' : ""}
 </script></body></html>`;
 
 const PAGES = {
   "/shows": fixturePage({ recordsShown: true }),
   "/never-shows": fixturePage({ recordsShown: false }),
-  "/design": fixturePage({ recordsShown: false, records: false }),
+  "/design": fixturePage({ recordsShown: false, records: false, rebuilds: false }),
 };
 
 const STEPS = [{ click: "go" }, { type: "zzz", into: "search" }];
 const resolve = (page) => (name) => page.getByTestId(name);
 const noGoto = async () => assert.fail("no goto step was played");
 
-const reason = await browserUnavailable();
+const reason = await browserUnavailable(here);
 if (reason) console.error(`\n!!! The shown-address browser tests did NOT run: ${reason}. !!!\n`);
 
 describe("waiting for the fixture page to show a step's address", { skip: reason ? `shown-address tests did NOT run: ${reason}` : false }, () => {
@@ -71,7 +65,7 @@ describe("waiting for the fixture page to show a step's address", { skip: reason
 
   test("Given a page that builds a new search field 300 ms after a click changes the address When typing right after the click Then the text is in the new field", async () => {
     // Given
-    const { context, page, gotoHash, waitForShown } = await openStatePage(browser, `${base}/shows`, { theme: "dark", watchErrors: true });
+    const { context, page, gotoHash, waitForShown } = await openStatePage(browser, `${base}/shows`, { theme: "dark", watchErrors: true, showsAddress: true });
 
     // When
     await playSteps(STEPS, resolve(page), gotoHash, waitForShown);
@@ -89,7 +83,7 @@ describe("waiting for the fixture page to show a step's address", { skip: reason
     // Given
     const state = { name: "issues-search-empty", steps: STEPS };
     const violationsOf = async (played) => {
-      const { context, page, gotoHash, waitForShown } = await openStatePage(browser, `${base}/never-shows`, { theme: "dark", watchErrors: true });
+      const { context, page, gotoHash, waitForShown } = await openStatePage(browser, `${base}/never-shows`, { theme: "dark", watchErrors: true, showsAddress: true });
       try {
         await playSteps(played.steps, resolve(page), gotoHash, waitForShown);
         return [];
@@ -109,17 +103,67 @@ describe("waiting for the fixture page to show a step's address", { skip: reason
     assert.ok(elapsed < STEP_WAIT_MS + 5000, `the state took ${elapsed} ms`);
   });
 
-  test("Given a page with no data-shown, as the design app is When a click changes the address Then the next step plays without waiting for it", async () => {
+  test("Given a page with no data-shown that follows the hash without a rebuild, as the design app does When a click changes the address and text is typed Then the field holds the text", async () => {
     // Given
     const { context, page, waitForShown } = await openStatePage(browser, `${base}/design`, { theme: "dark" });
-    const started = Date.now();
 
     // When
-    await playSteps([{ click: "go" }], resolve(page), noGoto, waitForShown);
+    await playSteps(STEPS, resolve(page), noGoto, waitForShown);
 
     // Then
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < STEP_WAIT_MS / 2, `the click step took ${elapsed} ms`);
+    assert.equal(await page.getByTestId("search").inputValue(), "zzz");
     await context.close();
   });
+});
+
+describe("the fixture page's mark of the address it has built", { skip: reason ? `fixture shown-address tests did NOT run: ${reason}` : false }, () => {
+  let browser;
+  let server;
+
+  before(async () => {
+    const { chromium } = await import("playwright-core");
+    server = await startFixturesServer();
+    browser = await chromium.launch();
+  });
+
+  after(async () => {
+    await browser?.close();
+    await server?.stop();
+  });
+
+  const open = async (route) => {
+    const opened = await openStatePage(browser, server.url, { theme: "dark", world: "old", watchErrors: true, showsAddress: true });
+    await opened.gotoHash(route);
+    await opened.waitForShown();
+    return opened;
+  };
+
+  const replaced = [
+    {
+      name: "Given #issues When the App replaces the address with #issues/q=abc Then the page marks #issues/q=abc at once",
+      move: () => window.history.replaceState(window.history.state, "", "#issues/q=abc"),
+      marked: "#issues/q=abc",
+    },
+    {
+      name: "Given #issues When the address moves to #work-item/w-6 and is replaced before its hashchange Then the page still marks #issues",
+      move: () => {
+        window.location.hash = "#work-item/w-6";
+        window.history.replaceState(window.history.state, "", "#work-item/w-6/back=issues");
+      },
+      marked: "#issues",
+    },
+  ];
+  for (const { name, move, marked } of replaced) {
+    test(name, async () => {
+      // Given
+      const { context, page } = await open("#issues");
+
+      // When
+      const mark = await page.evaluate(`(${move})(), document.documentElement.dataset.shown`);
+
+      // Then
+      assert.equal(mark, marked);
+      await context.close();
+    });
+  }
 });
