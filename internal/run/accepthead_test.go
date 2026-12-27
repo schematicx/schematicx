@@ -90,7 +90,7 @@ func latestReviewedHead(t *testing.T, f fixture) string {
 // latestReview is G-1's latest finished review, as the merge gate reads it.
 func latestReview(t *testing.T, f fixture) factory.Run {
 	t.Helper()
-	latest, ok := run.LatestReview(runsOfG1(t, f), func(r factory.Run) bool { return r.Station == "review" })
+	latest, ok := factory.LatestReview(runsOfG1(t, f), func(r factory.Run) bool { return r.Station == "review" })
 	if !ok {
 		t.Fatal("G-1 has no finished review")
 	}

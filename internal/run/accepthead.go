@@ -54,7 +54,7 @@ func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, hist
 		_, st, ok := r.findStation(w.Factory, rn.Station)
 		return ok && IsReview(st, rn)
 	}
-	review, ok := LatestReview(runs, isReview)
+	review, ok := factory.LatestReview(runs, isReview)
 	if !ok {
 		return AcceptedHead{}, &NotAcceptedError{Why: "no review of it has finished"}
 	}

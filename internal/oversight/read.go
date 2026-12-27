@@ -261,7 +261,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	if d.PR != nil {
 		a.PullRequest, a.CI = o.pullRequestAndCI(ctx, d.Item.Repo, *d.PR)
 	}
-	if review, ok := run.LatestReview(runs, o.isReview(d.Item.Factory)); ok {
+	if review, ok := factory.LatestReview(runs, o.isReview(d.Item.Factory)); ok {
 		a.LastReview = &reviewOutcome{
 			Station: review.Station, Number: review.Number, Outcome: review.Finish.Outcome,
 			ReviewedHead: review.Finish.ReviewedHead, EndedAt: formatTime(review.EndedAt),

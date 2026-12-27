@@ -432,12 +432,6 @@ func IsReview(st factory.Station, r factory.Run) bool {
 	return st.IsReviewStation() && (r.SpawnedBy != nil || !st.Merges())
 }
 
-// LatestReview is the done run among runs, spawned or on the main line, that isReview accepts and that ended last, and
-// false when there is none.
-func LatestReview(runs []factory.Run, isReview func(r factory.Run) bool) (factory.Run, bool) {
-	return factory.LatestReview(runs, isReview)
-}
-
 func changesRepoSettings(files []github.PullRequestFile) bool {
 	for _, f := range files {
 		if f.Filename == repoyaml.Path || f.PreviousFilename == repoyaml.Path {
