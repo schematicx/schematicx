@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func openRunStore(t *testing.T) *Store {
@@ -24,9 +24,9 @@ func openRunStore(t *testing.T) *Store {
 	return s
 }
 
-func newEntry(t *testing.T, kind string) run.Entry {
+func newEntry(t *testing.T, kind string) factory.Entry {
 	t.Helper()
-	e, err := run.NewEntry(kind, run.MessageData{Text: kind}, admitted)
+	e, err := factory.NewEntry(kind, factory.MessageData{Text: kind}, admitted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,19 +36,19 @@ func newEntry(t *testing.T, kind string) run.Entry {
 func TestEndRun_RefusesARunAlreadyEndedAndLeavesTheSeq(t *testing.T) {
 	// Given G-1 with a run of two entries that ended done, so seq 3
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if _, err := s.AddRunEntry(t.Context(), runID, newEntry(t, run.KindMessage)); err != nil {
+	if _, err := s.AddRunEntry(t.Context(), runID, newEntry(t, factory.KindMessage)); err != nil {
 		t.Fatalf("add entry: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Done, "", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunDone, "", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 
 	// When ending it again as failed
-	_, err = s.EndRun(t.Context(), runID, run.Failed, "late", admitted)
+	_, err = s.EndRun(t.Context(), runID, factory.RunFailed, "late", admitted)
 
 	// Then it answers ErrNotFound and the run stays done at seq 3
 	if !errors.Is(err, ErrNotFound) {
@@ -58,7 +58,7 @@ func TestEndRun_RefusesARunAlreadyEndedAndLeavesTheSeq(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read G-1: %v", err)
 	}
-	if d.Seq != 3 || d.Run.Status != run.Done {
+	if d.Seq != 3 || d.Run.Status != factory.RunDone {
 		t.Errorf("seq %d, status %s; want 3, done", d.Seq, d.Run.Status)
 	}
 }
@@ -69,7 +69,7 @@ func TestListWaitingWorkItems_LeavesOutAWorkItemWithARun(t *testing.T) {
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 8, admitted)); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	if _, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+	if _, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue)); err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
@@ -88,11 +88,11 @@ func TestListWaitingWorkItems_LeavesOutAWorkItemWithARun(t *testing.T) {
 // failedRun stores a run of G-1 that ended failed.
 func failedRun(t *testing.T, s *Store) int64 {
 	t.Helper()
-	runID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	return runID
@@ -104,7 +104,7 @@ func TestQueueRun_ListsTheWorkItemAsWaitingAndStartRunStartsTheQueuedRun(t *test
 	firstID := failedRun(t, s)
 
 	// When queuing a run after the failed one, listing the waiting work items and starting a run
-	seq, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted)
+	seq, err := s.QueueRun(t.Context(), "g", 1, factory.RunFailed, admitted)
 	if err != nil {
 		t.Fatalf("queue run: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestQueueRun_ListsTheWorkItemAsWaitingAndStartRunStartsTheQueuedRun(t *test
 		t.Fatalf("list: %v", err)
 	}
 	queued := detail(t, s)
-	secondID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	secondID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -126,13 +126,13 @@ func TestQueueRun_ListsTheWorkItemAsWaitingAndStartRunStartsTheQueuedRun(t *test
 	if len(items) != 1 || items[0].Ref() != "G-1" {
 		t.Errorf("waiting items = %+v, want G-1", items)
 	}
-	if queued.Run == nil || queued.Run.Status != run.Queued || len(queued.Entries) != 0 {
+	if queued.Run == nil || queued.Run.Status != factory.RunQueued || len(queued.Entries) != 0 {
 		t.Errorf("queued detail = %+v, want a queued run without entries", queued)
 	}
 	if secondID == firstID || secondID != queued.Run.ID {
 		t.Errorf("started run %d, want the queued run %d, not the failed run %d", secondID, queued.Run.ID, firstID)
 	}
-	if d := detail(t, s); d.Run.Status != run.Running || len(d.Entries) != 1 {
+	if d := detail(t, s); d.Run.Status != factory.RunRunning || len(d.Entries) != 1 {
 		t.Errorf("started detail = %+v, want a running run with its one entry", d)
 	}
 	if old, err := New(s.reader).ListRunEntries(t.Context(), firstID); err != nil || len(old) != 1 {
@@ -146,23 +146,23 @@ func TestQueueRun_RefusesWhenTheLatestRunHasAnotherStatus(t *testing.T) {
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 8, admitted)); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	runID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Done, "", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunDone, "", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 
 	// When queuing a run after a failed one for each
-	_, errDone := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted)
-	_, errNone := s.QueueRun(t.Context(), "G", 2, run.Failed, admitted)
+	_, errDone := s.QueueRun(t.Context(), "G", 1, factory.RunFailed, admitted)
+	_, errNone := s.QueueRun(t.Context(), "G", 2, factory.RunFailed, admitted)
 
 	// Then both answer ErrStatusDiffers and G-1 keeps its done run at seq 2
-	if !errors.Is(errDone, run.ErrStatusDiffers) || !errors.Is(errNone, run.ErrStatusDiffers) {
+	if !errors.Is(errDone, factory.ErrStatusDiffers) || !errors.Is(errNone, factory.ErrStatusDiffers) {
 		t.Errorf("QueueRun = %v, %v; want ErrStatusDiffers for both", errDone, errNone)
 	}
-	if d := detail(t, s); d.Run.Status != run.Done || d.Seq != 2 {
+	if d := detail(t, s); d.Run.Status != factory.RunDone || d.Seq != 2 {
 		t.Errorf("G-1 status %s at seq %d, want done at 2", d.Run.Status, d.Seq)
 	}
 }
@@ -172,7 +172,7 @@ func TestQueueRun_AnswersErrNotFoundForAnUnknownWorkItem(t *testing.T) {
 	s := openRunStore(t)
 
 	// When queuing a run of G-9
-	_, err := s.QueueRun(t.Context(), "G", 9, run.Failed, admitted)
+	_, err := s.QueueRun(t.Context(), "G", 9, factory.RunFailed, admitted)
 
 	// Then it answers ErrNotFound
 	if !errors.Is(err, ErrNotFound) {
@@ -194,15 +194,15 @@ func TestRunWrites_ReturnTheWorkItemsSeqAfterEachChange(t *testing.T) {
 	s := openRunStore(t)
 
 	// When starting a run, adding an entry and ending the run
-	runID, started, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	runID, started, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	added, err := s.AddRunEntry(t.Context(), runID, newEntry(t, run.KindMessage))
+	added, err := s.AddRunEntry(t.Context(), runID, newEntry(t, factory.KindMessage))
 	if err != nil {
 		t.Fatalf("add entry: %v", err)
 	}
-	ended, err := s.EndRun(t.Context(), runID, run.Done, "", admitted)
+	ended, err := s.EndRun(t.Context(), runID, factory.RunDone, "", admitted)
 	if err != nil {
 		t.Fatalf("end run: %v", err)
 	}
@@ -223,14 +223,14 @@ func TestRunWrites_ReturnTheWorkItemsSeqAfterEachChange(t *testing.T) {
 func TestEndRunWithEntry_StoresTheEntryAndTheEndAtTheNextTwoSeq(t *testing.T) {
 	// Given G-1 with a running run holding its issue entry, so seq 1
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
 	// When ending it failed with a failed entry
-	entrySeq, endSeq, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed, "boom",
-		run.Finish{}, admitted)
+	entrySeq, endSeq, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, factory.KindFailed), factory.RunFailed, "boom",
+		factory.Finish{}, admitted)
 	if err != nil {
 		t.Fatalf("EndRunWithEntry: %v", err)
 	}
@@ -241,8 +241,8 @@ func TestEndRunWithEntry_StoresTheEntryAndTheEndAtTheNextTwoSeq(t *testing.T) {
 		t.Fatalf("read G-1: %v", err)
 	}
 	last := d.Entries[len(d.Entries)-1]
-	if entrySeq != 2 || endSeq != 3 || last.Kind != run.KindFailed || last.Seq != 2 || d.Seq != 3 ||
-		d.Run.Status != run.Failed || d.Run.FailureReason != "boom" {
+	if entrySeq != 2 || endSeq != 3 || last.Kind != factory.KindFailed || last.Seq != 2 || d.Seq != 3 ||
+		d.Run.Status != factory.RunFailed || d.Run.FailureReason != "boom" {
 		t.Errorf("seqs %d, %d; last entry %s at %d; seq %d, run %+v; want 2, 3, failed at 2, 3, failed boom",
 			entrySeq, endSeq, last.Kind, last.Seq, d.Seq, d.Run)
 	}
@@ -251,14 +251,14 @@ func TestEndRunWithEntry_StoresTheEntryAndTheEndAtTheNextTwoSeq(t *testing.T) {
 func TestEndRunWithEntry_StoresWhatTheAgentHandedInThroughFinishOnADoneRun(t *testing.T) {
 	// Given G-1 with a running run
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
 	// When ending it done with what the agent handed in through finish
-	finish := run.Finish{Summary: "Labelled it.\nNext: **Review**", Short: "labelled it", Next: "review"}
-	if _, _, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindDone), run.Done, "", finish,
+	finish := factory.Finish{Summary: "Labelled it.\nNext: **Review**", Short: "labelled it", Next: "review"}
+	if _, _, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, factory.KindDone), factory.RunDone, "", finish,
 		admitted); err != nil {
 		t.Fatalf("EndRunWithEntry: %v", err)
 	}
@@ -268,7 +268,7 @@ func TestEndRunWithEntry_StoresWhatTheAgentHandedInThroughFinishOnADoneRun(t *te
 	if err != nil {
 		t.Fatalf("read G-1: %v", err)
 	}
-	if diff := cmp.Diff(finish, d.Run.Finish); d.Run.Status != run.Done || diff != "" {
+	if diff := cmp.Diff(finish, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
 		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
 }
@@ -276,17 +276,17 @@ func TestEndRunWithEntry_StoresWhatTheAgentHandedInThroughFinishOnADoneRun(t *te
 func TestEndRunWithEntry_StoresNoEntryWhenTheRunAlreadyEnded(t *testing.T) {
 	// Given G-1 with a run that ended done, so seq 2
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Done, "", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunDone, "", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 
 	// When ending it again with a failed entry
-	_, _, err = s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed, "late",
-		run.Finish{}, admitted)
+	_, _, err = s.EndRunWithEntry(t.Context(), runID, newEntry(t, factory.KindFailed), factory.RunFailed, "late",
+		factory.Finish{}, admitted)
 
 	// Then it answers ErrNotFound and neither the entry nor a seq change is stored
 	if !errors.Is(err, ErrNotFound) {
@@ -302,17 +302,17 @@ func TestEndRunWithEntry_StoresNoEntryWhenTheRunAlreadyEnded(t *testing.T) {
 }
 
 // finishAndMove ends G-1's running run done through finish to next and starts the run queued by the move, if any.
-func finishAndMove(t *testing.T, s *Store, runID int64, next string) (newRunID int64, moved *run.Move) {
+func finishAndMove(t *testing.T, s *Store, runID int64, next string) (newRunID int64, moved *factory.Move) {
 	t.Helper()
-	_, _, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: next},
-		run.Arrival{Station: next}, admitted)
+	_, _, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, factory.KindDone), factory.Finish{Next: next},
+		factory.Arrival{Station: next}, admitted)
 	if err != nil {
 		t.Fatalf("FinishRunAndMove to %s: %v", next, err)
 	}
 	if moved == nil {
 		return 0, nil
 	}
-	newRunID, _, err = s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	newRunID, _, err = s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run at %s: %v", next, err)
 	}
@@ -333,7 +333,7 @@ func TestStartRun_StoresTheFirstRunAtTheWorkItemsStationAsAgentNumberOne(t *test
 	s := openRunStore(t)
 
 	// When starting its first run
-	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue)); err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
@@ -347,15 +347,15 @@ func TestStartRun_StoresTheFirstRunAtTheWorkItemsStationAsAgentNumberOne(t *test
 func TestFinishRunAndMove_EndsTheRunDoneAndQueuesAnAgentAtTheNextStation(t *testing.T) {
 	// Given G-1 at implement with a running run holding its issue entry, so seq 1
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
 	// When it finishes with the outcome approve leading to review
-	finish := run.Finish{Summary: "Done.\nNext: **Review**", Short: "done", Outcome: "approve", Next: "review"}
-	entrySeq, endSeq, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), finish,
-		run.Arrival{Station: finish.Next}, admitted)
+	finish := factory.Finish{Summary: "Done.\nNext: **Review**", Short: "done", Outcome: "approve", Next: "review"}
+	entrySeq, endSeq, moved, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, factory.KindDone), finish,
+		factory.Arrival{Station: finish.Next}, admitted)
 	if err != nil {
 		t.Fatalf("FinishRunAndMove: %v", err)
 	}
@@ -366,17 +366,17 @@ func TestFinishRunAndMove_EndsTheRunDoneAndQueuesAnAgentAtTheNextStation(t *test
 	if err != nil {
 		t.Fatalf("Runs: %v", err)
 	}
-	if diff := cmp.Diff(finish, runs[0].Finish); runs[0].Status != run.Done || diff != "" {
+	if diff := cmp.Diff(finish, runs[0].Finish); runs[0].Status != factory.RunDone || diff != "" {
 		t.Errorf("first run %+v; finish (-want +got):\n%s", runs[0], diff)
 	}
 	d := readG1(t, s)
 	if entrySeq != 2 || endSeq != 4 || d.Seq != 4 {
 		t.Errorf("seqs %d, %d, item seq %d; want 2, 4, 4", entrySeq, endSeq, d.Seq)
 	}
-	if diff := cmp.Diff(&run.Move{Station: "review", Number: 1}, moved); diff != "" {
+	if diff := cmp.Diff(&factory.Move{Station: "review", Number: 1}, moved); diff != "" {
 		t.Errorf("move (-want +got):\n%s", diff)
 	}
-	if d.Item.Station != "review" || d.Run.Status != run.Queued || d.Run.Station != "review" || d.Run.Number != 1 {
+	if d.Item.Station != "review" || d.Run.Status != factory.RunQueued || d.Run.Station != "review" || d.Run.Number != 1 {
 		t.Errorf("item at %q, latest run %+v; want review with a queued run at review number 1", d.Item.Station, d.Run)
 	}
 }
@@ -384,7 +384,7 @@ func TestFinishRunAndMove_EndsTheRunDoneAndQueuesAnAgentAtTheNextStation(t *test
 func TestFinishRunAndMove_NumbersARevisitOneAboveTheStationsEarlierRuns(t *testing.T) {
 	// Given G-1 that went from implement to review, whose review run is going
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -395,7 +395,7 @@ func TestFinishRunAndMove_NumbersARevisitOneAboveTheStationsEarlierRuns(t *testi
 
 	// Then an agent numbered 2 runs at implement
 	d := readG1(t, s)
-	if diff := cmp.Diff(&run.Move{Station: "implement", Number: 2}, moved); diff != "" {
+	if diff := cmp.Diff(&factory.Move{Station: "implement", Number: 2}, moved); diff != "" {
 		t.Errorf("move (-want +got):\n%s", diff)
 	}
 	if d.Item.Station != "implement" || d.Run.Station != "implement" || d.Run.Number != 2 {
@@ -406,17 +406,17 @@ func TestFinishRunAndMove_NumbersARevisitOneAboveTheStationsEarlierRuns(t *testi
 func TestFinishRunAndMove_AtEndQueuesNoRunAndLeavesTheWorkItemDone(t *testing.T) {
 	// Given G-1 at implement with a running run
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
 	// When it finishes with the exit end
-	_, moved := finishAndMove(t, s, runID, run.End)
+	_, moved := finishAndMove(t, s, runID, factory.End)
 
 	// Then nothing moved: G-1 stays at implement and its latest run is the done one
 	d := readG1(t, s)
-	if moved != nil || d.Item.Station != "implement" || d.Run.ID != runID || d.Run.Status != run.Done {
+	if moved != nil || d.Item.Station != "implement" || d.Run.ID != runID || d.Run.Status != factory.RunDone {
 		t.Errorf("move %+v, item at %q, latest run %+v; want no move, implement, run %d done", moved, d.Item.Station,
 			d.Run, runID)
 	}
@@ -425,25 +425,25 @@ func TestFinishRunAndMove_AtEndQueuesNoRunAndLeavesTheWorkItemDone(t *testing.T)
 func TestFinishRunAndMove_MovesNothingWhenTheRunAlreadyEnded(t *testing.T) {
 	// Given G-1 at implement whose run ended failed, at the time limit, before its finish was stored
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Failed, "stopped at the time limit", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunFailed, "stopped at the time limit", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	before := readG1(t, s)
 
 	// When storing the finish leading to review
-	_, _, _, err = s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: "review"},
-		run.Arrival{Station: "review"}, admitted)
+	_, _, _, err = s.FinishRunAndMove(t.Context(), runID, newEntry(t, factory.KindDone), factory.Finish{Next: "review"},
+		factory.Arrival{Station: "review"}, admitted)
 
 	// Then it answers ErrNotFound, G-1 stays at implement and no run is queued
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("FinishRunAndMove = %v, want ErrNotFound", err)
 	}
 	d := readG1(t, s)
-	if d.Item.Station != "implement" || d.Run.ID != runID || d.Run.Status != run.Failed || d.Seq != before.Seq {
+	if d.Item.Station != "implement" || d.Run.ID != runID || d.Run.Status != factory.RunFailed || d.Seq != before.Seq {
 		t.Errorf("item at %q, latest run %+v, seq %d; want implement, run %d failed, seq %d", d.Item.Station, d.Run,
 			d.Seq, runID, before.Seq)
 	}
@@ -452,24 +452,24 @@ func TestFinishRunAndMove_MovesNothingWhenTheRunAlreadyEnded(t *testing.T) {
 func TestQueueRun_QueuesTheSameAgentAsTheFailedRun(t *testing.T) {
 	// Given G-1 whose second visit to implement failed
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 	reviewRun, _ := finishAndMove(t, s, runID, "review")
 	implementRun, _ := finishAndMove(t, s, reviewRun, "implement")
-	if _, err := s.EndRun(t.Context(), implementRun, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), implementRun, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 
 	// When queueing a retry
-	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "g", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("QueueRun: %v", err)
 	}
 
 	// Then the queued run is agent 2 at implement again
 	d := readG1(t, s)
-	if d.Run.Status != run.Queued || d.Run.Station != "implement" || d.Run.Number != 2 {
+	if d.Run.Status != factory.RunQueued || d.Run.Station != "implement" || d.Run.Number != 2 {
 		t.Errorf("latest run %+v, want queued at implement number 2", d.Run)
 	}
 }
@@ -477,19 +477,19 @@ func TestQueueRun_QueuesTheSameAgentAsTheFailedRun(t *testing.T) {
 func TestQueueRun_CarriesNoSessionIntoAClaudeRetry(t *testing.T) {
 	// Given G-1 whose claude run in session S failed
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 	if err := s.SetRunSession(t.Context(), runID, "S"); err != nil {
 		t.Fatalf("set session: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 
 	// When queueing a retry
-	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "g", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("QueueRun: %v", err)
 	}
 
@@ -498,7 +498,7 @@ func TestQueueRun_CarriesNoSessionIntoAClaudeRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueuedResume: %v", err)
 	}
-	if resume != (run.QueuedResume{}) {
+	if resume != (factory.QueuedResume{}) {
 		t.Errorf("queued resume = %+v, want a fresh start", resume)
 	}
 }
@@ -506,7 +506,7 @@ func TestQueueRun_CarriesNoSessionIntoAClaudeRetry(t *testing.T) {
 func TestQueueRun_CarriesTheFailedCodexRunsThreadIntoItsRetry(t *testing.T) {
 	// Given G-1 whose codex run in thread T failed
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -516,12 +516,12 @@ func TestQueueRun_CarriesTheFailedCodexRunsThreadIntoItsRetry(t *testing.T) {
 	if err := s.SetRunSession(t.Context(), runID, "T"); err != nil {
 		t.Fatalf("set session: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 
 	// When queueing a retry
-	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "g", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("QueueRun: %v", err)
 	}
 
@@ -530,7 +530,7 @@ func TestQueueRun_CarriesTheFailedCodexRunsThreadIntoItsRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueuedResume: %v", err)
 	}
-	if want := (run.QueuedResume{Session: "T"}); resume != want {
+	if want := (factory.QueuedResume{Session: "T"}); resume != want {
 		t.Errorf("queued resume = %+v, want %+v", resume, want)
 	}
 }
@@ -539,37 +539,37 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinishA
 	// Given G-1 that went implement on claude → review on codex → implement again, whose second implement agent
 	// failed once and was queued again
 	s := openRunStore(t)
-	implementRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	implementRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	built := run.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
-	if _, _, _, err := s.FinishRunAndMove(t.Context(), implementRun, newEntry(t, run.KindDone), built,
-		run.Arrival{Station: built.Next}, admitted); err != nil {
+	built := factory.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), implementRun, newEntry(t, factory.KindDone), built,
+		factory.Arrival{Station: built.Next}, admitted); err != nil {
 		t.Fatalf("finish implement: %v", err)
 	}
-	reviewRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	reviewRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start review: %v", err)
 	}
 	if err := s.SetRunProvider(t.Context(), reviewRun, "codex", "gpt-5"); err != nil {
 		t.Fatalf("set review provider: %v", err)
 	}
-	reviewed := run.Finish{
+	reviewed := factory.Finish{
 		Summary: "Needs tests.\nNext: **Implement**", Short: "needs tests", Outcome: "changes", Next: "implement",
 	}
-	if _, _, _, err := s.FinishRunAndMove(t.Context(), reviewRun, newEntry(t, run.KindDone), reviewed,
-		run.Arrival{Station: reviewed.Next}, admitted.Add(time.Minute)); err != nil {
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), reviewRun, newEntry(t, factory.KindDone), reviewed,
+		factory.Arrival{Station: reviewed.Next}, admitted.Add(time.Minute)); err != nil {
 		t.Fatalf("finish review: %v", err)
 	}
-	againRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	againRun, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start implement again: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), againRun, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), againRun, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
-	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "g", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("QueueRun: %v", err)
 	}
 
@@ -581,13 +581,13 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinishA
 
 	// Then they are implement 1 on claude and review 1 on codex, each done with its finish, and not the agent being
 	// retried
-	want := []run.Agent{
+	want := []factory.Agent{
 		{
-			RunID: implementRun, Station: "implement", Number: 1, Status: run.Done, EndedAt: admitted, Finish: built,
+			RunID: implementRun, Station: "implement", Number: 1, Status: factory.RunDone, EndedAt: admitted, Finish: built,
 			Provider: "claude",
 		},
 		{
-			RunID: reviewRun, Station: "review", Number: 1, Status: run.Done, EndedAt: admitted.Add(time.Minute), Finish: reviewed,
+			RunID: reviewRun, Station: "review", Number: 1, Status: factory.RunDone, EndedAt: admitted.Add(time.Minute), Finish: reviewed,
 			Provider: "codex",
 		},
 	}
@@ -599,7 +599,7 @@ func TestEarlierAgents_ListsTheOtherAgentsInStartOrderWithTheirLatestRunsFinishA
 func TestEarlierAgents_ListsNoneForAWorkItemAtItsFirstAgent(t *testing.T) {
 	// Given G-1 with its first run going
 	s := openRunStore(t)
-	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue)); err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
@@ -616,27 +616,27 @@ func TestEarlierAgents_ListsNoneForAWorkItemAtItsFirstAgent(t *testing.T) {
 // second implement run is running.
 func buildReviewBuild(t *testing.T, s *Store) (first, review, second int64) {
 	t.Helper()
-	first, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	first, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	built := run.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
-	if _, _, _, err := s.FinishRunAndMove(t.Context(), first, newEntry(t, run.KindDone), built,
-		run.Arrival{Station: built.Next}, admitted.Add(time.Minute)); err != nil {
+	built := factory.Finish{Summary: "Built it.\nNext: **Review**", Short: "built it", Next: "review"}
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), first, newEntry(t, factory.KindDone), built,
+		factory.Arrival{Station: built.Next}, admitted.Add(time.Minute)); err != nil {
 		t.Fatalf("finish implement: %v", err)
 	}
-	review, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(2*time.Minute), newEntry(t, run.KindIssue))
+	review, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(2*time.Minute), newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start review: %v", err)
 	}
-	reviewed := run.Finish{
+	reviewed := factory.Finish{
 		Summary: "Needs tests.\nNext: **Implement**", Short: "needs tests", Outcome: "changes", Next: "implement",
 	}
-	if _, _, _, err := s.FinishRunAndMove(t.Context(), review, newEntry(t, run.KindDone), reviewed,
-		run.Arrival{Station: reviewed.Next}, admitted.Add(3*time.Minute)); err != nil {
+	if _, _, _, err := s.FinishRunAndMove(t.Context(), review, newEntry(t, factory.KindDone), reviewed,
+		factory.Arrival{Station: reviewed.Next}, admitted.Add(3*time.Minute)); err != nil {
 		t.Fatalf("finish review: %v", err)
 	}
-	second, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(4*time.Minute), newEntry(t, run.KindIssue))
+	second, _, err = s.StartRun(t.Context(), "g", 1, admitted.Add(4*time.Minute), newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start implement again: %v", err)
 	}
@@ -646,12 +646,12 @@ func buildReviewBuild(t *testing.T, s *Store) (first, review, second int64) {
 type agentSeen struct {
 	Station string
 	Number  int
-	Status  run.Status
+	Status  factory.Status
 	Outcome string
 	Short   string
 }
 
-func agentsSeen(agents []run.Run) []agentSeen {
+func agentsSeen(agents []factory.Run) []agentSeen {
 	seen := make([]agentSeen, 0, len(agents))
 	for _, a := range agents {
 		seen = append(seen, agentSeen{a.Station, a.Number, a.Status, a.Finish.Outcome, a.Finish.Short})
@@ -669,9 +669,9 @@ func TestWorkItemDetail_ListsEachAgentOnceInStartOrderWithItsLatestRun(t *testin
 
 	// Then its agents are implement 1 done, review 1 done with changes and implement 2 running
 	want := []agentSeen{
-		{"implement", 1, run.Done, "", "built it"},
-		{"review", 1, run.Done, "changes", "needs tests"},
-		{"implement", 2, run.Running, "", ""},
+		{"implement", 1, factory.RunDone, "", "built it"},
+		{"review", 1, factory.RunDone, "changes", "needs tests"},
+		{"implement", 2, factory.RunRunning, "", ""},
 	}
 	if diff := cmp.Diff(want, agentsSeen(d.Agents)); diff != "" {
 		t.Errorf("agents (-want +got):\n%s", diff)
@@ -685,7 +685,7 @@ func TestWorkItemDetail_ListsARetriedAgentOnceWithItsLatestRunsStatus(t *testing
 	// Given G-1 whose first agent failed and was queued again
 	s := openRunStore(t)
 	runID := failedRun(t, s)
-	if _, err := s.QueueRun(t.Context(), "g", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "g", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("QueueRun: %v", err)
 	}
 
@@ -693,7 +693,7 @@ func TestWorkItemDetail_ListsARetriedAgentOnceWithItsLatestRunsStatus(t *testing
 	d := readG1(t, s)
 
 	// Then it has one agent, implement 1, at its queued run
-	want := []agentSeen{{"implement", 1, run.Queued, "", ""}}
+	want := []agentSeen{{"implement", 1, factory.RunQueued, "", ""}}
 	if diff := cmp.Diff(want, agentsSeen(d.Agents)); diff != "" {
 		t.Errorf("agents (-want +got):\n%s", diff)
 	}
@@ -713,14 +713,14 @@ func TestAgentRun_AnswersTheAgentsLatestRunWithItsEntries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AgentRun: %v", err)
 	}
-	if got.Run.ID != first || got.Run.Status != run.Done || !got.Run.EndedAt.Equal(admitted.Add(time.Minute)) {
+	if got.Run.ID != first || got.Run.Status != factory.RunDone || !got.Run.EndedAt.Equal(admitted.Add(time.Minute)) {
 		t.Errorf("run %+v, want run %d done at %v", got.Run, first, admitted.Add(time.Minute))
 	}
 	kinds := make([]string, 0, len(got.Entries))
 	for _, e := range got.Entries {
 		kinds = append(kinds, e.Kind)
 	}
-	if diff := cmp.Diff([]string{run.KindIssue, run.KindDone}, kinds); diff != "" {
+	if diff := cmp.Diff([]string{factory.KindIssue, factory.KindDone}, kinds); diff != "" {
 		t.Errorf("entry kinds (-want +got):\n%s", diff)
 	}
 }
@@ -755,7 +755,7 @@ func TestStartRun_StoresEveryEntryInOrderAndReturnsTheSeqAfterTheLast(t *testing
 	s := openRunStore(t)
 
 	// When starting its run with an issue and a handoff entry
-	_, seq, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue), newEntry(t, run.KindHandoff))
+	_, seq, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue), newEntry(t, factory.KindHandoff))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -770,7 +770,7 @@ func TestStartRun_StoresEveryEntryInOrderAndReturnsTheSeqAfterTheLast(t *testing
 	for _, e := range d.Entries {
 		got = append(got, stored{Kind: e.Kind, Seq: e.Seq})
 	}
-	want := []stored{{Kind: run.KindIssue, Seq: 1}, {Kind: run.KindHandoff, Seq: 2}}
+	want := []stored{{Kind: factory.KindIssue, Seq: 1}, {Kind: factory.KindHandoff, Seq: 2}}
 	if diff := cmp.Diff(want, got); seq != 2 || diff != "" {
 		t.Errorf("returned seq %d, want 2; entries (-want +got):\n%s", seq, diff)
 	}
@@ -779,7 +779,7 @@ func TestStartRun_StoresEveryEntryInOrderAndReturnsTheSeqAfterTheLast(t *testing
 func TestPullRequest_AnswersThePRSetForTheRunsWorkItem(t *testing.T) {
 	// Given G-1 with a run whose work item has had PR #12 set
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -799,7 +799,7 @@ func TestPullRequest_AnswersThePRSetForTheRunsWorkItem(t *testing.T) {
 func TestPullRequest_AnswersNoneForAWorkItemWithoutAPR(t *testing.T) {
 	// Given G-1 with a run and no PR
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -816,7 +816,7 @@ func TestPullRequest_AnswersNoneForAWorkItemWithoutAPR(t *testing.T) {
 func TestWorkItemDetail_CarriesTheWorkItemsPR(t *testing.T) {
 	// Given G-1 with a run whose work item has had PR #12 set
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -837,7 +837,7 @@ func TestWorkItemDetail_CarriesTheWorkItemsPR(t *testing.T) {
 func TestWorkItemDetail_HasNoPRWhenNoneIsSet(t *testing.T) {
 	// Given G-1 with a run and no PR
 	s := openRunStore(t)
-	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue)); err != nil {
+	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue)); err != nil {
 		t.Fatalf("start run: %v", err)
 	}
 
@@ -850,9 +850,9 @@ func TestWorkItemDetail_HasNoPRWhenNoneIsSet(t *testing.T) {
 	}
 }
 
-func questionEntry(t *testing.T, text string) run.Entry {
+func questionEntry(t *testing.T, text string) factory.Entry {
 	t.Helper()
-	e, err := run.NewEntry(run.KindQuestion, run.QuestionData{Text: text, At: formatTime(admitted)}, admitted)
+	e, err := factory.NewEntry(factory.KindQuestion, factory.QuestionData{Text: text, At: formatTime(admitted)}, admitted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +862,7 @@ func questionEntry(t *testing.T, text string) run.Entry {
 func TestParkRun_MovesTheRunToWaitingWithItsQuestionAndEntryAtTheNextTwoSeq(t *testing.T) {
 	// Given G-1 with a running run holding its issue entry, so seq 1
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -876,11 +876,11 @@ func TestParkRun_MovesTheRunToWaitingWithItsQuestionAndEntryAtTheNextTwoSeq(t *t
 	// Then the question entry is at seq 2 and the run waits at seq 3 holding the question, without an end
 	d := readG1(t, s)
 	last := d.Entries[len(d.Entries)-1]
-	if entrySeq != 2 || waitSeq != 3 || d.Seq != 3 || last.Kind != run.KindQuestion || last.Seq != 2 {
+	if entrySeq != 2 || waitSeq != 3 || d.Seq != 3 || last.Kind != factory.KindQuestion || last.Seq != 2 {
 		t.Errorf("seqs %d, %d; work item seq %d; last entry %s at %d; want 2, 3, 3, question at 2",
 			entrySeq, waitSeq, d.Seq, last.Kind, last.Seq)
 	}
-	if d.Run.Status != run.Waiting || d.Run.Question != "Which colour?" || !d.Run.EndedAt.IsZero() {
+	if d.Run.Status != factory.RunWaiting || d.Run.Question != "Which colour?" || !d.Run.EndedAt.IsZero() {
 		t.Errorf("run = %+v, want waiting with the question and no end", d.Run)
 	}
 }
@@ -898,7 +898,7 @@ func TestParkRun_RefusesARunThatIsNotRunningAndChangesNothing(t *testing.T) {
 		t.Errorf("ParkRun = %v, want ErrNotFound", err)
 	}
 	d := readG1(t, s)
-	if d.Run.Status != run.Failed || d.Run.Question != "" || len(d.Entries) != 1 || d.Seq != 2 {
+	if d.Run.Status != factory.RunFailed || d.Run.Question != "" || len(d.Entries) != 1 || d.Seq != 2 {
 		t.Errorf("run %+v with %d entries at seq %d; want failed, no question, 1 entry at seq 2", d.Run,
 			len(d.Entries), d.Seq)
 	}
@@ -907,7 +907,7 @@ func TestParkRun_RefusesARunThatIsNotRunningAndChangesNothing(t *testing.T) {
 func TestSetRunSession_KeepsTheFirstSessionOfTheRun(t *testing.T) {
 	// Given G-1 with a running run whose session is set
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}

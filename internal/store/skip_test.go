@@ -6,13 +6,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
-func skippedEntry(t *testing.T, station string) run.Entry {
+func skippedEntry(t *testing.T, station string) factory.Entry {
 	t.Helper()
-	data := run.EventData{Event: run.EventSkipped, At: formatTime(admitted), Station: station}
-	e, err := run.NewEntry(run.KindEvent, data, admitted)
+	data := factory.EventData{Event: factory.EventSkipped, At: formatTime(admitted), Station: station}
+	e, err := factory.NewEntry(factory.KindEvent, data, admitted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,15 +35,15 @@ func entryLines(t *testing.T, s *Store, runID int64) []string {
 func TestFinishRunAndMove_StoresTheSkippedEntriesAfterTheDoneEntryAndMovesPastThem(t *testing.T) {
 	// Given G-1 at implement with a running run holding its issue entry, so seq 1
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	issue, done, skipped := newEntry(t, run.KindIssue), newEntry(t, run.KindDone), skippedEntry(t, "review-altair")
+	issue, done, skipped := newEntry(t, factory.KindIssue), newEntry(t, factory.KindDone), skippedEntry(t, "review-altair")
 
 	// When it finishes into review-altair, which is skipped on to review-polaris
-	finish := run.Finish{Short: "built", Next: "review-altair"}
-	to := run.Arrival{Station: "review-polaris", Skipped: []run.Entry{skipped}}
+	finish := factory.Finish{Short: "built", Next: "review-altair"}
+	to := factory.Arrival{Station: "review-polaris", Skipped: []factory.Entry{skipped}}
 	entrySeq, _, moved, err := s.FinishRunAndMove(t.Context(), runID, done, finish, to, admitted)
 	if err != nil {
 		t.Fatalf("FinishRunAndMove: %v", err)
@@ -65,11 +65,11 @@ func TestFinishRunAndMove_StoresTheSkippedEntriesAfterTheDoneEntryAndMovesPastTh
 	if entrySeq != 2 || runs[0].Finish.Next != "review-altair" {
 		t.Errorf("done entry seq %d, stored exit %q; want 2, review-altair", entrySeq, runs[0].Finish.Next)
 	}
-	if diff := cmp.Diff(&run.Move{Station: "review-polaris", Number: 1}, moved); diff != "" {
+	if diff := cmp.Diff(&factory.Move{Station: "review-polaris", Number: 1}, moved); diff != "" {
 		t.Errorf("move (-want +got):\n%s", diff)
 	}
 	d := readG1(t, s)
-	if d.Item.Station != "review-polaris" || d.Run.Status != run.Queued || d.Run.Station != "review-polaris" {
+	if d.Item.Station != "review-polaris" || d.Run.Status != factory.RunQueued || d.Run.Station != "review-polaris" {
 		t.Errorf("item at %q, latest run %+v; want review-polaris with a queued run there", d.Item.Station, d.Run)
 	}
 }
@@ -77,20 +77,20 @@ func TestFinishRunAndMove_StoresTheSkippedEntriesAfterTheDoneEntryAndMovesPastTh
 func TestFinishRunAndMove_KeepsNeitherTheDoneNorTheSkippedEntryWhenTheRunAlreadyEnded(t *testing.T) {
 	// Given G-1 at implement whose run ended failed before its finish was stored
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if _, err := s.EndRun(t.Context(), runID, run.Failed, "stopped at the time limit", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunFailed, "stopped at the time limit", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
 	before := readG1(t, s)
 	lines := entryLines(t, s, runID)
 
 	// When storing a finish into review-altair skipped on to review-polaris
-	to := run.Arrival{Station: "review-polaris", Skipped: []run.Entry{skippedEntry(t, "review-altair")}}
-	_, _, _, err = s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone),
-		run.Finish{Next: "review-altair"}, to, admitted)
+	to := factory.Arrival{Station: "review-polaris", Skipped: []factory.Entry{skippedEntry(t, "review-altair")}}
+	_, _, _, err = s.FinishRunAndMove(t.Context(), runID, newEntry(t, factory.KindDone),
+		factory.Finish{Next: "review-altair"}, to, admitted)
 
 	// Then it answers ErrNotFound, the run's entries and G-1's seq are as before, and G-1 stays at implement
 	if !errors.Is(err, ErrNotFound) {
@@ -115,7 +115,7 @@ func TestSettleWait_KeepsNeitherTheEventNorTheSkippedEntryWhenTheRunNoLongerHold
 	lines := entryLines(t, s, runID)
 
 	// When settling it again into review-altair, skipped on to review-polaris
-	to := run.Arrival{Station: "review-polaris", Skipped: []run.Entry{skippedEntry(t, "review-altair")}}
+	to := factory.Arrival{Station: "review-polaris", Skipped: []factory.Entry{skippedEntry(t, "review-altair")}}
 	_, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), to, admitted)
 
 	// Then it answers ErrNotFound, the run's entries and G-1's seq are as before, and G-1 stays at review

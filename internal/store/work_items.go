@@ -8,16 +8,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // InsertWorkItem stores w, and its ticket when it has one, under the next number of its letter and returns that
 // number. The counter and the rows change in one transaction, and a reference is never handed out twice, even after
 // its row is gone or its letter moves to another factory. A second work item for the same tracker and ticket key
 // fails. w.Number is ignored.
-func (s *Store) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, error) {
+func (s *Store) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error) {
 	what := "insert work item in " + w.Repo
 	if w.Ticket != nil {
 		what = fmt.Sprintf("insert work item for %s %s", w.Ticket.Tracker, w.Ticket.Key)
@@ -25,7 +23,7 @@ func (s *Store) InsertWorkItem(ctx context.Context, w workitem.WorkItem) (int, e
 	if w.Letter == "" {
 		return 0, fmt.Errorf("%s: no letter", what)
 	}
-	letter := workitem.NormalLetter(w.Letter)
+	letter := factory.NormalLetter(w.Letter)
 	var originFactory, originStation string
 	if w.Origin != nil {
 		originFactory, originStation = w.Origin.Factory, w.Origin.Station
@@ -134,11 +132,11 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 // SetIssueText stores text as the work item letter-number's issue title and body, for its next run; a queued run is
 // marked as starting from updated issue text. history, when not nil, is added to the work item's history in the same
 // transaction. An unknown work item answers ErrNotFound.
-func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text run.IssueText,
-	history *workitem.HistoryEntry,
+func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text factory.IssueText,
+	history *factory.HistoryEntry,
 ) error {
-	ref := workitem.Ref(letter, number)
-	letter = workitem.NormalLetter(letter)
+	ref := factory.Ref(letter, number)
+	letter = factory.NormalLetter(letter)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("set issue text of %s: %w", ref, err)
@@ -178,12 +176,12 @@ func updateIssueText(ctx context.Context, q *Queries, letter string, number int,
 }
 
 // ListWorkItems returns every work item, newest admission first.
-func (s *Store) ListWorkItems(ctx context.Context) ([]workitem.WorkItem, error) {
+func (s *Store) ListWorkItems(ctx context.Context) ([]factory.WorkItem, error) {
 	rows, err := New(s.reader).ListWorkItems(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list work items: %w", err)
 	}
-	items := make([]workitem.WorkItem, 0, len(rows))
+	items := make([]factory.WorkItem, 0, len(rows))
 	for _, row := range rows {
 		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
@@ -195,34 +193,34 @@ func (s *Store) ListWorkItems(ctx context.Context) ([]workitem.WorkItem, error) 
 }
 
 // WorkItem returns the work item letter-number, or ErrNotFound when there is none.
-func (s *Store) WorkItem(ctx context.Context, letter string, number int) (workitem.WorkItem, error) {
+func (s *Store) WorkItem(ctx context.Context, letter string, number int) (factory.WorkItem, error) {
 	row, err := New(s.reader).GetWorkItemByRef(ctx, GetWorkItemByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
 	if err != nil {
-		return workitem.WorkItem{}, fmt.Errorf("read work item %s: %w", workitem.Ref(letter, number), err)
+		return factory.WorkItem{}, fmt.Errorf("read work item %s: %w", factory.Ref(letter, number), err)
 	}
 	return toWorkItem(row.WorkItem, row.Ticket)
 }
 
 // toWorkItem is row with the ticket queries give as ticketJSON, a JSON object of the tickets row, "" for none.
-func toWorkItem(row WorkItem, ticketJSON string) (workitem.WorkItem, error) {
+func toWorkItem(row WorkItem, ticketJSON string) (factory.WorkItem, error) {
 	t, err := toTicket(ticketJSON)
 	if err != nil {
-		return workitem.WorkItem{}, fmt.Errorf("work item %d: %w", row.ID, err)
+		return factory.WorkItem{}, fmt.Errorf("work item %d: %w", row.ID, err)
 	}
 	created, err := time.Parse(time.RFC3339, row.CreatedAt)
 	if err != nil {
-		return workitem.WorkItem{}, fmt.Errorf("work item %d created_at %q: %w", row.ID, row.CreatedAt, err)
+		return factory.WorkItem{}, fmt.Errorf("work item %d created_at %q: %w", row.ID, row.CreatedAt, err)
 	}
-	var origin *workitem.Origin
+	var origin *factory.Origin
 	if row.OriginFactory.Valid && row.OriginStation.Valid {
-		origin = &workitem.Origin{Factory: row.OriginFactory.String, Station: row.OriginStation.String}
+		origin = &factory.Origin{Factory: row.OriginFactory.String, Station: row.OriginStation.String}
 	}
-	return workitem.WorkItem{
+	return factory.WorkItem{
 		Factory:      row.Factory,
 		Letter:       row.Letter,
 		Number:       int(row.Number),
@@ -252,7 +250,7 @@ type ticketWire struct {
 }
 
 // toTicket decodes the JSON object of a tickets row the queries select as ticket, nil for "".
-func toTicket(ticketJSON string) (*ticket.Ticket, error) {
+func toTicket(ticketJSON string) (*factory.Ticket, error) {
 	if ticketJSON == "" {
 		return nil, nil
 	}
@@ -264,8 +262,8 @@ func toTicket(ticketJSON string) (*ticket.Ticket, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ticket %s created_at %q: %w", wire.Key, wire.CreatedAt, err)
 	}
-	return &ticket.Ticket{
+	return &factory.Ticket{
 		Tracker: wire.Tracker, Key: wire.Key, TrackerID: wire.TrackerID, URL: wire.URL, Title: wire.Title,
-		Text: wire.Text, Author: wire.Author, CreatedAt: created, State: ticket.State(wire.State),
+		Text: wire.Text, Author: wire.Author, CreatedAt: created, State: factory.State(wire.State),
 	}, nil
 }

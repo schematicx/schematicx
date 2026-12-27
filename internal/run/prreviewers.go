@@ -10,15 +10,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // The kinds of a pull request's reviewer.
 const (
-	ReviewerAgent  = "agent"
-	ReviewerApp    = "app"
-	ReviewerPerson = "person"
+	ReviewerAgent  = factory.ReviewerAgent
+	ReviewerApp    = factory.ReviewerApp
+	ReviewerPerson = factory.ReviewerPerson
 )
 
 // KnownReviewer is a reviewer the configuration names: its name there and its GitHub login.
@@ -36,24 +37,15 @@ type ConfiguredReviewers struct {
 
 // The states of a pull request's reviewer: an open request, or what the reviewer's reviews add up to.
 const (
-	ReviewRequested        = "requested"
-	ReviewCommented        = "commented"
-	ReviewChangesRequested = "changes_requested"
-	ReviewApproved         = "approved"
-	ReviewDismissed        = "dismissed"
+	ReviewRequested        = factory.ReviewRequested
+	ReviewCommented        = factory.ReviewCommented
+	ReviewChangesRequested = factory.ReviewChangesRequested
+	ReviewApproved         = factory.ReviewApproved
+	ReviewDismissed        = factory.ReviewDismissed
 )
 
-// PullRequestReview is one reviewer of a pull request and where GitHub says their review stands. Name is an agent's or
-// a configured app's name in the configuration, another app's login without "[bot]", a person's login. At is when the
-// deciding review was submitted, zero for a request, as GitHub does not say when one was made.
-type PullRequestReview struct {
-	Login  string
-	Name   string
-	Kind   string
-	State  string
-	Avatar string
-	At     time.Time
-}
+// PullRequestReview is one reviewer of a pull request and where GitHub says their review stands.
+type PullRequestReview = factory.PullRequestReview
 
 // PullRequestReviews gives one entry for each reviewer of pr, from its requested reviewers and its reviews (oldest
 // first): requested while a request is open, even after an earlier review; else the latest of their approval,

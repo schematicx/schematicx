@@ -8,19 +8,18 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // WorkItemDetail is a work item with its change count, its latest run with that run's entries when it has one, and
 // its agents.
 type WorkItemDetail struct {
-	Item    workitem.WorkItem
+	Item    factory.WorkItem
 	Seq     int64
-	Run     *run.Run
-	Entries []run.Entry
+	Run     *factory.Run
+	Entries []factory.Entry
 	// Agents holds the latest run of each agent, one per visit to a station, in the order the agents first started.
-	Agents []run.Run
+	Agents []factory.Run
 	// PR is the work item's pull request, nil until one is recorded.
 	PR *PullRequest
 	// WaitFor is what the work item is held at its station for, "" when it is not held.
@@ -32,7 +31,7 @@ type WorkItemDetail struct {
 	AskingStation string
 	AskingNumber  int
 	// ReviewAsking is how the reviewer of the work item's hold was asked again, nil when it is not held or was not asked.
-	ReviewAsking *run.ReviewAsking
+	ReviewAsking *factory.ReviewAsking
 }
 
 // PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge,
@@ -44,7 +43,7 @@ type PullRequest struct {
 	Title     string
 	Additions *int
 	Deletions *int
-	Reviews   []run.PullRequestReview
+	Reviews   []factory.PullRequestReview
 }
 
 func workItemPullRequest(row WorkItem, merged bool) (*PullRequest, error) {
@@ -61,7 +60,7 @@ func workItemPullRequest(row WorkItem, merged bool) (*PullRequest, error) {
 	}, nil
 }
 
-// pullRequestReviewJSON is a run.PullRequestReview as pr_reviews stores it, at as UTC RFC 3339 text.
+// pullRequestReviewJSON is a factory.PullRequestReview as pr_reviews stores it, at as UTC RFC 3339 text.
 type pullRequestReviewJSON struct {
 	Login  string `json:"login"`
 	Name   string `json:"name"`
@@ -71,7 +70,7 @@ type pullRequestReviewJSON struct {
 	At     string `json:"at,omitempty"`
 }
 
-func marshalPullRequestReviews(reviews []run.PullRequestReview) (string, error) {
+func marshalPullRequestReviews(reviews []factory.PullRequestReview) (string, error) {
 	stored := make([]pullRequestReviewJSON, 0, len(reviews))
 	for _, rv := range reviews {
 		entry := pullRequestReviewJSON{Login: rv.Login, Name: rv.Name, Kind: rv.Kind, State: rv.State, Avatar: rv.Avatar}
@@ -88,7 +87,7 @@ func marshalPullRequestReviews(reviews []run.PullRequestReview) (string, error) 
 }
 
 // unmarshalPullRequestReviews reads pr_reviews, nil when it was never written.
-func unmarshalPullRequestReviews(text sql.NullString) ([]run.PullRequestReview, error) {
+func unmarshalPullRequestReviews(text sql.NullString) ([]factory.PullRequestReview, error) {
 	if !text.Valid {
 		return nil, nil
 	}
@@ -96,9 +95,9 @@ func unmarshalPullRequestReviews(text sql.NullString) ([]run.PullRequestReview, 
 	if err := json.Unmarshal([]byte(text.String), &stored); err != nil {
 		return nil, fmt.Errorf("decode PR reviews: %w", err)
 	}
-	reviews := make([]run.PullRequestReview, 0, len(stored))
+	reviews := make([]factory.PullRequestReview, 0, len(stored))
 	for _, entry := range stored {
-		rv := run.PullRequestReview{
+		rv := factory.PullRequestReview{
 			Login: entry.Login, Name: entry.Name, Kind: entry.Kind, State: entry.State, Avatar: entry.Avatar,
 		}
 		if entry.At != "" {
@@ -123,7 +122,7 @@ func nullInt(n sql.NullInt64) *int {
 
 // WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none.
 func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (WorkItemDetail, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
@@ -131,7 +130,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	defer func() { _ = tx.Rollback() }()
 	q := New(tx)
 	got, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
@@ -167,7 +166,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: agents: %w", ref, err)
 	}
-	detail.Agents = make([]run.Run, 0, len(agentRows))
+	detail.Agents = make([]factory.Run, 0, len(agentRows))
 	for _, ar := range agentRows {
 		r, err := toRun(ar)
 		if err != nil {
@@ -198,7 +197,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
-	if r.Status == run.Waiting && r.WaitsOnSpawns {
+	if r.Status == factory.RunWaiting && r.WaitsOnSpawns {
 		n, err := q.CountUncollectedSpawns(ctx, runRow.ID)
 		if err != nil {
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: spawns: %w", ref, err)
@@ -210,8 +209,8 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 
 // AgentRun is one agent's latest run with that run's entries.
 type AgentRun struct {
-	Run     run.Run
-	Entries []run.Entry
+	Run     factory.Run
+	Entries []factory.Entry
 }
 
 // AgentRun returns the latest run of agent agentNumber at station of the work item letter-number, with its entries,
@@ -231,14 +230,14 @@ func (s *Store) AgentRun(ctx context.Context, letter string, number int, station
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return AgentRun{}, fmt.Errorf("read agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
+	return AgentRun{}, fmt.Errorf("read agent %s %d of %s: %w", station, agentNumber, factory.Ref(letter, number), err)
 }
 
 func agentRun(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int) (AgentRun,
 	error,
 ) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if err != nil {
 		return AgentRun{}, err
