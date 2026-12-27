@@ -83,14 +83,28 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []ti
 	return s.runner.Tickets, subs, ToolResult{}, true
 }
 
-// subTask is the sub-task of subs numbered number, or tool's refusal when there is none.
+// subTask is the sub-task of subs numbered number, or a refusal when there is none, or when sub-tasks in several repos
+// share the number, as a write to either could reach the wrong one.
 func (s ToolSet) subTask(subs []ticket.Ticket, number int) (ticket.Ticket, ToolResult, bool) {
-	i := slices.IndexFunc(subs, func(sub ticket.Ticket) bool { return keyNumber(sub.Key) == number })
-	if i < 0 {
+	var matches []ticket.Ticket
+	for _, sub := range subs {
+		if keyNumber(sub.Key) == number {
+			matches = append(matches, sub)
+		}
+	}
+	switch len(matches) {
+	case 0:
 		return ticket.Ticket{}, refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", number,
 			keyNumber(s.run.TicketKey))), false
+	case 1:
+		return matches[0], ToolResult{}, true
 	}
-	return subs[i], ToolResult{}, true
+	keys := make([]string, len(matches))
+	for i, sub := range matches {
+		keys[i] = sub.Key
+	}
+	return ticket.Ticket{}, refused(fmt.Sprintf("#%d names several sub-issues of #%d: %s. Nothing is written to any; "+
+		"a person must unlink all but one of them.", number, keyNumber(s.run.TicketKey), strings.Join(keys, ", "))), false
 }
 
 // servedSubTask is subTask, or tool's refusal when the sub-task lives in a repo the factory doesn't serve, which the
@@ -105,6 +119,16 @@ func (s ToolSet) servedSubTask(tool string, subs []ticket.Ticket, number int) (t
 			"so nothing is written there.", tool, number, repo)), false
 	}
 	return sub, ToolResult{}, true
+}
+
+// subTaskName is #<n> for a sub-task in the repo of the work item's ticket, and the whole key for one in another repo.
+func (s ToolSet) subTaskName(key string) string {
+	repo, _ := s.runner.serves(key)
+	ticketRepo, _ := s.runner.serves(s.run.TicketKey)
+	if !strings.EqualFold(repo, ticketRepo) {
+		return key
+	}
+	return "#" + strconv.Itoa(keyNumber(key))
 }
 
 // keyNumber is the number after the last # of a ticket key such as owner/repo#12, 0 when it has none.
@@ -563,16 +587,28 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 		return refusal + "; could not read the work item's branch: " + firstLine(err.Error(), err)
 	}
 	doneLabel := s.subissueDoneLabel()
-	var todo []string
+	var todo, unserved []string
 	for _, sub := range subs {
-		if progressOf(sub, doneLabel, merged) == progressTodo {
-			todo = append(todo, "#"+strconv.Itoa(keyNumber(sub.Key)))
+		if progressOf(sub, doneLabel, merged) != progressTodo {
+			continue
 		}
+		if _, served := s.runner.serves(sub.Key); !served {
+			unserved = append(unserved, sub.Key)
+			continue
+		}
+		todo = append(todo, s.subTaskName(sub.Key))
 	}
-	if len(todo) == 0 {
-		return ""
+	var parts []string
+	if len(todo) > 0 {
+		parts = append(parts, "Sub-issues still to build: "+strings.Join(todo, ", ")+". Build, merge or skip each "+
+			"before finish.")
 	}
-	return "Sub-issues still to build: " + strings.Join(todo, ", ") + ". Build, merge or skip each before finish."
+	if len(unserved) > 0 {
+		parts = append(parts, "Open sub-issues in a repo this factory doesn't serve: "+strings.Join(unserved, ", ")+
+			". No tool writes there: a person must close each or unlink it from #"+
+			strconv.Itoa(keyNumber(s.run.TicketKey))+" before finish.")
+	}
+	return strings.Join(parts, " ")
 }
 
 // Recreates merge_subissue, BuildService.subtaskWorkspace and git.mergeSubtask of the old engine at 723c29a5.

@@ -147,3 +147,105 @@ func TestMergeSubissue_LabelsASubIssueInAnotherServedRepoInItsOwnRepo(t *testing
 		t.Errorf("label calls on #8 (-want +got):\n%s", diff)
 	}
 }
+
+// withTwinOf8 lists an open #8 of acme/other beside gh's #8 of acme/widgets, first when otherFirst.
+func withTwinOf8(gh *subIssuesGitHub, otherFirst bool) {
+	twin := map[string]any{
+		"number": 8, "id": 2008, "title": "Add the other label", "state": "open",
+		"repository_url": "https://api.github.com/repos/acme/other",
+	}
+	if otherFirst {
+		gh.subs = append([]map[string]any{twin}, gh.subs...)
+		return
+	}
+	gh.subs = append(gh.subs, twin)
+}
+
+const twinRefusal = "#8 names several sub-issues of #7: "
+
+func TestSkipSubissue_RefusesANumberThatSubIssuesInTwoServedReposShareWithoutWriting(t *testing.T) {
+	t.Parallel()
+	for _, otherFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "widgets first", true: "other first"}[otherFirst], func(t *testing.T) {
+			t.Parallel()
+
+			// Given issue #7 with open sub-issues acme/widgets#8 and acme/other#8, both in repos the factory serves
+			gh := newSubIssuesGitHub("Add the label")
+			withTwinOf8(gh, otherFirst)
+			f := skipFixture(t, gh)
+			serveOther(t, f)
+			dir := t.TempDir()
+
+			// When the agent skips #8
+			skipSubissueRun(t, f, skipCall(dir, "skip", "skip_subissue", skipArgs(8, "not needed")))
+
+			// Then it is refused naming both, and GitHub gets no write
+			answer := readToolAnswer(t, filepath.Join(dir, "skip"))
+			text := answer.Content[0].Text
+			if !answer.IsError || !strings.Contains(text, twinRefusal) ||
+				!strings.Contains(text, "acme/widgets#8") || !strings.Contains(text, "acme/other#8") {
+				t.Errorf("skip_subissue = %+v, want a refusal naming acme/widgets#8 and acme/other#8", answer)
+			}
+			if writes := writePaths(gh); len(writes) != 0 {
+				t.Errorf("writes = %v, want none", writes)
+			}
+		})
+	}
+}
+
+func TestMergeSubissue_RefusesANumberThatSubIssuesInTwoServedReposShareWithoutMergingOrLabelling(t *testing.T) {
+	t.Parallel()
+	for _, otherFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "widgets first", true: "other first"}[otherFirst], func(t *testing.T) {
+			t.Parallel()
+
+			// Given issue #7 with open sub-issues acme/widgets#8 and acme/other#8, both in repos the factory serves,
+			// and a build agent that merges its implement spawn's branch for #8
+			gh := newSubIssuesGitHub("Add the label")
+			withTwinOf8(gh, otherFirst)
+			f, labels := mergeFixture(t, gh)
+			serveOther(t, f)
+			dir := t.TempDir()
+			mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then the merge is refused naming the shared number, and nothing is merged, labelled or written
+			answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, twinRefusal) {
+				t.Errorf("answer = %+v, want a refusal starting %q", answer, twinRefusal)
+			}
+			if merges := mergesOn(t, f); len(merges) != 0 {
+				t.Errorf("merges on %s = %v, want none", branch, merges)
+			}
+			if got := labelsOn8(labels); len(got) != 0 {
+				t.Errorf("label calls on #8 = %v, want none", got)
+			}
+			if writes := writePaths(gh); len(writes) != 0 {
+				t.Errorf("writes = %v, want none", writes)
+			}
+		})
+	}
+}
+
+func TestFinish_IsRefusedAtABuildStationNamingAnOpenSubIssueInARepoTheFactoryDoesNotServe(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 whose only sub-issue, #8, is open in acme/other, which the factory doesn't serve
+	gh := newSubIssuesGitHub("Add the label")
+	inOther(gh)
+	f := startFixture(t, gh)
+
+	// When the agent calls finish
+	answer := planFinishRun(t, f, "")
+
+	// Then finish is refused, naming acme/other#8 and that a person must close or unlink it
+	want := "Open sub-issues in a repo this factory doesn't serve: acme/other#8. No tool writes there: a person must " +
+		"close each or unlink it from #7 before finish."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("finish = %+v, want the refusal %q", answer, want)
+	}
+}

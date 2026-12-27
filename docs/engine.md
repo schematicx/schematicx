@@ -612,7 +612,9 @@ is stored only; the engine does not run it.
 **Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
 work item has none. When a work item reaches `end` with its PR merged, in a factory with a merge station, whether
 `merge_pr` or a person merged the PR and whether it ends from the merge station or a later one, the engine closes its
-issue and each of its open sub-issues, in the repo each lives in, as completed, and the issue gets `factory:done`. The
+issue and each of its open sub-issues in a repo the factory serves, in the repo each lives in, as completed, and the
+issue gets `factory:done`. A sub-issue in a repo the factory doesn't serve stays open and is logged, as the engine
+writes nothing there. The
 branch is kept. Like the station labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
 
 ## Returning to a resume station
