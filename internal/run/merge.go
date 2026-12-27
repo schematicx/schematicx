@@ -113,11 +113,18 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			"be known whether it changes %s; a person merges it on GitHub", number, pr.ChangedFiles, len(files),
 			repoyaml.Path)), nil
 	}
+	// A known blocker such as a conflict comes before a timed-out hold, so the agent can still take the conflict exit.
+	if blocker := mergeBlocker(pr); blocker != "" && !mergeStateUnknown(pr) {
+		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
+	}
+	if failure, failed, err := s.failIfUpdateUnreported(runCtx, number); failed || err != nil {
+		return failure, err
+	}
 	if mergeStateUnknown(pr) {
 		return s.holdForMergeState(ctx, runCtx, number)
 	}
-	if blocker := mergeBlocker(pr); blocker != "" {
-		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
+	if behind(pr) {
+		return s.updateBranch(ctx, number, pr.HeadSHA)
 	}
 	required, err := s.requiresApproval(runCtx, settings)
 	if err != nil {
@@ -193,7 +200,7 @@ func (s ToolSet) mergeWhenExitAllows(ctx context.Context, number int, head, appr
 	case approvalWanted != "":
 		return s.holdForApproval(ctx, number, approvalWanted), nil
 	case hold.waitFor == WaitPRSettled:
-		return s.holdUntilSettled(ctx, hold.why, "waits for GitHub"), nil
+		return s.holdUntilSettled(ctx, hold.why, checksHoldShort), nil
 	case hold.waitFor != "":
 		return s.holdForRequires(ctx, hold, outcome), nil
 	}
@@ -317,6 +324,10 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub answered the merge with %d %s", answer.Status,
 				strings.TrimSuffix(answer.Message, ".")))
 		}
+		// GitHub's merge state may still predate the base's move, so the next merge_pr starts over with a fresh read.
+		if headOutOfDate(answer) {
+			return s.holdAfterOutOfDate(ctx, number)
+		}
 		refusal = mergeRefused(fmt.Sprintf("pull request #%d was not merged: GitHub refused the merge: %d %s", number,
 			answer.Status, strings.TrimSuffix(answer.Message, ".")))
 		if !baseModified(answer) || attempt == baseModifiedRetries {
@@ -406,6 +417,14 @@ func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer strin
 
 func baseModified(answer github.MergeAnswer) bool {
 	return answer.Status == http.StatusMethodNotAllowed && strings.Contains(answer.Message, "Base branch was modified")
+}
+
+// headOutOfDate reports whether GitHub refused a merge because the base branch's protection wants the head branch up
+// to date with it.
+func headOutOfDate(answer github.MergeAnswer) bool {
+	message := strings.ToLower(answer.Message)
+	return answer.Status == http.StatusMethodNotAllowed &&
+		(strings.Contains(message, "not up to date") || strings.Contains(message, "out of date"))
 }
 
 // IsReview reports whether r, a run at station st, is a review: a run at a review station, but not one on the main line
@@ -529,7 +548,9 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
-	unreported, err := s.runner.unreportedHold(runCtx, runs, s.station.Name)
+	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r Run) bool {
+		return isMergeStateHold(r, s.station.Name) || isOutOfDateHold(r, s.station.Name)
+	})
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -547,14 +568,49 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 		number), mergeStateHoldShort), nil
 }
 
-// unreportedHold reports whether the latest ended main-line run among runs is a hold for an unknown mergeability at
-// station whose wait settled because GitHub never reported it, rather than because GitHub answered.
-func (r *Runner) unreportedHold(ctx context.Context, runs []Run, station string) (bool, error) {
+// outOfDateHoldShort is the finish short of a run held after GitHub refused the merge because the head branch is not
+// up to date. It waits as a merge-state hold does, and is told apart so that such refusals in a row are bounded.
+const outOfDateHoldShort = "waits for merge state after refusal"
+
+func isOutOfDateHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == outOfDateHoldShort
+}
+
+// maxOutOfDateRefusals is how many merges in a row GitHub may refuse as not up to date before merge_pr fails the run,
+// so a merge state GitHub keeps reporting as clean does not start agent runs forever.
+const maxOutOfDateRefusals = 3
+
+// holdAfterOutOfDate holds the work item until GitHub has worked out whether PR number, whose merge it just refused as
+// not up to date, can merge, or fails the run when it refused the last maxOutOfDateRefusals merges in a row too.
+func (s ToolSet) holdAfterOutOfDate(ctx context.Context, number int) (ToolResult, error) {
+	// ctx may be merge_pr's spent time budget; this local read must still run.
+	refusals, err := s.holdsInARow(context.WithoutCancel(ctx), isOutOfDateHold, isMergeStateHold, isChecksHold)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if refusals >= maxOutOfDateRefusals {
+		reason := fmt.Sprintf("GitHub refused to merge pull request #%d as not up to date with its base %d times in "+
+			"a row, though it then reported it could merge", number, refusals+1)
+		box, ok := s.runner.finishBox(s.run.ID)
+		if !ok || !box.fail(reason) {
+			return runEnded, nil
+		}
+		return refused(reason + ", so the run has failed and nothing was merged. Stop now: end your turn without " +
+			"another tool call."), nil
+	}
+	return s.holdUntilSettled(ctx, fmt.Sprintf("GitHub refused to merge pull request #%d as its branch is not up to "+
+		"date with its base; merge_pr reads it afresh once GitHub has worked out whether it can merge", number),
+		outOfDateHoldShort), nil
+}
+
+// unreportedHold reports whether the latest ended main-line run among runs is a hold that isHold accepts whose wait
+// settled because GitHub never reported what it waited for, rather than because GitHub answered.
+func (r *Runner) unreportedHold(ctx context.Context, runs []Run, isHold func(Run) bool) (bool, error) {
 	for _, prev := range slices.Backward(runs) {
 		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
 			continue
 		}
-		if !isMergeStateHold(prev, station) {
+		if !isHold(prev) {
 			return false, nil
 		}
 		entries, err := r.Store.RunEntries(ctx, prev.ID)
@@ -578,6 +634,13 @@ func (r *Runner) unreportedHold(ctx context.Context, runs []Run, station string)
 
 func isMergeStateHold(r Run, station string) bool {
 	return r.Station == station && r.Status == Done && r.Finish.Short == mergeStateHoldShort
+}
+
+// checksHoldShort is the finish short of a run held until the PR's checks are done.
+const checksHoldShort = "waits for GitHub"
+
+func isChecksHold(r Run, station string) bool {
+	return r.Station == station && r.Status == Done && r.Finish.Short == checksHoldShort
 }
 
 // withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the

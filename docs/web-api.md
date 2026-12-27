@@ -283,7 +283,7 @@ be reached the stored text is kept and the run still starts. A work item whose l
 Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A codex agent's `report` call is `{ kind: "report", text }`: its progress sentence. A question the agent asked the person is
 `{ kind: "question", text, at }`: what it asked, and when. The run waits after it until the reply, which is
 `{ kind: "reply", text, at }`: what the person replied, and when. A held work item's run, done, gets one more entry when what it
-waited for happens: `{ kind: "event", event: "merged" | "approved" | "changes_requested" | "threads_open" | "conflict" | "replied" | "issue_updated" | "session_not_resumed" | "skipped" | "no_sub_tasks", pr?, station?, at }`: what
+waited for happens: `{ kind: "event", event: "merged" | "approved" | "changes_requested" | "threads_open" | "conflict" | "replied" | "issue_updated" | "session_not_resumed" | "skipped" | "no_sub_tasks" | "branch_updated" | "settled", pr?, station?, head?, unreported?, at }`: what
 happened, the PR's number for a PR event, and when the engine saw it. A `replied` event at an agent station is instead
 the first entry of the run that resumes the same agent. A `conflict` event ends a hold of `merge_pr` for an approval
 when the PR has conflicts with its base, and leads back to the merge station. An `issue_updated` event, without a PR, is the entry after
@@ -293,7 +293,12 @@ when the PR has conflicts with its base, and leads back to the merge station. An
 the client shows it as "Could not resume the last session; attempting a fresh start". A `no_sub_tasks` event, without a
 PR, is in a run whose tracker answered that it cannot create sub-tasks, once per run; the client shows it as "The tracker
 cannot create sub-tasks". A `skipped` event, with the `station` it names, is in the run whose move passed over that
-station because its skip conditions held.
+station because its skip conditions held. A `branch_updated` event is in
+a run of `merge_pr` that asked GitHub to merge the base into a behind PR's branch, with `head` the head the request was pinned to;
+recorded once GitHub accepted the request, before the new head is seen; the client shows it as "Requested a branch
+update of PR #5 with its base". A `settled` event ends a hold for GitHub to finish with the PR's head, shown as "GitHub
+finished the checks on PR #5"; `unreported: true` says the hold ran out of time before GitHub reported all it waits for (a new head, its merge state,
+checks), shown as "Timed out waiting for GitHub on PR #5".
 
 ## The event stream
 
