@@ -15,13 +15,6 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// The kinds of a pull request's reviewer.
-const (
-	ReviewerAgent  = factory.ReviewerAgent
-	ReviewerApp    = factory.ReviewerApp
-	ReviewerPerson = factory.ReviewerPerson
-)
-
 // KnownReviewer is a reviewer the configuration names: its name there and its GitHub login.
 type KnownReviewer struct {
 	Name  string
@@ -34,18 +27,6 @@ type ConfiguredReviewers struct {
 	Agents []KnownReviewer
 	Apps   []KnownReviewer
 }
-
-// The states of a pull request's reviewer: an open request, or what the reviewer's reviews add up to.
-const (
-	ReviewRequested        = factory.ReviewRequested
-	ReviewCommented        = factory.ReviewCommented
-	ReviewChangesRequested = factory.ReviewChangesRequested
-	ReviewApproved         = factory.ReviewApproved
-	ReviewDismissed        = factory.ReviewDismissed
-)
-
-// PullRequestReview is one reviewer of a pull request and where GitHub says their review stands.
-type PullRequestReview = factory.PullRequestReview
 
 // PullRequestReviews gives one entry for each reviewer of pr, from its requested reviewers and its reviews (oldest
 // first): requested while a request is open, even after an earlier review; else the latest of their approval,

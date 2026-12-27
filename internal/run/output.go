@@ -7,9 +7,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// Usage is the tokens a run's result reports, as the agents' programs report them.
-type Usage = factory.Usage
-
 // OutputEntry is the run entry of what an agent's program printed, made at the output's time.
 func OutputEntry(o agentcli.Output) (factory.Entry, error) {
 	switch o.Kind {

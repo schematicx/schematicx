@@ -17,9 +17,6 @@ type NotAcceptedError struct {
 
 func (e *NotAcceptedError) Error() string { return e.Why }
 
-// NewerReviewError is MoveReviewedHead's refusal when a review other than the one to move is the latest finished.
-type NewerReviewError = factory.NewerReviewError
-
 // AcceptedHead is what AcceptHead moved: the passing review of PR moved from head Old to head New, both with Tree.
 type AcceptedHead struct {
 	PR   int
