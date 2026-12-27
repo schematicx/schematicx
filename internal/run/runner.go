@@ -767,7 +767,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 		return nil
 	}
 	for _, repo := range r.Repos {
-		if out, err := worktree.Git(ctx, repo.Path, "worktree", "prune"); err != nil {
+		if out, err := worktree.Prune(ctx, repo.Path); err != nil {
 			r.Logger.Error("prune worktrees", "clone", repo.Path, "err", err, "output", out)
 		}
 	}
@@ -860,38 +860,47 @@ func (r *Runner) killRunProcesses(ctx context.Context, clone, worktree string, l
 	r.underCloneLock(ctx, clone, log, func() { process.KillProcessesIn(worktree, log) })
 }
 
-// underCloneLock runs cleanup holding the clone's lock. When the lock stays held past WorktreeRemoveLimit, it runs
-// cleanup without it: a leftover worktree or processes are worse than a spawn's read failing. So cleanup can take up to
-// WorktreeRemoveLimit before it starts, on top of its own time.
+// underCloneLock runs cleanup holding the clone's lock, or without it once the lock stays held past
+// WorktreeRemoveLimit.
 func (r *Runner) underCloneLock(ctx context.Context, clone string, log *slog.Logger, cleanup func()) {
-	lockCtx, cancel := r.removeLimitContext(ctx)
-	defer cancel()
-	unlock, err := lockClone(lockCtx, clone)
-	if err != nil {
+	if err := worktree.UnderCloneLock(ctx, clone, r.worktreeRemoveLimit(), cleanup); err != nil {
 		log.Warn("clean up the worktree without the clone's lock", "err", err)
-		cleanup()
-		return
 	}
-	defer unlock()
-	cleanup()
 }
 
 // gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
 // WorktreeRemoveLimit, even after ctx is done, logging a failure.
 func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktreeDir string, log *slog.Logger) {
-	process.KillProcessesIn(worktreeDir, log)
-	limit := r.worktreeRemoveLimit()
-	ctx, cancel := r.removeLimitContext(ctx)
-	defer cancel()
-	out, err := worktree.Git(ctx, clone, "worktree", "remove", "--force", worktreeDir)
+	logCleanup(log, worktree.Remove(ctx, clone, worktreeDir, r.worktreeRemoveLimit(), log))
+}
+
+// revertAdd is worktree.Undo within WorktreeRemoveLimit, logging each step that failed.
+func (r *Runner) revertAdd(ctx context.Context, a worktree.Addition, log *slog.Logger) {
+	logCleanup(log, worktree.Undo(ctx, a, r.worktreeRemoveLimit(), log))
+}
+
+// logCleanup logs each *worktree.StepError err holds, a joined error or one.
+func logCleanup(log *slog.Logger, err error) {
 	if err == nil {
 		return
 	}
-	if ctx.Err() != nil {
-		log.Error("remove worktree: stopped at its time limit", "limit", limit, "err", err, "output", out)
-		return
+	errs := []error{err}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs = joined.Unwrap()
 	}
-	log.Error("remove worktree", "err", err, "output", out)
+	for _, err := range errs {
+		var step *worktree.StepError
+		switch {
+		case !errors.As(err, &step):
+			log.Error("clean up worktree", "err", err)
+		case step.Limit > 0:
+			log.Error(step.Step+": stopped at its time limit", "limit", step.Limit, "err", step.Err, "output", step.Output)
+		case step.Branch != "":
+			log.Error(step.Step, "branch", step.Branch, "err", step.Err, "output", step.Output)
+		default:
+			log.Error(step.Step, "err", step.Err, "output", step.Output)
+		}
+	}
 }
 
 func (r *Runner) maxWorking() int {
@@ -1313,7 +1322,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	// Every visit of the main line uses the same path: claude keeps sessions per working directory, so a return visit
 	// to a context: resume station finds its earlier session only there.
-	worktree := r.worktreePath(ref, spawnRunID)
+	worktreeDir := r.worktreePath(ref, spawnRunID)
 	storeCtx := context.WithoutCancel(ctx)
 	limit := station.TimeLimit
 	if limit <= 0 {
@@ -1330,14 +1339,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	switch {
-	case start.resume != nil && start.resume.inPlace && occupied(worktree):
+	case start.resume != nil && start.resume.inPlace && worktree.Occupied(worktreeDir):
 	case start.spawn != nil:
-		if reason, err := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktree, *start.spawn, writesCode(station),
+		if reason, err := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktreeDir, *start.spawn, writesCode(station),
 			limit, log); reason != "" || err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
 	default:
-		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktree, limit, log); reason != "" ||
+		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktreeDir, limit, log); reason != "" ||
 			err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
@@ -1348,13 +1357,13 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
 		keepsWork := false
 		if start.spawn != nil && writesCode(station) {
-			changed, err := hasChanges(storeCtx, worktree)
+			changed, err := hasChanges(storeCtx, worktreeDir)
 			keepsWork = changed || err != nil
 		}
 		if !box.hasAsked() && !keepsWork {
-			r.removeRunWorktree(ctx, repo.Path, worktree, log)
+			r.removeRunWorktree(ctx, repo.Path, worktreeDir, log)
 		} else {
-			r.killRunProcesses(ctx, repo.Path, worktree, log)
+			r.killRunProcesses(ctx, repo.Path, worktreeDir, log)
 		}
 		r.removeTmpDir(tmpDir, log)
 	}()
@@ -1365,7 +1374,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	// visit's session read an older head, which is no reading of this run's.
 	freshReading := start.resume == nil || start.resume.session == "" || start.resume.fallback != ""
 	if station.IsReviewStation() && freshReading {
-		if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
+		if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
 			return "", nil, err
 		}
 	}
@@ -1385,7 +1394,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
 	t := turn{
-		program: program, provider: provider, dir: worktree, runID: runID, ref: ref, log: log,
+		program: program, provider: provider, dir: worktreeDir, runID: runID, ref: ref, log: log,
 		session: &sessionStore{}, agent: spawnAgent(start.spawn),
 		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
 		env: append(withoutEnv(os.Environ(), append([]string{"TMPDIR"}, r.TokenEnvs...)...),
@@ -1500,7 +1509,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w workitem.WorkItem,
 			t.stdin = prompt + "\n\n" + finishReminder
 			args = codexArgs(r.mcpURL(token), limit, model, "")
 			if station.IsReviewStation() {
-				if err := r.storeCheckoutHead(storeCtx, runID, worktree, log); err != nil {
+				if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
 					return "", nil, err
 				}
 			}
@@ -1561,21 +1570,21 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w work
 	if err != nil {
 		branchExisted = true
 	}
-	if err := r.clearLeftoverFolder(runCtx, clone, worktreeDir, log); err != nil {
+	if err := clearWorktreePath(runCtx, clone, worktreeDir, log); err != nil {
 		log.Error("clear worktree path", "err", err)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil
 		}
 		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), worktree.FirstLine("", err)), nil
 	}
-	added := addition{
-		clone: clone, branch: branch, worktree: worktreeDir, branchExisted: branchExisted,
-		worktreeExisted: occupied(worktreeDir),
+	added := worktree.Addition{
+		Clone: clone, Branch: branch, Worktree: worktreeDir, BranchExisted: branchExisted,
+		WorktreeExisted: worktree.Occupied(worktreeDir),
 	}
-	if out, err := addWorktree(runCtx, clone, branch, worktreeDir, branchMade); err != nil {
+	if out, err := worktree.Add(runCtx, clone, branch, worktreeDir, branchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
-		if !errors.Is(err, errCloneBusy) {
-			r.undoAdd(ctx, added, log)
+		if !errors.Is(err, worktree.ErrCloneBusy) {
+			r.revertAdd(ctx, added, log)
 		}
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil
@@ -1585,7 +1594,7 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w work
 	if !branchMade {
 		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
 			// An unrecorded branch would refuse every retry, so it goes with its worktree.
-			r.undoAdd(ctx, added, log)
+			r.revertAdd(ctx, added, log)
 			return "", err
 		}
 	}
@@ -2020,95 +2029,13 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 	return config.Repo{}, false
 }
 
-// addition is a git worktree add of branch at worktree in clone, with what was there before it.
-type addition struct {
-	clone, branch, worktree string
-	// Unknown counts as existing, so an undo never deletes what may not be the add's own.
-	branchExisted, worktreeExisted bool
-}
-
-// clearLeftoverFolder removes the folder at worktree when git in clone doesn't know it as a worktree, such as one a
-// leftover process recreated, since git worktree add refuses a non-empty path. A registered worktree, and anything
-// at the path that is not a folder, is kept.
-func (r *Runner) clearLeftoverFolder(ctx context.Context, clone, worktreeDir string, log *slog.Logger) error {
-	info, err := os.Lstat(worktreeDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+// clearWorktreePath is worktree.ClearLeftoverFolder, logging a folder it removed.
+func clearWorktreePath(ctx context.Context, clone, worktreeDir string, log *slog.Logger) error {
+	removed, err := worktree.ClearLeftoverFolder(ctx, clone, worktreeDir)
+	if removed {
+		log.Warn("removed a leftover folder at the worktree path", "path", worktreeDir)
 	}
-	if err != nil {
-		return fmt.Errorf("stat worktree path: %w", err)
-	}
-	if !info.IsDir() {
-		return nil
-	}
-	out, err := worktree.Git(ctx, clone, "worktree", "list", "--porcelain")
-	if err != nil {
-		return fmt.Errorf("list worktrees: %s", worktree.FirstLine(out, err))
-	}
-	want := resolvedPath(worktreeDir)
-	for line := range strings.Lines(out) {
-		path, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "worktree ")
-		if ok && resolvedPath(path) == want {
-			return nil
-		}
-	}
-	if err := os.RemoveAll(worktreeDir); err != nil {
-		return fmt.Errorf("remove leftover folder %s: %w", worktreeDir, err)
-	}
-	log.Warn("removed a leftover folder at the worktree path", "path", worktreeDir)
-	return nil
-}
-
-// resolvedPath is path with its symbolic links resolved, or path itself when that fails.
-func resolvedPath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
-	}
-	return filepath.Clean(path)
-}
-
-// occupied reports whether dir holds anything, or may: git worktree add checks out into an empty or missing dir only.
-func occupied(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	return err != nil || len(entries) > 0
-}
-
-// undoAdd removes the worktree folder and the branch a git worktree add made, unless they existed before it, and
-// prunes the worktree's record. Each step runs within WorktreeRemoveLimit, even after ctx is done.
-func (r *Runner) undoAdd(ctx context.Context, a addition, log *slog.Logger) {
-	if _, err := os.Stat(a.worktree); err == nil && !a.worktreeExisted {
-		r.gitRemoveWorktree(ctx, a.clone, a.worktree, log)
-	}
-	if out, err := r.boundedGit(ctx, a.clone, "worktree", "prune"); err != nil {
-		log.Error("prune worktrees", "err", err, "output", out)
-	}
-	if a.branchExisted {
-		return
-	}
-	checkCtx, cancel := r.removeLimitContext(ctx)
-	exists, err := worktree.HasBranch(checkCtx, a.clone, a.branch)
-	cancel()
-	if err != nil || !exists {
-		return
-	}
-	if out, err := r.boundedGit(ctx, a.clone, "branch", "-D", a.branch); err != nil {
-		log.Error("delete branch", "branch", a.branch, "err", err, "output", out)
-	}
-}
-
-// boundedGit runs git in dir within WorktreeRemoveLimit, even after ctx is done.
-func (r *Runner) boundedGit(ctx context.Context, dir string, args ...string) (string, error) {
-	ctx, cancel := r.removeLimitContext(ctx)
-	defer cancel()
-	return worktree.Git(ctx, dir, args...)
-}
-
-// removeLimitContext is ctx without its cancel, ended after WorktreeRemoveLimit.
-func (r *Runner) removeLimitContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), r.worktreeRemoveLimit())
+	return err
 }
 
 func (r *Runner) worktreeRemoveLimit() time.Duration {
@@ -2116,52 +2043,6 @@ func (r *Runner) worktreeRemoveLimit() time.Duration {
 		return DefaultWorktreeRemoveLimit
 	}
 	return r.WorktreeRemoveLimit
-}
-
-// cloneLocks holds a one-slot chan struct{} per clone path, serialising the git calls of addWorktree in that clone.
-var cloneLocks sync.Map
-
-// errCloneBusy is addWorktree's answer when its context ended while another run held the clone: nothing was added.
-var errCloneBusy = errors.New("waited for another run's git calls in the clone")
-
-// lockClone waits for clone's slot in cloneLocks and returns its release, or errCloneBusy when ctx ends first.
-func lockClone(ctx context.Context, clone string) (func(), error) {
-	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	lock, ok := held.(chan struct{})
-	if !ok {
-		panic(fmt.Sprintf("cloneLocks holds %T for %s, want chan struct{}", held, clone))
-	}
-	select {
-	case lock <- struct{}{}:
-		return func() { <-lock }, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("%w: %w", errCloneBusy, context.Cause(ctx))
-	}
-}
-
-// addWorktree checks branch out at worktree. When an earlier run of the work item made the branch, it keeps its
-// commits so a retry goes on from them; else the branch is made new from origin's default branch, fetched first, and
-// git refuses a branch of that name that is already there, as it is not this work item's.
-func addWorktree(ctx context.Context, clone, branch, worktreeDir string, branchMade bool) (string, error) {
-	// Two first visits fetching and adding in one clone at once fail on git's ref locks.
-	unlock, err := lockClone(ctx, clone)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-	if branchMade {
-		if _, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-			return worktree.Git(ctx, clone, "worktree", "add", worktreeDir, branch)
-		}
-	}
-	if out, err := worktree.Git(ctx, clone, "fetch", "--quiet", "origin"); err != nil {
-		return out, err
-	}
-	base, err := worktree.DefaultBranch(ctx, clone)
-	if err != nil {
-		return "", err
-	}
-	return worktree.Git(ctx, clone, "worktree", "add", "-b", branch, worktreeDir, "origin/"+base)
 }
 
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or

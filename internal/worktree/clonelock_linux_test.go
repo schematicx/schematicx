@@ -1,6 +1,6 @@
 //go:build linux
 
-package run
+package worktree
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/worktree"
+	"github.com/schematicx/schematicx/internal/process"
 )
 
 // heldCloneWithSleep makes a clone with a worktree whose lock the test holds and a sleep working inside the worktree.
@@ -20,31 +20,12 @@ import (
 func heldCloneWithSleep(t *testing.T) (clone, worktreeDir string, release func(), exited <-chan struct{}, status *syscall.WaitStatus) {
 	t.Helper()
 	ctx := t.Context()
-	clone = t.TempDir()
+	clone = cloneWithCommit(t)
 	worktreeDir = filepath.Join(t.TempDir(), "G-4")
-	for _, args := range [][]string{
-		{"init", "--quiet"},
-		{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"},
-		{"worktree", "add", "--quiet", "-b", "schematicx/G-4-work", worktreeDir},
-	} {
-		if out, err := worktree.Git(ctx, clone, args...); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+	if out, err := Git(ctx, clone, "worktree", "add", "--quiet", "-b", "schematicx/G-4-work", worktreeDir); err != nil {
+		t.Fatalf("git worktree add: %v\n%s", err, out)
 	}
-	held, _ := cloneLocks.LoadOrStore(clone, make(chan struct{}, 1))
-	lock, ok := held.(chan struct{})
-	if !ok {
-		t.Fatalf("cloneLocks holds %T, want chan struct{}", held)
-	}
-	lock <- struct{}{}
-	released := false
-	release = func() {
-		if !released {
-			released = true
-			<-lock
-		}
-	}
-	t.Cleanup(release)
+	release = holdClone(t, clone)
 	sleep := exec.CommandContext(context.WithoutCancel(ctx), "sleep", "300")
 	sleep.Dir = worktreeDir
 	if err := sleep.Start(); err != nil {
@@ -96,17 +77,17 @@ func assertKilledOnlyAfterRelease(
 	}
 }
 
-func TestKillRunProcesses_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
+func TestUnderCloneLock_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	t.Parallel()
 
 	// Given a sleep in a run's kept worktree, in a clone whose git calls a spawn holds
-	clone, worktree, release, exited, status := heldCloneWithSleep(t)
-	r := &Runner{WorktreeRemoveLimit: time.Minute}
+	clone, worktreeDir, release, exited, status := heldCloneWithSleep(t)
+	log := slog.New(slog.DiscardHandler)
 
-	// When the run's processes are killed
+	// When the run's processes are killed under the clone's lock
 	done := make(chan struct{})
 	go func() {
-		r.killRunProcesses(t.Context(), clone, worktree, slog.New(slog.DiscardHandler))
+		_ = UnderCloneLock(t.Context(), clone, time.Minute, func() { process.KillProcessesIn(worktreeDir, log) })
 		close(done)
 	}()
 
@@ -114,17 +95,18 @@ func TestKillRunProcesses_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	assertKilledOnlyAfterRelease(t, done, exited, status, release)
 }
 
-func TestRemoveRunWorktree_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
+func TestRemove_UnderCloneLockWaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	t.Parallel()
 
 	// Given a sleep in a run's worktree, in a clone whose git calls a spawn holds
-	clone, worktree, release, exited, status := heldCloneWithSleep(t)
-	r := &Runner{WorktreeRemoveLimit: time.Minute}
+	clone, worktreeDir, release, exited, status := heldCloneWithSleep(t)
+	limit := time.Minute
+	log := slog.New(slog.DiscardHandler)
 
-	// When the run's worktree is removed
+	// When the run's worktree is removed under the clone's lock
 	done := make(chan struct{})
 	go func() {
-		r.removeRunWorktree(t.Context(), clone, worktree, slog.New(slog.DiscardHandler))
+		_ = UnderCloneLock(t.Context(), clone, limit, func() { _ = Remove(t.Context(), clone, worktreeDir, limit, log) })
 		close(done)
 	}()
 
