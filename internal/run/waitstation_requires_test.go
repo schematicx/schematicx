@@ -122,3 +122,64 @@ func TestCheckWaits_MovesFromAPRMergedWaitStationOnceThePRMergedAndItsExitsIdent
 		t.Errorf("G-1 at %q, want deploy", d.Item.Station)
 	}
 }
+
+func TestCheckWaits_MovesFromAWaitStationOnceAPersonMergedThePRTheyApprovedOnlyAnEarlierCommitOf(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting at approve, whose exit requires person's approval, alice's approval of old999 only, and PR #12
+	// merged at head abc123
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover}})
+	gh.review("alice", "APPROVED", "old999")
+	gh.merge()
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 moved on to deploy
+	if d := detail(t, f.store); d.Item.Station != "deploy" {
+		t.Errorf("G-1 at %q, want deploy", d.Item.Station)
+	}
+}
+
+func TestCheckWaits_KeepsAWaitStationWaitingAfterAMergeOnAPersonsEarlierApprovalWhileItsExitsIdentityHasNotApproved(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	// Given G-1 waiting at approve, whose exit requires person's and altair's approval, alice's approval of old999
+	// only, no verdict of altair, and PR #12 merged at head abc123
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover, "altair"}})
+	gh.review("alice", "APPROVED", "old999")
+	gh.merge()
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits at approve
+	assertAtApprove(t, f)
+}
+
+func TestCheckWaits_KeepsAWaitStationWaitingAfterAMergeOnAPersonsEarlierApprovalWhileAnotherRequestedChangesEarlier(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	// Given G-1 waiting at approve, whose exit requires person's approval, alice's approval of old999, bob's changes
+	// requested on old999, and PR #12 merged at head abc123
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover}})
+	gh.review("alice", "APPROVED", "old999")
+	gh.review("bob", "CHANGES_REQUESTED", "old999")
+	gh.merge()
+
+	// When the runner checks the waits
+	checkWaits(t, f.runner)
+
+	// Then G-1 still waits at approve
+	assertAtApprove(t, f)
+}

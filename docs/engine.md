@@ -247,10 +247,12 @@ Where each condition is read from:
   does not count. GitHub's copy is not read, so a ruleset that dismisses the approval after a push does not undo it.
 - `approved`, an outside reviewer or `person`: from the PR's reviews on GitHub. An outside reviewer is its login's
   latest approving, requesting-changes or dismissed review; `person` is the latest such review of each login that may
-  start work, other than the token's own and the outside reviewers'. An approval of any commit counts, but a dismissed
-  review is a verdict that approves nothing, so an approval GitHub dismissed counts no more. Changes requested on the
-  head are refused; changes requested on an older commit count as an approval not given yet. While the token's own
-  login cannot be read, `person` is not judged, as a person's approval cannot be told apart from the factory's own.
+  start work, other than the token's own and the outside reviewers'. An outside reviewer's approval of any commit
+  counts; a person's counts only on the PR's head, and one of an earlier commit is missing, with a line saying the
+  approval is needed again, until the PR is merged: a merge by hand is the strongest approval. A dismissed review is
+  a verdict that approves nothing, so an approval GitHub dismissed counts no more. Changes requested on the head are
+  refused; changes requested on an older commit count as an approval not given yet. While the token's own login
+  cannot be read, `person` is not judged, as a person's approval cannot be told apart from the factory's own.
 - `passed`: from the store. The named review station's latest finished review, on the main line or spawned, passed
   when it stored a reviewed head (see "Review gate" under [Merging](#merging)); one that sent the work item back stored
   none. The head it passed is not compared with the PR's head now.
@@ -505,12 +507,12 @@ work item; a failed read of GitHub refuses. The merge itself is pinned to the he
 GitHub refuses it should the head move between the gates and the merge.
 
 A commit pushed after a review no longer stops the merge by itself: a `passed` review counts for the work item, not
-for one commit, and an identity's approval is read from the store, on any commit. Only the approval gate still asks
-for the head: a person's approval there must be of the head commit. A repository that wants every push
-to need a new approval turns on GitHub's
+for one commit, and an identity's or an outside reviewer's approval counts on any commit. A person's approval asks
+for the head: for `person` in `approved` and at the approval gate it must be of the head commit. A repository that
+wants every push to need an outside reviewer's new approval too turns on GitHub's
 [dismiss stale pull request approvals when new commits are pushed](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#dismiss-stale-pull-request-approvals-when-new-commits-are-pushed)
-in its branch protection or ruleset, and names the reviewers whose approval must be fresh in `approved` as outside
-reviewers or `person`: a dismissed approval on GitHub counts no more, so the work item waits for a new one.
+in its branch protection or ruleset: a dismissed approval on GitHub counts no more, so the work item waits for a new
+one.
 
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
 setting says: by origin. Any other work item, or one whose origin sets nothing, follows `review` in the repository's
