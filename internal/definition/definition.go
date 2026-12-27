@@ -39,6 +39,10 @@ type Factory struct {
 	Stations          []Station `yaml:"-"`
 }
 
+// MaxPriority is the largest station priority: the largest integer a JSON number, and so the definition editor, keeps
+// exactly.
+const MaxPriority int64 = 1<<53 - 1
+
 // Station is one stations/<name>.md file: its front matter and the prompt after it.
 type Station struct {
 	Name     string   `yaml:"-"`
@@ -56,6 +60,8 @@ type Station struct {
 	ProviderSet bool          `yaml:"-"`
 	TimeLimit   time.Duration `yaml:"time_limit"`
 	MaxVisits   int           `yaml:"max_visits"`
+	// Priority is a whole number from 0 to MaxPriority, 0 when left out; a waiting visit at a higher one starts first.
+	Priority int `yaml:"priority"`
 	// Skip, when set, passes over the station for a work item a finish sends there while its conditions hold.
 	Skip   *Skip  `yaml:"skip"`
 	Prompt string `yaml:"-"`
@@ -152,6 +158,7 @@ var (
 		"time_limit": nil,
 		"max_visits": nil,
 		"posts_as":   nil,
+		"priority":   nil,
 		"skip": {
 			"when": {"approved": nil, "passed": nil, "threads_answered": nil, "checks_passed": nil},
 			"to":   nil,
@@ -278,6 +285,10 @@ func (r *reader) readStation(file, path string) Station {
 			station.Skip = &Skip{}
 		}
 		r.checkNext(file, mapValue(root, "next"))
+		if priority := mapValue(root, "priority"); priority != nil && priority.ShortTag() == "!!float" {
+			// Decoding a float into an int truncates it without an error.
+			r.add(file, "priority", fmt.Sprintf("priority %s is not a whole number", priority.Value))
+		}
 	}
 	return station
 }
@@ -424,6 +435,12 @@ func (r *reader) checkFactory(rel string, factory Factory) {
 		r.checkSpawns(file, station, factory)
 		r.checkProvider(file, station)
 		r.checkPostsAs(file, station)
+		if station.Priority < 0 {
+			r.add(file, "priority", fmt.Sprintf("priority %d is negative, it is a whole number 0 or higher", station.Priority))
+		}
+		if int64(station.Priority) > MaxPriority {
+			r.add(file, "priority", fmt.Sprintf("priority %d is above the largest, %d", station.Priority, MaxPriority))
+		}
 		keys, requires := conditions(station)
 		for i, key := range keys {
 			r.checkPassed(file, key, requires[i], factory)
