@@ -2,6 +2,7 @@ package run_test
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -449,5 +450,49 @@ func TestRunOnce_ARepliedRunAtARemovedStationDoesNotStopTheOthers(t *testing.T) 
 	}
 	if d.Run == nil || d.Run.Status != run.Done {
 		t.Errorf("G-2 run = %+v, want done", d.Run)
+	}
+}
+
+// breakG2sHandoff gives G-2 a done run at merge whose last event cannot be read, and queues its next run there, so its
+// start fails while its handoff is written.
+func breakG2sHandoff(t *testing.T, f fixture) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	at := now.UTC().Format(time.RFC3339)
+	if _, err := db.ExecContext(t.Context(), `
+INSERT INTO runs (id, work_item_id, status, started_at, ended_at, station, agent_number)
+SELECT 901, id, 'done', ?1, ?1, 'merge', 1 FROM work_items WHERE number = 2;
+INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (901, 1, 'event', '{"event":"conflict","pr":"x"}', ?1);
+INSERT INTO runs (id, work_item_id, status, started_at, station, agent_number)
+SELECT 902, id, 'queued', ?1, 'merge', 2 FROM work_items WHERE number = 2;`, at); err != nil {
+		t.Fatalf("break G-2's handoff: %v", err)
+	}
+}
+
+func TestRunOnce_AFailedStartOfAHigherPriorityVisitDoesNotStopTheOthers(t *testing.T) {
+	t.Parallel()
+
+	// Given max_working 1, G-1 waiting at implement without a priority, and newer G-2 queued at merge with priority 10,
+	// whose start fails as its earlier run's event cannot be read
+	f := newPriorityFixture(t, 10)
+	breakG2sHandoff(t, f)
+	order := orderLoggingClaude(t, f.runner)
+
+	// When the runner runs once
+	err := f.runner.RunOnce(t.Context())
+
+	// Then RunOnce reports G-2's failed start, and G-1 still ran to done
+	if err == nil {
+		t.Error("RunOnce = nil, want G-2's failed start")
+	}
+	if diff := cmp.Diff("start G-1\nend G-1\n", order()); diff != "" {
+		t.Errorf("run order (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done {
+		t.Errorf("G-1 run = %+v, want done", d.Run)
 	}
 }

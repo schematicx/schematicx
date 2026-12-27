@@ -452,12 +452,14 @@ func (r *Runner) RunOnce(ctx context.Context) error {
 // startWaiting starts runs for replied agents, spawners whose spawns have all ended, queued spawns and work items
 // without a run or with a queued one, while fewer than MaxWorking are going. They start highest station priority first,
 // a spawned run with its own station's priority; equal ones in that order of kinds, replies by reply time, spawners and
-// queued spawns by run, visits by work item age. A running agent is never stopped for a higher priority. Each run goes on in runs, reports a failing store to failed and wakes the
-// runner when it ends. left says whether work may be waiting for a free place; the error is only a failing store or ctx
-// ending. While paused, only the work of agents still running starts: their replied spawned runs, collectable spawners
-// and queued spawns; each main-line start goes through Admit, and one it holds does not keep the others from starting.
-// Work held by the pause is not left, as only Resume, which wakes the runner, can start it.
-func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, err error) {
+// queued spawns by run, visits by work item age. A running agent is never stopped for a higher priority. Each run goes
+// on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work may be
+// waiting for a free place; the error is only a failing store or ctx ending. A start that fails does not keep the
+// others from starting; its error is returned after them. While paused, only the work of agents still running starts:
+// their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
+// it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
+// runner, can start it.
+func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
 	}
@@ -471,20 +473,21 @@ func (r *Runner) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 	})
 	for _, w := range starts {
 		if r.workingCount() >= r.maxWorking() {
-			return true, nil
+			return true, startErr
 		}
 		if err := ctx.Err(); err != nil {
-			return true, err
+			return true, errors.Join(startErr, err)
 		}
 		outcome, err := w.start()
 		if err != nil {
-			return true, err
+			startErr = errors.Join(startErr, err)
+			continue
 		}
 		if outcome == turnGoing {
 			left = true
 		}
 	}
-	return left, nil
+	return left, startErr
 }
 
 // startOutcome is what trying a waitingStart gave.
