@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -45,7 +46,8 @@ func newEndServer(t *testing.T, gh endGitHub, withPR bool) oauthClient {
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
-	c.f.runner.Pulls, c.f.runner.IssueReader = client, client
+	c.f.runner.Pulls, c.f.runner.Tickets = client, github.IssueTracker{Client: client}
+	c.f.runner.Definition = definition.Fixed(definition.Definition{})
 	t.Cleanup(c.f.runner.WaitMeasures)
 	runID := startActivityRun(t, c.f, "G", start)
 	if withPR {
@@ -140,7 +142,7 @@ func TestEndWorkItemTool_RefusesWhileARunIsRunningNamingItAndRecordsNothing(t *t
 	c := newOAuthServer(t)
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	c.f.runner.IssueReader = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
+	c.f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
 	startActivityRun(t, c.f, "G", start)
 	token := c.connectWith([]string{"end_work_item"})
 
@@ -169,7 +171,7 @@ func newWaitingEndServer(t *testing.T, park func(f fixture, runID int64)) (c oau
 	c = newOAuthServer(t)
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	c.f.runner.IssueReader = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
+	c.f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
 	park(c.f, startActivityRun(t, c.f, "G", start))
 	return c, c.connectWith([]string{"end_work_item"})
 }

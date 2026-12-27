@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -187,6 +188,16 @@ type StationRun struct {
 	Waiting bool
 	// Issue is the work item's GitHub issue number, 0 when it has none.
 	Issue int
+	// TicketKey is the key of the work item's ticket, "" when it has none.
+	TicketKey string
+}
+
+// ticketKey is t's key, "" when t is nil.
+func ticketKey(t *ticket.Ticket) string {
+	if t == nil {
+		return ""
+	}
+	return t.Key
 }
 
 // spawnAgent is the run's agent when the run is spawned, nil on the main line.
@@ -272,7 +283,7 @@ type ReplyData struct {
 // The kinds of event entry: what a held work item waited for happened, its PR closed while its checks ran, as a
 // retried run's entry after its issue, that the run works from issue text changed on GitHub since the run before, or
 // that the provider could not resume a context: resume station's earlier session or thread, so the run went on in a
-// fresh one.
+// fresh one, or that the work item's tracker answered that it cannot create sub-tasks.
 const (
 	EventMerged            = "merged"
 	EventApproved          = "approved"
@@ -285,6 +296,7 @@ const (
 	EventIssueUpdated      = "issue_updated"
 	EventSkipped           = "skipped"
 	EventSessionNotResumed = "session_not_resumed"
+	EventNoSubTasks        = "no_sub_tasks"
 )
 
 // EventData is an event entry's data: what happened that a held work item waited for, the PR it happened to, if any,

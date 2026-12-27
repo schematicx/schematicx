@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,7 +9,25 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
 )
+
+// subTaskTracker is GitHub's tracker on client, except that the work item's moves between stations are not shown, so
+// the sub-issue tests see only the sub-issue tools' writes.
+type subTaskTracker struct{ github.IssueTracker }
+
+func newSubTaskTracker(client *github.Client) subTaskTracker {
+	return subTaskTracker{github.IssueTracker{Client: client}}
+}
+
+func (tr subTaskTracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
+	if change.To != "" {
+		return nil
+	}
+	return tr.IssueTracker.SetState(ctx, key, change)
+}
 
 // subIssuesGitHub is a fake GitHub holding the sub-issues of acme/widgets#7. A POST to the issues creates the next
 // number from 20 with id 1000 above it; a POST to #7's sub_issues adds the issue with that id. It records each request.
@@ -64,8 +83,8 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
-	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/issues/"):
-		n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/repos/acme/widgets/issues/"))
+	case r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/issues/"):
+		n, _ := strconv.Atoi(r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:])
 		for _, sub := range g.subs {
 			if sub["number"] == n {
 				sub["state"], sub["state_reason"] = in["state"], in["state_reason"]
