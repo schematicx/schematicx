@@ -97,3 +97,6 @@ code { font-family: var(--mono); }
   font: inherit; font-size: 13px; color: var(--t1); cursor: pointer;
 }
 .ov-factory-item:hover { background: var(--pop-hover); }
+
+/* ---- a page with no data yet: loading or can't load */
+.empty.page-waiting { padding-top: 248px; }

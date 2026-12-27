@@ -219,6 +219,33 @@ describe("useFeed", () => {
     expect(result.current).toEqual({ snapshot: snapshot("kept"), signedOut: false, offline: false });
   });
 
+  it("Given a quiet stream that sent no list When the poll returns 500 Then the feed is offline", async () => {
+    // Given a stream that opened but sent no list
+    const { follow } = probing(() => respond(500));
+    const { result } = renderHook(() => useFeed("core", follow));
+
+    // When the poll is refused
+    await settle(() => vi.advanceTimersByTime(6000));
+
+    // Then the feed is offline with no snapshot
+    expect(result.current).toEqual({ snapshot: null, signedOut: false, offline: true });
+  });
+
+  it("Given an offline feed with no list When a later poll returns a snapshot Then it shows the snapshot and is online", async () => {
+    // Given a feed whose first poll was refused
+    const answers = [() => respond(500), () => respond(200, snapshot("fresh"))];
+    const { follow } = probing(() => (answers.length > 1 ? answers.shift()!() : answers[0]!()));
+    const { result } = renderHook(() => useFeed("core", follow));
+    await settle(() => vi.advanceTimersByTime(6000));
+    expect(result.current.offline).toBe(true);
+
+    // When the next poll answers
+    await settle(() => vi.advanceTimersByTime(3000));
+
+    // Then the snapshot shows and the feed is online
+    expect(result.current).toEqual({ snapshot: snapshot("fresh"), signedOut: false, offline: false });
+  });
+
   it("Given a signed out feed When a later poll returns a snapshot Then it replaces the snapshot and clears signedOut", async () => {
     // Given
     const answers = [() => respond(401), () => respond(200, snapshot("fresh"))];

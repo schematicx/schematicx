@@ -284,7 +284,7 @@ test("Given a work item opened from Activity When its banner's Open button is cl
   expect(window.location.hash).toBe("#work-item/w-1/agent/Build/1/back=activity");
 });
 
-test("Given an unreachable server When the list loads Then it shows the offline banner, then the list once the server answers", async () => {
+test("Given an unreachable server When the list loads Then it says it can't load, then shows the list once the server answers", async () => {
   // Given
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   let loads = 0;
@@ -296,14 +296,14 @@ test("Given an unreachable server When the list loads Then it shows the offline 
       return { status: 200, body: { items: ITEMS, repos: ["acme/web"], factoryLabel: "factory:minimal", triggerLabel: "ready", github: { ok: true } } };
     },
   });
-  await screen.findByTestId("offline-banner");
+  await screen.findByTestId("page-failed");
 
   // When
   await advance(POLL_INTERVAL_MS);
 
   // Then
   expect(await screen.findByTestId("issues-list")).toBeTruthy();
-  expect(screen.queryByTestId("offline-banner")).toBeNull();
+  expect(screen.queryByTestId("page-failed")).toBeNull();
 });
 
 test("Given an unreachable server When a work item's page loads Then it shows the item once the server answers", async () => {
@@ -318,14 +318,14 @@ test("Given an unreachable server When a work item's page loads Then it shows th
       return loads === 1 ? "network down" : { status: 200, body: FAILED_ITEM };
     },
   });
-  await screen.findByTestId("offline-banner");
+  await screen.findByTestId("page-failed");
 
   // When
   await advance(POLL_INTERVAL_MS);
 
   // Then
   await waitFor(() => expect(bannerTitle()).toBe("Build stopped"));
-  expect(screen.queryByTestId("offline-banner")).toBeNull();
+  expect(screen.queryByTestId("page-failed")).toBeNull();
 });
 
 test("Given a server answering 503 When the list loads Then it shows the list once the server answers 200", async () => {
@@ -340,7 +340,7 @@ test("Given a server answering 503 When the list loads Then it shows the list on
       return { status: 200, body: { items: ITEMS, repos: ["acme/web"], factoryLabel: "factory:minimal", triggerLabel: "ready", github: { ok: true } } };
     },
   });
-  await screen.findByTestId("offline-banner");
+  await screen.findByTestId("page-failed");
 
   // When
   await advance(POLL_INTERVAL_MS);
@@ -1013,7 +1013,7 @@ test("Given a server answering 503 When the chat loads Then it shows the chat on
   const streams = fakeStreams();
   const loads = renderChat(streams.factory, (n) => (n === 1 ? { status: 503 } : runningItem()));
   await waitFor(() => expect(loads.count).toBe(1));
-  await screen.findByTestId("offline-banner");
+  await screen.findByTestId("page-failed");
 
   // When
   await advance(POLL_INTERVAL_MS);

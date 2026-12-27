@@ -1,0 +1,133 @@
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createSnapshotApi } from "./fixtures/workItemsStreams";
+import { App } from "./App";
+import { LOADING_DELAY_MS } from "./components/PageWaiting";
+import type { StreamFactory } from "./lib/feed";
+import { strictFetch, type Answer, type RouteTable } from "./lib/strictFetch";
+import type { FactoryWire, WorkItemDetailResponse, WorkItemWire } from "./types";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  window.location.hash = "";
+});
+
+const silentStreams: StreamFactory = () => ({ onopen: null, onmessage: null, onerror: null, close: () => {} });
+
+const CORE: FactoryWire = {
+  key: "core", name: "Core", letter: "C", color: "#f80", stations: [{ name: "spec", kind: "agent" }, { name: "build", kind: "agent" }], pendingEdits: [],
+};
+
+const startedAt = "2026-12-01T12:00:00Z";
+
+const ITEM: WorkItemWire = { id: "C-7", issue: 7, title: "Item C-7", repo: "acme/app", factory: "core", station: "build", status: "running", startedAt };
+
+const DETAIL: WorkItemDetailResponse = {
+  ...ITEM,
+  agentNumber: 1,
+  seq: 1,
+  waitingOnSpawns: 0,
+  run: { provider: "claude", startedAt, elapsedSeconds: 60, entries: [] },
+  agents: [{ station: "build", number: 1, status: "running", startedAt, provider: "claude" }],
+};
+
+const MAP = { key: "core", name: "Core", stations: [], lines: [] };
+
+const LISTED: Answer = { status: 200, body: { items: [ITEM], repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github: { ok: true } } };
+
+const ANSWERED: RouteTable = {
+  "GET /api/session": { status: 204 },
+  "GET /api/work-items": LISTED,
+  "GET /api/factories": { status: 200, body: [CORE] },
+  "GET /api/factories/core/map": { status: 200, body: MAP },
+  "GET /api/work-items/C-7": { status: 200, body: DETAIL },
+};
+
+const never = () => new Promise<Answer>(() => {});
+
+function renderAt(hash: string, routes: RouteTable) {
+  window.location.hash = hash;
+  render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
+}
+
+async function advance(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+// Each page with no data yet, the request it waits on, and the title or crumb shown above its message.
+const PAGES: { hash: string; request: string; top: string }[] = [
+  { hash: "#issues", request: "GET /api/work-items", top: "Issues" },
+  { hash: "#prs", request: "GET /api/work-items", top: "Pull requests" },
+  { hash: "#inbox", request: "GET /api/work-items", top: "Inbox" },
+  { hash: "#work-items", request: "GET /api/work-items", top: "Work items" },
+  { hash: "#overview", request: "GET /api/work-items", top: "Overview" },
+  { hash: "#overview", request: "GET /api/factories", top: "Overview" },
+  { hash: "#overview/factory=core", request: "GET /api/factories/core/map", top: "Overview" },
+  { hash: "#work-item/C-7", request: "GET /api/work-items/C-7", top: "Work items" },
+  { hash: "#work-item/C-7/agent=build", request: "GET /api/work-items/C-7", top: "Work items" },
+  { hash: "#work-item/C-7/build/1", request: "GET /api/work-items/C-7", top: "Work items" },
+];
+
+describe.each(PAGES)("$hash waiting on $request", ({ hash, request, top }) => {
+  test("Given the request is never answered When a second passes Then the page says it is loading under its title", async () => {
+    // Given the page's request is never answered
+    renderAt(hash, { ...ANSWERED, [request]: never });
+
+    // When more than the loading delay passes
+    await advance(LOADING_DELAY_MS + 100);
+
+    // Then the loading message shows, with the page's title or breadcrumb
+    expect((await screen.findByTestId("page-loading")).textContent).toBe("Loading…");
+    expect(within(screen.getByTestId("main")).getAllByText(top).length).toBeGreaterThan(0);
+  });
+
+  test("Given the request is answered 500 When the page opens Then it says it can't load and tries again", async () => {
+    // Given the page's request is answered 500
+    renderAt(hash, { ...ANSWERED, [request]: { status: 500 } });
+
+    // When the page opens
+    const message = await screen.findByTestId("page-failed");
+
+    // Then the can't-load message shows, with the page's title or breadcrumb
+    expect(message.textContent).toContain("Can't load this page.");
+    expect(message.getAttribute("role")).toBe("status");
+    expect(within(screen.getByTestId("main")).getAllByText(top).length).toBeGreaterThan(0);
+  });
+});
+
+test("Given the work items answer within a second When the Issues page opens Then it never shows the loading message", async () => {
+  // Given the work items are answered after 500 ms
+  const loadingSeen: boolean[] = [];
+  const observer = new MutationObserver(() => loadingSeen.push(document.querySelector('[data-testid="page-loading"]') !== null));
+  observer.observe(document.body, { childList: true, subtree: true });
+  renderAt("#issues", { ...ANSWERED, "GET /api/work-items": () => new Promise<Answer>((resolve) => setTimeout(() => resolve(LISTED), 500)) });
+
+  // When the answer comes and the loading delay passes
+  await advance(500);
+  await screen.findByTestId("issues-list");
+  await advance(LOADING_DELAY_MS);
+  observer.disconnect();
+
+  // Then the loading message never showed
+  expect(loadingSeen).not.toContain(true);
+  expect(screen.queryByTestId("page-loading")).toBeNull();
+});
+
+test("Given a work item answered 500 When the next try answers 200 Then the page shows the item without a reload", async () => {
+  // Given the work item is answered 500 first, then 200
+  let loads = 0;
+  renderAt("#work-item/C-7", { ...ANSWERED, "GET /api/work-items/C-7": () => (++loads === 1 ? { status: 500 } : { status: 200, body: DETAIL }) });
+  await screen.findByTestId("page-failed");
+
+  // When the page tries again
+  await advance(5000);
+
+  // Then the item shows and the can't-load message is gone
+  expect(await screen.findByTestId("page-ticket")).toBeTruthy();
+  expect(screen.queryByTestId("page-failed")).toBeNull();
+});
