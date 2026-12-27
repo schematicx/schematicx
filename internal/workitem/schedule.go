@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/schedule"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // startDueStations starts one work item for each due tick of each station's schedule on each repo it serves. Recreates
@@ -23,7 +23,7 @@ func (p *Poller) startDueStations(ctx context.Context, def *definition.Definitio
 			if strings.TrimSpace(st.StartsOn.Schedule) == "" {
 				continue
 			}
-			cron, err := schedule.Parse(st.StartsOn.Schedule)
+			cron, err := factory.Parse(st.StartsOn.Schedule)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", st.Name, err))
 				continue
@@ -45,7 +45,7 @@ func (p *Poller) startDueStations(ctx context.Context, def *definition.Definitio
 // tick starts st's work item on repo when its schedule has run since the stored tick. The tick is stored before the
 // item is started, so a failure or restart in between skips that tick rather than starting it twice. It only reads and
 // writes the store, so it can run inside the poller's Admit.
-func (p *Poller) tick(ctx context.Context, f definition.Factory, st definition.Station, cron schedule.Cron,
+func (p *Poller) tick(ctx context.Context, f definition.Factory, st definition.Station, cron factory.Cron,
 	repo string,
 ) error {
 	now := p.now()
