@@ -9,6 +9,8 @@ import (
 )
 
 func TestListWorkItemsTool_AnswersAWorkItemFinishedTowardEndAsDone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose merge run finished toward end, which leaves it at merge, and a client granted the read tools
 	c := newReadToolsServer(t, fakeGitHub{})
 	merge := startActivityRun(t, c.f, "G", start)
@@ -28,6 +30,8 @@ func TestListWorkItemsTool_AnswersAWorkItemFinishedTowardEndAsDone(t *testing.T)
 }
 
 func TestFactoryStatusTool_DoesNotCountAWorkItemFinishedTowardEndAsStalled(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose merge run finished toward end, and a client granted factory_status
 	c := newReadToolsServer(t, fakeGitHub{})
 	merge := startActivityRun(t, c.f, "G", start)
@@ -51,6 +55,8 @@ func TestFactoryStatusTool_DoesNotCountAWorkItemFinishedTowardEndAsStalled(t *te
 }
 
 func TestEndWorkItemTool_LeavesTheWorkItemListedAsDone(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed with its PR #12 merged, and a connection given end_work_item and list_work_items
 	c := newEndServer(t, endGitHub{prState: "closed", prMerged: true, issueState: "open"}, true)
 	token := c.connectWith([]string{"end_work_item", "list_work_items"})

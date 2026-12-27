@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Records the page's first unhandled error; `waitFor(locator, options)` then fails at once with its message instead
-// of sitting out the locator's timeout. Errors thrown before a `waitFor` call count too.
+// Records the page's first unhandled error; `waitFor(locator, options)` and `until(promise)` then fail at once with its
+// message instead of sitting out their timeout. Errors thrown before such a call count too.
 export function watchPageErrors(page) {
   let reject;
   const thrown = new Promise((_, fail) => {
@@ -14,6 +15,7 @@ export function watchPageErrors(page) {
   page.on("pageerror", (error) => reject(new Error(`The page threw: ${error?.message ?? String(error)}`)));
   return {
     waitFor: (locator, options) => Promise.race([locator.waitFor(options), thrown]),
+    until: (promise) => Promise.race([promise, thrown]),
   };
 }
 
@@ -64,21 +66,32 @@ const rootRendered = (page) => page.locator("#root > *").first();
 
 // Opens a fixture page at a state's scene in the theme, on a paused clock at `start`, with animations frozen.
 // With `watchErrors`, a wait on the page fails at once with the page's own error. `gotoHash(hash)` reloads the page at
-// that hash, as the page reads its route only when it loads.
-export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false }) {
+// that hash, as the page reads its route only when it loads. With `showsAddress`, the page marks the address it has
+// built in `data-shown`, and `waitForShown()` waits until that is the current address; the design app follows the hash
+// without a rebuild and has no mark, so without it `waitForShown()` returns at once.
+export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false, showsAddress = false }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
-  await context.addInitScript(themeInitScript(theme));
-  await context.clock.install({ time: start });
-  await context.clock.pauseAt(start + 1000);
-  const page = await context.newPage();
-  const watcher = watchErrors ? watchPageErrors(page) : undefined;
-  const waitForRoot = async () => {
-    const ready = rootRendered(page);
-    await (watcher ? watcher.waitFor(ready, { state: "attached" }) : ready.waitFor({ state: "attached" }));
-    await page.addStyleTag({ content: FREEZE });
-  };
-  await page.goto(liveAddress(url, { scene, world }));
-  await waitForRoot();
+  let page;
+  let watcher;
+  let waitForRoot;
+  try {
+    await context.addInitScript(themeInitScript(theme));
+    await context.clock.install({ time: start });
+    await context.clock.pauseAt(start + 1000);
+    page = await context.newPage();
+    watcher = watchErrors ? watchPageErrors(page) : undefined;
+    waitForRoot = async () => {
+      const ready = rootRendered(page);
+      await (watcher ? watcher.waitFor(ready, { state: "attached" }) : ready.waitFor({ state: "attached" }));
+      await page.addStyleTag({ content: FREEZE });
+    };
+    await page.goto(liveAddress(url, { scene, world }));
+    await waitForRoot();
+  } catch (error) {
+    // The caller gets no context to close, so a page that never opened would hold its context until the browser closes.
+    await context.close();
+    throw error;
+  }
   const gotoHash = async (hash) => {
     const address = new URL(page.url());
     address.hash = hash;
@@ -86,20 +99,33 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
     await page.goto(address.href);
     await waitForRoot();
   };
-  return { context, page, gotoHash };
+  // The address is read on each poll, as the App can move it again while its new page mounts.
+  const waitForShown = async () => {
+    if (!showsAddress) return;
+    const shown = page.waitForFunction(() => document.documentElement.dataset["shown"] === window.location.hash, undefined, { timeout: STEP_WAIT_MS });
+    try {
+      await (watcher ? watcher.until(shown) : shown);
+    } catch (error) {
+      const hash = await page.evaluate(() => window.location.hash);
+      throw new Error(`the fixture page never showed ${hash === "" ? "its address" : hash}: ${String(error?.message ?? error).split("\n")[0]}`, { cause: error });
+    }
+  };
+  return { context, page, gotoHash, waitForShown };
 }
 
 // The target a click, hover, type, wait or gone step acts on; a goto step has none.
 const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover ?? step.wait ?? step.gone));
 
 // A wait or gone step holds the shot until a type step's result is on screen, which can lag the typing under load.
-const STEP_WAIT_MS = 10_000;
+export const STEP_WAIT_MS = 10_000;
 
 // Runs a state's steps on one page. `resolve(name, arg)` gives a step's locator and `goto(hash)` reopens the page there.
-export async function playSteps(steps, resolve, goto) {
+// After a click or goto, `waitForShown()` holds the next step until the page for the new address is built.
+export async function playSteps(steps, resolve, goto, waitForShown) {
   for (const step of steps) {
     if (step.goto !== undefined) {
       await goto(step.goto);
+      await waitForShown();
       continue;
     }
     const target = resolve(stepTarget(step), step.arg);
@@ -107,7 +133,10 @@ export async function playSteps(steps, resolve, goto) {
     else if (step.wait !== undefined) await target.first().waitFor({ state: "visible", timeout: STEP_WAIT_MS });
     else if (step.gone !== undefined) await target.first().waitFor({ state: "detached", timeout: STEP_WAIT_MS });
     else if (step.hover !== undefined) await target.hover();
-    else await target.click();
+    else {
+      await target.click();
+      await waitForShown();
+    }
   }
 }
 
@@ -286,4 +315,36 @@ export function cacheCheckReport({ added, removed, hashChanged }) {
   if (removed.length > 0) lines.push(`  Removed: ${removed.join(", ")}`);
   if (added.length === 0 && removed.length === 0) lines.push("  The dependency list is the same, but the cache hash changed.");
   return { code: 1, lines };
+}
+
+// Runs `run(job, index)` over the jobs with at most `workers` at once and returns the results in the jobs' order. After
+// a job throws no new job starts; once the running ones settle it rejects with the first failed job's error, in input
+// order, so no page is left open behind the rejection.
+export async function runPool(jobs, workers, run) {
+  const results = Array.from({ length: jobs.length });
+  const failures = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length && failures.length === 0) {
+      const index = next++;
+      try {
+        results[index] = await run(jobs[index], index);
+      } catch (error) {
+        failures.push({ index, error });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(workers, jobs.length)) }, worker));
+  if (failures.length > 0) throw failures.reduce((first, failure) => (failure.index < first.index ? failure : first)).error;
+  return results;
+}
+
+export const defaultWorkers = (jobCount) => Math.max(1, Math.min(os.availableParallelism(), jobCount));
+
+// Returns the worker count (undefined when the flag is absent) or throws a one-sentence Error.
+export function parseWorkers(raw) {
+  if (raw === undefined) return undefined;
+  const value = /^\d+$/.test(raw.trim()) ? Number(raw) : Number.NaN;
+  if (!(Number.isSafeInteger(value) && value >= 1)) throw new Error("--workers must be a whole number of 1 or more, such as 4.");
+  return value;
 }

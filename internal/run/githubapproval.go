@@ -22,7 +22,18 @@ const (
 	approvalGiven
 	// approvalChangesAtHead is changes requested on the PR's head, which the factory has to act on.
 	approvalChangesAtHead
+	// approvalOnEarlierCommit is an approval only of commits before the head, where one of the head is needed.
+	approvalOnEarlierCommit
+	// approvalOnEarlierCommitBesideChanges is approvalOnEarlierCommit while changes requested on an earlier commit
+	// stand too, which a merge does not lift.
+	approvalOnEarlierCommitBesideChanges
 )
+
+// missingApproval is a name of approved that has not approved, and of what its reviews say instead.
+type missingApproval struct {
+	name string
+	of   githubApproval
+}
 
 // githubApprovers are the names of approved that approve on GitHub rather than through review_pr: the outside
 // reviewers config.yaml names, and person.
@@ -53,31 +64,34 @@ func (r *Runner) isOutsideReviewer(login string) bool {
 
 // judgeApprovals judges each of names on reviews of a PR whose head is headSHA: an outside reviewer by its login's
 // latest verdict, on any commit, and person by the latest verdicts of the logins trust lets start work but the token's
-// own and the outside reviewers'. It returns the names that have not approved and those that requested changes on the
-// head, each in names' order.
+// own and the outside reviewers', where only an approval of the head counts. It returns the names that have not
+// approved, with what their reviews say instead, and those that requested changes on the head, each in names' order.
 func (r *Runner) judgeApprovals(reviews []github.Review, headSHA string, names []string, trust *github.Trust) (
-	missing, changed []string,
+	missing []missingApproval, changed []string,
 ) {
 	for _, name := range names {
 		counts := func(login string) bool { return strings.EqualFold(login, r.OutsideReviewers[name]) }
-		if name == definition.PersonApprover {
+		onHeadOnly := name == definition.PersonApprover
+		if onHeadOnly {
 			person := r.personApproves(trust)
 			counts = func(login string) bool { return person(login) && !strings.EqualFold(login, trust.TokenLogin()) }
 		}
-		switch approvalOf(reviews, headSHA, counts) {
+		switch of := approvalOf(reviews, headSHA, counts, onHeadOnly); of {
 		case approvalGiven:
 		case approvalChangesAtHead:
 			changed = append(changed, name)
-		case approvalMissing:
-			missing = append(missing, name)
+		case approvalMissing, approvalOnEarlierCommit, approvalOnEarlierCommitBesideChanges:
+			missing = append(missing, missingApproval{name: name, of: of})
 		}
 	}
 	return missing, changed
 }
 
-// approvalOf judges the latest verdict of each login counts passes, as verdictOf does, but an approval of any commit
-// counts and a dismissed review is a verdict that approves nothing, so an approval GitHub dismissed counts no more.
-func approvalOf(reviews []github.Review, headSHA string, counts func(login string) bool) githubApproval {
+// approvalOf judges the latest verdict of each login counts passes, as verdictOf does, but a dismissed review is a
+// verdict that approves nothing, so an approval GitHub dismissed counts no more. An approval of any commit counts,
+// unless onHeadOnly, where one of an earlier commit only is approvalOnEarlierCommit.
+func approvalOf(reviews []github.Review, headSHA string, counts func(login string) bool, onHeadOnly bool,
+) githubApproval {
 	latest := map[string]github.Review{}
 	for _, rv := range reviews {
 		if rv.State != reviewApproved && rv.State != reviewChangesRequested && rv.State != reviewDismissed {
@@ -94,9 +108,14 @@ func approvalOf(reviews []github.Review, headSHA string, counts func(login strin
 			return approvalChangesAtHead
 		case rv.State == reviewChangesRequested:
 			changesEarlier = true
-		case rv.State == reviewApproved:
+		case rv.State == reviewApproved && (!onHeadOnly || rv.CommitID == headSHA):
 			approval = approvalGiven
+		case rv.State == reviewApproved && approval != approvalGiven:
+			approval = approvalOnEarlierCommit
 		}
+	}
+	if changesEarlier && approval == approvalOnEarlierCommit {
+		return approvalOnEarlierCommitBesideChanges
 	}
 	if changesEarlier {
 		return approvalMissing
@@ -113,8 +132,10 @@ func approverName(name string) string {
 }
 
 // unmetGitHubApprovals judges names, of an exit's approved that approve on GitHub, against pr: changed is a line for
-// each that requested changes on its head and missing a line for each that has not approved yet, which the factory
-// waits for rather than acts on. A failed read is a *githubUnreadError or *unknownTokenLoginError error.
+// each that requested changes on its head and missing a line for each that has not approved yet, or approved only an
+// earlier commit where the head's approval is needed, which the factory waits for rather than acts on. On a merged pr
+// an approval of an earlier commit counts, as merging by hand is the strongest approval. A failed read is a
+// *githubUnreadError or *unknownTokenLoginError error.
 func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr prOnGitHub) (changed, missing []string,
 	err error,
 ) {
@@ -139,9 +160,16 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 		changed = append(changed, fmt.Sprintf("- %s requested changes on pull request #%d's head %s", approverName(name),
 			pr.number, pr.head))
 	}
-	for _, name := range missingNames {
-		missing = append(missing, fmt.Sprintf("- %s has not approved pull request #%d on GitHub", approverName(name),
-			pr.number))
+	for _, m := range missingNames {
+		switch {
+		case m.of == approvalOnEarlierCommit && pr.merged:
+		case m.of == approvalOnEarlierCommit || m.of == approvalOnEarlierCommitBesideChanges:
+			missing = append(missing, fmt.Sprintf("- %s approved an earlier commit of pull request #%d, not its head %s: "+
+				"the approval is needed again", approverName(m.name), pr.number, pr.head))
+		default:
+			missing = append(missing, fmt.Sprintf("- %s has not approved pull request #%d on GitHub",
+				approverName(m.name), pr.number))
+		}
 	}
 	return changed, missing, nil
 }

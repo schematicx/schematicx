@@ -3,7 +3,6 @@ package run_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -11,7 +10,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
@@ -44,11 +42,8 @@ func withCloseOut(t *testing.T, f fixture) (*subIssuesGitHub, *fakeLabeler) {
 	t.Helper()
 	gh := newSubIssuesGitHub("Open part", "Closed part")
 	gh.subs[1]["state"], gh.subs[1]["state_reason"] = "closed", "completed"
-	server := httptest.NewServer(gh)
-	t.Cleanup(server.Close)
-	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	labels := &fakeLabeler{}
-	f.runner.Labels = labels
+	labelWith(t, f, labels, gh)
 	return gh, labels
 }
 
@@ -247,26 +242,27 @@ func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
 	}
 }
 
-func TestRunOnce_ClosesAnOpenSubIssueInAnotherRepoInItsOwnRepo(t *testing.T) {
+func TestRunOnce_LeavesOpenASubIssueInAnotherRepo(t *testing.T) {
 	t.Parallel()
+	servedCases(t, func(t *testing.T, served bool) {
+		// Given G-1 at implement with its reviewed open PR #5 in a repo the factory merges without approval, and issue
+		// #7 with an open sub-issue #8 that lives in acme/other
+		f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
+		gh, _ := withCloseOut(t, f)
+		inOther(gh)
+		if served {
+			serveOther(t, f)
+		}
 
-	// Given G-1 at implement with its reviewed open PR #5 in a repo the factory merges without approval, and issue #7
-	// with an open sub-issue #8 that lives in acme/other
-	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	gh, _ := withCloseOut(t, f)
-	gh.subs[0]["repository_url"] = "https://api.github.com/repos/acme/other"
+		// When the agent calls merge_pr, then finish
+		runMergeStation(t, f, "tool merge_pr '{}'\nfinish_ok")
 
-	// When the agent calls merge_pr, then finish
-	runMergeStation(t, f, "tool merge_pr '{}'\nfinish_ok")
-
-	// Then #7 was closed in acme/widgets and #8 in acme/other, and acme/widgets#8 was left alone
-	want := map[string]string{
-		"/repos/acme/widgets/issues/7": "completed",
-		"/repos/acme/other/issues/8":   "completed",
-	}
-	if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
-		t.Errorf("issues closed (-want +got):\n%s", diff)
-	}
+		// Then only #7 was closed, and nothing was closed in acme/other
+		want := map[string]string{"/repos/acme/widgets/issues/7": "completed"}
+		if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
+			t.Errorf("issues closed (-want +got):\n%s", diff)
+		}
+	})
 }
 
 func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t *testing.T) {

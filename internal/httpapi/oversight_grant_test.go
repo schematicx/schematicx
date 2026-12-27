@@ -43,6 +43,8 @@ func grantedAtImplement(t *testing.T, c oauthClient) int {
 }
 
 func TestGrantReviewRoundTool_RetriesAWorkItemFailedAtItsLimitAndRecordsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed with "Implement limit reached", and a connection named "My laptop" given
 	// grant_review_round
 	c := newGrantServer(t, "Implement limit reached")
@@ -73,6 +75,8 @@ func TestGrantReviewRoundTool_RetriesAWorkItemFailedAtItsLimitAndRecordsIt(t *te
 }
 
 func TestGrantReviewRoundTool_RefusesAWorkItemThatFailedForAnotherReasonAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed because claude exited 1, and a connection given grant_review_round
 	c := newGrantServer(t, "claude exited 1")
 	token := c.connectWith([]string{"grant_review_round"})
@@ -97,6 +101,8 @@ func TestGrantReviewRoundTool_RefusesAWorkItemThatFailedForAnotherReasonAndRecor
 }
 
 func TestGrantReviewRoundTool_RefusesAWorkItemWhoseRunIsRunningAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 at implement (max_visits 1) with a running run, and a connection given grant_review_round
 	c := newLimitServer(t)
 	startActivityRun(t, c.f, "G", start)

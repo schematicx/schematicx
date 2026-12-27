@@ -75,6 +75,8 @@ func pullRequestFields(t *testing.T, f fixture) (detail, list map[string]json.Ra
 }
 
 func TestWorkItems_SendTheStoredReviewersOnThePullRequestWithoutAskingGitHub(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1's PR #12 with bob's approval and an open request of the app coderabbitai stored
 	f, gh := withPRReviews(t, []run.PullRequestReview{
 		{
@@ -111,6 +113,7 @@ func TestWorkItems_SendTheStoredReviewersOnThePullRequestWithoutAskingGitHub(t *
 }
 
 func TestWorkItems_LeaveOutReviewsUntilReadAndWithoutReviewers(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		reviews []run.PullRequestReview
@@ -120,6 +123,8 @@ func TestWorkItems_LeaveOutReviewsUntilReadAndWithoutReviewers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			// Given G-1's PR #12 whose reviewers were never read, or read as none
 			f, _ := withPRReviews(t, tt.reviews)
 

@@ -574,6 +574,18 @@ describe("event lines", () => {
     expect(lineTexts(entries)).toEqual([`Could not resume the last session; attempting a fresh start · ${clockTime(at)}`]);
   });
 
+  it("Given a no_sub_tasks event When building Then it reads that the tracker cannot create sub-tasks", () => {
+    // Given
+    seq = 0;
+    const at = new Date(2026, 10, 2, 9, 5).getTime();
+
+    // When
+    const { entries } = transcriptOf([event("event", { kind: "no_sub_tasks" }, at)]);
+
+    // Then
+    expect(lineTexts(entries)).toEqual([`The tracker cannot create sub-tasks · ${clockTime(at)}`]);
+  });
+
   it("Given a skipped event for station review-altair When building Then it reads that the station was skipped", () => {
     // Given
     seq = 0;

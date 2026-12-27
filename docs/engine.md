@@ -78,6 +78,66 @@ Schematicx never handles provider credentials:
 - A new provider adds one page under [docs/providers/](providers/README.md), the way [claude.md](providers/claude.md)
   does, and a link to that page in [docs/providers/README.md](providers/README.md).
 
+## Tickets and trackers
+
+A ticket is the item a work item was admitted from, kept in a tracker. Today the one tracker is GitHub's issues. The
+engine works with every ticket in one common form, and only the tracker's own code (`internal/github`'s
+`IssueTracker`) talks to the tracker; an architecture test fails when other code about tickets calls GitHub's issue
+API.
+
+The common form has these fields:
+
+- `tracker`: which tracker the ticket is in, `github`.
+- `key`: what people read, unique within the tracker: `owner/repo#12` for GitHub.
+- `tracker_id`: the tracker's own id of the ticket, GitHub's issue id; empty when unknown.
+- `url`: where a person opens the ticket.
+- `title` and `text`: as the tracker gave them.
+- `author`: the tracker's name of whoever opened the ticket.
+- `created_at`: when the ticket was opened.
+- `state`: one of the three states below.
+- `labels`: the tracker's labels, which carry the start signals; a stored ticket keeps none.
+
+A ticket is in one of three states: `to_do` (nobody works on it yet), `in_progress` (a factory works on it) and
+`done` (its work has ended, completed or not planned). GitHub shows to do as an open issue and done as a closed one;
+it has no state for in progress, which an open issue shows by its station label alone.
+
+A tracker does these operations:
+
+- **Started**: list a repo's tickets that are not done and carry a start signal, such as GitHub's `factory:<key>`
+  label.
+- **Read**: read one ticket as the tracker has it now.
+- **StartedBy**: name, per start signal of a ticket, whoever last gave it.
+- **SetState**: set a ticket's state on each move of its work item, showing the move the tracker's own way: GitHub
+  moves the station label, takes the trigger label off, and closes or reopens the issue.
+- **CreateSubTask** and **SubTasks**: create a sub-task of a ticket, marked blocked by other sub-tasks, and list a
+  ticket's sub-tasks in the tracker's order.
+- **Comment**: post a comment on a ticket.
+- **AddLabel**: put a label on a ticket, such as a merged sub-task's done label.
+- **List**: list a repo's tickets by state (not done, done or any) and label, newest first, as the agent tool
+  `list_issues` does.
+
+An operation the tracker cannot do answers `ErrUnsupported`, and the work goes on without it: a state the tracker
+cannot show is not set and not logged, and a tool that needs the operation tells the agent the tracker does not
+support it. Text the engine hands a tracker, such as a comment or a sub-task's text, is Markdown, which the tracker
+converts to its own format; GitHub shows it as it is.
+
+Sub-tasks count only in the ticket's own repo, where a number names exactly one; a sub-task in another repo is refused
+by every tool and named by `finish` while it is open (#680 brings them back, with full keys).
+
+Two limits stay for now, until the first tracker that has them (#679): the engine expects a ticket's key to end in a
+number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
+skipped or merged sub-task still counts as pending at `finish`.
+
+The engine keeps no record of the comments it posted. Each skip of a sub-issue posts its reason and then closes the
+sub-issue, so a skip after a person reopened it posts its reason again, even the same one, and a skip tried again after
+the closing failed posts it again too: a double comment is better than a lost one.
+
+A listing such as Started or List may miss a very recent change, so a ticket left out of one is looked for again in the next.
+
+A work item a station's schedule started has no ticket: no ticket is read, no state set and nothing commented.
+
+Pull requests, reviews, checks and merging are not about tickets and stay on GitHub, whatever the tracker.
+
 ## Identities
 
 Everything the factory posts on GitHub comes from the main token, unless a station's `posts_as` names an identity.
@@ -247,10 +307,12 @@ Where each condition is read from:
   does not count. GitHub's copy is not read, so a ruleset that dismisses the approval after a push does not undo it.
 - `approved`, an outside reviewer or `person`: from the PR's reviews on GitHub. An outside reviewer is its login's
   latest approving, requesting-changes or dismissed review; `person` is the latest such review of each login that may
-  start work, other than the token's own and the outside reviewers'. An approval of any commit counts, but a dismissed
-  review is a verdict that approves nothing, so an approval GitHub dismissed counts no more. Changes requested on the
-  head are refused; changes requested on an older commit count as an approval not given yet. While the token's own
-  login cannot be read, `person` is not judged, as a person's approval cannot be told apart from the factory's own.
+  start work, other than the token's own and the outside reviewers'. An outside reviewer's approval of any commit
+  counts; a person's counts only on the PR's head, and one of an earlier commit is missing, with a line saying the
+  approval is needed again, until the PR is merged: a merge by hand is the strongest approval. A dismissed review is
+  a verdict that approves nothing, so an approval GitHub dismissed counts no more. Changes requested on the head are
+  refused; changes requested on an older commit count as an approval not given yet. While the token's own login
+  cannot be read, `person` is not judged, as a person's approval cannot be told apart from the factory's own.
 - `passed`: from the store. The named review station's latest finished review, on the main line or spawned, passed
   when it stored a reviewed head (see "Review gate" under [Merging](#merging)); one that sent the work item back stored
   none. The head it passed is not compared with the PR's head now.
@@ -505,12 +567,12 @@ work item; a failed read of GitHub refuses. The merge itself is pinned to the he
 GitHub refuses it should the head move between the gates and the merge.
 
 A commit pushed after a review no longer stops the merge by itself: a `passed` review counts for the work item, not
-for one commit, and an identity's approval is read from the store, on any commit. Only the approval gate still asks
-for the head: a person's approval there must be of the head commit. A repository that wants every push
-to need a new approval turns on GitHub's
+for one commit, and an identity's or an outside reviewer's approval counts on any commit. A person's approval asks
+for the head: for `person` in `approved` and at the approval gate it must be of the head commit. A repository that
+wants every push to need an outside reviewer's new approval too turns on GitHub's
 [dismiss stale pull request approvals when new commits are pushed](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#dismiss-stale-pull-request-approvals-when-new-commits-are-pushed)
-in its branch protection or ruleset, and names the reviewers whose approval must be fresh in `approved` as outside
-reviewers or `person`: a dismissed approval on GitHub counts no more, so the work item waits for a new one.
+in its branch protection or ruleset: a dismissed approval on GitHub counts no more, so the work item waits for a new
+one.
 
 The factory's own branch update (see "Up-to-date gate") makes a new head, a merge commit of the base into the branch,
 and approvals count on it by the rules above: no approval is carried over. An identity's approval and an outside
@@ -606,8 +668,9 @@ is stored only; the engine does not run it.
 **Close-out at end.** At the merge station, `finish` toward `end` is refused while the PR is not merged, or when the
 work item has none. When a work item reaches `end` with its PR merged, in a factory with a merge station, whether
 `merge_pr` or a person merged the PR and whether it ends from the merge station or a later one, the engine closes its
-issue and each of its open sub-issues, in the repo each lives in, as completed, and the issue gets `factory:done`. The
-branch is kept. Like the station labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
+issue and each of its open sub-issues in the issue's own repo as completed, and the issue gets `factory:done`. A
+sub-issue in another repo stays open and is logged, as the engine writes nothing there. The branch is kept. Like the
+station labels, GitHub only mirrors the store, so a failing call is logged and the move stands.
 
 ## Returning to a resume station
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -45,7 +46,8 @@ func newEndServer(t *testing.T, gh endGitHub, withPR bool) oauthClient {
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
-	c.f.runner.Pulls, c.f.runner.IssueReader = client, client
+	c.f.runner.Pulls, c.f.runner.Tickets = client, github.IssueTracker{Client: client}
+	c.f.runner.Definition = definition.Fixed(definition.Definition{})
 	t.Cleanup(c.f.runner.WaitMeasures)
 	runID := startActivityRun(t, c.f, "G", start)
 	if withPR {
@@ -60,6 +62,8 @@ func newEndServer(t *testing.T, gh endGitHub, withPR bool) oauthClient {
 }
 
 func TestEndWorkItemTool_RefusesNamingTheChecksWhenThePRAndTheIssueAreOpenAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, with its PR #12 open and its issue #7 open, and a connection given end_work_item
 	c := newEndServer(t, endGitHub{prState: "open", issueState: "open"}, true)
 	token := c.connectWith([]string{"end_work_item"})
@@ -81,6 +85,8 @@ func TestEndWorkItemTool_RefusesNamingTheChecksWhenThePRAndTheIssueAreOpenAndRec
 }
 
 func TestEndWorkItemTool_EndsAWorkItemWhosePRIsMergedAndRecordsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, with its PR #12 merged and its issue #7 open, and a connection named "My laptop"
 	// given end_work_item
 	c := newEndServer(t, endGitHub{prState: "closed", prMerged: true, issueState: "open"}, true)
@@ -106,6 +112,8 @@ func TestEndWorkItemTool_EndsAWorkItemWhosePRIsMergedAndRecordsIt(t *testing.T) 
 }
 
 func TestEndWorkItemTool_EndsAWorkItemWithoutAPRWhoseIssueIsClosedAndRecordsIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run failed, with no PR and its issue #7 closed, and a connection named "My laptop" given
 	// end_work_item
 	c := newEndServer(t, endGitHub{issueState: "closed"}, false)
@@ -128,11 +136,13 @@ func TestEndWorkItemTool_EndsAWorkItemWithoutAPRWhoseIssueIsClosedAndRecordsIt(t
 }
 
 func TestEndWorkItemTool_RefusesWhileARunIsRunningNamingItAndRecordsNothing(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 with a running run at implement and its issue #7 closed, and a connection given end_work_item
 	c := newOAuthServer(t)
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	c.f.runner.IssueReader = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
+	c.f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
 	startActivityRun(t, c.f, "G", start)
 	token := c.connectWith([]string{"end_work_item"})
 
@@ -161,12 +171,14 @@ func newWaitingEndServer(t *testing.T, park func(f fixture, runID int64)) (c oau
 	c = newOAuthServer(t)
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	c.f.runner.IssueReader = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
+	c.f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
 	park(c.f, startActivityRun(t, c.f, "G", start))
 	return c, c.connectWith([]string{"end_work_item"})
 }
 
 func TestEndWorkItemTool_AdvisesReplyingToARunWaitingForThePersonRatherThanStoppingIt(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run at implement waits for the person's reply
 	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
 		asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
@@ -186,6 +198,8 @@ func TestEndWorkItemTool_AdvisesReplyingToARunWaitingForThePersonRatherThanStopp
 }
 
 func TestEndWorkItemTool_AdvisesWaitingForTheSpawnsOfARunWaitingOnThem(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run at implement waits for the agents it spawned
 	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
 		if _, err := f.store.ParkRunOnSpawns(t.Context(), runID); err != nil {
@@ -205,6 +219,8 @@ func TestEndWorkItemTool_AdvisesWaitingForTheSpawnsOfARunWaitingOnThem(t *testin
 }
 
 func TestEndWorkItemTool_AdvisesWaitingForARepliedRunToGoOnRatherThanReplyingAgain(t *testing.T) {
+	t.Parallel()
+
 	// Given G-1 whose run at implement has the person's reply and waits for the runner to resume it
 	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
 		asked := entry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)

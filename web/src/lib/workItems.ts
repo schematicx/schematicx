@@ -29,6 +29,7 @@ const EVENT_VERBS = {
 const ISSUE_UPDATED_TEXT = "Issue text updated from GitHub";
 
 const SESSION_NOT_RESUMED_TEXT = "Could not resume the last session; attempting a fresh start";
+const NO_SUB_TASKS_TEXT = "The tracker cannot create sub-tasks";
 
 const SUBISSUE_VERBS = {
   planned: "Planned",
@@ -105,6 +106,8 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
           ? ISSUE_UPDATED_TEXT
           : entry.event === "session_not_resumed"
             ? SESSION_NOT_RESUMED_TEXT
+          : entry.event === "no_sub_tasks"
+            ? NO_SUB_TASKS_TEXT
           : entry.event === "skipped"
             ? skippedText(entry.station ?? "the station")
           : entry.event === "branch_updated"

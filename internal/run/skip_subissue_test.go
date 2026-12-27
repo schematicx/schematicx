@@ -1,17 +1,22 @@
 package run_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/ticket"
+	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
 // skipFixture is a fixture whose station builds through sub-issues and may skip them.
@@ -205,5 +210,122 @@ func TestSkipSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 	if answer := readToolAnswer(t, filepath.Join(dir, "skip")); !answer.IsError ||
 		answer.Content[0].Text != "This work item has no GitHub issue." {
 		t.Errorf("skip_subissue = %+v, want This work item has no GitHub issue.", answer)
+	}
+}
+
+// refusingTracker is the memory tracker, except that it refuses the next refuseComments comments.
+type refusingTracker struct {
+	*trackertest.Memory
+	mu             sync.Mutex
+	refuseComments int
+}
+
+func (tr *refusingTracker) Comment(ctx context.Context, key, markdown string) error {
+	tr.mu.Lock()
+	refuse := tr.refuseComments > 0
+	tr.refuseComments--
+	tr.mu.Unlock()
+	if refuse {
+		return errors.New("comment refused")
+	}
+	return tr.Memory.Comment(ctx, key, markdown)
+}
+
+// memorySkipFixture is skipFixture with its tickets in tr: acme/widgets#7 with the open sub-task #8.
+func memorySkipFixture(t *testing.T, tr *refusingTracker) fixture {
+	t.Helper()
+	f := skipFixture(t, newSubIssuesGitHub())
+	tr.Memory = &trackertest.Memory{}
+	if err := tr.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.PutSubTask("acme/widgets#7",
+		ticket.Ticket{Key: "acme/widgets#8", Title: "Add the label", State: ticket.ToDo}); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.Tickets = tr
+	return f
+}
+
+func TestSkipSubissue_ACommentTheTrackerRefusedIsPostedByTheNextSkip(t *testing.T) {
+	// Given acme/widgets#7 with open sub-task #8 in a tracker that refuses the first comment
+	tracker := &refusingTracker{refuseComments: 1}
+	f := memorySkipFixture(t, tracker)
+	dir := t.TempDir()
+
+	// When the agent skips #8, whose comment is refused, then skips it again
+	skipSubissueRun(t, f,
+		skipCall(dir, "first", "skip_subissue", skipArgs(8, "not needed")),
+		skipCall(dir, "second", "skip_subissue", skipArgs(8, "not needed")))
+
+	// Then the first skip is refused, the second accepted, and #8 got the comment once
+	if first := readToolAnswer(t, filepath.Join(dir, "first")); !first.IsError ||
+		!strings.Contains(first.Content[0].Text, "Could not comment on #8") {
+		t.Fatalf("first skip_subissue = %+v, want it refused at commenting", first)
+	}
+	if second := readToolAnswer(t, filepath.Join(dir, "second")); second.IsError {
+		t.Errorf("second skip_subissue = %+v, want it accepted", second)
+	}
+	want := []string{"Skipped: not needed\n\n<!-- schematicx kind=skip ref=G-1 -->"}
+	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
+		t.Errorf("comments on #8 (-want +got):\n%s", diff)
+	}
+}
+
+func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsItsNewReason(t *testing.T) {
+	// Given acme/widgets#7 with open sub-task #8, which the agent of a failed run skipped with reason A and a person
+	// then reopened
+	tracker := &refusingTracker{}
+	f := memorySkipFixture(t, tracker)
+	dir := t.TempDir()
+	skipSubissueRun(t, f, skipCall(dir, "first", "skip_subissue", skipArgs(8, "covered by #9")), "exit 1")
+	if err := tracker.SetState(t.Context(), "acme/widgets#8", ticket.StateChange{State: ticket.ToDo}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When G-1 is retried and its agent skips #8 again with reason B
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	skipSubissueRun(t, f, skipCall(dir, "second", "skip_subissue", skipArgs(8, "no longer wanted")))
+
+	// Then both skips are accepted, and #8 has both reasons as comments
+	for _, name := range []string{"first", "second"} {
+		if answer := readToolAnswer(t, filepath.Join(dir, name)); answer.IsError {
+			t.Errorf("%s skip_subissue = %+v, want it accepted", name, answer)
+		}
+	}
+	want := []string{
+		"Skipped: covered by #9\n\n<!-- schematicx kind=skip ref=G-1 -->",
+		"Skipped: no longer wanted\n\n<!-- schematicx kind=skip ref=G-1 -->",
+	}
+	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
+		t.Errorf("comments on #8 (-want +got):\n%s", diff)
+	}
+}
+
+func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsTheSameReasonAgain(t *testing.T) {
+	// Given acme/widgets#7 with open sub-task #8, which the agent of a failed run skipped and a person then reopened
+	tracker := &refusingTracker{}
+	f := memorySkipFixture(t, tracker)
+	dir := t.TempDir()
+	skipSubissueRun(t, f, skipCall(dir, "first", "skip_subissue", skipArgs(8, "covered by #9")), "exit 1")
+	if err := tracker.SetState(t.Context(), "acme/widgets#8", ticket.StateChange{State: ticket.ToDo}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When G-1 is retried and its agent skips #8 again with the same reason
+	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	skipSubissueRun(t, f, skipCall(dir, "second", "skip_subissue", skipArgs(8, "covered by #9")))
+
+	// Then #8 has the reason once for each skip
+	want := []string{
+		"Skipped: covered by #9\n\n<!-- schematicx kind=skip ref=G-1 -->",
+		"Skipped: covered by #9\n\n<!-- schematicx kind=skip ref=G-1 -->",
+	}
+	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
+		t.Errorf("comments on #8 (-want +got):\n%s", diff)
 	}
 }

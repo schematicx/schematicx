@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/ticket"
+	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
 func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
@@ -21,7 +24,8 @@ func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
 	}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.SubIssues = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.runner.Tickets = newSubTaskTracker(client)
 	return f
 }
 
@@ -177,3 +181,32 @@ func TestListSubissues_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 }
 
 // startFixture is a fixture whose station builds through sub-issues: it lists list_subissues and start_subissue.
+
+// unlistedTracker is a memory tracker that cannot list sub-tasks.
+type unlistedTracker struct{ *trackertest.Memory }
+
+func (unlistedTracker) SubTasks(_ context.Context, parentKey string) ([]ticket.Ticket, error) {
+	return nil, fmt.Errorf("list the sub-tasks of %s: %w", parentKey, ticket.ErrUnsupported)
+}
+
+func TestListSubissues_AnswersThatTheTrackerCannotListSubTasks(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's ticket acme/widgets#7 in a tracker that cannot list sub-tasks
+	f := newFixture(t, "")
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "list_subissues"}}
+	tracker := &trackertest.Memory{}
+	if err := tracker.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.Tickets = unlistedTracker{tracker}
+
+	// When the agent calls list_subissues
+	answer := listSubissuesRun(t, f, "", "{}")
+
+	// Then it answers that the tracker cannot list sub-tasks
+	want := "list_subissues: the tracker cannot list this work item's sub-tasks; build the work without them."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("list_subissues = %+v, want the error %q", answer, want)
+	}
+}
