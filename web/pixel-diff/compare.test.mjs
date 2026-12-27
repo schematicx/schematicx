@@ -272,12 +272,13 @@ describe("playing steps", () => {
     return { page, resolve };
   };
   const noGoto = async () => assert.fail("no goto step was played");
+  const shownAtOnce = async () => {};
 
   test("Given a played hover step on floor core as the last step When resting the pointer before the screenshot Then floor core stays hovered", async () => {
     // Given
     const { page, resolve } = fakePage();
     const steps = [{ click: "overviewButton" }, { hover: "floor", arg: "core" }];
-    await playSteps(steps, resolve, noGoto);
+    await playSteps(steps, resolve, noGoto, shownAtOnce);
 
     // When
     await restPointer(page, steps, VIEWPORT);
@@ -290,7 +291,7 @@ describe("playing steps", () => {
     // Given
     const { page, resolve } = fakePage();
     const steps = [{ hover: "floor", arg: "core" }, { click: "floor", arg: "bugs" }];
-    await playSteps(steps, resolve, noGoto);
+    await playSteps(steps, resolve, noGoto, shownAtOnce);
 
     // When
     await restPointer(page, steps, VIEWPORT);
@@ -306,7 +307,7 @@ describe("playing steps", () => {
     const steps = [{ goto: "#new" }, { type: "payments", into: "nameInput" }];
 
     // When
-    await playSteps(steps, resolve, async (hash) => opened.push(hash));
+    await playSteps(steps, resolve, async (hash) => opened.push(hash), shownAtOnce);
 
     // Then
     assert.deepEqual({ opened, filled: page.filled }, { opened: ["#new"], filled: { nameInput: "payments" } });
@@ -315,7 +316,7 @@ describe("playing steps", () => {
   // Plays the steps up to the first held wait and returns what that wait is on and what the page shows meanwhile.
   const playUntilHeld = async (steps) => {
     const { page, resolve } = fakePage();
-    const playing = playSteps(steps, resolve, noGoto);
+    const playing = playSteps(steps, resolve, noGoto, shownAtOnce);
     while (page.pending.length === 0) await new Promise(setImmediate);
     const held = { on: page.pending[0].on, hoveredWhileHeld: page.hovered };
     page.pending[0].release();
