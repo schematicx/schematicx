@@ -452,6 +452,24 @@ describe("useFeed", () => {
     expect(result.current.offline).toBe(false);
   });
 
+  it("Given a hidden page whose ask gets no answer When ten seconds pass Then the ask is cancelled before the next one starts", async () => {
+    // Given
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const probe: Probe = (_path, init) => {
+      signals.push(init?.signal);
+      return new Promise<Response>(() => {});
+    };
+    renderHook(() => useFeed("core", (key, events, hidden) => followFactory(key, open, probe, events, hidden)));
+    act(() => hidePage());
+    await settle(() => vi.advanceTimersByTime(30_000));
+
+    // When
+    await settle(() => vi.advanceTimersByTime(10_000));
+
+    // Then
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
+  });
+
   it("Given a hidden page that polls When the page is shown again Then a stream opens and the list is not asked for any more", async () => {
     // Given
     const { follow, served } = probing(() => respond(200, snapshot("polled")));

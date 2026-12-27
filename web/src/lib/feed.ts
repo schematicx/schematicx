@@ -63,7 +63,7 @@ export type EventStreamFactory = (url: string) => EventStream;
 export const browserEventStreams: EventStreamFactory = (url) => new EventSource(url);
 
 /** Asks the server once; the browser's fetch or a fake. */
-export type Probe = (path: string) => Promise<Response>;
+export type Probe = (path: string, init?: RequestInit) => Promise<Response>;
 
 export interface FeedEvents {
   onSnapshot: (snapshot: WorkItemsResponse) => void;
@@ -83,6 +83,7 @@ const RETRY_MS = 3000;
 const QUIET_MS = 6000;
 const POLL_MS = 3000;
 const HIDDEN_POLL_MS = 30_000;
+const HIDDEN_ASK_MS = 10_000;
 
 interface Ask {
   /** Whether the answer may still count; checked again after the body is read. */
@@ -90,10 +91,11 @@ interface Ask {
   onSnapshot: (snapshot: WorkItemsResponse) => void;
   onSignedOut: () => void;
   onFailed: () => void;
+  signal?: AbortSignal;
 }
 
-function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut, onFailed }: Ask) {
-  probe(path)
+function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut, onFailed, signal }: Ask) {
+  probe(path, signal ? { signal } : undefined)
     .then(async (response) => {
       if (!current()) return;
       if (response.status === 401) {
@@ -112,16 +114,23 @@ function askList(probe: Probe, path: string, { current, onSnapshot, onSignedOut,
 const listQuery = (factoryKey: string | undefined) => (factoryKey === undefined ? "" : `?factory=${encodeURIComponent(factoryKey)}`);
 
 // A hidden tab still shows the inbox count in its title, so it keeps that current without holding a connection open.
-// A failed ask is not reported as offline: the next one, or the stream once the page is shown, settles it.
+// A failed ask is not reported as offline: the next one, or the stream once the page is shown, settles it. An ask is
+// cancelled before the next starts, so a slow answer never makes a hidden tab hold more than one connection.
 function pollWhileHidden(query: string, probe: Probe, { onSnapshot, onSignedOut }: FeedEvents): () => void {
   let poller: ReturnType<typeof setTimeout> | undefined;
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  let asking: AbortController | undefined;
   let stopped = false;
   let issued = 0;
   let applied = 0;
   const poll = () => {
     poller = setTimeout(poll, HIDDEN_POLL_MS);
     const mine = ++issued;
+    const ask = new AbortController();
+    asking = ask;
+    limit = setTimeout(() => ask.abort(), HIDDEN_ASK_MS);
     askList(probe, `/api/work-items${query}`, {
+      signal: ask.signal,
       current: () => !stopped && mine > applied,
       onSnapshot: (snapshot) => {
         applied = mine;
@@ -135,6 +144,8 @@ function pollWhileHidden(query: string, probe: Probe, { onSnapshot, onSignedOut 
   return () => {
     stopped = true;
     clearTimeout(poller);
+    clearTimeout(limit);
+    asking?.abort();
   };
 }
 
