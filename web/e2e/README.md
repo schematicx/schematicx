@@ -15,7 +15,8 @@ client's unit tests, the design compare or the Go tests.
 - **Chromium only.** One project, on the same Chromium as `web/pixel-diff`: `@playwright/test` is pinned to exactly the
   `playwright-core` version in `web/pixel-diff/package.json`, so nothing more is downloaded. Move both together.
 - **One test per page.** A new page gets one test: the thinnest path that shows it works end to end with real data.
-  Any further test needs a reason in its PR.
+  Any further test needs a reason in its PR. `many-tabs.spec.mjs` is one: a browser gives one address six HTTP/1.1
+  connections, so it checks that hidden tabs hold none of them and a front tab's pages still load.
 - **No GitHub, no agents.** The engine runs with `GITHUB_TOKEN=not-a-real-token`, a closed local port as
   `HTTPS_PROXY`/`HTTP_PROXY`, and a fake `claude` first on `PATH` that leaves a marker file; the run fails when the
   marker exists. Seed only work items the runner never picks up: ended, failed waiting for Retry, or waiting for a

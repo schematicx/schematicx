@@ -36,6 +36,7 @@ import { buildingFloors, floorSnapshot, issueFloors, issueWorkItems } from "./li
 import { ISSUES_START, issuesHash, issuesRouteFromHash, type IssuesRoute } from "./lib/issues";
 import { POLL_INTERVAL_MS, useAnswer } from "./lib/useAnswer";
 import { useFeed } from "./lib/feed";
+import { usePageVisible } from "./lib/visibility";
 import { buildingHash, overviewHash, overviewRouteFromHash, workItemFromOverviewHash } from "./lib/overviewRoute";
 import { PRS_START, prsHash, prsRouteFromHash } from "./lib/pullRequests";
 import { ACTIVITY_START, activityHash, activityRouteFromHash, useActivity, type ActivityEvent } from "./lib/activity";
@@ -272,18 +273,19 @@ function WorkItem({ api, id, trail, factories }: WorkItemProps) {
   const { answer, offline, reload } = useAnswer(useCallback(() => api.getWorkItem(id), [api, id]), { poll: true });
   const [timelineExpanded, setTimelineExpanded] = useState(false);
   useEscapeTo(trailBack(trail, answer?.kind === "ok" ? answer.item.factory : null));
-  // The issue entry marks the actual start of a queued visit, which can differ from its move time.
-  useEffect(
-    () =>
-      api.subscribeWorkItem(id, {
-        onEvent: (event) =>
-          (event.type === "moved" || event.type === "status" || event.entry.kind === "issue") &&
-          reload(),
-        onOpen: reload,
-        onError: () => {},
-      }),
-    [api, id, reload],
-  );
+  const visible = usePageVisible();
+  // The issue entry marks the actual start of a queued visit, which can differ from its move time. A hidden page holds
+  // no stream, so background tabs leave the browser's connections to the address free; opening again asks again.
+  useEffect(() => {
+    if (!visible) return;
+    return api.subscribeWorkItem(id, {
+      onEvent: (event) =>
+        (event.type === "moved" || event.type === "status" || event.entry.kind === "issue") &&
+        reload(),
+      onOpen: reload,
+      onError: () => {},
+    });
+  }, [api, id, reload, visible]);
   const retry = useCallback(async () => {
     const result = await api.retryItem(id);
     if (result.ok) reload();
@@ -401,8 +403,11 @@ function useLiveWorkItem(api: Api, id: string) {
     }
   }, [api, id]);
 
+  const visible = usePageVisible();
+
+  // A hidden page holds no stream; showing it again opens one, whose open asks for the item again.
   useEffect(() => {
-    if (ended) return;
+    if (ended || !visible) return;
     void refresh();
     return api.subscribeWorkItem(id, {
       onEvent: (event) => dispatch({ type: "event", event }),
@@ -420,7 +425,7 @@ function useLiveWorkItem(api: Api, id: string) {
         setEnded(true);
       },
     });
-  }, [api, id, refresh, ended]);
+  }, [api, id, refresh, ended, visible]);
 
   const running = live.item?.status === "running";
   useEffect(() => {
