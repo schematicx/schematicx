@@ -629,3 +629,66 @@ test("Given a spawner When the stream sends its spawn's message and done Then th
     "done",
   ]);
 });
+
+const SAY = (text: string) => ({ kind: "message", text }) as const;
+const said = (live: { item: { chat: { kind: string; text?: string }[] } | null | undefined }) =>
+  live.item?.chat.filter((entry) => entry.kind === "message").map((entry) => entry.text);
+const answerOf = (texts: string[]) => ({
+  type: "answer" as const,
+  item: toWorkItemDetail({ ...DETAIL, seq: 1 + texts.length, run: { ...DETAIL.run, entries: [...DETAIL.run.entries, ...texts.map(SAY)] } }, "UTC"),
+  seq: 1 + texts.length,
+});
+const eventOf = (seq: number, text: string) => ({ type: "event" as const, event: { type: "entry", seq, entry: SAY(text) } as WorkItemEventWire });
+
+test("Given an answer that holds three entries When the reopened stream sends the last of them again Then it is dropped", () => {
+  // Given
+  const live = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, answerOf(["one", "two", "three"]));
+
+  // When
+  const next = reduceLiveWorkItem(live, eventOf(4, "three"));
+
+  // Then
+  expect([next.seq, next.pending, said(next)]).toEqual([4, [], ["one", "two", "three"]]);
+});
+
+test("Given events applied up to seq 4 When an answer of seq 3 arrives Then it is ignored", () => {
+  // Given
+  const answered = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, answerOf(["one"]));
+  const live = [eventOf(3, "two"), eventOf(4, "three")].reduce(reduceLiveWorkItem, answered);
+
+  // When
+  const next = reduceLiveWorkItem(live, answerOf(["one", "two"]));
+
+  // Then
+  expect([next.seq, said(next)]).toEqual([4, ["one", "two", "three"]]);
+});
+
+test("Given an answer of seq 2 When an event of seq 4 arrives Then it waits in pending until an answer brings seq 3", () => {
+  // Given
+  const live = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, answerOf(["one"]));
+
+  // When
+  const gapped = reduceLiveWorkItem(live, eventOf(4, "three"));
+  const filled = reduceLiveWorkItem(gapped, answerOf(["one", "two"]));
+
+  // Then
+  expect([gapped.seq, gapped.pending.map((e) => e.seq), said(gapped), filled.seq, filled.pending, said(filled)]).toEqual([
+    2,
+    [4],
+    ["one"],
+    4,
+    [],
+    ["one", "two", "three"],
+  ]);
+});
+
+test("Given events from two streams before any answer When the answer covers some of them Then each entry shows once in order", () => {
+  // Given
+  const live = [eventOf(3, "two"), eventOf(4, "three"), eventOf(3, "two"), eventOf(4, "three")].reduce(reduceLiveWorkItem, NO_LIVE_WORK_ITEM);
+
+  // When
+  const next = reduceLiveWorkItem(live, answerOf(["one", "two"]));
+
+  // Then
+  expect([next.seq, next.pending, said(next)]).toEqual([4, [], ["one", "two", "three"]]);
+});
