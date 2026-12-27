@@ -9,9 +9,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // conflictMention is what the prompt of the agent after a hold ended by a conflict says of PR #5.
@@ -24,7 +23,7 @@ func heldAtCheckEvent(t *testing.T, f fixture) map[string]any {
 	if err != nil {
 		t.Fatalf("read the held run: %v", err)
 	}
-	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != run.KindEvent {
+	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != factory.KindEvent {
 		t.Fatalf("held run entries = %+v, want an event entry last", held.Entries)
 	}
 	var data map[string]any
@@ -72,8 +71,8 @@ func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictAndRunsTheSt
 			}
 			want := []visit{
 				heldForApprovals,
-				{Station: "check", Number: 2, Status: run.Done, Outcome: "other", Next: "build"},
-				{Station: "build", Number: 1, Status: run.Done, Next: run.End},
+				{Station: "check", Number: 2, Status: factory.RunDone, Outcome: "other", Next: "build"},
+				{Station: "build", Number: 1, Status: factory.RunDone, Next: factory.End},
 			}
 			if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 				t.Errorf("runs (-want +got):\n%s", diff)
@@ -137,7 +136,7 @@ func TestCheckWaits_KeepsAHoldForApprovalsOnGitHubWhileMergeabilityIsUnknownAndE
 	checkWaits(t, f.runner)
 
 	// Then the first pass left G-1 held with no event entry, and the second ended the hold as conflict
-	if n := len(held.Entries); n > 0 && held.Entries[n-1].Kind == run.KindEvent {
+	if n := len(held.Entries); n > 0 && held.Entries[n-1].Kind == factory.KindEvent {
 		t.Errorf("held run's last entry after the first pass = %+v, want no event entry", held.Entries[n-1])
 	}
 	if diff := cmp.Diff(conflictAt, heldAtCheckEvent(t, f)); diff != "" {
@@ -263,8 +262,8 @@ func TestFinish_RefusesTheSameExitAfterAConflictEndedAnApprovalsHoldSoNoSecondHo
 	}
 	want := []visit{
 		heldForApprovals,
-		{Station: "check", Number: 2, Status: run.Done, Outcome: "other", Next: "build"},
-		{Station: "build", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "check", Number: 2, Status: factory.RunDone, Outcome: "other", Next: "build"},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -320,7 +319,7 @@ func TestFinish_LeavesThroughAnExitWhoseOutsideReviewerApprovedWhileThePRConflic
 	finishDoneOnce(t, f)
 
 	// Then G-1 left check through done
-	want := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{{Station: "check", Number: 1, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -333,7 +332,7 @@ func TestCheckWaits_MovesFromAPersonApprovalWaitStationWhosePersonApprovedWhileT
 	// conflicting with its base
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	waitStationRequiring(f, definition.Requires{Approved: []string{definition.PersonApprover}})
+	waitStationRequiring(f, factory.Requires{Approved: []string{factory.PersonApprover}})
 	gh.review("alice", "APPROVED", "abc123")
 	gh.mu.Lock()
 	gh.conflicting = true
@@ -358,7 +357,7 @@ func TestRetry_TellsTheRetriedAgentAboutTheConflictAfterItsRunHeldForAReplyAndIt
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
 	stations := f.runner.Definition.Current().Factories[0].Stations
-	stations[0].WaitsFor = run.WaitPersonReply
+	stations[0].WaitsFor = factory.WaitPersonReply
 	prompts := promptedClaude(t, f.runner, finishWith("done"), finishWith("other"), "exit 1", finishWith("other"))
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -401,7 +400,7 @@ func TestFinish_HoldsForRunningChecksAnExitRequiringThemAndAnOutsideReviewersApp
 	// on the head, and PR #5 conflicting
 	f := newFixture(t, "")
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
-	githubRequiring(t, f, definition.Requires{ChecksPassed: true, Approved: []string{"coderabbit"}}, gh)
+	githubRequiring(t, f, factory.Requires{ChecksPassed: true, Approved: []string{"coderabbit"}}, gh)
 	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
 	gh.setPull(conflictingPull(false, "dirty"))
@@ -410,7 +409,7 @@ func TestFinish_HoldsForRunningChecksAnExitRequiringThemAndAnOutsideReviewersApp
 	finishDoneOnce(t, f)
 
 	// Then G-1 is held at check for its PR to settle
-	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != run.WaitPRSettled {
-		t.Errorf("G-1 at %q waiting for %q, want held at check for %s", d.Item.Station, d.WaitFor, run.WaitPRSettled)
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != factory.WaitPRSettled {
+		t.Errorf("G-1 at %q waiting for %q, want held at check for %s", d.Item.Station, d.WaitFor, factory.WaitPRSettled)
 	}
 }

@@ -9,11 +9,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates the approval cases of MergeStationTest, MergeOriginTest and RepoPolicyOriginTest of the old engine at
@@ -35,25 +33,25 @@ func ghReview(login, state, commit string) map[string]any {
 // there after a review approved its open PR #5 at its head abc, in a repo the factory may merge whose default branch
 // has repoYAML. The gizmo factory has a station triage whose create_issue has originApproval as its approval setting.
 // alice is trusted and factory-bot is the factory's own login.
-func mergeApprovalFixture(t *testing.T, repoYAML string, origin *workitem.Origin, originApproval string) (fixture,
+func mergeApprovalFixture(t *testing.T, repoYAML string, origin *factory.Origin, originApproval string) (fixture,
 	*mergeGitHub,
 ) {
 	t.Helper()
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": repoYAML}}
-	f := withMergePR(t, newFixtureForItem(t, "", workitem.WorkItem{
+	f := withMergePR(t, newFixtureForItem(t, "", factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: now.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Label the button",
 		Body:    "The save button has no label.",
 		Station: "implement", CreatedAt: now.Add(-time.Minute), Origin: origin,
 	}, nil), gh, "acme/widgets")
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
 	stations := &f.runner.Definition.Current().Factories[0].Stations
-	*stations = append(*stations, definition.Station{
+	*stations = append(*stations, factory.Station{
 		Name: "triage", Prompt: "Triage.", Next: to("implement"),
-		Tools: []definition.Tool{{Name: "create_issue", Settings: definition.ToolSettings{Approval: originApproval}}},
+		Tools: []factory.Tool{{Name: "create_issue", Settings: factory.ToolSettings{Approval: originApproval}}},
 	})
 	reviewedThenQueued(t, f, "abc")
 	return f, gh
@@ -64,12 +62,12 @@ func mergeApprovalFixture(t *testing.T, repoYAML string, origin *workitem.Origin
 func reviewedThenQueued(t *testing.T, f fixture, head string) {
 	t.Helper()
 	stations := &f.runner.Definition.Current().Factories[0].Stations
-	*stations = append(*stations, definition.Station{
-		Name: "review", Prompt: "Review the PR.", Tools: []definition.Tool{{Name: "read_pr"}}, Next: to("implement"),
+	*stations = append(*stations, factory.Station{
+		Name: "review", Prompt: "Review the PR.", Tools: []factory.Tool{{Name: "read_pr"}}, Next: to("implement"),
 	})
 	setStation(t, f, "review")
 	at := now.Add(-time.Hour)
-	start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, at)
+	start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,12 +75,12 @@ func reviewedThenQueued(t *testing.T, f fixture, head string) {
 	if err != nil {
 		t.Fatalf("start review: %v", err)
 	}
-	done, err := run.NewEntry(run.KindDone, map[string]string{}, at.Add(time.Minute))
+	done, err := run.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: "implement", ReviewedHead: head}
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next},
+	finish := factory.Finish{Summary: "Reviewed.", Short: "reviewed", Next: "implement", ReviewedHead: head}
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next},
 		at.Add(time.Minute)); err != nil {
 		t.Fatalf("finish review: %v", err)
 	}
@@ -122,7 +120,7 @@ func TestMergePR_MergesOnlyWithATrustedApprovalOfTheCurrentHead(t *testing.T) {
 			if answer.IsError || answer.Content[0].Text != approvalHold {
 				t.Errorf("answer = %+v, want %q", answer, approvalHold)
 			}
-			if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+			if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval || d.Item.Station != "implement" {
 				t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
 			}
 			if asked := gh.mergesAsked(); len(asked) != 0 {
@@ -155,11 +153,11 @@ func TestMergePR_RefusesAPRATrustedPersonRequestedChangesOn(t *testing.T) {
 func TestMergePR_LetsTheOriginStationsApprovalSettingDecideOverTheRepos(t *testing.T) {
 	t.Parallel()
 
-	triage := &workitem.Origin{Factory: "gizmo", Station: "triage"}
+	triage := &factory.Origin{Factory: "gizmo", Station: "triage"}
 	tests := []struct {
 		name     string
 		repoYAML string
-		origin   *workitem.Origin
+		origin   *factory.Origin
 		approval string
 		held     bool
 	}{
@@ -182,7 +180,7 @@ func TestMergePR_LetsTheOriginStationsApprovalSettingDecideOverTheRepos(t *testi
 
 			// Then G-1 is held for person_approval with nothing merged when approval is required, else it merged
 			d := detail(t, f.store)
-			if held := d.WaitFor == run.WaitPersonApproval; held != tt.held {
+			if held := d.WaitFor == factory.WaitPersonApproval; held != tt.held {
 				t.Errorf("G-1 waits for %q, want held %t", d.WaitFor, tt.held)
 			}
 			if merged := len(gh.mergesAsked()) == 1; merged == tt.held {
@@ -240,7 +238,7 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedPer
 
 	// Then the held run ended with the changes_requested event of PR #5 and led back to implement under a second
 	// agent, whose merge_pr is refused for the requested changes
-	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != run.KindEvent {
+	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != factory.KindEvent {
 		t.Fatalf("held run entries = %+v, want an event entry last", held.Entries)
 	}
 	var data map[string]any
@@ -358,7 +356,7 @@ func TestMergePR_RefusesAnUnapprovedPRWithAThreadATrustedReviewerLeftOpen(t *tes
 	if asked := gh.mergesAsked(); len(asked) != 0 {
 		t.Errorf("merges asked = %v, want none", asked)
 	}
-	if d := detail(t, f.store); d.WaitFor == run.WaitPersonApproval {
+	if d := detail(t, f.store); d.WaitFor == factory.WaitPersonApproval {
 		t.Errorf("G-1 waits for %q, want it not held for person_approval", d.WaitFor)
 	}
 }
@@ -467,7 +465,7 @@ func heldEvent(t *testing.T, f fixture) map[string]any {
 	if err != nil {
 		t.Fatalf("read the held run: %v", err)
 	}
-	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != run.KindEvent {
+	if len(held.Entries) == 0 || held.Entries[len(held.Entries)-1].Kind != factory.KindEvent {
 		t.Fatalf("held run entries = %+v, want an event entry last", held.Entries)
 	}
 	var data map[string]any
@@ -542,7 +540,7 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWithoutAThreadLeftToAnswer(t *testing
 
 			// Then G-1 is still held at implement for the approval, with no new visit
 			d := detail(t, f.store)
-			if d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+			if d.Item.Station != "implement" || d.WaitFor != factory.WaitPersonApproval {
 				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
 			}
 			if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
@@ -593,7 +591,7 @@ func TestCheckWaits_KeepsAnApprovedPRHeldWhenTheReviewThreadsCannotBeRead(t *tes
 
 	// Then G-1 is still held at implement for the approval, with no new visit
 	d := detail(t, f.store)
-	if d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+	if d.Item.Station != "implement" || d.WaitFor != factory.WaitPersonApproval {
 		t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station, d.WaitFor)
 	}
 	if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
@@ -702,7 +700,7 @@ func TestCheckWaits_DoesNotSettleAsThreadsOpenOnAThreadTheFactoryAnsweredUntilTh
 
 			// Then G-1 stays held while the answer is last, and the hold settles as threads_open once alice replied
 			if !tt.open {
-				if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+				if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
 					t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
 				}
 				return
@@ -742,7 +740,7 @@ func TestMergePR_HoldsForApprovalWhenATrustedPersonRequestedChangesOnlyOnAnOlder
 	if answer.IsError || answer.Content[0].Text != staleChangesHold {
 		t.Errorf("answer = %+v, want %q", answer, staleChangesHold)
 	}
-	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval || d.Item.Station != "implement" {
 		t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
 	}
 	if implement := implementVisits(t, f); len(implement) != 1 {
@@ -764,7 +762,7 @@ func TestCheckWaits_KeepsAPRHeldOnChangesRequestedOnAnOlderCommitWhileNoNewRevie
 	checkWaits(t, f.runner)
 
 	// Then G-1 still waits for person_approval with no event entry, no new visit, and nothing merged
-	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval || d.Item.Station != "implement" {
 		t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
 	}
 	held, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
@@ -772,7 +770,7 @@ func TestCheckWaits_KeepsAPRHeldOnChangesRequestedOnAnOlderCommitWhileNoNewRevie
 		t.Fatalf("read the held run: %v", err)
 	}
 	for _, e := range held.Entries {
-		if e.Kind == run.KindEvent {
+		if e.Kind == factory.KindEvent {
 			t.Errorf("held run has the event entry %s, want none", e.Data)
 		}
 	}
@@ -883,7 +881,7 @@ func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t 
 			checkWaits(t, f.runner)
 
 			// Then G-1 stays held for the approval
-			if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+			if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
 				t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
 			}
 		})
@@ -916,7 +914,7 @@ func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnReviewWhenTheKeptLoginR
 			checkWaits(t, f.runner)
 
 			// Then G-1 stays held at implement for the approval
-			if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPersonApproval {
+			if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPersonApproval {
 				t.Errorf("G-1 at %q waiting for %q, want implement waiting for person_approval", d.Item.Station,
 					d.WaitFor)
 			}
@@ -965,7 +963,7 @@ func TestCheckWaits_KeepsAHoldForApprovalOnAnIdentitysApprovalAndReleasesItOnAPe
 	checkWaits(t, f.runner)
 
 	// Then G-1 still waits for person_approval after the identity's approval, and the hold settles once alice approved
-	if waitAfterIdentity != run.WaitPersonApproval {
+	if waitAfterIdentity != factory.WaitPersonApproval {
 		t.Errorf("G-1 waits for %q after the identity's approval, want person_approval", waitAfterIdentity)
 	}
 	if event := heldEvent(t, f)["event"]; event != "approved" {
@@ -999,7 +997,7 @@ func TestCheckWaits_SettlesAsThreadsOpenOnAnIdentitysUnmarkedReviewCommentButNot
 
 			// Then the hold settles as threads_open on the unmarked comment and stays on the marked one
 			if !tt.open {
-				if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
+				if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
 					t.Errorf("G-1 waits for %q, want person_approval", d.WaitFor)
 				}
 				return

@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -32,7 +32,7 @@ func (g movingHeadGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // movedHeadFixture is G-1 with PR #5 open at abc, mergeable without approval, its head in the returned file.
-func movedHeadFixture(t *testing.T, stations ...definition.Station) (fixture, *mergeGitHub, string) {
+func movedHeadFixture(t *testing.T, stations ...factory.Station) (fixture, *mergeGitHub, string) {
 	t.Helper()
 	headFile := filepath.Join(t.TempDir(), "head")
 	if err := os.WriteFile(headFile, []byte("abc\n"), 0o600); err != nil {
@@ -48,23 +48,23 @@ func movedHeadFixture(t *testing.T, stations ...definition.Station) (fixture, *m
 	return f, gh, headFile
 }
 
-var mergeStation = definition.Station{
-	Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}},
-	Next: definition.Next{Station: run.End, Requires: mergeConditions()},
+var mergeStation = factory.Station{
+	Name: "merge", Tools: []factory.Tool{{Name: "merge_pr"}},
+	Next: factory.Next{Station: factory.End, Requires: mergeConditions()},
 }
 
 // withMainLineReviewBeforeMerge is movedHeadFixture with G-1 at review, whose pass leads to merge and changes to build.
 func withMainLineReviewBeforeMerge(t *testing.T) (fixture, *mergeGitHub, string) {
 	t.Helper()
-	return movedHeadFixture(t, reviewStation("merge", "build"), mergeStation, station("build", to(run.End)))
+	return movedHeadFixture(t, reviewStation("merge", "build"), mergeStation, station("build", to(factory.End)))
 }
 
 // withSpawnedReviewBeforeMerge is movedHeadFixture with G-1 at build, which may spawn at review and leads to merge.
 func withSpawnedReviewBeforeMerge(t *testing.T) (fixture, *mergeGitHub, string) {
 	t.Helper()
 	return movedHeadFixture(t,
-		definition.Station{Name: "build", Next: to("merge"), Spawns: []string{"review"}},
-		reviewStation(run.End, "build"),
+		factory.Station{Name: "build", Next: to("merge"), Spawns: []string{"review"}},
+		reviewStation(factory.End, "build"),
 		mergeStation,
 	)
 }

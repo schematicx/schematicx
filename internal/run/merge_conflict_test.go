@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // conflictingPull is PR #5 as mergePull has it, but with GitHub's mergeable and mergeable_state set to the given values.
@@ -121,7 +121,7 @@ func TestCheckWaits_KeepsAPRHeldWhileItsMergeabilityIsUnknownAndSettlesAsConflic
 	checkWaits(t, f.runner)
 
 	// Then the first pass left G-1 held with no event entry and no new visit, and the second ended the hold as conflict
-	if n := len(held.Entries); n > 0 && held.Entries[n-1].Kind == run.KindEvent {
+	if n := len(held.Entries); n > 0 && held.Entries[n-1].Kind == factory.KindEvent {
 		t.Errorf("held run's last entry after the first pass = %+v, want no event entry", held.Entries[n-1])
 	}
 	if diff := cmp.Diff(before, visitsWhileUnknown); diff != "" {

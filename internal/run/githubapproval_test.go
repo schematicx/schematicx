@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
@@ -21,20 +21,20 @@ const coderabbitLogin = "coderabbitai[bot]"
 // lists alice, the identity login altair-bot and coderabbit's login.
 func approvalsRequiring(t *testing.T, f fixture, gh *mergeGitHub, approved ...string) {
 	t.Helper()
-	githubRequiring(t, f, definition.Requires{Approved: approved}, gh)
+	githubRequiring(t, f, factory.Requires{Approved: approved}, gh)
 	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "altair-bot", coderabbitLogin}).
 		WithIdentityLogins("altair-bot")
 }
 
 // heldForApprovals is G-1's runs after its agent was held at check for the approvals its done requires.
-var heldForApprovals = visit{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: "check"}
+var heldForApprovals = visit{Station: "check", Number: 1, Status: factory.RunDone, Outcome: "done", Next: "check"}
 
 func assertHeldForApprovals(t *testing.T, f fixture) {
 	t.Helper()
-	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != run.WaitGitHubApprovals {
+	if d := detail(t, f.store); d.Item.Station != "check" || d.WaitFor != factory.WaitGitHubApprovals {
 		t.Fatalf("G-1 at %s waits for %q, want held at check for %s", d.Item.Station, d.WaitFor,
-			run.WaitGitHubApprovals)
+			factory.WaitGitHubApprovals)
 	}
 	if diff := cmp.Diff([]visit{heldForApprovals}, visitsOf(t, f, 1)); diff != "" {
 		t.Fatalf("runs (-want +got):\n%s", diff)
@@ -63,7 +63,7 @@ func TestFinish_HoldsTheWorkItemWhileAnOutsideReviewersApprovalIsMissingThenGoes
 	}
 
 	// Then the held run led back to check, and a second agent there left through done
-	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -96,7 +96,7 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *te
 	checkWaits(t, restarted)
 
 	// Then G-1 is back at check with a queued run of its agent
-	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Queued}}
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunQueued}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -116,7 +116,7 @@ func TestCheckWaits_RunsTheStationsAgentAgainWhenAnOutsideReviewerRequestsChange
 	checkWaits(t, f.runner)
 
 	// Then G-1 is back at check with a queued run of its agent
-	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Queued}}
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunQueued}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -180,7 +180,7 @@ func TestFinish_CountsNoOutsideReviewersApprovalGitHubDismissedUntilItApprovesAg
 	}
 
 	// Then the second agent left through done
-	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -217,13 +217,13 @@ func TestFinish_LeavesThroughAnExitRequiringApprovalsOnGitHubOnlyWhenTheRightLog
 
 			// Then it leaves through done to end when the approval counts, and is otherwise held at check for it
 			d := detail(t, f.store)
-			leftForEnd := []visit{{Station: "check", Number: 1, Status: run.Done, Outcome: "done", Next: run.End}}
+			leftForEnd := []visit{{Station: "check", Number: 1, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 			if diff := cmp.Diff(leftForEnd, visitsOf(t, f, 1)); tt.met && (answer.IsError || diff != "") {
 				t.Errorf("answer = %+v, runs (-want +got):\n%s", answer, diff)
 			}
-			if !tt.met && (d.Item.Station != "check" || d.WaitFor != run.WaitGitHubApprovals) {
+			if !tt.met && (d.Item.Station != "check" || d.WaitFor != factory.WaitGitHubApprovals) {
 				t.Errorf("G-1 at %q waiting for %q; want it held at check for %s", d.Item.Station, d.WaitFor,
-					run.WaitGitHubApprovals)
+					factory.WaitGitHubApprovals)
 			}
 		})
 	}
@@ -253,7 +253,7 @@ func TestCheckWaits_RunsTheStationsAgentOnceMoreAndLetsItLeaveWhenAPersonMergesT
 	}
 
 	// Then one more agent ran at check and left through done, and G-1 is not held again
-	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -337,7 +337,7 @@ func TestCheckWaits_KeepsTheHoldWhileAPersonsApprovalIsOfAnEarlierCommitThenEnds
 	}
 
 	// Then the held run led back to check, and a second agent there left through done
-	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -364,7 +364,7 @@ func TestCheckWaits_LetsTheWorkItemGoOnWhenAPersonMergesThePRTheyApprovedOnlyAnE
 	}
 
 	// Then a second agent at check left through done, and G-1 is not held again
-	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: run.Done, Outcome: "done", Next: run.End}}
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunDone, Outcome: "done", Next: factory.End}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}

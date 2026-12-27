@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -102,20 +102,20 @@ func kinds(entries []storedEntry) []string {
 }
 
 // handoffOf is the data of the handoff entry among entries, failing the test when there is none.
-func handoffOf(t *testing.T, entries []storedEntry) run.HandoffData {
+func handoffOf(t *testing.T, entries []storedEntry) factory.HandoffData {
 	t.Helper()
 	for _, e := range entries {
-		if e.Kind != run.KindHandoff {
+		if e.Kind != factory.KindHandoff {
 			continue
 		}
-		var data run.HandoffData
+		var data factory.HandoffData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("handoff entry %s: %v", e.Data, err)
 		}
 		return data
 	}
 	t.Fatalf("entries %v hold no handoff", kinds(entries))
-	return run.HandoffData{}
+	return factory.HandoffData{}
 }
 
 // handoffBlock is the <handoff> block of prompt, or "" when it has none.
@@ -133,7 +133,7 @@ func TestRunOnce_HandsTheNextStationsAgentThePreviousAgentsSummaryInItsPromptAnd
 
 	// Given G-1 at a of a factory a → b → c → end, and a claude that finishes at every station
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to("c")), station("c", to(factory.End)))
 	prompts := promptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
 
 	// When the runner runs once
@@ -152,10 +152,10 @@ func TestRunOnce_HandsTheNextStationsAgentThePreviousAgentsSummaryInItsPromptAnd
 		t.Errorf("b's prompt = %q, want the handoff block between the issue and How to finish", p)
 	}
 	runs := entriesByRun(t, f)
-	if got := kinds(runs[1])[:2]; !cmp.Equal(got, []string{run.KindIssue, run.KindHandoff}) {
+	if got := kinds(runs[1])[:2]; !cmp.Equal(got, []string{factory.KindIssue, factory.KindHandoff}) {
 		t.Errorf("b's first entries = %v, want issue then handoff", got)
 	}
-	want := run.HandoffData{
+	want := factory.HandoffData{
 		From: "A", At: "2026-12-16T09:00:00Z", Text: "The button gets the label Save.\nNext: **B**",
 		Earlier: []string{"A (1): labelled the button"},
 	}
@@ -180,7 +180,7 @@ func TestRunOnce_GivesTheFirstStationsAgentNoHandoff(t *testing.T) {
 	if prompt := flagValue(t, called().args, "-p"); strings.Contains(prompt, "<handoff>") {
 		t.Errorf("prompt = %q, want no handoff block", prompt)
 	}
-	if got := entriesOfKind(t, detail(t, f.store), run.KindHandoff); len(got) != 0 {
+	if got := entriesOfKind(t, detail(t, f.store), factory.KindHandoff); len(got) != 0 {
 		t.Errorf("handoff entries = %v, want none", got)
 	}
 }
@@ -192,8 +192,8 @@ func TestRunOnce_HandsAnAgentSentBackTheSendersOutcomeAndALinePerEarlierAgent(t 
 	// that asks for changes once and then passes
 	f := newFixture(t, "")
 	withStations(t, f, station("build", to("review")),
-		station("review", definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
-		station("merge", to(run.End)))
+		station("review", factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
+		station("merge", to(factory.End)))
 	prompts := promptedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"), "finish_ok")
 
 	// When the runner runs once
@@ -203,7 +203,7 @@ func TestRunOnce_HandsAnAgentSentBackTheSendersOutcomeAndALinePerEarlierAgent(t 
 
 	// Then build's agent 2 got a handoff from Review with the outcome changes and a line for Build 1 and Review 1, in
 	// its entry and its prompt
-	want := run.HandoffData{
+	want := factory.HandoffData{
 		From: "Review", At: "2026-12-16T09:00:00Z", Text: "Did it.\nNext: **Build**", Outcome: "changes",
 		Earlier: []string{"Build (1): labelled the button", "Review (1): did it"},
 	}
@@ -226,7 +226,7 @@ func TestRetry_StartsTheRetriedRunWithTheSameHandoffAsTheFailedRun(t *testing.T)
 
 	// Given G-1 that went from a to b, whose agent at b failed, retried
 	f := newFixture(t, "")
-	withStations(t, f, station("a", to("b")), station("b", to(run.End)))
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	prompts := promptedClaude(t, f.runner, "finish_ok", "exit 1", "finish_ok")
 	if err := f.runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
