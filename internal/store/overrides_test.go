@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 func finishReview(t *testing.T, s *Store, reviewedHead string) int64 {
@@ -29,9 +28,9 @@ func TestMoveReviewedHead_RefusesAReviewThatIsNoLongerTheLatestWithoutHistory(t 
 	err := s.MoveReviewedHead(t.Context(), older, "abc123", "def456", func(factory.Run) bool { return true }, history)
 
 	// Then it is refused naming the newer review, the head stays abc123 and no history is added
-	var refused *run.NewerReviewError
+	var refused *factory.NewerReviewError
 	if !errors.As(err, &refused) || refused.Latest.ID != newer {
-		t.Fatalf("err = %v, want a *run.NewerReviewError naming run %d", err, newer)
+		t.Fatalf("err = %v, want a *factory.NewerReviewError naming run %d", err, newer)
 	}
 	runs, err := s.Runs(t.Context(), "G", 1)
 	if err != nil {

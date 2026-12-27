@@ -43,6 +43,14 @@ linters:
             - strconv$
             - strings$
             - time$
+        store:
+          files:
+            - "**/internal/store/*.go"
+          deny:
+            - pkg: github.com/schematicx/schematicx/internal/run
+              desc: internal/store loads and saves the types in internal/factory; it does not depend on the runner.
+            - pkg: github.com/schematicx/schematicx/internal/workitem
+              desc: internal/store loads and saves the types in internal/factory; it does not depend on the runner.
     forbidigo:
       analyze-types: true
       forbid:

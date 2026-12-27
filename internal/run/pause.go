@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // ErrAlreadyPaused is Pause's answer for a runner that is paused already.
@@ -21,21 +23,16 @@ type Pause struct {
 }
 
 // FactoryEventKind is what happened to the whole factory.
-type FactoryEventKind string
+type FactoryEventKind = factory.PauseEventKind
 
 // The kinds of factory event.
 const (
-	FactoryPaused  FactoryEventKind = "paused"
-	FactoryResumed FactoryEventKind = "resumed"
+	FactoryPaused  = factory.FactoryPaused
+	FactoryResumed = factory.FactoryResumed
 )
 
-// FactoryEvent is a pause or resume of the whole factory at At, by the connection named Connection, for Reason.
-type FactoryEvent struct {
-	At         time.Time
-	Kind       FactoryEventKind
-	Connection string
-	Reason     string
-}
+// FactoryEvent is a pause or resume of the whole factory.
+type FactoryEvent = factory.PauseEvent
 
 // Pause holds the runner's queued work from at on, for reason given by the connection named connection: runs already
 // going finish, with the agents they spawn, but no queued main-line run starts until Resume. The pause is kept only in

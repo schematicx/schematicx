@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // WorkItemDetail is a work item with its change count, its latest run with that run's entries when it has one, and
@@ -44,7 +43,7 @@ type PullRequest struct {
 	Title     string
 	Additions *int
 	Deletions *int
-	Reviews   []run.PullRequestReview
+	Reviews   []factory.PullRequestReview
 }
 
 func workItemPullRequest(row WorkItem, merged bool) (*PullRequest, error) {
@@ -61,7 +60,7 @@ func workItemPullRequest(row WorkItem, merged bool) (*PullRequest, error) {
 	}, nil
 }
 
-// pullRequestReviewJSON is a run.PullRequestReview as pr_reviews stores it, at as UTC RFC 3339 text.
+// pullRequestReviewJSON is a factory.PullRequestReview as pr_reviews stores it, at as UTC RFC 3339 text.
 type pullRequestReviewJSON struct {
 	Login  string `json:"login"`
 	Name   string `json:"name"`
@@ -71,7 +70,7 @@ type pullRequestReviewJSON struct {
 	At     string `json:"at,omitempty"`
 }
 
-func marshalPullRequestReviews(reviews []run.PullRequestReview) (string, error) {
+func marshalPullRequestReviews(reviews []factory.PullRequestReview) (string, error) {
 	stored := make([]pullRequestReviewJSON, 0, len(reviews))
 	for _, rv := range reviews {
 		entry := pullRequestReviewJSON{Login: rv.Login, Name: rv.Name, Kind: rv.Kind, State: rv.State, Avatar: rv.Avatar}
@@ -88,7 +87,7 @@ func marshalPullRequestReviews(reviews []run.PullRequestReview) (string, error) 
 }
 
 // unmarshalPullRequestReviews reads pr_reviews, nil when it was never written.
-func unmarshalPullRequestReviews(text sql.NullString) ([]run.PullRequestReview, error) {
+func unmarshalPullRequestReviews(text sql.NullString) ([]factory.PullRequestReview, error) {
 	if !text.Valid {
 		return nil, nil
 	}
@@ -96,9 +95,9 @@ func unmarshalPullRequestReviews(text sql.NullString) ([]run.PullRequestReview, 
 	if err := json.Unmarshal([]byte(text.String), &stored); err != nil {
 		return nil, fmt.Errorf("decode PR reviews: %w", err)
 	}
-	reviews := make([]run.PullRequestReview, 0, len(stored))
+	reviews := make([]factory.PullRequestReview, 0, len(stored))
 	for _, entry := range stored {
-		rv := run.PullRequestReview{
+		rv := factory.PullRequestReview{
 			Login: entry.Login, Name: entry.Name, Kind: entry.Kind, State: entry.State, Avatar: entry.Avatar,
 		}
 		if entry.At != "" {
