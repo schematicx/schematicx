@@ -31,7 +31,7 @@ var storedEntries = []struct {
 }
 
 func TestRunEntries_ReadTheSameAsBeforeTheMove(t *testing.T) {
-	// Given G-1 with a done main-line run and a spawned run holding an entry of every kind, stored as raw SQL
+	// Given G-1 with a running main-line run and a done spawned run holding an entry of every kind, stored as raw SQL
 	s := openRunStore(t)
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	ended := at.Add(time.Hour)
