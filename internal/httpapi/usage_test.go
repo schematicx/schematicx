@@ -138,7 +138,7 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 	})
 	startRun := func(text string, tokens run.Usage) int64 {
 		runID, _, err := f.store.StartRun(t.Context(), "G", 1, at,
-			entry(t, run.KindMessage, run.MessageData{Text: text}, at))
+			entry(t, factory.KindMessage, factory.MessageData{Text: text}, at))
 		if err != nil {
 			t.Fatalf("start run: %v", err)
 		}
@@ -148,23 +148,23 @@ func insertBuiltAndReviewed(t *testing.T, f fixture) {
 		return runID
 	}
 	failed := startRun("Building.", run.Usage{InputTokens: 10, OutputTokens: 2})
-	if _, err := f.store.EndRun(t.Context(), failed, run.Failed, "boom", at); err != nil {
+	if _, err := f.store.EndRun(t.Context(), failed, factory.RunFailed, "boom", at); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
-	if _, err := f.store.QueueRun(t.Context(), "G", 1, run.Failed, at); err != nil {
+	if _, err := f.store.QueueRun(t.Context(), "G", 1, factory.RunFailed, at); err != nil {
 		t.Fatalf("queue retry: %v", err)
 	}
 	retry := startRun("Building again.", run.Usage{InputTokens: 100, CacheReadTokens: 1_000})
 	if err := f.store.SetPullRequest(t.Context(), retry, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	built := run.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
-	done := entry(t, run.KindDone, run.EndData{At: at.Format(time.RFC3339), Text: built.Short}, at)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), retry, done, built, run.Arrival{Station: built.Next}, at); err != nil {
+	built := factory.Finish{Summary: "Built.", Short: "built it", Outcome: "built", Next: "review"}
+	done := entry(t, factory.KindDone, factory.EndData{At: at.Format(time.RFC3339), Text: built.Short}, at)
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), retry, done, built, factory.Arrival{Station: built.Next}, at); err != nil {
 		t.Fatalf("finish build: %v", err)
 	}
 	review := startRun("Reviewing.", run.Usage{InputTokens: 1, CacheCreationTokens: 400, OutputTokens: 1})
-	if _, err := f.store.EndRun(t.Context(), review, run.Done, "", at); err != nil {
+	if _, err := f.store.EndRun(t.Context(), review, factory.RunDone, "", at); err != nil {
 		t.Fatalf("end review: %v", err)
 	}
 }

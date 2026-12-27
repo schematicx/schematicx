@@ -27,7 +27,9 @@ func (listed) WorkItemDetail(context.Context, string, int) (store.WorkItemDetail
 	return store.WorkItemDetail{}, store.ErrNotFound
 }
 
-func (listed) Runs(context.Context, string, int) ([]run.Run, error) { return nil, store.ErrNotFound }
+func (listed) Runs(context.Context, string, int) ([]factory.Run, error) {
+	return nil, store.ErrNotFound
+}
 
 func (listed) AgentRun(context.Context, string, int, string, int) (store.AgentRun, error) {
 	return store.AgentRun{}, store.ErrNotFound
@@ -37,7 +39,7 @@ func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool
 	return nil, false, nil
 }
 
-func (listed) FactoryEvents(context.Context, *time.Time, int) ([]run.FactoryEvent, bool, error) {
+func (listed) FactoryEvents(context.Context, *time.Time, int) ([]factory.PauseEvent, bool, error) {
 	return nil, false, nil
 }
 
@@ -47,7 +49,7 @@ func (listed) WorkItemHistory(context.Context, string, int) ([]factory.HistoryEn
 
 func (listed) RunningAgents(context.Context, []int64) (int, error) { return 0, nil }
 
-func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
+func item(letter, station string, r *factory.Run, waitFor string) store.WorkItemRun {
 	return store.WorkItemRun{Item: factory.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
 }
 
@@ -63,16 +65,16 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 	}})
 	items := listed{
 		item("G", "implement", nil, ""),
-		item("G", "implement", &run.Run{Status: run.Running}, ""),
-		item("G", "implement", &run.Run{Status: run.Queued}, ""),
-		item("G", "implement", &run.Run{Status: run.Waiting, WaitsOnSpawns: true}, ""),
-		item("G", "implement", &run.Run{Status: run.Waiting}, ""),
-		item("G", "merge", &run.Run{Status: run.Done}, "checks"),
-		item("G", "implement", &run.Run{Status: run.Failed}, ""),
-		item("G", "review", &run.Run{Status: run.Done}, ""),
-		ended(item("G", "merge", &run.Run{Status: run.Done}, "")),
-		item("w", "implement", &run.Run{Status: run.Failed}, ""),
-		item("X", "implement", &run.Run{Status: run.Failed}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunRunning}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunQueued}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunWaiting, WaitsOnSpawns: true}, ""),
+		item("G", "implement", &factory.Run{Status: factory.RunWaiting}, ""),
+		item("G", "merge", &factory.Run{Status: factory.RunDone}, "checks"),
+		item("G", "implement", &factory.Run{Status: factory.RunFailed}, ""),
+		item("G", "review", &factory.Run{Status: factory.RunDone}, ""),
+		ended(item("G", "merge", &factory.Run{Status: factory.RunDone}, "")),
+		item("w", "implement", &factory.Run{Status: factory.RunFailed}, ""),
+		item("X", "implement", &factory.Run{Status: factory.RunFailed}, ""),
 	}
 	tools := oversight.New(items, def, nil, &run.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
 
@@ -127,7 +129,7 @@ func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
 	}); err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	build, _, err := s.StartRun(t.Context(), "G", 1, at, newEntry(t, run.KindMessage, run.MessageData{Text: "Building."}))
+	build, _, err := s.StartRun(t.Context(), "G", 1, at, newEntry(t, factory.KindMessage, factory.MessageData{Text: "Building."}))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -145,7 +147,7 @@ func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
 	return s, reviews[0], build
 }
 
-func newEntry(t *testing.T, kind string, data any) run.Entry {
+func newEntry(t *testing.T, kind string, data any) factory.Entry {
 	t.Helper()
 	e, err := run.NewEntry(kind, data, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -156,7 +158,7 @@ func newEntry(t *testing.T, kind string, data any) run.Entry {
 
 func askThePerson(t *testing.T, s *store.Store, runID int64) {
 	t.Helper()
-	question := newEntry(t, run.KindQuestion, run.QuestionData{Text: "Which label?", At: "2026-12-16T09:00:00Z"})
+	question := newEntry(t, factory.KindQuestion, factory.QuestionData{Text: "Which label?", At: "2026-12-16T09:00:00Z"})
 	if _, _, err := s.ParkRun(t.Context(), runID, question, "Which label?"); err != nil {
 		t.Fatalf("park run: %v", err)
 	}

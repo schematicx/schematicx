@@ -172,7 +172,7 @@ func TestFactoryMap_AnswersTheFullExamplesStationsEdgesAndOpenWorkItems(t *testi
 
 	// Given a session, the full example, F-1 done, F-2 still running and A-1 of another factory
 	f := newFactoriesServer(t)
-	insertFinishedWorkItem(t, f, "F", "Shipped already", run.Done)
+	insertFinishedWorkItem(t, f, "F", "Shipped already", factory.RunDone)
 	admitted := start.Add(-5 * time.Minute)
 	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "full", Letter: "F", Repo: "acme/widgets",
@@ -279,7 +279,7 @@ func TestFactoryMap_AnswersNotFoundForAnUnknownKey(t *testing.T) {
 }
 
 // insertFinishedWorkItem stores a work item of letter, admitted 10 minutes before now, whose one run ended with status.
-func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, status run.Status) {
+func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, status factory.Status) {
 	t.Helper()
 	admitted := start.Add(-10 * time.Minute)
 	insertWorkItem(t, f.store, factory.WorkItem{
@@ -291,7 +291,7 @@ func insertFinishedWorkItem(t *testing.T, f fixture, letter, title string, statu
 		Station: "merge", CreatedAt: admitted,
 	})
 	started := admitted.Add(time.Minute)
-	runID, _, err := f.store.StartRun(t.Context(), letter, 1, started, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), letter, 1, started, entry(t, factory.KindIssue, factory.IssueData{
 		Title: title, Body: "b", Label: "ready", At: "2026-12-16T08:51:00Z",
 	}, started))
 	if err != nil {
@@ -317,7 +317,7 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 		Station: "build", CreatedAt: admitted,
 	})
 	build, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
-		entry(t, run.KindMessage, run.MessageData{Text: "Building."}, admitted))
+		entry(t, factory.KindMessage, factory.MessageData{Text: "Building."}, admitted))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -329,7 +329,7 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 	}
 	startSpawn(t, f, spawns[0], admitted, "Implementing.")
 	startSpawn(t, f, spawns[2], admitted, "Implementing.")
-	if _, err := f.store.EndRun(t.Context(), spawns[2], run.Done, "", admitted); err != nil {
+	if _, err := f.store.EndRun(t.Context(), spawns[2], factory.RunDone, "", admitted); err != nil {
 		t.Fatalf("end implement 3: %v", err)
 	}
 
@@ -367,7 +367,7 @@ func TestFactoryMap_AnswersAWorkItemsPRAsTheWorkItemsListDoes(t *testing.T) {
 		Station: "build", CreatedAt: admitted,
 	})
 	runID, _, err := f.store.StartRun(t.Context(), "F", 1, admitted,
-		entry(t, run.KindIssue, run.IssueData{Title: "Still building"}, admitted))
+		entry(t, factory.KindIssue, factory.IssueData{Title: "Still building"}, admitted))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}

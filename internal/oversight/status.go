@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -135,16 +136,16 @@ func stateOf(item store.WorkItemRun) state {
 		return stateRunning
 	}
 	switch r.Status {
-	case run.Running, run.Queued:
+	case factory.RunRunning, factory.RunQueued:
 		return stateRunning
-	case run.Waiting:
+	case factory.RunWaiting:
 		if r.WaitsOnSpawns {
 			return stateRunning
 		}
 		return stateWaitingOnPerson
-	case run.Failed:
+	case factory.RunFailed:
 		return stateFailed
-	case run.Done:
+	case factory.RunDone:
 		return stateStalled
 	default:
 		return stateStalled

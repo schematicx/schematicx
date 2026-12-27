@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/activity"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestEventText_TellsEachKindInASentence(t *testing.T) {
@@ -33,22 +33,22 @@ func TestEventText_TellsEachKindInASentence(t *testing.T) {
 		},
 		{
 			"a hold for a merge",
-			activity.Event{Kind: activity.Need, Station: "merge", WaitFor: run.WaitPRMerged},
+			activity.Event{Kind: activity.Need, Station: "merge", WaitFor: factory.WaitPRMerged},
 			"waits at merge for its PR to be merged",
 		},
 		{
 			"a hold for an approval",
-			activity.Event{Kind: activity.Need, Station: "review", WaitFor: run.WaitPersonApproval},
+			activity.Event{Kind: activity.Need, Station: "review", WaitFor: factory.WaitPersonApproval},
 			"waits at review for your approval of its PR",
 		},
 		{
 			"a hold for a reply",
-			activity.Event{Kind: activity.Need, Station: "review", WaitFor: run.WaitPersonReply},
+			activity.Event{Kind: activity.Need, Station: "review", WaitFor: factory.WaitPersonReply},
 			"waits at review for your reply on its PR",
 		},
 		{
 			"a hold for approvals on GitHub",
-			activity.Event{Kind: activity.Need, Station: "check", WaitFor: run.WaitGitHubApprovals},
+			activity.Event{Kind: activity.Need, Station: "check", WaitFor: factory.WaitGitHubApprovals},
 			"waits at check for the approvals its PR needs on GitHub",
 		},
 		{

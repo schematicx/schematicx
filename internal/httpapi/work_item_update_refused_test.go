@@ -52,7 +52,7 @@ func TestGetWorkItem_ShowsWhyGitHubRefusedTheBranchUpdate(t *testing.T) {
 		Title: "Label the button", Body: "No label.",
 		Station: "implement", CreatedAt: admitted,
 	})
-	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, run.KindIssue, run.IssueData{
+	runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, factory.KindIssue, factory.IssueData{
 		Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z",
 	}, admitted))
 	if err != nil {

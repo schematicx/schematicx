@@ -25,13 +25,13 @@ type Store interface {
 	// WorkItemDetail reads one work item; an unknown one answers store.ErrNotFound.
 	WorkItemDetail(ctx context.Context, letter string, number int) (store.WorkItemDetail, error)
 	// Runs lists every run of a work item; an unknown one answers store.ErrNotFound.
-	Runs(ctx context.Context, letter string, number int) ([]run.Run, error)
+	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
 	// AgentRun reads an agent's latest run; an unknown work item or agent answers store.ErrNotFound.
 	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (store.AgentRun, error)
 	// Activity answers the newest limit events at or after since, and whether older ones were cut.
 	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
 	// FactoryEvents answers the newest limit pauses and resumes at or after since, and whether older ones were cut.
-	FactoryEvents(ctx context.Context, since *time.Time, limit int) ([]run.FactoryEvent, bool, error)
+	FactoryEvents(ctx context.Context, since *time.Time, limit int) ([]factory.PauseEvent, bool, error)
 	// WorkItemHistory lists what connections did to a work item, oldest first.
 	WorkItemHistory(ctx context.Context, letter string, number int) ([]factory.HistoryEntry, error)
 	// RunningAgents counts the agents still running: running runs, runs waiting on their spawns, and each run in active.

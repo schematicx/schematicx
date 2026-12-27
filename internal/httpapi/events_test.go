@@ -184,9 +184,9 @@ func kindsOf(events []streamEvent) []kindAndStatus {
 }
 
 var doneRunEvents = []kindAndStatus{
-	{Type: "entry", Kind: run.KindIssue},
-	{Type: "entry", Kind: run.KindMessage},
-	{Type: "entry", Kind: run.KindDone},
+	{Type: "entry", Kind: factory.KindIssue},
+	{Type: "entry", Kind: factory.KindMessage},
+	{Type: "entry", Kind: factory.KindDone},
 	{Type: "status", Status: "done"},
 }
 
@@ -268,14 +268,14 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 	// Then implement's entries come first, then the move to review's agent 1, the stream staying open for review's
 	// entries, its handoff after its issue, and it ends after the done status at end, all in increasing seq
 	want := []kindAndStatus{
-		{Type: "entry", Kind: run.KindIssue},
-		{Type: "entry", Kind: run.KindMessage},
-		{Type: "entry", Kind: run.KindDone},
+		{Type: "entry", Kind: factory.KindIssue},
+		{Type: "entry", Kind: factory.KindMessage},
+		{Type: "entry", Kind: factory.KindDone},
 		{Type: "moved", Station: "review", Number: 1},
-		{Type: "entry", Kind: run.KindIssue},
-		{Type: "entry", Kind: run.KindHandoff},
-		{Type: "entry", Kind: run.KindMessage},
-		{Type: "entry", Kind: run.KindDone},
+		{Type: "entry", Kind: factory.KindIssue},
+		{Type: "entry", Kind: factory.KindHandoff},
+		{Type: "entry", Kind: factory.KindMessage},
+		{Type: "entry", Kind: factory.KindDone},
 		{Type: "status", Status: "done"},
 	}
 	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
@@ -360,7 +360,7 @@ func TestWorkItemEvents_AnswersUnauthorizedWithoutASession(t *testing.T) {
 }
 
 // publishEntry stores e on run runID and publishes it to G-1's stream, as the runner does.
-func publishEntry(t *testing.T, f fixture, runID int64, e run.Entry) {
+func publishEntry(t *testing.T, f fixture, runID int64, e factory.Entry) {
 	t.Helper()
 	seq, err := f.store.AddRunEntry(t.Context(), runID, e)
 	if err != nil {
@@ -384,8 +384,8 @@ func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *te
 	// When the run is parked with its question, both published as ask_person does, then a later entry is published
 	question, waitSeq := parkRun(t, f, runID)
 	f.events.Publish(run.Event{WorkItem: "G-1", Seq: question.Seq, Entry: &question})
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: waitSeq, Status: run.Waiting})
-	publishEntry(t, f, runID, entry(t, run.KindMessage, run.MessageData{Text: "Using Save."}, start))
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: waitSeq, Status: factory.RunWaiting})
+	publishEntry(t, f, runID, entry(t, factory.KindMessage, factory.MessageData{Text: "Using Save."}, start))
 	var events []streamEvent
 	for range 3 {
 		e, ok := stream.next()
@@ -397,9 +397,9 @@ func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *te
 
 	// Then it sends the question entry, then the waiting status, and stays open for the later message entry
 	want := []kindAndStatus{
-		{Type: "entry", Kind: run.KindQuestion},
+		{Type: "entry", Kind: factory.KindQuestion},
 		{Type: "status", Status: "waiting"},
-		{Type: "entry", Kind: run.KindMessage},
+		{Type: "entry", Kind: factory.KindMessage},
 	}
 	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
@@ -429,13 +429,13 @@ func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testi
 		}
 		events = append(events, e)
 	}
-	publishEntry(t, f, runID, entry(t, run.KindMessage, run.MessageData{Text: "Using Save."}, start))
+	publishEntry(t, f, runID, entry(t, factory.KindMessage, factory.MessageData{Text: "Using Save."}, start))
 	later, open := stream.next()
 
 	// Then it sends the issue and question entries, the waiting status at the item's seq, and the later entry after
 	want := []kindAndStatus{
-		{Type: "entry", Kind: run.KindIssue},
-		{Type: "entry", Kind: run.KindQuestion},
+		{Type: "entry", Kind: factory.KindIssue},
+		{Type: "entry", Kind: factory.KindQuestion},
 		{Type: "status", Status: "waiting"},
 	}
 	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
@@ -444,7 +444,7 @@ func TestWorkItemEvents_ReplaysAWaitingRunsEntriesAndStatusAndStaysOpen(t *testi
 	if events[2].Seq != waitSeq {
 		t.Errorf("status seq = %d, want %d", events[2].Seq, waitSeq)
 	}
-	if !open || later.Type != "entry" || later.Entry["kind"] != run.KindMessage {
+	if !open || later.Type != "entry" || later.Entry["kind"] != factory.KindMessage {
 		t.Errorf("event after waiting = %+v, open %v, want the message entry", later, open)
 	}
 }
@@ -467,21 +467,21 @@ func TestWorkItemEvents_ReplaysAHeldWorkItemAsWaitingAndStaysOpenForTheMergedEve
 		}
 		events = append(events, e)
 	}
-	publishEntry(t, f, runID, entry(t, run.KindEvent, run.EventData{
-		Event: run.EventMerged, PR: 12, At: "2026-12-16T09:05:00Z",
+	publishEntry(t, f, runID, entry(t, factory.KindEvent, factory.EventData{
+		Event: factory.EventMerged, PR: 12, At: "2026-12-16T09:05:00Z",
 	}, start))
 	later, open := stream.next()
 
 	// Then it sends the issue and done entries, then waiting rather than done, and the event entry after
 	want := []kindAndStatus{
-		{Type: "entry", Kind: run.KindIssue},
-		{Type: "entry", Kind: run.KindDone},
+		{Type: "entry", Kind: factory.KindIssue},
+		{Type: "entry", Kind: factory.KindDone},
 		{Type: "status", Status: "waiting"},
 	}
 	if diff := cmp.Diff(want, kindsOf(events)); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
-	if !open || later.Type != "entry" || later.Entry["kind"] != run.KindEvent {
+	if !open || later.Type != "entry" || later.Entry["kind"] != factory.KindEvent {
 		t.Errorf("event after waiting = %+v, open %v, want the event entry", later, open)
 	}
 }
@@ -498,8 +498,8 @@ func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t 
 	}
 
 	// When the runner publishes a move into the wait station merge, with no agent, then the waiting status
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 10, Moved: &run.Move{Station: "merge"}})
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 11, Status: run.Waiting})
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 10, Moved: &factory.Move{Station: "merge"}})
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 11, Status: factory.RunWaiting})
 	moved, _ := stream.next()
 	waiting, open := stream.next()
 
@@ -530,22 +530,22 @@ func TestWorkItemEvents_StreamsASpawnedAgentsEntriesAndEndWithItsAgentAndStaysOp
 
 	// When review 1's message, done entry and done status are published for it, then an entry of build 1
 	review := &run.AgentRef{Station: "review", Number: 1}
-	message := entry(t, run.KindMessage, run.MessageData{Text: "Looks fine."}, start)
+	message := entry(t, factory.KindMessage, factory.MessageData{Text: "Looks fine."}, start)
 	seq, err := f.store.AddRunEntry(t.Context(), review1, message)
 	if err != nil {
 		t.Fatalf("add entry: %v", err)
 	}
 	message.Seq = seq
 	f.events.Publish(run.Event{WorkItem: "G-1", Seq: seq, Entry: &message, Agent: review})
-	done := entry(t, run.KindDone, run.EndData{At: "2026-12-16T09:00:00Z", Text: "Fine."}, start)
-	entrySeq, endSeq, err := f.store.EndRunWithEntry(t.Context(), review1, done, run.Done, "", run.Finish{}, start)
+	done := entry(t, factory.KindDone, factory.EndData{At: "2026-12-16T09:00:00Z", Text: "Fine."}, start)
+	entrySeq, endSeq, err := f.store.EndRunWithEntry(t.Context(), review1, done, factory.RunDone, "", factory.Finish{}, start)
 	if err != nil {
 		t.Fatalf("end review 1: %v", err)
 	}
 	done.Seq = entrySeq
 	f.events.Publish(run.Event{WorkItem: "G-1", Seq: entrySeq, Entry: &done, Agent: review})
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: endSeq, Status: run.Done, Agent: review})
-	publishEntry(t, f, build, entry(t, run.KindMessage, run.MessageData{Text: "Collected."}, start))
+	f.events.Publish(run.Event{WorkItem: "G-1", Seq: endSeq, Status: factory.RunDone, Agent: review})
+	publishEntry(t, f, build, entry(t, factory.KindMessage, factory.MessageData{Text: "Collected."}, start))
 	var events []streamEvent
 	for range 4 {
 		e, ok := stream.next()
@@ -562,10 +562,10 @@ func TestWorkItemEvents_StreamsASpawnedAgentsEntriesAndEndWithItsAgentAndStaysOp
 		got = append(got, []any{e.Type, e.Entry["kind"], e.Status, e.Agent})
 	}
 	want := []any{
-		[]any{"entry", run.KindMessage, "", review1Wire},
-		[]any{"entry", run.KindDone, "", review1Wire},
+		[]any{"entry", factory.KindMessage, "", review1Wire},
+		[]any{"entry", factory.KindDone, "", review1Wire},
 		[]any{"status", nil, "done", review1Wire},
-		[]any{"entry", run.KindMessage, "", (*parentWire)(nil)},
+		[]any{"entry", factory.KindMessage, "", (*parentWire)(nil)},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("events (-want +got):\n%s", diff)

@@ -17,7 +17,6 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // fakeGitHub answers one pull request and the checks on its head, or err for both.
@@ -94,11 +93,11 @@ func seedReadTools(t *testing.T, f fixture) {
 	if err := f.store.SetPullRequest(t.Context(), implement, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)
 	}
-	moveRun(t, f, implement, run.Finish{Summary: "Implemented.", Short: "implemented", Outcome: "done", Next: "review"},
+	moveRun(t, f, implement, factory.Finish{Summary: "Implemented.", Short: "implemented", Outcome: "done", Next: "review"},
 		implemented)
 	reviewed := start.Add(-time.Hour)
 	review := startActivityRun(t, f, "G", reviewed.Add(-10*time.Minute))
-	moveRun(t, f, review, run.Finish{
+	moveRun(t, f, review, factory.Finish{
 		Summary: "The change labels the button.", Short: "approved", Outcome: "approved", Next: "merge",
 		ReviewedHead: "abc123",
 	}, reviewed)
@@ -106,7 +105,7 @@ func seedReadTools(t *testing.T, f fixture) {
 	failActivityRun(t, f, "W", start.Add(-90*time.Minute))
 
 	asked := start.Add(-30 * time.Minute)
-	first := entry(t, run.KindMessage, run.MessageData{Text: "Go."}, asked)
+	first := entry(t, factory.KindMessage, factory.MessageData{Text: "Go."}, asked)
 	waiting, _, err := f.store.StartRun(t.Context(), "W", 2, asked, first)
 	if err != nil {
 		t.Fatalf("start W-2: %v", err)
@@ -115,16 +114,16 @@ func seedReadTools(t *testing.T, f fixture) {
 	if err := f.store.SetRunMCPTokenHash(t.Context(), waiting, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatalf("set token: %v", err)
 	}
-	question := entry(t, run.KindQuestion, run.QuestionData{Text: "Which colour?", At: asked.Format(time.RFC3339)}, asked)
+	question := entry(t, factory.KindQuestion, factory.QuestionData{Text: "Which colour?", At: asked.Format(time.RFC3339)}, asked)
 	if _, _, err := f.store.ParkRun(t.Context(), waiting, question, "Which colour?"); err != nil {
 		t.Fatalf("park W-2: %v", err)
 	}
 }
 
-func moveRun(t *testing.T, f fixture, runID int64, finish run.Finish, at time.Time) {
+func moveRun(t *testing.T, f fixture, runID int64, finish factory.Finish, at time.Time) {
 	t.Helper()
-	done := entry(t, run.KindDone, run.EndData{At: at.Format(time.RFC3339), Text: finish.Short}, at)
-	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next}, at); err != nil {
+	done := entry(t, factory.KindDone, factory.EndData{At: at.Format(time.RFC3339), Text: finish.Short}, at)
+	if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next}, at); err != nil {
 		t.Fatalf("finish run %d: %v", runID, err)
 	}
 }
