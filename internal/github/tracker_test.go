@@ -20,10 +20,11 @@ import (
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
-// issueGitHub serves issues kept in memory, keyed owner/repo#n: the open issues list filtered by one label, one issue,
-// and an issue's labeled events. It adds and removes labels, comments, and closes and reopens an issue, logging each
-// such write as "add <label> to <key>", "remove <label> from <key>", "comment on <key>", "close <key> as <reason>" or
-// "reopen <key>"; with failWrites set it logs each write and answers it 422. Removing a label the issue does not carry is answered 404, as GitHub does.
+// issueGitHub serves issues kept in memory, keyed owner/repo#n: the issues list by state and one label, newest first
+// when sorted by created, one issue, and an issue's labeled events. It adds and removes labels, comments, and closes
+// and reopens an issue, logging each such write as "add <label> to <key>", "remove <label> from <key>", "comment on
+// <key>", "close <key> as <reason>" or "reopen <key>"; with failWrites set it logs each write and answers it 422.
+// Removing a label the issue does not carry is answered 404, as GitHub does.
 type issueGitHub struct {
 	mu         sync.Mutex
 	issues     map[string]map[string]any
@@ -178,14 +179,24 @@ func (f *issueGitHub) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /repos/{owner}/{repo}/issues", func(w http.ResponseWriter, r *http.Request) {
 		repo := r.PathValue("owner") + "/" + r.PathValue("repo")
-		label := r.URL.Query().Get("labels")
+		query := r.URL.Query()
+		label, state := query.Get("labels"), query.Get("state")
+		if state == "" {
+			state = "open"
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		list := []map[string]any{}
 		for key, issue := range f.issues {
-			if strings.HasPrefix(key, repo+"#") && issue["state"] == "open" && hasLabel(issue, label) {
+			if strings.HasPrefix(key, repo+"#") && (state == "all" || issue["state"] == state) &&
+				(label == "" || hasLabel(issue, label)) {
 				list = append(list, issue)
 			}
+		}
+		if query.Get("sort") == "created" {
+			slices.SortFunc(list, func(a, b map[string]any) int {
+				return strings.Compare(fmt.Sprint(b["created_at"]), fmt.Sprint(a["created_at"]))
+			})
 		}
 		_ = json.NewEncoder(w).Encode(list)
 	})

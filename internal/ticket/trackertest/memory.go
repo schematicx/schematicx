@@ -136,6 +136,37 @@ func (m *Memory) SubTasks(_ context.Context, parentKey string) ([]ticket.Ticket,
 	return subs, nil
 }
 
+// AddLabel puts label on the ticket with key, failing when there is none.
+func (m *Memory) AddLabel(_ context.Context, key, label string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tk, ok := m.tickets[key]
+	if !ok {
+		return fmt.Errorf("label ticket %s: no such ticket", key)
+	}
+	if !slices.Contains(tk.Labels, label) {
+		tk.Labels = append(slices.Clone(tk.Labels), label)
+		m.tickets[key] = tk
+	}
+	return nil
+}
+
+// List returns up to query.Limit of repo's tickets that query picks, newest first.
+func (m *Memory) List(_ context.Context, repo string, query ticket.ListQuery) ([]ticket.Ticket, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var listed []ticket.Ticket
+	for key, tk := range m.tickets {
+		if strings.HasPrefix(key, repo+"#") && query.States.Picks(tk.State) &&
+			(query.Label == "" || slices.Contains(tk.Labels, query.Label)) {
+			tk.Labels = slices.Clone(tk.Labels)
+			listed = append(listed, tk)
+		}
+	}
+	slices.SortFunc(listed, func(a, b ticket.Ticket) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return listed[:min(len(listed), max(query.Limit, 0))], nil
+}
+
 // Comment keeps markdown as the latest comment on the ticket with key, failing when there is none.
 func (m *Memory) Comment(_ context.Context, key, markdown string) error {
 	m.mu.Lock()
