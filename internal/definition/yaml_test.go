@@ -18,6 +18,8 @@ func TestRead_NamesTheStationTypeAWronglyShapedValueCannotFill(t *testing.T) {
 		{"tool settings", "starts_on: { label: ready }\nnext: end\ntools: [{ Bash: x }]\n", "tools", "yaml: unmarshal errors:\n  line 3: cannot unmarshal !!str `x` into definition.ToolSettings"},
 		{"skip when", "starts_on: { label: ready }\nnext: end\nskip: { when: x, to: end }\n", "skip", "yaml: unmarshal errors:\n  line 3: cannot unmarshal !!str `x` into definition.Requires"},
 		{"exit requires", "starts_on: { label: ready }\nnext: { to: end, requires: x }\n", "next", "yaml: unmarshal errors:\n  line 2: cannot unmarshal !!str `x` into definition.Requires"},
+		{"value with a newline", "starts_on: \"a\\nb\"\nnext: end\n", "starts_on", "yaml: unmarshal errors:\n  line 1: cannot unmarshal !!str `a\nb` into definition.StartsOn"},
+		{"duplicate outcome quoting an unmarshal error", "starts_on: { label: ready }\nnext: { \"cannot unmarshal x into definition.fileTool\": end, \"cannot unmarshal x into definition.fileTool\": end }\n", "next", "yaml: unmarshal errors:\n  line 2: mapping key \"cannot unmarshal x into definition.fileTool\" already defined at line 2"},
 		{"duplicate outcome named like a file type", "starts_on: { label: ready }\nnext: { definition.fileTool: end, definition.fileTool: end }\n", "next", "yaml: unmarshal errors:\n  line 2: mapping key \"definition.fileTool\" already defined at line 2"},
 	}
 	for _, c := range cases {

@@ -258,35 +258,45 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		pair := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: root.Content[i : i+2]}
 		if err := pair.Decode(out); err != nil {
-			r.add(file, resolve(root.Content[i]).Value, withExportedTypeNames(err.Error()))
+			r.add(file, resolve(root.Content[i]).Value, withExportedTypeNames(err))
 		}
 	}
 	return root
 }
 
 // withExportedTypeNames gives yaml's errors the exported names the file types had before they moved to package factory,
-// so a faulty definition's problem text stays the same. Only the target type after the last " into " of a line is
-// renamed: keys and values quoted from the file stay as written.
-func withExportedTypeNames(message string) string {
-	lines := strings.Split(message, "\n")
-	for i, line := range lines {
-		if at := strings.LastIndex(line, " into "); at >= 0 && strings.Contains(line, "cannot unmarshal ") {
-			lines[i] = line[:at] + fileTypeNames.Replace(line[at:])
-		}
+// so a faulty definition's problem text stays the same. Only a target type that ends one of yaml's diagnostics is
+// renamed: keys and values quoted from the file stay as written, newlines in them included.
+func withExportedTypeNames(err error) string {
+	var typeErr *yaml.TypeError
+	if !errors.As(err, &typeErr) {
+		return err.Error()
 	}
-	return strings.Join(lines, "\n")
+	renamed := &yaml.TypeError{Errors: make([]string, len(typeErr.Errors))}
+	for i, diagnostic := range typeErr.Errors {
+		renamed.Errors[i] = fileTypeTarget.ReplaceAllStringFunc(diagnostic, func(target string) string {
+			at := strings.LastIndex(target, "definition.file")
+			if exported, ok := fileTypeNames[target[at:]]; ok {
+				return target[:at] + exported
+			}
+			return target
+		})
+	}
+	return renamed.Error()
 }
 
-var fileTypeNames = strings.NewReplacer(
-	"definition.fileFactory", "definition.Factory",
-	"definition.fileStation", "definition.Station",
-	"definition.fileStartsOn", "definition.StartsOn",
-	"definition.fileSkip", "definition.Skip",
-	"definition.fileRequires", "definition.Requires",
-	"definition.fileToolSettings", "definition.ToolSettings",
-	"definition.fileTool", "definition.Tool",
-	"definition.fileNext", "definition.Next",
-)
+var fileTypeTarget = regexp.MustCompile(` into (?:\[\]|map\[[^\]]*\])*definition\.file\w+$`)
+
+var fileTypeNames = map[string]string{
+	"definition.fileFactory":      "definition.Factory",
+	"definition.fileStation":      "definition.Station",
+	"definition.fileStartsOn":     "definition.StartsOn",
+	"definition.fileSkip":         "definition.Skip",
+	"definition.fileRequires":     "definition.Requires",
+	"definition.fileToolSettings": "definition.ToolSettings",
+	"definition.fileTool":         "definition.Tool",
+	"definition.fileNext":         "definition.Next",
+}
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
 	for i := 0; i+1 < len(node.Content); i += 2 {
