@@ -45,7 +45,7 @@ linters:
       analyze-types: true
       forbid:
         # Limited to internal/factory by the exclusion below; elsewhere the clock may be read.
-        - pattern: ^time\.(Now|Since|Until|After|Tick|NewTimer|NewTicker|Sleep)$
+        - pattern: ^time\.(Now|Since|Until|After|AfterFunc|Tick|NewTimer|NewTicker|Sleep)$
           pkg: ^time$
           msg: internal/factory takes the time as a parameter; it never reads the clock or waits.
     errcheck:

@@ -113,18 +113,19 @@ func (s Station) IsWaitStation() bool {
 // IsReviewStation reports whether the station reviews: an agent station that lists read_pr and none of Edit, Write
 // and Bash, so it reads the PR and cannot change it.
 func (s Station) IsReviewStation() bool {
-	if s.IsWaitStation() || !s.lists("read_pr") {
+	if s.IsWaitStation() || !s.Lists("read_pr") {
 		return false
 	}
-	return !s.lists("Edit") && !s.lists("Write") && !s.lists("Bash")
+	return !s.Lists("Edit") && !s.Lists("Write") && !s.Lists("Bash")
 }
 
 // Merges reports whether the station lists merge_pr.
 func (s Station) Merges() bool {
-	return s.lists("merge_pr")
+	return s.Lists("merge_pr")
 }
 
-func (s Station) lists(tool string) bool {
+// Lists reports whether the station lists the tool with that name.
+func (s Station) Lists(tool string) bool {
 	return slices.ContainsFunc(s.Tools, func(t Tool) bool { return t.Name == tool })
 }
 

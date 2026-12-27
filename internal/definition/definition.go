@@ -258,11 +258,24 @@ func (r *reader) decode(file string, data []byte, allowed keys, required []strin
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		pair := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: root.Content[i : i+2]}
 		if err := pair.Decode(out); err != nil {
-			r.add(file, resolve(root.Content[i]).Value, err.Error())
+			r.add(file, resolve(root.Content[i]).Value, fileTypeNames.Replace(err.Error()))
 		}
 	}
 	return root
 }
+
+// fileTypeNames gives yaml's errors the exported names the file types had before they moved to package factory, so
+// a faulty definition's problem text stays the same.
+var fileTypeNames = strings.NewReplacer(
+	"definition.fileFactory", "definition.Factory",
+	"definition.fileStation", "definition.Station",
+	"definition.fileStartsOn", "definition.StartsOn",
+	"definition.fileSkip", "definition.Skip",
+	"definition.fileRequires", "definition.Requires",
+	"definition.fileToolSettings", "definition.ToolSettings",
+	"definition.fileTool", "definition.Tool",
+	"definition.fileNext", "definition.Next",
+)
 
 func (r *reader) checkKeys(file string, node *yaml.Node, allowed keys, prefix string) {
 	for i := 0; i+1 < len(node.Content); i += 2 {
@@ -591,7 +604,7 @@ func (r *reader) checkProvider(file string, station Station, written fileStation
 	case ProviderClaude:
 	case ProviderCodex:
 		for _, tool := range []string{"Edit", "Write", "Bash"} {
-			if lists(station, tool) {
+			if station.Lists(tool) {
 				r.add(file, "provider", "provider codex runs read-only, so tools cannot list "+tool)
 			}
 		}
@@ -610,14 +623,10 @@ func (r *reader) checkContext(file, context string) {
 // checkPostsAs refuses review_pr without posts_as, as the main token's login opened the PR and GitHub refuses
 // that login's approve or request_changes review.
 func (r *reader) checkPostsAs(file string, station Station) {
-	if lists(station, "review_pr") && station.PostsAs == "" {
+	if station.Lists("review_pr") && station.PostsAs == "" {
 		r.add(file, "posts_as", "review_pr needs posts_as: GitHub refuses an approve or request_changes review "+
 			"from the login that opened the pull request, which the main token is")
 	}
-}
-
-func lists(station Station, tool string) bool {
-	return slices.ContainsFunc(station.Tools, func(t Tool) bool { return t.Name == tool })
 }
 
 // checkWorktree refuses a pushing tool on a station without a worktree tool, as it would have no branch to push.
