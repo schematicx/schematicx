@@ -21,8 +21,6 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // streamEvent mirrors WorkItemEventWire in web/src/types.ts, with the entry left as a JSON object.
@@ -132,11 +130,11 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (ru
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: start.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title:   "Label the button",
 		Body:    "The save button has no label.",
 		Station: "implement", CreatedAt: start,

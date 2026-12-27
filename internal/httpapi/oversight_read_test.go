@@ -18,8 +18,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // fakeGitHub answers one pull request and the checks on its head, or err for both.
@@ -69,20 +67,20 @@ func newReadToolsServer(t *testing.T, gh fakeGitHub) oauthClient {
 func seedReadTools(t *testing.T, f fixture) {
 	t.Helper()
 	admitted := start.Add(-3 * time.Hour)
-	for _, w := range []workitem.WorkItem{
+	for _, w := range []factory.WorkItem{
 		{
 			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
-			Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7}, ticket.InProgress),
+			Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7}, factory.InProgress),
 			Title:  "Label the button", Station: "implement",
 		},
 		{
 			Factory: "widget", Letter: "W", Repo: "acme/gadgets",
-			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 4}, ticket.InProgress),
+			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 4}, factory.InProgress),
 			Title:  "Polish the widget", Station: "build",
 		},
 		{
 			Factory: "widget", Letter: "W", Repo: "acme/gadgets",
-			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 5}, ticket.InProgress),
+			Ticket: github.Ticket("acme/gadgets", github.Issue{Number: 5}, factory.InProgress),
 			Title:  "Paint the widget", Station: "build",
 		},
 	} {

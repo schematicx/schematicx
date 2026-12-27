@@ -60,7 +60,7 @@ type Parser interface {
 	// Feed reads one line and returns the outputs it completes, read at at.
 	Feed(line []byte, at time.Time) []Output
 	// Result is the usage of the turn's result and whether one came.
-	Result() (Usage, bool)
+	Result() (factory.Usage, bool)
 	// ResultError is why the program reported the turn failed, "" when it did not.
 	ResultError() string
 	// SessionID is the session or thread the turn can be resumed in, "" until the stream names it.

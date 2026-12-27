@@ -8,12 +8,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type factoryStatusAnswer struct {
@@ -50,9 +49,9 @@ func startedRuns(t *testing.T, n int) (*store.Store, []int64) {
 	t.Cleanup(func() { _ = s.Close() })
 	var runs []int64
 	for i := range n {
-		if _, err := s.InsertWorkItem(t.Context(), workitem.WorkItem{
+		if _, err := s.InsertWorkItem(t.Context(), factory.WorkItem{
 			Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
-			Ticket:  github.Ticket("acme/widgets", github.Issue{Number: 7 + i, CreatedAt: statusAt}, ticket.InProgress),
+			Ticket:  github.Ticket("acme/widgets", github.Issue{Number: 7 + i, CreatedAt: statusAt}, factory.InProgress),
 			Title:   "Label the button",
 			Station: "build", CreatedAt: statusAt,
 		}); err != nil {

@@ -3,6 +3,8 @@ package ticket
 import (
 	"context"
 	"errors"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // ErrUnsupported is wrapped by the error of an operation the tracker cannot do; the engine goes on without it.
@@ -12,9 +14,9 @@ var ErrUnsupported = errors.New("the tracker does not support this")
 type Tracker interface {
 	// Started returns the tickets of repo that are not done and carry the start signal, such as GitHub's factory:<key>
 	// label. A listing may miss a very recent change, so a ticket left out of one is looked for again in the next.
-	Started(ctx context.Context, repo, signal string) ([]Ticket, error)
+	Started(ctx context.Context, repo, signal string) ([]factory.Ticket, error)
 	// Read returns the ticket with key as the tracker has it now.
-	Read(ctx context.Context, key string) (Ticket, error)
+	Read(ctx context.Context, key string) (factory.Ticket, error)
 	// StartedBy returns, per start signal of the ticket with key, the tracker's name of whoever last gave it.
 	StartedBy(ctx context.Context, key string) (map[string]string, error)
 	// SetState sets the ticket with key to change.State, showing the move of its work item the tracker's own way. A
@@ -23,16 +25,16 @@ type Tracker interface {
 	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
 	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
 	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error.
-	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (Ticket, error)
+	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (factory.Ticket, error)
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
-	SubTasks(ctx context.Context, parentKey string) ([]Ticket, error)
+	SubTasks(ctx context.Context, parentKey string) ([]factory.Ticket, error)
 	// AddLabel puts label on the ticket with key; a ticket carrying it already keeps it once. A tracker without labels
 	// answers an error wrapping ErrUnsupported.
 	AddLabel(ctx context.Context, key, label string) error
 	// List returns up to query.Limit tickets of repo in query.States carrying query.Label when it is not "", newest
 	// first. A tracker that cannot list tickets answers an error wrapping ErrUnsupported. A listing may miss a very
 	// recent change.
-	List(ctx context.Context, repo string, query ListQuery) ([]Ticket, error)
+	List(ctx context.Context, repo string, query ListQuery) ([]factory.Ticket, error)
 	// Comment posts markdown as a comment on the ticket with key, converted to the tracker's own format. A tracker may
 	// post a retried comment again, so the engine keeps its own record of what it posted.
 	Comment(ctx context.Context, key, markdown string) error
@@ -60,12 +62,12 @@ const (
 )
 
 // Picks reports whether f picks a ticket in state.
-func (f StateFilter) Picks(state State) bool {
+func (f StateFilter) Picks(state factory.State) bool {
 	switch f {
 	case NotDone:
-		return state != Done
+		return state != factory.Done
 	case DoneOnly:
-		return state == Done
+		return state == factory.Done
 	case AnyState:
 		return true
 	}
@@ -96,7 +98,7 @@ func (e *BlockerError) Unwrap() error { return e.Err }
 // StateChange is the state a ticket is set to, with the move of its work item that brought it there.
 type StateChange struct {
 	// State is the state the ticket is set to.
-	State State
+	State factory.State
 	// Factory is the key of the work item's factory.
 	Factory string
 	// From is the station the work item moved from, "" when it was just admitted or did not move.

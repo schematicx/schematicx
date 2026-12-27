@@ -5,20 +5,20 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/ticket"
 )
 
 func TestIssueNumber_IsTheNumberInAGitHubTicketsKeyAndZeroOtherwise(t *testing.T) {
 	tests := []struct {
 		name   string
-		ticket *ticket.Ticket
+		ticket *factory.Ticket
 		want   int
 	}{
-		{name: "a GitHub issue", ticket: &ticket.Ticket{Tracker: "github", Key: "acme/widgets#12"}, want: 12},
+		{name: "a GitHub issue", ticket: &factory.Ticket{Tracker: "github", Key: "acme/widgets#12"}, want: 12},
 		{name: "no ticket", ticket: nil, want: 0},
-		{name: "another tracker", ticket: &ticket.Ticket{Tracker: "jira", Key: "acme/widgets#12"}, want: 0},
-		{name: "a key without a number", ticket: &ticket.Ticket{Tracker: "github", Key: "acme/widgets"}, want: 0},
+		{name: "another tracker", ticket: &factory.Ticket{Tracker: "jira", Key: "acme/widgets#12"}, want: 0},
+		{name: "a key without a number", ticket: &factory.Ticket{Tracker: "github", Key: "acme/widgets"}, want: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -39,12 +39,12 @@ func TestTicket_KeysTheIssueByRepoAndNumber(t *testing.T) {
 	issue := github.Issue{ID: 345, Number: 12, Title: "Label it", Body: "No label.", Author: "octocat"}
 
 	// When making it a ticket
-	got := github.Ticket("acme/widgets", issue, ticket.InProgress)
+	got := github.Ticket("acme/widgets", issue, factory.InProgress)
 
 	// Then it is the github ticket acme/widgets#12 with id 345 and the issue's page
-	want := ticket.Ticket{
+	want := factory.Ticket{
 		Tracker: "github", Key: "acme/widgets#12", TrackerID: "345", URL: "https://github.com/acme/widgets/issues/12",
-		Title: "Label it", Text: "No label.", Author: "octocat", State: ticket.InProgress,
+		Title: "Label it", Text: "No label.", Author: "octocat", State: factory.InProgress,
 	}
 	if diff := cmp.Diff(want, *got); diff != "" {
 		t.Errorf("Ticket (-want +got):\n%s", diff)

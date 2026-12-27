@@ -37,7 +37,7 @@ type resolvingTrust interface {
 // Store keeps work items.
 type Store interface {
 	HasWorkItem(ctx context.Context, tracker, key string) (bool, error)
-	InsertWorkItem(ctx context.Context, w WorkItem) (int, error)
+	InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error)
 	// LastTick is when station's schedule last ticked for repo in factory, and false when it never has.
 	LastTick(ctx context.Context, factory, station, repo string) (time.Time, bool, error)
 	SetLastTick(ctx context.Context, factory, station, repo string, at time.Time) error
@@ -245,9 +245,9 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 			continue
 		}
 		stored := tk
-		stored.State = ticket.InProgress
+		stored.State = factory.InProgress
 		stored.Labels = nil
-		w := WorkItem{
+		w := factory.WorkItem{
 			Factory:      f.Key,
 			Letter:       f.Letter,
 			Repo:         repo,
@@ -273,14 +273,14 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 		if !admitted {
 			return nil
 		}
-		SetTicketState(ctx, p.Tracker, p.Logger, w, ticket.StateChange{State: ticket.InProgress, Factory: f.Key, To: station})
+		SetTicketState(ctx, p.Tracker, p.Logger, w, ticket.StateChange{State: factory.InProgress, Factory: f.Key, To: station})
 	}
 	return nil
 }
 
 // labelledByTrusted reports whether the latest adders of station's trigger label and of f's label both may start work,
 // logging the first that is not once per issue and label set. A label never seen added counts as untrusted.
-func (p *Poller) labelledByTrusted(ctx context.Context, repo string, tk ticket.Ticket, station string,
+func (p *Poller) labelledByTrusted(ctx context.Context, repo string, tk factory.Ticket, station string,
 	f factory.Factory,
 ) (bool, error) {
 	adders, err := p.Tracker.StartedBy(ctx, tk.Key)
@@ -320,11 +320,11 @@ func (p *Poller) firstUntrustedLog(key string) bool {
 }
 
 // keyInRepo is tk's key without its repo, such as 7 for acme/widgets#7.
-func keyInRepo(repo string, tk ticket.Ticket) string {
+func keyInRepo(repo string, tk factory.Ticket) string {
 	return strings.TrimPrefix(tk.Key, repo+"#")
 }
 
-func untrustedKey(tk ticket.Ticket) string {
+func untrustedKey(tk factory.Ticket) string {
 	labels := slices.Sorted(slices.Values(tk.Labels))
 	return fmt.Sprintf("%s %s %q", tk.Tracker, strings.ToLower(tk.Key), labels)
 }
@@ -341,7 +341,7 @@ func triggerLabel(f factory.Factory, station string) string {
 // admittingStation returns the one starting station whose label tk carries, or "" when it carries none. A ticket
 // in two factories or at two starting stations is ambiguous, so it is left out with why rather than guessed at. A
 // starting station's label counts as a trigger, not a factory, even when it begins with factory: (factory:ready).
-func admittingStation(tk ticket.Ticket, starting []factory.Station, def factory.Definition) (station, why string) {
+func admittingStation(tk factory.Ticket, starting []factory.Station, def factory.Definition) (station, why string) {
 	factories := 0
 	for _, l := range tk.Labels {
 		if isFactorySelector(def, l) {
@@ -425,7 +425,7 @@ func (p *Poller) admit(start func() error) (bool, error) {
 	return p.Admit(start)
 }
 
-func (p *Poller) created(w WorkItem) {
+func (p *Poller) created(w factory.WorkItem) {
 	if p.Created != nil {
 		p.Created(w.Ref())
 	}

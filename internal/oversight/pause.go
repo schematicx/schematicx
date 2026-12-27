@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 const pauseDescription = "Pause the factory: agents already running finish, with the agents they spawn, but no " +
@@ -19,7 +19,7 @@ const resumeDescription = "Resume a paused factory: the work held by the pause s
 var pauseSchema = json.RawMessage(`{"type":"object","properties":{` + reasonSchema +
 	`},"required":["reason"],"additionalProperties":false}`)
 
-func callPause(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callPause(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {
@@ -44,7 +44,7 @@ func callPause(ctx context.Context, o *Oversight, _ string, history *workitem.Hi
 	})
 }
 
-func callResume(ctx context.Context, o *Oversight, _ string, history *workitem.HistoryEntry,
+func callResume(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
 ) (run.ToolResult, error) {
 	var in struct {

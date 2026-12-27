@@ -29,7 +29,6 @@ import (
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -819,7 +818,7 @@ func decodeWorkItems(t *testing.T, body string) workItemsResponse {
 	return got
 }
 
-func insertWorkItem(t *testing.T, s *store.Store, w workitem.WorkItem) {
+func insertWorkItem(t *testing.T, s *store.Store, w factory.WorkItem) {
 	t.Helper()
 	if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
 		t.Fatalf("insert work item: %v", err)
@@ -833,19 +832,19 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 	f := newServer(t)
 	older := start.Add(-10 * time.Minute)
 	newer := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: older.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Older", Body: "b",
 		Station: "implement", CreatedAt: older,
 	})
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/gadgets",
 		Ticket: github.Ticket("acme/gadgets", github.Issue{
 			Number: 3, Author: "octocat", CreatedAt: newer.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Newer", Body: "b",
 		Station: "review", CreatedAt: newer,
 	})
@@ -1038,19 +1037,19 @@ func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
 	f := newServer(t)
 	older := start.Add(-10 * time.Minute)
 	newer := start.Add(-5 * time.Minute)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 7, Author: "octocat", CreatedAt: older.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Older", Body: "b",
 		Station: "implement", CreatedAt: older,
 	})
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "sprocket", Letter: "S", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 8, Author: "octocat", CreatedAt: newer.Add(-time.Hour),
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Newer", Body: "b",
 		Station: "review", CreatedAt: newer,
 	})

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
 )
 
@@ -43,7 +44,7 @@ type Turn struct {
 type TurnEnd struct {
 	Provider     string
 	StartFailure string
-	Usage        Usage
+	Usage        factory.Usage
 	SawResult    bool
 	Session      string
 	LastMessage  string

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
 )
 
@@ -14,7 +15,7 @@ import (
 // sub-tasks, though PutSubTask can give a ticket some.
 type Memory struct {
 	mu        sync.Mutex
-	tickets   map[string]ticket.Ticket
+	tickets   map[string]factory.Ticket
 	startedBy map[string]map[string]string
 	subTasks  map[string][]string
 	comments  map[string][]string
@@ -22,8 +23,8 @@ type Memory struct {
 
 // Put adds tk under its key, its start signals given by the logins in startedBy. A ticket in progress answers an
 // error wrapping ticket.ErrUnsupported.
-func (m *Memory) Put(tk ticket.Ticket, startedBy map[string]string) error {
-	if tk.State == ticket.InProgress {
+func (m *Memory) Put(tk factory.Ticket, startedBy map[string]string) error {
+	if tk.State == factory.InProgress {
 		return fmt.Errorf("put %s in progress: %w", tk.Key, ticket.ErrUnsupported)
 	}
 	m.mu.Lock()
@@ -34,8 +35,8 @@ func (m *Memory) Put(tk ticket.Ticket, startedBy map[string]string) error {
 
 // PutSubTask adds tk as Put does and lists it as the last sub-task of the ticket with parentKey, failing when there is
 // no such ticket.
-func (m *Memory) PutSubTask(parentKey string, tk ticket.Ticket) error {
-	if tk.State == ticket.InProgress {
+func (m *Memory) PutSubTask(parentKey string, tk factory.Ticket) error {
+	if tk.State == factory.InProgress {
 		return fmt.Errorf("put %s in progress: %w", tk.Key, ticket.ErrUnsupported)
 	}
 	m.mu.Lock()
@@ -48,9 +49,9 @@ func (m *Memory) PutSubTask(parentKey string, tk ticket.Ticket) error {
 	return nil
 }
 
-func (m *Memory) put(tk ticket.Ticket, startedBy map[string]string) {
+func (m *Memory) put(tk factory.Ticket, startedBy map[string]string) {
 	if m.tickets == nil {
-		m.tickets = map[string]ticket.Ticket{}
+		m.tickets = map[string]factory.Ticket{}
 		m.startedBy = map[string]map[string]string{}
 		m.subTasks = map[string][]string{}
 		m.comments = map[string][]string{}
@@ -61,27 +62,27 @@ func (m *Memory) put(tk ticket.Ticket, startedBy map[string]string) {
 }
 
 // Started returns repo's tickets that are not done and carry signal, ordered by key.
-func (m *Memory) Started(_ context.Context, repo, signal string) ([]ticket.Ticket, error) {
+func (m *Memory) Started(_ context.Context, repo, signal string) ([]factory.Ticket, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var started []ticket.Ticket
+	var started []factory.Ticket
 	for key, tk := range m.tickets {
-		if strings.HasPrefix(key, repo+"#") && tk.State != ticket.Done && slices.Contains(tk.Labels, signal) {
+		if strings.HasPrefix(key, repo+"#") && tk.State != factory.Done && slices.Contains(tk.Labels, signal) {
 			tk.Labels = slices.Clone(tk.Labels)
 			started = append(started, tk)
 		}
 	}
-	slices.SortFunc(started, func(a, b ticket.Ticket) int { return strings.Compare(a.Key, b.Key) })
+	slices.SortFunc(started, func(a, b factory.Ticket) int { return strings.Compare(a.Key, b.Key) })
 	return started, nil
 }
 
 // Read returns the ticket with key, failing when there is none.
-func (m *Memory) Read(_ context.Context, key string) (ticket.Ticket, error) {
+func (m *Memory) Read(_ context.Context, key string) (factory.Ticket, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	tk, ok := m.tickets[key]
 	if !ok {
-		return ticket.Ticket{}, fmt.Errorf("read ticket %s: no such ticket", key)
+		return factory.Ticket{}, fmt.Errorf("read ticket %s: no such ticket", key)
 	}
 	tk.Labels = slices.Clone(tk.Labels)
 	return tk, nil
@@ -100,7 +101,7 @@ func (m *Memory) StartedBy(_ context.Context, key string) (map[string]string, er
 // SetState sets the ticket with key to change.State, failing when there is none. In progress answers an error wrapping
 // ticket.ErrUnsupported and leaves the ticket as it was.
 func (m *Memory) SetState(_ context.Context, key string, change ticket.StateChange) error {
-	if change.State == ticket.InProgress {
+	if change.State == factory.InProgress {
 		return fmt.Errorf("set ticket %s in progress: %w", key, ticket.ErrUnsupported)
 	}
 	m.mu.Lock()
@@ -115,19 +116,19 @@ func (m *Memory) SetState(_ context.Context, key string, change ticket.StateChan
 }
 
 // CreateSubTask answers an error wrapping ticket.ErrUnsupported: this tracker has no sub-tasks.
-func (m *Memory) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (ticket.Ticket, error) {
-	return ticket.Ticket{}, fmt.Errorf("create a sub-task of ticket %s: %w", parentKey, ticket.ErrUnsupported)
+func (m *Memory) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (factory.Ticket, error) {
+	return factory.Ticket{}, fmt.Errorf("create a sub-task of ticket %s: %w", parentKey, ticket.ErrUnsupported)
 }
 
 // SubTasks answers the sub-tasks PutSubTask gave the ticket with parentKey in the order they were put, failing when
 // there is no such ticket.
-func (m *Memory) SubTasks(_ context.Context, parentKey string) ([]ticket.Ticket, error) {
+func (m *Memory) SubTasks(_ context.Context, parentKey string) ([]factory.Ticket, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.tickets[parentKey]; !ok {
 		return nil, fmt.Errorf("list the sub-tasks of ticket %s: no such ticket", parentKey)
 	}
-	var subs []ticket.Ticket
+	var subs []factory.Ticket
 	for _, key := range m.subTasks[parentKey] {
 		tk := m.tickets[key]
 		tk.Labels = slices.Clone(tk.Labels)
@@ -152,10 +153,10 @@ func (m *Memory) AddLabel(_ context.Context, key, label string) error {
 }
 
 // List returns up to query.Limit of repo's tickets that query picks, newest first.
-func (m *Memory) List(_ context.Context, repo string, query ticket.ListQuery) ([]ticket.Ticket, error) {
+func (m *Memory) List(_ context.Context, repo string, query ticket.ListQuery) ([]factory.Ticket, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var listed []ticket.Ticket
+	var listed []factory.Ticket
 	for key, tk := range m.tickets {
 		if strings.HasPrefix(key, repo+"#") && query.States.Picks(tk.State) &&
 			(query.Label == "" || slices.Contains(tk.Labels, query.Label)) {
@@ -163,7 +164,7 @@ func (m *Memory) List(_ context.Context, repo string, query ticket.ListQuery) ([
 			listed = append(listed, tk)
 		}
 	}
-	slices.SortFunc(listed, func(a, b ticket.Ticket) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	slices.SortFunc(listed, func(a, b factory.Ticket) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return listed[:min(len(listed), max(query.Limit, 0))], nil
 }
 

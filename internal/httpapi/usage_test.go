@@ -19,9 +19,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // Recreates UsageTest of the old engine at 723c29a5, with run tokens stored where it read transcripts.
@@ -130,11 +128,11 @@ func squashMergedRemote(t *testing.T) (clone string) {
 func insertBuiltAndReviewed(t *testing.T, f fixture) {
 	t.Helper()
 	at := start.Add(-time.Hour)
-	insertWorkItem(t, f.store, workitem.WorkItem{
+	insertWorkItem(t, f.store, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
 			Number: 3, Author: "octocat", CreatedAt: at,
-		}, ticket.InProgress),
+		}, factory.InProgress),
 		Title: "Work item 3", Body: "Do it.",
 		Station: "build", CreatedAt: at,
 	})

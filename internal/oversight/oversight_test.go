@@ -17,8 +17,6 @@ import (
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 type listed []store.WorkItemRun
@@ -43,14 +41,14 @@ func (listed) FactoryEvents(context.Context, *time.Time, int) ([]run.FactoryEven
 	return nil, false, nil
 }
 
-func (listed) WorkItemHistory(context.Context, string, int) ([]workitem.HistoryEntry, error) {
+func (listed) WorkItemHistory(context.Context, string, int) ([]factory.HistoryEntry, error) {
 	return nil, nil
 }
 
 func (listed) RunningAgents(context.Context, []int64) (int, error) { return 0, nil }
 
 func item(letter, station string, r *run.Run, waitFor string) store.WorkItemRun {
-	return store.WorkItemRun{Item: workitem.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
+	return store.WorkItemRun{Item: factory.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
 }
 
 func ended(w store.WorkItemRun) store.WorkItemRun {
@@ -121,9 +119,9 @@ func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	at := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
-	if _, err := s.InsertWorkItem(t.Context(), workitem.WorkItem{
+	if _, err := s.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
-		Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7, CreatedAt: at}, ticket.InProgress),
+		Ticket: github.Ticket("acme/widgets", github.Issue{Number: 7, CreatedAt: at}, factory.InProgress),
 		Title:  "Label the button", Station: "build",
 		CreatedAt: at,
 	}); err != nil {
