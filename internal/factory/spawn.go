@@ -1,0 +1,69 @@
+package factory
+
+// SpawnedBy is the agent that spawned a run: its run, station and number.
+type SpawnedBy struct {
+	RunID   int64
+	Station string
+	Number  int
+}
+
+// QueuedSpawn is a queued spawned run of agent Number at Station on Item, with the title and message its spawner gave
+// it and its depth below the main line.
+type QueuedSpawn struct {
+	ID        int64
+	Item      WorkItem
+	Station   string
+	Number    int
+	SpawnedBy SpawnedBy
+	Title     string
+	Message   string
+	Depth     int
+}
+
+// SpawnTally counts the spawns of every run of one agent: those whose results are not collected yet, and all of them
+// by station.
+type SpawnTally struct {
+	Uncollected int
+	ByStation   map[string]int
+}
+
+// Spawn is a spawned run of an agent: its station and number, the local branch it works on, "" for a read-only spawn
+// or one not started yet, and whether it has ended, done or failed.
+type Spawn struct {
+	RunID   int64
+	Station string
+	Number  int
+	Branch  string
+	Ended   bool
+}
+
+// WaitingSpawner is a run that waits on its spawns, every one of which it has not collected having ended: its work
+// item and, when it is a spawned run itself, its own spawn.
+type WaitingSpawner struct {
+	ID    int64
+	Item  WorkItem
+	Spawn *QueuedSpawn
+}
+
+// Collected is what collecting a spawner's spawns gives: their results, oldest first, the spawner's claude session and
+// the tokens its turns so far used, and the work item's seq after the change.
+type Collected struct {
+	Results []SpawnResult
+	Session string
+	Usage   Usage
+	Seq     int64
+}
+
+// SpawnResult is what a spawned run of agent Number at Station, given Title, hands its spawner: a done run's Outcome,
+// "" when its station has none, and Summary, or a failed run's Reason, and the Branch it worked on, "" for a read-only
+// spawn.
+type SpawnResult struct {
+	Station string
+	Number  int
+	Title   string
+	Status  Status
+	Outcome string
+	Summary string
+	Reason  string
+	Branch  string
+}

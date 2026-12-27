@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -63,7 +64,7 @@ func (s *Store) SaveRunReview(ctx context.Context, runID int64, review run.Poste
 
 // KeepRunReview stores review, which GitHub holds, as one run runID posted, and adds e to the run in the same change,
 // returning e's seq. When either fails neither is kept, so the review stays one whose posting is still to be found.
-func (s *Store) KeepRunReview(ctx context.Context, runID int64, review run.PostedReview, e run.Entry) (int64, error) {
+func (s *Store) KeepRunReview(ctx context.Context, runID int64, review run.PostedReview, e factory.Entry) (int64, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("keep review of run %d on %s: %w", runID, review.Commit, err)

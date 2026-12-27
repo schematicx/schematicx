@@ -11,12 +11,12 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 )
 
-// EndWorkItem ends the work item letter-number without an agent, as a run done toward run.End does, in one change: a
+// EndWorkItem ends the work item letter-number without an agent, as a run done toward factory.End does, in one change: a
 // new main-line run at the work item's station, numbered next there, ends done with finish and last as its done entry,
 // the work item is marked ended and its wait cleared. It returns the run's id, the entry's seq and the seq after the
-// whole change. A work item with a queued, running or waiting run answers run.ErrStatusDiffers and nothing changes; an
+// whole change. A work item with a queued, running or waiting run answers factory.ErrStatusDiffers and nothing changes; an
 // unknown one answers ErrNotFound. history, when not nil, is added to the work item's history in the same change.
-func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last run.Entry, finish run.Finish,
+func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last factory.Entry, finish factory.Finish,
 	at time.Time, history *factory.HistoryEntry,
 ) (runID, entrySeq, endSeq int64, err error) {
 	ref := factory.Ref(letter, number)
@@ -41,7 +41,7 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 		return fail("count unended runs", err)
 	}
 	if unended > 0 {
-		return fail("check runs", run.ErrStatusDiffers)
+		return fail("check runs", factory.ErrStatusDiffers)
 	}
 	agentNumber, err := q.NextAgentNumber(ctx, NextAgentNumberParams{WorkItemID: w.ID, Station: w.Station})
 	if err != nil {
@@ -56,7 +56,7 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 	if entrySeq, err = addEntry(ctx, q, runID, last); err != nil {
 		return fail("add "+last.Kind+" entry", err)
 	}
-	if endSeq, err = finishRun(ctx, q, runID, run.Done, "", finish, at); err != nil {
+	if endSeq, err = finishRun(ctx, q, runID, factory.RunDone, "", finish, at); err != nil {
 		return fail("finish run", err)
 	}
 	if err := endWorkItem(ctx, q, runID); err != nil {
@@ -76,10 +76,10 @@ func (s *Store) EndWorkItem(ctx context.Context, letter string, number int, last
 
 // MoveReviewedHead replaces run runID's reviewed head oldHead with newHead and adds history, when not nil, to its work
 // item's history, in one transaction. A run whose reviewed head is not oldHead, or no such run, answers
-// run.ErrStatusDiffers; one that is not run.LatestReview of its work item's runs by isReview answers a
+// factory.ErrStatusDiffers; one that is not run.LatestReview of its work item's runs by isReview answers a
 // *run.NewerReviewError; and nothing changes.
 func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newHead string,
-	isReview func(r run.Run) bool, history *factory.HistoryEntry,
+	isReview func(r factory.Run) bool, history *factory.HistoryEntry,
 ) error {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -92,7 +92,7 @@ func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newH
 		n, err = q.MoveRunReviewedHead(ctx, MoveRunReviewedHeadParams{NewHead: newHead, ID: runID, OldHead: oldHead})
 	}
 	if err == nil && n == 0 {
-		err = run.ErrStatusDiffers
+		err = factory.ErrStatusDiffers
 	}
 	if err == nil {
 		err = addRunHistory(ctx, q, runID, history)
@@ -108,10 +108,10 @@ func (s *Store) MoveReviewedHead(ctx context.Context, runID int64, oldHead, newH
 
 // latestReviewIs checks, inside the write, that run runID is still its work item's latest finished review: a review
 // that ends goes through the same writer, so none can finish between this check and the move.
-func latestReviewIs(ctx context.Context, q *Queries, runID int64, isReview func(r run.Run) bool) error {
+func latestReviewIs(ctx context.Context, q *Queries, runID int64, isReview func(r factory.Run) bool) error {
 	workItemID, err := q.WorkItemIDOfRun(ctx, runID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return run.ErrStatusDiffers
+		return factory.ErrStatusDiffers
 	}
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ func latestReviewIs(ctx context.Context, q *Queries, runID int64, isReview func(
 	if err != nil {
 		return err
 	}
-	runs := make([]run.Run, 0, len(rows))
+	runs := make([]factory.Run, 0, len(rows))
 	for _, row := range rows {
 		r, err := toRun(row)
 		if err != nil {

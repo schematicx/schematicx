@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 func TestSpawnRun_LeavesTheWorkItemsShownRunAndRetryOnItsMainLine(t *testing.T) {
@@ -29,10 +28,10 @@ func TestSpawnRun_LeavesTheWorkItemsShownRunAndRetryOnItsMainLine(t *testing.T) 
 	if err != nil {
 		t.Fatalf("list with runs: %v", err)
 	}
-	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "G", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	started, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	started, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -60,7 +59,7 @@ func TestSpawnRun_LeavesTheWorkItemsShownRunAndRetryOnItsMainLine(t *testing.T) 
 func TestSpawnRun_QueuesTheNextAgentAtTheStationOneLevelDeeperUntilStarted(t *testing.T) {
 	// Given G-1 with a running run at its station, agent 1
 	s := openRunStore(t)
-	parent, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	parent, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -83,15 +82,15 @@ func TestSpawnRun_QueuesTheNextAgentAtTheStationOneLevelDeeperUntilStarted(t *te
 
 	// Then the spawn is agent 1 at review, listed queued with its spawner, title, message and depth 1 until it starts,
 	// once
-	want := []run.QueuedSpawn{{
+	want := []factory.QueuedSpawn{{
 		ID: runID, Station: "review", Number: 1,
-		SpawnedBy: run.SpawnedBy{RunID: parent, Station: detail(t, s).Item.Station, Number: 1},
+		SpawnedBy: factory.SpawnedBy{RunID: parent, Station: detail(t, s).Item.Station, Number: 1},
 		Title:     "Review it", Message: "Check it.", Depth: 1,
 	}}
 	if number != 1 {
 		t.Errorf("number = %d, want 1", number)
 	}
-	if diff := cmp.Diff(want, queued, cmpopts.IgnoreFields(run.QueuedSpawn{}, "Item")); diff != "" {
+	if diff := cmp.Diff(want, queued, cmpopts.IgnoreFields(factory.QueuedSpawn{}, "Item")); diff != "" {
 		t.Errorf("queued spawns (-want +got):\n%s", diff)
 	}
 	if startErr != nil || !errors.Is(again, ErrNotFound) || len(left) != 0 {
@@ -102,7 +101,7 @@ func TestSpawnRun_QueuesTheNextAgentAtTheStationOneLevelDeeperUntilStarted(t *te
 // spawnerWithTwoSpawns is G-1 with a running main-line run that spawned two running review runs, returned in order.
 func spawnerWithTwoSpawns(t *testing.T, s *Store) (spawner, first, second int64) {
 	t.Helper()
-	spawner, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	spawner, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -120,7 +119,7 @@ func spawnerWithTwoSpawns(t *testing.T, s *Store) (spawner, first, second int64)
 	return spawner, spawned[0], spawned[1]
 }
 
-func endSpawn(t *testing.T, s *Store, runID int64, status run.Status, reason string, finish run.Finish) {
+func endSpawn(t *testing.T, s *Store, runID int64, status factory.Status, reason string, finish factory.Finish) {
 	t.Helper()
 	if _, _, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, string(status)), status, reason, finish,
 		admitted); err != nil {
@@ -148,8 +147,8 @@ func TestCollectSpawns_ResumesTheSpawnerWithEachEndedSpawnsResultOnce(t *testing
 	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
 		t.Fatalf("park: %v", err)
 	}
-	endSpawn(t, s, first, run.Done, "", run.Finish{Summary: "Reads well.", Short: "approved", Outcome: "approved"})
-	endSpawn(t, s, second, run.Failed, "stopped at the time limit of 1h", run.Finish{})
+	endSpawn(t, s, first, factory.RunDone, "", factory.Finish{Summary: "Reads well.", Short: "approved", Outcome: "approved"})
+	endSpawn(t, s, second, factory.RunFailed, "stopped at the time limit of 1h", factory.Finish{})
 
 	// When listing the collectable spawners, collecting the spawner's spawns, then collecting again
 	listed := collectable(t, s)
@@ -164,20 +163,20 @@ func TestCollectSpawns_ResumesTheSpawnerWithEachEndedSpawnsResultOnce(t *testing
 	if diff := cmp.Diff([]int64{spawner}, listed); diff != "" {
 		t.Errorf("collectable (-want +got):\n%s", diff)
 	}
-	want := []run.SpawnResult{
+	want := []factory.SpawnResult{
 		{
-			Station: "review", Number: 1, Title: "Review the label", Status: run.Done, Outcome: "approved",
+			Station: "review", Number: 1, Title: "Review the label", Status: factory.RunDone, Outcome: "approved",
 			Summary: "Reads well.",
 		},
 		{
-			Station: "review", Number: 2, Title: "Review the docs", Status: run.Failed,
+			Station: "review", Number: 2, Title: "Review the docs", Status: factory.RunFailed,
 			Reason: "stopped at the time limit of 1h",
 		},
 	}
 	if diff := cmp.Diff(want, collected.Results); diff != "" {
 		t.Errorf("results (-want +got):\n%s", diff)
 	}
-	if d := detail(t, s); d.Run.Status != run.Running || d.Run.WaitsOnSpawns {
+	if d := detail(t, s); d.Run.Status != factory.RunRunning || d.Run.WaitsOnSpawns {
 		t.Errorf("spawner = %+v, want running and not waiting on spawns", d.Run)
 	}
 	if ids := collectable(t, s); len(ids) != 0 {
@@ -198,7 +197,7 @@ func TestCollectSpawns_WaitsUntilEveryUncollectedSpawnHasEnded(t *testing.T) {
 	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
 		t.Fatalf("park: %v", err)
 	}
-	endSpawn(t, s, first, run.Done, "", run.Finish{Summary: "Reads well.", Short: "approved"})
+	endSpawn(t, s, first, factory.RunDone, "", factory.Finish{Summary: "Reads well.", Short: "approved"})
 
 	// When listing the collectable spawners and collecting the spawner
 	listed := collectable(t, s)
@@ -211,7 +210,7 @@ func TestCollectSpawns_WaitsUntilEveryUncollectedSpawnHasEnded(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("collect = %v, want ErrNotFound", err)
 	}
-	if d := detail(t, s); d.Run.Status != run.Waiting || !d.Run.WaitsOnSpawns {
+	if d := detail(t, s); d.Run.Status != factory.RunWaiting || !d.Run.WaitsOnSpawns {
 		t.Errorf("spawner = %+v, want waiting on spawns", d.Run)
 	}
 }
@@ -221,13 +220,13 @@ func TestCollectSpawns_CollectsTheSpawnsAnEarlierRunOfTheSameAgentMade(t *testin
 	// both reviews have ended
 	s := openRunStore(t)
 	first, review1, review2 := spawnerWithTwoSpawns(t, s)
-	if _, err := s.EndRun(t.Context(), first, run.Failed, "stopped by a restart", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), first, factory.RunFailed, "stopped by a restart", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
-	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "G", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	retry, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	retry, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start retry: %v", err)
 	}
@@ -238,8 +237,8 @@ func TestCollectSpawns_CollectsTheSpawnsAnEarlierRunOfTheSameAgentMade(t *testin
 	if _, err := s.ParkRunOnSpawns(t.Context(), retry); err != nil {
 		t.Fatalf("park: %v", err)
 	}
-	endSpawn(t, s, review1, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
-	endSpawn(t, s, review2, run.Done, "", run.Finish{Summary: "Fine too.", Short: "fine"})
+	endSpawn(t, s, review1, factory.RunDone, "", factory.Finish{Summary: "Fine.", Short: "fine"})
+	endSpawn(t, s, review2, factory.RunDone, "", factory.Finish{Summary: "Fine too.", Short: "fine"})
 
 	// When listing the collectable spawners and collecting the retry
 	listed := collectable(t, s)
@@ -270,10 +269,10 @@ func TestReplyToRun_RefusesARunWaitingOnItsSpawns(t *testing.T) {
 	station := detail(t, s).Item.Station
 
 	// When a person replies to it
-	_, _, err := s.ReplyToRun(t.Context(), "G", 1, station, 1, newEntry(t, run.KindReply), "Blue.", nil)
+	_, _, err := s.ReplyToRun(t.Context(), "G", 1, station, 1, newEntry(t, factory.KindReply), "Blue.", nil)
 
 	// Then the reply is refused as for a run not waiting on the person
-	if !errors.Is(err, run.ErrStatusDiffers) {
+	if !errors.Is(err, factory.ErrStatusDiffers) {
 		t.Errorf("reply = %v, want ErrStatusDiffers", err)
 	}
 }
@@ -282,7 +281,7 @@ func TestSpawnTally_CountsTheSpawnsOfEveryRunOfTheAgentButNotThoseOfItsSpawns(t 
 	// Given G-1 whose first run of agent 1 spawned two reviews and a docs run and failed, whose retry of the same agent
 	// spawned one review, and whose first review spawned a docs run of its own
 	s := openRunStore(t)
-	first, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	first, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -298,13 +297,13 @@ func TestSpawnTally_CountsTheSpawnsOfEveryRunOfTheAgentButNotThoseOfItsSpawns(t 
 	spawn(first, "review")
 	spawn(first, "docs")
 	spawn(review, "docs")
-	if _, err := s.EndRun(t.Context(), first, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), first, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
-	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "G", 1, factory.RunFailed, admitted); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	second, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, run.KindIssue))
+	second, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start retry: %v", err)
 	}
@@ -317,7 +316,7 @@ func TestSpawnTally_CountsTheSpawnsOfEveryRunOfTheAgentButNotThoseOfItsSpawns(t 
 	}
 
 	// Then the agent has four uncollected spawns: three at review and one at docs
-	want := run.SpawnTally{Uncollected: 4, ByStation: map[string]int{"review": 3, "docs": 1}}
+	want := factory.SpawnTally{Uncollected: 4, ByStation: map[string]int{"review": 3, "docs": 1}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("tally (-want +got):\n%s", diff)
 	}
@@ -330,8 +329,8 @@ func TestSpawnTally_CountsCollectedSpawnsByStationButNotAsUncollected(t *testing
 	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
 		t.Fatalf("park: %v", err)
 	}
-	endSpawn(t, s, first, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
-	endSpawn(t, s, second, run.Done, "", run.Finish{Summary: "Fine.", Short: "fine"})
+	endSpawn(t, s, first, factory.RunDone, "", factory.Finish{Summary: "Fine.", Short: "fine"})
+	endSpawn(t, s, second, factory.RunDone, "", factory.Finish{Summary: "Fine.", Short: "fine"})
 	if _, err := s.CollectSpawns(t.Context(), spawner); err != nil {
 		t.Fatalf("collect: %v", err)
 	}
@@ -343,7 +342,7 @@ func TestSpawnTally_CountsCollectedSpawnsByStationButNotAsUncollected(t *testing
 	}
 
 	// Then none is uncollected, and both count at review
-	if diff := cmp.Diff(run.SpawnTally{ByStation: map[string]int{"review": 2}}, got); diff != "" {
+	if diff := cmp.Diff(factory.SpawnTally{ByStation: map[string]int{"review": 2}}, got); diff != "" {
 		t.Errorf("tally (-want +got):\n%s", diff)
 	}
 }
@@ -365,12 +364,12 @@ func TestCountLiveSpawns_CountsRunningAndQueuedSpawnsOfTheLettersOpenWorkItemsBy
 		t.Fatalf("spawn: %v", err)
 	}
 	spawnRunning(t, s, g1, "review")
-	if _, err := s.EndRun(t.Context(), spawnRunning(t, s, g1, "review"), run.Done, "", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), spawnRunning(t, s, g1, "review"), factory.RunDone, "", admitted); err != nil {
 		t.Fatalf("end spawn: %v", err)
 	}
 	g2 := startMainRun(t, s, "G", 2)
 	spawnRunning(t, s, g2, "implement")
-	if _, err := s.EndRun(t.Context(), g2, run.Done, "", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), g2, factory.RunDone, "", admitted); err != nil {
 		t.Fatalf("end G-2: %v", err)
 	}
 	spawnRunning(t, s, startMainRun(t, s, "H", 1), "implement")
@@ -389,7 +388,7 @@ func TestCountLiveSpawns_CountsRunningAndQueuedSpawnsOfTheLettersOpenWorkItemsBy
 
 func startMainRun(t *testing.T, s *Store, letter string, number int) int64 {
 	t.Helper()
-	id, _, err := s.StartRun(t.Context(), letter, number, admitted, newEntry(t, run.KindIssue))
+	id, _, err := s.StartRun(t.Context(), letter, number, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start %s-%d: %v", letter, number, err)
 	}

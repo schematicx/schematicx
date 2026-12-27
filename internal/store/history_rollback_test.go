@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // rejectHistory makes every insert into the work item history fail, as a full disk or a broken row would.
@@ -16,7 +15,7 @@ func rejectHistory(t *testing.T, s *Store) {
 	}
 }
 
-func latestRunOfG1(t *testing.T, s *Store) (run.Run, int) {
+func latestRunOfG1(t *testing.T, s *Store) (factory.Run, int) {
 	t.Helper()
 	runs, err := s.Runs(t.Context(), "G", 1)
 	if err != nil || len(runs) == 0 {
@@ -44,7 +43,7 @@ func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *tes
 				return err
 			},
 			unchanged: func(t *testing.T, s *Store, _ int64) {
-				if r, n := latestRunOfG1(t, s); n != 1 || r.Status != run.Failed {
+				if r, n := latestRunOfG1(t, s); n != 1 || r.Status != factory.RunFailed {
 					t.Errorf("G-1 has %d runs, the latest %s; want only the failed one", n, r.Status)
 				}
 			},
@@ -57,7 +56,7 @@ func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *tes
 				return err
 			},
 			unchanged: func(t *testing.T, s *Store, runID int64) {
-				if r, n := latestRunOfG1(t, s); n != 1 || r.Status != run.Failed {
+				if r, n := latestRunOfG1(t, s); n != 1 || r.Status != factory.RunFailed {
 					t.Errorf("G-1 has %d runs, the latest %s; want only the failed one", n, r.Status)
 				}
 				if _, granted, err := s.CountedVisits(t.Context(), runID, "review", "limit"); err != nil || granted != 0 {
@@ -69,7 +68,7 @@ func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *tes
 			name:  "issue text",
 			given: func(*testing.T, *Store) int64 { return 0 },
 			change: func(t *testing.T, s *Store, _ int64) error {
-				return s.SetIssueText(t.Context(), "G", 1, run.IssueText{Title: "New title", Body: "New body"}, history)
+				return s.SetIssueText(t.Context(), "G", 1, factory.IssueText{Title: "New title", Body: "New body"}, history)
 			},
 			unchanged: func(t *testing.T, s *Store, _ int64) {
 				w, err := s.WorkItem(t.Context(), "G", 1)
@@ -97,12 +96,12 @@ func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *tes
 				return startRun(t, s, 1)
 			},
 			change: func(t *testing.T, s *Store, runID int64) error {
-				_, _, err := s.EndRunWithHistory(t.Context(), runID, newEntry(t, run.KindFailed), run.Failed,
-					"stopped via My laptop: Because", run.Finish{}, admitted, history)
+				_, _, err := s.EndRunWithHistory(t.Context(), runID, newEntry(t, factory.KindFailed), factory.RunFailed,
+					"stopped via My laptop: Because", factory.Finish{}, admitted, history)
 				return err
 			},
 			unchanged: func(t *testing.T, s *Store, _ int64) {
-				if r, _ := latestRunOfG1(t, s); r.Status != run.Running {
+				if r, _ := latestRunOfG1(t, s); r.Status != factory.RunRunning {
 					t.Errorf("G-1's run is %s, want still running", r.Status)
 				}
 			},
@@ -111,13 +110,13 @@ func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *tes
 			name:  "ended work item",
 			given: failedRun,
 			change: func(t *testing.T, s *Store, _ int64) error {
-				_, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, run.KindDone),
-					run.Finish{Summary: "Ended.", Next: run.End}, admitted, history)
+				_, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, factory.KindDone),
+					factory.Finish{Summary: "Ended.", Next: factory.End}, admitted, history)
 				return err
 			},
 			unchanged: func(t *testing.T, s *Store, _ int64) {
 				w, err := s.WorkItem(t.Context(), "G", 1)
-				if r, n := latestRunOfG1(t, s); err != nil || w.Ended || n != 1 || r.Status != run.Failed {
+				if r, n := latestRunOfG1(t, s); err != nil || w.Ended || n != 1 || r.Status != factory.RunFailed {
 					t.Errorf("G-1 ended %v with %d runs, the latest %s (%v); want not ended with its failed run", w.Ended,
 						n, r.Status, err)
 				}
@@ -127,14 +126,14 @@ func TestHistoryWithAChange_RollsTheChangeBackWhenTheHistoryCannotBeAdded(t *tes
 			name: "accepted head",
 			given: func(t *testing.T, s *Store) int64 {
 				runID := startRun(t, s, 1)
-				if _, _, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, run.KindDone), run.Done, "",
-					run.Finish{Summary: "Approved.", ReviewedHead: "abc123"}, admitted); err != nil {
+				if _, _, err := s.EndRunWithEntry(t.Context(), runID, newEntry(t, factory.KindDone), factory.RunDone, "",
+					factory.Finish{Summary: "Approved.", ReviewedHead: "abc123"}, admitted); err != nil {
 					t.Fatalf("finish review: %v", err)
 				}
 				return runID
 			},
 			change: func(t *testing.T, s *Store, runID int64) error {
-				return s.MoveReviewedHead(t.Context(), runID, "abc123", "def456", func(run.Run) bool { return true }, history)
+				return s.MoveReviewedHead(t.Context(), runID, "abc123", "def456", func(factory.Run) bool { return true }, history)
 			},
 			unchanged: func(t *testing.T, s *Store, _ int64) {
 				if r, _ := latestRunOfG1(t, s); r.Finish.ReviewedHead != "abc123" {

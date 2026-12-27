@@ -208,7 +208,7 @@ func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, er
 		return ToolResult{}, err
 	}
 	parked = true
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Waiting, Agent: s.run.spawnAgent()})
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Waiting, Agent: stationRunAgent(s.run)})
 	return ToolResult{Text: waitingOnSpawns}, nil
 }
 

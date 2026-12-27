@@ -12,7 +12,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // insertRunAtSchema stores a run of G-1 with status, ended unless running, holding one issue entry, in SQL every schema
@@ -113,10 +112,10 @@ func TestQueuedRunsMigration_KeepsTheRunsAndTheirEntries(t *testing.T) {
 
 	// Then G-1 still has that failed run with its entry and seq, and a run can be queued after it
 	d := detail(t, s)
-	if d.Run == nil || d.Run.ID != runID || d.Run.Status != run.Failed || len(d.Entries) != 1 || d.Seq != 2 {
+	if d.Run == nil || d.Run.ID != runID || d.Run.Status != factory.RunFailed || len(d.Entries) != 1 || d.Seq != 2 {
 		t.Errorf("detail = %+v, want failed run %d with one entry at seq 2", d, runID)
 	}
-	if _, err := s.QueueRun(t.Context(), "G", 1, run.Failed, admitted); err != nil {
+	if _, err := s.QueueRun(t.Context(), "G", 1, factory.RunFailed, admitted); err != nil {
 		t.Errorf("queue run: %v", err)
 	}
 }
@@ -145,10 +144,10 @@ func TestRunWaitingMigration_KeepsEveryColumnOfTheRunsAndTheirEntries(t *testing
 
 	// Then the run keeps every column, with no session or question, and its entry
 	d := detail(t, s)
-	want := run.Run{
-		ID: runID, Station: "review", Number: 2, Status: run.Done, FailureReason: "none", StartedAt: admitted,
+	want := factory.Run{
+		ID: runID, Station: "review", Number: 2, Status: factory.RunDone, FailureReason: "none", StartedAt: admitted,
 		EndedAt: admitted, InputTokens: 5, OutputTokens: 6, Provider: "claude",
-		Finish: run.Finish{Summary: "Did it.", Short: "did it", Outcome: "ok", Next: "end"},
+		Finish: factory.Finish{Summary: "Did it.", Short: "did it", Outcome: "ok", Next: "end"},
 	}
 	if d.Run == nil {
 		t.Fatal("no run after the migration")
@@ -329,7 +328,7 @@ func TestTicketsMigration_MovesEachIssueToAGitHubTicketAndKeepsRunsAndWaits(t *t
 		Ticket  *factory.Ticket
 		Title   string
 		RunID   int64
-		Status  run.Status
+		Status  factory.Status
 		WaitFor string
 	}
 	got := make([]itemRun, 0, len(items))
@@ -344,10 +343,10 @@ func TestTicketsMigration_MovesEachIssueToAGitHubTicketAndKeepsRunsAndWaits(t *t
 		}
 	}
 	want := []itemRun{
-		{"G-4", nil, "Title 4", scheduledRun, run.Queued, ""},
-		{"G-3", issueTicket(9, "Title 3", "Body 3", factory.Done), "Title 3", endedRun, run.Done, ""},
-		{"G-2", issueTicket(8, "Title 2", "Body 2", factory.InProgress), "Title 2", waitRun, run.Done, "person_approval"},
-		{"G-1", issueTicket(7, "Title 1", "Body 1", factory.InProgress), "Title 1", runningRun, run.Running, ""},
+		{"G-4", nil, "Title 4", scheduledRun, factory.RunQueued, ""},
+		{"G-3", issueTicket(9, "Title 3", "Body 3", factory.Done), "Title 3", endedRun, factory.RunDone, ""},
+		{"G-2", issueTicket(8, "Title 2", "Body 2", factory.InProgress), "Title 2", waitRun, factory.RunDone, "person_approval"},
+		{"G-1", issueTicket(7, "Title 1", "Body 1", factory.InProgress), "Title 1", runningRun, factory.RunRunning, ""},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)

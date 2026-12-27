@@ -7,13 +7,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // waitingRun starts G-1's run and parks it with a question, so the work item is at seq 3.
 func waitingRun(t *testing.T, s *Store) int64 {
 	t.Helper()
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -23,9 +23,9 @@ func waitingRun(t *testing.T, s *Store) int64 {
 	return runID
 }
 
-func replyEntry(t *testing.T, text string) run.Entry {
+func replyEntry(t *testing.T, text string) factory.Entry {
 	t.Helper()
-	e, err := run.NewEntry(run.KindReply, run.ReplyData{Text: text, At: formatTime(admitted)}, admitted)
+	e, err := factory.NewEntry(factory.KindReply, factory.ReplyData{Text: text, At: formatTime(admitted)}, admitted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestReplyToRun_AppendsTheReplyEntryAndListsTheRunAsReplied(t *testing.T) {
 	// Then the reply entry is at seq 4, the run still waits, and it is listed as replied with its reply
 	d := readG1(t, s)
 	last := d.Entries[len(d.Entries)-1]
-	if seq != 4 || last.Kind != run.KindReply || last.Seq != 4 || d.Run.Status != run.Waiting {
+	if seq != 4 || last.Kind != factory.KindReply || last.Seq != 4 || d.Run.Status != factory.RunWaiting {
 		t.Errorf("seq %d, last entry %s at %d, run %s; want 4, reply at 4, waiting", seq, last.Kind, last.Seq,
 			d.Run.Status)
 	}
@@ -68,7 +68,7 @@ func TestReplyToRun_RefusesARunThatIsNotWaiting(t *testing.T) {
 	_, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil)
 
 	// Then it answers ErrStatusDiffers and no reply entry is stored
-	if !errors.Is(err, run.ErrStatusDiffers) {
+	if !errors.Is(err, factory.ErrStatusDiffers) {
 		t.Errorf("ReplyToRun = %v, want ErrStatusDiffers", err)
 	}
 	if d := readG1(t, s); len(d.Entries) != 1 {
@@ -88,7 +88,7 @@ func TestReplyToRun_RefusesASecondReplyWhileTheFirstIsPending(t *testing.T) {
 	_, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Red."), "Red.", nil)
 
 	// Then it answers ErrStatusDiffers
-	if !errors.Is(err, run.ErrStatusDiffers) {
+	if !errors.Is(err, factory.ErrStatusDiffers) {
 		t.Errorf("ReplyToRun = %v, want ErrStatusDiffers", err)
 	}
 }
@@ -118,7 +118,7 @@ func TestListRepliedRuns_ListsOldestReplyFirstAndLeavesOutRunsWithoutAReply(t *t
 	}
 	runIDs := map[int]int64{}
 	for number := 1; number <= 3; number++ {
-		id, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, run.KindIssue))
+		id, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, factory.KindIssue))
 		if err != nil {
 			t.Fatalf("start run: %v", err)
 		}
@@ -170,7 +170,7 @@ func TestResumeRun_MovesTheRepliedRunToRunningAndOffTheRepliedList(t *testing.T)
 	}
 
 	// Then it runs at seq 5, no replied run is left, and its earlier MCP token finds no running run
-	if d := readG1(t, s); seq != 5 || d.Seq != 5 || d.Run.Status != run.Running {
+	if d := readG1(t, s); seq != 5 || d.Seq != 5 || d.Run.Status != factory.RunRunning {
 		t.Errorf("seq %d, work item seq %d, run %s; want 5, 5, running", seq, d.Seq, d.Run.Status)
 	}
 	if replied, err := s.ListRepliedRuns(t.Context()); err != nil || len(replied) != 0 {
@@ -193,7 +193,7 @@ func TestResumeRun_RefusesAWaitingRunWithoutAReply(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("ResumeRun = %v, want ErrNotFound", err)
 	}
-	if d := readG1(t, s); d.Run.Status != run.Waiting {
+	if d := readG1(t, s); d.Run.Status != factory.RunWaiting {
 		t.Errorf("run = %s, want waiting", d.Run.Status)
 	}
 }

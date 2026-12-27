@@ -346,7 +346,7 @@ func (s ToolSet) keepReview(ctx context.Context, number int, ref string, review 
 		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	entry.Seq = seq
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &entry, Agent: s.run.spawnAgent()})
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &entry, Agent: stationRunAgent(s.run)})
 	return nil
 }
 

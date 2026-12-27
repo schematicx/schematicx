@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // FinishRunAndHold appends the run's done entry and ends it done with finish, and holds its work item at its station
 // until waitFor happens, keeping finish's exit for SettleWait, in one transaction. Nothing moves and nothing is queued.
 // It returns the seq of the entry and the seq after the whole change. A run already ended answers ErrNotFound and
 // nothing changes.
-func (s *Store) FinishRunAndHold(ctx context.Context, runID int64, last run.Entry, finish run.Finish, waitFor string,
+func (s *Store) FinishRunAndHold(ctx context.Context, runID int64, last factory.Entry, finish factory.Finish, waitFor string,
 	at time.Time,
 ) (entrySeq, endSeq int64, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -30,14 +29,14 @@ func (s *Store) FinishRunAndHold(ctx context.Context, runID int64, last run.Entr
 	return 0, 0, fmt.Errorf("finish and hold run %d: %w", runID, err)
 }
 
-func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last run.Entry, finish run.Finish, waitFor string,
+func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last factory.Entry, finish factory.Finish, waitFor string,
 	at time.Time,
 ) (entrySeq, endSeq int64, err error) {
 	entrySeq, err = addEntry(ctx, q, runID, last)
 	if err != nil {
 		return 0, 0, fmt.Errorf("add %s entry: %w", last.Kind, err)
 	}
-	endSeq, err = finishRun(ctx, q, runID, run.Done, "", finish, at)
+	endSeq, err = finishRun(ctx, q, runID, factory.RunDone, "", finish, at)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -55,13 +54,13 @@ func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last run.Ent
 // ListGitHubWaits returns every work item held at its station by FinishRunAndHold and not settled yet, oldest
 // admission first, for the runner to check against GitHub, each with when its hold began and the review comments
 // ResumeHeldRun already answered for its work item.
-func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
+func (s *Store) ListGitHubWaits(ctx context.Context) ([]factory.Wait, error) {
 	q := New(s.reader)
 	rows, err := q.ListWaits(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list waits: %w", err)
 	}
-	waits := make([]run.Wait, 0, len(rows))
+	waits := make([]factory.Wait, 0, len(rows))
 	for _, row := range rows {
 		answered, err := q.ListAnsweredComments(ctx, row.WaitRunID)
 		if err != nil {
@@ -77,7 +76,7 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 		if err != nil {
 			return nil, fmt.Errorf("list waits: run %d: %w", row.WaitRunID, err)
 		}
-		waits = append(waits, run.Wait{
+		waits = append(waits, factory.Wait{
 			Answered: answered,
 			HeldAt:   heldAt,
 			RunID:    row.WaitRunID,
@@ -92,12 +91,12 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 }
 
 // SettleWait ends the wait of the work item held by run runID, in one transaction: it appends event to the run, then
-// the skipped entries of to, clears the wait, and unless to.Station is run.End moves the work item there as
+// the skipped entries of to, clears the wait, and unless to.Station is factory.End moves the work item there as
 // FinishRunAndMove does, holding it again when to.Station is a wait station, which to.Wait describes. It returns the
-// event's seq, the seq after the whole change and the move, nil at run.End. A work item no longer held by the run
+// event's seq, the seq after the whole change and the move, nil at factory.End. A work item no longer held by the run
 // answers ErrNotFound and nothing changes.
-func (s *Store) SettleWait(ctx context.Context, runID int64, event run.Entry, to run.Arrival, at time.Time) (
-	eventSeq, endSeq int64, moved *run.Move, err error,
+func (s *Store) SettleWait(ctx context.Context, runID int64, event factory.Entry, to factory.Arrival, at time.Time) (
+	eventSeq, endSeq int64, moved *factory.Move, err error,
 ) {
 	if to.Station == "" {
 		return 0, 0, nil, fmt.Errorf("settle wait of run %d: no station to move to", runID)
@@ -114,8 +113,8 @@ func (s *Store) SettleWait(ctx context.Context, runID int64, event run.Entry, to
 	return 0, 0, nil, fmt.Errorf("settle wait of run %d: %w", runID, err)
 }
 
-func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, to run.Arrival, at time.Time) (
-	eventSeq, endSeq int64, moved *run.Move, err error,
+func settleWait(ctx context.Context, q *Queries, runID int64, event factory.Entry, to factory.Arrival, at time.Time) (
+	eventSeq, endSeq int64, moved *factory.Move, err error,
 ) {
 	held := sql.NullInt64{Int64: runID, Valid: true}
 	n, err := q.ClearWaitOfRun(ctx, held)
@@ -134,7 +133,7 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, t
 			return 0, 0, nil, fmt.Errorf("add %s entry: %w", skipped.Kind, err)
 		}
 	}
-	if to.Station == run.End {
+	if to.Station == factory.End {
 		if err := endWorkItem(ctx, q, runID); err != nil {
 			return 0, 0, nil, fmt.Errorf("end work item: %w", err)
 		}
@@ -156,7 +155,7 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event run.Entry, t
 // queued run, so the agent's chat shows it, and records the review comments answered, which ListGitHubWaits returns
 // from then on. It returns the event's seq and the seq after the whole change. A work item no longer held by the run
 // answers ErrNotFound and nothing changes.
-func (s *Store) ResumeHeldRun(ctx context.Context, runID int64, event run.Entry, prompt string, answered []string,
+func (s *Store) ResumeHeldRun(ctx context.Context, runID int64, event factory.Entry, prompt string, answered []string,
 	at time.Time,
 ) (eventSeq, endSeq int64, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -171,7 +170,7 @@ func (s *Store) ResumeHeldRun(ctx context.Context, runID int64, event run.Entry,
 	return 0, 0, fmt.Errorf("resume held run %d: %w", runID, err)
 }
 
-func resumeHeldRun(ctx context.Context, q *Queries, runID int64, event run.Entry, prompt string, answered []string,
+func resumeHeldRun(ctx context.Context, q *Queries, runID int64, event factory.Entry, prompt string, answered []string,
 	at time.Time,
 ) (eventSeq, endSeq int64, err error) {
 	held := sql.NullInt64{Int64: runID, Valid: true}
@@ -207,17 +206,17 @@ func resumeHeldRun(ctx context.Context, q *Queries, runID int64, event run.Entry
 // QueuedResume returns how the queued run of the work item letter-number resumes its agent's session: its session and
 // resume prompt, a session without a prompt for a codex retry, zero when it starts fresh or there is no queued run, and
 // the note of the retry that queued it.
-func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (run.QueuedResume, error) {
+func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (factory.QueuedResume, error) {
 	row, err := New(s.reader).QueuedRunResume(ctx, QueuedRunResumeParams{
 		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return run.QueuedResume{}, nil
+		return factory.QueuedResume{}, nil
 	}
 	if err != nil {
-		return run.QueuedResume{}, fmt.Errorf("read queued run of %s: %w", factory.Ref(letter, number), err)
+		return factory.QueuedResume{}, fmt.Errorf("read queued run of %s: %w", factory.Ref(letter, number), err)
 	}
-	return run.QueuedResume{
+	return factory.QueuedResume{
 		Session: row.SessionID, Prompt: row.ResumePrompt, IssueUpdated: row.IssueUpdated != 0, Note: row.RetryNote,
 	}, nil
 }
@@ -227,28 +226,28 @@ func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (ru
 // such run, when it ran on another provider or stored no session, or when the work item's latest started main-line run
 // is a failed one at station, as a Retry is.
 func (s *Store) EarlierSession(ctx context.Context, letter string, number int, station, provider string) (
-	run.EarlierSession, bool, error,
+	factory.EarlierSession, bool, error,
 ) {
 	row, err := New(s.reader).EarlierVisitSession(ctx, EarlierVisitSessionParams{
 		Letter: factory.NormalLetter(letter), Number: int64(number), Station: station, Provider: provider,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return run.EarlierSession{}, false, nil
+		return factory.EarlierSession{}, false, nil
 	}
 	if err != nil {
-		return run.EarlierSession{}, false, fmt.Errorf("read earlier session of %s at %s: %w",
+		return factory.EarlierSession{}, false, fmt.Errorf("read earlier session of %s at %s: %w",
 			factory.Ref(letter, number), station, err)
 	}
-	return run.EarlierSession{
-		Session: row.SessionID, Issue: run.IssueText{Title: row.IssueTitle, Body: row.IssueBody},
+	return factory.EarlierSession{
+		Session: row.SessionID, Issue: factory.IssueText{Title: row.IssueTitle, Body: row.IssueBody},
 		Prompt: row.StationPrompt.String, PromptKnown: row.StationPrompt.Valid,
 	}, true, nil
 }
 
-func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station string, wait run.WaitStation,
+func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station string, wait factory.WaitStation,
 	at time.Time,
 ) (
-	*run.Move, int64, error,
+	*factory.Move, int64, error,
 ) {
 	if _, err := q.SetWorkItemStationForRun(ctx, SetWorkItemStationForRunParams{Station: station, ID: runID}); err != nil {
 		return nil, 0, fmt.Errorf("set station: %w", err)
@@ -267,5 +266,5 @@ func moveToWaitStation(ctx context.Context, q *Queries, runID int64, station str
 	if err != nil {
 		return nil, 0, fmt.Errorf("bump seq: %w", err)
 	}
-	return &run.Move{Station: station}, seq, nil
+	return &factory.Move{Station: station}, seq, nil
 }

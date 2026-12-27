@@ -17,10 +17,10 @@ import (
 type WorkItemDetail struct {
 	Item    factory.WorkItem
 	Seq     int64
-	Run     *run.Run
-	Entries []run.Entry
+	Run     *factory.Run
+	Entries []factory.Entry
 	// Agents holds the latest run of each agent, one per visit to a station, in the order the agents first started.
-	Agents []run.Run
+	Agents []factory.Run
 	// PR is the work item's pull request, nil until one is recorded.
 	PR *PullRequest
 	// WaitFor is what the work item is held at its station for, "" when it is not held.
@@ -32,7 +32,7 @@ type WorkItemDetail struct {
 	AskingStation string
 	AskingNumber  int
 	// ReviewAsking is how the reviewer of the work item's hold was asked again, nil when it is not held or was not asked.
-	ReviewAsking *run.ReviewAsking
+	ReviewAsking *factory.ReviewAsking
 }
 
 // PullRequest is the number and URL of a work item's pull request, and whether its size was recorded at its merge,
@@ -167,7 +167,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: agents: %w", ref, err)
 	}
-	detail.Agents = make([]run.Run, 0, len(agentRows))
+	detail.Agents = make([]factory.Run, 0, len(agentRows))
 	for _, ar := range agentRows {
 		r, err := toRun(ar)
 		if err != nil {
@@ -198,7 +198,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
-	if r.Status == run.Waiting && r.WaitsOnSpawns {
+	if r.Status == factory.RunWaiting && r.WaitsOnSpawns {
 		n, err := q.CountUncollectedSpawns(ctx, runRow.ID)
 		if err != nil {
 			return WorkItemDetail{}, fmt.Errorf("read work item %s: spawns: %w", ref, err)
@@ -210,8 +210,8 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 
 // AgentRun is one agent's latest run with that run's entries.
 type AgentRun struct {
-	Run     run.Run
-	Entries []run.Entry
+	Run     factory.Run
+	Entries []factory.Entry
 }
 
 // AgentRun returns the latest run of agent agentNumber at station of the work item letter-number, with its entries,
