@@ -5,14 +5,13 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // withoutConditions gives the exit to end of f's implement station requires: {}.
 func withoutConditions(f fixture) {
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*definition.Requires{"": {}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{"": {}}
 }
 
 func TestMergePR_RefusesWhenTheMergeStationsExitHasNoRequires(t *testing.T) {
@@ -41,9 +40,9 @@ func TestMergePR_RefusesWhenTheMergeStationHasNoExitToJudge(t *testing.T) {
 
 	// Given a repo the factory merges without a review, and implement leading to build or verify, neither of them end
 	f, gh := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Next = definition.Next{
+	f.runner.Definition.Current().Factories[0].Stations[0].Next = factory.Next{
 		Outcomes: map[string]string{"again": "build", "merged": "verify"},
-		Requires: map[string]*definition.Requires{"again": {}, "merged": {}},
+		Requires: map[string]*factory.Requires{"again": {}, "merged": {}},
 	}
 
 	// When the agent calls merge_pr
@@ -97,8 +96,8 @@ func TestCheckWaits_KeepsAnApprovalHoldWhenOnlyAnOutsideReviewerApproves(t *test
 	checkWaits(t, f.runner)
 
 	// Then G-1 still waits for person_approval
-	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
-		t.Errorf("G-1 waits for %q, want %s", d.WaitFor, run.WaitPersonApproval)
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
+		t.Errorf("G-1 waits for %q, want %s", d.WaitFor, factory.WaitPersonApproval)
 	}
 }
 
@@ -140,7 +139,7 @@ func TestCheckWaits_KeepsAnApprovalHoldOnAnOpenThreadWhenTheExitDoesNotRequireAn
 	checkWaits(t, f.runner)
 
 	// Then G-1 still waits for person_approval
-	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval {
-		t.Errorf("G-1 waits for %q, want %s", d.WaitFor, run.WaitPersonApproval)
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
+		t.Errorf("G-1 waits for %q, want %s", d.WaitFor, factory.WaitPersonApproval)
 	}
 }

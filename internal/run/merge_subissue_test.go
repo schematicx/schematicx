@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -20,11 +20,11 @@ func mergeFixture(t *testing.T, gh *subIssuesGitHub) (fixture, *fakeLabeler) {
 	t.Helper()
 	f := newFixture(t, "")
 	withStations(t, f,
-		definition.Station{
-			Name: "build", Next: to(run.End), Spawns: []string{"implement"},
-			Tools: []definition.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
+		factory.Station{
+			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
+			Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
 		},
-		definition.Station{Name: "implement", Next: to(run.End), Tools: writingTools},
+		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools},
 	)
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, gh)
@@ -111,7 +111,7 @@ func TestMergeSubissue_CommitsTheSpawnsLeftoverWorkAndMergesItsBranchWithoutFast
 		t.Errorf("labels of #8 (-want +got):\n%s", diff)
 	}
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
-	want := []run.SubissueData{{Action: "merged", Number: 8, Title: "Add the label", At: at}}
+	want := []factory.SubissueData{{Action: "merged", Number: 8, Title: "Add the label", At: at}}
 	if diff := cmp.Diff(want, subissueEntries(t, f)); diff != "" {
 		t.Errorf("subissue entries (-want +got):\n%s", diff)
 	}
@@ -256,7 +256,7 @@ fi`, "echo Save > label.txt\nfinish_ok")
 		t.Errorf("labels of #8 = %v, want none", got)
 	}
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
-	want := []run.SubissueData{{Action: "failed", Number: 8, Title: "Add the label", At: at}}
+	want := []factory.SubissueData{{Action: "failed", Number: 8, Title: "Add the label", At: at}}
 	if diff := cmp.Diff(want, subissueEntries(t, f)); diff != "" {
 		t.Errorf("subissue entries (-want +got):\n%s", diff)
 	}

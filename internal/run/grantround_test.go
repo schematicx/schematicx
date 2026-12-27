@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -60,13 +61,13 @@ func TestGrantReviewRound_LetsExactlyOneMoreVisitThroughAndTheNextFailsAtTheLimi
 		t.Errorf("station = %q, want build", station)
 	}
 	want := []visit{
-		{Station: "build", Number: 1, Status: run.Done, Next: "review"},
-		{Station: "review", Number: 1, Status: run.Done, Next: "build"},
-		{Station: "build", Number: 2, Status: run.Done, Next: "review"},
-		{Station: "review", Number: 2, Status: run.Failed},
-		{Station: "review", Number: 2, Status: run.Done, Next: "build"},
-		{Station: "build", Number: 3, Status: run.Done, Next: "review"},
-		{Station: "review", Number: 3, Status: run.Failed},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: "review"},
+		{Station: "review", Number: 1, Status: factory.RunDone, Next: "build"},
+		{Station: "build", Number: 2, Status: factory.RunDone, Next: "review"},
+		{Station: "review", Number: 2, Status: factory.RunFailed},
+		{Station: "review", Number: 2, Status: factory.RunDone, Next: "build"},
+		{Station: "build", Number: 3, Status: factory.RunDone, Next: "review"},
+		{Station: "review", Number: 3, Status: factory.RunFailed},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -95,7 +96,7 @@ func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNot
 	if !errors.As(err, &notAtLimit) {
 		t.Fatalf("err = %v, want a *run.NotAtLimitError", err)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Failed {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed {
 		t.Errorf("latest run %+v, want still failed", d.Run)
 	}
 	if granted := grantedVisits(t, f, "build"); granted != 0 {
@@ -139,7 +140,7 @@ func TestGrantReviewRound_RefusesAStationOtherThanTheOneWhoseLimitFailedTheRun(t
 	if !errors.As(err, &notAtLimit) {
 		t.Fatalf("err = %v, want a *run.NotAtLimitError", err)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Failed {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed {
 		t.Errorf("latest run %+v, want still failed", d.Run)
 	}
 	if granted := grantedVisits(t, f, "build"); granted != 0 {

@@ -5,9 +5,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // mergeLineFixture is G-1 at review, whose pass leads to merge, which lists merge_pr and leads to end, with its PR #5
@@ -28,9 +27,9 @@ func mergeLineFixture(t *testing.T, reviewHead string) (fixture, *mergeGitHub, *
 	f.runner.MayMerge = []string{"acme/widgets"}
 	withStations(t, f,
 		reviewStation("merge", "review"),
-		definition.Station{
-			Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}},
-			Next: definition.Next{Station: run.End, Requires: mergeConditions()},
+		factory.Station{
+			Name: "merge", Tools: []factory.Tool{{Name: "merge_pr"}},
+			Next: factory.Next{Station: factory.End, Requires: mergeConditions()},
 		},
 	)
 	setPR(t, f, 5)
@@ -61,8 +60,8 @@ func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T)
 		t.Errorf("merges asked (-want +got):\n%s", diff)
 	}
 	want := []visit{
-		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
-		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "pass", Next: "merge"},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: factory.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -114,14 +113,14 @@ func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *tes
 	f.runner.Trust = github.NewTrust("factory-bot", nil)
 	withStations(t, f,
 		reviewStation("merge", "build"),
-		definition.Station{
-			Name: "merge", Tools: []definition.Tool{{Name: "merge_pr"}},
-			Next: definition.Next{
-				Outcomes: map[string]string{"merged": run.End, "check_failed": "build"},
-				Requires: map[string]*definition.Requires{"merged": mergeConditions()[""]},
+		factory.Station{
+			Name: "merge", Tools: []factory.Tool{{Name: "merge_pr"}},
+			Next: factory.Next{
+				Outcomes: map[string]string{"merged": factory.End, "check_failed": "build"},
+				Requires: map[string]*factory.Requires{"merged": mergeConditions()[""]},
 			},
 		},
-		definition.Station{Name: "build", Next: to("review")},
+		factory.Station{Name: "build", Next: to("review")},
 	)
 	setPR(t, f, 5)
 	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'",
@@ -137,9 +136,9 @@ func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *tes
 	// Then G-1 was held at merge with no agent, came back to merge under a second agent, and went on to build with
 	// nothing merged
 	want := []visit{
-		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
-		{Station: "merge", Number: 1, Status: run.Done, Next: "merge"},
-		{Station: "merge", Number: 2, Status: run.Done, Outcome: "check_failed", Next: "build"},
+		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "pass", Next: "merge"},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: "merge"},
+		{Station: "merge", Number: 2, Status: factory.RunDone, Outcome: "check_failed", Next: "build"},
 	}
 	visits := visitsOf(t, f, 1)
 	if len(visits) < len(want) {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -21,13 +21,13 @@ const mergesWithoutReview = "merge: factory\nreview: none\n"
 func reviewedAt(t *testing.T, f fixture, heads ...string) {
 	t.Helper()
 	stations := &f.runner.Definition.Current().Factories[0].Stations
-	*stations = append(*stations, definition.Station{
-		Name: "review", Prompt: "Review the PR.", Tools: []definition.Tool{{Name: "read_pr"}}, Next: to("implement"),
+	*stations = append(*stations, factory.Station{
+		Name: "review", Prompt: "Review the PR.", Tools: []factory.Tool{{Name: "read_pr"}}, Next: to("implement"),
 	})
 	for i, head := range heads {
 		setStation(t, f, "review")
 		at := now.Add(time.Duration(i-len(heads)) * time.Hour)
-		start, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, at)
+		start, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,12 +35,12 @@ func reviewedAt(t *testing.T, f fixture, heads ...string) {
 		if err != nil {
 			t.Fatalf("start review: %v", err)
 		}
-		done, err := run.NewEntry(run.KindDone, map[string]string{}, at.Add(time.Minute))
+		done, err := run.NewEntry(factory.KindDone, map[string]string{}, at.Add(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish := run.Finish{Summary: "Reviewed.", Short: "reviewed", Next: run.End, ReviewedHead: head}
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, run.Arrival{Station: finish.Next},
+		finish := factory.Finish{Summary: "Reviewed.", Short: "reviewed", Next: factory.End, ReviewedHead: head}
+		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next},
 			at.Add(time.Minute)); err != nil {
 			t.Fatalf("finish review: %v", err)
 		}
@@ -173,8 +173,8 @@ func TestMergePR_RetriesOnlyABaseBranchModifiedRefusal(t *testing.T) {
 // mergingStation adds the station recheck, which lists read_pr and merge_pr, to f's factory.
 func mergingStation(f fixture) {
 	stations := &f.runner.Definition.Current().Factories[0].Stations
-	*stations = append(*stations, definition.Station{
-		Name: "recheck", Prompt: "Review and merge.", Tools: []definition.Tool{{Name: "read_pr"}, {Name: "merge_pr"}},
+	*stations = append(*stations, factory.Station{
+		Name: "recheck", Prompt: "Review and merge.", Tools: []factory.Tool{{Name: "read_pr"}, {Name: "merge_pr"}},
 		Next: to("implement"),
 	})
 }
@@ -182,12 +182,12 @@ func mergingStation(f fixture) {
 // endedDone stores runID as done at now with no reviewed head.
 func endedDone(t *testing.T, f fixture, runID int64, outcome string) {
 	t.Helper()
-	done, err := run.NewEntry(run.KindDone, map[string]string{}, now)
+	done, err := run.NewEntry(factory.KindDone, map[string]string{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	finish := run.Finish{Summary: "Ended.", Short: "ended", Outcome: outcome}
-	if _, _, err := f.store.EndRunWithEntry(t.Context(), runID, done, run.Done, "", finish, now); err != nil {
+	finish := factory.Finish{Summary: "Ended.", Short: "ended", Outcome: outcome}
+	if _, _, err := f.store.EndRunWithEntry(t.Context(), runID, done, factory.RunDone, "", finish, now); err != nil {
 		t.Fatalf("end run %d: %v", runID, err)
 	}
 }
@@ -202,7 +202,7 @@ func TestMergePR_MergesWhenAMainLineRunAtAMergingStationEndedAfterThePass(t *tes
 	reviewedAt(t, f, "abc")
 	mergingStation(f)
 	setStation(t, f, "recheck")
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestMergePR_RefusesWhenASpawnedReviewAtAMergingStationAskedForChangesAfterT
 	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires[""].Passed = []string{"review", "recheck"}
 	reviewedAt(t, f, "abc")
 	mergingStation(f)
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

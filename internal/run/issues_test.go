@@ -14,9 +14,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 type staticToken string
@@ -63,11 +62,11 @@ func ghIssue(number int, title string, pullRequest bool) map[string]any {
 
 // listIssuesRun runs G-1 of acme/widgets at a station that lists list_issues, reading gh, with a claude that calls
 // list_issues with args and then finish.
-func listIssuesRun(t *testing.T, gh *issuesGitHub, args string) (toolAnswer, *run.Run) {
+func listIssuesRun(t *testing.T, gh *issuesGitHub, args string) (toolAnswer, *factory.Run) {
 	t.Helper()
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "list_issues"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "list_issues"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Issues = github.IssueTracker{
@@ -202,7 +201,7 @@ func TestListIssues_AGitHub401AnswersAnErrorNamingTheTokenAndTheRunGoesOn(t *tes
 	if text := answer.Content[0].Text; !answer.IsError || !strings.Contains(text, "GitHub refused the token") {
 		t.Errorf("answer = %q (isError %v), want an error naming the refused token", text, answer.IsError)
 	}
-	if r == nil || r.Status != run.Done {
+	if r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }
@@ -231,7 +230,7 @@ func TestRunOnce_GivesClaudeListIssuesOnlyWhenTheStationListsIt(t *testing.T) {
 			f := newFixture(t, "")
 			if tt.listed {
 				station := &f.runner.Definition.Current().Factories[0].Stations[0]
-				station.Tools = append(station.Tools, definition.Tool{Name: "list_issues"})
+				station.Tools = append(station.Tools, factory.Tool{Name: "list_issues"})
 			}
 			called := recordClaude(t, f.runner)
 

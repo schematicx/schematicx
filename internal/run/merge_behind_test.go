@@ -8,8 +8,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // updateHold is merge_pr's answer once it had GitHub update PR #5's behind branch.
@@ -42,12 +41,12 @@ func behindFixture(t *testing.T, gh *mergeGitHub) fixture {
 func assertHeldForSettled(t *testing.T, f fixture) {
 	t.Helper()
 	d := detail(t, f.store)
-	if d.Item.Station != "implement" || d.WaitFor != run.WaitPRSettled || d.Run == nil || d.Run.Status != run.Done {
+	if d.Item.Station != "implement" || d.WaitFor != factory.WaitPRSettled || d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 at %s waits for %q with run %+v, want a done run held at implement for pr_settled",
 			d.Item.Station, d.WaitFor, d.Run)
 	}
 	for _, v := range visitsOf(t, f, 1) {
-		if v.Status == run.Queued || v.Status == run.Running {
+		if v.Status == factory.RunQueued || v.Status == factory.RunRunning {
 			t.Errorf("visit %+v is %s, want no run queued or running while G-1 is held", v, v.Status)
 		}
 	}
@@ -133,7 +132,7 @@ func TestCheckWaits_SettlesAnUpdateHoldOnceEveryCheckOnTheNewHeadHasFinished(t *
 
 	// Then G-1 waits for nothing more and a new agent is queued at implement
 	d := detail(t, f.store)
-	if d.WaitFor != "" || d.Run == nil || d.Run.Station != "implement" || d.Run.Status != run.Queued {
+	if d.WaitFor != "" || d.Run == nil || d.Run.Station != "implement" || d.Run.Status != factory.RunQueued {
 		t.Errorf("G-1 waits for %q with run %+v, want no wait and a queued run at implement", d.WaitFor, d.Run)
 	}
 }
@@ -297,7 +296,7 @@ func TestMergePR_FailsTheRunAfterGitHubRefusedTheMergeAsNotUpToDateThreeTimesInA
 	// Then the run failed naming the refusals, after four merges asked
 	want := "GitHub refused to merge pull request #5 as not up to date with its base 4 times in a row, though it " +
 		"then reported it could merge"
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 	if !answer.IsError {
@@ -349,7 +348,7 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTime(t *testing.T) {
 	// Then the run failed saying what GitHub did not report after the update, and nothing was merged
 	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 	if !answer.IsError {
@@ -378,7 +377,7 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTimeEvenWhileTheMerg
 
 	// Then the run failed saying what GitHub did not report after the update, rather than holding again
 	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 }
@@ -407,7 +406,7 @@ func TestCheckWaits_KeepsAnUpdateHoldWhileTheNewHeadsCheckRunsPastTenMinutesWith
 	if d := detail(t, f.store); d.WaitFor != "" {
 		t.Errorf("G-1 waits for %q after the check completed, want no wait", d.WaitFor)
 	}
-	if event := lastEvent(t, f, held); event.Event != run.EventSettled || event.Unreported {
+	if event := lastEvent(t, f, held); event.Event != factory.EventSettled || event.Unreported {
 		t.Errorf("held run's last event = %+v, want settled without unreported", event)
 	}
 }
@@ -433,7 +432,7 @@ func TestMergePR_HoldsForTheMergeStateAfterTheUpdatedHeadsChecksPassedWhileItSta
 	if !answer.IsError || answer.Content[0].Text != mergeStateHold {
 		t.Errorf("answer = %+v, want the error %q", answer, mergeStateHold)
 	}
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Done || d.Run.Finish.Short != "waits for merge state" {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone || d.Run.Finish.Short != "waits for merge state" {
 		t.Errorf("G-1's run = %+v, want done, held for the merge state", d.Run)
 	}
 	assertHeldForSettled(t, f)
@@ -497,7 +496,7 @@ func TestMergePR_DoesNotOverwriteAPushThatCameInBeforeTheUpdate(t *testing.T) {
 	if !held.IsError || held.Content[0].Text != wantHold {
 		t.Errorf("first answer = %+v, want the error %q", held, wantHold)
 	}
-	if whileRunning.WaitFor != run.WaitPRSettled {
+	if whileRunning.WaitFor != factory.WaitPRSettled {
 		t.Errorf("G-1 waits for %q while push1's checks run, want pr_settled", whileRunning.WaitFor)
 	}
 	if answer.IsError || answer.Content[0].Text != mergedAnswer {
@@ -571,7 +570,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTime(t *testing.T) {
 
 	// Then the run failed saying what GitHub did not report for the pushed head, and nothing merged
 	want := "timed out after 10 minutes waiting for GitHub on the head pushed to pull request #5"
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 	if len(gh.mergesAsked()) != 0 {
@@ -598,7 +597,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTimeEvenWhileTheMerge
 
 	// Then the run failed saying what GitHub did not report for the pushed head, rather than holding again
 	want := "timed out after 10 minutes waiting for GitHub on the head pushed to pull request #5"
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 }
@@ -762,7 +761,7 @@ func TestMergePR_FailsTheRunAfterTheBaseMovedThreeTimesInARow(t *testing.T) {
 	want := "the base of pull request #5 moved 3 times in a row while the checks ran on its updated branch, so " +
 		"merge_pr does not update it again"
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 	if !answer.IsError {
@@ -801,7 +800,7 @@ func TestMergePR_CountsUpdatesInARowAcrossHoldsForTheMergeState(t *testing.T) {
 	// Then the run failed naming the moving base, and no fourth update was asked
 	want := "the base of pull request #5 moved 3 times in a row while the checks ran on its updated branch, so " +
 		"merge_pr does not update it again"
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 	if n := len(gh.updatesAsked()); n != 3 {
@@ -834,7 +833,7 @@ func TestMergePR_CountsUpdatesInARowAcrossHoldsForChecksThatRegisteredLate(t *te
 	// Then the run failed naming the moving base, and no fourth update was asked
 	want := "the base of pull request #5 moved 3 times in a row while the checks ran on its updated branch, so " +
 		"merge_pr does not update it again"
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 	if n := len(gh.updatesAsked()); n != 3 {
@@ -868,7 +867,7 @@ func assertHeldForApproval(t *testing.T, f fixture, gh *mergeGitHub, answer tool
 	if answer.IsError || answer.Content[0].Text != approvalHold {
 		t.Errorf("answer = %+v, want %q", answer, approvalHold)
 	}
-	if d := detail(t, f.store); d.WaitFor != run.WaitPersonApproval || d.Item.Station != "implement" {
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval || d.Item.Station != "implement" {
 		t.Errorf("G-1 at %s waits for %q, want held at implement for person_approval", d.Item.Station, d.WaitFor)
 	}
 	if asked := gh.mergesAsked(); len(asked) != 0 {
@@ -913,22 +912,22 @@ func TestMergePR_MergesTheUpdatedHeadOnceAPersonApprovedIt(t *testing.T) {
 }
 
 // lastEvent is the last event entry of the run runID.
-func lastEvent(t *testing.T, f fixture, runID int64) run.EventData {
+func lastEvent(t *testing.T, f fixture, runID int64) factory.EventData {
 	t.Helper()
 	entries, err := f.store.RunEntries(t.Context(), runID)
 	if err != nil {
 		t.Fatalf("entries of run %d: %v", runID, err)
 	}
 	for _, e := range slices.Backward(entries) {
-		if e.Kind != run.KindEvent {
+		if e.Kind != factory.KindEvent {
 			continue
 		}
-		var data run.EventData
+		var data factory.EventData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("event entry %s: %v", e.Data, err)
 		}
 		return data
 	}
 	t.Fatalf("run %d has no event entry", runID)
-	return run.EventData{}
+	return factory.EventData{}
 }

@@ -5,8 +5,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // mergeStateHold is merge_pr's answer while GitHub has not worked out whether PR #5 can merge.
@@ -55,7 +54,7 @@ func TestMergePR_HoldsTheWorkItemAtOnceWhileGitHubHasNotWorkedOutWhetherThePRCan
 		t.Errorf("answer = %+v, want the error %q", answer, mergeStateHold)
 	}
 	d := detail(t, f.store)
-	if d.Item.Station != "implement" || d.WaitFor != run.WaitPRSettled || d.Run == nil || d.Run.Status != run.Done {
+	if d.Item.Station != "implement" || d.WaitFor != factory.WaitPRSettled || d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 at %s waits for %q with run %+v, want a done run held at implement for pr_settled",
 			d.Item.Station, d.WaitFor, d.Run)
 	}
@@ -79,7 +78,7 @@ func TestCheckWaits_KeepsAWorkItemHeldWhileGitHubStillHasNotWorkedOutWhetherTheP
 	checkWaits(t, f.runner)
 
 	// Then G-1 is still held at implement for pr_settled, with no new visit
-	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != run.WaitPRSettled {
+	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPRSettled {
 		t.Errorf("G-1 at %s waits for %q, want held at implement for pr_settled", d.Item.Station, d.WaitFor)
 	}
 	if diff := cmp.Diff(before, visitsOf(t, f, 1)); diff != "" {
@@ -128,7 +127,7 @@ func TestMergePR_FailsTheRunWhenGitHubNeverReportsWhetherThePRCanMerge(t *testin
 
 	// Then the run failed saying GitHub never reported whether the PR can merge, and nothing was merged
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != neverReported {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != neverReported {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, neverReported)
 	}
 	if !answer.IsError {
@@ -159,7 +158,7 @@ func TestMergePR_HoldsAgainRatherThanFailingWhenGitHubAnsweredTheEarlierHoldAndT
 	if !answer.IsError || answer.Content[0].Text != mergeStateHold {
 		t.Errorf("answer = %+v, want the error %q", answer, mergeStateHold)
 	}
-	if d := detail(t, f.store); d.WaitFor != run.WaitPRSettled || d.Run == nil || d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.WaitFor != factory.WaitPRSettled || d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("G-1 waits for %q with run %+v, want a done run held for pr_settled", d.WaitFor, d.Run)
 	}
 }
