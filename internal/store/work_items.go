@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // InsertWorkItem stores w, and its ticket when it has one, under the next number of its letter and returns that
@@ -133,7 +132,7 @@ func (s *Store) SetLastTick(ctx context.Context, factory, station, repo string, 
 // SetIssueText stores text as the work item letter-number's issue title and body, for its next run; a queued run is
 // marked as starting from updated issue text. history, when not nil, is added to the work item's history in the same
 // transaction. An unknown work item answers ErrNotFound.
-func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text run.IssueText,
+func (s *Store) SetIssueText(ctx context.Context, letter string, number int, text factory.IssueText,
 	history *factory.HistoryEntry,
 ) error {
 	ref := factory.Ref(letter, number)

@@ -7,16 +7,15 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // QueueRetry adds a queued run, at at, to the work item letter-number when its latest main-line run is still the
-// failed run failedRunID, else answers run.ErrStatusDiffers. The queued run keeps note, the person's note on the
+// failed run failedRunID, else answers factory.ErrStatusDiffers. The queued run keeps note, the person's note on the
 // retry. When text is not nil it also stores text as the work item's issue title and body and marks the queued run as
 // starting from updated issue text, in one transaction, which also adds history, when not nil, to the work item's
 // history. The branch keeps its name.
 func (s *Store) QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText, note string, history *factory.HistoryEntry,
+	text *factory.IssueText, note string, history *factory.HistoryEntry,
 ) (int64, error) {
 	ref := factory.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -38,9 +37,9 @@ func (s *Store) QueueRetry(ctx context.Context, letter string, number int, faile
 }
 
 func queueRetry(ctx context.Context, q *Queries, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText, note string,
+	text *factory.IssueText, note string,
 ) (int64, error) {
-	seq, err := queueRun(ctx, q, letter, number, run.Failed, failedRunID, at)
+	seq, err := queueRun(ctx, q, letter, number, factory.RunFailed, failedRunID, at)
 	if err != nil {
 		return seq, err
 	}
@@ -59,10 +58,10 @@ func queueRetry(ctx context.Context, q *Queries, letter string, number int, fail
 
 // QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
 // retry of it as QueueRetry does, in one transaction; a work item whose latest main-line run is no longer that run
-// answers run.ErrStatusDiffers and gets no grant. history, when not nil, is added to the work item's history in the
+// answers factory.ErrStatusDiffers and gets no grant. history, when not nil, is added to the work item's history in the
 // same transaction.
 func (s *Store) QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string,
-	at time.Time, text *run.IssueText, history *factory.HistoryEntry,
+	at time.Time, text *factory.IssueText, history *factory.HistoryEntry,
 ) (int64, error) {
 	ref := factory.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)

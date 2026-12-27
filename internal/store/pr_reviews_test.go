@@ -7,13 +7,14 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
 func TestSetPullRequestReviews_KeepsTheReviewersForTheDetailAndTheList(t *testing.T) {
 	// Given G-1 with a run whose work item has PR #12
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestSetPullRequestReviews_IsNotFoundForAnUnknownRun(t *testing.T) {
 func TestSetPullRequestReviews_KeepsTheReviewersRecordedAtTheMerge(t *testing.T) {
 	// Given G-1 with PR #12 whose reviewers were recorded at its merge as bob's approval
 	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
@@ -103,8 +104,8 @@ func TestSetPullRequestReviews_StoresNothingForAnEndedWorkItem(t *testing.T) {
 	if _, err := s.SetPullRequestReviews(t.Context(), runID, requested, false); err != nil {
 		t.Fatalf("set PR reviews: %v", err)
 	}
-	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, run.KindDone),
-		run.Finish{Summary: "Ended.", Next: run.End}, admitted, nil); err != nil {
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, factory.KindDone),
+		factory.Finish{Summary: "Ended.", Next: factory.End}, admitted, nil); err != nil {
 		t.Fatalf("end G-1: %v", err)
 	}
 
@@ -133,8 +134,8 @@ func endedWithRequest(t *testing.T, s *Store) (int64, []run.PullRequestReview) {
 	if _, err := s.SetPullRequestReviews(t.Context(), runID, requested, false); err != nil {
 		t.Fatalf("set PR reviews: %v", err)
 	}
-	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, run.KindDone),
-		run.Finish{Summary: "Ended.", Next: run.End}, admitted, nil); err != nil {
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, factory.KindDone),
+		factory.Finish{Summary: "Ended.", Next: factory.End}, admitted, nil); err != nil {
 		t.Fatalf("end G-1: %v", err)
 	}
 	return runID, requested

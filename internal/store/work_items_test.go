@@ -10,7 +10,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 var admitted = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
@@ -244,7 +243,7 @@ func hasOpenScheduled(t *testing.T, s *Store, station, repo string) bool {
 
 func startRun(t *testing.T, s *Store, number int) int64 {
 	t.Helper()
-	runID, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, run.KindIssue))
+	runID, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, factory.KindIssue))
 	if err != nil {
 		t.Fatalf("start run of G-%d: %v", number, err)
 	}
@@ -253,8 +252,8 @@ func startRun(t *testing.T, s *Store, number int) int64 {
 
 func finishToEnd(t *testing.T, s *Store, runID int64) {
 	t.Helper()
-	_, _, _, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, run.KindDone), run.Finish{Next: run.End},
-		run.Arrival{Station: run.End}, admitted)
+	_, _, _, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, factory.KindDone), factory.Finish{Next: factory.End},
+		factory.Arrival{Station: factory.End}, admitted)
 	if err != nil {
 		t.Fatalf("finish run %d to end: %v", runID, err)
 	}
@@ -262,7 +261,7 @@ func finishToEnd(t *testing.T, s *Store, runID int64) {
 
 func failRun(t *testing.T, s *Store, runID int64) {
 	t.Helper()
-	if _, err := s.EndRun(t.Context(), runID, run.Failed, "boom", admitted); err != nil {
+	if _, err := s.EndRun(t.Context(), runID, factory.RunFailed, "boom", admitted); err != nil {
 		t.Fatalf("fail run %d: %v", runID, err)
 	}
 }
@@ -338,24 +337,24 @@ func TestHasOpenScheduled_IsOpenUntilTheLatestItemReachesEnd(t *testing.T) {
 		{"queued after a failure", func(t *testing.T, s *Store) {
 			n := insertScheduled(t, s, "sweep", "acme/widgets")
 			failRun(t, s, startRun(t, s, n))
-			if _, err := s.QueueRun(t.Context(), "g", n, run.Failed, admitted); err != nil {
+			if _, err := s.QueueRun(t.Context(), "g", n, factory.RunFailed, admitted); err != nil {
 				t.Fatalf("queue run: %v", err)
 			}
 		}, true},
 		{"held at a wait station whose exit is end", func(t *testing.T, s *Store) {
 			runID := startRun(t, s, insertScheduled(t, s, "sweep", "acme/widgets"))
-			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone),
-				run.Finish{Next: run.End}, "pr_merged", admitted); err != nil {
+			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, factory.KindDone),
+				factory.Finish{Next: factory.End}, "pr_merged", admitted); err != nil {
 				t.Fatalf("finish and hold: %v", err)
 			}
 		}, true},
 		{"past a wait station whose exit is end", func(t *testing.T, s *Store) {
 			runID := startRun(t, s, insertScheduled(t, s, "sweep", "acme/widgets"))
-			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, run.KindDone),
-				run.Finish{Next: run.End}, "pr_merged", admitted); err != nil {
+			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, factory.KindDone),
+				factory.Finish{Next: factory.End}, "pr_merged", admitted); err != nil {
 				t.Fatalf("finish and hold: %v", err)
 			}
-			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), run.Arrival{Station: run.End},
+			if _, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), factory.Arrival{Station: factory.End},
 				admitted); err != nil {
 				t.Fatalf("settle wait: %v", err)
 			}
@@ -630,8 +629,8 @@ func TestEndWorkItem_MarksItsTicketDone(t *testing.T) {
 	}
 
 	// When ending G-1
-	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, run.KindDone),
-		run.Finish{Summary: "Ended.", Next: run.End}, admitted, nil); err != nil {
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, newEntry(t, factory.KindDone),
+		factory.Finish{Summary: "Ended.", Next: factory.End}, admitted, nil); err != nil {
 		t.Fatalf("end G-1: %v", err)
 	}
 

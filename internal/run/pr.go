@@ -483,7 +483,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, s.run.spawnAgent()); err != nil {
+	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}, nil
@@ -706,7 +706,7 @@ func (s ToolSet) recordAnswer(ctx context.Context, data CommentData, posted bool
 	if err != nil {
 		return err
 	}
-	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, s.run.spawnAgent())
+	return s.runner.addRunEntry(ctx, s.run.ID, workitem.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
 }
 
 const uncheckedIdentities = "the identities' GitHub logins are not yet checked to differ from the main login and " +

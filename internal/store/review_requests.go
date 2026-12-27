@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // AddReviewRequest records that request was posted, or tried, on the PR of the work item held by run waitRunID, or
-// answers run.ErrHoldEnded when the hold that began at request.HeldAt has ended. The rows stay after the hold ends.
-func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, request run.ReviewRequestPost) error {
+// answers factory.ErrHoldEnded when the hold that began at request.HeldAt has ended. The rows stay after the hold ends.
+func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, request factory.ReviewRequestPost) error {
 	added, err := New(s.writer).AddReviewRequest(ctx, AddReviewRequestParams{
 		WaitRunID: waitRunID, Repo: request.Repo, PostedAt: formatPreciseTime(request.At), Reviewer: request.Reviewer,
 		Tries: int64(request.Tries), EverySeconds: everySeconds(request.Every),
@@ -22,7 +22,7 @@ func (s *Store) AddReviewRequest(ctx context.Context, waitRunID int64, request r
 		return fmt.Errorf("add review request of run %d: %w", waitRunID, err)
 	}
 	if added == 0 {
-		return fmt.Errorf("add review request of run %d: %w", waitRunID, run.ErrHoldEnded)
+		return fmt.Errorf("add review request of run %d: %w", waitRunID, factory.ErrHoldEnded)
 	}
 	return nil
 }
@@ -67,12 +67,12 @@ func (s *Store) SetReviewHead(ctx context.Context, waitRunID int64, head string)
 }
 
 // ReviewAskings returns the ReviewAsking of each run in waitRunIDs whose hold got a review request.
-func (s *Store) ReviewAskings(ctx context.Context, waitRunIDs []int64) (map[int64]run.ReviewAsking, error) {
+func (s *Store) ReviewAskings(ctx context.Context, waitRunIDs []int64) (map[int64]factory.ReviewAsking, error) {
 	return reviewAskings(ctx, New(s.reader), waitRunIDs)
 }
 
-func reviewAskings(ctx context.Context, q *Queries, waitRunIDs []int64) (map[int64]run.ReviewAsking, error) {
-	askings := make(map[int64]run.ReviewAsking, len(waitRunIDs))
+func reviewAskings(ctx context.Context, q *Queries, waitRunIDs []int64) (map[int64]factory.ReviewAsking, error) {
+	askings := make(map[int64]factory.ReviewAsking, len(waitRunIDs))
 	if len(waitRunIDs) == 0 {
 		return askings, nil
 	}
@@ -85,7 +85,7 @@ func reviewAskings(ctx context.Context, q *Queries, waitRunIDs []int64) (map[int
 		if err != nil {
 			return nil, fmt.Errorf("list review askings: run %d: parse %q: %w", row.WaitRunID, row.PostedAt, err)
 		}
-		askings[row.WaitRunID] = run.ReviewAsking{
+		askings[row.WaitRunID] = factory.ReviewAsking{
 			Reviewer: row.Reviewer, Asked: int(row.Asked), Tries: int(row.Tries),
 			Every: time.Duration(row.EverySeconds) * time.Second, LastAsked: last, Head: row.ReviewHead, Reviewed: row.Reviewed,
 		}
