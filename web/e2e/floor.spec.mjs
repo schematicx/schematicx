@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given the minimal factory with M-2 failed at answer, When clicking its floor in the building, Then the map shows the Answer station holding M-2's chip", async ({ signedIn: page, engine }) => {
+test("Floor: Given the minimal factory with M-2 failed at answer, When clicking its floor in the building, Then the map shows the Answer station holding M-2's chip", async ({ signedIn: page, engine }) => {
   // Given
   const { key, station, stationTitle } = seeded.factory;
   await page.goto(`${engine.url}#overview`);

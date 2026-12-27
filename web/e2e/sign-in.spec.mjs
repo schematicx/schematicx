@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given the seeded engine, When a person pastes its token, Then the app lists the seeded work item", async ({ page, engine }) => {
+test("Sign-in: Given the seeded engine, When a person pastes its token, Then the app lists the seeded work item", async ({ page, engine }) => {
   // Given
   await page.goto(engine.url);
 
@@ -14,7 +14,7 @@ test("Given the seeded engine, When a person pastes its token, Then the app list
   await expect(page.getByTestId("issue-row-minimal-M-1")).toContainText(`${seeded.mergedWorkItem.ref} ${seeded.mergedWorkItem.title}`);
 });
 
-test("Given the seeded engine, When a person pastes a wrong token, Then the card says the token is not valid", async ({ page, engine }) => {
+test("Sign-in: Given the seeded engine, When a person pastes a wrong token, Then the card says the token is not valid", async ({ page, engine }) => {
   // Given
   await page.goto(engine.url);
 

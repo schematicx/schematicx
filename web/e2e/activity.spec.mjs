@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given M-2's run at answer failed with claude exited 1, When opening Activity from the sidebar, Then a row names M-2 and Fix y and tells the failure", async ({ signedIn: page }) => {
+test("Activity: Given M-2's run at answer failed with claude exited 1, When opening Activity from the sidebar, Then a row names M-2 and Fix y and tells the failure", async ({ signedIn: page }) => {
   // Given
   const { ref, title, failure } = seeded.failedWorkItem;
 

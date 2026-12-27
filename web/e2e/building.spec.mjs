@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given the minimal factory with M-2 failed at answer, When opening the building from the sidebar, Then its floor is named Minimal and answer's block shows a red dot", async ({ signedIn: page }) => {
+test("Building: Given the minimal factory with M-2 failed at answer, When opening the building from the sidebar, Then its floor is named Minimal and answer's block shows a red dot", async ({ signedIn: page }) => {
   // Given
   const { key, name, station } = seeded.factory;
 

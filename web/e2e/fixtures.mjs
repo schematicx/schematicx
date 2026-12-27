@@ -22,7 +22,7 @@ export const test = base.extend({
     });
     page.on("pageerror", (error) => errors.push(`page error: ${error.message}`));
     await provide(page);
-    expect(errors, "the browser logged errors").toEqual([]);
+    expect(errors, `the browser logged errors on ${page.url()}`).toEqual([]);
   },
   signedIn: async ({ page, engine }, provide) => {
     await page.goto(engine.url);

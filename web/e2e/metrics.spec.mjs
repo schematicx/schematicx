@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given M-1 ended with PR #7, whose squash commit an hour ago origin has, When opening #metrics and hovering #7's dot, Then it is the only dot and its card gives M-1, Add x, 36k per 100 lines and 25 lines", async ({ signedIn: page, engine }) => {
+test("Metrics: Given M-1 ended with PR #7, whose squash commit an hour ago origin has, When opening #metrics and hovering #7's dot, Then it is the only dot and its card gives M-1, Add x, 36k per 100 lines and 25 lines", async ({ signedIn: page, engine }) => {
   // Given
   const { pr, ref, title, lines } = seeded.mergedWorkItem;
   await expect

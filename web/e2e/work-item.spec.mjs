@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given M-1 ended with PR #7 after a run at answer, When clicking its row in Work items, Then its page gives Add x and a Done banner that opens Answer", async ({ signedIn: page, engine }) => {
+test("Work item: Given M-1 ended with PR #7 after a run at answer, When clicking its row in Work items, Then its page gives Add x and a Done banner that opens Answer", async ({ signedIn: page, engine }) => {
   // Given
   const { ref, title, pr } = seeded.mergedWorkItem;
   await page.goto(`${engine.url}#issues`);

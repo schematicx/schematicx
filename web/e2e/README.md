@@ -20,6 +20,8 @@ client's unit tests, the design compare or the Go tests.
   `HTTPS_PROXY`/`HTTP_PROXY`, and a fake `claude` first on `PATH` that leaves a marker file; the run fails when the
   marker exists. Seed only work items the runner never picks up: ended, failed waiting for Retry, or waiting for a
   person.
+- **A title names its page.** Each title starts with the page (`Floor: Given …`), so a failure on CI names the page
+  and, from the failed `expect`, what was expected on it.
 - **No browser errors.** The `page` fixture in `fixtures.mjs` fails a test on any `console` error or uncaught
   exception in the page, checked after the test body.
 
@@ -48,13 +50,13 @@ node run.mjs metrics.spec.mjs    # arguments go to playwright test
 Chromium comes from `cd web/pixel-diff && npx playwright-core install --with-deps chromium`, or from
 `PLAYWRIGHT_BROWSERS_PATH`.
 
-## A trace from CI
+## A trace of a failed test
 
-Each failing test keeps a `trace.zip` in `test-results/`. When `make check` fails on CI, the run uploads
-`web/e2e/test-results` and `web/e2e/playwright-report` as the `e2e-traces` artifact. Download it from the run's
-summary page, unzip it and open the trace:
+Each failing test keeps a `trace.zip` in `test-results/`. Open it with:
 
 ```sh
 cd web/e2e
-npx playwright show-trace <path>/trace.zip
+npx playwright show-trace test-results/<test>/trace.zip
 ```
+
+Uploading the traces from a failed CI run needs a change to `.github/workflows/ci.yml`, which is #732.

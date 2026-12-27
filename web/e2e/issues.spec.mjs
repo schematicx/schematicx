@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given M-1 ended with PR #7, When opening Work items from the sidebar, Then its row gives M-1 and Add x", async ({ signedIn: page }) => {
+test("Issues: Given M-1 ended with PR #7, When opening Work items from the sidebar, Then its row gives M-1 and Add x", async ({ signedIn: page }) => {
   // Given
   const { ref, title } = seeded.mergedWorkItem;
 

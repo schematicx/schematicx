@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures.mjs";
 import { seeded } from "./seed.mjs";
 
-test("Given M-1's done run at answer with an agent message and a summary, When opening Answer from its page, Then the chat shows the message and the summary", async ({ signedIn: page, engine }) => {
+test("Agent chat: Given M-1's done run at answer with an agent message and a summary, When opening Answer from its page, Then the chat shows the message and the summary", async ({ signedIn: page, engine }) => {
   // Given
   const { ref, message, summary } = seeded.mergedWorkItem;
   await page.goto(`${engine.url}#work-item/${ref}`);
