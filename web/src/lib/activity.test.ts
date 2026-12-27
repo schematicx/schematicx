@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../api";
 import type { ActivityEvent as ActivityEventWire } from "../types";
 import {
@@ -20,6 +20,7 @@ import {
   type ActivityRoute,
 } from "./activity";
 import { settle } from "../test/settle";
+import { POLL_INTERVAL_MS } from "./useAnswer";
 
 // Mon 23 Nov 2026, 14:40 in the browser's local time.
 const NOW = new Date(2026, 10, 23, 14, 40).getTime();
@@ -640,6 +641,86 @@ describe("useActivity", () => {
 
     // Then
     await waitFor(() => expect(result.current.events).toEqual(events));
+  });
+
+  it("Given an answer not yet come When the hook mounts Then it is loading with no events", () => {
+    // Given
+    const api = createApi(() => new Promise<Response>(() => {}));
+
+    // When
+    const { result } = renderHook(() => useActivity(api));
+
+    // Then
+    expect(result.current.state).toBe("loading");
+    expect(result.current.events).toEqual([]);
+  });
+
+  it.each([
+    { failure: "refused", fetcher: () => Promise.resolve(json({ message: "broken" }, 500)) },
+    { failure: "unreadable", fetcher: () => Promise.resolve(json({ events: "none" })) },
+    { failure: "offline", fetcher: () => Promise.reject(new TypeError("Failed to fetch")) },
+  ])("Given the first answer is $failure When loaded Then the history has failed", async ({ fetcher }) => {
+    // Given
+    const api = createApi(fetcher);
+
+    // When
+    const { result } = renderHook(() => useActivity(api));
+
+    // Then
+    await waitFor(() => expect(result.current.state).toBe("failed"));
+  });
+
+  it("Given an answer with no events When loaded Then the history has loaded", async () => {
+    // Given
+    const api = createApi(() => Promise.resolve(answer([])));
+
+    // When
+    const { result } = renderHook(() => useActivity(api));
+
+    // Then
+    await waitFor(() => expect(result.current.state).toBe("loaded"));
+  });
+
+  describe("retrying", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it("Given a refused first answer When the next try answers one event Then the hook holds it without a reload", async () => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const shown = event(at(23, 14), { workItem: "C-1" });
+      let calls = 0;
+      const api = createApi(() => Promise.resolve(calls++ === 0 ? json({ message: "broken" }, 500) : answer([shown])));
+      const { result } = renderHook(() => useActivity(api));
+      await advance(0);
+      expect(result.current.state).toBe("failed");
+
+      // When
+      await advance(POLL_INTERVAL_MS);
+
+      // Then
+      expect(result.current).toMatchObject({ state: "loaded", events: [shown] });
+    });
+
+    it("Given events loaded and a refused reload When time passes Then it does not ask again", async () => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let calls = 0;
+      const api = createApi(() => Promise.resolve(calls++ === 0 ? answer([]) : json({ message: "broken" }, 500)));
+      const { result } = renderHook(() => useActivity(api));
+      await advance(0);
+      act(() => result.current.reload());
+      await advance(0);
+
+      // When
+      await advance(POLL_INTERVAL_MS * 3);
+
+      // Then
+      expect(calls).toBe(2);
+    });
   });
 
   it("Given the engine answers 500 When loaded Then the events stay empty", async () => {
