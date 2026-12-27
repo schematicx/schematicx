@@ -241,8 +241,9 @@ func (r *Runner) threadsOpen(ctx context.Context, w Wait, trust *github.Trust) (
 
 // settled reports whether GitHub has finished with w's PR as read in pr, with the settled event. A hold for its
 // mergeability, also after a merge GitHub refused as not up to date, is over once GitHub has worked that out, or,
-// marked unreported, once mergeStateWaitLimit has passed since the hold began. A hold after a branch update, or after a push that raced one, is over as newHeadSettled says. Any
-// other is over once no check on the PR's head still runs. A failed read is not settled.
+// marked unreported, once mergeStateWaitLimit has passed since the hold began. A hold after a branch update, or after a
+// push that raced one, is over as newHeadSettled says. Any other is over once no check on the PR's head still runs. A
+// failed read is not settled.
 func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log *slog.Logger) (EventData, bool) {
 	event := r.event(EventSettled, w)
 	runs, err := r.Store.Runs(ctx, w.Item.Letter, w.Item.Number)
@@ -279,10 +280,11 @@ func (r *Runner) settled(ctx context.Context, w Wait, pr github.PullRequest, log
 }
 
 // newHeadSettled reports whether GitHub has finished with the new head of w's PR, read as pr, that held run waits for:
-// the head is no longer from, the head the update was asked from ("" after a push that raced the update), GitHub reports
-// its mergeability, and it has checks of which none runs. GitHub registers a new head's check suites a little after the
-// push, so a head without checks keeps waiting; it settles only, marked unreported, once mergeStateWaitLimit has passed
-// since the hold began. A conflict with the base settles it at once with the conflict event.
+// the head is no longer from, the head the update was asked from ("" after a push that raced the update), and it has
+// checks of which none runs, whatever its merge state reads. GitHub registers a new head's check suites a little after
+// the push, so a missing new head or a head without checks keeps waiting; it settles only, marked unreported, once
+// mergeStateWaitLimit has passed since the hold began. Running checks keep it waiting with no limit, since checks may
+// take longer than that limit. A conflict with the base settles it at once with the conflict event.
 func (r *Runner) newHeadSettled(ctx context.Context, w Wait, held Run, pr github.PullRequest, event EventData,
 	from string, log *slog.Logger,
 ) (EventData, bool) {
@@ -293,7 +295,7 @@ func (r *Runner) newHeadSettled(ctx context.Context, w Wait, held Run, pr github
 	unreported := event
 	unreported.Unreported = true
 	waitedOut := r.now().Sub(held.EndedAt) >= mergeStateWaitLimit
-	if pr.HeadSHA == from || mergeStateUnknown(pr) {
+	if pr.HeadSHA == from {
 		return unreported, waitedOut
 	}
 	checks, err := r.Pulls.Checks(ctx, w.Item.Repo, pr.HeadSHA)
