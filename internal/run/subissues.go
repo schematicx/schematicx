@@ -145,9 +145,10 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if !ok {
 		return refusal, nil
 	}
-	if i := slices.IndexFunc(subs, func(sub ticket.Ticket) bool { return strings.TrimSpace(sub.Title) == in.Title }); i >= 0 {
+	own := slices.DeleteFunc(slices.Clone(subs), func(sub ticket.Ticket) bool { return !s.inTicketRepo(sub.Key) })
+	if i := slices.IndexFunc(own, func(sub ticket.Ticket) bool { return strings.TrimSpace(sub.Title) == in.Title }); i >= 0 {
 		return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
-			keyNumber(subs[i].Key), subs[i].Title)}, nil
+			keyNumber(own[i].Key), own[i].Title)}, nil
 	}
 	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
@@ -160,9 +161,9 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		}
 		blockers = append(blockers, blocker.Key)
 	}
-	if len(subs) >= maxPlanTasks {
+	if len(own) >= maxPlanTasks {
 		return refused(fmt.Sprintf("The plan already has %d tasks, the most a plan may have; finish with these.",
-			len(subs))), nil
+			len(own))), nil
 	}
 	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
 		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})
@@ -349,7 +350,7 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 	if err != nil {
 		return refusal + "; could not read GitHub: " + firstLine(err.Error(), err)
 	}
-	if len(subs) == 0 {
+	if !slices.ContainsFunc(subs, func(sub ticket.Ticket) bool { return s.inTicketRepo(sub.Key) }) {
 		return refusal
 	}
 	return ""

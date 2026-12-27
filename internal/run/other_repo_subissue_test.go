@@ -1,6 +1,7 @@
 package run_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -234,5 +235,63 @@ func TestCreateSubissue_RefusesABlockerInAnotherRepoWithoutFiling(t *testing.T) 
 	}
 	if posts := gh.posts(); len(posts) != 0 {
 		t.Errorf("POSTs = %v, want none", posts)
+	}
+}
+
+func TestCreateSubissue_FilesATaskWhoseTitleOnlyASubIssueInAnotherRepoHas(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 whose only sub-issue, #8 Add the label, is in acme/other
+	gh := newSubIssuesGitHub("Add the label")
+	inOther(gh)
+	f := planFixture(t, gh)
+
+	// When the agent files a task titled Add the label
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"))
+
+	// Then it is filed in the ticket's own repo
+	if answers[0].IsError || !strings.Contains(answers[0].Content[0].Text, "#20") {
+		t.Errorf("create_subissue = %+v, want #20 filed", answers[0])
+	}
+}
+
+func TestCreateSubissue_FilesThe12thTaskBesideAClosedSubIssueInAnotherRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with 11 sub-issues in its own repo and a closed #8 in acme/other
+	titles := make([]string, 0, 12)
+	for i := range 12 {
+		titles = append(titles, fmt.Sprint("Task ", i))
+	}
+	gh := newSubIssuesGitHub(titles...)
+	inOther(gh)
+	gh.subs[0]["state"] = "closed"
+	f := planFixture(t, gh)
+
+	// When the agent files a 12th task
+	answers := createSubissueRun(t, f, subissueArgs("One more"))
+
+	// Then it is filed
+	if answers[0].IsError || !strings.Contains(answers[0].Content[0].Text, "#20") {
+		t.Errorf("create_subissue = %+v, want #20 filed", answers[0])
+	}
+}
+
+func TestFinish_IsRefusedAtAPlanStationWhoseOnlySubIssueIsAClosedOneInAnotherRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on issue #7 whose only sub-issue, #8, is closed in acme/other
+	gh := newSubIssuesGitHub("Add the label")
+	inOther(gh)
+	gh.subs[0]["state"] = "closed"
+	f := planFixture(t, gh)
+
+	// When the agent calls finish without creating one
+	answer := planFinishRun(t, f, "")
+
+	// Then finish is refused, telling the agent to call create_subissue
+	want := "this station needs at least one sub-issue before finish: call create_subissue"
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("finish = %+v, want the refusal %q", answer, want)
 	}
 }
