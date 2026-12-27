@@ -379,7 +379,7 @@ function AgentPage({ api, id, agent: wanted, trail, factories, draft, onDraft }:
 // The work item, kept up to date by its event stream. Each time the stream opens it is asked for once, since changes
 // made before the stream was listening are not sent; until that answer comes, while the stream is down, or while an
 // event shows a change was missed, it is polled. `offline` is set while the stream is down or no answer can be had.
-// The stream ends once the item is done or failed; it is opened again when the item shows running again.
+// The stream ends once the item is done or failed; it is opened again when the item shows running or waiting again.
 function useLiveWorkItem(api: Api, id: string) {
   const [live, dispatch] = useReducer(reduceLiveWorkItem, NO_LIVE_WORK_ITEM);
   const [streamDown, setStreamDown] = useState(false);
@@ -427,10 +427,20 @@ function useLiveWorkItem(api: Api, id: string) {
     });
   }, [api, id, refresh, ended, visible]);
 
-  const running = live.item?.status === "running";
+  // Another tab may have retried an ended item while this one was hidden, so showing it asks again; an answer that is
+  // running or waiting opens the stream again.
+  const endedNow = useRef(ended);
   useEffect(() => {
-    if (running) setEnded(false);
-  }, [running]);
+    endedNow.current = ended;
+  }, [ended]);
+  useEffect(() => {
+    if (visible && endedNow.current) void refresh();
+  }, [visible, refresh]);
+
+  const going = live.item?.status === "running" || live.item?.status === "waiting";
+  useEffect(() => {
+    if (going) setEnded(false);
+  }, [going]);
 
   const behind = live.item !== undefined && live.pending.length > 0;
   useEffect(() => {
