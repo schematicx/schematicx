@@ -1,4 +1,4 @@
-package run
+package worktree
 
 import (
 	"os/exec"
@@ -58,11 +58,11 @@ func TestBranchFor_IsTheSchematicxPrefixTheRefAndTheSlug(t *testing.T) {
 	// Given work item G-1 titled "Label the button"
 
 	// When naming its branch
-	got := branchFor("G-1", "Label the button")
+	got := BranchFor("G-1", "Label the button")
 
 	// Then it is schematicx/G-1-label-the-button
 	if got != "schematicx/G-1-label-the-button" {
-		t.Errorf("branchFor = %q, want schematicx/G-1-label-the-button", got)
+		t.Errorf("BranchFor = %q, want schematicx/G-1-label-the-button", got)
 	}
 }
 
@@ -83,15 +83,15 @@ func TestFindBranch_DoesNotTakeTheBranchOfARefThatSharesItsStart(t *testing.T) {
 	}
 
 	// When finding G-1's branch and G-12's
-	g1, err1 := findBranch(t.Context(), clone, "G-1")
-	g12, err12 := findBranch(t.Context(), clone, "G-12")
+	g1, err1 := FindBranch(t.Context(), clone, "G-1")
+	g12, err12 := FindBranch(t.Context(), clone, "G-12")
 
 	// Then G-1 has none and G-12 has its own
 	if err1 != nil || g1 != "" {
-		t.Errorf("findBranch(G-1) = %q, %v; want none", g1, err1)
+		t.Errorf("FindBranch(G-1) = %q, %v; want none", g1, err1)
 	}
 	if err12 != nil || g12 != "schematicx/G-12-other-work" {
-		t.Errorf("findBranch(G-12) = %q, %v; want schematicx/G-12-other-work", g12, err12)
+		t.Errorf("FindBranch(G-12) = %q, %v; want schematicx/G-12-other-work", g12, err12)
 	}
 }
 
@@ -114,11 +114,11 @@ func TestFindBranch_SkipsTheBranchesOfSpawnedAgents(t *testing.T) {
 	}
 
 	// When finding G-1's branch
-	got, err := findBranch(t.Context(), clone, "G-1")
+	got, err := FindBranch(t.Context(), clone, "G-1")
 
 	// Then it is the work item's own branch
 	if err != nil || got != "schematicx/G-1-the-button" {
-		t.Errorf("findBranch(G-1) = %q, %v; want schematicx/G-1-the-button", got, err)
+		t.Errorf("FindBranch(G-1) = %q, %v; want schematicx/G-1-the-button", got, err)
 	}
 }
 
@@ -128,10 +128,40 @@ func TestBranchFor_PutsIssueBeforeASlugShapedLikeASpawnsBranch(t *testing.T) {
 	// Given work item G-1 titled like a spawn's branch
 
 	// When naming its branch
-	got := branchFor("G-1", "Spawn review 2")
+	got := BranchFor("G-1", "Spawn review 2")
 
 	// Then the slug starts with issue, so it is not taken for a spawn's branch
 	if got != "schematicx/G-1-issue-spawn-review-2" {
-		t.Errorf("branchFor = %q, want schematicx/G-1-issue-spawn-review-2", got)
+		t.Errorf("BranchFor = %q, want schematicx/G-1-issue-spawn-review-2", got)
+	}
+}
+
+func TestIsWorkItemBranch_TakesOnlyTheRefsOwnBranch(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, branch string
+		want         bool
+	}{
+		{"the work item's own branch", "schematicx/G-1-the-button", true},
+		{"a spawned agent's branch", "schematicx/G-1-spawn-implement-1", false},
+		{"the branch of a ref that shares its start", "schematicx/G-12-other-work", false},
+		{"the bare prefix", "schematicx/G-1-", false},
+		{"a branch outside the factory", "main", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given the branch tt.branch
+
+			// When asking whether it is G-1's own branch
+			got := IsWorkItemBranch(tt.branch, "G-1")
+
+			// Then the answer is tt.want
+			if got != tt.want {
+				t.Errorf("IsWorkItemBranch(%q, G-1) = %v, want %v", tt.branch, got, tt.want)
+			}
+		})
 	}
 }

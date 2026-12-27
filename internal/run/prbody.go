@@ -9,6 +9,9 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/process"
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates app/build/PullRequestBody.kt and the summary part of app/agents/BuildPullRequests.kt of the old engine.
@@ -68,12 +71,12 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	if err != nil {
 		return "", fmt.Errorf("find claude: %w", err)
 	}
-	diff, err := git(ctx, in.worktree, "diff", "origin/"+in.base+"...HEAD")
+	diff, err := worktree.Git(ctx, in.worktree, "diff", "origin/"+in.base+"...HEAD")
 	if err != nil {
 		log.Warn("pr summary without the diff", "err", err)
 		diff = ""
 	}
-	stat, err := git(ctx, in.worktree, "diff", "--stat", "origin/"+in.base+"...HEAD")
+	stat, err := worktree.Git(ctx, in.worktree, "diff", "--stat", "origin/"+in.base+"...HEAD")
 	if err != nil {
 		log.Warn("pr summary without the diff stat", "err", err)
 		stat = ""
@@ -88,8 +91,8 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = in.worktree
 	cmd.Env = withoutEnv(os.Environ(), r.TokenEnvs...)
-	killGroupOnCancel(cmd)
-	cmd.WaitDelay = drainDelay
+	process.KillGroupOnCancel(cmd)
+	cmd.WaitDelay = process.DrainDelay
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("claude ran past %s: %w", limit, ctx.Err())
@@ -97,7 +100,7 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("claude: %w: %s", err, firstLine(string(exitErr.Stderr), err))
+			return "", fmt.Errorf("claude: %w: %s", err, worktree.FirstLine(string(exitErr.Stderr), err))
 		}
 		return "", fmt.Errorf("claude: %w", err)
 	}

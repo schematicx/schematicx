@@ -15,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates SpawnTools.spawn, SpawnTools.wait, AgentRuns.startSpawned, AgentRuns.parkOnSpawns, AgentRuns.collect,
@@ -99,7 +100,7 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 		s.runner.spawnBranch(ctx, s.run, box.title))
 	if _, target, _ := s.runner.findStation(s.run.Factory, station); writesCode(target) {
 		text = fmt.Sprintf("Spawned an agent at %s for %q on its own local branch %s, started at your HEAD",
-			stationTitle(station), title, spawnBranchFor(ref, station, number))
+			stationTitle(station), title, worktree.SpawnBranchFor(ref, station, number))
 	}
 	if queued {
 		text += "; it is queued until a working slot frees"
@@ -257,11 +258,11 @@ func spawnResultsPrompt(results []SpawnResult) string {
 func (r *Runner) spawnBranch(ctx context.Context, sr StationRun, title string) string {
 	ref := workitem.Ref(sr.Letter, sr.Number)
 	if repo, ok := r.repo(sr.Repo); ok {
-		if found, err := findBranch(ctx, repo.Path, ref); err == nil && found != "" {
+		if found, err := worktree.FindBranch(ctx, repo.Path, ref); err == nil && found != "" {
 			return found
 		}
 	}
-	return branchFor(ref, title)
+	return worktree.BranchFor(ref, title)
 }
 
 // startSpawn moves the queued spawned run runID of the work item ref to running.
@@ -275,7 +276,7 @@ func (r *Runner) startSpawn(ctx context.Context, runID int64, ref string) error 
 // not. A spawn at a station that writes code gets its own local branch, stored on the run, started at the HEAD of its
 // spawner's worktree, or at the head of the work item's branch when that worktree is gone; a branch an earlier turn
 // made is checked out as it is. Any other spawn gets that commit detached. Its error is only a failing store.
-func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, worktree string, sp QueuedSpawn,
+func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, worktreeDir string, sp QueuedSpawn,
 	writes bool, limit time.Duration, log *slog.Logger,
 ) (string, error) {
 	var spawnerRun int64
@@ -284,33 +285,33 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 	}
 	var branch string
 	if writes {
-		branch = spawnBranchFor(ref, sp.Station, sp.Number)
+		branch = worktree.SpawnBranchFor(ref, sp.Station, sp.Number)
 	}
 	var branchExisted bool
 	var err error
 	if branch != "" {
-		branchExisted, err = hasBranch(runCtx, clone, branch)
+		branchExisted, err = worktree.HasBranch(runCtx, clone, branch)
 	}
 	var commit string
 	if err == nil && !branchExisted {
 		commit, err = r.lockedSpawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
 	}
 	if err == nil {
-		err = r.clearLeftoverFolder(runCtx, clone, worktree, log)
+		err = clearWorktreePath(runCtx, clone, worktreeDir, log)
 	}
 	if err == nil {
-		worktreeExisted := occupied(worktree)
+		worktreeExisted := worktree.Occupied(worktreeDir)
 		var out string
-		out, err = addSpawnCheckout(runCtx, clone, worktree, branch, commit)
+		out, err = worktree.AddSpawnCheckout(runCtx, clone, worktreeDir, branch, commit)
 		if err != nil {
 			log.Error("add spawn worktree", "err", err, "output", out)
-			if !errors.Is(err, errCloneBusy) {
-				r.undoAdd(ctx, addition{
-					clone: clone, branch: branch, worktree: worktree, branchExisted: branch == "" || branchExisted,
-					worktreeExisted: worktreeExisted,
+			if !errors.Is(err, worktree.ErrCloneBusy) {
+				r.revertAdd(ctx, worktree.Addition{
+					Clone: clone, Branch: branch, Worktree: worktreeDir, BranchExisted: branch == "" || branchExisted,
+					WorktreeExisted: worktreeExisted,
 				}, log)
 			}
-			err = errors.New(firstLine(out, err))
+			err = errors.New(worktree.FirstLine(out, err))
 		}
 	}
 	if err == nil {
@@ -327,7 +328,7 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 
 // lockedSpawnSource is spawnSource holding the clone's lock, which the spawner's run holds while removing its worktree.
 func (r *Runner) lockedSpawnSource(ctx context.Context, clone, ref, spawnerWorktree string) (string, error) {
-	unlock, err := lockClone(ctx, clone)
+	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return "", err
 	}
@@ -338,42 +339,24 @@ func (r *Runner) lockedSpawnSource(ctx context.Context, clone, ref, spawnerWorkt
 // spawnSource is the commit a spawn reads: the HEAD of the spawner's worktree, else the head of the work item's branch.
 func (r *Runner) spawnSource(ctx context.Context, clone, ref, spawnerWorktree string) (string, error) {
 	if _, err := os.Stat(spawnerWorktree); err == nil {
-		out, err := git(ctx, spawnerWorktree, "rev-parse", "HEAD")
+		out, err := worktree.Git(ctx, spawnerWorktree, "rev-parse", "HEAD")
 		if err != nil {
-			return "", errors.New(firstLine(out, err))
+			return "", errors.New(worktree.FirstLine(out, err))
 		}
 		return strings.TrimSpace(out), nil
 	}
-	branch, err := findBranch(ctx, clone, ref)
+	branch, err := worktree.FindBranch(ctx, clone, ref)
 	if err != nil {
 		return "", err
 	}
 	if branch == "" {
 		return "", fmt.Errorf("neither the spawner's worktree nor a branch of %s is there", ref)
 	}
-	out, err := git(ctx, clone, "rev-parse", "refs/heads/"+branch)
+	out, err := worktree.Git(ctx, clone, "rev-parse", "refs/heads/"+branch)
 	if err != nil {
-		return "", errors.New(firstLine(out, err))
+		return "", errors.New(worktree.FirstLine(out, err))
 	}
 	return strings.TrimSpace(out), nil
-}
-
-// addSpawnCheckout adds worktree in clone, one git call in the clone at a time: on branch, made at commit when commit
-// is not "", or with commit detached when branch is "".
-func addSpawnCheckout(ctx context.Context, clone, worktree, branch, commit string) (string, error) {
-	unlock, err := lockClone(ctx, clone)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-	switch {
-	case branch == "":
-		return git(ctx, clone, "worktree", "add", "--detach", worktree, commit)
-	case commit == "":
-		return git(ctx, clone, "worktree", "add", worktree, branch)
-	default:
-		return git(ctx, clone, "worktree", "add", "-b", branch, worktree, commit)
-	}
 }
 
 // spawnerName is how the agent at station numbered number reads to people, such as "Build (1)".

@@ -12,8 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/process"
+
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // gitMeasureLimit bounds each git call of measuring: a stuck remote must not hold the clone's lock, which runs also
@@ -145,7 +148,7 @@ func (r *Runner) measureRepo(ctx context.Context, repo string, numbers []int, fa
 	if !ok {
 		return fmt.Errorf("no clone of %s is in the config", repo)
 	}
-	unlock, err := lockClone(ctx, clone.Path)
+	unlock, err := worktree.LockClone(ctx, clone.Path)
 	if err != nil {
 		return err
 	}
@@ -234,8 +237,8 @@ func gitLimited(ctx context.Context, dir string, args ...string) (string, error)
 	ctx, cancel := context.WithTimeout(ctx, gitMeasureLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
-	killGroupOnCancel(cmd)
-	cmd.WaitDelay = drainDelay
+	process.KillGroupOnCancel(cmd)
+	cmd.WaitDelay = process.DrainDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -15,6 +15,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates create_subissue of PlanSubIssues of the old engine at 723c29a5.
@@ -78,7 +79,7 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []ti
 		return nil, nil, refused(tool + ": " + noSubTasksReadable), false
 	}
 	if err != nil {
-		return nil, nil, refused(tool + " could not read GitHub: " + firstLine(err.Error(), err)), false
+		return nil, nil, refused(tool + " could not read GitHub: " + worktree.FirstLine(err.Error(), err)), false
 	}
 	return s.runner.Tickets, subs, ToolResult{}, true
 }
@@ -171,7 +172,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	var blockerErr *ticket.BlockerError
 	if errors.As(err, &blockerErr) {
 		blockerProblem = fmt.Sprintf("could not mark it blocked by #%d: %s", keyNumber(blockerErr.Blocker),
-			firstLine(blockerErr.Err.Error(), blockerErr.Err))
+			worktree.FirstLine(blockerErr.Err.Error(), blockerErr.Err))
 		err = nil
 	}
 	switch {
@@ -181,10 +182,10 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		}
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
 	case err != nil && created.Key == "":
-		return refused("create_subissue could not create the issue: " + firstLine(err.Error(), err)), nil
+		return refused("create_subissue could not create the issue: " + worktree.FirstLine(err.Error(), err)), nil
 	case err != nil:
 		return refused(fmt.Sprintf("create_subissue created #%d but could not add it as a sub-issue of #%d: %s",
-			keyNumber(created.Key), keyNumber(s.run.TicketKey), firstLine(err.Error(), err))), nil
+			keyNumber(created.Key), keyNumber(s.run.TicketKey), worktree.FirstLine(err.Error(), err))), nil
 	}
 	number := keyNumber(created.Key)
 	at := s.runner.now()
@@ -335,7 +336,7 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"
 	noSubTasks, err := s.trackerCannotCreateSubTasks(ctx)
 	if err != nil {
-		return refusal + "; could not read the run's entries: " + firstLine(err.Error(), err)
+		return refusal + "; could not read the run's entries: " + worktree.FirstLine(err.Error(), err)
 	}
 	if noSubTasks {
 		return ""
@@ -348,7 +349,7 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 		return ""
 	}
 	if err != nil {
-		return refusal + "; could not read GitHub: " + firstLine(err.Error(), err)
+		return refusal + "; could not read GitHub: " + worktree.FirstLine(err.Error(), err)
 	}
 	if !slices.ContainsFunc(subs, func(sub ticket.Ticket) bool { return s.inTicketRepo(sub.Key) }) {
 		return refusal
@@ -428,7 +429,7 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(listSubissuesName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
+		return refused(listSubissuesName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
 	}
 	doneLabel := s.subissueDoneLabel()
 	lines := make([]string, 0, len(subs))
@@ -474,13 +475,13 @@ func (s ToolSet) mergedSubtasks(ctx context.Context) (map[int]bool, error) {
 		dir = clone.Path
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	branch, err := findBranch(ctx, dir, ref)
+	branch, err := worktree.FindBranch(ctx, dir, ref)
 	if err != nil || branch == "" {
 		return nil, err
 	}
-	out, err := git(ctx, dir, "log", "--format=%(trailers:key=Subtask,valueonly)", "refs/heads/"+branch)
+	out, err := worktree.Git(ctx, dir, "log", "--format=%(trailers:key=Subtask,valueonly)", "refs/heads/"+branch)
 	if err != nil {
-		return nil, errors.New(firstLine(out, err))
+		return nil, errors.New(worktree.FirstLine(out, err))
 	}
 	merged := map[int]bool{}
 	for line := range strings.SplitSeq(out, "\n") {
@@ -532,7 +533,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(startSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
+		return refused(startSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
 	}
 	switch s.progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
@@ -575,14 +576,14 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 		return ""
 	}
 	if err != nil {
-		return refusal + "; could not read GitHub: " + firstLine(err.Error(), err)
+		return refusal + "; could not read GitHub: " + worktree.FirstLine(err.Error(), err)
 	}
 	if len(subs) == 0 {
 		return ""
 	}
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refusal + "; could not read the work item's branch: " + firstLine(err.Error(), err)
+		return refusal + "; could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)
 	}
 	doneLabel := s.subissueDoneLabel()
 	var todo, elsewhere []string
@@ -657,7 +658,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(mergeSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
+		return refused(mergeSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
 	}
 	doneLabel := s.subissueDoneLabel()
 	switch s.progressOf(sub, doneLabel, merged) {
@@ -674,8 +675,8 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err != nil || problem != "" {
 		return refused(problem), err
 	}
-	worktree := s.worktree()
-	if !occupied(worktree) {
+	worktreeDir := s.worktree()
+	if !worktree.Occupied(worktreeDir) {
 		return refused(mergeSubissueName + " needs the work item's worktree, which is not there."), nil
 	}
 	clone, ok := s.runner.repo(s.run.Repo)
@@ -683,7 +684,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
 	}
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
-	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktree, spawn.Branch,
+	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktreeDir, spawn.Branch,
 		sub)
 	if err != nil {
 		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil
@@ -717,7 +718,7 @@ func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (Spawn, strin
 	ref := workitem.Ref(s.run.Letter, s.run.Number)
 	spawns = slices.DeleteFunc(spawns, func(sp Spawn) bool {
 		if sp.Branch == "" && !sp.Ended {
-			return spawnBranchFor(ref, sp.Station, sp.Number) != branch
+			return worktree.SpawnBranchFor(ref, sp.Station, sp.Number) != branch
 		}
 		return sp.Branch != branch
 	})
@@ -740,7 +741,7 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub ticket.Ticket, label stri
 	}
 	if err := s.runner.Labels.AddLabel(ctx, sub.Key, label); err != nil {
 		return fmt.Sprintf(" The label %s could not be added to #%d: %s", label, keyNumber(sub.Key),
-			firstLine(err.Error(), err))
+			worktree.FirstLine(err.Error(), err))
 	}
 	return ""
 }
@@ -771,11 +772,11 @@ type subtaskMerge struct {
 // removes that worktree, then merges branch into worktree without fast-forward, the merge commit carrying the
 // trailer Subtask: #<n> of sub. A merge that fails is aborted, leaving worktree's HEAD and status as they were. The
 // git calls hold the clone's lock, as they move refs of the clone.
-func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktree, branch string, sub ticket.Ticket) (
+func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktreeDir, branch string, sub ticket.Ticket) (
 	subtaskMerge, error,
 ) {
 	number := keyNumber(sub.Key)
-	unlock, err := lockClone(ctx, clone)
+	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return subtaskMerge{}, err
 	}
@@ -787,60 +788,60 @@ func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktre
 			return subtaskMerge{}, err
 		}
 		if changed {
-			if out, err := git(ctx, spawnWorktree, "add", "-A"); err != nil {
-				return subtaskMerge{}, errors.New(firstLine(out, err))
+			if out, err := worktree.Git(ctx, spawnWorktree, "add", "-A"); err != nil {
+				return subtaskMerge{}, errors.New(worktree.FirstLine(out, err))
 			}
 			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", number)
-			if out, err := git(ctx, spawnWorktree, "commit", "--quiet", "-m", msg, "-m", trailer); err != nil {
-				return subtaskMerge{}, errors.New(firstLine(out, err))
+			if out, err := worktree.Git(ctx, spawnWorktree, "commit", "--quiet", "-m", msg, "-m", trailer); err != nil {
+				return subtaskMerge{}, errors.New(worktree.FirstLine(out, err))
 			}
 		}
 		r.gitRemoveWorktree(ctx, clone, spawnWorktree, r.Logger.With("worktree", spawnWorktree))
 	}
 	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.
-	if _, err := git(ctx, worktree, "merge-base", "--is-ancestor", "refs/heads/"+branch, "HEAD"); err == nil {
+	if _, err := worktree.Git(ctx, worktreeDir, "merge-base", "--is-ancestor", "refs/heads/"+branch, "HEAD"); err == nil {
 		return subtaskMerge{nothingNew: true}, nil
 	}
-	before, err := git(ctx, worktree, "status", "--porcelain")
+	before, err := worktree.Git(ctx, worktreeDir, "status", "--porcelain")
 	if err != nil {
-		return subtaskMerge{}, errors.New(firstLine(before, err))
+		return subtaskMerge{}, errors.New(worktree.FirstLine(before, err))
 	}
 	msg := fmt.Sprintf("Merge #%d: %s", number, strings.TrimSpace(sub.Title))
-	out, err := git(ctx, worktree, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer, "refs/heads/"+branch)
+	out, err := worktree.Git(ctx, worktreeDir, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer, "refs/heads/"+branch)
 	if err != nil {
-		return subtaskMerge{conflict: r.abortMerge(ctx, worktree, before, out)}, nil
+		return subtaskMerge{conflict: r.abortMerge(ctx, worktreeDir, before, out)}, nil
 	}
-	head, err := git(ctx, worktree, "rev-parse", "--short", "HEAD")
+	head, err := worktree.Git(ctx, worktreeDir, "rev-parse", "--short", "HEAD")
 	if err != nil {
-		return subtaskMerge{}, errors.New(firstLine(head, err))
+		return subtaskMerge{}, errors.New(worktree.FirstLine(head, err))
 	}
 	return subtaskMerge{commit: strings.TrimSpace(head)}, nil
 }
 
 // abortMerge aborts the failed merge in worktree, whose output was out, and answers git's message, saying so when the
 // status is not before's afterwards.
-func (r *Runner) abortMerge(ctx context.Context, worktree, before, out string) string {
+func (r *Runner) abortMerge(ctx context.Context, worktreeDir, before, out string) string {
 	message := strings.TrimSpace(out)
 	if message == "" {
 		message = "git merge failed"
 	}
 	// A merge git refused before starting, as over uncommitted changes, leaves no MERGE_HEAD and nothing to abort.
-	if _, err := git(ctx, worktree, "rev-parse", "--quiet", "--verify", "MERGE_HEAD"); err == nil {
-		if abortOut, err := git(ctx, worktree, "merge", "--abort"); err != nil {
-			return message + "\nThe merge could not be aborted: " + firstLine(abortOut, err)
+	if _, err := worktree.Git(ctx, worktreeDir, "rev-parse", "--quiet", "--verify", "MERGE_HEAD"); err == nil {
+		if abortOut, err := worktree.Git(ctx, worktreeDir, "merge", "--abort"); err != nil {
+			return message + "\nThe merge could not be aborted: " + worktree.FirstLine(abortOut, err)
 		}
 	}
-	if after, err := git(ctx, worktree, "status", "--porcelain"); err != nil || after != before {
+	if after, err := worktree.Git(ctx, worktreeDir, "status", "--porcelain"); err != nil || after != before {
 		return message + "\nThe worktree's status differs from before the merge; check it with git status."
 	}
 	return message
 }
 
 // hasChanges reports whether worktree holds changes git status shows, or why git could not tell.
-func hasChanges(ctx context.Context, worktree string) (bool, error) {
-	out, err := git(ctx, worktree, "status", "--porcelain")
+func hasChanges(ctx context.Context, worktreeDir string) (bool, error) {
+	out, err := worktree.Git(ctx, worktreeDir, "status", "--porcelain")
 	if err != nil {
-		return false, errors.New(firstLine(out, err))
+		return false, errors.New(worktree.FirstLine(out, err))
 	}
 	return strings.TrimSpace(out) != "", nil
 }
@@ -891,7 +892,7 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(skipSubissueName + " could not read the work item's branch: " + firstLine(err.Error(), err)), nil
+		return refused(skipSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
 	}
 	switch s.progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
@@ -904,11 +905,11 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	if err := tracker.Comment(ctx, sub.Key, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
-		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, firstLine(err.Error(), err))), nil
+		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, worktree.FirstLine(err.Error(), err))), nil
 	}
 	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: ticket.Done, Reason: ticket.NotPlanned}); err != nil {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
-			firstLine(err.Error(), err))), nil
+			worktree.FirstLine(err.Error(), err))), nil
 	}
 	if err := s.recordSubissue(ctx, SubissueSkipped, sub); err != nil {
 		return ToolResult{}, err
