@@ -44,7 +44,12 @@ export function skippedText(station: string): string {
   return `Skipped ${station}: its conditions were met`;
 }
 
-/** The line for the factory's own update of a PR's branch with its base; `pr` is the PR's number when known. */
+/** The line for the factory's request that GitHub update a PR's branch with its base; `pr` is its number when known. */
 export function branchUpdatedText(pr: number | undefined): string {
-  return `Updated the branch of ${pr === undefined ? "the PR" : `PR #${pr}`} with its base`;
+  return `Requested a branch update of ${pr === undefined ? "the PR" : `PR #${pr}`} with its base`;
+}
+
+/** The line for a wait on GitHub that ran out of time before GitHub reported checks or a merge state on the PR. */
+export function unreportedText(pr: number | undefined): string {
+  return `Stopped waiting for GitHub: nothing was reported on ${pr === undefined ? "the PR" : `PR #${pr}`} in time`;
 }

@@ -112,14 +112,14 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			"be known whether it changes %s; a person merges it on GitHub", number, pr.ChangedFiles, len(files),
 			repoyaml.Path)), nil
 	}
+	if failure, failed, err := s.failIfUpdateUnreported(runCtx, number); failed || err != nil {
+		return failure, err
+	}
 	if mergeStateUnknown(pr) {
 		return s.holdForMergeState(ctx, runCtx, number)
 	}
 	if blocker := mergeBlocker(pr); blocker != "" {
 		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: %s", number, blocker)), nil
-	}
-	if failure, failed, err := s.failIfUpdateUnreported(runCtx, number); failed || err != nil {
-		return failure, err
 	}
 	if behind(pr) {
 		return s.updateBranch(ctx, number, pr.HeadSHA)

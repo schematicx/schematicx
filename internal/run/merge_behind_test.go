@@ -358,6 +358,29 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTime(t *testing.T) {
 	}
 }
 
+func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTimeEvenWhileTheMergeStateIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held after merge_pr updated PR #5's behind branch, eleven minutes without checks on the new head, and
+	// GitHub not knowing the PR's mergeability
+	gh := &mergeGitHub{}
+	f := behindFixture(t, gh)
+	mergeRunOnce(t, f)
+	advanceClock(f, 11*time.Minute)
+	checkWaits(t, f.runner)
+	gh.setPullField("mergeable", nil)
+	gh.setPullField("mergeable_state", "unknown")
+
+	// When G-1's next agent calls merge_pr
+	mergeRunOnce(t, f)
+
+	// Then the run failed saying GitHub never ran the checks on the updated branch, rather than holding again
+	want := "GitHub never ran the checks on the updated branch of pull request #5 within 10 minutes"
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
 // raceReply is GitHub's refusal of an update pinned to a head that a push to the branch moved to push1 meanwhile.
 var raceReply = updateReply{
 	status: http.StatusUnprocessableEntity, message: "expected head sha didn't match current head ref.", pushed: "push1",
@@ -444,6 +467,30 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTime(t *testing.T) {
 	}
 	if len(gh.mergesAsked()) != 0 {
 		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
+}
+
+func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTimeEvenWhileTheMergeStateIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held after a push moved PR #5 to push1 before merge_pr's update, no check on push1 for 10 minutes, and
+	// GitHub not knowing the PR's mergeability
+	gh := &mergeGitHub{updateReplies: []updateReply{raceReply}}
+	f := behindFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPullField("mergeable_state", "clean")
+	advanceClock(f, 10*time.Minute)
+	checkWaits(t, f.runner)
+	gh.setPullField("mergeable", nil)
+	gh.setPullField("mergeable_state", "unknown")
+
+	// When G-1's next agent calls merge_pr
+	mergeRunOnce(t, f)
+
+	// Then the run failed saying GitHub never ran the checks on the pushed head, rather than holding again
+	want := "GitHub never ran the checks on the pushed head of pull request #5 within 10 minutes"
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
 	}
 }
 

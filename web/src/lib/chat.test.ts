@@ -479,7 +479,7 @@ describe("event lines", () => {
     ["changes_requested", "Changes requested on the PR"],
     ["threads_open", "Review threads to answer on the PR"],
     ["conflict", "The PR has conflicts with its base"],
-    ["branch_updated", "Updated the branch of the PR with its base"],
+    ["branch_updated", "Requested a branch update of the PR with its base"],
     ["closed", "The PR was closed"],
   ])("Given a %s event without a valid pr When building Then the line names no PR", (kind, expected) => {
     // Given
@@ -500,7 +500,7 @@ describe("event lines", () => {
     ["changes_requested", "Changes requested on PR #12"],
     ["threads_open", "Review threads to answer on PR #12"],
     ["conflict", "PR #12 has conflicts with its base"],
-    ["branch_updated", "Updated the branch of PR #12 with its base"],
+    ["branch_updated", "Requested a branch update of PR #12 with its base"],
     ["closed", "PR #12 was closed"],
   ])("Given a %s event with a valid pr When building Then the line names the PR", (kind, expected) => {
     // Given
@@ -512,6 +512,18 @@ describe("event lines", () => {
 
     // Then
     expect(lineTexts(entries)).toEqual([expected]);
+  });
+
+  it("Given a settled event marked unreported When building Then the line says the wait ran out of time", () => {
+    // Given
+    seq = 0;
+    const events = [eventAt0({ kind: "settled", pr: 12, unreported: true })];
+
+    // When
+    const { entries } = transcriptOf(events);
+
+    // Then
+    expect(lineTexts(entries)).toEqual(["Stopped waiting for GitHub: nothing was reported on PR #12 in time"]);
   });
 
   it("Given a retried event without a station When building Then the title lookup gets an empty name", () => {

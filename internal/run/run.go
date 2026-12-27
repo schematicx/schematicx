@@ -297,7 +297,7 @@ const (
 	EventSkipped           = "skipped"
 	EventSessionNotResumed = "session_not_resumed"
 	EventNoSubTasks        = "no_sub_tasks"
-	// EventBranchUpdated records that merge_pr had GitHub update a behind PR's branch from its head Head.
+	// EventBranchUpdated records that GitHub accepted merge_pr's request to update a behind PR's branch from its head Head.
 	EventBranchUpdated = "branch_updated"
 )
 

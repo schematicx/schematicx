@@ -437,7 +437,7 @@ test("Given a run's session_not_resumed event entry When shown as a chat Then it
   ]);
 });
 
-test("Given a run's branch_updated event entry When shown as a chat Then it reads that the PR's branch was updated", () => {
+test("Given a run's branch_updated event entry When shown as a chat Then it reads that a branch update of the PR was requested", () => {
   // Given
   const entry = { kind: "event", event: "branch_updated", pr: 5, head: "abc", at: "2026-12-03T14:30:00Z" } as const;
   const run = { ...DETAIL.run, entries: [entry] };
@@ -447,7 +447,21 @@ test("Given a run's branch_updated event entry When shown as a chat Then it read
 
   // Then
   expect(chat).toEqual([
-    { kind: "event", event: "branch_updated", pr: 5, head: "abc", text: "Updated the branch of PR #5 with its base", label: "14:30" },
+    { kind: "event", event: "branch_updated", pr: 5, head: "abc", text: "Requested a branch update of PR #5 with its base", label: "14:30" },
+  ]);
+});
+
+test("Given a run's settled event entry marked unreported When shown as a chat Then it reads that the wait ran out of time", () => {
+  // Given
+  const entry = { kind: "event", event: "settled", pr: 5, unreported: true, at: "2026-12-03T14:30:00Z" } as const;
+  const run = { ...DETAIL.run, entries: [entry] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([
+    { kind: "event", event: "settled", pr: 5, unreported: true, text: "Stopped waiting for GitHub: nothing was reported on PR #5 in time", label: "14:30" },
   ]);
 });
 

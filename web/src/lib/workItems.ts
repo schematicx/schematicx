@@ -1,7 +1,7 @@
 import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
 import { bannerOf } from "./banner";
 import { providerLine } from "./provider";
-import { branchUpdatedText, skippedText } from "./text";
+import { branchUpdatedText, skippedText, unreportedText } from "./text";
 import { clockText, elapsedText } from "./time";
 import type {
   AgentRefWire,
@@ -112,6 +112,8 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
             ? skippedText(entry.station ?? "the station")
           : entry.event === "branch_updated"
             ? branchUpdatedText(entry.pr)
+          : entry.event === "settled" && entry.unreported === true
+            ? unreportedText(entry.pr)
             : `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;
       return { kind, ...event, text, label: clockText(at, timeZone) };
     }

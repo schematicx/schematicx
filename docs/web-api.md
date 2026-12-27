@@ -295,8 +295,10 @@ PR, is in a run whose tracker answered that it cannot create sub-tasks, once per
 cannot create sub-tasks". A `skipped` event, with the `station` it names, is in the run whose move passed over that
 station because its skip conditions held. A `branch_updated` event is in
 a run of `merge_pr` that had GitHub merge the base into a behind PR's branch, with `head` the head it updated from;
-the client shows it as "Updated the branch of PR #5 with its base". A `settled` event ends a hold for GitHub to finish
-with the PR's head; `unreported: true` says the hold ran out of time before GitHub reported what it waited for.
+recorded once GitHub accepted the request, before the new head is seen; the client shows it as "Requested a branch
+update of PR #5 with its base". A `settled` event ends a hold for GitHub to finish with the PR's head, shown as "GitHub
+finished the checks on PR #5"; `unreported: true` says the hold ran out of time before GitHub reported checks or a merge
+state, shown as "Stopped waiting for GitHub: nothing was reported on PR #5 in time".
 
 ## The event stream
 

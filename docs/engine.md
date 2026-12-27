@@ -575,16 +575,23 @@ in its branch protection or ruleset: a dismissed approval on GitHub counts no mo
 one.
 
 The factory's own branch update (see "Up-to-date gate") makes a new head, a merge commit of the base into the branch,
-and approvals count on it by the rules above: no approval is carried over. An identity's approval and an outside
-reviewer's count on any commit, so they still count after the update unless GitHub dismissed them; a person's counts
-only on the head, so a person who has to approve does so again on the updated head, which is what is merged. With
-dismiss stale approvals on, GitHub "records the state of the diff at the point when a pull request is approved", and
+and approvals count on it by the rules above: no approval is carried over. Each kind of approval fares differently:
+
+- An identity's approval is its stored `review_pr` verdict, not its review on GitHub, so it counts on any commit and
+  still counts after the update, also when GitHub dismisses the identity's review.
+- An outside reviewer's approval is its latest review on GitHub, on any commit, so it still counts after the update
+  unless GitHub dismissed it.
+- A person's approval, for `person` in `approved` and at the approval gate alike, counts only on the head, so a person
+  who has to approve does so again on the updated head, which is what is merged.
+
+With dismiss stale approvals on, GitHub "records the state of the diff at the point when a pull request is approved", and
 dismisses the approval as stale "if the diff changes from this state (for example, because a contributor ... clicks
 **Update branch** ...)", and also "if the merge base introduces new changes after the review was submitted"
 ([protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-pull-request-reviews-before-merging),
 [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-a-pull-request-before-merging)).
-A review GitHub reports as DISMISSED counts no more: a lost approval of a reviewer that `approved` names holds the work
-item for `github_approvals`, and a missing person's approval for `person_approval`, as today; either way it waits at
+A review GitHub reports as DISMISSED counts no more for an outside reviewer or a person: a lost approval of an
+outside reviewer or `person` that `approved` names holds the work item for `github_approvals`, and a missing person's
+approval at the approval gate for `person_approval`, as today; either way it waits at
 the merge station for a new approval, with no run at the stations before.
 
 **Approval gate.** A work item filed by a station's `create_issue` needs a person's approval as that tool's `approval`
@@ -628,12 +635,13 @@ and fails the run after an unreported one, saying GitHub never reported whether 
 GitHub refuses to merge a PR whose branch is behind its base, and reads its `mergeable_state` as `behind`. After the
 conflict and mergeability gates and before the approval gate, `merge_pr` asks GitHub to update a behind PR's branch
 (`PUT /repos/{repo}/pulls/{n}/update-branch`, pinned with `expected_head_sha` to the head it read), merges nothing, and
-on GitHub's 202 records the head it updated from in a `{ event: "branch_updated", head }` entry and ends the run held
+on GitHub's 202 records that it requested the update, from that head, in a `{ event: "branch_updated", head }` entry and ends the run held
 for `pr_settled`, its finish short `waits for checks after update`. That hold judges the new head, not the old one: it
 settles once the PR's head is no longer the head it updated from, GitHub reports its mergeability, and the new head has
 checks of which none still runs. A new head without checks keeps waiting, as GitHub registers its check suites a little
 after the update; past 10 minutes the hold settles with `unreported: true` and the next `merge_pr` fails the run, saying
-GitHub never ran the checks on the updated branch. Otherwise the next `merge_pr` reads the PR afresh, so the merge is
+GitHub never ran the checks on the updated branch. It checks this right after the PR's files, before it can hold for an
+unknown merge state, so such a hold cannot take the timed-out hold's place. Otherwise the next `merge_pr` reads the PR afresh, so the merge is
 pinned to the updated head and the check gate judges that head's checks; a base that moved again during the hold reads
 `behind` once more and leads to another update and hold. A merged or closed PR settles the hold as any other. A merge
 GitHub refuses with 405 because the head branch is not up to date updates nothing in that call: GitHub's merge state may
@@ -659,6 +667,12 @@ row, the next `merge_pr` that finds the PR behind fails the run rather than upda
 three times in a row while the checks ran. A hold for the PR's mergeability or for its checks between them keeps the
 count, as does a hold after a merge refused as not up to date; any other run, such as one at the station before,
 starts the count again.
+
+The engine stores nothing about an update beyond the run's hold and its entry, and reconciles nothing when GitHub's
+answer to an update is lost, the engine stops halfway, a push comes in after the wait, or an older engine version takes
+over. "Require branches to be up to date" is part of GitHub's rule for required status checks, so where a PR can be
+`behind`, GitHub also refuses to merge a head whose required checks have not passed or not started. That is the safety
+net: the next `merge_pr` reads the PR afresh and carries on from what it finds, with no head carried over from the wait.
 
 `pr_settled` is the engine's own hold for GitHub not having finished with the PR's head, not a `waits_for` a station
 can set. A whole `merge_pr` call answers within 4 minutes: every exchange with GitHub it makes, each page of a
