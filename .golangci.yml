@@ -33,6 +33,8 @@ linters:
           list-mode: strict
           allow:
             - cmp$
+            # Entry and HistoryEntry keep their data as JSON for now; it leaves when they hold typed data.
+            - encoding/json$
             - errors$
             - fmt$
             - maps$

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // FinishRunAndHold appends the run's done entry and ends it done with finish, and holds its work item at its station
@@ -81,7 +81,7 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]run.Wait, error) {
 			Answered: answered,
 			HeldAt:   heldAt,
 			RunID:    row.WaitRunID,
-			Item: workitem.WorkItem{
+			Item: factory.WorkItem{
 				Factory: row.Factory, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo,
 				Ticket: t, Station: row.Station, StartStation: row.StartStation.String,
 			},
@@ -209,13 +209,13 @@ func resumeHeldRun(ctx context.Context, q *Queries, runID int64, event run.Entry
 // the note of the retry that queued it.
 func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (run.QueuedResume, error) {
 	row, err := New(s.reader).QueuedRunResume(ctx, QueuedRunResumeParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return run.QueuedResume{}, nil
 	}
 	if err != nil {
-		return run.QueuedResume{}, fmt.Errorf("read queued run of %s: %w", workitem.Ref(letter, number), err)
+		return run.QueuedResume{}, fmt.Errorf("read queued run of %s: %w", factory.Ref(letter, number), err)
 	}
 	return run.QueuedResume{
 		Session: row.SessionID, Prompt: row.ResumePrompt, IssueUpdated: row.IssueUpdated != 0, Note: row.RetryNote,
@@ -230,14 +230,14 @@ func (s *Store) EarlierSession(ctx context.Context, letter string, number int, s
 	run.EarlierSession, bool, error,
 ) {
 	row, err := New(s.reader).EarlierVisitSession(ctx, EarlierVisitSessionParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number), Station: station, Provider: provider,
+		Letter: factory.NormalLetter(letter), Number: int64(number), Station: station, Provider: provider,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return run.EarlierSession{}, false, nil
 	}
 	if err != nil {
 		return run.EarlierSession{}, false, fmt.Errorf("read earlier session of %s at %s: %w",
-			workitem.Ref(letter, number), station, err)
+			factory.Ref(letter, number), station, err)
 	}
 	return run.EarlierSession{
 		Session: row.SessionID, Issue: run.IssueText{Title: row.IssueTitle, Body: row.IssueBody},

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // QueueRetry adds a queued run, at at, to the work item letter-number when its latest main-line run is still the
@@ -16,9 +16,9 @@ import (
 // starting from updated issue text, in one transaction, which also adds history, when not nil, to the work item's
 // history. The branch keeps its name.
 func (s *Store) QueueRetry(ctx context.Context, letter string, number int, failedRunID int64, at time.Time,
-	text *run.IssueText, note string, history *workitem.HistoryEntry,
+	text *run.IssueText, note string, history *factory.HistoryEntry,
 ) (int64, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("queue retry of %s: %w", ref, err)
@@ -46,7 +46,7 @@ func queueRetry(ctx context.Context, q *Queries, letter string, number int, fail
 	}
 	if note != "" {
 		if _, err := q.SetQueuedRunRetryNote(ctx, SetQueuedRunRetryNoteParams{
-			RetryNote: note, Letter: workitem.NormalLetter(letter), Number: int64(number),
+			RetryNote: note, Letter: factory.NormalLetter(letter), Number: int64(number),
 		}); err != nil {
 			return 0, fmt.Errorf("set retry note: %w", err)
 		}
@@ -54,7 +54,7 @@ func queueRetry(ctx context.Context, q *Queries, letter string, number int, fail
 	if text == nil {
 		return seq, nil
 	}
-	return seq, updateIssueText(ctx, q, workitem.NormalLetter(letter), number, text.Title, text.Body)
+	return seq, updateIssueText(ctx, q, factory.NormalLetter(letter), number, text.Title, text.Body)
 }
 
 // QueueGrantedRetry grants one more visit to station past its limit for the failed run failedRunID and queues a
@@ -62,9 +62,9 @@ func queueRetry(ctx context.Context, q *Queries, letter string, number int, fail
 // answers run.ErrStatusDiffers and gets no grant. history, when not nil, is added to the work item's history in the
 // same transaction.
 func (s *Store) QueueGrantedRetry(ctx context.Context, letter string, number int, failedRunID int64, station string,
-	at time.Time, text *run.IssueText, history *workitem.HistoryEntry,
+	at time.Time, text *run.IssueText, history *factory.HistoryEntry,
 ) (int64, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("queue granted retry of %s: %w", ref, err)

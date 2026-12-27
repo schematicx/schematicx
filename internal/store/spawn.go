@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // SpawnRun stores a queued run at station spawned by the run parentRunID on its work item, numbered one above the
@@ -203,7 +203,7 @@ type spawnColumns struct {
 }
 
 // spawn is the run of w these columns describe as its spawn, nil when it is on w's main line.
-func (c spawnColumns) spawn(w workitem.WorkItem) *run.QueuedSpawn {
+func (c spawnColumns) spawn(w factory.WorkItem) *run.QueuedSpawn {
 	if c.parentRunID == 0 {
 		return nil
 	}

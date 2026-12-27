@@ -1,9 +1,9 @@
-package workitem_test
+package factory_test
 
 import (
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestRef_JoinsTheUpperCaseLetterAndTheNumber(t *testing.T) {
@@ -11,7 +11,7 @@ func TestRef_JoinsTheUpperCaseLetterAndTheNumber(t *testing.T) {
 	letter, number := "g", 12
 
 	// When building the reference
-	got := workitem.Ref(letter, number)
+	got := factory.Ref(letter, number)
 
 	// Then it is G-12
 	if got != "G-12" {

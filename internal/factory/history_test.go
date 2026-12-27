@@ -1,15 +1,15 @@
-package workitem_test
+package factory_test
 
 import (
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/workitem"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func TestHistoryEntryText_NamesTheConnectionTheActionAndTheReason(t *testing.T) {
 	// Given a retry made over the connection "Claude on my laptop"
-	h := workitem.HistoryEntry{
-		Connection: "Claude on my laptop", Action: workitem.ActionRetried, Reason: "PR #307 is merged",
+	h := factory.HistoryEntry{
+		Connection: "Claude on my laptop", Action: factory.ActionRetried, Reason: "PR #307 is merged",
 	}
 
 	// When writing it as a line

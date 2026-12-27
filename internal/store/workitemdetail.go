@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // WorkItemDetail is a work item with its change count, its latest run with that run's entries when it has one, and
 // its agents.
 type WorkItemDetail struct {
-	Item    workitem.WorkItem
+	Item    factory.WorkItem
 	Seq     int64
 	Run     *run.Run
 	Entries []run.Entry
@@ -123,7 +123,7 @@ func nullInt(n sql.NullInt64) *int {
 
 // WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none.
 func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (WorkItemDetail, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
@@ -131,7 +131,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	defer func() { _ = tx.Rollback() }()
 	q := New(tx)
 	got, err := q.GetWorkItemByRef(ctx, GetWorkItemByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
@@ -231,14 +231,14 @@ func (s *Store) AgentRun(ctx context.Context, letter string, number int, station
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
 	}
-	return AgentRun{}, fmt.Errorf("read agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
+	return AgentRun{}, fmt.Errorf("read agent %s %d of %s: %w", station, agentNumber, factory.Ref(letter, number), err)
 }
 
 func agentRun(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int) (AgentRun,
 	error,
 ) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if err != nil {
 		return AgentRun{}, err

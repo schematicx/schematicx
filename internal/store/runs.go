@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // ErrNotFound is returned when no row matches.
@@ -17,12 +17,12 @@ var ErrNotFound = errors.New("not found")
 
 // ListWaitingWorkItems returns the work items that have never had a run or whose latest run is queued, oldest
 // admission first.
-func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, error) {
+func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]factory.WorkItem, error) {
 	rows, err := New(s.reader).ListWaitingWorkItems(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list waiting work items: %w", err)
 	}
-	items := make([]workitem.WorkItem, 0, len(rows))
+	items := make([]factory.WorkItem, 0, len(rows))
 	for _, row := range rows {
 		w, err := toWorkItem(row.WorkItem, row.Ticket)
 		if err != nil {
@@ -40,7 +40,7 @@ func (s *Store) ListWaitingWorkItems(ctx context.Context) ([]workitem.WorkItem, 
 func (s *Store) QueueRun(ctx context.Context, letter string, number int, after run.Status, at time.Time) (int64,
 	error,
 ) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("queue run of %s: %w", ref, err)
@@ -61,7 +61,7 @@ func queueRun(ctx context.Context, q *Queries, letter string, number int, after 
 	at time.Time,
 ) (int64, error) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
@@ -117,14 +117,14 @@ func queueAgent(ctx context.Context, q *Queries, workItemID int64, station strin
 func (s *Store) StartRun(ctx context.Context, letter string, number int, at time.Time, first run.Entry,
 	more ...run.Entry,
 ) (runID, seq int64, err error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, fmt.Errorf("start run of %s: %w", ref, err)
 	}
 	q := New(tx)
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
@@ -155,7 +155,7 @@ func (s *Store) StartRun(ctx context.Context, letter string, number int, at time
 // the order they first started, each with its latest run. A work item without a run has none; an unknown one answers
 // ErrNotFound.
 func (s *Store) EarlierAgents(ctx context.Context, letter string, number int) ([]run.Agent, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("list earlier agents of %s: %w", ref, err)
@@ -163,7 +163,7 @@ func (s *Store) EarlierAgents(ctx context.Context, letter string, number int) ([
 	defer func() { _ = tx.Rollback() }()
 	q := New(tx)
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
@@ -258,7 +258,7 @@ func (s *Store) EndRunWithEntry(ctx context.Context, runID int64, last run.Entry
 // EndRunWithHistory ends the run as EndRunWithEntry does and, in the same transaction, adds history, when not nil, to
 // its work item's history.
 func (s *Store) EndRunWithHistory(ctx context.Context, runID int64, last run.Entry, status run.Status, reason string,
-	finish run.Finish, at time.Time, history *workitem.HistoryEntry,
+	finish run.Finish, at time.Time, history *factory.HistoryEntry,
 ) (entrySeq, endSeq int64, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -329,7 +329,7 @@ func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question run
 // an unknown work item or agent answers ErrNotFound. history, when not nil, is added to the work item's history in the
 // same transaction.
 func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, station string, agentNumber int,
-	reply run.Entry, text string, history *workitem.HistoryEntry,
+	reply run.Entry, text string, history *factory.HistoryEntry,
 ) (seq int64, spawned bool, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
@@ -344,14 +344,14 @@ func (s *Store) ReplyToRun(ctx context.Context, letter string, number int, stati
 			return seq, spawned, nil
 		}
 	}
-	return 0, false, fmt.Errorf("reply to agent %s %d of %s: %w", station, agentNumber, workitem.Ref(letter, number), err)
+	return 0, false, fmt.Errorf("reply to agent %s %d of %s: %w", station, agentNumber, factory.Ref(letter, number), err)
 }
 
 func replyToAgent(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int,
 	reply run.Entry, text string,
 ) (int64, bool, error) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, ErrNotFound
@@ -796,7 +796,7 @@ func (s *Store) ListRunningRuns(ctx context.Context) ([]run.RunningRun, error) {
 
 // Runs returns every run of the work item letter-number, oldest first, or ErrNotFound when there is no such item.
 func (s *Store) Runs(ctx context.Context, letter string, number int) ([]run.Run, error) {
-	ref := workitem.Ref(letter, number)
+	ref := factory.Ref(letter, number)
 	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("list runs of %s: %w", ref, err)
@@ -804,7 +804,7 @@ func (s *Store) Runs(ctx context.Context, letter string, number int) ([]run.Run,
 	defer func() { _ = tx.Rollback() }()
 	q := New(tx)
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
-		Letter: workitem.NormalLetter(letter), Number: int64(number),
+		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound

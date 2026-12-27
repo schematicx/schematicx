@@ -7,8 +7,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 func TestSpawnRun_LeavesTheWorkItemsShownRunAndRetryOnItsMainLine(t *testing.T) {
@@ -352,7 +352,7 @@ func TestCountLiveSpawns_CountsRunningAndQueuedSpawnsOfTheLettersOpenWorkItemsBy
 	// Given G-1 running with a running and a queued implement spawn, a running and a done review spawn; G-2 done
 	// with a running implement spawn; and H-1 of another factory with a running implement spawn
 	s := openRunStore(t)
-	for _, item := range []workitem.WorkItem{
+	for _, item := range []factory.WorkItem{
 		newWorkItem("g", "acme/widgets", 8, admitted), newWorkItem("h", "acme/widgets", 9, admitted),
 	} {
 		if _, err := s.InsertWorkItem(t.Context(), item); err != nil {

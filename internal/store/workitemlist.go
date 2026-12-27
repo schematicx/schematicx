@@ -5,13 +5,13 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // WorkItemRun is a work item with its latest run, when it has one.
 type WorkItemRun struct {
-	Item workitem.WorkItem
+	Item factory.WorkItem
 	Run  *run.Run
 	// WaitFor is what the work item is held at its station for, "" when it is not held; WaitPR is its PR, 0 for none.
 	WaitFor string
