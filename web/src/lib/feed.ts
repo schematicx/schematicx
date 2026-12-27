@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WorkItemsResponse } from "../types";
 import { usePageVisible } from "./visibility";
 import { parseJson, readJson } from "./wireJson";
@@ -76,7 +76,7 @@ export interface FeedEvents {
  * Follows the work items of one factory, or of every factory without a key, until the returned function is called. A
  * hidden follow holds no stream and only asks for the list every half minute.
  */
-export type Follow = (factoryKey: string | undefined, events: FeedEvents, hidden: boolean) => () => void;
+export type Follow = (factoryKey: string | undefined, events: FeedEvents, hidden: boolean, listed: boolean) => () => void;
 
 const CLOSED = 2;
 const RETRY_MS = 3000;
@@ -156,8 +156,8 @@ function pollWhileHidden(query: string, probe: Probe, { onSnapshot, onSignedOut 
 }
 
 // A closed stream is retried after checking that the session cookie still works. A stream that goes quiet (a proxy
-// that buffers or drops it) is covered by polling /api/work-items.
-export function followFactory(factoryKey: string | undefined, open: EventStreamFactory, probe: Probe, events: FeedEvents, hidden = false): () => void {
+// that buffers or drops it) is covered by polling /api/work-items. `listed` says the page already holds a list.
+export function followFactory(factoryKey: string | undefined, open: EventStreamFactory, probe: Probe, events: FeedEvents, hidden = false, listed = false): () => void {
   const query = listQuery(factoryKey);
   if (hidden) return pollWhileHidden(query, probe, events);
   const { onSnapshot, onSignedOut, onOffline } = events;
@@ -169,7 +169,6 @@ export function followFactory(factoryKey: string | undefined, open: EventStreamF
   // Polls are numbered as they start; an answer counts only when no later poll and no stream snapshot has counted yet.
   let issued = 0;
   let applied = 0;
-  let listed = false;
   const heard = () => {
     lastEvent = Date.now();
   };
@@ -254,15 +253,20 @@ interface Held extends Feed {
 export function useFeed(factoryKey: string | null | undefined, follow: Follow): Feed {
   const [held, setHeld] = useState<Held>({ key: factoryKey, ...NO_FEED });
   const visible = usePageVisible();
+  // The key whose list came, so that following it again after the page was hidden keeps treating it as listed.
+  const listedFor = useRef<{ key: string | undefined } | null>(null);
 
   useEffect(() => {
     if (factoryKey === null) return;
     const kept = (f: Held) => (f.key === factoryKey ? f : { key: factoryKey, ...NO_FEED });
     return follow(factoryKey, {
-      onSnapshot: (snapshot) => setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false }),
+      onSnapshot: (snapshot) => {
+        listedFor.current = { key: factoryKey };
+        setHeld({ key: factoryKey, snapshot, signedOut: false, offline: false });
+      },
       onSignedOut: () => setHeld((f) => ({ ...kept(f), signedOut: true })),
       onOffline: () => setHeld((f) => ({ ...kept(f), offline: true })),
-    }, !visible);
+    }, !visible, listedFor.current !== null && listedFor.current.key === factoryKey);
   }, [factoryKey, follow, visible]);
 
   return held.key === factoryKey && factoryKey !== null ? { snapshot: held.snapshot, signedOut: held.signedOut, offline: held.offline } : NO_FEED;

@@ -208,3 +208,33 @@ test("Given a work item opened from Activity is never answered When a second pas
   await screen.findByTestId("page-loading");
   expect(screen.getByTestId("crumb-activity").textContent).toBe("Activity");
 });
+
+// Answers after `ms`, on the faked clock.
+const answeredAfter = (ms: number, answer: Answer) => () => new Promise<Answer>((resolve) => setTimeout(() => resolve(answer), ms));
+
+test.each([
+  { mode: "the building", hash: "#overview", next: "GET /api/work-items" },
+  { mode: "edit mode", hash: "#overview/edit", next: "GET /api/factories/core/map" },
+])("Given $mode showing Loading… When the factories answer and $next still waits Then Loading… stays", async ({ hash, next }) => {
+  // Given the factories answer after the loading message shows, and the next request never answers
+  renderAt(hash, { ...ANSWERED, "GET /api/factories": answeredAfter(LOADING_DELAY_MS + 500, { status: 200, body: [CORE] }), [next]: never });
+  await advance(LOADING_DELAY_MS + 100);
+  await screen.findByTestId("page-loading");
+
+  // When the factories answer
+  await advance(500);
+
+  // Then the loading message still shows
+  expect(screen.getByTestId("page-loading")).toBeTruthy();
+});
+
+test("Given the building's factories never answer When the work items are answered 500 Then it says it can't load", async () => {
+  // Given the factories never answer
+  renderAt("#overview", { ...ANSWERED, "GET /api/factories": never, "GET /api/work-items": { status: 500 } });
+
+  // When the work items are refused
+  await advance(LOADING_DELAY_MS + 100);
+
+  // Then the can't-load message shows
+  expect(await screen.findByTestId("page-failed")).toBeTruthy();
+});

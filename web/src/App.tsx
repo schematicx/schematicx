@@ -43,7 +43,7 @@ import { INBOX_START, inboxHash, inboxItems, inboxRouteFromHash } from "./lib/in
 import { findFromHash, hashWithFind } from "./lib/search";
 import { useNarrowViewport, useSidebarLayout } from "./lib/sidebarLayout";
 import { NoFactory } from "./components/NoFactory";
-import { PageWaiting } from "./components/PageWaiting";
+import { PageWaiting, WaitingClock } from "./components/PageWaiting";
 import { FactoryOverviewPage } from "./components/FactoryOverviewPage";
 import { Building, type Viewport } from "./components/Building";
 import "./styles.css";
@@ -616,19 +616,13 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
   if (page === "activity") return <Activity activity={activity} lists={lists} />;
   if (page === "inbox") return <Inbox lists={lists} />;
   if (page === "overview") {
-    if (isBuilding(window.location.hash)) {
-      const factories = lists.factories;
-      if (!factories.answer && !factories.offline) return <PageWaiting state="loading" top={OVERVIEW_BAR} />;
-      if ((factories.answer?.factories.length ?? 0) > 0) return <BuildingPage lists={lists} viewport={buildingViewport} />;
-    }
+    const building = isBuilding(window.location.hash);
     const factory = overviewRouteFromHash(window.location.hash)?.factory ?? null;
-    if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
-    // Edit mode without a factory edits the first factory's floor; with no factories, or offline, there is no floor.
-    const { answer, offline } = lists.factories;
-    if (!answer) return <PageWaiting state={waitingState(offline)} top={OVERVIEW_BAR} />;
-    const first = answer.factories[0];
-    if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
-    return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
+    return (
+      <WaitingClock key={building ? "building" : factory ?? "edit"}>
+        <OverviewPages api={api} lists={lists} building={building} factory={factory} buildingBack={buildingBack} buildingViewport={buildingViewport} />
+      </WaitingClock>
+    );
   }
   if (page === "work-item") {
     if (!route.id) return <NotFound />;
@@ -649,6 +643,31 @@ function Page({ api, lists, route, usage, activityBack, buildingBack, buildingVi
   // #work-items and unknown pages show the Issues page, which replaced Go's Work items page. Returning the same element
   // type as the #issues branch keeps the page mounted when its first keystroke moves the hash to #issues.
   return <Issues lists={lists} fixed={{ ...ISSUES_START, q: route.params['q'] ?? "" }} />;
+}
+
+interface OverviewPagesProps {
+  api: Api;
+  lists: Lists;
+  building: boolean;
+  factory: string | null;
+  buildingBack: string;
+  buildingViewport: RefObject<Viewport | null>;
+}
+
+function OverviewPages({ api, lists, building, factory, buildingBack, buildingViewport }: OverviewPagesProps) {
+  if (building) {
+    const factories = lists.factories;
+    const workItems = lists.workItems;
+    if (!factories.answer && !factories.offline) return <PageWaiting state={waitingState(workItems.offline && !workItems.answer)} top={OVERVIEW_BAR} />;
+    if ((factories.answer?.factories.length ?? 0) > 0) return <BuildingPage lists={lists} viewport={buildingViewport} />;
+  }
+  if (factory !== null) return <Floor key={factory} api={api} lists={lists} factoryKey={factory} buildingBack={buildingBack} />;
+  // Edit mode without a factory edits the first factory's floor; with no factories, or offline, there is no floor.
+  const { answer, offline } = lists.factories;
+  if (!answer) return <PageWaiting state={waitingState(offline)} top={OVERVIEW_BAR} />;
+  const first = answer.factories[0];
+  if (first === undefined) return <NoFactory title="No factories yet" text="Add a factory to the definition and it shows here." />;
+  return <Floor key={first.key} api={api} lists={lists} factoryKey={first.key} buildingBack={buildingBack} />;
 }
 
 const openWorkItemFromFloor = (id: string) => {

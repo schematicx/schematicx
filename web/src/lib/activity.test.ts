@@ -744,6 +744,58 @@ describe("useActivity", () => {
       expect(calls).toBe(1);
     });
 
+    it("Given the page open and a refused first answer When the page closes before the next try Then it does not ask again", async () => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let calls = 0;
+      const api = createApi(() => {
+        calls++;
+        return Promise.resolve(json({ message: "broken" }, 500));
+      });
+      const { rerender } = renderHook(({ open }) => useActivity(open, api), { initialProps: { open: true } });
+      await advance(0);
+
+      // When
+      rerender({ open: false });
+      await advance(POLL_INTERVAL_MS * 3);
+
+      // Then
+      expect(calls).toBe(1);
+    });
+
+    it("Given a first answer with an event without its fields When the next try answers one event Then the hook holds it", async () => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const shown = event(at(23, 14), { workItem: "C-1" });
+      let calls = 0;
+      const api = createApi(() => Promise.resolve(calls++ === 0 ? json({ events: [{}], more: false }) : answer([shown])));
+      const { result } = renderHook(() => useActivity(true, api));
+      await advance(0);
+      expect(result.current.state).toBe("failed");
+
+      // When
+      await advance(POLL_INTERVAL_MS);
+
+      // Then
+      expect(result.current).toMatchObject({ state: "loaded", events: [shown] });
+    });
+
+    it("Given a failed first answer When a reload starts Then the history is loading again", async () => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let calls = 0;
+      const api = createApi(() => (calls++ === 0 ? Promise.resolve(json({ message: "broken" }, 500)) : new Promise<Response>(() => {})));
+      const { result } = renderHook(() => useActivity(false, api));
+      await advance(0);
+      expect(result.current.state).toBe("failed");
+
+      // When
+      act(() => result.current.reload());
+
+      // Then
+      expect(result.current.state).toBe("loading");
+    });
+
     it("Given events loaded and a refused reload When time passes Then it does not ask again", async () => {
       // Given
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

@@ -537,6 +537,7 @@ export function useUsage(active: boolean, api: Api): LoadedUsage {
 
   useEffect(() => {
     if (!active) return;
+    if (!hasUsage.current) setLoaded({ state: "loading" });
     return loadUntilLoaded(
       async () => {
         const result = await api.getUsage();
@@ -547,10 +548,9 @@ export function useUsage(active: boolean, api: Api): LoadedUsage {
         setLoaded({ state: "loaded", usage });
       },
       () => {
-        if (hasUsage.current) return false;
-        setLoaded({ state: "failed" });
-        return true;
+        if (!hasUsage.current) setLoaded({ state: "failed" });
       },
+      () => !hasUsage.current,
     );
   }, [active, api]);
 

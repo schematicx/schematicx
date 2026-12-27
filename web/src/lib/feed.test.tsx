@@ -83,7 +83,7 @@ function probing(answer: (path: string) => Promise<Response>) {
     served.push(path);
     return answer(path);
   };
-  const follow: Follow = (key, events, hidden) => followFactory(key, open, probe, events, hidden);
+  const follow: Follow = (key, events, hidden, listed) => followFactory(key, open, probe, events, hidden, listed);
   return { follow, served };
 }
 const unasked = () => probing(() => Promise.reject(new Error("not expected"))).follow;
@@ -216,6 +216,21 @@ describe("useFeed", () => {
     await settle(() => vi.advanceTimersByTime(9000));
 
     // Then
+    expect(result.current).toEqual({ snapshot: snapshot("kept"), signedOut: false, offline: false });
+  });
+
+  it("Given a list that came before the page was hidden and shown again When the quiet stream's poll returns 500 Then the feed is unchanged", async () => {
+    // Given a list from the stream, then the page hidden and shown, which opens a new stream that stays quiet
+    const { follow } = probing(() => respond(500));
+    const { result } = renderHook(() => useFeed("core", follow));
+    streams[0]?.emit("work-items", snapshot("kept"));
+    act(() => hidePage());
+    act(() => showPage());
+
+    // When the poll is refused
+    await settle(() => vi.advanceTimersByTime(9000));
+
+    // Then the list stays and the feed is not offline
     expect(result.current).toEqual({ snapshot: snapshot("kept"), signedOut: false, offline: false });
   });
 

@@ -46,24 +46,29 @@ export function useAnswer<R extends { kind: string }>(load: () => Promise<R>, { 
 
 
 /**
- * Calls `load` until it gives a value; null, a throw or a rejection is a failure. After each failure `failed` says whether
- * to try again in POLL_INTERVAL_MS. Returns the function that stops it, for an effect's cleanup.
+ * Calls `load` until it gives a value; null, a throw or a rejection is a failure. After each failure it calls `failed`,
+ * and tries again in POLL_INTERVAL_MS while `retry` says so, both when the try is due and when it starts. Returns the
+ * function that stops it, for an effect's cleanup.
  */
-export function loadUntilLoaded<T>(load: () => Promise<T | null>, loaded: (value: T) => void, failed: () => boolean): () => void {
+export function loadUntilLoaded<T>(load: () => Promise<T | null>, loaded: (value: T) => void, failed: () => void, retry: () => boolean): () => void {
   let stopped = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const attempt = () =>
     void Promise.resolve()
       .then(load)
       .catch(() => null)
       .then((value) => {
         if (stopped) return;
-        if (value !== null) loaded(value);
-        else if (failed()) retry = setTimeout(attempt, POLL_INTERVAL_MS);
+        if (value !== null) {
+          loaded(value);
+          return;
+        }
+        failed();
+        if (retry()) timer = setTimeout(() => retry() && attempt(), POLL_INTERVAL_MS);
       });
   attempt();
   return () => {
     stopped = true;
-    clearTimeout(retry);
+    clearTimeout(timer);
   };
 }

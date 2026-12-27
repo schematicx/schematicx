@@ -337,6 +337,16 @@ export function activityHash(route: ActivityRoute): string {
   return segments.join("/");
 }
 
+const isString = (value: unknown): value is string => typeof value === "string";
+
+function isActivityEventWire(value: unknown): value is ActivityEventWire {
+  if (typeof value !== "object" || value === null) return false;
+  const wire: Record<string, unknown> = { ...value };
+  const texts = [wire['at'], wire['kind'], wire['workItem'], wire['factory'], wire['repo'], wire['title'], wire['text']];
+  const number = wire['issueNumber'];
+  return texts.every(isString) && !Number.isNaN(Date.parse(String(wire['at']))) && (number === undefined || typeof number === "number");
+}
+
 /** A `GET /api/activity` event as the page reads it: `at` in epoch ms, the work item's ref as both its id and label. */
 export function activityEvent(wire: ActivityEventWire): ActivityEvent {
   const event: ActivityEvent = {
@@ -366,26 +376,25 @@ export function useActivity(active: boolean, api: Pick<Api, "getActivity">): Act
     retrying.current = active;
   }, [active]);
 
-  useEffect(
-    () =>
-      loadUntilLoaded(
-        async () => {
-          const result = await probe.current.getActivity();
-          return result.kind === "ok" && Array.isArray(result.activity.events) ? result.activity.events.map(activityEvent) : null;
-        },
-        (loaded) => {
-          hasEvents.current = true;
-          setEvents(loaded);
-          setState("loaded");
-        },
-        () => {
-          if (hasEvents.current) return false;
-          setState("failed");
-          return retrying.current;
-        },
-      ),
-    [round],
-  );
+  useEffect(() => {
+    if (!hasEvents.current) setState("loading");
+    return loadUntilLoaded(
+      async () => {
+        const result = await probe.current.getActivity();
+        const wire: unknown = result.kind === "ok" ? result.activity.events : null;
+        return Array.isArray(wire) && wire.every(isActivityEventWire) ? wire.map(activityEvent) : null;
+      },
+      (loaded) => {
+        hasEvents.current = true;
+        setEvents(loaded);
+        setState("loaded");
+      },
+      () => {
+        if (!hasEvents.current) setState("failed");
+      },
+      () => !hasEvents.current && retrying.current,
+    );
+  }, [round]);
 
   const reload = useCallback(() => setRound((n) => n + 1), []);
   return { events, state, reload };

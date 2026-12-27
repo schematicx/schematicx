@@ -168,6 +168,22 @@ describe("useUsage", () => {
       expect(calls).toBe(1);
     });
 
+    it("Given a refused first load and the page left When the page opens again Then the usage is loading again", async () => {
+      // Given
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let calls = 0;
+      const api = createApi(() => (calls++ === 0 ? Promise.resolve(answer(500, {})) : new Promise<Response>(() => {})));
+      const { result, rerender } = renderHook(({ active }) => useUsage(active, api), { initialProps: { active: true } });
+      await advance(0);
+      rerender({ active: false });
+
+      // When
+      rerender({ active: true });
+
+      // Then
+      expect(result.current).toEqual({ state: "loading" });
+    });
+
     it("Given usage loaded and a refused reload When time passes Then it does not ask again", async () => {
       // Given
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
