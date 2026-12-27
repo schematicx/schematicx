@@ -1,0 +1,67 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+// What the seed holds, for the tests to expect. Every work item is one the runner never picks up: ended, failed
+// waiting for Retry, or waiting for a person; anything else would start an agent.
+export const seeded = {
+  repo: "acme/widgets",
+  mergedWorkItem: { ref: "M-1", title: "Add x", pr: 7, lines: 25, inputTokens: 8000, outputTokens: 200 },
+};
+
+function git(dir, args, env = {}) {
+  execFileSync("git", ["-C", dir, "-c", "user.name=test", "-c", "user.email=test", ...args], {
+    env: { ...process.env, ...env },
+    stdio: "pipe",
+  });
+}
+
+// Makes clone a clone of a bare origin with main, whose origin's main also has the squash commit "Add x (#7)" adding
+// 25 lines an hour ago, which the clone has not fetched; the start sweep measures that PR from it.
+export function seedRepo(clone, origin) {
+  const { pr, title, lines } = seeded.mergedWorkItem;
+  execFileSync("git", ["-C", origin, "init", "--quiet", "--bare", "--initial-branch=main"]);
+  execFileSync("git", ["-C", clone, "init", "--quiet", "--initial-branch=main"]);
+  git(clone, ["commit", "--quiet", "--allow-empty", "-m", "init"]);
+  git(clone, ["remote", "add", "origin", origin]);
+  git(clone, ["push", "--quiet", "origin", "main"]);
+  git(clone, ["remote", "set-head", "origin", "main"]);
+  const text = Array.from({ length: lines }, (_, i) => `line ${i + 1}`).join("\n");
+  writeFileSync(path.join(clone, "x.txt"), `${text}\n`);
+  git(clone, ["add", "x.txt"]);
+  const date = new Date(Date.now() - 3_600_000).toISOString();
+  git(clone, ["commit", "--quiet", "-m", `${title} (#${pr})`], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  git(clone, ["push", "--quiet", "origin", "main"]);
+  git(clone, ["reset", "--quiet", "--hard", "HEAD^"]);
+}
+
+// Fills the database of an initialised home, before `schematicx start`: M-1 ended done with PR #7 after one run at
+// answer that spent 8000 input and 200 output tokens.
+export function seedDatabase(dbPath) {
+  const { pr, title, inputTokens, outputTokens } = seeded.mergedWorkItem;
+  const db = new DatabaseSync(dbPath);
+  try {
+    const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const ticket = db
+      .prepare(
+        `INSERT INTO tickets (tracker, key, tracker_id, url, title, text, author, created_at, state)
+         VALUES ('github', 'acme/widgets#3', '', 'https://github.com/acme/widgets/issues/3', ?, '', 'octo', ?, 'done')`,
+      )
+      .run(title, now);
+    const workItem = db
+      .prepare(
+        `INSERT INTO work_items (factory, letter, number, repo, ticket_id, title, body, station, created_at, ended,
+           pr_number)
+         VALUES ('minimal', 'M', 1, ?, ?, ?, '', 'answer', ?, 1, ?)`,
+      )
+      .run(seeded.repo, ticket.lastInsertRowid, title, now, pr);
+    db.prepare("INSERT INTO letter_counters (letter, last_number) VALUES ('M', 1)").run();
+    db.prepare(
+      `INSERT INTO runs (work_item_id, status, started_at, ended_at, station, input_tokens, output_tokens)
+       VALUES (?, 'done', ?, ?, 'answer', ?, ?)`,
+    ).run(workItem.lastInsertRowid, now, now, inputTokens, outputTokens);
+  } finally {
+    db.close();
+  }
+}

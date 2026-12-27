@@ -1,0 +1,91 @@
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { seedDatabase, seedRepo, seeded } from "./seed.mjs";
+
+// No request may leave the machine: a closed local port as the proxy makes every GitHub call fail at once.
+const offline = {
+  GITHUB_TOKEN: "not-a-real-token",
+  HTTPS_PROXY: "http://127.0.0.1:9",
+  HTTP_PROXY: "http://127.0.0.1:9",
+  https_proxy: "http://127.0.0.1:9",
+  http_proxy: "http://127.0.0.1:9",
+  NO_PROXY: "127.0.0.1,localhost",
+  no_proxy: "127.0.0.1,localhost",
+};
+
+function fakeClaude(dir) {
+  const bin = path.join(dir, "bin");
+  mkdirSync(bin);
+  const marker = path.join(dir, "claude-was-started");
+  const script = path.join(bin, "claude");
+  writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+  chmodSync(script, 0o755);
+  return { bin, marker };
+}
+
+function init(binary, home, clone) {
+  const out = execFileSync(binary, ["init", "--home", home, "--repo", clone, "--github", seeded.repo, "--yes"], {
+    encoding: "utf8",
+    env: { ...process.env, ...offline },
+  });
+  const token = out.match(/^access token:\n(\S+)$/m)?.[1];
+  if (!token) throw new Error(`schematicx init printed no access token: ${out}`);
+  const configPath = path.join(home, "config.yaml");
+  writeFileSync(configPath, readFileSync(configPath, "utf8").replace(/^listen: .*$/m, "listen: 127.0.0.1:0"));
+  return token;
+}
+
+function start(binary, home, env) {
+  const server = spawn(binary, ["start", "--home", home], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  server.stderr.on("data", (chunk) => (stderr += chunk));
+  const address = new Promise((resolve, reject) => {
+    let stdout = "";
+    server.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      const line = stdout.match(/^(http:\/\/\S+)\n/);
+      if (line) resolve(line[1]);
+    });
+    server.on("exit", (code) => reject(new Error(`schematicx start exited ${code} before serving: ${stderr}`)));
+  });
+  const stop = async () => {
+    if (server.exitCode !== null || server.signalCode !== null) return;
+    const exited = new Promise((resolve) => server.on("exit", resolve));
+    server.kill("SIGTERM");
+    await exited;
+  };
+  return { address, stop };
+}
+
+// Starts one seeded engine for the whole suite and hands its address and token to the tests through the environment,
+// which the workers inherit. The returned teardown fails the run when anything started an agent.
+export default async function globalSetup() {
+  const binary = process.env.SCHEMATICX_E2E_BINARY;
+  if (!binary || !existsSync(binary)) throw new Error("SCHEMATICX_E2E_BINARY names no binary; run the suite with node run.mjs");
+  const dir = mkdtempSync(path.join(tmpdir(), "schematicx-e2e-"));
+  const [home, clone, origin] = ["home", "clone", "origin"].map((name) => path.join(dir, name));
+  mkdirSync(clone);
+  mkdirSync(origin);
+  let server;
+  try {
+    const claude = fakeClaude(dir);
+    seedRepo(clone, origin);
+    const token = init(binary, home, clone);
+    seedDatabase(path.join(home, "schematicx.db"));
+    server = start(binary, home, { ...process.env, ...offline, PATH: `${claude.bin}${path.delimiter}${process.env.PATH}` });
+    process.env.E2E_BASE_URL = await server.address;
+    process.env.E2E_TOKEN = token;
+    return async () => {
+      await server.stop();
+      const agentStarted = existsSync(claude.marker);
+      rmSync(dir, { recursive: true, force: true });
+      if (agentStarted) throw new Error("The engine started claude during the suite; seed only work items the runner never picks up.");
+    };
+  } catch (error) {
+    await server?.stop();
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
