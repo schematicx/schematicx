@@ -7,7 +7,16 @@ import { DatabaseSync } from "node:sqlite";
 // waiting for Retry, or waiting for a person; anything else would start an agent.
 export const seeded = {
   repo: "acme/widgets",
-  mergedWorkItem: { ref: "M-1", title: "Add x", pr: 7, lines: 25, inputTokens: 8000, outputTokens: 200 },
+  mergedWorkItem: {
+    ref: "M-1",
+    title: "Add x",
+    pr: 7,
+    lines: 25,
+    inputTokens: 8000,
+    outputTokens: 200,
+    message: "I added x.txt with 25 lines.",
+    summary: "Added x in PR #7.",
+  },
   factory: { key: "minimal", name: "Minimal", station: "answer", stationTitle: "Answer" },
   failedWorkItem: { ref: "M-2", title: "Fix y", issue: 4 },
 };
@@ -39,9 +48,9 @@ export function seedRepo(clone, origin) {
 }
 
 // Fills the database of an initialised home, before `schematicx start`: M-1 ended done with PR #7 after one run at
-// answer that spent 8000 input and 200 output tokens, and M-2 still at answer, its one run failed and waiting for Retry.
+// answer that spent 8000 input and 200 output tokens, whose chat holds one agent message and the final summary, and M-2 still at answer, its one run failed and waiting for Retry.
 export function seedDatabase(dbPath) {
-  const { pr, title, inputTokens, outputTokens } = seeded.mergedWorkItem;
+  const { pr, title, inputTokens, outputTokens, message, summary } = seeded.mergedWorkItem;
   const db = new DatabaseSync(dbPath);
   try {
     const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -58,10 +67,17 @@ export function seedDatabase(dbPath) {
          VALUES ('minimal', 'M', 1, ?, ?, ?, '', 'answer', ?, 1, ?)`,
       )
       .run(seeded.repo, ticket.lastInsertRowid, title, now, pr);
-    db.prepare(
-      `INSERT INTO runs (work_item_id, status, started_at, ended_at, station, input_tokens, output_tokens)
-       VALUES (?, 'done', ?, ?, 'answer', ?, ?)`,
-    ).run(workItem.lastInsertRowid, now, now, inputTokens, outputTokens);
+    const run = db
+      .prepare(
+        `INSERT INTO runs (work_item_id, status, started_at, ended_at, station, input_tokens, output_tokens,
+           finish_summary, finish_short, finish_next)
+         VALUES (?, 'done', ?, ?, 'answer', ?, ?, ?, 'added x', 'end')`,
+      )
+      .run(workItem.lastInsertRowid, now, now, inputTokens, outputTokens, summary);
+    const entry = db.prepare("INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?, ?)");
+    entry.run(run.lastInsertRowid, 1, "message", JSON.stringify({ text: message }), now);
+    entry.run(run.lastInsertRowid, 2, "done", JSON.stringify({ at: now, text: summary, next: "end" }), now);
+    db.prepare("UPDATE work_items SET seq = 2 WHERE id = ?").run(workItem.lastInsertRowid);
     seedFailedWorkItem(db, now);
     db.prepare("INSERT INTO letter_counters (letter, last_number) VALUES ('M', 2)").run();
   } finally {
