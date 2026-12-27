@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -14,14 +14,14 @@ import (
 // and whichever station w ends from. Like the moves, the tracker only mirrors the store, so a failing call is logged
 // and swallowed. The branch is kept. Call it outside lockRef.
 // Recreates MergeCloseout.closeOut of the old engine at 723c29a5.
-func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID int64, next string) {
-	if next != End || r.Pulls == nil || r.Tickets == nil || w.Ticket == nil || !r.hasMergeStation(w.Factory) {
+func (r *Runner) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID int64, next string) {
+	if next != factory.End || r.Pulls == nil || r.Tickets == nil || w.Ticket == nil || !r.hasMergeStation(w.Factory) {
 		return
 	}
 	if !r.prMerged(ctx, w, runID) {
 		return
 	}
-	done := ticket.StateChange{State: ticket.Done, Reason: ticket.Completed}
+	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
 	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, done)
 	log := r.Logger.With("work_item", w.Ref(), "ticket", w.Ticket.Key)
 	subs, err := r.Tickets.SubTasks(ctx, w.Ticket.Key)
@@ -32,7 +32,7 @@ func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID i
 		return
 	}
 	for _, sub := range subs {
-		if sub.State == ticket.Done {
+		if sub.State == factory.Done {
 			continue
 		}
 		if !sameRepo(sub.Key, w.Ticket.Key) {
@@ -46,10 +46,10 @@ func (r *Runner) closeOutOnEnd(ctx context.Context, w workitem.WorkItem, runID i
 }
 
 // hasMergeStation reports whether factory has a merge station.
-func (r *Runner) hasMergeStation(factory string) bool {
+func (r *Runner) hasMergeStation(factoryKey string) bool {
 	for _, f := range r.Definition.Current().Factories {
-		if f.Key == factory {
-			_, ok := definition.MergeStation(f)
+		if f.Key == factoryKey {
+			_, ok := factory.MergeStation(f)
 			return ok
 		}
 	}
@@ -57,7 +57,7 @@ func (r *Runner) hasMergeStation(factory string) bool {
 }
 
 // prMerged reports whether GitHub says the PR stored with run runID is merged; a failure to tell is logged and is no.
-func (r *Runner) prMerged(ctx context.Context, w workitem.WorkItem, runID int64) bool {
+func (r *Runner) prMerged(ctx context.Context, w factory.WorkItem, runID int64) bool {
 	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo)
 	number, _, err := r.Store.PullRequest(ctx, runID)
 	if err != nil {

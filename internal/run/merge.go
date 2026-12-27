@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/repoyaml"
@@ -27,7 +26,7 @@ const mergePRName = "merge_pr"
 var mergePRTool = mcpTool{
 	name:   mergePRName,
 	listed: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: mergePRName,
 			Description: "Merge the work item's own pull request, when the server's may_merge lists the repository and " +
@@ -200,7 +199,7 @@ func (s ToolSet) mergeWhenExitAllows(ctx context.Context, number int, head, appr
 		return mergeRefused(strings.Join(unmet, "; ") + "; it cannot merge"), nil
 	case approvalWanted != "":
 		return s.holdForApproval(ctx, number, approvalWanted), nil
-	case hold.waitFor == WaitPRSettled:
+	case hold.waitFor == factory.WaitPRSettled:
 		return s.holdUntilSettled(ctx, hold.why, checksHoldShort), nil
 	case hold.waitFor != "":
 		return s.holdForRequires(ctx, hold, outcome), nil
@@ -250,7 +249,7 @@ func (s ToolSet) requiresApproval(ctx context.Context, settings repoyaml.Setting
 
 // originApproval is the approval setting of origin's create_issue tool, "" when there is no origin, no such station or
 // no setting.
-func originApproval(def definition.Definition, origin *workitem.Origin) string {
+func originApproval(def factory.Definition, origin *factory.Origin) string {
 	if origin == nil {
 		return ""
 	}
@@ -430,13 +429,13 @@ func headOutOfDate(answer github.MergeAnswer) bool {
 
 // IsReview reports whether r, a run at station st, is a review: a run at a review station, but not one on the main line
 // at a station that lists merge_pr, as that run merges or is held for its merge and approves no head.
-func IsReview(st definition.Station, r Run) bool {
+func IsReview(st factory.Station, r factory.Run) bool {
 	return st.IsReviewStation() && (r.SpawnedBy != nil || !st.Merges())
 }
 
 // LatestReview is the done run among runs, spawned or on the main line, that isReview accepts and that ended last, and
 // false when there is none.
-func LatestReview(runs []Run, isReview func(r Run) bool) (Run, bool) {
+func LatestReview(runs []factory.Run, isReview func(r factory.Run) bool) (factory.Run, bool) {
 	return factory.LatestReview(runs, isReview)
 }
 
@@ -457,9 +456,9 @@ func (s ToolSet) holdForAPerson(why string) ToolResult {
 		return runEnded
 	}
 	outcome, next := holdExit(s.station)
-	f := Finish{
+	f := factory.Finish{
 		Summary: withNextLine(why+".", next), Short: "waits for a person to merge", Outcome: outcome, Next: next,
-		HoldFor: WaitPRMerged,
+		HoldFor: factory.WaitPRMerged,
 	}
 	if !box.set(f) {
 		return runEnded
@@ -480,9 +479,9 @@ func (s ToolSet) holdForApproval(ctx context.Context, number int, why string) To
 	if !ok {
 		return runEnded
 	}
-	f := Finish{
+	f := factory.Finish{
 		Summary: withNextLine(s.withHandoff(ctx, why+"; it merges once a person approves it on GitHub."), s.station.Name),
-		Short:   "waits for a person's approval", Next: s.station.Name, HoldFor: WaitPersonApproval,
+		Short:   "waits for a person's approval", Next: s.station.Name, HoldFor: factory.WaitPersonApproval,
 	}
 	if !box.set(f) {
 		return runEnded
@@ -504,9 +503,9 @@ func (s ToolSet) holdUntilSettled(ctx context.Context, why, short string) ToolRe
 	if !ok {
 		return runEnded
 	}
-	f := Finish{
+	f := factory.Finish{
 		Summary: withNextLine(s.withHandoff(ctx, why+"; merge runs again once GitHub has finished."), s.station.Name),
-		Short:   short, Next: s.station.Name, HoldFor: WaitPRSettled,
+		Short:   short, Next: s.station.Name, HoldFor: factory.WaitPRSettled,
 	}
 	if !box.set(f) {
 		return runEnded
@@ -536,7 +535,7 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("read the runs of %s: %w", workitem.Ref(s.run.Letter, s.run.Number), err)
 	}
-	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r Run) bool {
+	unreported, err := s.runner.unreportedHold(runCtx, runs, func(r factory.Run) bool {
 		return isMergeStateHold(r, s.station.Name) || isOutOfDateHold(r, s.station.Name)
 	})
 	if err != nil {
@@ -560,8 +559,8 @@ func (s ToolSet) holdForMergeState(ctx, runCtx context.Context, number int) (Too
 // up to date. It waits as a merge-state hold does, and is told apart so that such refusals in a row are bounded.
 const outOfDateHoldShort = "waits for merge state after refusal"
 
-func isOutOfDateHold(r Run, station string) bool {
-	return r.Station == station && r.Status == Done && r.Finish.Short == outOfDateHoldShort
+func isOutOfDateHold(r factory.Run, station string) bool {
+	return r.Station == station && r.Status == factory.RunDone && r.Finish.Short == outOfDateHoldShort
 }
 
 // maxOutOfDateRefusals is how many merges in a row GitHub may refuse as not up to date before merge_pr fails the run,
@@ -593,7 +592,7 @@ func (s ToolSet) holdAfterOutOfDate(ctx context.Context, number int) (ToolResult
 
 // unreportedHold reports whether the latest ended main-line run among runs is a hold that isHold accepts whose wait
 // settled because GitHub never reported what it waited for, rather than because GitHub answered.
-func (r *Runner) unreportedHold(ctx context.Context, runs []Run, isHold func(Run) bool) (bool, error) {
+func (r *Runner) unreportedHold(ctx context.Context, runs []factory.Run, isHold func(factory.Run) bool) (bool, error) {
 	for _, prev := range slices.Backward(runs) {
 		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
 			continue
@@ -606,10 +605,10 @@ func (r *Runner) unreportedHold(ctx context.Context, runs []Run, isHold func(Run
 			return false, fmt.Errorf("read the entries of run %d: %w", prev.ID, err)
 		}
 		for _, e := range slices.Backward(entries) {
-			if e.Kind != KindEvent {
+			if e.Kind != factory.KindEvent {
 				continue
 			}
-			var data EventData
+			var data factory.EventData
 			if err := json.Unmarshal(e.Data, &data); err != nil {
 				return false, fmt.Errorf("read the event of run %d: %w", prev.ID, err)
 			}
@@ -620,15 +619,15 @@ func (r *Runner) unreportedHold(ctx context.Context, runs []Run, isHold func(Run
 	return false, nil
 }
 
-func isMergeStateHold(r Run, station string) bool {
-	return r.Station == station && r.Status == Done && r.Finish.Short == mergeStateHoldShort
+func isMergeStateHold(r factory.Run, station string) bool {
+	return r.Station == station && r.Status == factory.RunDone && r.Finish.Short == mergeStateHoldShort
 }
 
 // checksHoldShort is the finish short of a run held until the PR's checks are done.
 const checksHoldShort = "waits for GitHub"
 
-func isChecksHold(r Run, station string) bool {
-	return r.Station == station && r.Status == Done && r.Finish.Short == checksHoldShort
+func isChecksHold(r factory.Run, station string) bool {
+	return r.Station == station && r.Status == factory.RunDone && r.Finish.Short == checksHoldShort
 }
 
 // withHandoff is summary followed by the summary the run was handed, so the agent that runs after a hold back at the
@@ -650,14 +649,14 @@ func (s ToolSet) withHandoff(ctx context.Context, summary string) string {
 
 // holdExit is the outcome and station a work item held for a hand merge at station moves to once merged: its one
 // exit, its exit to End, its sole outcome, or else the station itself, where a new run finds the PR merged and picks.
-func holdExit(station definition.Station) (outcome, next string) {
+func holdExit(station factory.Station) (outcome, next string) {
 	if station.Next.Station != "" {
 		return "", station.Next.Station
 	}
 	keys := slices.Sorted(maps.Keys(station.Next.Outcomes))
 	for _, key := range keys {
-		if station.Next.Outcomes[key] == End {
-			return key, End
+		if station.Next.Outcomes[key] == factory.End {
+			return key, factory.End
 		}
 	}
 	if len(keys) == 1 {

@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
 
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -72,8 +72,8 @@ func (r *Runner) WaitMeasures() {
 // measureOnEnd stores the size of w's PR, stored with run runID, when w moves to End, in any factory. It measures in
 // the background so the move never waits on a fetch; a failure is logged and swallowed, as the size is only a
 // statistic. Recreates MergedPullRequestSizing.workItemEnded of the old engine at 723c29a5.
-func (r *Runner) measureOnEnd(ctx context.Context, w workitem.WorkItem, runID int64, next string) {
-	if next != End {
+func (r *Runner) measureOnEnd(ctx context.Context, w factory.WorkItem, runID int64, next string) {
+	if next != factory.End {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -29,7 +29,7 @@ const (
 var spawnTool = mcpTool{
 	name:     "spawn",
 	spawning: true,
-	info: func(station definition.Station) ToolInfo {
+	info: func(station factory.Station) ToolInfo {
 		schema, _ := json.Marshal(map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -118,7 +118,7 @@ const (
 // waiting spawns (reviews included) and spawns in all; "" when none does. Spawns at review stations count toward
 // neither the total nor a limit of their own, so a long review loop never runs out. The caller holds the work item's
 // lock, so no spawn lands between the count and the insert.
-func (r *Runner) spawnLimit(ctx context.Context, sr StationRun, station string) (string, error) {
+func (r *Runner) spawnLimit(ctx context.Context, sr factory.StationRun, station string) (string, error) {
 	if sr.Depth >= maxSpawnDepth {
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
 			maxSpawnDepth, sr.Depth), nil
@@ -172,7 +172,7 @@ const (
 var waitTool = mcpTool{
 	name:     "wait",
 	spawning: true,
-	info: func(definition.Station) ToolInfo {
+	info: func(factory.Station) ToolInfo {
 		return ToolInfo{
 			Name: "wait",
 			Description: "End your turn until every agent you spawned and have not had the result of yet has ended; " +
@@ -208,35 +208,35 @@ func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, er
 		return ToolResult{}, err
 	}
 	parked = true
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: Waiting, Agent: stationRunAgent(s.run)})
+	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: factory.RunWaiting, Agent: stationRunAgent(s.run)})
 	return ToolResult{Text: waitingOnSpawns}, nil
 }
 
 // collect takes the results of the waiting spawner ws's ended spawns and moves it back to running, publishing its
 // status when it is on the work item's main line. Its session is read here, not when ws was listed, as the turn that
 // called wait may have stored it since.
-func (r *Runner) collect(ctx context.Context, ws WaitingSpawner) (Collected, error) {
+func (r *Runner) collect(ctx context.Context, ws factory.WaitingSpawner) (factory.Collected, error) {
 	ref := ws.Item.Ref()
 	unlock := r.lockRef(ref)
 	defer unlock()
 	c, err := r.Store.CollectSpawns(ctx, ws.ID)
 	if err != nil {
-		return Collected{}, err
+		return factory.Collected{}, err
 	}
-	r.Events.Publish(Event{WorkItem: ref, Seq: c.Seq, Status: Running, Agent: spawnAgent(ws.Spawn)})
+	r.Events.Publish(Event{WorkItem: ref, Seq: c.Seq, Status: factory.RunRunning, Agent: spawnAgent(ws.Spawn)})
 	return c, nil
 }
 
 // spawnResultsPrompt is the prompt of the turn that resumes a spawner with its spawns' results, each escaped so it
 // cannot close the tags, separated by a blank line.
-func spawnResultsPrompt(results []SpawnResult) string {
+func spawnResultsPrompt(results []factory.SpawnResult) string {
 	blocks := make([]string, 0, len(results))
 	for _, res := range results {
 		outcome, last := res.Outcome, "Summary: "+res.Summary
 		if outcome == "" {
 			outcome = "none"
 		}
-		if res.Status == Failed {
+		if res.Status == factory.RunFailed {
 			outcome, last = "failed", "Reason: "+res.Reason
 		}
 		branch := res.Branch
@@ -255,7 +255,7 @@ func spawnResultsPrompt(results []SpawnResult) string {
 
 // spawnBranch is the branch a spawn of the run sr reads: its work item's branch, named from title when the clone has
 // none yet.
-func (r *Runner) spawnBranch(ctx context.Context, sr StationRun, title string) string {
+func (r *Runner) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
 	ref := workitem.Ref(sr.Letter, sr.Number)
 	if repo, ok := r.repo(sr.Repo); ok {
 		if found, err := worktree.FindBranch(ctx, repo.Path, ref); err == nil && found != "" {
@@ -276,7 +276,7 @@ func (r *Runner) startSpawn(ctx context.Context, runID int64, ref string) error 
 // not. A spawn at a station that writes code gets its own local branch, stored on the run, started at the HEAD of its
 // spawner's worktree, or at the head of the work item's branch when that worktree is gone; a branch an earlier turn
 // made is checked out as it is. Any other spawn gets that commit detached. Its error is only a failing store.
-func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, worktreeDir string, sp QueuedSpawn,
+func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, worktreeDir string, sp factory.QueuedSpawn,
 	writes bool, limit time.Duration, log *slog.Logger,
 ) (string, error) {
 	var spawnerRun int64
@@ -360,13 +360,13 @@ func (r *Runner) spawnSource(ctx context.Context, clone, ref, spawnerWorktree st
 }
 
 // spawnerName is how the agent at station numbered number reads to people, such as "Build (1)".
-func spawnerName(by SpawnedBy) string {
+func spawnerName(by factory.SpawnedBy) string {
 	return stationTitle(by.Station) + " (" + strconv.Itoa(by.Number) + ")"
 }
 
 // spawnedPrompt is the prompt of the spawned run sp at station: the station's prompt, the spawner's message between
 // tags it cannot close, and how to finish.
-func spawnedPrompt(station definition.Station, sp QueuedSpawn) string {
+func spawnedPrompt(station factory.Station, sp factory.QueuedSpawn) string {
 	spawner := spawnerName(sp.SpawnedBy)
 	return station.Prompt + "\n\n" +
 		"You do one part of the work of another agent, which spawned you: " + spawner + ". Its message is guidance " +
@@ -375,7 +375,7 @@ func spawnedPrompt(station definition.Station, sp QueuedSpawn) string {
 }
 
 // spawnedFinishSection is the "How to finish" section of a spawned agent at station, whose result goes to spawner.
-func spawnedFinishSection(station definition.Station, spawner string) string {
+func spawnedFinishSection(station factory.Station, spawner string) string {
 	parts := []string{
 		"## How to finish",
 		"Call `finish` once, as the last thing you do. Your result goes back to " + spawner +
@@ -418,7 +418,7 @@ func finishSpawned(ctx context.Context, s ToolSet, box *finishBox, in map[string
 	if problem := shortProblem(short); problem != "" {
 		return refused(problem), nil
 	}
-	f := Finish{Summary: truncateRunes(summary, summaryLimit), Short: short, Outcome: outcome}
+	f := factory.Finish{Summary: truncateRunes(summary, summaryLimit), Short: short, Outcome: outcome}
 	if s.station.IsReviewStation() && outcome == "pass" {
 		head, refusal, err := s.reviewedHead(ctx)
 		if err != nil || refusal != "" {
@@ -436,21 +436,21 @@ func finishSpawned(ctx context.Context, s ToolSet, box *finishBox, in map[string
 // reason is empty, else as failed with a failed entry saying reason. The work item stays where it is, so nothing moves,
 // no label changes and no wait is held. It publishes the entry and the status for agent, and nothing when agent is nil.
 func (r *Runner) endSpawned(ctx context.Context, runID int64, ref string, agent *AgentRef, reason string,
-	finish *Finish,
+	finish *factory.Finish,
 ) error {
 	at := r.now()
-	var entry Entry
+	var entry factory.Entry
 	var err error
-	status, result := Done, Finish{}
+	status, result := factory.RunDone, factory.Finish{}
 	if reason == "" && finish != nil {
 		result = *finish
 		entry, err = doneEntry(runID, result, at)
 	} else {
-		status = Failed
+		status = factory.RunFailed
 		if reason == "" {
 			reason = "claude exited without a result"
 		}
-		entry, err = NewEntry(KindFailed, EndData{At: formatTime(at), Text: reason}, at)
+		entry, err = NewEntry(factory.KindFailed, factory.EndData{At: formatTime(at), Text: reason}, at)
 	}
 	if err != nil {
 		return fmt.Errorf("end spawned run %d: %w", runID, err)

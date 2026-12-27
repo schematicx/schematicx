@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/ticket"
 )
 
 // Status is where a run stands.
@@ -209,12 +208,12 @@ func WaitingOn(waitFor string) string {
 }
 
 // NewEntry is an entry of kind with data encoded as JSON, made at at.
-func NewEntry(kind string, data any, at time.Time) (Entry, error) {
+func NewEntry(kind string, data any, at time.Time) (factory.Entry, error) {
 	return factory.NewEntry(kind, data, at)
 }
 
 // ticketKey is t's key, "" when t is nil.
-func ticketKey(t *ticket.Ticket) string {
+func ticketKey(t *factory.Ticket) string {
 	if t == nil {
 		return ""
 	}
@@ -222,7 +221,7 @@ func ticketKey(t *ticket.Ticket) string {
 }
 
 // stationRunAgent is sr's agent when the run is spawned, nil on the main line.
-func stationRunAgent(sr StationRun) *AgentRef {
+func stationRunAgent(sr factory.StationRun) *AgentRef {
 	if sr.Spawner == nil {
 		return nil
 	}

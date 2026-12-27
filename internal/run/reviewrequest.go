@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/repoyaml"
 )
 
@@ -25,7 +26,7 @@ import (
 // watched for the PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head
 // ends the wait for a person and a new head without one brings it back. Once the runner is paused it posts
 // nothing more.
-func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
+func (r *Runner) askReviewersAgain(ctx context.Context, waits []factory.Wait) {
 	if r.Pulls == nil {
 		return
 	}
@@ -82,7 +83,7 @@ func (r *Runner) askReviewersAgain(ctx context.Context, waits []Wait) {
 	}
 }
 
-func runIDs(waits []Wait) []int64 {
+func runIDs(waits []factory.Wait) []int64 {
 	ids := make([]int64, len(waits))
 	for i, w := range waits {
 		ids[i] = w.RunID
@@ -92,7 +93,7 @@ func runIDs(waits []Wait) []int64 {
 
 // watchSilentReviewer records the head of w's open PR when it differs from asking's, and the reviewer's verdict on it
 // once given.
-func (r *Runner) watchSilentReviewer(ctx context.Context, w Wait, asking ReviewAsking) {
+func (r *Runner) watchSilentReviewer(ctx context.Context, w factory.Wait, asking factory.ReviewAsking) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", asking.Reviewer)
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
 	if err != nil {
@@ -132,16 +133,16 @@ func (r *Runner) watchSilentReviewer(ctx context.Context, w Wait, asking ReviewA
 
 // heldForApprovalByRepo groups the waits held for approval on a PR by repo, compared case-insensitively, the groups
 // ordered by repo.
-func heldForApprovalByRepo(waits []Wait) [][]Wait {
-	byRepo := map[string][]Wait{}
+func heldForApprovalByRepo(waits []factory.Wait) [][]factory.Wait {
+	byRepo := map[string][]factory.Wait{}
 	for _, w := range waits {
-		if (w.WaitFor != WaitPersonApproval && w.WaitFor != WaitGitHubApprovals) || w.PR == 0 {
+		if (w.WaitFor != factory.WaitPersonApproval && w.WaitFor != factory.WaitGitHubApprovals) || w.PR == 0 {
 			continue
 		}
 		repo := strings.ToLower(w.Item.Repo)
 		byRepo[repo] = append(byRepo[repo], w)
 	}
-	groups := make([][]Wait, 0, len(byRepo))
+	groups := make([][]factory.Wait, 0, len(byRepo))
 	for _, repo := range slices.Sorted(maps.Keys(byRepo)) {
 		groups = append(groups, byRepo[repo])
 	}
@@ -150,7 +151,7 @@ func heldForApprovalByRepo(waits []Wait) [][]Wait {
 
 // askedHold is a wait held for approval and when its reviewer was last asked, when its hold began before the first.
 type askedHold struct {
-	Wait
+	factory.Wait
 	lastAsked time.Time
 }
 
@@ -191,7 +192,7 @@ func (r *Runner) reviewRequestOf(ctx context.Context, repo string) *repoyaml.Rev
 // askReviewerAgain posts request's comment on w's PR when it is open, has no conflict with its base (unknown
 // mergeability is none), and the reviewer has given no verdict on its head, and reports whether it recorded a request, posted or only tried. The request is recorded and posted inside Admit, so
 // none is posted once Pause has returned.
-func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.ReviewRequest) bool {
+func (r *Runner) askReviewerAgain(ctx context.Context, w factory.Wait, request repoyaml.ReviewRequest) bool {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", request.Reviewer)
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
 	if err != nil {
@@ -210,7 +211,7 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 	if reviewed {
 		return false
 	}
-	post := ReviewRequestPost{
+	post := factory.ReviewRequestPost{
 		HeldAt: w.HeldAt, Repo: w.Item.Repo, Reviewer: request.Reviewer, Tries: request.Tries, Every: request.Every,
 		At: r.now(),
 	}
@@ -222,7 +223,7 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 		postErr = r.Pulls.CreateComment(ctx, w.Item.Repo, w.PR, request.Comment)
 		return nil
 	})
-	if errors.Is(err, ErrHoldEnded) {
+	if errors.Is(err, factory.ErrHoldEnded) {
 		log.Info("the hold ended before its review request was recorded; nothing is posted")
 		return false
 	}
@@ -243,7 +244,7 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w Wait, request repoyaml.
 }
 
 // reviewedHead reports whether reviewer approved or requested changes on head of w's PR.
-func (r *Runner) reviewedHead(ctx context.Context, w Wait, reviewer, head string) (bool, error) {
+func (r *Runner) reviewedHead(ctx context.Context, w factory.Wait, reviewer, head string) (bool, error) {
 	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		return false, err
