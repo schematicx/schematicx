@@ -192,11 +192,12 @@ func TestCreateSubissue_SaysGitHubRefusedTheLinkAndNamesTheCreatedIssue(t *testi
 	// When the agent creates a task
 	answer := createSubissueRun(t, f, subissueArgs("Add the label"))[0]
 
-	// Then the answer is an error naming the created #20, the parent #7 and GitHub's message
+	// Then the answer is an error naming the created #20, the parent #7 and GitHub's message, and allows one retry
 	text := answer.Content[0].Text
 	if !answer.IsError || !strings.Contains(text, "created #20") || !strings.Contains(text, "#7") ||
-		!strings.Contains(text, "Sub-issue limit reached") {
-		t.Errorf("answer = %+v, want an error naming #20, #7 and Sub-issue limit reached", answer)
+		!strings.Contains(text, "Sub-issue limit reached") || !strings.Contains(text, "File the task again once.") ||
+		!strings.Contains(text, "If that fails too, stop the run") {
+		t.Errorf("answer = %+v, want an error naming #20, #7 and Sub-issue limit reached, allowing one retry", answer)
 	}
 }
 

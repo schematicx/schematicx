@@ -179,7 +179,8 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		return refused("create_subissue could not create the issue: " + oneLine(err)), nil
 	case err != nil:
 		return refused(fmt.Sprintf("create_subissue created #%d but could not confirm it as a sub-issue of #%d: %s. "+
-			"File the task again if it is still needed, and name #%d in your finish so a person can close or link it.",
+			"File the task again once. If that fails too, stop the run and name #%d, any other issue created this way "+
+			"and GitHub's reason, so a person can link or close them.",
 			keyNumber(created.Key), keyNumber(s.run.TicketKey), oneLine(err), keyNumber(created.Key))), nil
 	}
 	number := keyNumber(created.Key)
@@ -200,8 +201,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, in.Title)}, nil
 }
 
-// oneLine is err's text with its line breaks and runs of spaces as single spaces, so that a refused request's
-// detail, such as GitHub's JSON spread over lines, reaches the agent whole.
+// GitHub's refusal may span several lines, so taking only the first can lose the reason.
 func oneLine(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
 }
