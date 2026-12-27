@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // leftoverSleep is a script line that starts a sleep holding claude's stdout open after claude exits; the test kills it
@@ -67,7 +67,7 @@ func TestRunOnce_EndsTheRunDoneWhenAChildOfClaudeKeepsItsOutputOpen(t *testing.T
 
 	// Then the run is done with the result's tokens
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done || d.Run.InputTokens != 120 || d.Run.OutputTokens != 18 {
+	if d.Run == nil || d.Run.Status != factory.RunDone || d.Run.InputTokens != 120 || d.Run.OutputTokens != 18 {
 		t.Errorf("run = %+v, want done with 120 input and 18 output tokens", d.Run)
 	}
 }
@@ -88,7 +88,7 @@ func TestRunOnce_EndsTheRunFailedWithoutAResultWhenAChildOfASilentClaudeKeepsIts
 	// Then the run is failed because claude exited without a result
 	d := detail(t, f.store)
 	want := "claude exited without a result"
-	if d.Run == nil || d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
 }
@@ -99,7 +99,7 @@ func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
 	// Given a claude that prints the recorded successful stream and a store whose first entry write fails
 	injected := errors.New("disk I/O error")
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) { return 0, injected }
+		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) { return 0, injected }
 	})
 	fakeClaude(t, f.runner, "")
 
@@ -111,11 +111,11 @@ func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
 		t.Fatalf("RunOnce = %v, want it to wrap %v", err, injected)
 	}
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Failed || !strings.Contains(d.Run.FailureReason, injected.Error()) {
+	if d.Run == nil || d.Run.Status != factory.RunFailed || !strings.Contains(d.Run.FailureReason, injected.Error()) {
 		t.Fatalf("run = %+v, want failed with a reason containing %q", d.Run, injected)
 	}
-	if last := d.Entries[len(d.Entries)-1]; last.Kind != run.KindFailed {
-		t.Errorf("last entry kind = %q, want %q", last.Kind, run.KindFailed)
+	if last := d.Entries[len(d.Entries)-1]; last.Kind != factory.KindFailed {
+		t.Errorf("last entry kind = %q, want %q", last.Kind, factory.KindFailed)
 	}
 }
 
@@ -126,7 +126,7 @@ func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *tes
 	// child sleep, then prints the recorded stream over and over
 	injected := errors.New("disk I/O error")
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) { return 0, injected }
+		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) { return 0, injected }
 	})
 	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	pidFile := filepath.Join(t.TempDir(), "child")
@@ -165,10 +165,10 @@ func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 
 	// Given a claude that prints the recorded successful stream and a store that fails every entry write and end
 	f := newFaultFixture(t, func(fs *faultStore) {
-		fs.addRunEntry = func(context.Context, int64, run.Entry) (int64, error) {
+		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) {
 			return 0, errors.New("disk I/O error")
 		}
-		fs.endRunWithEntry = func(context.Context, int64, run.Entry, run.Status, string, run.Finish, time.Time) (
+		fs.endRunWithEntry = func(context.Context, int64, factory.Entry, factory.Status, string, factory.Finish, time.Time) (
 			int64, int64, error,
 		) {
 			return 0, 0, errors.New("database is closed")
@@ -183,7 +183,7 @@ func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 	if err == nil {
 		t.Fatal("RunOnce = nil, want the store failure")
 	}
-	if d := detail(t, f.store); d.Run == nil || d.Run.Status != run.Running {
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunRunning {
 		t.Fatalf("run = %+v, want running", d.Run)
 	}
 }
@@ -209,21 +209,21 @@ func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *t
 
 	// Then the run is done and its only tools entry is the second call's
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done {
+	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
 	}
-	var tools []run.ToolsData
+	var tools []factory.ToolsData
 	for _, e := range d.Entries {
-		if e.Kind != run.KindTools {
+		if e.Kind != factory.KindTools {
 			continue
 		}
-		var data run.ToolsData
+		var data factory.ToolsData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("entry %s data %s: %v", e.Kind, e.Data, err)
 		}
 		tools = append(tools, data)
 	}
-	want := []run.ToolsData{{Tools: []run.ToolCall{{Name: "Read", Arg: "b.go", Detail: "package b", State: run.ToolOK}}}}
+	want := []factory.ToolsData{{Tools: []factory.ToolCall{{Name: "Read", Arg: "b.go", Detail: "package b", State: factory.ToolOK}}}}
 	if diff := cmp.Diff(want, tools); diff != "" {
 		t.Errorf("tools entries (-want +got):\n%s", diff)
 	}

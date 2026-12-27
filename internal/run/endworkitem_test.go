@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 )
@@ -63,7 +64,7 @@ func TestEndWorkItem_RefusesNamingBothChecksWhenThePRAndTheIssueAreOpen(t *testi
 	if !errors.As(err, &notEndable) || notEndable.Why != "PR #5 is open and issue #7 is open" {
 		t.Fatalf("err = %v, want a NotEndableError saying PR #5 is open and issue #7 is open", err)
 	}
-	want := []visit{{Station: "implement", Number: 1, Status: run.Failed}}
+	want := []visit{{Station: "implement", Number: 1, Status: factory.RunFailed}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
@@ -136,7 +137,7 @@ func TestEndWorkItem_PublishesTheDoneEntryAndTheDoneStatus(t *testing.T) {
 			t.Fatalf("published %v, want the done entry and the done status", got)
 		}
 	}
-	if diff := cmp.Diff([]string{"entry " + run.KindDone, "status " + string(run.Done)}, got); diff != "" {
+	if diff := cmp.Diff([]string{"entry " + factory.KindDone, "status " + string(factory.RunDone)}, got); diff != "" {
 		t.Errorf("published (-want +got):\n%s", diff)
 	}
 }
@@ -149,7 +150,7 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
 	f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}}
-	issue, err := run.NewEntry(run.KindIssue, run.IssueData{Title: "Label the button"}, now)
+	issue, err := run.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,10 +163,10 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 
 	// Then it is refused naming the running run, which goes on
 	var live *run.LiveRunError
-	if !errors.As(err, &live) || live.Station != "implement" || live.Number != 1 || live.Status != run.Running {
+	if !errors.As(err, &live) || live.Station != "implement" || live.Number != 1 || live.Status != factory.RunRunning {
 		t.Fatalf("err = %v, want a LiveRunError naming implement 1 running", err)
 	}
-	want := []visit{{Station: "implement", Number: 1, Status: run.Running}}
+	want := []visit{{Station: "implement", Number: 1, Status: factory.RunRunning}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}

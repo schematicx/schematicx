@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -154,7 +154,7 @@ func TestFinish_RequiresAnAnswerToAThreadAnIdentityThatIsAnAppStarted(t *testing
 	// Given G-1 at check, whose done requires answered threads, and an open thread by the app identity example-app[bot]
 	f := newFixture(t, "")
 	gh := &mergeGitHub{threads: reviewThreadsAnswer(`{"author":` + appThreadUser + `,"body":"Check the nil case."}`)}
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, gh)
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
 
 	// When G-1's agent finishes with done
@@ -176,7 +176,7 @@ func TestFinish_TakesAThreadAnIdentityThatIsAnAppStartedAsAnsweredOnceTheFactory
 		`{"author":`+appThreadUser+`,"body":"Check the nil case."}`,
 		`{"author":{"__typename":"User","login":"factory-bot"},"body":"Done.\n\n`+threadAnswerMarker(t)+`"}`,
 	)}
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, gh)
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
 	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
 
 	// When G-1's agent finishes with done
@@ -210,7 +210,7 @@ func TestFinish_TakesAThreadEndingWithTheAppsMarkedAnswerAsAnswered(t *testing.T
 			gh := &mergeGitHub{threads: reviewThreadsAnswer(
 				`{"author":{"login":"alice"},"body":"Rename this."}`, answerByApp,
 			)}
-			githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, gh)
+			githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
 			f.runner.Trust = tt.trust
 
 			// When G-1's agent finishes with done
@@ -234,7 +234,7 @@ func TestFinish_RequiresAnAnswerWhenAPersonNamedLikeTheAppPostedTheMarkedText(t 
 		`{"author":{"login":"alice"},"body":"Rename this."}`,
 		`{"author":`+appNamedUser+`,"body":"Done.\n\n`+threadAnswerMarker(t)+`"}`,
 	)}
-	githubRequiring(t, f, definition.Requires{ThreadsAnswered: true}, gh)
+	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
 	f.runner.Trust = github.NewTrust(appLogin, []string{"alice", "example-app"})
 
 	// When G-1's agent finishes with done

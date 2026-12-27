@@ -15,18 +15,17 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/store"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
 func planFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{{Name: "create_subissue"}}
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "create_subissue"}}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -321,7 +320,7 @@ func TestFinish_IsAcceptedAtAPlanStationOnceASubIssueIsCreated(t *testing.T) {
 	if answer.IsError {
 		t.Errorf("finish = %+v, want it accepted", answer)
 	}
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 }
@@ -336,19 +335,19 @@ func TestCreateSubissue_StoresAPlannedSubissueEntryForEachCreation(t *testing.T)
 	createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Style the button"))
 
 	// Then the run holds a planned subissue entry for each, with its number and title
-	var got []run.SubissueData
+	var got []factory.SubissueData
 	for _, e := range detail(t, f.store).Entries {
-		if e.Kind != run.KindSubissue {
+		if e.Kind != factory.KindSubissue {
 			continue
 		}
-		var data run.SubissueData
+		var data factory.SubissueData
 		if err := json.Unmarshal(e.Data, &data); err != nil {
 			t.Fatalf("entry data %s: %v", e.Data, err)
 		}
 		got = append(got, data)
 	}
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
-	want := []run.SubissueData{
+	want := []factory.SubissueData{
 		{Action: "planned", Number: 20, Title: "Add the label", At: at},
 		{Action: "planned", Number: 21, Title: "Style the button", At: at},
 	}
@@ -362,11 +361,11 @@ func TestFinish_MovesThePlanOnWithoutASubIssueWhenTheTrackerCannotCreateSubTasks
 
 	// Given a plan station whose work item's ticket acme/widgets#7 is in a tracker that cannot create sub-tasks
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "create_subissue"}, {Name: "list_subissues"},
 	}
 	tracker := &trackertest.Memory{}
-	if err := tracker.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.Tickets = tracker
@@ -402,11 +401,11 @@ func TestFinish_MovesThePlanOnAfterARestartAndAReplyWhenTheTrackerAnsweredBefore
 	// Given a plan station whose ticket acme/widgets#7 is in a tracker that cannot create sub-tasks, and an agent that
 	// creates a sub-issue and asks the person, then calls finish once resumed with the reply
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []definition.Tool{
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "create_subissue"}, {Name: "ask_person"},
 	}
 	tracker := &trackertest.Memory{}
-	if err := tracker.Put(ticket.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: ticket.ToDo}, nil); err != nil {
+	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.Tickets = tracker

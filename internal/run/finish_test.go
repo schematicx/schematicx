@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
@@ -69,7 +69,7 @@ func readToolAnswer(t *testing.T, path string) toolAnswer {
 func doneTexts(t *testing.T, d store.WorkItemDetail) []string {
 	t.Helper()
 	var texts []string
-	for _, e := range entriesOfKind(t, d, run.KindDone) {
+	for _, e := range entriesOfKind(t, d, factory.KindDone) {
 		texts = append(texts, e["text"])
 	}
 	return texts
@@ -92,8 +92,8 @@ func TestRunOnce_EndsTheRunDoneWithWhatTheAgentHandedInThroughFinish(t *testing.
 	// and the exit station, and its done entry's text is that summary
 	d := detail(t, f.store)
 	summary := "Labelled the save button.\nNext: **End**"
-	want := run.Finish{Summary: summary, Short: "labelled the button", Next: run.End}
-	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != run.Done || diff != "" {
+	want := factory.Finish{Summary: summary, Short: "labelled the button", Next: run.End}
+	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
 		t.Fatalf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
 	if diff := cmp.Diff([]string{summary}, doneTexts(t, d)); diff != "" {
@@ -162,7 +162,7 @@ func TestFinish_RefusesWithAnErrorResultThatLeavesTheRunRunning(t *testing.T) {
 			if !answer.IsError || !strings.Contains(answer.Content[0].Text, tt.want) {
 				t.Errorf("answer = %+v, want isError containing %q", answer, tt.want)
 			}
-			if d := detail(t, f.store); d.Run.Status != run.Done || d.Run.Finish.Short != "labelled the button" {
+			if d := detail(t, f.store); d.Run.Status != factory.RunDone || d.Run.Finish.Short != "labelled the button" {
 				t.Errorf("run = %+v, want done by the later finish", d.Run)
 			}
 		})
@@ -183,7 +183,7 @@ func TestFinish_AcceptsAShortOf40Characters(t *testing.T) {
 	}
 
 	// Then the run is done with that short
-	if d := detail(t, f.store); d.Run.Status != run.Done || d.Run.Finish.Short != short {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone || d.Run.Finish.Short != short {
 		t.Errorf("run = %+v, want done with the 40-character short", d.Run)
 	}
 }
@@ -206,7 +206,7 @@ func TestFinish_AToolCallAfterASuccessfulFinishAnswersThatTheRunHasEnded(t *test
 	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "the run has ended") {
 		t.Errorf("answer = %+v, want isError saying the run has ended", answer)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Done || d.Run.Finish.Short != "labelled the button" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone || d.Run.Finish.Short != "labelled the button" {
 		t.Errorf("run = %+v, want done with the first finish", d.Run)
 	}
 }
@@ -254,7 +254,7 @@ func TestRunOnce_FailsTheRunWhenClaudeEndsAfterAResultWithoutCallingFinish(t *te
 
 	// Then the run is failed saying the agent ended its turn without calling finish
 	want := "the agent ended its turn without calling finish"
-	if d := detail(t, f.store); d.Run.Status != run.Failed || d.Run.FailureReason != want {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
 }
@@ -280,7 +280,7 @@ func TestRunOnce_StopsAClaudeThatHangsAfterFinishAndEndsTheRunDone(t *testing.T)
 	}
 
 	// Then the run is done
-	if d := detail(t, f.store); d.Run.Status != run.Done {
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
@@ -307,7 +307,7 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 
 // withOutcomes makes f's implement station lead to end on approve and back to implement on rework.
 func withOutcomes(f fixture) {
-	f.runner.Definition.Current().Factories[0].Stations[0].Next = definition.Next{
+	f.runner.Definition.Current().Factories[0].Stations[0].Next = factory.Next{
 		Outcomes: map[string]string{"rework": "implement", "approve": run.End},
 	}
 }
@@ -332,7 +332,7 @@ func TestFinish_MatchesAnOutcomeIgnoringCaseQuotesBackticksAndTrailingPunctuatio
 
 			// Then the run is done with the outcome approve as the definition writes it, leading to end
 			d := detail(t, f.store)
-			if d.Run.Status != run.Done || d.Run.Finish.Outcome != "approve" || d.Run.Finish.Next != run.End {
+			if d.Run.Status != factory.RunDone || d.Run.Finish.Outcome != "approve" || d.Run.Finish.Next != run.End {
 				t.Errorf("run = %+v, want done with outcome approve leading to end", d.Run)
 			}
 		})
@@ -354,8 +354,8 @@ func TestFinish_ARunWithAValidOutcomeEndsDoneHoldingTheOutcomeAndItsExitStation(
 
 	// Then the run is done holding approve, its exit end and a summary naming End as next
 	d := detail(t, f.store)
-	want := run.Finish{Summary: "Looked it over.\nNext: **End**", Short: "approved it", Outcome: "approve", Next: run.End}
-	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != run.Done || diff != "" {
+	want := factory.Finish{Summary: "Looked it over.\nNext: **End**", Short: "approved it", Outcome: "approve", Next: run.End}
+	if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
 		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
 }
@@ -396,7 +396,7 @@ func TestFinish_RefusesAnInvalidOutcomeListingEveryOutcomeAndTheTriesLeft(t *tes
 					t.Errorf("answer = %+v, want isError listing the outcomes and %q", answer, left)
 				}
 			}
-			if d := detail(t, f.store); d.Run.Status != run.Done || d.Run.Finish.Outcome != "approve" {
+			if d := detail(t, f.store); d.Run.Status != factory.RunDone || d.Run.Finish.Outcome != "approve" {
 				t.Errorf("run = %+v, want done by the valid finish", d.Run)
 			}
 		})
@@ -427,14 +427,14 @@ func TestFinish_TheThirdInvalidOutcomeFailsTheRunWithNoValidOutcome(t *testing.T
 	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "Stop now") {
 		t.Errorf("answer = %+v, want isError telling the agent to stop", answer)
 	}
-	if d := detail(t, f.store); d.Run.Status != run.Failed || d.Run.FailureReason != "no valid outcome" {
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != "no valid outcome" {
 		t.Errorf("run = %+v, want failed with no valid outcome", d.Run)
 	}
 	var failedEntry, failedStatus bool
 	for !failedStatus {
 		e := <-events
-		failedEntry = failedEntry || (e.Entry != nil && e.Entry.Kind == run.KindFailed)
-		failedStatus = e.Entry == nil && e.Status == run.Failed
+		failedEntry = failedEntry || (e.Entry != nil && e.Entry.Kind == factory.KindFailed)
+		failedStatus = e.Entry == nil && e.Status == factory.RunFailed
 	}
 	if !failedEntry {
 		t.Error("no failed entry was published before the failed status")
@@ -467,7 +467,7 @@ func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeA
 // engine at 723c29a5.
 
 // limitedBuild is station build leading to next, entered at most maxVisits times.
-func limitedBuild(next definition.Next, maxVisits int) definition.Station {
+func limitedBuild(next factory.Next, maxVisits int) factory.Station {
 	s := station("build", next)
 	s.MaxVisits = maxVisits
 	return s
@@ -480,7 +480,7 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 	// changes, and a review agent that asks for changes, then passes
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 1),
-		station("review", definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
+		station("review", factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
 		station("merge", to(run.End)))
 	out := filepath.Join(t.TempDir(), "answer")
 	scriptedClaude(t, f.runner, "finish_ok", `finish '{"outcome":"changes","summary":"Did it.","short":"did it"}' '`+out+"'\n"+
@@ -498,9 +498,9 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 		t.Errorf("answer = %+v, want isError naming Build and saying to choose another exit", answer)
 	}
 	want := []visit{
-		{Station: "build", Number: 1, Status: run.Done, Next: "review"},
-		{Station: "review", Number: 1, Status: run.Done, Outcome: "pass", Next: "merge"},
-		{Station: "merge", Number: 1, Status: run.Done, Next: run.End},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: "review"},
+		{Station: "review", Number: 1, Status: factory.RunDone, Outcome: "pass", Next: "merge"},
+		{Station: "merge", Number: 1, Status: factory.RunDone, Next: run.End},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -528,7 +528,7 @@ func TestFinish_FailsTheRunWithLimitReachedWhenEveryExitIsFull(t *testing.T) {
 		t.Errorf("answer = %+v, want isError saying the run has failed", answer)
 	}
 	d := detail(t, f.store)
-	if d.Run.Status != run.Failed || d.Run.FailureReason != "Build limit reached" || d.Item.Station != "review" {
+	if d.Run.Status != factory.RunFailed || d.Run.FailureReason != "Build limit reached" || d.Item.Station != "review" {
 		t.Errorf("G-1 at %q with run %+v, want failed with Build limit reached at review", d.Item.Station, d.Run)
 	}
 }
@@ -554,10 +554,10 @@ func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T
 
 	// Then the retried review's finish moved G-1 to build, whose new agent ran
 	want := []visit{
-		{Station: "build", Number: 1, Status: run.Done, Next: "review"},
-		{Station: "review", Number: 1, Status: run.Failed},
-		{Station: "review", Number: 1, Status: run.Done, Next: "build"},
-		{Station: "build", Number: 2, Status: run.Failed},
+		{Station: "build", Number: 1, Status: factory.RunDone, Next: "review"},
+		{Station: "review", Number: 1, Status: factory.RunFailed},
+		{Station: "review", Number: 1, Status: factory.RunDone, Next: "build"},
+		{Station: "build", Number: 2, Status: factory.RunFailed},
 	}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
@@ -571,7 +571,7 @@ func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
 	// claude that asks for changes three times, then passes
 	f := newFixture(t, "")
 	withStations(t, f, station("build", to("review")),
-		station("review", definition.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
+		station("review", factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
 		station("merge", to(run.End)))
 	changes := finishWith("changes")
 	scriptedClaude(t, f.runner, "finish_ok", changes, "finish_ok", changes, "finish_ok", changes, "finish_ok",
@@ -585,11 +585,11 @@ func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
 	// Then every run is done and G-1 reached merge after its fourth build
 	visits := visitsOf(t, f, 1)
 	for _, v := range visits {
-		if v.Status != run.Done {
+		if v.Status != factory.RunDone {
 			t.Errorf("run %+v, want done", v)
 		}
 	}
-	want := visit{Station: "merge", Number: 1, Status: run.Done, Next: run.End}
+	want := visit{Station: "merge", Number: 1, Status: factory.RunDone, Next: run.End}
 	if diff := cmp.Diff(want, visits[len(visits)-1]); len(visits) != 9 || diff != "" {
 		t.Errorf("runs %+v; last (-want +got):\n%s", visits, diff)
 	}

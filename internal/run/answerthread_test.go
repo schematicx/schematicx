@@ -15,9 +15,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // answerThreadGitHub is a fake GitHub with PR #12 in the state the test chooses, whose review thread PRRT_1 on
@@ -277,7 +276,7 @@ func answerThreadFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Tools = append(station.Tools, definition.Tool{Name: "answer_thread"})
+	station.Tools = append(station.Tools, factory.Tool{Name: "answer_thread"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -365,7 +364,7 @@ func TestAnswerThread_RecordsACommentEntryWithTheTextAndTheThreadsPlace(t *testi
 	answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
 
 	// Then the run holds one comment entry for #12 with the text and made.txt:1
-	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
+	want := []factory.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
@@ -685,7 +684,7 @@ func TestAnswerThread_RecordsTheAnswerOnceWhenCalledTwiceWithTheSameThreadAndTex
 	answerThreadRun(t, f, args, args)
 
 	// Then the run holds one comment entry for the answer
-	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
+	want := []factory.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
@@ -712,7 +711,7 @@ func TestAnswerThread_RecordsAnAnswerGitHubAlreadyHoldsThatTheRunDidNotRecord(t 
 	if replies, _ := gh.posted(); len(replies) != 0 {
 		t.Errorf("replies = %+v, want none", replies)
 	}
-	want := []run.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
+	want := []factory.CommentData{{PR: 12, Text: "Renamed it.", At: now.UTC().Format(time.RFC3339), Thread: "made.txt:1", ThreadID: "PRRT_1"}}
 	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
 		t.Errorf("comment entries (-want +got):\n%s", diff)
 	}
@@ -737,7 +736,7 @@ func TestAnswerThread_RecordsAnAnswerAnotherThreadAtTheSamePlaceHoldsTooWhenGitH
 		t.Errorf("replies = %+v, want only PRRT_1's", replies)
 	}
 	at := now.UTC().Format(time.RFC3339)
-	want := []run.CommentData{
+	want := []factory.CommentData{
 		{PR: 12, Text: "Fixed.", At: at, Thread: "made.txt:1", ThreadID: "PRRT_1"},
 		{PR: 12, Text: "Fixed.", At: at, Thread: "made.txt:1", ThreadID: "PRRT_2"},
 	}

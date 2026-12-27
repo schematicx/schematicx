@@ -9,7 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 func feedCodex(t *testing.T, lines []string) []parsedEntry {
@@ -33,19 +33,19 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 		{
 			name:  "an agent message is a message",
 			lines: []string{`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Done."}}`},
-			want:  []parsedEntry{{Kind: "message", Data: run.MessageData{Text: "Done."}}},
+			want:  []parsedEntry{{Kind: "message", Data: factory.MessageData{Text: "Done."}}},
 		},
 		{
 			name:  "an MCP tool call is a tool step named after its tool",
 			lines: []string{mcpToolCallStarted("read_pr", `{"number":12}`)},
-			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "read_pr", Arg: `{"number":12}`, State: "ok"},
 			}}}},
 		},
 		{
 			name:  "a report call is a report entry with its progress sentence, not a tool step",
 			lines: []string{mcpToolCallStarted("report", `{"progress":"Writing the tests."}`)},
-			want:  []parsedEntry{{Kind: "report", Data: run.ReportData{Text: "Writing the tests."}}},
+			want:  []parsedEntry{{Kind: "report", Data: factory.ReportData{Text: "Writing the tests."}}},
 		},
 		{
 			name: "a shell command is a Bash step on the command",
@@ -53,7 +53,7 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 				`{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"bash -lc ls",` +
 					`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
 			},
-			want: []parsedEntry{{Kind: "tools", Data: run.ToolsData{Tools: []run.ToolCall{
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "Bash", Arg: "bash -lc ls", State: "ok"},
 			}}}},
 		},

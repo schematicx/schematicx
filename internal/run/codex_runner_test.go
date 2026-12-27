@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
@@ -29,8 +29,8 @@ type codexCall struct {
 // codexStation makes the fixture's one station a read-only codex station with model, "" for none.
 func codexStation(f fixture, model string) {
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
-	station.Provider = definition.ProviderCodex
-	station.Tools = []definition.Tool{{Name: "Read"}}
+	station.Provider = factory.ProviderCodex
+	station.Tools = []factory.Tool{{Name: "Read"}}
 	station.Model = model
 	f.runner.Definition.Current().Factories[0].Model = ""
 }
@@ -108,7 +108,7 @@ func TestRunOnce_RunsACodexStationReadOnlyWithItsMCPURLModelAndPromptOnStdinAndE
 	// Then the run is done, codex got exactly the read-only argv with the run's MCP URL and the model, and the
 	// station's prompt on stdin
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != run.Done {
+	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
 	}
 	call := called()
@@ -182,7 +182,7 @@ func TestRunOnce_StoresNoUsageForACodexStreamWithoutACompletedTurn(t *testing.T)
 
 	// Then the run is done with no tokens stored
 	r := detail(t, f.store).Run
-	if r == nil || r.Status != run.Done || r.InputTokens != 0 || r.CacheReadTokens != 0 || r.OutputTokens != 0 {
+	if r == nil || r.Status != factory.RunDone || r.InputTokens != 0 || r.CacheReadTokens != 0 || r.OutputTokens != 0 {
 		t.Errorf("run = %+v, want done with zero tokens", r)
 	}
 }
@@ -209,7 +209,7 @@ func TestRunOnce_FailsACodexStationWithoutCodexAndStartsNoClaude(t *testing.T) {
 
 	// Then the run failed as codex could not start, and claude never ran
 	r := detail(t, f.store).Run
-	if r == nil || r.Status != run.Failed || !strings.HasPrefix(r.FailureReason, "cannot start codex: ") {
+	if r == nil || r.Status != factory.RunFailed || !strings.HasPrefix(r.FailureReason, "cannot start codex: ") {
 		t.Errorf("run = %+v, want failed with a reason starting %q", r, "cannot start codex: ")
 	}
 	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
@@ -240,7 +240,7 @@ func TestRunOnce_FailsACodexRunThatExitsNonZeroWithTheEndOfItsStderr(t *testing.
 
 			// Then the run failed with codex's exit code and stderr
 			r := detail(t, f.store).Run
-			if r == nil || r.Status != run.Failed || r.FailureReason != tt.want {
+			if r == nil || r.Status != factory.RunFailed || r.FailureReason != tt.want {
 				t.Errorf("run = %+v, want failed with %q", r, tt.want)
 			}
 		})
@@ -307,7 +307,7 @@ func TestRunOnce_RunsTheConfiguredCodexCommand(t *testing.T) {
 	}
 
 	// Then the run is done by that command
-	if r := detail(t, f.store).Run; r == nil || r.Status != run.Done {
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", r)
 	}
 	if _, err := os.Stat(filepath.Join(record, "args")); err != nil {

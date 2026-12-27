@@ -6,18 +6,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // onProvider makes station name of f's factory run on provider, read-only.
 func onProvider(f fixture, name, provider string) {
-	factory := &f.runner.Definition.Current().Factories[0]
-	factory.Model = ""
-	for i := range factory.Stations {
-		if factory.Stations[i].Name == name {
-			factory.Stations[i].Provider = provider
-			factory.Stations[i].Tools = []definition.Tool{{Name: "Read"}}
+	fac := &f.runner.Definition.Current().Factories[0]
+	fac.Model = ""
+	for i := range fac.Stations {
+		if fac.Stations[i].Name == name {
+			fac.Stations[i].Provider = provider
+			fac.Stations[i].Tools = []factory.Tool{{Name: "Read"}}
 		}
 	}
 }
@@ -47,8 +46,8 @@ func TestRunOnce_AReturnVisitToACodexResumeStationResumesItsThreadWithTheHandoff
 	// Given G-1 at a context: resume codex build station whose codex review sends it back once
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	onProvider(f, "build", definition.ProviderCodex)
-	onProvider(f, "review", definition.ProviderCodex)
+	onProvider(f, "build", factory.ProviderCodex)
+	onProvider(f, "review", factory.ProviderCodex)
 	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
 
 	// When the runner runs once
@@ -79,8 +78,8 @@ func TestRunOnce_AReturnVisitWhoseCodexThreadIsGoneRunsAFreshExecWithTheFullProm
 	// refuses to resume the second build's thread but finishes in a fresh exec
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	onProvider(f, "build", definition.ProviderCodex)
-	onProvider(f, "review", definition.ProviderCodex)
+	onProvider(f, "build", factory.ProviderCodex)
+	onProvider(f, "review", factory.ProviderCodex)
 	starts := countingCodex(t, codexScripts(t, "finish_ok", finishWith("changes"), refusesThread("finish_ok"),
 		refusesThread("finish_ok"), finishWith("pass")))
 
@@ -105,11 +104,11 @@ func TestRunOnce_AReturnVisitWhoseCodexThreadIsGoneRunsAFreshExecWithTheFullProm
 		}
 	}
 	build := secondBuildRun(t, f)
-	if build.Status != run.Done {
+	if build.Status != factory.RunDone {
 		t.Errorf("second build = %s (%q), want done", build.Status, build.FailureReason)
 	}
-	if events := runEvents(t, f, build.ID); !slices.Contains(events, run.EventSessionNotResumed) {
-		t.Errorf("second build's events = %v, want one %s", events, run.EventSessionNotResumed)
+	if events := runEvents(t, f, build.ID); !slices.Contains(events, factory.EventSessionNotResumed) {
+		t.Errorf("second build's events = %v, want one %s", events, factory.EventSessionNotResumed)
 	}
 }
 
@@ -121,7 +120,7 @@ func TestRunOnce_AReturnVisitToAStationNowOnCodexStartsAFreshExecWhenItsEarlierV
 	recordedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), finishWith("pass"))
 	starts := countingCodex(t, "finish_ok\n"+codexStream(t))
 	runOnce(t, f.runner)
-	onProvider(f, "build", definition.ProviderCodex)
+	onProvider(f, "build", factory.ProviderCodex)
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
@@ -149,11 +148,11 @@ func TestRunOnce_AReturnVisitToAStationNowOnClaudeStartsFreshWhenItsEarlierVisit
 	// and build then moved to claude before the review was retried and sent G-1 back
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	onProvider(f, "build", definition.ProviderCodex)
+	onProvider(f, "build", factory.ProviderCodex)
 	countingCodex(t, "finish_ok\n"+codexStream(t))
 	starts := recordedClaude(t, f.runner, "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
 	runOnce(t, f.runner)
-	onProvider(f, "build", definition.ProviderClaude)
+	onProvider(f, "build", factory.ProviderClaude)
 	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
@@ -182,8 +181,8 @@ func TestRunOnce_AReturnVisitToACodexResumeStationGetsTheStationsCurrentPromptOn
 	// changed in the definition before the return visit starts
 	f := newFixtureWithChangedBuildPrompt(t)
 	buildAndReview(t, f, "resume")
-	onProvider(f, "build", definition.ProviderCodex)
-	onProvider(f, "review", definition.ProviderCodex)
+	onProvider(f, "build", factory.ProviderCodex)
+	onProvider(f, "review", factory.ProviderCodex)
 	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
 
 	// When the runner runs once
@@ -209,8 +208,8 @@ func TestRunOnce_AReturnVisitToACodexResumeStationLeavesTheStationPromptOutWhenI
 	// Given G-1 at a context: resume codex build station whose codex review sends it back once, build's prompt unchanged
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	onProvider(f, "build", definition.ProviderCodex)
-	onProvider(f, "review", definition.ProviderCodex)
+	onProvider(f, "build", factory.ProviderCodex)
+	onProvider(f, "review", factory.ProviderCodex)
 	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
 
 	// When the runner runs once
@@ -235,8 +234,8 @@ func TestRunOnce_AReturnVisitGetsTheStationPromptWhenItsThreadBeganInAFreshExecW
 	// without naming a thread, so the reply runs a fresh exec that names one, and whose codex review sends it back once
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	onProvider(f, "build", definition.ProviderCodex)
-	onProvider(f, "review", definition.ProviderCodex)
+	onProvider(f, "build", factory.ProviderCodex)
+	onProvider(f, "review", factory.ProviderCodex)
 	withAskPerson(f)
 	starts := countingCodex(t, codexScripts(t,
 		`tool ask_person '{"question":"Which colour?"}'
