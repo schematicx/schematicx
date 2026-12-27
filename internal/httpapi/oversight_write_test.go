@@ -297,3 +297,5 @@ func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (ti
 }
 
 func (fakeTickets) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+
+func (fakeTickets) Comment(context.Context, string, string) error { return nil }

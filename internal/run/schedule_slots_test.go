@@ -130,3 +130,5 @@ func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (ticke
 }
 
 func (noIssues) SubTasks(context.Context, string) ([]ticket.Ticket, error) { return nil, nil }
+
+func (noIssues) Comment(context.Context, string, string) error { return nil }
