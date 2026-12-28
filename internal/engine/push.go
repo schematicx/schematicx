@@ -10,19 +10,19 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// Remote reaches a clone's origin, which needs a key; gitremote.Git is one.
+// Remote reaches a repo's origin, which needs a key, by the repo's owner/repo; runner.RepoRemote on gitremote.Git is
+// one.
 type Remote interface {
-	// Push pushes commit, which the checkout's branch must be at, to origin as the work item ref's branch and sets
-	// its upstream, never forcing. checkout is a clone or one of its worktrees; git and its hooks run there. It
-	// refuses a branch that is not ref's own before sending anything with a *factory.NotWorkItemBranchError, a
-	// rejected push's error is a *factory.PushError, and a sent one whose upstream could not be set gives a
-	// *factory.UpstreamError.
-	Push(ctx context.Context, checkout, ref, branch, commit string) error
-	// Fetch runs git fetch from origin with refspecs in the clone, within limit when it is positive, and returns git's
-	// output.
-	Fetch(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
+	// Push pushes commit, which the branch of the work item ref's own worktree must be at, to origin as ref's branch
+	// and sets its upstream, never forcing; git and its hooks run in that worktree. It refuses a branch that is not
+	// ref's own before sending anything with a *factory.NotWorkItemBranchError, a rejected push's error is a
+	// *factory.PushError, and a sent one whose upstream could not be set gives a *factory.UpstreamError.
+	Push(ctx context.Context, repo, ref, branch, commit string) error
+	// Fetch runs git fetch from origin with refspecs in repo's clone, within limit when it is positive, and returns
+	// git's output.
+	Fetch(ctx context.Context, repo string, limit time.Duration, refspecs ...string) (string, error)
 	// DefaultBranch is the name of the branch origin's HEAD points at.
-	DefaultBranch(ctx context.Context, clone string) (string, error)
+	DefaultBranch(ctx context.Context, repo string) (string, error)
 }
 
 // ErrNoRemote is the error of every call to origin by an Engine with no Remote.
@@ -50,7 +50,7 @@ func (r *Engine) remote() Remote {
 
 // pushChecks is why the work item ref's main-line worktree's branch cannot be pushed for a PR into base, or "" when it
 // can: HEAD must be on branch, the tree clean, and branch ahead of origin/<base>.
-func pushChecks(ctx context.Context, f folders, ref, branch, base string) string {
+func pushChecks(ctx context.Context, f Work, ref, branch, base string) string {
 	head, err := f.CheckedOutRef(ctx, ref, 0)
 	if err != nil {
 		return "the worktree's HEAD is not on a branch: check out " + branch + " again"
@@ -78,7 +78,7 @@ func pushChecks(ctx context.Context, f folders, ref, branch, base string) string
 
 // push pushes the target's branch from its worktree to origin after pushChecks, never forcing, and answers the commit
 // it pushed, or why it did not.
-func push(ctx context.Context, f folders, remote Remote, target prTarget) (commit, refusal string) {
+func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, refusal string) {
 	if refusal := pushChecks(ctx, f, target.ref, target.branch, target.base); refusal != "" {
 		return "", refusal
 	}
@@ -86,7 +86,7 @@ func push(ctx context.Context, f folders, remote Remote, target prTarget) (commi
 	if err != nil {
 		return "", "could not read the worktree's HEAD: " + err.Error()
 	}
-	err = remote.Push(ctx, target.worktree, target.ref, target.branch, commit)
+	err = remote.Push(ctx, target.repo, target.ref, target.branch, commit)
 	var rejected *factory.PushError
 	var notOwn *factory.NotWorkItemBranchError
 	var upstream *factory.UpstreamError

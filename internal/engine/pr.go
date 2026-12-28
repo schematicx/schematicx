@@ -152,7 +152,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
 	}
-	if _, refusal := push(ctx, s.engine.workFolders(), s.engine.remote(), target); refusal != "" {
+	if _, refusal := push(ctx, s.engine.Work, s.engine.remote(), target); refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}
 	if existing == nil {
@@ -212,7 +212,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
-	if refusal := pushChecks(ctx, s.engine.workFolders(), target.ref, target.branch, target.base); refusal != "" {
+	if refusal := pushChecks(ctx, s.engine.Work, target.ref, target.branch, target.base); refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
 	pr, err := s.engine.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
@@ -223,7 +223,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return refused(fmt.Sprintf("push_branch: %s has no open PR to push onto: call open_pr to open one",
 			target.branch)), nil
 	}
-	head, refusal := push(ctx, s.engine.workFolders(), s.engine.remote(), target)
+	head, refusal := push(ctx, s.engine.Work, s.engine.remote(), target)
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
@@ -242,7 +242,7 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	if problem != "" {
 		return refusal + "; " + problem
 	}
-	f := s.engine.workFolders()
+	f := s.engine.Work
 	changed, err := f.HasChanges(ctx, target.ref, 0)
 	if err != nil {
 		return refusal + "; could not read the worktree's status: " + err.Error()
@@ -261,32 +261,31 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	return ""
 }
 
-// prTarget's worktree is the path of ref's main-line worktree, which the push sends from.
+// prTarget's ref names the main-line worktree of the work item in repo, which the push sends from.
 type prTarget struct {
-	ref, worktree, branch, base, owner string
+	repo, ref, branch, base, owner string
 }
 
 // prTarget is where the run's PR comes from and goes to, or why that cannot be told.
 func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
-	clone, ok := s.engine.repo(s.run.Repo)
-	if !ok {
+	if _, ok := s.engine.repo(s.run.Repo); !ok {
 		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	branch, err := s.engine.workFolders().FindBranch(ctx, s.run.Repo, ref)
+	branch, err := s.engine.Work.FindBranch(ctx, s.run.Repo, ref)
 	if err != nil {
 		return prTarget{}, err.Error()
 	}
 	if branch == "" {
 		return prTarget{}, "the clone has no branch of " + ref
 	}
-	base, err := s.engine.remote().DefaultBranch(ctx, clone.Path)
+	base, err := s.engine.remote().DefaultBranch(ctx, s.run.Repo)
 	if err != nil {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}
 	owner, _, _ := strings.Cut(s.run.Repo, "/")
 	return prTarget{
-		ref: ref, worktree: s.engine.newFolders().Path(ref, 0), branch: branch, base: base, owner: owner,
+		repo: s.run.Repo, ref: ref, branch: branch, base: base, owner: owner,
 	}, ""
 }
 

@@ -65,7 +65,7 @@ func (r *Engine) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 }
 
 func (r *Engine) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
-	f := r.workFolders()
+	f := r.Work
 	diff, err := f.Diff(ctx, in.ref, 0, in.base)
 	if err != nil {
 		log.Warn("pr summary without the diff", "err", err)
@@ -80,7 +80,7 @@ func (r *Engine) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	if limit == 0 {
 		limit = DefaultPRSummaryLimit
 	}
-	out, err := r.turnAgents().Summarize(ctx, runner.SummaryRequest{
+	out, err := r.Work.Summarize(ctx, runner.SummaryRequest{
 		Ref: in.ref, Prompt: r.prSummaryPrompt(in, diff, stat), TimeLimit: limit,
 	})
 	if err != nil {

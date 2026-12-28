@@ -61,9 +61,10 @@ func (e *PrepareError) Error() string {
 func (e *PrepareError) Unwrap() error { return e.Err }
 
 // Prepared is what was at the run's worktree before Prepare, for Discard. Unknown counts as there, so a discard never
-// deletes what may not be Prepare's own.
+// deletes what may not be Prepare's own. Failure, set by Work.Prepare only, is why the branch was not checked out.
 type Prepared struct {
 	BranchExisted, WorktreeExisted bool
+	Failure                        *PrepareFailure
 }
 
 // ErrNoClone is the error of a request whose repo has no clone.

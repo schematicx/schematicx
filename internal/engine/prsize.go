@@ -102,11 +102,7 @@ func (r *Engine) MeasurePullRequest(ctx context.Context, repo string, number int
 // squash commit reached the default branch. Failures are logged and swallowed per repo and per PR. Recreates
 // PullRequestSizes.backfill of the old engine at 723c29a5, sizes only.
 func (r *Engine) MeasureUnmeasured(ctx context.Context) {
-	repos := make([]string, 0, len(r.Repos))
-	for _, repo := range r.Repos {
-		repos = append(repos, repo.GitHub)
-	}
-	unmeasured, err := r.Store.UnmeasuredPullRequests(ctx, repos)
+	unmeasured, err := r.Store.UnmeasuredPullRequests(ctx, r.repos())
 	if err != nil {
 		if ctx.Err() == nil {
 			r.Logger.Error("list unmeasured pull requests", "err", err)
@@ -115,8 +111,8 @@ func (r *Engine) MeasureUnmeasured(ctx context.Context) {
 	}
 	byClone := map[string][]int{}
 	for repo, numbers := range unmeasured {
-		if clone, ok := r.repo(repo); ok {
-			byClone[clone.GitHub] = append(byClone[clone.GitHub], numbers...)
+		if name, ok := r.repo(repo); ok {
+			byClone[name] = append(byClone[name], numbers...)
 		}
 	}
 	for repo, numbers := range byClone {
@@ -136,50 +132,49 @@ func (r *Engine) MeasureUnmeasured(ctx context.Context) {
 // reading that branch once under the clone's lock. A failure for one PR goes to failed and the others go on; the
 // error is one that stopped them all.
 func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, failed func(number int, err error)) error {
-	clone, ok := r.repo(repo)
-	if !ok {
+	if _, ok := r.repo(repo); !ok {
 		return fmt.Errorf("no clone of %s is in the config", repo)
 	}
-	folders := r.workFolders()
-	return folders.WithCloneLock(ctx, repo, func() error {
-		squashes, err := r.squashCommits(ctx, folders, repo, clone.Path)
+	if err := r.Work.LockClone(ctx, repo); err != nil {
+		return err
+	}
+	defer r.Work.UnlockClone(repo)
+	squashes, err := r.squashCommits(ctx, repo)
+	if err != nil {
+		return err
+	}
+	for _, number := range numbers {
+		squash, ok := squashes[number]
+		if !ok {
+			continue
+		}
+		diff, err := r.Work.CommitDiff(ctx, repo, squash.MergeCommit)
 		if err != nil {
-			return err
+			failed(number, fmt.Errorf("diff %s: %w", squash.MergeCommit, err))
+			continue
 		}
-		for _, number := range numbers {
-			squash, ok := squashes[number]
-			if !ok {
-				continue
-			}
-			diff, err := folders.CommitDiff(ctx, repo, squash.MergeCommit)
-			if err != nil {
-				failed(number, fmt.Errorf("diff %s: %w", squash.MergeCommit, err))
-				continue
-			}
-			squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
-			if err := r.Store.RecordPullRequestSize(ctx, squash); err != nil {
-				failed(number, err)
-			}
+		squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
+		if err := r.Store.RecordPullRequestSize(ctx, squash); err != nil {
+			failed(number, err)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
-// squashCommits returns the squash commits on clone's default branch, brought up to date first (a failed fetch
+// squashCommits returns the squash commits on repo's clone's default branch, brought up to date first (a failed fetch
 // measures with what the clone has), by PR number; the newest commit wins for a number two subjects name. Each holds
 // the commit, the PR's title and the committer date. Recreates PullRequestSizes.squashCommits at 723c29a5.
-func (r *Engine) squashCommits(ctx context.Context, folders folders, repo, clone string,
-) (map[int]usage.PullRequestSize, error) {
-	branch, err := r.measureBranch(ctx, folders, repo)
+func (r *Engine) squashCommits(ctx context.Context, repo string) (map[int]usage.PullRequestSize, error) {
+	branch, err := r.measureBranch(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
 	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
-	if out, err := r.remote().Fetch(ctx, clone, runner.GitMeasureLimit, refspec); err != nil {
+	if out, err := r.remote().Fetch(ctx, repo, runner.GitMeasureLimit, refspec); err != nil {
 		r.Logger.Warn("fetch the default branch to measure pull requests; measuring with what the clone has",
 			"repo", repo, "branch", branch, "err", err, "output", strings.TrimSpace(out))
 	}
-	history, err := folders.FirstParentLog(ctx, repo, "refs/remotes/origin/"+branch)
+	history, err := r.Work.FirstParentLog(ctx, repo, "refs/remotes/origin/"+branch)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +205,8 @@ func (r *Engine) squashCommits(ctx context.Context, folders folders, repo, clone
 }
 
 // measureBranch is the default branch origin/HEAD points at in repo's clone, else the one GitHub names for repo.
-func (r *Engine) measureBranch(ctx context.Context, folders folders, repo string) (string, error) {
-	if branch, err := folders.OriginHead(ctx, repo); err == nil {
+func (r *Engine) measureBranch(ctx context.Context, repo string) (string, error) {
+	if branch, err := r.Work.OriginHead(ctx, repo); err == nil {
 		return branch, nil
 	}
 	if r.Pulls == nil {

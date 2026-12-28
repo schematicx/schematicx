@@ -26,7 +26,7 @@ func TestRunOnce_KeepsTheIdentitiesTokenEnvOutOfTheAgentsEnvironment(t *testing.
 			t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
 			t.Setenv("UNRELATED_SETTING", "kept")
 			f := newFixture(t, "")
-			f.engine.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
+			workOf(t, f.engine).HiddenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
 			var env func() []string
 			if tt.codex {
 				codexStation(f, "")

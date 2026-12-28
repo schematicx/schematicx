@@ -278,12 +278,13 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 }
 
 func TestRunOnce_LogsATmpdirItCannotRemoveAndEndsTheRunDoneAsWithout(t *testing.T) {
-	// Given a claude that writes a file into its TMPDIR, a filesystem refusing to remove it, and an engine logging to a
-	// buffer
+	// Given a claude that writes a file into its TMPDIR, a filesystem refusing to remove it, and an engine and its work
+	// logging to a buffer
 	f := newFixture(t, "")
 	var logs bytes.Buffer
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	f.engine.FailEveryTmpRemoval(errors.New("device busy"))
+	workOf(t, f.engine).Logger = f.engine.Logger
+	failEveryTmpRemoval(t, f.engine, errors.New("device busy"))
 	fakeClaude(t, f.engine, `touch "$TMPDIR/scratch"`)
 
 	// When the engine runs once

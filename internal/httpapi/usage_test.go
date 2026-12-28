@@ -13,11 +13,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/usage"
 )
 
@@ -184,7 +184,7 @@ func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t 
 	// and measured there
 	f := newServerWith(t, usageSettings)
 	insertBuiltAndReviewed(t, f)
-	f.engine.Repos = []config.Repo{{Path: squashMergedRemote(t), GitHub: "acme/widgets"}}
+	workOf(t, f.engine).Clones = []runner.Clone{{Path: squashMergedRemote(t), Repo: "acme/widgets"}}
 	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 12); err != nil {
 		t.Fatalf("measure #12: %v", err)
 	}
