@@ -96,25 +96,27 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 	go l.extend(turnCtx, jobID, stop, log)
 	s := &reports{jobs: l.Jobs, holder: l.holder(), jobID: jobID}
 	turn := l.Work.Start(turnCtx, req)
-	var failed bool
-	for e := range turn.Events() {
-		if failed {
-			continue
+	// The program's output is only read for process.DrainDelay after it exits, less than a slow report may take, so
+	// its events are queued as they come rather than read once each report is answered.
+	queue := &eventQueue{ready: make(chan struct{}, 1)}
+	go queue.fill(turn.Events())
+	for {
+		e, ok := queue.next()
+		if !ok {
+			break
 		}
 		turnStop, err := s.send(context.WithoutCancel(ctx), report{outputs: e.Outputs, session: e.Session})
 		if err != nil {
 			log.Error("send a report; stopping the turn", "err", err)
-			failed = true
 			stop()
+			turn.End()
+			return
 		}
 		if turnStop != nil {
 			stop()
 		}
 	}
 	end := turn.End()
-	if failed {
-		return
-	}
 	if _, err := s.send(context.WithoutCancel(ctx), report{end: &end}); err != nil {
 		log.Error("send the turn's end", "err", err)
 	}
@@ -166,6 +168,54 @@ func (l *Local) logger() *slog.Logger {
 		return slog.New(slog.DiscardHandler)
 	}
 	return l.Logger
+}
+
+// eventQueue holds a turn's events from fill until next takes them, without bound, in the order they came.
+type eventQueue struct {
+	mu     sync.Mutex
+	events []Event
+	closed bool
+	// ready holds a token while events were added or the queue closed since next last looked.
+	ready chan struct{}
+}
+
+func (q *eventQueue) fill(events <-chan Event) {
+	for e := range events {
+		q.mu.Lock()
+		q.events = append(q.events, e)
+		q.mu.Unlock()
+		q.signal()
+	}
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	q.signal()
+}
+
+func (q *eventQueue) signal() {
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
+
+// next waits for the next event, or answers false once events closed and every event was taken.
+func (q *eventQueue) next() (Event, bool) {
+	for {
+		q.mu.Lock()
+		if len(q.events) > 0 {
+			e := q.events[0]
+			q.events = q.events[1:]
+			q.mu.Unlock()
+			return e, true
+		}
+		closed := q.closed
+		q.mu.Unlock()
+		if closed {
+			return Event{}, false
+		}
+		<-q.ready
+	}
 }
 
 type report struct {

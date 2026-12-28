@@ -115,6 +115,27 @@ func TestRunOnce_StartsNoTurnWithoutARunnerToTakeItsJob(t *testing.T) {
 	}
 }
 
+func TestRunOnce_FailsARunWhoseJobNoRunnerTookAtTheTimeLimit(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a station time limit of 100 ms and no runner to take the turn's job
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 100 * time.Millisecond
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed at the time limit
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 100ms"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
 func TestRunOnce_StoresEveryLineOfThreeAgentsAtOnceInTheOrderEachPrintedThem(t *testing.T) {
 	t.Parallel()
 

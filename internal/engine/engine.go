@@ -1369,6 +1369,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return "", nil, err
 		}
 		if end.StartFailure != "" {
+			if errors.Is(context.Cause(runCtx), errTimeLimit) {
+				return "stopped at the time limit of " + formatLimit(limit), nil, nil
+			}
 			return orStopped(runCtx, end.StartFailure), nil, nil
 		}
 		if box.hasAsked() {
@@ -1510,8 +1513,9 @@ type sessionStore struct {
 }
 
 // runTurn hands the agent's turn req to a runner as a job under procCtx and waits for the job's last report, whose
-// entries ReportJob stores; once procCtx ends, its cause reaches the runner as the job's stop, then adds its result's tokens to total, storing the sum. The result's own done entry is
-// not stored: a run's done entry holds the summary finish handed in. Its error is only a failing store, which stops
+// entries ReportJob stores, then adds its result's tokens to total, storing the sum. Once procCtx ends, its cause
+// reaches the runner as the job's stop. The result's own done entry is not stored: a run's done entry holds the
+// summary finish handed in. Its error is only a failing store, which stops
 // the program.
 func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
 ) (runner.TurnEnd, error) {
