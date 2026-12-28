@@ -124,7 +124,9 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 			})
 		},
 		"SummaryRequest": func(t *testing.T) {
-			roundTrip(t, runner.SummaryRequest{Ref: "G-1", Prompt: "Summarize the diff.", TimeLimit: time.Minute})
+			roundTrip(t, runner.SummaryRequest{
+				Ref: "G-1", Prompt: []byte("Summarize the diff.\n+caf\xe9 in Latin-1\n"), TimeLimit: time.Minute,
+			})
 		},
 		"TurnRequest": func(t *testing.T) {
 			roundTrip(t, runner.TurnRequest{

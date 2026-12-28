@@ -81,7 +81,7 @@ func (r *Engine) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 		limit = DefaultPRSummaryLimit
 	}
 	out, err := r.Work.Summarize(ctx, runner.SummaryRequest{
-		Ref: in.ref, Prompt: r.prSummaryPrompt(in, diff, stat), TimeLimit: limit,
+		Ref: in.ref, Prompt: []byte(r.prSummaryPrompt(in, diff, stat)), TimeLimit: limit,
 	})
 	if err != nil {
 		return "", err
