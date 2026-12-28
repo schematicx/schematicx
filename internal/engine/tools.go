@@ -35,12 +35,14 @@ func firstDeferredTool(station factory.Station) (string, bool) {
 	return "", false
 }
 
-// builtinTools are the tools station lists that claude itself provides: neither the engine's nor deferred ones.
+// builtinTools are the tools station lists that claude itself provides: neither the engine's, deferred ones nor those
+// of other MCP servers.
 func builtinTools(station factory.Station) []string {
 	var tools []string
 	for _, t := range station.Tools {
 		engine := slices.ContainsFunc(offeredTools, func(o mcpTool) bool { return o.name == t.Name })
-		if !engine && !slices.Contains(deferredTools, t.Name) {
+		_, _, server := t.MCPServer()
+		if !engine && !server && !slices.Contains(deferredTools, t.Name) {
 			tools = append(tools, t.Name)
 		}
 	}
@@ -191,12 +193,20 @@ func (r *Engine) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 	return ToolSet{run: rr, station: station, engine: r}, true, nil
 }
 
-// List returns the offered tools.
+// List returns the offered tools: the engine's, then the allowed tools of the run's MCP servers as <server>__<tool>.
 func (s ToolSet) List() []ToolInfo {
 	tools := offeredAt(s.station)
-	infos := make([]ToolInfo, 0, len(tools))
+	serverTools := s.engine.serverTools(s.run.ID)
+	infos := make([]ToolInfo, 0, len(tools)+len(serverTools))
 	for _, t := range tools {
 		infos = append(infos, t.info(s.station))
+	}
+	for _, t := range serverTools {
+		schema := t.InputSchema
+		if len(schema) == 0 {
+			schema = json.RawMessage(`{"type":"object"}`)
+		}
+		infos = append(infos, ToolInfo{Name: serverToolName(t), Description: t.Description, InputSchema: schema})
 	}
 	return infos
 }
@@ -216,6 +226,9 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 		if t.name == name {
 			return t.call(ctx, s, args)
 		}
+	}
+	if result, ok := s.engine.callServerTool(ctx, s.run.ID, name, args); ok {
+		return result, nil
 	}
 	return ToolResult{Text: fmt.Sprintf("The tool %s is not offered at station %s.", name, s.run.Station), IsError: true}, nil
 }

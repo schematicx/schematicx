@@ -21,6 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/mcpclient"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -305,6 +306,11 @@ type Engine struct {
 	// TokenEnvs are the environment variables holding the identities' tokens; no agent's process gets them, as the
 	// engine posts for it.
 	TokenEnvs []string
+	// MCPServers are the MCP servers a station's tools may name as <server>/<tool>, by name; the variables each names
+	// in env and token_env are kept from every agent's process, as TokenEnvs are.
+	MCPServers map[string]config.MCPServer
+	// ToolServers connects a run to the MCP servers its station names; nil fails a run at a station naming any.
+	ToolServers ToolServers
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
 	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
@@ -335,7 +341,9 @@ type Engine struct {
 	working  int
 	started  int
 	finishes map[int64]*finishBox
-	stops    map[int64]*runStop
+	// servers are the MCP servers each running run is connected to, by run ID.
+	servers map[int64]*runServers
+	stops   map[int64]*runStop
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -1276,6 +1284,10 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
+	if reason := r.connectServers(runCtx, runID, station); reason != "" {
+		return orStopped(runCtx, reason), nil, nil
+	}
+	defer r.releaseServers(runID)
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
 	if start.resume != nil && start.resume.session == "" && provider != factory.ProviderCodex {
 		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
@@ -1352,7 +1364,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	req := runner.TurnRequest{
 		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
-		Session: session, AllowedTools: allowedTools(station), MCPURL: r.mcpURL(token), TimeLimit: limit,
+		Session: session, AllowedTools: allowedTools(station, r.serverTools(runID)), MCPURL: r.mcpURL(token), TimeLimit: limit,
 	}
 	var total factory.Usage
 	var fallback string
@@ -1626,11 +1638,14 @@ func dialAddress(listen string) string {
 }
 
 // allowedTools are the tools claude may use at station.
-func allowedTools(station factory.Station) []string {
+func allowedTools(station factory.Station, serverTools []mcpclient.Tool) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, t := range offeredAt(station) {
 		tools = append(tools, mcpToolPrefix+t.name)
+	}
+	for _, t := range serverTools {
+		tools = append(tools, mcpToolPrefix+serverToolName(t))
 	}
 	return tools
 }
@@ -1737,7 +1752,7 @@ func (r *Engine) fetchOrigin(ctx context.Context, clone string) (string, error) 
 
 func (r *Engine) turnAgents() *runner.Agents {
 	return &runner.Agents{
-		ClaudeCommand: r.ClaudeCommand, CodexCommand: r.CodexCommand, HiddenEnvs: r.TokenEnvs, Folders: r.newFolders(),
+		ClaudeCommand: r.ClaudeCommand, CodexCommand: r.CodexCommand, HiddenEnvs: r.hiddenEnvs(), Folders: r.newFolders(),
 		Logger: r.Logger, Now: r.now,
 	}
 }
