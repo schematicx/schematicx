@@ -1,0 +1,143 @@
+package runner_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
+)
+
+// roundTrip checks that v, every field of it filled, comes back from encoding/json as it was.
+func roundTrip[T any](t *testing.T, v T) {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal %T: %v", v, err)
+	}
+	var fields any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("read %s back: %v", data, err)
+	}
+	if empty := emptyIn(fields, fmt.Sprintf("%T", v)); empty != "" {
+		t.Errorf("%s is empty in %s: fill it in the test, or it does not survive encoding/json", empty, data)
+	}
+	var got T
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("unmarshal %T from %s: %v", v, data, err)
+	}
+	if diff := cmp.Diff(v, got); diff != "" {
+		t.Errorf("%T after encoding/json (-sent +got):\n%s", v, diff)
+	}
+}
+
+// emptyIn is the path of the first null, zero, false, empty or empty-object value in the decoded JSON v, or "".
+func emptyIn(v any, path string) string {
+	switch v := v.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			return path
+		}
+		for k, field := range v {
+			if empty := emptyIn(field, path+"."+k); empty != "" {
+				return empty
+			}
+		}
+	case []any:
+		if len(v) == 0 {
+			return path
+		}
+		for i, item := range v {
+			if empty := emptyIn(item, fmt.Sprintf("%s[%d]", path, i)); empty != "" {
+				return empty
+			}
+		}
+	case string:
+		if v == "" {
+			return path
+		}
+	case float64:
+		if v == 0 {
+			return path
+		}
+	case bool:
+		if !v {
+			return path
+		}
+	case nil:
+		return path
+	}
+	return ""
+}
+
+func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 28, 9, 30, 0, 0, time.UTC)
+
+	// Given a filled value of every request and answer type of Work
+	cases := map[string]func(t *testing.T){
+		"FolderRequest": func(t *testing.T) {
+			roundTrip(t, runner.FolderRequest{
+				Repo: "acme/widgets", Ref: "G-1", RunID: 7, SpawnRunID: 8, Branch: "schematicx/G-1-work", BranchMade: true,
+				SourceSpawnRunID: 6,
+			})
+		},
+		"Prepared": func(t *testing.T) {
+			roundTrip(t, runner.Prepared{
+				BranchExisted: true, WorktreeExisted: true,
+				Failure: &runner.PrepareFailure{Step: runner.StepAdd, FirstLine: "fatal: already exists"},
+			})
+		},
+		"MergeRequest": func(t *testing.T) {
+			roundTrip(t, runner.MergeRequest{
+				Repo: "acme/widgets", Ref: "G-1", IntoRunID: 3, SpawnRunID: 4, Branch: "schematicx/G-1-spawn", Number: 12,
+				Title: "Label the button",
+			})
+		},
+		"MergeResult": func(t *testing.T) {
+			roundTrip(t, runner.MergeResult{Commit: "abc1234", Conflict: "CONFLICT (content)", NothingNew: true})
+		},
+		"SummaryRequest": func(t *testing.T) {
+			roundTrip(t, runner.SummaryRequest{Ref: "G-1", Prompt: "Summarize the diff.", TimeLimit: time.Minute})
+		},
+		"TurnRequest": func(t *testing.T) {
+			roundTrip(t, runner.TurnRequest{
+				RunID: 7, Ref: "G-1", SpawnRunID: 8, Provider: factory.ProviderCodex, Model: "gpt-5", Prompt: "Build it.",
+				Session: "s-1", AllowedTools: []string{"Edit"}, MCPURL: "http://127.0.0.1:1/mcp/7",
+				TimeLimit: time.Hour,
+			})
+		},
+		"Event": func(t *testing.T) {
+			roundTrip(t, runner.Event{
+				Outputs: []runner.Output{{
+					Kind: runner.Tools, Text: "Reading", At: at,
+					Tools: []runner.ToolCall{{Name: "Read", Arg: "main.go", Detail: "12 lines", State: "done"}},
+				}},
+				Session: "s-1",
+			})
+		},
+		"TurnEnd": func(t *testing.T) {
+			roundTrip(t, runner.TurnEnd{
+				StartFailure: "claude is not on PATH",
+				Usage: factory.Usage{
+					InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheCreationTokens: 4,
+				},
+				SawResult: true, Session: "s-1", LastMessage: "Done.", ResultError: "max turns", ExitFailed: true,
+				ExitReason: "exit status 1", ResumeRefused: true, RefusalReason: "no such session",
+			})
+		},
+	}
+
+	for name, check := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// When it is marshaled through encoding/json and back
+			// Then it is as it was, every field filled
+			check(t)
+		})
+	}
+}

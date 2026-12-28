@@ -904,7 +904,7 @@ func TestOpenPR_KeepsTheIdentitiesTokenEnvOutOfTheSummaryClaudesEnvironment(t *t
 	t.Setenv("UNRELATED_SETTING", "kept")
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
-	f.engine.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
+	workOf(t, f.engine).HiddenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
 	envFile := filepath.Join(t.TempDir(), "env")
 	fakePRSummary(t, `env > '`+envFile+`'; echo Summary.`)
 

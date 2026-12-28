@@ -70,7 +70,7 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 func TestRunOnce_EndsTheRunDoneWhenRemovingTheWorktreeHangsPastItsLimit(t *testing.T) {
 	// Given a worktree remove limit of 500ms, a git that hangs on worktree remove and a claude that succeeds
 	f := newFixture(t, "")
-	f.engine.WorktreeRemoveLimit = 500 * time.Millisecond
+	workOf(t, f.engine).WorktreeRemoveLimit = 500 * time.Millisecond
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -249,6 +249,63 @@ func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T
 	}
 	if data, err := os.ReadFile(edit); err != nil || string(data) != "work in progress" {
 		t.Errorf("edit = %q, %v, want it kept", data, err)
+	}
+}
+
+// gitAddRefusal is the first line git prints when git worktree add with args, which name an occupied path, refuses.
+func gitAddRefusal(t *testing.T, clone string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone, "worktree", "add"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("git worktree add %v succeeded, want it refused", args)
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return first
+}
+
+func TestRunOnce_StoresGitsFirstLineWhenTheWorktreeAddFails(t *testing.T) {
+	t.Parallel()
+
+	// Given a worktree someone else added at G-1's worktree path
+	f := newFixture(t, "")
+	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
+	fakeClaude(t, f.engine, "true")
+
+	// When the engine runs G-1, whose worktree add refuses the occupied path
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed with the worktree's reason and git's first line
+	want := "Could not add a git worktree for G-1: " + gitAddRefusal(t, f.clone, "-b", branch, worktree)
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %s %q, want failed with %q", d.Run.Status, d.Run.FailureReason, want)
+	}
+}
+
+func TestRunOnce_StoresGitsFirstLineWhenASpawnsCheckoutAddFails(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build waiting on a queued review, and a checkout someone else added at the review's path
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	review := spawnerWaitingOn(t, f, false)
+	checkout := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", checkout)
+	waitingSpawner(t, f.engine, "finish_ok")
+
+	// When the engine runs the review, whose checkout add refuses the occupied path
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review failed with the spawned agent's reason and git's first line
+	want := "Could not add a git worktree for G-1's spawned agent: " + gitAddRefusal(t, f.clone, "--detach", checkout)
+	runs := runsOfG1(t, f)
+	if len(runs) < 2 || runs[1].Status != factory.RunFailed || runs[1].FailureReason != want {
+		t.Errorf("runs = %+v, want the review failed with %q", runs, want)
 	}
 }
 

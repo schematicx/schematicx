@@ -203,7 +203,7 @@ func callFetchDesign(ctx context.Context, s ToolSet, args json.RawMessage) (Tool
 	}
 	fetcher := designFetcher{
 		client: client, hosts: s.engine.DesignHosts,
-		folders: s.engine.workFolders(), ref: factory.Ref(s.run.Letter, s.run.Number), spawnRunID: s.spawnRunID(),
+		folders: s.engine.Work, ref: factory.Ref(s.run.Letter, s.run.Number), spawnRunID: s.spawnRunID(),
 	}
 	return designResult(fetcher.fetchAll(ctx, box.body)), nil
 }

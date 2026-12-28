@@ -21,8 +21,8 @@ import (
 // installClaude makes eng's claude a fake that runs script after fakeclaude's header.
 func installClaude(t *testing.T, eng *engine.Engine, script string) {
 	t.Helper()
-	eng.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, eng.ClaudeCommand, "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
+	workOf(t, eng).ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, workOf(t, eng).ClaudeCommand, "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
 }
 
 // newOversightRunServer serves gizmo's G-1 at implement, whose agent may ask the person, through an engine set up to
@@ -173,7 +173,7 @@ func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetri
 	if want := "stopped via My laptop: It loops on one test"; r.Status != factory.RunFailed || r.FailureReason != want {
 		t.Errorf("G-1's run = %s %q, want failed %q", r.Status, r.FailureReason, want)
 	}
-	if _, err := os.Stat(filepath.Join(eng.Home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(workOf(t, eng).Home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("G-1's worktree: stat err = %v, want it gone", err)
 	}
 	wantHistory := []string{"via My laptop: stopped run — It loops on one test"}
