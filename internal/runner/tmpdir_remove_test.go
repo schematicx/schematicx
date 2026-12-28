@@ -1,12 +1,13 @@
-package run_test
+package runner_test
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // newTmpHome makes a home with an empty tmp folder and gives the home.
@@ -54,7 +55,14 @@ func assertContent(t *testing.T, path, want string) {
 	}
 }
 
-func TestRemoveRunTmpDir_RemovesReadOnlyFilesInsideReadOnlyFolders(t *testing.T) {
+func assertGone(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat %s: %v, want it gone", path, err)
+	}
+}
+
+func TestRemoveTmpDir_RemovesReadOnlyFilesInsideReadOnlyFolders(t *testing.T) {
 	// Given a run folder holding a tree like Go's module cache: files 0444 inside folders 0555
 	home := newTmpHome(t)
 	writableOnCleanup(t, home)
@@ -71,15 +79,15 @@ func TestRemoveRunTmpDir_RemovesReadOnlyFilesInsideReadOnlyFolders(t *testing.T)
 	}
 
 	// When the run folder is removed
-	err := run.RemoveRunTmpDir(home, dir)
+	err := runner.RemoveTmpDir(home, dir)
 	// Then it is gone
 	if err != nil {
-		t.Fatalf("RemoveRunTmpDir: %v", err)
+		t.Fatalf("RemoveTmpDir: %v", err)
 	}
 	assertGone(t, dir)
 }
 
-func TestRemoveRunTmpDir_RemovesLinksInsideTheFolderAndLeavesTheirTargets(t *testing.T) {
+func TestRemoveTmpDir_RemovesLinksInsideTheFolderAndLeavesTheirTargets(t *testing.T) {
 	// Given a run folder, made read-only, holding links to a file and to a folder outside home
 	home := newTmpHome(t)
 	writableOnCleanup(t, home)
@@ -107,10 +115,10 @@ func TestRemoveRunTmpDir_RemovesLinksInsideTheFolderAndLeavesTheirTargets(t *tes
 	}
 
 	// When the run folder is removed
-	err := run.RemoveRunTmpDir(home, dir)
+	err := runner.RemoveTmpDir(home, dir)
 	// Then the folder and its links are gone, and the targets, their contents and their modes are unchanged
 	if err != nil {
-		t.Fatalf("RemoveRunTmpDir: %v", err)
+		t.Fatalf("RemoveTmpDir: %v", err)
 	}
 	assertGone(t, dir)
 	assertContent(t, targetFile, "file")
@@ -120,7 +128,7 @@ func TestRemoveRunTmpDir_RemovesLinksInsideTheFolderAndLeavesTheirTargets(t *tes
 	}
 }
 
-func TestRemoveRunTmpDir_RemovesARunFolderThatIsALinkAsTheLinkOnly(t *testing.T) {
+func TestRemoveTmpDir_RemovesARunFolderThatIsALinkAsTheLinkOnly(t *testing.T) {
 	// Given a run folder that is a link to a folder outside home
 	home := newTmpHome(t)
 	outside := t.TempDir()
@@ -131,10 +139,10 @@ func TestRemoveRunTmpDir_RemovesARunFolderThatIsALinkAsTheLinkOnly(t *testing.T)
 	}
 
 	// When the run folder is removed
-	err := run.RemoveRunTmpDir(home, dir)
+	err := runner.RemoveTmpDir(home, dir)
 	// Then the link is gone and its target and contents stay
 	if err != nil {
-		t.Fatalf("RemoveRunTmpDir: %v", err)
+		t.Fatalf("RemoveTmpDir: %v", err)
 	}
 	if _, err := os.Lstat(dir); err == nil {
 		t.Errorf("%s still there, want the link removed", dir)
@@ -142,7 +150,7 @@ func TestRemoveRunTmpDir_RemovesARunFolderThatIsALinkAsTheLinkOnly(t *testing.T)
 	assertContent(t, filepath.Join(outside, "inner"), "inner")
 }
 
-func TestRemoveRunTmpDir_RefusesAPathThatIsNotDirectlyUnderTheTmpFolder(t *testing.T) {
+func TestRemoveTmpDir_RefusesAPathThatIsNotDirectlyUnderTheTmpFolder(t *testing.T) {
 	tests := []struct {
 		name string
 		path func(home string) string
@@ -164,11 +172,11 @@ func TestRemoveRunTmpDir_RefusesAPathThatIsNotDirectlyUnderTheTmpFolder(t *testi
 			path := tt.path(home)
 
 			// When the path is removed
-			err := run.RemoveRunTmpDir(home, path)
+			err := runner.RemoveTmpDir(home, path)
 
 			// Then it is refused and both files stay
 			if err == nil {
-				t.Errorf("RemoveRunTmpDir(%s) = nil, want an error", path)
+				t.Errorf("RemoveTmpDir(%s) = nil, want an error", path)
 			}
 			assertContent(t, runFile, "run")
 			assertContent(t, worktreeFile, "worktree")

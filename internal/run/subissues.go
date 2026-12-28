@@ -684,8 +684,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	res, err := s.runner.mergeSubtask(ctx, clone.Path, s.runner.worktreePath(ref, spawn.RunID), worktreeDir, spawn.Branch,
-		sub)
+	res, err := s.runner.mergeSubtask(ctx, s.run.Repo, clone.Path, ref, spawn.RunID, worktreeDir, spawn.Branch, sub)
 	if err != nil {
 		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil
 	}
@@ -768,13 +767,14 @@ type subtaskMerge struct {
 	nothingNew       bool
 }
 
-// mergeSubtask commits what the spawn left uncommitted in spawnWorktree, when it is still there, onto branch and
-// removes that worktree, then merges branch into worktree without fast-forward, the merge commit carrying the
+// mergeSubtask commits what the spawned run spawnRunID of ref left uncommitted in its worktree, when it is still there,
+// onto branch and removes that worktree from clone, the clone of repo, then merges branch into worktree without fast-forward, the merge commit carrying the
 // trailer Subtask: #<n> of sub. A merge that fails is aborted, leaving worktree's HEAD and status as they were. The
 // git calls hold the clone's lock, as they move refs of the clone.
-func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktreeDir, branch string, sub factory.Ticket) (
-	subtaskMerge, error,
-) {
+func (r *Runner) mergeSubtask(ctx context.Context, repo, clone, ref string, spawnRunID int64, worktreeDir, branch string,
+	sub factory.Ticket,
+) (subtaskMerge, error) {
+	spawnWorktree := r.worktreePath(ref, spawnRunID)
 	number := keyNumber(sub.Key)
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
@@ -796,7 +796,7 @@ func (r *Runner) mergeSubtask(ctx context.Context, clone, spawnWorktree, worktre
 				return subtaskMerge{}, errors.New(worktree.FirstLine(out, err))
 			}
 		}
-		r.gitRemoveWorktree(ctx, clone, spawnWorktree, r.Logger.With("worktree", spawnWorktree))
+		r.workFolders().RemoveMerged(ctx, repo, ref, spawnRunID)
 	}
 	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.
 	if _, err := worktree.Git(ctx, worktreeDir, "merge-base", "--is-ancestor", "refs/heads/"+branch, "HEAD"); err == nil {

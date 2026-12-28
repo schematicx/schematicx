@@ -1,14 +1,14 @@
-package run
+package runner_test
 
 import (
 	"errors"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -18,7 +18,8 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 	// Given a run's worktree in a clone whose git calls another run holds past the removal's time limit
 	ctx := t.Context()
 	clone := t.TempDir()
-	worktreeDir := filepath.Join(t.TempDir(), "G-3")
+	home := t.TempDir()
+	worktreeDir := filepath.Join(home, "worktrees", "G-3")
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"},
@@ -33,10 +34,10 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 		t.Fatalf("lock clone: %v", err)
 	}
 	t.Cleanup(unlock)
-	r := &Runner{WorktreeRemoveLimit: 2 * time.Second}
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 2 * time.Second}
 
 	// When the run's worktree is removed
-	r.removeRunWorktree(ctx, clone, worktreeDir, slog.New(slog.DiscardHandler))
+	f.Release(ctx, runner.FolderRequest{Repo: "o/r", Ref: "G-3", RunID: 1}, false)
 
 	// Then the worktree is gone
 	if _, err := os.Stat(worktreeDir); !errors.Is(err, fs.ErrNotExist) {
