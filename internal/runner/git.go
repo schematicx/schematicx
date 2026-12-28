@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -62,4 +63,47 @@ func (f *Folders) MergedSubtasks(ctx context.Context, repo, ref string, spawnRun
 		}
 	}
 	return merged, nil
+}
+
+// CheckedOutRef is the full name of the branch checked out in the run's worktree, such as refs/heads/main; its error is
+// git's first line, as on a detached HEAD.
+func (f *Folders) CheckedOutRef(ctx context.Context, ref string, spawnRunID int64) (string, error) {
+	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), "symbolic-ref", "HEAD")
+	if err != nil {
+		return "", errors.New(worktree.FirstLine(out, err))
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// CommitCount is the number of commits in revRange, such as origin/main..HEAD, read in the run's worktree; its error
+// is git's first line, as when a side of the range is unknown.
+func (f *Folders) CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error) {
+	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), "rev-list", "--count", revRange)
+	if err != nil {
+		return 0, errors.New(worktree.FirstLine(out, err))
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return 0, fmt.Errorf("count commits in %s: %w", revRange, err)
+	}
+	return n, nil
+}
+
+// Diff is the change of the run's worktree's HEAD since it left origin/<base>; its error is git's first line, as when
+// origin has no base.
+func (f *Folders) Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error) {
+	return f.diff(ctx, ref, spawnRunID, "origin/"+base+"...HEAD")
+}
+
+// DiffStat is Diff's stat: the files changed and their lines added and removed.
+func (f *Folders) DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error) {
+	return f.diff(ctx, ref, spawnRunID, "--stat", "origin/"+base+"...HEAD")
+}
+
+func (f *Folders) diff(ctx context.Context, ref string, spawnRunID int64, args ...string) (string, error) {
+	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), append([]string{"diff"}, args...)...)
+	if err != nil {
+		return "", errors.New(worktree.FirstLine(out, err))
+	}
+	return out, nil
 }
