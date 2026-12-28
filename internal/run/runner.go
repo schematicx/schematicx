@@ -1701,6 +1701,10 @@ type folders interface {
 	Prune(ctx context.Context)
 	HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error)
 	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)
+	CheckedOutRef(ctx context.Context, ref string, spawnRunID int64) (string, error)
+	CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error)
+	Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
+	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
 	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)
 }

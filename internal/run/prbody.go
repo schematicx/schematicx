@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/runner"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates app/build/PullRequestBody.kt and the summary part of app/agents/BuildPullRequests.kt of the old engine.
@@ -33,14 +32,14 @@ const maxPRDiffStatBytes = 4 << 10
 const prSummaryNoTools = "You have no tools: do not run commands or read files. Write the description only from the " +
 	"issue, the diff and the diff stat above; when the diff is cut off, use the stat for the files it does not show."
 
-// prSummaryInput's worktree is the main-line worktree of the work item ref.
+// prSummaryInput's change is the one in the main-line worktree of the work item ref since origin/<base>.
 type prSummaryInput struct {
-	ref, worktree, base, factory string
-	issue                        int
-	title, body                  string
+	ref, base, factory string
+	issue              int
+	title, body        string
 }
 
-// prBodyWithSummary is the description of the PR from in.worktree: claude's summary of the change followed by a line
+// prBodyWithSummary is the description of the PR from in.ref's main-line worktree: claude's summary of the change followed by a line
 // closing the issue, or the fallback body when claude fails, times out or writes nothing. A work item without an issue
 // gets no closing line. A title holding tool-call markup is left out of the fallback body, so no body holds such markup.
 func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) string {
@@ -56,7 +55,7 @@ func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 	if in.issue != 0 {
 		closes = fmt.Sprintf("\n\nCloses #%d", in.issue)
 	}
-	log := r.logger().With("issue", in.issue, "worktree", in.worktree)
+	log := r.logger().With("issue", in.issue, "ref", in.ref)
 	summary, err := r.prSummary(ctx, in, log)
 	if err != nil {
 		log.Warn("pr summary failed, using the fallback body", "err", err)
@@ -66,12 +65,13 @@ func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 }
 
 func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
-	diff, err := worktree.Git(ctx, in.worktree, "diff", "origin/"+in.base+"...HEAD")
+	f := r.workFolders()
+	diff, err := f.Diff(ctx, in.ref, 0, in.base)
 	if err != nil {
 		log.Warn("pr summary without the diff", "err", err)
 		diff = ""
 	}
-	stat, err := worktree.Git(ctx, in.worktree, "diff", "--stat", "origin/"+in.base+"...HEAD")
+	stat, err := f.DiffStat(ctx, in.ref, 0, in.base)
 	if err != nil {
 		log.Warn("pr summary without the diff stat", "err", err)
 		stat = ""
