@@ -1,0 +1,600 @@
+package mcpclient_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/mcpclient"
+)
+
+const (
+	testToken     = "tok-S3cr3t-Value"
+	testSessionID = "session-1"
+	testTokenEnv  = "MCPCLIENT_TEST_TOKEN"
+)
+
+// httpRequest is what the test HTTP server recorded of a request it got.
+type httpRequest struct {
+	Method        string
+	Authorization string
+	SessionID     string
+	Version       string
+}
+
+// httpServer is a streamable-HTTP MCP server that checks the bearer token and answers with JSON or an event stream.
+type httpServer struct {
+	sse bool
+	// eol ends the lines of an event stream; "\n" when empty.
+	eol    string
+	status int
+	// hang makes tools/call never answer, until the client gives up on the request.
+	hang bool
+	// leak answers tools/call with a JSON-RPC error holding the request's Authorization header.
+	leak bool
+	// ping makes tools/call ping the client on its event stream, with a string id and a numeric id, and answer only
+	// once both pings are answered with an empty result.
+	ping bool
+	// version, when set, is the protocol version initialize answers with.
+	version string
+	// called, when set, is sent to when a tools/call arrives.
+	called chan struct{}
+	// reason, when set, is the reason phrase of a 401 that answers every request.
+	reason string
+	// contentType, when set, is the content type of every answer to a request.
+	contentType string
+	// redirect, when set, is the Location of a 302 that answers every request.
+	redirect string
+	// request, when set, is the method of a request sent on the event stream of a tools/call before its answer. The
+	// client's answers to it are refused.
+	request string
+	// cut, when set, makes tools/call send a ping and the first line of an event that never ends, and sends to cut
+	// once the ping is answered.
+	cut chan struct{}
+	// flood makes tools/call send an event of more than floodSize bytes in short data lines, then keep the stream open.
+	flood bool
+	// refuseInitialized is the session whose initialized notification is refused with 503.
+	refuseInitialized string
+
+	mu       sync.Mutex
+	requests []httpRequest
+	// sessions counts the sessions started; the first is testSessionID.
+	sessions int
+	expired  map[string]bool
+	// initialized holds the sessions whose initialized notification was accepted; a request in another is refused.
+	initialized map[string]bool
+	pongs       chan pong
+}
+
+type pong struct {
+	id    string
+	empty bool
+}
+
+// expire makes the server answer every later request carrying session with 404, as after a restart.
+func (s *httpServer) expire(session string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.expired == nil {
+		s.expired = map[string]bool{}
+	}
+	s.expired[session] = true
+}
+
+func (s *httpServer) record() []httpRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]httpRequest(nil), s.requests...)
+}
+
+func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var msg struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	session := r.Header.Get("Mcp-Session-Id")
+	s.mu.Lock()
+	s.requests = append(s.requests, httpRequest{
+		Method:        msg.Method,
+		Authorization: r.Header.Get("Authorization"),
+		SessionID:     session,
+		Version:       r.Header.Get("MCP-Protocol-Version"),
+	})
+	expired := s.expired[session]
+	if s.pongs == nil {
+		s.pongs = make(chan pong, 2)
+	}
+	pongs := s.pongs
+	s.mu.Unlock()
+	if expired {
+		http.Error(w, "no such session", http.StatusNotFound)
+		return
+	}
+	if s.reason != "" {
+		s.answerRaw(w, "HTTP/1.1 401 "+s.reason+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		return
+	}
+	if s.redirect != "" {
+		w.Header().Set("Location", s.redirect)
+		w.WriteHeader(http.StatusFound)
+		return
+	}
+	if s.status != 0 {
+		// Echoes the request's headers, as a careless proxy might.
+		http.Error(w, fmt.Sprint(r.Header), s.status)
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer "+testToken {
+		http.Error(w, "bad token", http.StatusUnauthorized)
+		return
+	}
+	if msg.ID == nil {
+		s.notified(w, msg.Method, session)
+		return
+	}
+	if msg.Method != "" && msg.Method != "initialize" && session != "" && !s.isInitialized(session) {
+		http.Error(w, "the session is not initialized", http.StatusBadRequest)
+		return
+	}
+	if msg.Method == "" && s.request != "" {
+		http.Error(w, "answers are refused", http.StatusInternalServerError)
+		return
+	}
+	if msg.Method == "" {
+		pongs <- pong{id: string(msg.ID), empty: compactEqual(msg.Result, "{}")}
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	if msg.Method == "tools/call" && s.called != nil {
+		select {
+		case s.called <- struct{}{}:
+		default:
+		}
+	}
+	if s.hang && msg.Method == "tools/call" {
+		<-r.Context().Done()
+		return
+	}
+	if s.cut != nil && msg.Method == "tools/call" {
+		s.pingThenCut(w, r, pongs)
+		return
+	}
+	if s.flood && msg.Method == "tools/call" {
+		w.Header().Set("Content-Type", "text/event-stream")
+		line := "data: " + strings.Repeat("x", 1024) + "\n"
+		for range floodSize / len(line) {
+			_, _ = fmt.Fprint(w, line)
+		}
+		<-r.Context().Done()
+		return
+	}
+	if s.ping && msg.Method == "tools/call" {
+		s.pingThenAnswer(w, r, msg.ID, pongs)
+		return
+	}
+	result, rpcErr := answer(msg.Method, msg.Params)
+	if s.leak && msg.Method == "tools/call" {
+		result, rpcErr = nil, map[string]any{"code": -32000, "message": "bad token " + r.Header.Get("Authorization")}
+	}
+	if initialized, ok := result.(map[string]any); ok && s.version != "" && msg.Method == "initialize" {
+		initialized["protocolVersion"] = s.version
+	}
+	body, err := json.Marshal(reply(msg.ID, result, rpcErr))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if msg.Method == "initialize" {
+		s.mu.Lock()
+		s.sessions++
+		w.Header().Set("Mcp-Session-Id", fmt.Sprintf("session-%d", s.sessions))
+		s.mu.Unlock()
+	}
+	if s.request != "" && msg.Method == "tools/call" {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":%q}\n\n", s.request)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", body)
+		return
+	}
+	if s.contentType != "" {
+		w.Header().Set("Content-Type", s.contentType)
+		_, _ = w.Write(body)
+		return
+	}
+	if !s.sse {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+		return
+	}
+	eol := s.eol
+	if eol == "" {
+		eol = "\n"
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprint(w, ": comment"+eol+eol)
+	_, _ = fmt.Fprint(w, "event: message"+eol+`data: {"jsonrpc":"2.0","method":"notifications/message","params":{}}`+eol+eol)
+	_, _ = fmt.Fprint(w, "id: 1"+eol+"data: "+string(body)+eol+eol)
+}
+
+// pingThenCut sends a ping and the first line of an event in one write, then waits for the pong and for the client to
+// give up.
+func (s *httpServer) pingThenCut(w http.ResponseWriter, r *http.Request, pongs chan pong) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"id\":\"ping-1\",\"method\":\"ping\"}\n\ndata: {\n")
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	select {
+	case <-pongs:
+		s.cut <- struct{}{}
+	case <-r.Context().Done():
+		return
+	}
+	<-r.Context().Done()
+}
+
+// notified accepts a notification, unless it is the initialized notification of the session to refuse it for.
+func (s *httpServer) notified(w http.ResponseWriter, method, session string) {
+	if method == "notifications/initialized" {
+		if session == s.refuseInitialized {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.mu.Lock()
+		if s.initialized == nil {
+			s.initialized = map[string]bool{}
+		}
+		s.initialized[session] = true
+		s.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *httpServer) isInitialized(session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.initialized[session]
+}
+
+// answerRaw writes response as it is on the connection, for an answer net/http would not write.
+func (s *httpServer) answerRaw(w http.ResponseWriter, response string) {
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = conn.Write([]byte(response))
+}
+
+// pingThenAnswer sends both pings on an event stream and answers the call once both pongs came, or the client gave up.
+func (s *httpServer) pingThenAnswer(w http.ResponseWriter, r *http.Request, id json.RawMessage, pongs chan pong) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	eol := s.eol
+	if eol == "" {
+		eol = "\n"
+	}
+	for _, pingID := range []string{pingStringID, pingNumberID} {
+		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"ping\"}%s%s", pingID, eol, eol)
+	}
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	got := map[string]bool{}
+	for len(got) < 2 {
+		select {
+		case p := <-pongs:
+			got[p.id] = p.empty
+		case <-r.Context().Done():
+			return
+		}
+	}
+	result, rpcErr := pingCallAnswer(got)
+	body, err := json.Marshal(reply(id, result, rpcErr))
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "data: %s%s%s", body, eol, eol)
+}
+
+// startHTTPServer serves s and describes it as a server reached by URL, its token in testTokenEnv.
+func startHTTPServer(t *testing.T, s *httpServer, tools ...string) mcpclient.Server {
+	t.Helper()
+	ts := httptest.NewServer(s)
+	t.Cleanup(ts.Close)
+	t.Setenv(testTokenEnv, testToken)
+	return mcpclient.Server{Name: "remote", Tools: tools, URL: ts.URL + "/mcp", TokenEnv: testTokenEnv}
+}
+
+func TestHTTP_ListsAndCallsTheAllowedTools(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		sse  bool
+		eol  string
+	}{
+		{"JSON", false, ""},
+		{"EventStream", true, "\n"},
+		{"EventStreamWithCRLineEnds", true, "\r"},
+		{"EventStreamWithCRLFLineEnds", true, "\r\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a server reached by URL answering this way, with echo and add allowed
+			server := startHTTPServer(t, &httpServer{sse: tt.sse, eol: tt.eol}, "echo", "add")
+			client := connect(t, discard(), server)
+
+			// When listing the tools and calling echo
+			tools, err := client.Tools(t.Context())
+			if err != nil {
+				t.Fatalf("tools: %v", err)
+			}
+			result, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"hello"}`))
+			if err != nil {
+				t.Fatalf("call: %v", err)
+			}
+
+			// Then echo and add are listed, and echo answers with the text
+			var names []string
+			for _, tool := range tools {
+				names = append(names, tool.Server+"/"+tool.Name)
+			}
+			if diff := cmp.Diff([]string{"remote/echo", "remote/add"}, names); diff != "" {
+				t.Errorf("tools (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]textContent{{Type: "text", Text: "hello"}}, texts(t, result)); diff != "" {
+				t.Errorf("content (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestHTTP_RefusesAToolThatIsNotAllowedWithoutSendingIt(t *testing.T) {
+	// Given a server reached by URL with only echo allowed
+	s := &httpServer{}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	before := s.record()
+
+	// When calling secret
+	_, err := client.Call(t.Context(), "remote", "secret", json.RawMessage(`{}`))
+
+	// Then the call is refused, and the server got nothing after connecting
+	if err == nil || !strings.Contains(err.Error(), `"secret"`) {
+		t.Errorf("call error = %v, want one naming tool secret", err)
+	}
+	if diff := cmp.Diff(before, s.record()); diff != "" {
+		t.Errorf("requests (-before +after the refusal):\n%s", diff)
+	}
+}
+
+func TestHTTP_StartsANewSessionWhenTheServerNoLongerKnowsItsSession(t *testing.T) {
+	// Given a server reached by URL that, after connecting, no longer knows the first session, as after a restart
+	s := &httpServer{}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	s.expire(testSessionID)
+
+	// When calling echo
+	got, err := echo(t, client, "remote", "hello")
+	// Then the call is answered, sent in a second session
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got != "hello" {
+		t.Errorf("echo = %q, want hello", got)
+	}
+	requests := s.record()
+	if last := requests[len(requests)-1]; last.Method != "tools/call" || last.SessionID != "session-2" {
+		t.Errorf("last request = %+v, want a tools/call in session-2", last)
+	}
+}
+
+func TestHTTP_AnswersPingsWithStringAndNumericIDsOnTheEventStreamOfACall(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		eol  string
+	}{
+		{"LFLineEnds", "\n"},
+		{"CRLineEnds", "\r"},
+		{"CRLFLineEnds", "\r\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a server reached by URL that pings the client during a call, with these line ends, and answers it
+			// only once both are answered
+			server := startHTTPServer(t, &httpServer{ping: true, eol: tt.eol}, "echo")
+			server.CallTimeout = margin
+			client := connect(t, discard(), server)
+
+			// When calling echo
+			got, err := echo(t, client, "remote", "x")
+			// Then the call gets the server's answer
+			if err != nil {
+				t.Fatalf("call: %v", err)
+			}
+			if got != "pong" {
+				t.Errorf("answer = %q, want pong", got)
+			}
+		})
+	}
+}
+
+func TestConnect_RefusesAServerThatAnswersWithAnotherProtocolVersion(t *testing.T) {
+	// Given a server reached by URL that answers initialize with an older protocol version
+	server := startHTTPServer(t, &httpServer{version: "2024-11-05"}, "echo")
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+
+	// Then connecting fails naming the server, with the server's version as the detail
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), `"remote"`) {
+		t.Errorf("error = %v, want one naming server remote", err)
+	}
+	var serverErr *mcpclient.ServerError
+	if !errors.As(err, &serverErr) || serverErr.Detail != "2024-11-05" {
+		t.Errorf("error = %#v, want a ServerError with the detail 2024-11-05", err)
+	}
+}
+
+func TestHTTP_SendsTheTokenOnEveryRequestAndTheSessionAfterInitialize(t *testing.T) {
+	// Given a server reached by URL with echo allowed
+	s := &httpServer{}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+
+	// When calling echo
+	if _, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`)); err != nil {
+		t.Fatalf("call: %v", err)
+	}
+
+	// Then every request has the bearer token, and those after initialize the session id and protocol version
+	bearer := "Bearer " + testToken
+	want := []httpRequest{
+		{Method: "initialize", Authorization: bearer},
+		{Method: "notifications/initialized", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+		{Method: "tools/call", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+	}
+	if diff := cmp.Diff(want, s.record()); diff != "" {
+		t.Errorf("requests (-want +got):\n%s", diff)
+	}
+}
+
+func TestHTTP_ARefusedTokenGivesAnErrorNamingTheServerWithoutTheToken(t *testing.T) {
+	// Given a server reached by URL that refuses the token, echoing the request's headers, and a logger to a buffer
+	var logged lockedBuffer
+	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	server := startHTTPServer(t, &httpServer{status: http.StatusUnauthorized}, "echo")
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{server})
+
+	// Then the error names the server and the status, and neither it nor the log has the token
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), `"remote"`) || !strings.Contains(err.Error(), "401") {
+		t.Errorf("error = %v, want one naming server remote and status 401", err)
+	}
+	if strings.Contains(err.Error(), testToken) {
+		t.Errorf("error = %v, has the token", err)
+	}
+	if strings.Contains(logged.String(), testToken) {
+		t.Errorf("log = %q, has the token", logged.String())
+	}
+}
+
+func TestHTTP_ATransportErrorDoesNotCarryCredentialsInTheURL(t *testing.T) {
+	// Given a server reached by a URL with a password in it, where nothing listens
+	ts := httptest.NewServer(http.NotFoundHandler())
+	addr := ts.Listener.Addr().String()
+	ts.Close()
+	server := mcpclient.Server{Name: "remote", Tools: []string{"*"}, URL: "http://user:" + testToken + "@" + addr + "/mcp"}
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+
+	// Then the error names the server but has neither the password nor the URL
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), `"remote"`) {
+		t.Errorf("error = %v, want one naming server remote", err)
+	}
+	if strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), "user:") {
+		t.Errorf("error = %v, has the URL's credentials", err)
+	}
+}
+
+func TestHTTP_AnUnsetTokenVariableGivesAnErrorNamingTheServerAndTheVariable(t *testing.T) {
+	// Given a server reached by URL whose token variable is empty
+	server := startHTTPServer(t, &httpServer{}, "echo")
+	t.Setenv(testTokenEnv, "")
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+
+	// Then the error names the server and the variable
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), `"remote"`) || !strings.Contains(err.Error(), testTokenEnv) {
+		t.Errorf("error = %v, want one naming server remote and %s", err, testTokenEnv)
+	}
+}
+
+func TestHTTP_CloseDuringACallFailsTheCallSayingTheClientClosed(t *testing.T) {
+	// Given a call to a server by URL that never answers it
+	s := &httpServer{hang: true, called: make(chan struct{}, 1)}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	calls := make(chan error, 1)
+	go func() {
+		_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`))
+		calls <- err
+	}()
+	select {
+	case <-s.called:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server did not receive the call")
+	}
+
+	// When closing the client
+	if err := client.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+
+	// Then the call fails saying the client closed
+	select {
+	case err := <-calls:
+		if !errors.Is(err, mcpclient.ErrClosed) {
+			t.Errorf("call error = %v, want one that is ErrClosed", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call did not return after close")
+	}
+}
+
+func TestHTTP_StartsAnotherSessionWhenTheRenewedOnesInitializedNotificationWasRefused(t *testing.T) {
+	// Given a server reached by URL that no longer knows the first session and refuses the second's initialized
+	// notification, and a call that failed for it
+	s := &httpServer{refuseInitialized: "session-2"}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	s.expire(testSessionID)
+	if _, err := echo(t, client, "remote", "first"); err == nil {
+		t.Fatal("the first call succeeded, want it to fail with its renewal")
+	}
+
+	// When calling echo again
+	got, err := echo(t, client, "remote", "hello")
+	// Then the call is answered, sent in a third session
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got != "hello" {
+		t.Errorf("echo = %q, want hello", got)
+	}
+	requests := s.record()
+	if last := requests[len(requests)-1]; last.Method != "tools/call" || last.SessionID != "session-3" {
+		t.Errorf("last request = %+v, want a tools/call in session-3", last)
+	}
+}
