@@ -2,9 +2,10 @@ package oversight_test
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -42,11 +43,7 @@ var statusAt = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 // startedRuns stores one gizmo work item per started run and answers the store and the runs, in order.
 func startedRuns(t *testing.T, n int) (*sqlite.Store, []int64) {
 	t.Helper()
-	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := sqlitetest.Open(t)
 	var runs []int64
 	for i := range n {
 		if _, err := s.InsertWorkItem(t.Context(), factory.WorkItem{

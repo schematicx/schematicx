@@ -3,10 +3,11 @@ package oversight_test
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -115,11 +116,7 @@ func buildWaitingOnTwoReviews(t *testing.T) (*sqlite.Store, int64) {
 // answers the store, the first review's run and the build's run.
 func buildWithTwoReviews(t *testing.T) (*sqlite.Store, int64, int64) {
 	t.Helper()
-	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := sqlitetest.Open(t)
 	at := time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 	if _, err := s.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
