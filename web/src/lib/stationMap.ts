@@ -140,10 +140,23 @@ interface Route {
 interface Bounds {
   bottom: number;
   right: number;
-  left: number;
 }
 
-function route(a: MapCard, b: MapCard, order: (name: string) => number, hasReverse: boolean, bounds: Bounds): Route {
+// In the gap under a row, off the turns (+44, +49) and bottom ends (+40, +60, +75, +90, +110) of the other lines.
+const BACK_LANES = [22, 74];
+const BACK_ENTRIES = [20, 130];
+
+function backRoute(a: MapCard, b: MapCard, rank: number): Route {
+  const { cx: ax } = at(a);
+  const fromLeft = a.x < b.x;
+  const spread = 6 * Math.floor(rank / 2);
+  const lane = a.y + CARD_H + BACK_LANES[rank % 2]! + spread;
+  const offset = BACK_ENTRIES[fromLeft ? rank % 2 : 1 - (rank % 2)]! + (fromLeft ? spread : -spread);
+  const entry = b.x + offset;
+  return { d: `M${ax},${a.y + CARD_H} L${ax},${lane} L${entry},${lane} L${entry},${b.y + CARD_H}`, labelX: Math.round((ax + entry) / 2), labelY: lane };
+}
+
+function route(a: MapCard, b: MapCard, order: (name: string) => number, hasReverse: boolean, backRank: number): Route {
   const mid = (p: number, q: number) => Math.round((p + q) / 2);
   const { cx: ax } = at(a);
   const { cx: bx } = at(b);
@@ -168,15 +181,7 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
       const top = a.y - 40;
       return { d: `M${ax},${a.y} L${ax},${top} L${bx},${top} L${bx},${b.y}`, labelX: mid(ax, bx), labelY: top };
     }
-    const bottom = bounds.bottom + 28;
-    const right = b.col > a.col;
-    const side = right ? bounds.right + 40 : bounds.left - 40;
-    const entry = right ? b.x + CARD_W : b.x;
-    return {
-      d: `M${ax},${a.y + CARD_H} L${ax},${bottom} L${side},${bottom} L${side},${y} L${entry},${y}`,
-      labelX: mid(ax, side),
-      labelY: bottom,
-    };
+    return backRoute(a, b, backRank);
   }
   if (b.row > a.row) {
     const turn = a.y + CARD_H + 44;
@@ -209,7 +214,7 @@ const sameSpot = (card: MapCard, liveCard: MapCard | undefined) => liveCard !== 
 
 interface ArrowContext {
   byName: Map<string, MapCard>; rects: Rect[]; rectOf: (name: string) => Rect; moved: Set<string>; savedShape: (from: string, to: string) => LineShape | undefined;
-  liveArrows: Map<string, MapArrow> | null; liveCards: Map<string, MapCard> | null; grouped: Map<string, unknown>; order: (name: string) => number; bounds: Bounds; openCount: Map<string, number>;
+  liveArrows: Map<string, MapArrow> | null; liveCards: Map<string, MapCard> | null; grouped: Map<string, unknown>; order: (name: string) => number; backRank: (from: string, to: string) => number; openCount: Map<string, number>;
 }
 
 function openEndRoute(source: MapCard, index: number): Route {
@@ -230,7 +235,7 @@ function arrowRoute(from: string, to: string, ctx: ArrowContext): Route {
   if (kept && !shaped && sameSpot(ctx.byName.get(from)!, ctx.liveCards!.get(from)) && sameSpot(target, ctx.liveCards!.get(to))) return { d: kept.d, labelX: kept.labelX, labelY: kept.labelY };
   if (shaped) return elbowLine(from, to, ctx.rectOf(from), ctx.rectOf(to), ctx.rects, shape, ctx.grouped.has(pairKey(to, from)));
   if (ctx.liveArrows) return elbow(ctx.byName.get(from)!, target);
-  return route(ctx.byName.get(from)!, target, ctx.order, ctx.grouped.has(pairKey(to, from)), ctx.bounds);
+  return route(ctx.byName.get(from)!, target, ctx.order, ctx.grouped.has(pairKey(to, from)), ctx.backRank(from, to));
 }
 
 /**
@@ -266,9 +271,7 @@ export function stationMap(stations: StationInfo[], edges: StationEdge[], final:
   const boundsOf = (list: MapCard[]): Bounds => ({
     bottom: Math.max(...list.map((c) => c.y + CARD_H)),
     right: Math.max(...list.map((c) => c.x + CARD_W)),
-    left: Math.min(...list.map((c) => c.x)),
   });
-  const bounds = boundsOf(autoCards);
   const saved = layout;
   const moved = new Set<string>();
   const cards = autoCards.map((card) => {
@@ -297,7 +300,20 @@ export function stationMap(stations: StationInfo[], edges: StationEdge[], final:
     if (e.outcome && !entry.outcomes.includes(e.outcome)) entry.outcomes.push(e.outcome);
     grouped.set(key, entry);
   }
-  const ctx: ArrowContext = { byName, rects, rectOf: (name) => rects[cards.findIndex((c) => c.name === name)]!, moved, savedShape, liveArrows, liveCards, grouped, order, bounds, openCount: new Map() };
+  const autoByName = new Map(autoCards.map((c) => [c.name, c]));
+  const isBack = (from: string, to: string) => {
+    const a = autoByName.get(from);
+    const b = autoByName.get(to);
+    return a !== undefined && b !== undefined && a.row === b.row && a.col !== b.col && order(to) <= order(from);
+  };
+  const backRank = (from: string, to: string) => {
+    const b = autoByName.get(to)!;
+    const a = autoByName.get(from)!;
+    const gap = (name: string) => Math.abs(autoByName.get(name)!.col - b.col);
+    const sameSide = [...grouped.values()].filter((g) => g.to === to && isBack(g.from, to) && autoByName.get(g.from)!.col < b.col === a.col < b.col);
+    return sameSide.filter((g) => gap(g.from) < gap(from)).length;
+  };
+  const ctx: ArrowContext = { byName, rects, rectOf: (name) => rects[cards.findIndex((c) => c.name === name)]!, moved, savedShape, liveArrows, liveCards, grouped, order, backRank, openCount: new Map() };
   const arrows: MapArrow[] = [...grouped.values()].map(({ from, to, outcomes }) => ({ from, to, outcomes, label: outcomes.length > 0 ? outcomes.join(" · ") : null, ...arrowRoute(from, to, ctx) }));
 
   return { cards, arrows, width: finalBounds.right + 170, height: finalBounds.bottom + 150 };
