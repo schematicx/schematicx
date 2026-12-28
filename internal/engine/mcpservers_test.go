@@ -24,7 +24,6 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/mcpclient"
-	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // toolServerArg as the first argument makes the test binary a small MCP server offering describe_services and
@@ -231,12 +230,13 @@ func (s toolServer) pid(t *testing.T) string {
 
 // withServer configures the MCP server name on f's engine, and its Work to keep the servers' access from the agents as
 // the binary's does, and names tools of it at f's station.
-func withServer(f fixture, name string, server config.MCPServer, tools ...string) {
+func withServer(t *testing.T, f fixture, name string, server config.MCPServer, tools ...string) {
+	t.Helper()
 	if f.engine.MCPServers == nil {
 		f.engine.MCPServers = map[string]config.MCPServer{}
 	}
 	f.engine.MCPServers[name] = server
-	hideServersAccess(f)
+	hideServersAccess(t, f)
 	f.engine.ToolServers = connector{}
 	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	for _, tool := range tools {
@@ -252,7 +252,7 @@ func programServer(t *testing.T, f fixture, mode string, tools ...string) toolSe
 		t.Fatal(err)
 	}
 	record := t.TempDir()
-	withServer(f, "aws", config.MCPServer{Command: []string{self, toolServerArg, record, mode}, Env: []string{serverSecretEnv}},
+	withServer(t, f, "aws", config.MCPServer{Command: []string{self, toolServerArg, record, mode}, Env: []string{serverSecretEnv}},
 		tools...)
 	return toolServer{record: record}
 }
@@ -263,7 +263,7 @@ func urlServer(t *testing.T, f fixture, name string, tools ...string) toolServer
 	record := t.TempDir()
 	server := httptest.NewServer(httpToolServer{record: record})
 	t.Cleanup(server.Close)
-	withServer(f, name, config.MCPServer{URL: server.URL, TokenEnv: serverTokenEnv}, tools...)
+	withServer(t, f, name, config.MCPServer{URL: server.URL, TokenEnv: serverTokenEnv}, tools...)
 	return toolServer{record: record}
 }
 
@@ -566,7 +566,7 @@ func TestRunOnce_LeavesAProxyVariableAServerIsGivenToTheAgent(t *testing.T) {
 	aws := f.engine.MCPServers["aws"]
 	aws.Env = append(aws.Env, "HTTPS_PROXY")
 	f.engine.MCPServers["aws"] = aws
-	hideServersAccess(f)
+	hideServersAccess(t, f)
 	env := filepath.Join(t.TempDir(), "env")
 	fakeClaude(t, f.engine, "env > '"+env+"'\ntool aws__describe_services '{}' '"+env+".answer'")
 
@@ -661,7 +661,7 @@ func TestRunOnce_FailsTheRunBeforeTheAgentStartsWhenTheServerCannotBeReached(t *
 
 			// Given a station naming a tool of the server, and a claude that counts its calls
 			f := newFixture(t, "")
-			withServer(f, "aws", tt.server, "describe_services")
+			withServer(t, f, "aws", tt.server, "describe_services")
 			calls := claudeCalls(t, f.engine)
 
 			// When the engine runs once
@@ -797,6 +797,7 @@ func TestRunOnce_StoresAServersToolCallAsServerSlashTool(t *testing.T) {
 	}
 }
 
-func hideServersAccess(f fixture) {
-	f.engine.Work.(*runner.Work).HiddenEnvs = config.Config{MCPServers: f.engine.MCPServers}.HiddenEnvs()
+func hideServersAccess(t *testing.T, f fixture) {
+	t.Helper()
+	workOf(t, f.engine).HiddenEnvs = config.Config{MCPServers: f.engine.MCPServers}.HiddenEnvs()
 }
