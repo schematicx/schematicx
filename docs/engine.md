@@ -230,17 +230,17 @@ which `cmd/schematicx` fills in:
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
 - `Remote` (`internal/run/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
-  hooks see the agent's code, as the work item's branch, refusing any other branch; and `git fetch` from origin.
-  `gitremote.Git` (`internal/gitremote`) is the one that runs git.
+  hooks see the agent's code, as the work item's branch, refusing any other branch; `git fetch` from origin; and the
+  branch origin's HEAD points at, with `git ls-remote`. `gitremote.Git` (`internal/gitremote`) is the one that runs git.
 
 `internal/run` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
 requests (`internal/run/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets
 the fetch it runs before making a work item's new branch as a function in `Folders.Fetch`, set from `Remote`, and
 passes it to `worktree.Add`; it knows no GitHub, and without a `Fetch` it makes no new branch. Nothing clones.
 
-Two calls still reach origin outside these interfaces: `worktree.DefaultBranch` (`internal/worktree/branch.go`) asks
-origin for its HEAD with `git ls-remote`, and `internal/factoryedit` fetches, pushes and lists origin's branches itself
-to save a factory by pull request.
+Opening a pull request takes its base from `Remote`'s `DefaultBranch`. To save a factory by pull request,
+`internal/factoryedit` fetches, pushes and lists origin's branches through `gitremote.Git` too, and reads the default
+branch from GitHub.
 
 ## Reviews
 
