@@ -30,27 +30,29 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) == 3 && os.Args[1] == connectArg {
-		printServerEnvironment(os.Args[2])
+		if err := printServerEnvironment(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
 
-func printServerEnvironment(record string) {
+func printServerEnvironment(record string) error {
 	ctx := context.Background()
 	server := mcpclient.Server{Name: "test", Tools: []string{"env"}, Command: []string{os.Args[0], serverArg, record, "normal"}}
 	client, err := mcpclient.Connect(ctx, discard(), []mcpclient.Server{server})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return err
 	}
 	defer func() { _ = client.Close() }()
 	result, err := client.Call(ctx, "test", "env", json.RawMessage(`{}`))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return err
 	}
 	fmt.Println(string(result.Content))
+	return nil
 }
 
 // testServer describes the test MCP server as a program, recording what it receives to the returned file.
@@ -246,7 +248,6 @@ func TestCall_AnswersAProgramsPingsWithStringAndNumericIDsDuringACall(t *testing
 
 	// When calling echo on it
 	got, err := echo(t, client, "pinging", "x")
-
 	// Then the call gets the program's answer
 	if err != nil {
 		t.Fatalf("call: %v", err)
@@ -329,7 +330,7 @@ func TestConnect_GivesAProgramNoVariableOfAParentWithoutAnyItNeedsToStart(t *tes
 	// Given a parent process whose only variable is a secret, which names no variable for the program
 	const secret = "MCPCLIENT_TEST_SECRET=parent-s3cret"
 	record := filepath.Join(t.TempDir(), "received.jsonl")
-	parent := exec.CommandContext(t.Context(), os.Args[0], connectArg, record)
+	parent := exec.CommandContext(t.Context(), os.Args[0], connectArg, record) //nolint:gosec // the test binary itself
 	parent.Env = []string{secret}
 
 	// When it connects to the test server and has it print its environment

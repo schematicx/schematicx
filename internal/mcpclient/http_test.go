@@ -141,8 +141,8 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.leak && msg.Method == "tools/call" {
 		result, rpcErr = nil, map[string]any{"code": -32000, "message": "bad token " + r.Header.Get("Authorization")}
 	}
-	if s.version != "" && msg.Method == "initialize" {
-		result.(map[string]any)["protocolVersion"] = s.version
+	if initialized, ok := result.(map[string]any); ok && s.version != "" && msg.Method == "initialize" {
+		initialized["protocolVersion"] = s.version
 	}
 	body, err := json.Marshal(reply(msg.ID, result, rpcErr))
 	if err != nil {
@@ -172,7 +172,9 @@ func (s *httpServer) pingThenAnswer(w http.ResponseWriter, r *http.Request, id j
 	for _, pingID := range []string{pingStringID, pingNumberID} {
 		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"ping\"}\n\n", pingID)
 	}
-	w.(http.Flusher).Flush()
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
 	got := map[string]bool{}
 	for len(got) < 2 {
 		select {
@@ -260,7 +262,6 @@ func TestHTTP_StartsANewSessionWhenTheServerNoLongerKnowsItsSession(t *testing.T
 
 	// When calling echo
 	got, err := echo(t, client, "remote", "hello")
-
 	// Then the call is answered, sent in a second session
 	if err != nil {
 		t.Fatalf("call: %v", err)
@@ -282,7 +283,6 @@ func TestHTTP_AnswersPingsWithStringAndNumericIDsOnTheEventStreamOfACall(t *test
 
 	// When calling echo
 	got, err := echo(t, client, "remote", "x")
-
 	// Then the call gets the server's answer
 	if err != nil {
 		t.Fatalf("call: %v", err)

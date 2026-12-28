@@ -92,7 +92,7 @@ func startProgram(ctx context.Context, log *slog.Logger, s Server) (*program, er
 		defer p.stderr.Done()
 		p.logStderr(stderr)
 	}()
-	go p.read(stdout)
+	go p.read(ctx, stdout)
 	return p, nil
 }
 
@@ -121,14 +121,15 @@ func (p *program) logStderr(stderr io.Reader) {
 	}
 }
 
-// read hands each response on stdout to the request waiting for it, until stdout ends.
-func (p *program) read(stdout io.Reader) {
+// read hands each response on stdout to the request waiting for it, until stdout ends. Answers to the program's own
+// requests are given up on when ctx ends.
+func (p *program) read(ctx context.Context, stdout io.Reader) {
 	defer close(p.reading)
 	lines := bufio.NewReader(stdout)
 	for {
 		line, err := lines.ReadBytes('\n')
 		if len(line) > 0 {
-			p.handle(line)
+			p.handle(ctx, line)
 		}
 		if err != nil {
 			p.stop(ErrServerStopped)
@@ -137,7 +138,7 @@ func (p *program) read(stdout io.Reader) {
 	}
 }
 
-func (p *program) handle(line []byte) {
+func (p *program) handle(ctx context.Context, line []byte) {
 	var msg rpcMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
 		p.log.Warn("mcp server wrote a line that is not JSON-RPC", "server", p.name)
@@ -146,7 +147,7 @@ func (p *program) handle(line []byte) {
 	if msg.isRequest() {
 		// Answered aside, so that reading stdout goes on while the program is slow to read its stdin.
 		go func() {
-			if err := p.write(context.Background(), answer(msg)); err != nil {
+			if err := p.write(ctx, answer(msg)); err != nil {
 				p.log.Warn("mcp server: answer its request", "server", p.name, "method", msg.Method, "error", err)
 			}
 		}()
