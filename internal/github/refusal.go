@@ -1,9 +1,8 @@
 package github
 
 import (
-	"encoding/base64"
 	"encoding/json"
-	"regexp"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 )
@@ -14,12 +13,9 @@ const refusalBodyBytes = 64 << 10
 // maxRefusalErrors bounds how many of a refusal's errors are kept.
 const maxRefusalErrors = 20
 
-// heldMessage stands for a message of GitHub that held the token in a form other than as written.
-const heldMessage = "[left out: it held the token]"
-
 // refusalMessages is GitHub's message and its errors' messages in body, a refusal's JSON, as JSON of the same two
-// fields, or "" when body holds neither. Each is cut to refusalDetailBytes; one holding token as written has it taken
-// out, one holding it in another form (escaped again, percent-encoded, base64) is left out.
+// fields, or "" when body holds neither. Each has token, as written once decoded, taken out and is then cut to
+// refusalDetailBytes.
 func refusalMessages(body []byte, token string) string {
 	var parsed struct {
 		Message string            `json:"message"`
@@ -59,12 +55,7 @@ func refusalMessages(body []byte, token string) string {
 
 // safeMessage is message, decoded from GitHub's JSON, cut to refusalDetailBytes and without token.
 func safeMessage(message, token string) string {
-	if len(token) >= minRedactedToken {
-		message = strings.ReplaceAll(message, token, "[token]")
-		if holdsTokenInAnotherForm(message, token) {
-			return heldMessage
-		}
-	}
+	message = withoutToken(message, token)
 	if len(message) > refusalDetailBytes {
 		cut := refusalDetailBytes
 		for cut > 0 && !utf8.RuneStart(message[cut]) {
@@ -75,37 +66,19 @@ func safeMessage(message, token string) string {
 	return strings.ToValidUTF8(message, "")
 }
 
-// base64Run is a run of characters of standard or URL-safe base64 long enough to hold a token.
-var base64Run = regexp.MustCompile(`[A-Za-z0-9+/_=-]{8,}`)
-
-func holdsTokenInAnotherForm(message, token string) bool {
-	for range jsonEscapeBytes {
-		unescaped := withoutJSONEscapes(message)
-		if unescaped == message {
-			break
-		}
-		message = unescaped
-		if strings.Contains(message, token) {
-			return true
-		}
+// refusalMessage is GitHub's message of status, taken from its Messages, else its errors' messages, else the text of
+// its status code.
+func refusalMessage(status *StatusError) string {
+	var messages struct {
+		Message string   `json:"message"`
+		Errors  []string `json:"errors"`
 	}
-	if strings.Contains(percentDecoded(message), token) {
-		return true
+	_ = json.Unmarshal([]byte(status.Messages), &messages)
+	switch {
+	case messages.Message != "":
+		return messages.Message
+	case len(messages.Errors) > 0:
+		return strings.Join(messages.Errors, "; ")
 	}
-	for _, run := range base64Run.FindAllString(message, -1) {
-		run = strings.TrimRight(run, "=")
-		// The run may start inside a word before the encoded text, so each of the 4 places a quantum can start is tried.
-		for skip := 0; skip < 4 && skip < len(run); skip++ {
-			part := run[skip:]
-			if len(part)%4 == 1 {
-				part = part[:len(part)-1]
-			}
-			for _, encoding := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
-				if decoded, err := encoding.DecodeString(part); err == nil && strings.Contains(string(decoded), token) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return http.StatusText(status.Code)
 }

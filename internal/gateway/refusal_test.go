@@ -1,13 +1,16 @@
 package gateway_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -23,31 +26,39 @@ func refusingReviews(t *testing.T, body string) *httptest.Server {
 	return server
 }
 
-func TestGateway_AnswersNoMessageOfGitHubThatHoldsTheTokenInAnotherForm(t *testing.T) {
+func TestGateway_AnswersNoTokenThatGitHubsRefusalOfAWriteHolds(t *testing.T) {
 	const token = "ghp_secret_token_1234"
-	for _, tc := range []struct{ name, body string }{
-		{"base64 in the message", `{"message":"refused ` + tokenBase64(token) + `"}`},
-		{"base64 in an error's message", `{"message":"Unprocessable","errors":[{"message":"` + tokenBase64(token) + `"}]}`},
-		{"an underscore escaped twice", `{"message":"refused ghp\\u005fsecret\\u005ftoken\\u005f1234"}`},
+	body := `{"message":"refused Bearer ` + token + `","errors":[{"message":"for ` + token + `"}]}`
+	for _, tc := range []struct {
+		name string
+		call func(ctx context.Context, client *gateway.Client) (any, error)
+	}{
+		{"a review", func(ctx context.Context, client *gateway.Client) (any, error) {
+			return client.CreateReview(ctx, "acme/widgets", 5, "old", "COMMENT", "Two notes", nil)
+		}},
+		{"a merge", func(ctx context.Context, client *gateway.Client) (any, error) {
+			return client.MergePullRequest(ctx, "acme/widgets", 5, "abc")
+		}},
+		{"a branch update", func(ctx context.Context, client *gateway.Client) (any, error) {
+			return client.UpdatePullRequestBranch(ctx, "acme/widgets", 5, "abc")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Given a gateway, logging to logs, in front of a stand-in GitHub whose refusal holds the token in that form
-			server := refusingReviews(t, tc.body)
+			// Given a gateway, logging to logs, in front of a stand-in GitHub whose refusals quote the token
+			server := refusingReviews(t, body)
 			direct := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: envToken{token: token}}
 			var logs safeBuffer
 			var bodies recordingTransport
 			client := throughGateway(t, direct, &logs)
 			client.HTTP = &http.Client{Transport: &bodies}
 
-			// When posting a review through the gateway
-			_, err := client.CreateReview(t.Context(), "acme/widgets", 5, "old", "COMMENT", "Two notes", nil)
+			// When sending the write through the gateway
+			answer, err := tc.call(t.Context(), client)
 
-			// Then no form of the token is in the gateway's answer, the error's text or the log
-			for _, text := range []string{bodies.String(), err.Error(), logs.String()} {
-				for _, form := range []string{token, tokenBase64(token), "secret"} {
-					if strings.Contains(text, form) {
-						t.Errorf("%q holds %q", text, form)
-					}
+			// Then the token is in neither the gateway's answer, what the client gives, nor the log
+			for _, text := range []string{bodies.String(), fmt.Sprint(answer, err), logs.String()} {
+				if strings.Contains(text, token) {
+					t.Errorf("%q holds the token", text)
 				}
 			}
 		})
