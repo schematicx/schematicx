@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/process"
@@ -60,6 +59,12 @@ func (e *PrepareError) Error() string {
 
 func (e *PrepareError) Unwrap() error { return e.Err }
 
+// Prepared is what was at the run's worktree before Prepare, for Discard. Unknown counts as there, so a discard never
+// deletes what may not be Prepare's own.
+type Prepared struct {
+	BranchExisted, WorktreeExisted bool
+}
+
 // ErrNoClone is the error of a request whose repo has no clone.
 var ErrNoClone = errors.New("no clone of the repo")
 
@@ -75,9 +80,9 @@ func (f *Folders) runLog(req FolderRequest) *slog.Logger {
 }
 
 func (f *Folders) clone(repo string) (string, bool) {
-	for name, path := range f.Clones {
-		if strings.EqualFold(name, repo) {
-			return path, true
+	for _, c := range f.Clones {
+		if strings.EqualFold(c.Repo, repo) {
+			return c.Path, true
 		}
 	}
 	return "", false
@@ -98,12 +103,12 @@ func (f *Folders) Exists(ref string, spawnRunID int64) bool {
 }
 
 // Prepare checks req.Branch out at the run's worktree under ctx, clearing a leftover folder at its path first, and
-// gives the addition to pass to Discard. A spawn's checkout is prepared as prepareSpawn says. A failed add is undone
+// gives what was there before, to pass to Discard. A spawn's checkout is prepared as prepareSpawn says. A failed add is undone
 // unless the clone was busy. Its error is a *PrepareError, or ErrNoClone.
-func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (worktree.Addition, error) {
+func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, error) {
 	clone, ok := f.clone(req.Repo)
 	if !ok {
-		return worktree.Addition{}, fmt.Errorf("prepare worktree of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
+		return Prepared{}, fmt.Errorf("prepare worktree of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
 	}
 	log := f.runLog(req)
 	if req.SpawnRunID != 0 {
@@ -116,25 +121,35 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (worktree.Addi
 	}
 	if err := clearWorktreePath(ctx, clone, worktreeDir, log); err != nil {
 		log.Error("clear worktree path", "err", err)
-		return worktree.Addition{}, &PrepareError{Step: StepClear, FirstLine: worktree.FirstLine("", err), Err: err}
+		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: worktree.FirstLine("", err), Err: err}
 	}
-	added := worktree.Addition{
-		Clone: clone, Branch: req.Branch, Worktree: worktreeDir, BranchExisted: branchExisted,
-		WorktreeExisted: worktree.Occupied(worktreeDir),
-	}
+	prepared := Prepared{BranchExisted: branchExisted, WorktreeExisted: worktree.Occupied(worktreeDir)}
 	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
 		if !errors.Is(err, worktree.ErrCloneBusy) {
-			f.revertAdd(ctx, added, log)
+			f.revertAdd(ctx, f.addition(clone, req, prepared), log)
 		}
-		return worktree.Addition{}, &PrepareError{Step: StepAdd, FirstLine: worktree.FirstLine(out, err), Err: err}
+		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: worktree.FirstLine(out, err), Err: err}
 	}
-	return added, nil
+	return prepared, nil
 }
 
-// Discard undoes the addition Prepare gave for req: the worktree and the branch it made, unless they were there before.
-func (f *Folders) Discard(ctx context.Context, req FolderRequest, added worktree.Addition) {
-	f.revertAdd(ctx, added, f.runLog(req))
+// Discard undoes what Prepare did for req: the worktree and the branch it made, unless prepared says they were there.
+func (f *Folders) Discard(ctx context.Context, req FolderRequest, prepared Prepared) {
+	log := f.runLog(req)
+	clone, ok := f.clone(req.Repo)
+	if !ok {
+		log.Error("discard worktree", "err", "no clone of "+req.Repo+" is in the config")
+		return
+	}
+	f.revertAdd(ctx, f.addition(clone, req, prepared), log)
+}
+
+func (f *Folders) addition(clone string, req FolderRequest, prepared Prepared) worktree.Addition {
+	return worktree.Addition{
+		Clone: clone, Branch: req.Branch, Worktree: f.Path(req.Ref, req.SpawnRunID),
+		BranchExisted: prepared.BranchExisted, WorktreeExisted: prepared.WorktreeExisted,
+	}
 }
 
 // Release ends the run's use of its worktree: it kills the processes working in it and keeps it when keepWork, or else
@@ -182,15 +197,9 @@ func (f *Folders) RemoveMerged(ctx context.Context, repo, ref string, spawnRunID
 
 // Prune removes each clone's records of worktrees whose folders are gone, logging a clone it fails in.
 func (f *Folders) Prune(ctx context.Context) {
-	names := make([]string, 0, len(f.Clones))
-	for name := range f.Clones {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		clone := f.Clones[name]
-		if out, err := worktree.Prune(ctx, clone); err != nil {
-			f.logger().Error("prune worktrees", "clone", clone, "err", err, "output", out)
+	for _, c := range f.Clones {
+		if out, err := worktree.Prune(ctx, c.Path); err != nil {
+			f.logger().Error("prune worktrees", "clone", c.Path, "err", err, "output", out)
 		}
 	}
 }

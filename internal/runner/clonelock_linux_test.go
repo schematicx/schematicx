@@ -100,7 +100,7 @@ func TestKillRunProcesses_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	// Given a sleep in a run's kept worktree, in a clone whose git calls a spawn holds
 	home := t.TempDir()
 	clone, release, exited, status := heldCloneWithSleep(t, home)
-	f := &runner.Folders{Home: home, Clones: map[string]string{"o/r": clone}, WorktreeRemoveLimit: time.Minute}
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: time.Minute}
 
 	// When the run's processes are killed
 	done := make(chan struct{})
@@ -119,7 +119,7 @@ func TestRemoveRunWorktree_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	// Given a sleep in a run's worktree, in a clone whose git calls a spawn holds
 	home := t.TempDir()
 	clone, release, exited, status := heldCloneWithSleep(t, home)
-	f := &runner.Folders{Home: home, Clones: map[string]string{"o/r": clone}, WorktreeRemoveLimit: time.Minute}
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: time.Minute}
 
 	// When the run's worktree is removed
 	done := make(chan struct{})

@@ -34,7 +34,7 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 		t.Fatalf("lock clone: %v", err)
 	}
 	t.Cleanup(unlock)
-	f := &runner.Folders{Home: home, Clones: map[string]string{"o/r": clone}, WorktreeRemoveLimit: 2 * time.Second}
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 2 * time.Second}
 
 	// When the run's worktree is removed
 	f.Release(ctx, runner.FolderRequest{Repo: "o/r", Ref: "G-3", RunID: 1}, false)

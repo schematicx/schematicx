@@ -45,8 +45,8 @@ func openTmpRoot(home string) (*os.Root, error) {
 type Folders struct {
 	// Home is the engine's home folder; a run's temporary folder is <Home>/tmp/<run number>.
 	Home string
-	// Clones maps each repo's owner/repo, matched case-insensitively, to the path of its clone.
-	Clones map[string]string
+	// Clones are the repos' clones, in the config's order; the first whose Repo matches is used.
+	Clones []Clone
 	// WorktreeRemoveLimit bounds each git step of removing a worktree and the wait for its clone's lock; it must be
 	// positive.
 	WorktreeRemoveLimit time.Duration
@@ -54,6 +54,14 @@ type Folders struct {
 	Logger *slog.Logger
 	// RemoveTree removes a folder directly under <home>/tmp; nil means RemoveTmpDir.
 	RemoveTree func(home, dir string) error
+}
+
+// Clone is the clone of one repo.
+type Clone struct {
+	// Repo is the repo's owner/repo, matched case-insensitively.
+	Repo string
+	// Path is the clone's folder.
+	Path string
 }
 
 // RemoveTmpDir removes dir, which must be a direct child of <home>/tmp, with all it holds, read-only folders

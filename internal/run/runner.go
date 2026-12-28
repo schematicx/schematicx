@@ -1485,7 +1485,7 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	}
 	folders := r.workFolders()
 	req := runner.FolderRequest{Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade}
-	added, err := folders.Prepare(runCtx, req)
+	prepared, err := folders.Prepare(runCtx, req)
 	if err != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil
@@ -1499,7 +1499,7 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	if !branchMade {
 		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
 			// An unrecorded branch would refuse every retry, so it goes with its worktree.
-			folders.Discard(ctx, req, added)
+			folders.Discard(ctx, req, prepared)
 			return "", err
 		}
 	}
@@ -1733,8 +1733,8 @@ type folders interface {
 	RemoveLeftovers()
 	Path(ref string, spawnRunID int64) string
 	Exists(ref string, spawnRunID int64) bool
-	Prepare(ctx context.Context, req runner.FolderRequest) (worktree.Addition, error)
-	Discard(ctx context.Context, req runner.FolderRequest, added worktree.Addition)
+	Prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error)
+	Discard(ctx context.Context, req runner.FolderRequest, prepared runner.Prepared)
 	Release(ctx context.Context, req runner.FolderRequest, keepWork bool)
 	Remove(ctx context.Context, repo, ref string, spawnRunID int64)
 	RemoveMerged(ctx context.Context, repo, ref string, spawnRunID int64)
@@ -1745,9 +1745,9 @@ func (r *Runner) workFolders() folders {
 	if r.folders != nil {
 		return r.folders
 	}
-	clones := make(map[string]string, len(r.Repos))
+	clones := make([]runner.Clone, 0, len(r.Repos))
 	for _, repo := range r.Repos {
-		clones[repo.GitHub] = repo.Path
+		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
 	}
 	return &runner.Folders{
 		Home: r.Home, Clones: clones, WorktreeRemoveLimit: r.worktreeRemoveLimit(), Logger: r.Logger,

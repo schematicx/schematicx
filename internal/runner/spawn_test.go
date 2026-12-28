@@ -32,14 +32,14 @@ var commitArgs = []string{
 func TestPrepare_StartsAWritingSpawnsBranchAtTheHeadOfItsSpawnersWorktree(t *testing.T) {
 	t.Parallel()
 
-	// Given the work item's worktree one commit ahead of its branch's start
+	// Given the work item's worktree detached one commit ahead of its branch's head
 	clone, home := t.TempDir(), t.TempDir()
 	mainLine := filepath.Join(home, "worktrees", "G-5")
 	gitIn(t, clone, []string{"init", "--quiet"}, append(commitArgs, "init"),
 		[]string{"worktree", "add", "--quiet", "-b", "schematicx/G-5-work", mainLine})
-	spawnerHead := gitIn(t, mainLine, append(commitArgs, "uncommitted to the branch's start"),
-		[]string{"rev-parse", "HEAD"})
-	f := &runner.Folders{Home: home, Clones: map[string]string{"o/r": clone}, WorktreeRemoveLimit: 5 * time.Second}
+	spawnerHead := gitIn(t, mainLine, []string{"checkout", "--quiet", "--detach"},
+		append(commitArgs, "not on the branch"), []string{"rev-parse", "HEAD"})
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 5 * time.Second}
 	branch := worktree.SpawnBranchFor("G-5", "implement", 1)
 
 	// When a writing spawn of the main line is prepared
@@ -60,11 +60,13 @@ func TestPrepare_StartsAWritingSpawnsBranchAtTheHeadOfItsSpawnersWorktree(t *tes
 func TestPrepare_DetachesASpawnAtTheWorkItemsBranchWhenItsSpawnersWorktreeIsGone(t *testing.T) {
 	t.Parallel()
 
-	// Given a clone with the work item's branch and no worktree of the spawner, a spawn of run 3
+	// Given the work item's branch behind both the clone's HEAD and the main-line worktree, and no worktree of spawn 3
 	clone, home := t.TempDir(), t.TempDir()
 	branchHead := gitIn(t, clone, []string{"init", "--quiet"}, append(commitArgs, "init"),
 		[]string{"branch", "schematicx/G-6-work"}, []string{"rev-parse", "HEAD"})
-	f := &runner.Folders{Home: home, Clones: map[string]string{"o/r": clone}, WorktreeRemoveLimit: 5 * time.Second}
+	gitIn(t, clone, append(commitArgs, "not on the branch"),
+		[]string{"worktree", "add", "--quiet", "--detach", filepath.Join(home, "worktrees", "G-6")})
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 5 * time.Second}
 
 	// When a reading spawn of that spawn is prepared
 	_, err := f.Prepare(t.Context(), runner.FolderRequest{Repo: "o/r", Ref: "G-6", RunID: 9, SpawnRunID: 9, SourceSpawnRunID: 3})
@@ -87,7 +89,7 @@ func TestPrepare_RefusesASpawnWhenNeitherItsSpawnersWorktreeNorTheWorkItemsBranc
 	// Given a clone with no branch of the work item and no spawner's worktree
 	clone, home := t.TempDir(), t.TempDir()
 	gitIn(t, clone, []string{"init", "--quiet"}, append(commitArgs, "init"))
-	f := &runner.Folders{Home: home, Clones: map[string]string{"o/r": clone}, WorktreeRemoveLimit: 5 * time.Second}
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 5 * time.Second}
 
 	// When a spawn is prepared
 	_, err := f.Prepare(t.Context(), runner.FolderRequest{Repo: "o/r", Ref: "G-8", RunID: 4, SpawnRunID: 4})
