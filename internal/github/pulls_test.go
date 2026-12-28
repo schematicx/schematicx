@@ -763,7 +763,12 @@ func TestMergePullRequest_AnswersARefusalWithGitHubsStatusAndMessage(t *testing.
 			"head moved", http.StatusConflict, `{"message":"Head branch was modified. Review and try the merge again."}`,
 			github.MergeAnswer{Status: 409, Message: "Head branch was modified. Review and try the merge again."},
 		},
-		{"no JSON", http.StatusBadGateway, "bad gateway", github.MergeAnswer{Status: 502, Message: "bad gateway"}},
+		{
+			"long and quoted", http.StatusMethodNotAllowed,
+			`{"message":"Branch \"main\" is protected","errors":[` + strings.Repeat(`{"code":"custom"},`, 40) + `{}]}`,
+			github.MergeAnswer{Status: 405, Message: `Branch "main" is protected`},
+		},
+		{"no JSON", http.StatusBadGateway, "bad gateway", github.MergeAnswer{Status: 502, Message: "Bad Gateway"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

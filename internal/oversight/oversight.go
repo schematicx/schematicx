@@ -82,7 +82,7 @@ type Engine interface {
 	ActiveRuns() []int64
 }
 
-// Pulls reads a pull request and the checks on a commit from GitHub; *github.Client is one.
+// Pulls reads a pull request and the checks on a commit from GitHub; *gateway.Client is one.
 type Pulls interface {
 	PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error)
 	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)

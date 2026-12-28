@@ -81,8 +81,16 @@ func (s EnvToken) Token(context.Context) (string, error) {
 			return strings.TrimSpace(v), nil
 		}
 	}
-	return "", fmt.Errorf("no GitHub token: %s is unset or blank", s.Name)
+	return "", &TokenSourceError{Text: fmt.Sprintf("no GitHub token: %s is unset or blank", s.Name)}
 }
+
+// TokenSourceError is an identity's token source giving no token. Its text names the variable, or the program and its
+// exit status, and never holds a token.
+type TokenSourceError struct {
+	Text string
+}
+
+func (e *TokenSourceError) Error() string { return e.Text }
 
 // GHAuthToken returns a func running `<gh> auth token`, where gh is the gh binary's name or path.
 func GHAuthToken(gh string) func(ctx context.Context) ([]byte, error) {
@@ -156,7 +164,7 @@ func (s *CommandToken) now() time.Time {
 
 func (s *CommandToken) run(ctx context.Context) (string, error) {
 	if len(s.Argv) == 0 {
-		return "", errors.New("no GitHub token: token_command is empty")
+		return "", &TokenSourceError{Text: "no GitHub token: token_command is empty"}
 	}
 	name := s.Argv[0]
 	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
@@ -176,11 +184,11 @@ func (s *CommandToken) run(ctx context.Context) (string, error) {
 		if ctx.Err() != nil {
 			status += " (" + ctx.Err().Error() + ")"
 		}
-		return "", fmt.Errorf("no GitHub token: token_command %s: %s", name, status)
+		return "", &TokenSourceError{Text: fmt.Sprintf("no GitHub token: token_command %s: %s", name, status)}
 	}
 	token := strings.TrimSpace(string(out))
 	if token == "" {
-		return "", fmt.Errorf("no GitHub token: token_command %s printed nothing", name)
+		return "", &TokenSourceError{Text: fmt.Sprintf("no GitHub token: token_command %s printed nothing", name)}
 	}
 	return token, nil
 }

@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -154,13 +156,16 @@ func (e *UnauthorizedError) Error() string {
 	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)
 }
 
-// StatusError is GitHub answering a status other than 200, 201, 204 or 401 to a Method request for Path.
+// StatusError is GitHub answering a status other than 200, 201, 204 or 401 to a Method request for Path. Detail is
+// the start of GitHub's answer; Messages is JSON of only its message and its errors' messages, decoded from the
+// whole answer, with no form of the token, or "" when it holds neither.
 type StatusError struct {
-	Method string
-	Path   string
-	Code   int
-	Status string
-	Detail string
+	Method   string
+	Path     string
+	Code     int
+	Status   string
+	Detail   string
+	Messages string
 }
 
 func orGET(method string) string {
@@ -172,6 +177,49 @@ func orGET(method string) string {
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s %s: %s: %s", orGET(e.Method), e.Path, e.Status, e.Detail)
+}
+
+// RateLimitError is GitHub answering that the token's rate limit is spent: a 429, or a 403 with no requests left or a
+// Retry-After header. Wait is how long GitHub asks to wait, 0 when it does not say; Status is the refusal itself.
+type RateLimitError struct {
+	Wait   time.Duration
+	Status *StatusError
+}
+
+func (e *RateLimitError) Error() string {
+	refusal := "GitHub's rate limit is spent"
+	if e.Status != nil {
+		refusal = e.Status.Error()
+	}
+	return fmt.Sprintf("%s (rate limit: wait %s)", refusal, e.Wait)
+}
+
+func (e *RateLimitError) Unwrap() error {
+	if e.Status == nil {
+		return nil
+	}
+	return e.Status
+}
+
+func isRateLimited(resp *http.Response) bool {
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden:
+		return resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
+	}
+	return false
+}
+
+// rateLimitWait is Retry-After's seconds, else the time until X-RateLimit-Reset's Unix second, else 0.
+func rateLimitWait(header http.Header) time.Duration {
+	if seconds, err := strconv.ParseInt(strings.TrimSpace(header.Get("Retry-After")), 10, 64); err == nil {
+		return max(time.Duration(seconds)*time.Second, 0)
+	}
+	if reset, err := strconv.ParseInt(strings.TrimSpace(header.Get("X-RateLimit-Reset")), 10, 64); err == nil {
+		return max(time.Until(time.Unix(reset, 0)), 0)
+	}
+	return 0
 }
 
 // BodyReadError is a response from GitHub that broke off before its body was read whole, such as a connection that
@@ -187,6 +235,20 @@ func (e *BodyReadError) Error() string {
 }
 
 func (e *BodyReadError) Unwrap() error { return e.Err }
+
+// DecodeError is a successful answer from GitHub whose whole body is not the JSON expected, wrapping the JSON syntax or
+// type error; GitHub carried out the request, but what it answered is unknown.
+type DecodeError struct {
+	Method string
+	Path   string
+	Err    error
+}
+
+func (e *DecodeError) Error() string {
+	return fmt.Sprintf("decode %s %s: %v", orGET(e.Method), e.Path, e.Err)
+}
+
+func (e *DecodeError) Unwrap() error { return e.Err }
 
 func (c *Client) token(ctx context.Context) (token, source string, err error) {
 	if s, ok := c.Tokens.(SourcedTokenSource); ok {
@@ -234,10 +296,10 @@ func (c *Client) get(ctx context.Context, getURL string, into any) (string, erro
 }
 
 // send makes a method request to reqURL with body as JSON when it is not nil, decodes the answer into into when it is
-// not nil, and returns the Link header. A 200, 201 or 204 succeeds. A 401 is an *UnauthorizedError and any other
-// status a *StatusError; a failure to reach GitHub stays the *url.Error the HTTP client gave. A body that breaks off or
-// stalls past the client's timeout is a *BodyReadError; a whole body that is not the expected JSON stays a JSON syntax
-// or type error.
+// not nil, and returns the Link header. A 200, 201 or 204 succeeds. A 401 is an *UnauthorizedError, a spent rate limit
+// a *RateLimitError wrapping a *StatusError, and any other status a *StatusError; a failure to reach GitHub stays the
+// *url.Error the HTTP client gave. A body that breaks off or stalls past the client's timeout is a *BodyReadError; a
+// whole body that is not the expected JSON is a *DecodeError.
 func (c *Client) send(ctx context.Context, method, reqURL string, body, into any) (string, error) {
 	var decode func(r io.Reader, path string) error
 	if into != nil {
@@ -254,7 +316,7 @@ func (c *Client) send(ctx context.Context, method, reqURL string, body, into any
 				var syntax *json.SyntaxError
 				var typeErr *json.UnmarshalTypeError
 				if errors.As(err, &syntax) || errors.As(err, &typeErr) {
-					return fmt.Errorf("decode %s %s: %w", method, path, err)
+					return &DecodeError{Method: method, Path: path, Err: err}
 				}
 				return &BodyReadError{Method: method, Path: path, Err: err}
 			}
@@ -284,6 +346,12 @@ type exchangeTimeoutKey struct{}
 // may take at most d. A read that follows pages, or reads more than one endpoint, gives each exchange its own d.
 func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, exchangeTimeoutKey{}, d)
+}
+
+// ExchangeTimeout returns the d of WithExchangeTimeout under ctx, and false when ctx has none.
+func ExchangeTimeout(ctx context.Context) (time.Duration, bool) {
+	d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration)
+	return d, ok
 }
 
 // request sends once more with a new token after a 401, forgetting each refused token; login reads share that retry.
@@ -325,9 +393,13 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	read func(r io.Reader, path string) error,
 ) (link, token string, err error) {
 	var path string
+	var notSent bool
 	defer func() {
 		if err != nil {
 			err = tokenFree(err, method, path, token)
+		}
+		if notSent {
+			err = &NotSentError{Err: err}
 		}
 	}()
 	if d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration); ok {
@@ -352,7 +424,13 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if encoded != nil {
 		reqBody = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, reqURL, reqBody)
+	// Once a connection is had, a transport may have sent the whole request before it reports the write done (HTTP/2
+	// flushes END_STREAM first), so only a failure before any connection is a request GitHub never got.
+	var connected atomic.Bool
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
+	req, err := http.NewRequestWithContext(traced, method, reqURL, reqBody)
 	if err != nil {
 		return "", token, err
 	}
@@ -369,21 +447,27 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		notSent = !connected.Load()
 		return "", token, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 	default:
-		detail := refusalDetail(resp.Body, token)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, refusalBodyBytes))
+		detail := refusalDetail(bytes.NewReader(body), token)
 		if resp.StatusCode == http.StatusUnauthorized {
 			c.forgetLogin()
 			return "", token, &UnauthorizedError{Source: source, Detail: detail}
 		}
-		return "", token, &StatusError{
+		status := &StatusError{
 			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: withoutToken(resp.Status, token),
-			Detail: detail,
+			Detail: detail, Messages: refusalMessages(body, token),
 		}
+		if isRateLimited(resp) {
+			return "", token, &RateLimitError{Wait: rateLimitWait(resp.Header), Status: status}
+		}
+		return "", token, status
 	}
 	if read == nil || resp.StatusCode == http.StatusNoContent {
 		return withoutToken(resp.Header.Get("Link"), token), token, nil
@@ -397,6 +481,15 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	return withoutToken(resp.Header.Get("Link"), token), token, nil
 }
+
+// NotSentError is a failure to reach GitHub before any connection to it was had, so GitHub did nothing of it.
+type NotSentError struct {
+	Err error
+}
+
+func (e *NotSentError) Error() string { return e.Err.Error() }
+
+func (e *NotSentError) Unwrap() error { return e.Err }
 
 // loginReadKey marks the context of a login read; its value is where the read's exchange puts the SHA-256 of the token
 // it sent.
@@ -521,9 +614,9 @@ func urlHoldsToken(rawURL, token string) bool {
 }
 
 // tokenFree is err, or when its text may hold token, such as a header or trailer GitHub sent that the HTTP client
-// quotes, an error of the same kind that holds none of err's text: a *BodyReadError, *url.Error, *StatusError or
-// *UnauthorizedError stays one, and the cause it wraps still answers errors.Is for the context's and io's end errors
-// and Timeout, so callers tell what failed as before.
+// quotes, an error of the same kind that holds none of err's text: a *BodyReadError, *url.Error, *RateLimitError,
+// *StatusError or *UnauthorizedError stays one, and the cause it wraps still answers errors.Is for the context's and
+// io's end errors and Timeout, so callers tell what failed as before.
 func tokenFree(err error, method, path, token string) error {
 	if len(token) < minRedactedToken {
 		return err
@@ -535,18 +628,24 @@ func tokenFree(err error, method, path, token string) error {
 	cause := leftOutCause(err)
 	var bodyErr *BodyReadError
 	var urlErr *url.Error
+	var limited *RateLimitError
 	var status *StatusError
 	var unauthorized *UnauthorizedError
+	freeStatus := func(code int) *StatusError {
+		return &StatusError{
+			Method: method, Path: path, Code: code, Status: fmt.Sprintf("%d %s", code, http.StatusText(code)),
+			Detail: cause.Error(),
+		}
+	}
 	switch {
 	case errors.As(err, &bodyErr):
 		return &BodyReadError{Method: method, Path: path, Err: cause}
 	case errors.As(err, &urlErr):
 		return &url.Error{Op: urlErr.Op, URL: path, Err: cause}
+	case errors.As(err, &limited) && limited.Status != nil:
+		return &RateLimitError{Wait: limited.Wait, Status: freeStatus(limited.Status.Code)}
 	case errors.As(err, &status):
-		return &StatusError{
-			Method: method, Path: path, Code: status.Code,
-			Status: fmt.Sprintf("%d %s", status.Code, http.StatusText(status.Code)), Detail: cause.Error(),
-		}
+		return freeStatus(status.Code)
 	case errors.As(err, &unauthorized):
 		return &UnauthorizedError{Source: unauthorized.Source, Detail: cause.Error()}
 	}
