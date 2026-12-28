@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
@@ -45,7 +46,8 @@ func isCommitName(s string) bool {
 // to that git alone, through its environment, and is written nowhere. Its error is that of a request that could not
 // be tried.
 func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver, error) {
-	if _, ok := f.ClonePath(req.Repo); !ok {
+	clone, ok := f.ClonePath(req.Repo)
+	if !ok {
 		return HandedOver{}, fmt.Errorf("hand over %s: %w %s", req.Ref, ErrNoClone, req.Repo)
 	}
 	if !strings.HasPrefix(req.Branch, factory.BranchPrefix(req.Ref)) {
@@ -61,6 +63,10 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	dir := f.Path(req.Ref, req.SpawnRunID)
 	if !f.Exists(req.Ref, req.SpawnRunID) {
 		return HandedOver{}, fmt.Errorf("hand over %s: the run's checkout %s is not there", req.Ref, dir)
+	}
+	c, _ := f.config(req.Repo)
+	if err := pointOrigin(ctx, clone, c.URL); err != nil {
+		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
 	}
 	ref := fmt.Sprintf("refs/runs/%d/%s", req.RunID, req.Branch)
 	if out, err := worktree.Git(ctx, dir, "check-ref-format", ref); err != nil {
@@ -82,6 +88,30 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		return HandedOver{Refused: true, Output: strings.TrimSpace(string(out))}, nil
 	}
 	return HandedOver{Ref: ref}, nil
+}
+
+// Pushed records in req.Repo's clone that origin's req.Branch is at commit, as a push of it from the clone would, so
+// the commits up to it no longer count as unpushed. Commit must be in the clone, as a handed-over one is.
+func (f *Folders) Pushed(ctx context.Context, req PushRequest, commit string) error {
+	clone, ok := f.ClonePath(req.Repo)
+	if !ok {
+		return fmt.Errorf("record the push of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
+	}
+	if !factory.IsWorkItemBranch(req.Branch, req.Ref) {
+		return fmt.Errorf("record the push of %s: %q is not the work item's branch", req.Ref, req.Branch)
+	}
+	if !isCommitName(commit) {
+		return fmt.Errorf("record the push of %s: %q is no commit name", req.Ref, commit)
+	}
+	unlock, err := worktree.LockClone(ctx, clone)
+	if err != nil {
+		return fmt.Errorf("record the push of %s: %w", req.Ref, err)
+	}
+	defer unlock()
+	if out, err := worktree.Git(ctx, clone, "update-ref", "refs/remotes/origin/"+req.Branch, commit); err != nil {
+		return fmt.Errorf("record the push of %s: %s", req.Ref, commandoutput.FirstLine(out, err))
+	}
+	return nil
 }
 
 // keyEnv is env with git's settings from the environment replaced by an Authorization header of key, when it is set;

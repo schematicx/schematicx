@@ -14,7 +14,8 @@ import (
 	"strings"
 )
 
-// RunHeader carries the id of the run a push hands commits in for, and RunKeyHeader its RunKey.
+// RunHeader carries the id of the run a push hands commits in for, and RunKeyHeader its RunKey; RunAuthorization
+// carries both in one Authorization header instead.
 const (
 	RunHeader    = "Schematicx-Run"
 	RunKeyHeader = "Schematicx-Run-Key"
@@ -25,7 +26,8 @@ const requestSlack = 1 << 20
 
 // Handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/. A fetch first brings the copy
 // up to date from GitHub and is answered 503 when GitHub cannot be reached. A push may only create or move refs under
-// refs/runs/<run id>/, with the run's id in RunHeader and its RunKey in RunKeyHeader; anything else is answered 403.
+// refs/runs/<run id>/, with the run's id in RunHeader and its RunKey in RunKeyHeader, or RunAuthorization in the
+// Authorization header; anything else is answered 403.
 func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }
@@ -92,6 +94,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Header.Del(RunHeader)
 	r.Header.Del(RunKeyHeader)
+	r.Header.Del("Authorization")
 	g.backend().ServeHTTP(w, r)
 }
 
@@ -151,11 +154,15 @@ func (g *Gateway) fail(w http.ResponseWriter, err error) {
 }
 
 func (g *Gateway) pushingRun(r *http.Request) (int64, bool) {
-	runID, err := strconv.ParseInt(r.Header.Get(RunHeader), 10, 64)
+	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
+	if user, password, ok := r.BasicAuth(); ok && id == "" {
+		id, key = user, password
+	}
+	runID, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return 0, false
 	}
-	return runID, g.runKeyValid(runID, r.Header.Get(RunKeyHeader))
+	return runID, g.runKeyValid(runID, key)
 }
 
 // splitPath splits /<owner>/<repo>.git/<rest> into "owner/repo" and rest.

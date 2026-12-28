@@ -41,7 +41,8 @@ func isFolderName(s string) bool {
 	return filepath.IsLocal(s) && !strings.ContainsAny(s, `/\`)
 }
 
-// readyClone is the runner's clone of repo, made first with git clone from the repo's URL when it is not there.
+// readyClone is the runner's clone of repo, made first with git clone from the repo's URL when it is not there, with
+// origin set to the URL.
 func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 	c, ok := f.config(repo)
 	dir, hasPath := f.ClonePath(repo)
@@ -49,7 +50,7 @@ func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("%w %s", ErrNoClone, repo)
 	}
 	if isClone(dir) {
-		return dir, nil
+		return dir, pointOrigin(ctx, dir, c.URL)
 	}
 	unlock, err := worktree.LockClone(ctx, dir)
 	if err != nil {
@@ -57,12 +58,44 @@ func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 	}
 	defer unlock()
 	if isClone(dir) {
-		return dir, nil
+		return dir, setOrigin(ctx, dir, c.URL)
 	}
 	if err := makeClone(ctx, c, dir); err != nil {
 		return "", fmt.Errorf("make the clone of %s: %w", c.Repo, err)
 	}
 	return dir, nil
+}
+
+// pointOrigin sets clone's origin to url when it names another, as the gateway's address changes with each start.
+func pointOrigin(ctx context.Context, clone, url string) error {
+	if url == "" || originURL(ctx, clone) == url {
+		return nil
+	}
+	unlock, err := worktree.LockClone(ctx, clone)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return setOrigin(ctx, clone, url)
+}
+
+// setOrigin is pointOrigin for a caller that holds clone's lock.
+func setOrigin(ctx context.Context, clone, url string) error {
+	if url == "" || originURL(ctx, clone) == url {
+		return nil
+	}
+	if out, err := worktree.Git(ctx, clone, "remote", "set-url", "origin", url); err != nil {
+		return fmt.Errorf("set the origin of %s: %s", clone, commandoutput.FirstLine(out, err))
+	}
+	return nil
+}
+
+func originURL(ctx context.Context, clone string) string {
+	out, err := worktree.Git(ctx, clone, "config", "--get", "remote.origin.url")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 func isClone(dir string) bool {

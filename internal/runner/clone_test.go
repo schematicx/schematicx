@@ -330,3 +330,68 @@ func TestHandOver_WritesTheKeyInNoFileOfTheClonesOrWorktrees(t *testing.T) {
 		}
 	}
 }
+
+func TestHandOver_HandsOverToTheURLWhenTheClonesOriginNamedAnother(t *testing.T) {
+	t.Parallel()
+
+	// Given G-5's worktree with a commit, and then the repo's URL moved to another origin, as the gateway's address
+	// changes with each start
+	s, commit := hookSetup(t, "true")
+	moved := t.TempDir()
+	gitIn(t, moved, []string{"clone", "--quiet", "--bare", s.origin, "."})
+	s.f.Clones[0].URL = moved
+
+	// When the run's commit is handed over
+	handed, err := s.f.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: commit, Authorization: "Bearer k",
+	})
+
+	// Then the new origin has it at the run's ref
+	if err != nil || handed.Refused {
+		t.Fatalf("hand over = %+v, %v", handed, err)
+	}
+	if got := gitIn(t, moved, []string{"rev-parse", handed.Ref}); got != commit {
+		t.Errorf("the new origin's %s = %s, want %s", handed.Ref, got, commit)
+	}
+}
+
+func TestPrepare_FetchesFromTheURLWhenTheClonesOriginNamedAnother(t *testing.T) {
+	t.Parallel()
+
+	// Given the runner's clone of o/r, and then the repo's URL moved to another origin whose main is a commit ahead
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	moved, seed := t.TempDir(), t.TempDir()
+	gitIn(t, moved, []string{"clone", "--quiet", "--bare", s.origin, "."})
+	gitIn(t, seed, []string{"clone", "--quiet", moved, "."})
+	ahead := gitIn(t, seed, append(commitArgs, "ahead"), []string{"push", "--quiet", "origin", "main"},
+		[]string{"rev-parse", "HEAD"})
+	s.f.Clones[0].URL = moved
+
+	// When a run of another work item prepares a new branch
+	s.prepare(t, "G-6", 2, "schematicx/G-6-work", false)
+
+	// Then the branch starts at the new origin's main
+	if got := gitIn(t, s.f.Path("G-6", 0), []string{"rev-parse", "HEAD"}); got != ahead {
+		t.Errorf("G-6's HEAD = %s, want the new origin's main %s", got, ahead)
+	}
+}
+
+func TestPushed_CountsTheCommitsUpToThePushedOneAsPushed(t *testing.T) {
+	t.Parallel()
+
+	// Given G-5's worktree with a commit beyond main that origin's branch does not have
+	s, commit := hookSetup(t, "true")
+	req := runner.PushRequest{Repo: "o/r", Ref: "G-5", Branch: "schematicx/G-5-work", Base: "main"}
+
+	// When the push of the commit is recorded
+	if err := s.f.Pushed(t.Context(), req, commit); err != nil {
+		t.Fatalf("Pushed: %v", err)
+	}
+
+	// Then no commit of the branch counts as unpushed
+	facts, err := s.f.PushFacts(t.Context(), req)
+	if err != nil || facts.UnpushedError != "" || facts.Unpushed != 0 {
+		t.Errorf("push facts = %+v, %v, want nothing unpushed", facts, err)
+	}
+}

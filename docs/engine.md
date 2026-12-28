@@ -229,23 +229,53 @@ which `cmd/schematicx` fills in:
 - `TicketTracker` (`internal/engine/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
-- `Remote` (`internal/engine/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
-  hooks see the agent's code, as the work item's branch, refusing any other branch; and the branch origin's HEAD points
-  at, with `git ls-remote`. Both name the repo by owner/repo. `runner.RepoRemote` (`internal/runner/origin.go`) is the
-  one: it finds the work item's worktree and the repo's clone and asks `gitremote.Git` (`internal/gitremote`), which runs
-  git.
+- `Remote` (`internal/engine/push.go`): the gateway (`internal/gateway`). It pushes a commit a run handed over to it to
+  GitHub as the work item's branch, reads the branch GitHub's HEAD points at, and gives each run the key it hands
+  commits over with. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Gateway` is the one.
+
+### The gateway
+
+The gateway is the only place that holds the main token and reaches GitHub with git. `cmd/schematicx/start.go` makes it
+with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
+configured repo's place on GitHub (the configured clone's origin, else `https://github.com/<owner>/<repo>.git`) and the
+main token as its key, and serves its git HTTP handler on its own listener at `127.0.0.1` on a free port. The key is
+given to the gateway's git only through its environment, and is written into no copy's config.
+
+The runner works in its own clone of each repo, `<home>/clones/<owner>/<repo>`, never in the configured `path`, which
+only branches of an earlier version are brought over from and which the definition editor still pushes from. The
+clone's origin is the gateway, `http://127.0.0.1:<port>/<owner>/<repo>.git`; the port changes with each start, so the
+runner sets origin to the current address before it uses the clone. `runner.Work`'s `Fetch` and `DefaultBranch`
+(`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin. A fetch from the
+gateway first brings its copy up to date from GitHub, making the copy when it is missing or was deleted, so a repo the
+gateway has no copy of works on its first ticket. When GitHub refuses the key, the fetch fails with the gateway's
+message, which names the repo, and so does the run's failure on the work item; when GitHub cannot be reached, the
+gateway answers 503.
+
+A push (`push_branch`, `open_pr`) goes in two steps:
+
+1. The runner hands the commit over: `git push origin <commit>:refs/runs/<run id>/<branch>` from the work item's
+   worktree, with the run's key (`Gateway.RunAuthorization`) in an `Authorization` header given in git's environment
+   only. The repo's `pre-push` hook runs here, once per push, on the runner and without the GitHub key, so a hook that
+   needs the key does not work. A failing hook's output, or the gateway's refusal, is the tool's answer, and nothing
+   reaches GitHub. The gateway takes a push only to refs under the run's own `refs/runs/<run id>/`, and never a
+   deletion.
+2. The engine asks the gateway to push the commit, naming the run. Before it sends anything, the gateway checks that the
+   branch is the work item's own (not `main`, not another work item's, not a spawn's) and that the commit is the tip of
+   a ref the same run handed over; then it pushes to GitHub, never forced, and runs no hook. A refusal is the tool's
+   answer: not the work item's branch, a commit another run handed over, a push GitHub rejected with git's message,
+   GitHub not reachable (the answer says it can be tried again), or no access to the repo (the answer names it). After
+   a push, the runner's clone records `origin/<branch>` at the commit.
 
 `internal/engine` runs no git at all: it reaches the runs' folders, the agents' turns and the git work between them only
-through `Work` (`internal/engine/work.go`), whose requests and answers are plain data. `runner.Work` is the one, and
-`internal/runner` runs no `git push`, `git fetch` or `git clone` itself. `cmd/schematicx/start.go` gives `runner.Work`
-`gitremote.Git`'s `Fetch` and `DefaultBranch` as functions. `Work.Prepare` fetches before it makes a work item's new
-branch from the default branch, passing the fetch to `worktree.Add`, and without a `Fetch` it makes no new branch.
-`Work.MeasureMerged` (`internal/runner/measure.go`) fetches the default branch before it reads the squash commits of
-merged pull requests, and without a `Fetch` measures with what the clone has. Nothing clones.
+through `Work` (`internal/engine/work.go`), whose requests and answers are plain data. `runner.Work` is the one.
+`Work.Prepare` fetches before it makes a work item's new branch from the default branch, passing the fetch to
+`worktree.Add`, and without a `Fetch` it makes no new branch. `Work.MeasureMerged` (`internal/runner/measure.go`)
+fetches the default branch before it reads the squash commits of merged pull requests, and without a `Fetch` measures
+with what the clone has.
 
 Opening a pull request takes its base from `Remote`'s `DefaultBranch`. To save a factory by pull request,
-`internal/factoryedit` fetches, pushes and lists origin's branches through `gitremote.Git` too, and reads the default
-branch from GitHub.
+`internal/factoryedit` fetches, pushes and lists origin's branches through `gitremote.Git` from the configured `path`,
+and reads the default branch from GitHub.
 
 ## Reviews
 

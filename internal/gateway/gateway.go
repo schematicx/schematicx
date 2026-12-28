@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
 )
 
@@ -96,6 +97,12 @@ func (g *Gateway) RunKey(runID int64) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// RunAuthorization is the value of an Authorization header that lets run runID hand in commits as RunKey does: Basic,
+// with the run's id as the user and its RunKey as the password.
+func (g *Gateway) RunAuthorization(runID int64) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.RunKey(runID)))
+}
+
 func (g *Gateway) runKeyValid(runID int64, key string) bool {
 	return runID > 0 && hmac.Equal([]byte(key), []byte(g.RunKey(runID)))
 }
@@ -105,36 +112,15 @@ func RunPlace(runID int64) string {
 	return "refs/runs/" + strconv.FormatInt(runID, 10) + "/"
 }
 
-// NoAccessError is GitHub refusing the key for Repo, or not having Repo.
-type NoAccessError struct {
-	Repo   string
-	Output string
-}
+// NoAccessError is GitHub refusing the key for a repo, or not having it.
+type NoAccessError = factory.NoAccessError
 
-func (e *NoAccessError) Error() string {
-	return fmt.Sprintf("the key has no access to %s, or it does not exist: %s", e.Repo, e.Output)
-}
+// UnreachableError is GitHub not answering for a repo; the same call may be tried again.
+type UnreachableError = factory.UnreachableError
 
-// UnreachableError is GitHub not answering for Repo; the same call may be tried again.
-type UnreachableError struct {
-	Repo   string
-	Output string
-}
-
-func (e *UnreachableError) Error() string {
-	return fmt.Sprintf("GitHub cannot be reached for %s, try again: %s", e.Repo, e.Output)
-}
-
-// NotRunCommitError is a push refused before anything was sent because Commit is not the tip of a ref under the
+// NotRunCommitError is a push refused before anything was sent because the commit is not the tip of a ref under the
 // run's place.
-type NotRunCommitError struct {
-	RunID  int64
-	Commit string
-}
-
-func (e *NotRunCommitError) Error() string {
-	return fmt.Sprintf("%s was not handed in by run %d, so it is not pushed", e.Commit, e.RunID)
-}
+type NotRunCommitError = factory.NotRunCommitError
 
 // InvalidRepoError is a repo name that is not "owner/repo".
 type InvalidRepoError struct{ Repo string }

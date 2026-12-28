@@ -1,0 +1,321 @@
+package engine_test
+
+import (
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/http/cgi" //nolint:gosec // httpoxy is fixed since Go 1.6.3, which drops the Proxy header
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
+)
+
+// serveStandIn serves the bare repo at bare as GitHub would over git's HTTP protocol, answering 401 unless the request
+// carries key as the gateway sends it, and 503 while the file down exists when it is set. It answers the repo's URL.
+func serveStandIn(t *testing.T, bare, key, down string) string {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &cgi.Handler{
+		Path: git,
+		Args: []string{"-c", "http.receivepack=true", "http-backend"},
+		Env:  []string{"GIT_PROJECT_ROOT=" + filepath.Dir(bare), "GIT_HTTP_EXPORT_ALL=1"},
+	}
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+key))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down != "" {
+			if _, err := os.Stat(down); err == nil {
+				http.Error(w, "GitHub is down", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		if r.Header.Get("Authorization") != want {
+			w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
+			http.Error(w, "no access", http.StatusUnauthorized)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/" + filepath.Base(bare)
+}
+
+// refsOf is every ref of the git repo at dir with its commit.
+func refsOf(t *testing.T, dir string) string {
+	t.Helper()
+	return gitIn(t, dir, "for-each-ref", "--format=%(refname) %(objectname)")
+}
+
+// withPrePushHook makes the hook script the pre-push hook of f's runner clone.
+func withPrePushHook(t *testing.T, f fixture, script string) {
+	t.Helper()
+	hooks := t.TempDir()
+	fakeclaude.WriteExecutable(t, filepath.Join(hooks, "pre-push"), "#!/bin/sh\n"+script+"\n")
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
+}
+
+func TestPushBranch_TheKeyIsNowhereWhereTheAgentWorksAndGitHubGetsTheAgentsCommits(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with an open PR and a stand-in GitHub that refuses any request without the gateway's key, and a claude
+	// that commits, opens the PR, commits again, pushes, and notes every file of its worktree and the runner's clones
+	// that holds the key
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
+	station.Tools = append(station.Tools, factory.Tool{Name: "push_branch"})
+	f.gateway.setStandIn("Acme/Widgets", serveStandIn(t, f.origin, testGitHubKey, ""))
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	opened, pushed, found := filepath.Join(dir, "opened"), filepath.Join(dir, "pushed"), filepath.Join(dir, "found")
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + testGitHubKey))
+	clones := filepath.Join(f.home, "clones")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+found+"' ]; then\n"+commitScript(first)+"\n"+
+		"tool open_pr '{}' '"+opened+"'\n"+
+		commitFilesScript(second, "echo more > more.txt")+"\n"+
+		"tool push_branch '{}' '"+pushed+"'\n"+
+		"grep -rlF -e '"+testGitHubKey+"' -e '"+basic+"' \"$PWD\" '"+clones+"' > '"+found+"' || true\nfi")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the PR was opened and pushed onto, the stand-in has the branch at the second commit, and no file where the
+	// agent worked, nor under the runner's clones and worktrees afterwards, holds the key
+	if answer := readToolAnswer(t, opened); answer.IsError {
+		t.Errorf("open_pr = %+v, want the PR opened", answer)
+	}
+	if answer := readToolAnswer(t, pushed); answer.IsError {
+		t.Errorf("push_branch = %+v, want the commit pushed", answer)
+	}
+	if got, want := originBranch(t, f), readFileTrimmed(t, second); got != want {
+		t.Errorf("the stand-in's %s = %q, want the agent's second commit %s", branch, got, want)
+	}
+	if got := readFileTrimmed(t, found); got != "" {
+		t.Errorf("files holding the key while the agent worked:\n%s", got)
+	}
+	for _, folder := range []string{clones, filepath.Join(f.home, "worktrees")} {
+		out, err := exec.CommandContext(t.Context(), "grep", "-rlF", "-e", testGitHubKey, "-e", basic, folder).Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Errorf("grep for the key under %s = %v, files:\n%s, want none found", folder, err, out)
+		}
+	}
+}
+
+func TestPushBranch_AnswersTheFailingPrePushHooksOutputAndSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and a pre-push hook of the repo that fails with a message
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	withPrePushHook(t, f, "echo 'lint failed: tabs in made.txt' >&2\nexit 1")
+	before := refsOf(t, f.origin)
+
+	// When the agent commits and calls push_branch
+	answer := pushBranchRun(t, f, commitScript("/dev/null"), "{}")
+
+	// Then the answer holds the hook's output, and the stand-in's refs are unchanged
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "lint failed: tabs in made.txt") {
+		t.Errorf("answer = %+v, want the hook's output", answer)
+	}
+	if after := refsOf(t, f.origin); after != before {
+		t.Errorf("the stand-in's refs = %q, want them unchanged at %q", after, before)
+	}
+}
+
+func TestPushBranch_RunsAPassingPrePushHookOncePerPushWithoutTheKey(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and a pre-push hook that notes each time it runs and any setting or variable naming the key
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	ran, keys := filepath.Join(dir, "ran"), filepath.Join(dir, "keys")
+	withPrePushHook(t, f, "echo ran >> '"+ran+"'\n{ env; git config --list; } | grep -F '"+testGitHubKey+"' >> '"+
+		keys+"'\ntrue")
+	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+
+	// When the agent commits and pushes twice
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+second+"' ]; then\n"+
+		commitScript("/dev/null")+"\ntool push_branch '{}' '"+first+"'\n"+
+		commitFilesScript("/dev/null", "echo more > more.txt")+"\ntool push_branch '{}' '"+second+"'\nfi")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then both pushes went through, the hook ran once for each, and it never saw the key
+	for _, out := range []string{first, second} {
+		if answer := readToolAnswer(t, out); answer.IsError {
+			t.Errorf("push_branch = %+v, want the commit pushed", answer)
+		}
+	}
+	if got := readFileTrimmed(t, ran); got != "ran\nran" {
+		t.Errorf("the hook ran %q, want twice", got)
+	}
+	if data, _ := os.ReadFile(keys); len(data) != 0 {
+		t.Errorf("the hook saw the key: %s", data)
+	}
+}
+
+func TestPushBranch_AnswersThatItCanBeTriedAgainWhileGitHubIsDownAndPushesOnceItIsBack(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, G-1's branch made by a first run, and then a stand-in GitHub that is down until the agent
+	// removes the file down
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	down := filepath.Join(t.TempDir(), "down")
+	scriptedClaude(t, f.engine, "exit 1", "")
+	runOnce(t, f.engine)
+	gitIn(t, f.clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	f.gateway.setStandIn("Acme/Widgets", serveStandIn(t, f.origin, testGitHubKey, down))
+	if err := os.WriteFile(down, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	head, first, second := filepath.Join(dir, "head"), filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	scriptedClaude(t, f.engine, commitScript(head)+" && tool push_branch '{}' '"+first+"' && rm '"+down+"' && "+
+		"tool push_branch '{}' '"+second+"'")
+
+	// When the run is retried, and its agent pushes while GitHub is down and again once it is back
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	runOnce(t, f.engine)
+
+	// Then the turn ran, the first push answers that it can be tried again, and the second pushes the commit to the
+	// stand-in
+	if answer := readToolAnswer(t, first); !answer.IsError || !strings.Contains(answer.Content[0].Text, "try") ||
+		!strings.Contains(answer.Content[0].Text, "again") {
+		t.Errorf("first push_branch = %+v, want an error saying it can be tried again", answer)
+	}
+	if answer := readToolAnswer(t, second); answer.IsError {
+		t.Errorf("second push_branch = %+v, want the commit pushed", answer)
+	}
+	if got, want := originBranch(t, f), readFileTrimmed(t, head); got != want {
+		t.Errorf("the stand-in's %s = %q, want %s", branch, got, want)
+	}
+}
+
+func TestPushBranch_ChecksOutAndPushesWhenTheGatewaysCopyWasDeleted(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and the gateway's copy of the repo deleted before the run
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	if err := os.RemoveAll(filepath.Join(f.home, "gateway", "Acme", "Widgets.git")); err != nil {
+		t.Fatal(err)
+	}
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent commits and calls push_branch
+	answer := pushBranchRun(t, f, commitScript(head), "{}")
+
+	// Then the commit is pushed to the stand-in
+	if answer.IsError {
+		t.Errorf("answer = %+v, want the commit pushed", answer)
+	}
+	if got, want := originBranch(t, f), readFileTrimmed(t, head); got != want {
+		t.Errorf("the stand-in's %s = %q, want %s", branch, got, want)
+	}
+}
+
+func TestRunOnce_FailsATicketForARepoGitHubRefusesTheKeyForNamingTheRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given no runner's clone nor gateway's copy of the repo yet, and a stand-in GitHub that refuses the key
+	f := newFixture(t, "")
+	for _, dir := range []string{f.clone, filepath.Join(f.home, "gateway", "Acme", "Widgets.git")} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.gateway.setStandIn("Acme/Widgets", serveStandIn(t, f.origin, "another-key", ""))
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed with a reason that says the key has no access to the repo
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed ||
+		!strings.Contains(d.Run.FailureReason, "no access to Acme/Widgets") {
+		t.Errorf("run = %+v, want failed naming the repo the key has no access to", d.Run)
+	}
+}
+
+func TestPushBranch_RefusesABranchOtherThanTheWorkItemsAndLeavesGitHubAsItWas(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, checkout, want string
+	}{
+		{name: "main", checkout: "main", want: "the worktree is on main"},
+		{name: "another work item's branch", checkout: "schematicx/G-2-other", want: "the worktree is on schematicx/G-2-other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given PR #5 open
+			f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+			before := refsOf(t, f.origin)
+
+			// When the agent commits on the other branch and calls push_branch
+			answer := pushBranchRun(t, f, "git switch -q --ignore-other-worktrees -C "+tt.checkout+" && "+commitScript("/dev/null"), "{}")
+
+			// Then the push is refused with a message, and the stand-in's refs are as they were
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, tt.want) {
+				t.Errorf("answer = %+v, want a refusal saying %q", answer, tt.want)
+			}
+			if after := refsOf(t, f.origin); after != before {
+				t.Errorf("the stand-in's refs = %q, want them unchanged at %q", after, before)
+			}
+		})
+	}
+}
+
+func TestRemotePush_RefusesACommitAnotherRunHandedOverAndLeavesGitHubAsItWas(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's branch with a commit that run 1 handed over to the gateway
+	f := newFixture(t, "")
+	work := workOf(t, f.engine)
+	prepared, err := work.Prepare(t.Context(), runner.FolderRequest{Repo: "Acme/Widgets", Ref: "G-1", RunID: 1, Branch: branch})
+	if err != nil || prepared.Failure != nil {
+		t.Fatalf("Prepare = %+v, %v", prepared, err)
+	}
+	worktree := work.WorktreePath("G-1")
+	gitIn(t, worktree, "-c", "user.name=t", "-c", "user.email=t", "commit", "--quiet", "--allow-empty", "-m", "work")
+	commit := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
+	handed, err := work.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "Acme/Widgets", Ref: "G-1", RunID: 1, Branch: branch, Commit: commit,
+		Authorization: f.engine.Remote.RunAuthorization(1),
+	})
+	if err != nil || handed.Refused {
+		t.Fatalf("HandOver = %+v, %v", handed, err)
+	}
+	before := refsOf(t, f.origin)
+
+	// When the engine's remote is asked to push that commit for run 2
+	err = f.engine.Remote.Push(t.Context(), "Acme/Widgets", 2, "G-1", branch, commit)
+
+	// Then it is refused as not run 2's, and the stand-in's refs are as they were
+	var notRun *factory.NotRunCommitError
+	if !errors.As(err, &notRun) {
+		t.Errorf("Push = %v, want a *factory.NotRunCommitError", err)
+	}
+	if after := refsOf(t, f.origin); after != before {
+		t.Errorf("the stand-in's refs = %q, want them unchanged at %q", after, before)
+	}
+}

@@ -40,6 +40,8 @@ type Work interface {
 	// HandOver pushes req's commit from the run's checkout to origin as refs/runs/<run>/<branch>, running the repo's
 	// pre-push hook there; a failing hook or a refused push is in the answer.
 	HandOver(ctx context.Context, req runner.HandOverRequest) (runner.HandedOver, error)
+	// Pushed records in req's clone that origin's branch is at commit, once the gateway pushed it.
+	Pushed(ctx context.Context, req runner.PushRequest, commit string) error
 	Diff(ctx context.Context, ref string, spawnRunID int64, base string) ([]byte, error)
 	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool

@@ -19,8 +19,8 @@ func originGitHub(ctx context.Context, repo string) (string, error) {
 	return github.ParseURL(strings.TrimSpace(string(out)))
 }
 
-// originURL is the URL of the origin of repo's configured clone, read and never changed, so the runner's clone fetches
-// from where the configured clone does; with none readable it is repo's GitHub URL.
+// originURL is the URL of the origin of repo's configured clone, read and never changed, as the place on GitHub the
+// gateway reaches for repo; with none readable it is repo's GitHub URL.
 func originURL(ctx context.Context, repo config.Repo) string {
 	out, err := exec.CommandContext(ctx, "git", "-C", repo.Path, "remote", "get-url", "origin").Output() //nolint:gosec // git with the operator's repo path as one argument, no shell
 	if url := strings.TrimSpace(string(out)); err == nil && url != "" {

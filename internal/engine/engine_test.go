@@ -36,6 +36,9 @@ type fixture struct {
 	clone  string
 	home   string
 	dbPath string
+	// origin is acme/widgets' stand-in GitHub, a bare repo the gateway reaches as its place on GitHub.
+	origin  string
+	gateway *testGateway
 }
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -157,10 +160,11 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := func() time.Time { return now }
-	work := localWork(home, logger, clock, runner.Clone{Repo: "Acme/Widgets", URL: origin, Path: old})
+	gw := newTestGateway(t, home)
+	work := localWork(home, logger, clock, gw.clone("Acme/Widgets", origin, old))
 	clone := runnerClone(t, work, "Acme/Widgets")
 	eng := &engine.Engine{
-		Remote:     localRemote(work),
+		Remote:     gw,
 		Work:       work,
 		Store:      runStore,
 		Definition: definition.Fixed(def),
@@ -169,7 +173,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	}
 	serveMCP(t, s, eng)
 	t.Cleanup(eng.WaitMeasures)
-	return fixture{store: s, engine: eng, clone: clone, home: home, dbPath: dbPath}
+	return fixture{store: s, engine: eng, clone: clone, home: home, dbPath: dbPath, origin: origin, gateway: gw}
 }
 
 // fakeClaude makes eng's claude a script that runs script, then calls finish with fakeclaude.OKFinishArgs and prints

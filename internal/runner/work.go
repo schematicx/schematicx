@@ -151,6 +151,11 @@ func (w *Work) HandOver(ctx context.Context, req HandOverRequest) (HandedOver, e
 	return w.folders().HandOver(ctx, req)
 }
 
+// Pushed records that origin's branch is at commit in the clone, as Folders.Pushed does.
+func (w *Work) Pushed(ctx context.Context, req PushRequest, commit string) error {
+	return w.folders().Pushed(ctx, req, commit)
+}
+
 // Diff is the run's worktree's diff against base, as Folders.Diff says, as bytes: git's output need not be UTF-8,
 // which a JSON string would not keep.
 func (w *Work) Diff(ctx context.Context, ref string, spawnRunID int64, base string) ([]byte, error) {

@@ -24,6 +24,7 @@ import (
 	agentrun "github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
@@ -196,11 +197,15 @@ func (l *laterTrust) IsOwnComment(author, body string) bool {
 
 // newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
 func newGitHubClient(opts startOptions) *github.Client {
-	tokens := opts.githubTokens
-	if tokens == nil {
-		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
+	return newGitHubClientWith(opts, mainTokens(opts))
+}
+
+// mainTokens gives the main token: opts', else GITHUB_TOKEN, else `gh auth token`.
+func mainTokens(opts startOptions) github.TokenSource {
+	if opts.githubTokens != nil {
+		return opts.githubTokens
 	}
-	return newGitHubClientWith(opts, tokens)
+	return github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
 }
 
 // newGitHubClientWith reads GitHub at opts' address with the token from tokens.
@@ -384,12 +389,19 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	tracker := github.IssueTracker{Client: client}
-	work := localWork(ctx, home, cfg, logger)
+	gw, gatewayURL, stopGateway, err := startGateway(ctx, home, cfg, mainTokens(opts), stderr, logger)
+	if err != nil {
+		_ = listener.Close()
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer stopGateway()
+	work := localWork(home, cfg, gatewayURL, logger)
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client,
-		Remote: runner.RepoRemote{Work: work, Remote: gitremote.Git{}}, Trust: trust,
+		Remote: gw, Trust: trust,
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
@@ -520,14 +532,69 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	return code
 }
 
-// localWork is the runner's Work on this machine: its own clones of cfg's repos, made from the configured clones'
-// origins until the gateway is their origin, with the configured clones only to bring branches over from, worktrees
-// and temporary folders under home, and origin reached by the gateway's git. No agent's program gets the identities'
-// tokens.
-func localWork(ctx context.Context, home string, cfg config.Config, logger *slog.Logger) *runner.Work {
+// startGateway makes the gateway, with its copies under <home>/gateway, each configured repo's place on GitHub and the
+// main token as its key, and serves it on its own loopback listener until stop. It answers the listener's URL.
+func startGateway(ctx context.Context, home string, cfg config.Config, tokens github.TokenSource, stderr io.Writer,
+	logger *slog.Logger,
+) (gw *gateway.Gateway, url string, stop func(), err error) {
+	places := make(map[string]string, len(cfg.Repos))
+	for _, repo := range cfg.Repos {
+		places[strings.ToLower(repo.GitHub)] = originURL(ctx, repo)
+	}
+	key, err := tokens.Token(ctx)
+	if err != nil {
+		logger.Info("read the main GitHub token for the gateway", "err", err)
+		fmt.Fprintln(stderr, "warning: could not read the GitHub token; the gateway reaches GitHub without a key")
+	}
+	gw, err = gateway.New(gateway.Config{
+		Dir: filepath.Join(home, "gateway"),
+		URL: func(repo string) string {
+			if place, ok := places[strings.ToLower(repo)]; ok {
+				return place
+			}
+			return "https://github.com/" + repo + ".git"
+		},
+		Key: key,
+	})
+	if err != nil {
+		return nil, "", nil, err
+	}
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("listen for the gateway: %w", err)
+	}
+	server := &http.Server{
+		Handler:           gw.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("serve the gateway", "err", err)
+		}
+	}()
+	stop = func() {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+		}
+		<-served
+	}
+	return gw, "http://" + listener.Addr().String(), stop, nil
+}
+
+// localWork is the runner's Work on this machine: its own clones of cfg's repos, whose origin is the gateway at
+// gatewayURL, with the configured clones only to bring branches over from, worktrees and temporary folders under
+// home. No agent's program gets the identities' tokens.
+func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
-		clones = append(clones, runner.Clone{Repo: repo.GitHub, URL: originURL(ctx, repo), Path: repo.Path})
+		clones = append(clones, runner.Clone{Repo: repo.GitHub, URL: gatewayURL + "/" + repo.GitHub + ".git", Path: repo.Path})
 	}
 	return &runner.Work{
 		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand, HiddenEnvs: identityTokenEnvs(cfg),
