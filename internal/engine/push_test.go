@@ -109,6 +109,7 @@ func TestPushBranch_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *test
 		Pulls: f.engine.Pulls,
 	}
 	serveMCP(t, s, bare)
+	restartJobs(t, f, bare)
 	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
 
 	// When the engine with no Remote retries G-1 and runs once
@@ -148,6 +149,7 @@ func TestOpenPR_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.
 		Pulls: f.engine.Pulls,
 	}
 	serveMCP(t, s, bare)
+	restartJobs(t, f, bare)
 	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
 
 	// When the engine with no Remote retries G-1 and runs once

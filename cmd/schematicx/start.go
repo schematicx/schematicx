@@ -487,6 +487,18 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
+	local := &runner.Local{Jobs: engine, Work: work, Logger: logger}
+	tookJobs := make(chan struct{})
+	go func() {
+		defer close(tookJobs)
+		if err := local.Run(runCtx); err != nil {
+			logger.Error("run the engine's jobs", "err", err)
+		}
+	}()
+	defer func() {
+		stopRunning()
+		<-tookJobs
+	}()
 	measured := make(chan struct{})
 	go func() {
 		defer close(measured)

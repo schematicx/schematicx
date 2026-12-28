@@ -189,6 +189,19 @@ type Store interface {
 		error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]factory.RunningRun, error)
+	// CreateJob stores an untaken job for a turn of run runID, request being the turn's request as JSON.
+	CreateJob(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error)
+	// TakeJob gives the oldest untaken job to holder until leaseUntil, or answers false when there is none.
+	TakeJob(ctx context.Context, holder string, leaseUntil time.Time) (factory.Job, bool, error)
+	// Job returns the job id.
+	Job(ctx context.Context, id int64) (factory.Job, error)
+	// EndJob marks the job id ended, so no runner takes it.
+	EndJob(ctx context.Context, id int64) error
+	// StoreJobReport stores report number of job jobID from its holder in one change: session unless "", entries in
+	// order and, when last, the job's end. A number at or below the last stored is confirmed and stores nothing; one
+	// past the next is refused with the next.
+	StoreJobReport(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry, session string,
+		last bool) (factory.JobReceipt, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
 	SetRunSession(ctx context.Context, runID int64, session string) error
 	// ParkRun moves the running run to waiting with text as its question and appends the question entry in one
@@ -318,6 +331,8 @@ type Engine struct {
 
 	wakeOnce sync.Once
 	wake     chan struct{}
+
+	jobs jobBoard
 
 	mu       sync.Mutex
 	working  int
@@ -1488,29 +1503,36 @@ type sessionStore struct {
 	stored bool
 }
 
-// runTurn starts the agent's turn req under procCtx, stores its stream as run entries until it exits and adds its
-// result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds the
-// summary finish handed in. Its error is only a failing store, which stops the program.
+// runTurn hands the agent's turn req to a runner as a job under procCtx and waits for the job's last report, whose
+// entries ReportJob stores, then adds its result's tokens to total, storing the sum. The result's own done entry is
+// not stored: a run's done entry holds the summary finish handed in. Its error is only a failing store, which stops
+// the program.
 func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
 ) (runner.TurnEnd, error) {
 	storeCtx := context.WithoutCancel(ctx)
 	turnCtx, stopTurn := context.WithCancelCause(procCtx)
 	defer stopTurn(nil)
-	started := r.Work.Start(turnCtx, req)
-	var storeErr error
-	for e := range started.Events() {
-		if storeErr != nil {
-			continue
-		}
-		if storeErr = r.storeOutputs(storeCtx, t, e.Outputs, e.Session); storeErr != nil {
-			// Nobody stores the program's outputs any more, so it is stopped rather than left until the time limit.
-			stopTurn(storeErr)
-		}
+	job, err := r.addJob(storeCtx, turnCtx, t, req)
+	if err != nil {
+		return runner.TurnEnd{}, err
 	}
-	end := started.End()
-	if storeErr != nil {
-		return runner.TurnEnd{}, storeErr
+	defer r.jobs.remove(job.id)
+	var got jobEnd
+	select {
+	case got = <-job.ended:
+	case <-turnCtx.Done():
+		if r.jobs.withdraw(job) {
+			if err := r.Store.EndJob(storeCtx, job.id); err != nil {
+				return runner.TurnEnd{}, err
+			}
+			return runner.TurnEnd{StartFailure: "no runner took the turn before it was stopped"}, nil
+		}
+		got = <-job.ended
 	}
+	if got.err != nil {
+		return runner.TurnEnd{}, got.err
+	}
+	end := got.end
 	if end.SawResult {
 		total.InputTokens += end.Usage.InputTokens
 		total.OutputTokens += end.Usage.OutputTokens
@@ -1521,30 +1543,6 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 		}
 	}
 	return end, nil
-}
-
-// storeOutputs stores outputs of one line of t's stream as run entries, and session once the stream names it unless
-// t's run has it already.
-func (r *Engine) storeOutputs(ctx context.Context, t turn, outputs []runner.Output, session string) error {
-	if session != "" && !t.session.stored {
-		if err := r.Store.SetRunSession(ctx, t.runID, session); err != nil {
-			return err
-		}
-		t.session.stored = true
-	}
-	for _, o := range outputs {
-		if o.Kind == runner.End {
-			continue
-		}
-		e, err := OutputEntry(o)
-		if err != nil {
-			return fmt.Errorf("read output of run %d: %w", t.runID, err)
-		}
-		if err := r.addRunEntry(ctx, t.runID, t.ref, e, t.agent); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.

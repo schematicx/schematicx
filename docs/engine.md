@@ -235,8 +235,9 @@ which `cmd/schematicx` fills in:
   one: it finds the work item's worktree and the repo's clone and asks `gitremote.Git` (`internal/gitremote`), which runs
   git.
 
-`internal/engine` runs no git at all: it reaches the runs' folders, the agents' turns and the git work between them only
-through `Work` (`internal/engine/work.go`), whose requests and answers are plain data. `runner.Work` is the one, and
+`internal/engine` runs no git at all: it reaches the runs' folders and the git work between turns only through `Work`
+(`internal/engine/work.go`), and the agents' turns only as jobs ([Jobs and reports](#jobs-and-reports)); the requests
+and answers of both are plain data. `runner.Work` is the one, and
 `internal/runner` runs no `git push`, `git fetch` or `git clone` itself. `cmd/schematicx/start.go` gives `runner.Work`
 `gitremote.Git`'s `Fetch` and `DefaultBranch` as functions. `Work.Prepare` fetches before it makes a work item's new
 branch from the default branch, passing the fetch to `worktree.Add`, and without a `Fetch` it makes no new branch.
@@ -246,6 +247,27 @@ merged pull requests, and without a `Fetch` measures with what the clone has. No
 Opening a pull request takes its base from `Remote`'s `DefaultBranch`. To save a factory by pull request,
 `internal/factoryedit` fetches, pushes and lists origin's branches through `gitremote.Git` too, and reads the default
 branch from GitHub.
+
+## Jobs and reports
+
+The engine starts no agent's turn itself: it stores each turn as a job, a row of `jobs` holding the turn's
+`runner.TurnRequest` as JSON, and waits for a runner to take it and report how it went. `runner.Local`
+(`internal/runner/jobs.go`) is the program's own runner, started with the engine in `cmd/schematicx/start.go`; it takes
+jobs through `Engine.TakeJob` as the holder `local`, which waits until a turn of the engine has a job no runner took,
+gives the oldest, and records the holder and a lease (not yet enforced). The runner starts the turn with
+`runner.Work.Start`, many at once, and ends it when `Engine.TurnStopped` tells that the engine stops it: a stop, the
+time limit or the grace after finish.
+
+The runner sends the turn's output back through `Engine.ReportJob` as reports numbered from 1: one for each line's
+outputs, with the session named so far, and a last one carrying the turn's end. Each report is stored in one write: its
+entries as the run's entries, published as they are, the session once, and its number as the job's last report; the last
+report also ends the job, and the waiting turn goes on with its end. A report whose number was stored already is
+answered as confirmed and stores nothing, so one sent twice is stored once. One that skips a number is refused with the
+number the job waits for, and the runner sends again from there. A failing store fails the report and the run, and the
+runner stops the turn.
+
+A turn whose job no runner took when the turn is stopped ends the job untaken and starts no agent. A job no turn waits
+on, as one left from before a restart, is ended when a runner would take it.
 
 ## Reviews
 

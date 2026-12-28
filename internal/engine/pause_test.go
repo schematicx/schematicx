@@ -470,6 +470,7 @@ func TestRecover_AnEngineRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueu
 		Remote: f.engine.Remote,
 	}
 	serveMCP(t, s, restarted)
+	restartJobs(t, f, restarted)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
