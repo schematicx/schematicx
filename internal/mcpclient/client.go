@@ -6,10 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 )
 
 // protocolVersion is the MCP revision this client speaks.
 const protocolVersion = "2025-06-18"
+
+// ErrServerStopped is the error of a request to a program that exited, closed its output or was ended.
+var ErrServerStopped = errors.New("the server stopped")
+
+// errTimedOut is the cause of a context ended by a server's own time limit rather than by the caller. It wraps
+// context.DeadlineExceeded because net/http reports a context's cause instead of its error.
+var errTimedOut = fmt.Errorf("the server's time limit ran out: %w", context.DeadlineExceeded)
+
+func withLimit(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, limit, errTimedOut)
+}
 
 // Client is connected to MCP servers and lists and calls only their allowed tools.
 type Client struct {
@@ -42,9 +54,9 @@ type Result struct {
 	IsError bool            `json:"isError"`
 }
 
-// Connect starts each server's program or reaches it at its URL, and initializes an MCP session with it. Every
-// server, and the token of each reached by URL, is checked before any is started; on an error the programs started
-// so far are closed.
+// Connect starts each server's program or reaches it at its URL, initializes an MCP session with it and lists its
+// tools, all within the server's connect limit. Every server, and the token of each reached by URL, is checked before
+// any is started; on an error the programs started so far are closed.
 func Connect(ctx context.Context, log *slog.Logger, servers []Server) (*Client, error) {
 	if err := validate(servers); err != nil {
 		return nil, err
@@ -71,12 +83,23 @@ func Connect(ctx context.Context, log *slog.Logger, servers []Server) (*Client, 
 			}
 			t = p
 		}
-		c.servers = append(c.servers, connection{server: s, transport: t})
-		if err := initialize(ctx, t); err != nil {
-			return nil, errors.Join(fmt.Errorf("initialize server %q: %w", s.Name, err), c.Close())
+		conn := connection{server: s, transport: t}
+		c.servers = append(c.servers, conn)
+		if err := conn.connect(ctx); err != nil {
+			return nil, errors.Join(err, c.Close())
 		}
 	}
 	return c, nil
+}
+
+func (conn connection) connect(ctx context.Context) error {
+	ctx, cancel := withLimit(ctx, conn.server.connectTimeout())
+	defer cancel()
+	if err := initialize(ctx, conn.transport); err != nil {
+		return fmt.Errorf("initialize server %q: %w", conn.server.Name, err)
+	}
+	_, err := conn.list(ctx)
+	return err
 }
 
 func initialize(ctx context.Context, t transport) error {
@@ -91,12 +114,12 @@ func initialize(ctx context.Context, t transport) error {
 	return t.notify(ctx, "notifications/initialized")
 }
 
-// Tools returns the allowed tools of every server, in the servers' order. An allowed exact name a server does not
-// have is an error.
+// Tools returns the allowed tools of every server, in the servers' order, each server's listing within its call
+// limit. An allowed exact name a server does not have is an error.
 func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 	var allowed []Tool
 	for _, conn := range c.servers {
-		tools, err := conn.list(ctx)
+		tools, err := conn.limitedList(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -114,6 +137,12 @@ func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 		}
 	}
 	return allowed, nil
+}
+
+func (conn connection) limitedList(ctx context.Context) ([]Tool, error) {
+	ctx, cancel := withLimit(ctx, conn.server.callTimeout())
+	defer cancel()
+	return conn.list(ctx)
 }
 
 // list returns all of the server's tools, following tools/list's pages.
@@ -150,7 +179,8 @@ func (conn connection) list(ctx context.Context) ([]Tool, error) {
 	}
 }
 
-// Call calls tool on server with args. A tool that is not allowed is refused before anything is sent to the server.
+// Call calls tool on server with args within the server's call limit. A tool that is not allowed is refused before
+// anything is sent to the server.
 func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMessage) (Result, error) {
 	conn, ok := c.connection(server)
 	if !ok {
@@ -159,9 +189,11 @@ func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMes
 	if !conn.server.allows(tool) {
 		return Result{}, fmt.Errorf("server %q: tool %q is not allowed", server, tool)
 	}
+	ctx, cancel := withLimit(ctx, conn.server.callTimeout())
+	defer cancel()
 	tools, err := conn.list(ctx)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("call tool %q: %w", tool, err)
 	}
 	if !hasTool(tools, tool) {
 		return Result{}, fmt.Errorf("server %q has no tool %q", server, tool)

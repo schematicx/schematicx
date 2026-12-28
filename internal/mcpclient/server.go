@@ -4,10 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // AllTools in a Server's Tools allows every tool of the server.
 const AllTools = "*"
+
+// The time limits used when a Server leaves its own at zero.
+const (
+	DefaultConnectTimeout = 30 * time.Second
+	DefaultCallTimeout    = 2 * time.Minute
+)
 
 // Server is an MCP server to connect to, either a program started with Command or one reached at URL.
 type Server struct {
@@ -22,6 +29,24 @@ type Server struct {
 	URL string
 	// TokenEnv names the variable of this process's environment holding the token for URL.
 	TokenEnv string
+	// ConnectTimeout limits starting or reaching the server, initializing it and its first tools/list.
+	ConnectTimeout time.Duration
+	// CallTimeout limits each listing of the tools and each call of one.
+	CallTimeout time.Duration
+}
+
+func (s Server) connectTimeout() time.Duration {
+	if s.ConnectTimeout > 0 {
+		return s.ConnectTimeout
+	}
+	return DefaultConnectTimeout
+}
+
+func (s Server) callTimeout() time.Duration {
+	if s.CallTimeout > 0 {
+		return s.CallTimeout
+	}
+	return DefaultCallTimeout
 }
 
 func (s Server) validate() error {

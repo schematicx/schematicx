@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // serverArg as the first argument makes the test binary act as a small MCP server instead of running the tests.
@@ -49,8 +50,18 @@ var testTools = []map[string]any{
 // toolsPerPage is below the number of tools, so listing them all takes more than one page.
 const toolsPerPage = 3
 
+// The test server's modes, which change how it answers tools/call; any other mode answers normally.
+const (
+	modeHang = "hang"
+	modeExit = "exit"
+	modeSlow = "slow"
+)
+
+// slowDelay is how long the slow mode waits before answering a tools/call.
+const slowDelay = 500 * time.Millisecond
+
 // runTestServer speaks MCP on stdin and stdout, appending every line it receives to the file at record.
-func runTestServer(record string) {
+func runTestServer(record, mode string) {
 	fmt.Fprintln(os.Stderr, "test server starting")
 	//nolint:gosec // record is a path in the test's own temporary folder
 	f, err := os.OpenFile(record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -74,6 +85,16 @@ func runTestServer(record string) {
 		}
 		if err := json.Unmarshal(line, &msg); err != nil || msg.ID == nil {
 			continue
+		}
+		if msg.Method == "tools/call" {
+			switch mode {
+			case modeHang:
+				continue
+			case modeExit:
+				os.Exit(3)
+			case modeSlow:
+				time.Sleep(slowDelay)
+			}
 		}
 		result, rpcErr := answer(msg.Method, msg.Params)
 		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID}

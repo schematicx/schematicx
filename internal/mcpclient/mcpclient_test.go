@@ -17,8 +17,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == serverArg {
-		runTestServer(os.Args[2])
+	if len(os.Args) == 4 && os.Args[1] == serverArg {
+		runTestServer(os.Args[2], os.Args[3])
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -27,8 +27,14 @@ func TestMain(m *testing.M) {
 // testServer describes the test MCP server as a program, recording what it receives to the returned file.
 func testServer(t *testing.T, tools ...string) (mcpclient.Server, string) {
 	t.Helper()
+	return modeServer(t, "test", "normal", tools...)
+}
+
+// modeServer describes the test MCP server as a program named name answering tools/call in mode.
+func modeServer(t *testing.T, name, mode string, tools ...string) (mcpclient.Server, string) {
+	t.Helper()
 	record := filepath.Join(t.TempDir(), "received.jsonl")
-	return mcpclient.Server{Name: "test", Tools: tools, Command: []string{os.Args[0], serverArg, record}}, record
+	return mcpclient.Server{Name: name, Tools: tools, Command: []string{os.Args[0], serverArg, record, mode}}, record
 }
 
 func discard() *slog.Logger {
