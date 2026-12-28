@@ -70,6 +70,16 @@ jobs:
 
       - run: make check-web
 
+      # The e2e suite keeps a trace.zip of each failing test; open it with npx playwright show-trace.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-traces
+          path: |
+            web/e2e/test-results
+            web/e2e/playwright-report
+          if-no-files-found: ignore
+
   check-design:
     runs-on: ubuntu-24.04-arm
     steps:
