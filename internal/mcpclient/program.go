@@ -186,6 +186,8 @@ func (p *program) handle(line []byte) {
 	if msg.isRequest() {
 		// Answered aside, so that reading stdout goes on while the program is slow to read its stdin.
 		select {
+		case <-p.done:
+			// Requests still in the pipe of a stopped program get no answer, and must not end it again.
 		case p.requests <- msg:
 		default:
 			p.kill(fmt.Errorf("%w: it sent more than %d requests without reading their answers", ErrServerStopped,

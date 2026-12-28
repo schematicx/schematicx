@@ -3,6 +3,7 @@ package mcpclient_test
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -43,6 +44,25 @@ func TestCall_AProgramThatSendsMoreRequestsThanItReadsAnswersToIsEndedAndTheCall
 	// Then the call fails saying the server stopped
 	if !errors.Is(err, mcpclient.ErrServerStopped) {
 		t.Errorf("error = %v, want one that is ErrServerStopped", err)
+	}
+}
+
+func TestCall_AProgramThatSendsMoreRequestsThanItReadsAnswersToIsEndedWithOneWarning(t *testing.T) {
+	// Given a program that stops reading its input at a call and sends thousands of pings, with the log in a buffer
+	var logged lockedBuffer
+	flood, _ := modeServer(t, "flood", modePingFlood, "echo")
+	flood.CallTimeout = longLimit
+	client := connect(t, slog.New(slog.NewTextHandler(&logged, nil)), flood)
+
+	// When calling echo on it and closing the client
+	_, _ = echo(t, client, "flood", "x")
+	if err := client.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// Then the log says once that it was ended for too many requests
+	if got := strings.Count(logged.String(), "too many requests"); got != 1 {
+		t.Errorf("warnings about too many requests = %d, want 1; log:\n%s", got, logged.String())
 	}
 }
 

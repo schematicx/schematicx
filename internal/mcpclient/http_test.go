@@ -285,8 +285,12 @@ func (s *httpServer) answerRaw(w http.ResponseWriter, response string) {
 // pingThenAnswer sends both pings on an event stream and answers the call once both pongs came, or the client gave up.
 func (s *httpServer) pingThenAnswer(w http.ResponseWriter, r *http.Request, id json.RawMessage, pongs chan pong) {
 	w.Header().Set("Content-Type", "text/event-stream")
+	eol := s.eol
+	if eol == "" {
+		eol = "\n"
+	}
 	for _, pingID := range []string{pingStringID, pingNumberID} {
-		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"ping\"}\n\n", pingID)
+		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"ping\"}%s%s", pingID, eol, eol)
 	}
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
@@ -305,7 +309,7 @@ func (s *httpServer) pingThenAnswer(w http.ResponseWriter, r *http.Request, id j
 	if err != nil {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "data: %s\n\n", body)
+	_, _ = fmt.Fprintf(w, "data: %s%s%s", body, eol, eol)
 }
 
 // startHTTPServer serves s and describes it as a server reached by URL, its token in testTokenEnv.
@@ -398,19 +402,31 @@ func TestHTTP_StartsANewSessionWhenTheServerNoLongerKnowsItsSession(t *testing.T
 }
 
 func TestHTTP_AnswersPingsWithStringAndNumericIDsOnTheEventStreamOfACall(t *testing.T) {
-	// Given a server reached by URL that pings the client during a call and answers it only once both are answered
-	server := startHTTPServer(t, &httpServer{ping: true}, "echo")
-	server.CallTimeout = margin
-	client := connect(t, discard(), server)
+	for _, tt := range []struct {
+		name string
+		eol  string
+	}{
+		{"LFLineEnds", "\n"},
+		{"CRLineEnds", "\r"},
+		{"CRLFLineEnds", "\r\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a server reached by URL that pings the client during a call, with these line ends, and answers it
+			// only once both are answered
+			server := startHTTPServer(t, &httpServer{ping: true, eol: tt.eol}, "echo")
+			server.CallTimeout = margin
+			client := connect(t, discard(), server)
 
-	// When calling echo
-	got, err := echo(t, client, "remote", "x")
-	// Then the call gets the server's answer
-	if err != nil {
-		t.Fatalf("call: %v", err)
-	}
-	if got != "pong" {
-		t.Errorf("answer = %q, want pong", got)
+			// When calling echo
+			got, err := echo(t, client, "remote", "x")
+			// Then the call gets the server's answer
+			if err != nil {
+				t.Fatalf("call: %v", err)
+			}
+			if got != "pong" {
+				t.Errorf("answer = %q, want pong", got)
+			}
+		})
 	}
 }
 

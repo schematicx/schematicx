@@ -279,9 +279,9 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, s session) (rpcMessage, error) {
 	lines := bufio.NewScanner(body)
 	lines.Buffer(make([]byte, 0, 64*1024), maxMessage)
-	lines.Split(scanEventLines)
-	var data []string
-	size := 0
+	lines.Split((&eventLines{}).split)
+	var data []byte
+	hasData := false
 	for {
 		more := lines.Scan()
 		if !more {
@@ -291,9 +291,9 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 		}
 		line := lines.Text()
 		if !more || line == "" {
-			if len(data) > 0 {
+			if hasData {
 				var msg rpcMessage
-				if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &msg); err != nil {
+				if err := json.Unmarshal(data, &msg); err != nil {
 					return rpcMessage{}, malformed("an event is not JSON-RPC", err)
 				}
 				if got, ok := msg.responseID(); ok && got == id {
@@ -302,7 +302,7 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 				if msg.isRequest() {
 					r.answer(ctx, msg, s)
 				}
-				data, size = nil, 0
+				data, hasData = data[:0], false
 			}
 			if !more {
 				break
@@ -311,38 +311,43 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 		}
 		if value, ok := strings.CutPrefix(line, "data:"); ok {
 			value = strings.TrimPrefix(value, " ")
-			size += len(value) + 1
-			if size > maxMessage {
+			if hasData {
+				data = append(data, '\n')
+			}
+			if len(data)+len(value) > maxMessage {
 				return rpcMessage{}, fmt.Errorf("an event is larger than %d bytes", maxMessage)
 			}
-			data = append(data, value)
+			data = append(data, value...)
+			hasData = true
 		}
 	}
 	return rpcMessage{}, fmt.Errorf("the stream ended without the response to request %d", id)
 }
 
-// scanEventLines splits an event stream into lines ended by CRLF, LF or CR, as the SSE standard allows. A CR at the end
-// of what was read so far is held until the next byte shows whether an LF follows it.
-func scanEventLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	if i := bytes.IndexAny(data, "\r\n"); i >= 0 {
-		if data[i] == '\n' {
-			return i + 1, data[:i], nil
+// eventLines splits an event stream into lines ended by CRLF, LF or CR, as the SSE standard allows. A CR ends its line
+// at once, so that an event a server sends before waiting for an answer is not held back; an LF right after it is skipped.
+type eventLines struct {
+	afterCR bool
+}
+
+func (e *eventLines) split(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	skip := 0
+	if e.afterCR && len(data) > 0 {
+		e.afterCR = false
+		if data[0] == '\n' {
+			skip = 1
 		}
-		if i+1 < len(data) {
-			if data[i+1] == '\n' {
-				return i + 2, data[:i], nil
-			}
-			return i + 1, data[:i], nil
-		}
-		if atEOF {
-			return i + 1, data[:i], nil
-		}
-		return 0, nil, nil
 	}
-	if atEOF && len(data) > 0 {
-		return len(data), data, nil
+	rest := data[skip:]
+	if i := bytes.IndexAny(rest, "\r\n"); i >= 0 {
+		e.afterCR = rest[i] == '\r'
+		return skip + i + 1, rest[:i], nil
 	}
-	return 0, nil, nil
+	if atEOF && len(rest) > 0 {
+		return len(data), rest, nil
+	}
+	// The skipped LF is consumed even when no line follows yet, as afterCR no longer remembers it.
+	return skip, nil, nil
 }
 
 // answer posts this client's answer to a server's request in s; a failure is logged, as the request it came with goes
