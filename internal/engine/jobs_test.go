@@ -198,6 +198,7 @@ func TestRunOnce_FailsTheRunWhenItsRunnerDoesNotExtendTheJobInTime(t *testing.T)
 	// and never extends it
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
 	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
 	f.engine.JobLease = 100 * time.Millisecond
 	f.engine.Now = time.Now
 	ctx, cancel := context.WithCancel(t.Context())
