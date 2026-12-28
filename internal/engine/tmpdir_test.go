@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 // recordTmpdirs makes every fake claude append the TMPDIR it got to a file; the returned func reads them in order.

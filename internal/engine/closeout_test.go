@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 // Recreates MergeCloseout.closeOut and the merge station's finish check of the old engine at 723c29a5.

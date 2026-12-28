@@ -171,7 +171,7 @@ linters:
         linters: [gosec]
         text: "^G(101|122|124|204|301|302|304|306):"
       # fakeclaude stands in for `claude -p` in tests; it posts to and writes where the test's environment points it.
-      - path: ^internal/run/fakeclaude/fakeclaude\.go$
+      - path: ^internal/engine/fakeclaude/fakeclaude\.go$
         linters: [gosec]
         text: "^G(703|704):"
 
