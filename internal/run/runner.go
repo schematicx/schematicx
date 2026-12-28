@@ -290,6 +290,8 @@ type Runner struct {
 	Labels Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
+	// Remote pushes the work item's branch for open_pr and push_branch; nil pushes with gitremote.Git.
+	Remote Remote
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
 	// IdentityOrder are the names of Posters in config.yaml's order, which a PR's reviewers are listed in; names it

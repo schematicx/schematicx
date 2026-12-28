@@ -2,11 +2,27 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/worktree"
+	"github.com/schematicx/schematicx/internal/gitremote"
 )
+
+// Remote reaches a clone's origin, which needs a key; gitremote.Git is one.
+type Remote interface {
+	// Push pushes the clone's branch at commit to origin as the work item ref's branch and sets its upstream, never
+	// forcing. It refuses a branch that is not ref's own before sending anything, and a rejected push's error is a
+	// *gitremote.PushError.
+	Push(ctx context.Context, clone, ref, branch, commit string) error
+}
+
+func (r *Runner) remote() Remote {
+	if r.Remote != nil {
+		return r.Remote
+	}
+	return gitremote.Git{}
+}
 
 // Recreates BuildService.push and target of the old engine at 723c29a5.
 
@@ -38,16 +54,27 @@ func pushChecks(ctx context.Context, f folders, ref, branch, base string) string
 	return ""
 }
 
-// push pushes branch from worktreeDir, the work item ref's main-line worktree, to origin after pushChecks, never
+// push pushes branch of the work item ref from clone to origin after pushChecks on ref's main-line worktree, never
 // forcing, and answers why it did not, or "".
-func push(ctx context.Context, f folders, ref, worktreeDir, branch, base string) string {
+func push(ctx context.Context, f folders, remote Remote, clone, ref, branch, base string) string {
 	if refusal := pushChecks(ctx, f, ref, branch, base); refusal != "" {
 		return refusal
 	}
-	head := "refs/heads/" + branch
-	out, err := worktree.Git(ctx, worktreeDir, "push", "--set-upstream", "origin", head+":"+head)
+	commit, err := f.Head(ctx, ref, 0)
 	if err != nil {
-		return "git push was rejected: " + strings.TrimSpace(out)
+		return "could not read the worktree's HEAD: " + err.Error()
 	}
-	return ""
+	err = remote.Push(ctx, clone, ref, branch, commit)
+	var rejected *gitremote.PushError
+	var notOwn *gitremote.NotWorkItemBranchError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &rejected):
+		return "git push was rejected: " + rejected.Output
+	case errors.As(err, &notOwn):
+		return fmt.Sprintf("%s is not the work item's own branch, so it is not pushed", notOwn.Branch)
+	default:
+		return "could not push " + branch + ": " + err.Error()
+	}
 }
