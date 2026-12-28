@@ -40,9 +40,9 @@ func movedHeadFixture(t *testing.T, stations ...factory.Station) (fixture, *merg
 	}
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
 	f := newFixture(t, "")
-	f.runner.Pulls = githubClient(t, movingHeadGitHub{mergeGitHub: gh, headFile: headFile})
-	f.runner.MayMerge = []string{"acme/widgets"}
-	f.runner.Trust = github.NewTrust("factory-bot", nil)
+	f.engine.Pulls = githubClient(t, movingHeadGitHub{mergeGitHub: gh, headFile: headFile})
+	f.engine.MayMerge = []string{"acme/widgets"}
+	f.engine.Trust = github.NewTrust("factory-bot", nil)
 	withStations(t, f, stations...)
 	setPR(t, f, 5)
 	return f, gh, headFile
@@ -70,9 +70,9 @@ func withSpawnedReviewBeforeMerge(t *testing.T) (fixture, *mergeGitHub, string) 
 }
 
 // spawnedReviewThenMergeClaude makes build spawn a review running review, then finish, and the merge agent run merge.
-func spawnedReviewThenMergeClaude(t *testing.T, runner *engine.Engine, review, merge string) {
+func spawnedReviewThenMergeClaude(t *testing.T, eng *engine.Engine, review, merge string) {
 	t.Helper()
-	spawningClaude(t, runner, "case \"$prompt\" in\n'At station merge.'*)\n"+merge+"\n;;\n*)\n"+
+	spawningClaude(t, eng, "case \"$prompt\" in\n'At station merge.'*)\n"+merge+"\n;;\n*)\n"+
 		`if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`+"\n;;\nesac", review)
 }
 
@@ -91,10 +91,10 @@ func TestMergeStation_NeverReachedWhenAMainLineReviewsPassIsRefusedForACommitPus
 	// Given G-1 at review, whose agent reads PR #5 at abc, sees def456 pushed and finishes pass, then asks for changes
 	f, gh, headFile := withMainLineReviewBeforeMerge(t)
 	refused := filepath.Join(t.TempDir(), "refused")
-	scriptedClaude(t, f.runner, pushedBeforePassReview(headFile, refused))
+	scriptedClaude(t, f.engine, pushedBeforePassReview(headFile, refused))
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the pass was refused naming both commits, G-1 is at build rather than merge, and no merge was asked
 	wantAnswer(t, "pass", refused, refusedPassAtDef456)
@@ -114,11 +114,11 @@ func TestMergeStation_DoesNotMergeWhenASpawnedReviewsPassIsRefusedForACommitPush
 	f, gh, headFile := withSpawnedReviewBeforeMerge(t)
 	dir := t.TempDir()
 	refused, merged := filepath.Join(dir, "refused"), filepath.Join(dir, "merged")
-	spawnedReviewThenMergeClaude(t, f.runner, pushedBeforePassReview(headFile, refused), "tool merge_pr '{}' '"+merged+"'")
+	spawnedReviewThenMergeClaude(t, f.engine, pushedBeforePassReview(headFile, refused), "tool merge_pr '{}' '"+merged+"'")
 
-	// When the runner runs the build agent, then the merge agent
-	runOnce(t, f.runner)
-	runOnce(t, f.runner)
+	// When the engine runs the build agent, then the merge agent
+	runOnce(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then the pass was refused naming both commits, merge_pr was refused as review did not pass, and no merge was
 	// asked
@@ -138,13 +138,13 @@ func TestMergePR_MergesACommitPushedAfterTheReviewPassedPinnedToIt(t *testing.T)
 	paths := []struct {
 		name   string
 		setUp  func(t *testing.T) (fixture, *mergeGitHub, string)
-		claude func(t *testing.T, runner *engine.Engine, review, merge string)
+		claude func(t *testing.T, eng *engine.Engine, review, merge string)
 	}{
 		{name: "Spawned", setUp: withSpawnedReviewBeforeMerge, claude: spawnedReviewThenMergeClaude},
 		{
 			name: "MainLine", setUp: withMainLineReviewBeforeMerge,
-			claude: func(t *testing.T, runner *engine.Engine, review, merge string) {
-				scriptedClaude(t, runner, review, merge)
+			claude: func(t *testing.T, eng *engine.Engine, review, merge string) {
+				scriptedClaude(t, eng, review, merge)
 			},
 		},
 	}
@@ -155,12 +155,12 @@ func TestMergePR_MergesACommitPushedAfterTheReviewPassedPinnedToIt(t *testing.T)
 			f, gh, headFile := path.setUp(t)
 			dir := t.TempDir()
 			passed, merged := filepath.Join(dir, "passed"), filepath.Join(dir, "merged")
-			path.claude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"' '"+passed+"'",
+			path.claude(t, f.engine, "tool read_pr '{}'\nfinish '"+passArgs+"' '"+passed+"'",
 				"echo def456 > '"+headFile+"'\ntool merge_pr '{}' '"+merged+"'")
 
-			// When the runner runs the review through to the merge station, then the merge agent
-			runOnce(t, f.runner)
-			runOnce(t, f.runner)
+			// When the engine runs the review through to the merge station, then the merge agent
+			runOnce(t, f.engine)
+			runOnce(t, f.engine)
 
 			// Then the pass was accepted, and merge_pr merged by one squash merge pinned to def456
 			wantAnswer(t, "pass", passed, "")

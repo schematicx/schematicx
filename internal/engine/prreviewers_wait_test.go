@@ -20,7 +20,7 @@ func reviewsWaitFixture(t *testing.T, gh *mergeGitHub) fixture {
 	withStations(t, f, review, station("deploy", to(factory.End)))
 	setPR(t, f, 5)
 	gh.pull = mergePull(branch, "open", false)
-	f.runner.Pulls = githubClient(t, gh)
+	f.engine.Pulls = githubClient(t, gh)
 	finishHeld(t, f)
 	return f
 }
@@ -36,12 +36,12 @@ func TestCheckWaits_StoresANewReviewAndTellsTheSubscribersWhileWaitingForTheMerg
 	// watch on every work item
 	gh := &mergeGitHub{}
 	f := reviewsWaitFixture(t, gh)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
-	changes := watchChanges(f.runner)
+	changes := watchChanges(f.engine)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1's PR has bob's approval, G-1 was told as changed, and G-1 still waits for the merge
 	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
@@ -63,13 +63,13 @@ func TestCheckWaits_KeepsTheStoredReviewsAndWaitingWhenGitHubsReviewsCannotBeRea
 	gh := &mergeGitHub{}
 	f := reviewsWaitFixture(t, gh)
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.mu.Lock()
 	gh.reviewsDown = true
 	gh.mu.Unlock()
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1's PR still has bob's approval and G-1 still waits for the merge
 	d := detail(t, f.store)
@@ -92,7 +92,7 @@ func TestCheckWaits_LeavesOutARequiredReviewerWhoHasNeitherReviewedNorBeenReques
 	finishDoneOnce(t, f)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1's PR has bob alone as reviewer
 	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
@@ -130,10 +130,10 @@ func TestCheckWaits_StoresANewReviewOfAWorkItemThatNoWaitHolds(t *testing.T) {
 	startRunningRun(t, f)
 	setPR(t, f, 5)
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
-	changes := watchChanges(f.runner)
+	changes := watchChanges(f.engine)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1's PR has bob's approval and G-1 was told as changed
 	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
@@ -174,11 +174,11 @@ func TestCheckWaits_KeepsTheReviewersOfAMergedPRWhenAReviewFollowsTheMerge(t *te
 	startRunningRun(t, f)
 	setPR(t, f, 5)
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"), carolRequestedChanges())
 
 	// When the waits are checked again
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1's PR keeps bob's approval alone, as at the merge
 	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
@@ -200,7 +200,7 @@ func TestCheckWaits_LeavesOutAReviewSubmittedAfterTheMergeOnTheFirstPassThatSees
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"), carol)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1's PR has bob's approval alone, as at the merge
 	if diff := cmp.Diff([]factory.PullRequestReview{bobApproved()}, detail(t, f.store).PR.Reviews); diff != "" {
@@ -239,7 +239,7 @@ func requestedOnOpenPR(t *testing.T, f fixture) []factory.PullRequestReview {
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	if err := f.runner.Recover(t.Context()); err != nil {
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 	setPR(t, f, 5)
@@ -273,7 +273,7 @@ func TestCheckWaits_ReadsNothingFromGitHubForAnEndedWorkItemsOpenPR(t *testing.T
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then GitHub got no request and G-1's PR keeps bob's request
 	if got := gh.recorded(); len(got) != 0 {
@@ -304,12 +304,12 @@ func TestCheckWaits_ReadsNothingFromGitHubForAWorkItemEndedAfterThePassListedIts
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
 	f := mergePRFixture(t, gh)
 	requested := requestedOnOpenPR(t, f)
-	f.runner.Store = endsAfterListing{Store: f.store, end: func() { endG1(t, f.store) }}
+	f.engine.Store = endsAfterListing{Store: f.store, end: func() { endG1(t, f.store) }}
 	gh.setPull(mergePull(branch, "closed", true))
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then GitHub got no request and G-1's PR keeps bob's request
 	if got := gh.recorded(); len(got) != 0 {

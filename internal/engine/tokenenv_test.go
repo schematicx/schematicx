@@ -26,7 +26,7 @@ func TestRunOnce_KeepsTheIdentitiesTokenEnvOutOfTheAgentsEnvironment(t *testing.
 			t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
 			t.Setenv("UNRELATED_SETTING", "kept")
 			f := newFixture(t, "")
-			f.runner.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
+			f.engine.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
 			var env func() []string
 			if tt.codex {
 				codexStation(f, "")
@@ -34,7 +34,7 @@ func TestRunOnce_KeepsTheIdentitiesTokenEnvOutOfTheAgentsEnvironment(t *testing.
 				env = func() []string { return called().env }
 			} else {
 				out := filepath.Join(t.TempDir(), "env")
-				fakeClaude(t, f.runner, "env > '"+out+"'")
+				fakeClaude(t, f.engine, "env > '"+out+"'")
 				env = func() []string {
 					data, err := os.ReadFile(out)
 					if err != nil {
@@ -43,10 +43,10 @@ func TestRunOnce_KeepsTheIdentitiesTokenEnvOutOfTheAgentsEnvironment(t *testing.
 					return strings.Split(string(data), "\n")
 				}
 			}
-			f.runner.Definition.Current().Factories[0].Stations[0].PostsAs = tt.postsAs
+			f.engine.Definition.Current().Factories[0].Stations[0].PostsAs = tt.postsAs
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 

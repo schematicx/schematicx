@@ -39,9 +39,9 @@ func startHangingRun(t *testing.T, f fixture, script string) <-chan error {
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
-	fakeClaudeScript(t, f.runner, script+"\necho started > '"+started+"'\nexec sleep 60")
+	fakeClaudeScript(t, f.engine, script+"\necho started > '"+started+"'\nexec sleep 60")
 	ran := make(chan error, 1)
-	go func() { ran <- f.runner.RunOnce(t.Context()) }()
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
 	if _, err := os.ReadFile(started); err != nil {
 		t.Fatalf("wait for claude to start: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestStopRun_ReportsTheStoresErrorWhenStoringTheStoppedRunFails(t *testing.T
 	runID := detail(t, f.store).Run.ID
 
 	// When the run is stopped
-	err := f.runner.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops"))
+	err := f.engine.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops"))
 	ranErr := <-ran
 
 	// Then StopRun answers the store's error, not that the run ended first
@@ -80,7 +80,7 @@ func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRet
 	f := newFaultFixture(t, failingEndOnce)
 	ran := startHangingRun(t, f, "")
 	runID := detail(t, f.store).Run.ID
-	_ = f.runner.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops"))
+	_ = f.engine.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops"))
 	if err := <-ran; !errors.Is(err, errDiskFull) {
 		t.Fatalf("RunOnce = %v, want the store's error", err)
 	}
@@ -89,7 +89,7 @@ func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRet
 	}
 
 	// When the store works again and the run is stopped a second time
-	stopErr := f.runner.StopRun(t.Context(), runID, "Still loops", stopHistoryEntry("Still loops"))
+	stopErr := f.engine.StopRun(t.Context(), runID, "Still loops", stopHistoryEntry("Still loops"))
 
 	// Then the run ended failed with the second stop's reason, its history is recorded, and a retry is accepted
 	if stopErr != nil {
@@ -105,7 +105,7 @@ func TestStopRun_EndsARunWhoseStoppedEndFailedToStoreOnTheNextStopAndLetsItBeRet
 	if len(history) != 1 || history[0].Reason != "Still loops" {
 		t.Errorf("history = %+v, want the second stop's entry only", history)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Errorf("Retry = %v, want it accepted", err)
 	}
 }
@@ -119,7 +119,7 @@ func TestStopRun_AnswersEndedFirstForARunWhoseAgentFinishedBeforeTheStop(t *test
 	runID := detail(t, f.store).Run.ID
 
 	// When the run is stopped
-	err := f.runner.StopRun(t.Context(), runID, "It looks stuck", nil)
+	err := f.engine.StopRun(t.Context(), runID, "It looks stuck", nil)
 	if ranErr := <-ran; ranErr != nil {
 		t.Fatalf("RunOnce: %v", ranErr)
 	}
@@ -134,27 +134,27 @@ func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCom
 	t.Parallel()
 
 	// Given G-1 whose run is stopped once its worktree is added and before its claude starts
-	var runner *engine.Engine
+	var eng *engine.Engine
 	stopped := make(chan error, 1)
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.setRunMCPTokenHash = func(ctx context.Context, runID int64, hash string) error {
 			landed := make(chan struct{})
-			if !runner.AfterStopLands(runID, func() { close(landed) }) {
+			if !eng.AfterStopLands(runID, func() { close(landed) }) {
 				t.Errorf("run %d is not stoppable before its claude starts", runID)
 				close(landed)
 			}
 			go func() {
-				stopped <- runner.StopRun(context.WithoutCancel(ctx), runID, "It loops", stopHistoryEntry("It loops"))
+				stopped <- eng.StopRun(context.WithoutCancel(ctx), runID, "It loops", stopHistoryEntry("It loops"))
 			}()
 			<-landed
 			return fs.Store.SetRunMCPTokenHash(ctx, runID, hash)
 		}
 	})
-	runner = f.runner
-	fakeClaudeScript(t, f.runner, "exec sleep 60")
+	eng = f.engine
+	fakeClaudeScript(t, f.engine, "exec sleep 60")
 
 	// When the run goes
-	ranErr := f.runner.RunOnce(t.Context())
+	ranErr := f.engine.RunOnce(t.Context())
 	stopErr := <-stopped
 
 	// Then the run is failed with the stop's reason, the stop's history entry is recorded, and StopRun answers nil
@@ -181,11 +181,11 @@ func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testi
 
 	// Given G-1 and a claude whose interpreter does not exist
 	f := newFixture(t, "")
-	f.runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, f.runner.ClaudeCommand, "#!/nonexistent/sh\n")
+	f.engine.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, f.engine.ClaudeCommand, "#!/nonexistent/sh\n")
 
 	// When the run goes
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -206,11 +206,11 @@ func TestActiveRuns_LeavesOutARunWhoseAgentExitedWhileTheStoreFailedToEndIt(t *t
 	runID := detail(t, f.store).Run.ID
 
 	// When the run is stopped, so its agent exits and its end is not stored
-	_ = f.runner.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops"))
+	_ = f.engine.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops"))
 	if err := <-ran; !errors.Is(err, errDiskFull) {
 		t.Fatalf("RunOnce = %v, want the store's error", err)
 	}
-	active := f.runner.ActiveRuns()
+	active := f.engine.ActiveRuns()
 
 	// Then no run is active, since no agent's turn is left
 	if len(active) != 0 {

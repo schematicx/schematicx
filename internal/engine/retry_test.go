@@ -50,16 +50,16 @@ func (g *issueGitHub) edit(title, body string) {
 // claude that finishes.
 func failFirstRunThenRetry(t *testing.T, f fixture, between func()) {
 	t.Helper()
-	fakeClaudeScript(t, f.runner, "exit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	between()
-	fakeClaude(t, f.runner, "")
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	fakeClaude(t, f.engine, "")
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 }
@@ -88,9 +88,9 @@ func TestRetry_GivesTheNextRunTheIssueBodyAsGitHubNowHasIt(t *testing.T) {
 	// Given G-1 whose first run failed, and whose issue on GitHub was then edited to a new title and body
 	f := newFixtureWithBody(t, "", "The save button has no label.")
 	gh := &issueGitHub{title: "Label the button", body: "The save button has no label."}
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
 
-	// When G-1 is retried and the runner runs once more
+	// When G-1 is retried and the engine runs once more
 	failFirstRunThenRetry(t, f, func() { gh.edit("Label the save button", "Use the label Save, as decided.") })
 
 	// Then the second run's issue entry carries the new title and body
@@ -105,9 +105,9 @@ func TestRetry_KeepsTheStoredBodyAndStartsWhenGitHubFails(t *testing.T) {
 
 	// Given G-1 whose first run failed, and a GitHub answering 500
 	f := newFixtureWithBody(t, "", "The save button has no label.")
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, &issueGitHub{failing: true})}
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, &issueGitHub{failing: true})}
 
-	// When G-1 is retried and the runner runs once more
+	// When G-1 is retried and the engine runs once more
 	failFirstRunThenRetry(t, f, func() {})
 
 	// Then the second run started and its issue entry carries the text stored at pickup
@@ -134,14 +134,14 @@ func TestRetry_LeavesNoRunToStartWhileGitHubIsAsked(t *testing.T) {
 		}
 		waiting = len(items)
 	}
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
-	fakeClaudeScript(t, f.runner, "exit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
 	// When G-1 is retried
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
@@ -187,19 +187,19 @@ func TestRetry_RefusesAnOverlappingRetryWhoseFailedRunWasRetriedMeanwhile(t *tes
 	// second Retry with a later edit whose run then failed too
 	f := newFixtureWithBody(t, "", "The save button has no label.")
 	gh := &heldIssueGitHub{body: "First edit.", asked: make(chan struct{}), release: make(chan struct{})}
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
-	fakeClaudeScript(t, f.runner, "exit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	firstRetry := make(chan error, 1)
-	go func() { firstRetry <- f.runner.Retry(context.Background(), "G", 1, "", nil) }()
+	go func() { firstRetry <- f.engine.Retry(context.Background(), "G", 1, "", nil) }()
 	<-gh.asked
 	gh.edit("Second edit.")
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("second Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 
@@ -226,9 +226,9 @@ func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 	// Given G-1 whose run ended done, and a GitHub that counts its requests from then on
 	f := newFixture(t, "")
 	gh := &issueGitHub{title: "Label the button"}
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
-	fakeClaude(t, f.runner, "")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
+	fakeClaude(t, f.engine, "")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	gh.mu.Lock()
@@ -236,7 +236,7 @@ func TestRetry_AsksGitHubNothingWhenTheWorkItemIsNotRetryable(t *testing.T) {
 	gh.mu.Unlock()
 
 	// When retrying G-1
-	err := f.runner.Retry(t.Context(), "G", 1, "", nil)
+	err := f.engine.Retry(t.Context(), "G", 1, "", nil)
 
 	// Then it answers ErrNotRetryable without a request to GitHub
 	if !errors.Is(err, engine.ErrNotRetryable) {
@@ -277,9 +277,9 @@ func TestRetry_OpensTheNextRunWithIssueUpdatedAfterItsIssueWhenGitHubChangedTheB
 	// Given G-1 whose first run failed, and whose issue body on GitHub was then edited
 	f := newFixtureWithBody(t, "", "The save button has no label.")
 	gh := &issueGitHub{title: "Label the button", body: "The save button has no label."}
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, gh)}
 
-	// When G-1 is retried and the runner runs once more
+	// When G-1 is retried and the engine runs once more
 	failFirstRunThenRetry(t, f, func() { gh.edit("Label the button", "Use the label Save, as decided.") })
 
 	// Then the second run's first entries are its issue, then an issue_updated event
@@ -297,9 +297,9 @@ func TestRetry_AddsNoIssueUpdatedEventWhenTheIssueIsUnchanged(t *testing.T) {
 
 	// Given G-1 whose first run failed, and whose issue on GitHub has the text stored at pickup
 	f := newFixtureWithBody(t, "", "The save button has no label.")
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, &issueGitHub{title: "Label the button", body: "The save button has no label."})}
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, &issueGitHub{title: "Label the button", body: "The save button has no label."})}
 
-	// When G-1 is retried and the runner runs once more
+	// When G-1 is retried and the engine runs once more
 	failFirstRunThenRetry(t, f, func() {})
 
 	// Then the second run has no event entry
@@ -313,9 +313,9 @@ func TestRetry_AddsNoIssueUpdatedEventWhenGitHubFails(t *testing.T) {
 
 	// Given G-1 whose first run failed, and a GitHub answering 500
 	f := newFixtureWithBody(t, "", "The save button has no label.")
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, &issueGitHub{failing: true})}
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, &issueGitHub{failing: true})}
 
-	// When G-1 is retried and the runner runs once more
+	// When G-1 is retried and the engine runs once more
 	failFirstRunThenRetry(t, f, func() {})
 
 	// Then the second run has no event entry

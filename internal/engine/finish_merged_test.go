@@ -15,10 +15,10 @@ import (
 func mergedWithout(t *testing.T, requires factory.Requires) (fixture, *subIssuesGitHub, *fakeLabeler) {
 	t.Helper()
 	f, pulls := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{
+	f.engine.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{
 		"": &requires,
 	}
-	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 	pulls.setPull(mergePull(branch, "closed", true))
 	gh, labels := withCloseOut(t, f)
 	return f, gh, labels
@@ -61,7 +61,7 @@ func TestFinish_DoesNotReadTheReviewsOfAPRItKnowsIsMerged(t *testing.T) {
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
 	githubRequiring(t, f, factory.Requires{Approved: []string{"coderabbit"}}, gh)
-	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 	gh.setPull(mergePull(branch, "closed", true))
 
 	// When G-1's agent finishes with done
@@ -94,7 +94,7 @@ func TestFinish_MovesOnFromAStationThatIsNotTheMergeStationWhenItsPRIsMergedThou
 		station("build", to(factory.End)),
 	)
 	setPR(t, f, 5)
-	f.runner.Pulls = githubClient(t, &mergeGitHub{pull: mergePull(branch, "closed", true)})
+	f.engine.Pulls = githubClient(t, &mergeGitHub{pull: mergePull(branch, "closed", true)})
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
@@ -145,7 +145,7 @@ func TestFinish_RefusesOrHoldsAsBeforeWhileThePRIsNotMerged(t *testing.T) {
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
 			githubRequiring(t, f, factory.Requires{Approved: []string{tt.approved}}, gh)
-			f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+			f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 			gh.setPull(mergePull(branch, tt.state, false))
 
 			// When G-1's agent finishes with done
@@ -203,7 +203,7 @@ func TestFinish_ReadsThePRNoMoreOftenWhenEveryConditionHolds(t *testing.T) {
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
 			githubRequiring(t, f, factory.Requires{Approved: []string{tt.approved}}, gh)
-			f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+			f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
 			keepReviews(t, f, keptReview{"altair", "approve", "abc"})
 			gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
 

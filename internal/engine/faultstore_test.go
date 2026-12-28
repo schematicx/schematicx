@@ -9,7 +9,7 @@ import (
 )
 
 // faultStore is the real store with hooks that replace single methods; a nil hook calls the real store. Set it up
-// through newFaultFixture: hooks must not change once the runner's MCP server is serving.
+// through newFaultFixture: hooks must not change once the engine's MCP server is serving.
 type faultStore struct {
 	*sqlite.Store
 	addRunEntry     func(ctx context.Context, runID int64, e factory.Entry) (int64, error)

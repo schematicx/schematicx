@@ -78,7 +78,7 @@ func subissueFlowFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Labels, f.runner.Tickets = github.IssueTracker{Client: client}, github.IssueTracker{Client: client}
+	f.engine.Labels, f.engine.Tickets = github.IssueTracker{Client: client}, github.IssueTracker{Client: client}
 	gitIn(t, f.clone, "config", "user.name", "test")
 	gitIn(t, f.clone, "config", "user.email", "test@example.com")
 	return f
@@ -98,10 +98,10 @@ func TestSubissueFlow_PlanFilesSubIssuesAndBuildMergesEachThroughASpawnedImpleme
 		"CREATE_STYLE", subissueArgs("Style the button"),
 		"DIR", dir,
 	).Replace(subissueFlowClaude)
-	fakeClaudeStream(t, f.runner, "success.jsonl", script)
+	fakeClaudeStream(t, f.engine, "success.jsonl", script)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

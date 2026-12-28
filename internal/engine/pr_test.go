@@ -93,11 +93,11 @@ func commitFilesScript(head, write string) string {
 func prFixture(t *testing.T, gh http.Handler) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "open_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	return f
 }
 
@@ -106,8 +106,8 @@ func prFixture(t *testing.T, gh http.Handler) fixture {
 func openPRRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool open_pr '"+args+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeStream(t, f.engine, "success.jsonl", script+"\ntool open_pr '"+args+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -130,11 +130,11 @@ func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t 
 	f := prFixture(t, gh)
 	dir := t.TempDir()
 	head, prOut, finishOut := filepath.Join(dir, "head"), filepath.Join(dir, "pr"), filepath.Join(dir, "finish")
-	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
+	fakeClaudeStream(t, f.engine, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+finishOut+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -208,11 +208,11 @@ func TestFinish_IsRefusedAtAStationListingOpenPRWithoutAnOpenPR(t *testing.T) {
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	out := filepath.Join(t.TempDir(), "finish")
-	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+"\n"+
+	fakeClaudeStream(t, f.engine, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+"\n"+
 		"finish '"+`{"summary":"Done.","short":"done"}`+"' '"+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -257,12 +257,12 @@ func TestFinish_AtAStationListingOpenPRTakesAMergedPRAndRefusesAClosedOne(t *tes
 			f := prFixture(t, closedAfterOpenGitHub{pullsGitHub: &pullsGitHub{}, merged: tt.merged})
 			dir := t.TempDir()
 			finishOut := filepath.Join(dir, "finish")
-			fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
+			fakeClaudeStream(t, f.engine, "success.jsonl", commitScript(filepath.Join(dir, "head"))+
 				"\ntool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
 				"finish '{\"summary\":\"PR #12 was merged on GitHub.\",\"short\":\"pr merged\"}' '"+finishOut+"'")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -396,7 +396,7 @@ func TestOpenPR_IsRefusedWithoutAGitHubClient(t *testing.T) {
 
 	// Given a station listing open_pr with no GitHub client
 	f := prFixture(t, &pullsGitHub{})
-	f.runner.Pulls = nil
+	f.engine.Pulls = nil
 
 	// When the agent calls open_pr
 	answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
@@ -450,7 +450,7 @@ func TestOpenPR_SummaryPromptIsTheFactorysPRSummaryFollowedByTheIssueAndTheDiff(
 	// Given a factory with a pr-summary.md and a claude that saves the summary prompt it gets
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
-	f.runner.Definition.Current().Factories[0].PRSummary = "Summarise the PR for the release notes.\n"
+	f.engine.Definition.Current().Factories[0].PRSummary = "Summarise the PR for the release notes.\n"
 	prompt := filepath.Join(t.TempDir(), "prompt")
 	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
 
@@ -549,7 +549,7 @@ func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
 			// Given a claude that fails at the PR summary, under a short summary limit
 			gh := &pullsGitHub{}
 			f := prFixture(t, gh)
-			f.runner.PRSummaryLimit = 300 * time.Millisecond
+			f.engine.PRSummaryLimit = 300 * time.Millisecond
 			fakePRSummary(t, tt.script)
 
 			// When the agent commits a file and calls open_pr
@@ -578,10 +578,10 @@ func TestOpenPR_BodyOfAnItemWithoutAnIssueHasNoClosingLine(t *testing.T) {
 			// Given a scheduled G-1 without an issue at a station listing open_pr, and the case's PR summary claude
 			gh := &pullsGitHub{}
 			f := newScheduledFixture(t)
-			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "open_pr"}}
+			f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "open_pr"}}
 			server := httptest.NewServer(gh)
 			t.Cleanup(server.Close)
-			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+			f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 			fakePRSummary(t, tt.script)
 
 			// When the agent commits a file and calls open_pr
@@ -620,10 +620,10 @@ func TestOpenPR_FallbackBodyLeavesOutATitleHoldingToolCallMarkup(t *testing.T) {
 				item.Ticket, item.ScheduledBy = nil, "implement"
 			}
 			f := newFixtureForItem(t, "", item, nil)
-			f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "open_pr"}}
+			f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "open_pr"}}
 			server := httptest.NewServer(gh)
 			t.Cleanup(server.Close)
-			f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+			f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 			fakePRSummary(t, "exit 1")
 
 			// When the agent commits a file and calls open_pr
@@ -641,11 +641,11 @@ func TestOpenPR_FallbackBodyLeavesOutATitleHoldingToolCallMarkup(t *testing.T) {
 func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "push_branch"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	return f
 }
 
@@ -653,8 +653,8 @@ func pushFixture(t *testing.T, gh *pullsGitHub) fixture {
 func pushBranchRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeStream(t, f.engine, "success.jsonl", script+"\ntool push_branch '"+args+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -754,11 +754,11 @@ func TestFinish_IsRefusedWithAnUnpushedCommitAndAcceptedAfterPushBranch(t *testi
 	dir := t.TempDir()
 	early, pushed, late := filepath.Join(dir, "early"), filepath.Join(dir, "push"), filepath.Join(dir, "late")
 	finish := `{"summary":"Pushed the fix.","short":"pushed"}`
-	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+	fakeClaudeStream(t, f.engine, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
 		"finish '"+finish+"' '"+early+"'\ntool push_branch '{}' '"+pushed+"'\nfinish '"+finish+"' '"+late+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -786,15 +786,15 @@ func TestFinish_IsRefusedWhenAnUnpushedCommitIsHiddenByADetachedHead(t *testing.
 	dir := t.TempDir()
 	pushed, finished := filepath.Join(dir, "push"), filepath.Join(dir, "finish")
 	ran := filepath.Join(dir, "ran")
-	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
 		commitScript(filepath.Join(dir, "head"))+"\n"+
 		"tool push_branch '{}' '"+pushed+"'\n"+
 		"echo more > more.txt && git add more.txt && git -c user.name=t -c user.email=t commit -q -m more && "+
 		"git checkout -q --detach HEAD~1\n"+
 		`finish '{"summary":"Pushed the fix.","short":"pushed"}' '`+finished+"'\nfi")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -815,15 +815,15 @@ func TestFinish_IsRefusedWhenALocalBranchNamedLikeTheRemoteHidesAnUnpushedCommit
 	dir := t.TempDir()
 	pushed, finished := filepath.Join(dir, "push"), filepath.Join(dir, "finish")
 	ran := filepath.Join(dir, "ran")
-	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
 		commitScript(filepath.Join(dir, "head"))+"\n"+
 		"tool push_branch '{}' '"+pushed+"'\n"+
 		"echo more > more.txt && git add more.txt && git -c user.name=t -c user.email=t commit -q -m more && "+
 		"git branch \"origin/$(git symbolic-ref --short HEAD)\"\n"+
 		`finish '{"summary":"Pushed the fix.","short":"pushed"}' '`+finished+"'\nfi")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -852,11 +852,11 @@ func TestPushBranch_PushesWhenALocalBranchNamedLikeTheBaseIsAtHead(t *testing.T)
 	}
 }
 
-// watchChanges gives runner fresh Events and returns a func that ends the watch and answers the work items told as
+// watchChanges gives eng fresh Events and returns a func that ends the watch and answers the work items told as
 // changed outside their runs, in order.
-func watchChanges(runner *engine.Engine) func() []string {
-	runner.Events = &engine.Events{}
-	all, unsubscribe := runner.Events.SubscribeAll()
+func watchChanges(eng *engine.Engine) func() []string {
+	eng.Events = &engine.Events{}
+	all, unsubscribe := eng.Events.SubscribeAll()
 	var changed []string
 	done := make(chan struct{})
 	go func() {
@@ -881,13 +881,13 @@ func TestOpenPR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *test
 	// every work item
 	f := prFixture(t, &pullsGitHub{})
 	dir := t.TempDir()
-	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
+	fakeClaudeStream(t, f.engine, "success.jsonl", commitScript(filepath.Join(dir, "head"))+"\n"+
 		"tool open_pr '{}' '"+filepath.Join(dir, "pr")+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+filepath.Join(dir, "finish")+"'")
-	changes := watchChanges(f.runner)
+	changes := watchChanges(f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -904,7 +904,7 @@ func TestOpenPR_KeepsTheIdentitiesTokenEnvOutOfTheSummaryClaudesEnvironment(t *t
 	t.Setenv("UNRELATED_SETTING", "kept")
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
-	f.runner.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
+	f.engine.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
 	envFile := filepath.Join(t.TempDir(), "env")
 	fakePRSummary(t, `env > '`+envFile+`'; echo Summary.`)
 

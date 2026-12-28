@@ -19,7 +19,7 @@ var memoryTicket = factory.Ticket{
 	State: factory.InProgress,
 }
 
-// newMemoryFixture is newFixture with G-1 admitted from memoryTicket and tracker as the runner's tracker.
+// newMemoryFixture is newFixture with G-1 admitted from memoryTicket and tracker as the engine's tracker.
 func newMemoryFixture(t *testing.T, tracker *trackertest.Memory) fixture {
 	t.Helper()
 	tk := memoryTicket
@@ -27,7 +27,7 @@ func newMemoryFixture(t *testing.T, tracker *trackertest.Memory) fixture {
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Ticket: &tk,
 		Title: tk.Title, Body: tk.Text, Station: "implement", CreatedAt: now.Add(-time.Minute),
 	}, nil)
-	f.runner.Tickets = tracker
+	f.engine.Tickets = tracker
 	return f
 }
 
@@ -49,7 +49,7 @@ func TestRefreshIssue_StoresTheChangedTextOfATicketFromAnyTracker(t *testing.T) 
 	putTicket(t, tracker, changedTicket)
 
 	// When refreshing G-1's issue
-	changed, err := f.runner.RefreshIssue(t.Context(), "G", 1, nil)
+	changed, err := f.engine.RefreshIssue(t.Context(), "G", 1, nil)
 	if err != nil {
 		t.Fatalf("RefreshIssue: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestRefreshIssue_KeepsTheStoredTextWhenTheTrackerCannotReadTheTicket(t *tes
 	f := newMemoryFixture(t, &trackertest.Memory{})
 
 	// When refreshing G-1's issue
-	_, err := f.runner.RefreshIssue(t.Context(), "G", 1, nil)
+	_, err := f.engine.RefreshIssue(t.Context(), "G", 1, nil)
 
 	// Then the answer wraps ErrIssueUnreadable and G-1 keeps its text
 	if !errors.Is(err, engine.ErrIssueUnreadable) {
@@ -94,7 +94,7 @@ func TestEndWorkItem_EndsAWorkItemWhoseTicketIsDoneInItsTracker(t *testing.T) {
 	failFirstRun(t, f)
 
 	// When ending G-1
-	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
+	grounds, err := f.engine.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 	if err != nil {
 		t.Fatalf("EndWorkItem: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestEndWorkItem_RefusesNamingTheErrorWhenTheTrackerCannotReadTheTicket(t *t
 	failFirstRun(t, f)
 
 	// When ending G-1
-	_, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
+	_, err := f.engine.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 
 	// Then it is refused naming the tracker's error, and G-1 stays at implement with its failed run as its latest
 	var notEndable *engine.NotEndableError
@@ -133,10 +133,10 @@ func TestRunOnce_GivesTheAgentTheTitleAndTextOfATicketFromAnyTracker(t *testing.
 
 	// Given G-1 from the memory tracker and a claude that records how it was run
 	f := newMemoryFixture(t, &trackertest.Memory{})
-	called := recordClaude(t, f.runner)
+	called := recordClaude(t, f.engine)
 
-	// When the runner runs it
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs it
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -149,8 +149,8 @@ func TestRunOnce_GivesTheAgentTheTitleAndTextOfATicketFromAnyTracker(t *testing.
 
 func failFirstRun(t *testing.T, f fixture) {
 	t.Helper()
-	fakeClaudeScript(t, f.runner, "exit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 }

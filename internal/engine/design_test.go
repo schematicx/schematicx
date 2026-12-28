@@ -72,21 +72,21 @@ type designRun struct {
 	run   *factory.Run
 }
 
-// fetchDesignRun runs G-1 with body at a station that lists fetch_design, with the runner set by setup, and a claude
+// fetchDesignRun runs G-1 with body at a station that lists fetch_design, with the engine set by setup, and a claude
 // that calls fetch_design with args, notes what the worktree then holds and calls finish.
 func fetchDesignRun(t *testing.T, body, args string, setup func(*engine.Engine)) designRun {
 	t.Helper()
 	f := newFixtureWithBody(t, "", body)
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "fetch_design"})
-	setup(f.runner)
+	setup(f.engine)
 	out := t.TempDir()
-	fakeClaude(t, f.runner, `tool fetch_design '`+args+`' '`+out+`/answer'
+	fakeClaude(t, f.engine, `tool fetch_design '`+args+`' '`+out+`/answer'
 git status --porcelain > '`+out+`/status'
 mkdir '`+out+`/design'
 if [ -d design ]; then cp -R design/. '`+out+`/design/'; fi`)
 
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -112,7 +112,7 @@ if [ -d design ]; then cp -R design/. '`+out+`/design/'; fi`)
 	}
 }
 
-// serving makes the runner download from server, with its host the only design host.
+// serving makes the engine download from server, with its host the only design host.
 func serving(server *httptest.Server) func(*engine.Engine) {
 	return func(r *engine.Engine) {
 		r.DesignClient = server.Client()
@@ -302,12 +302,12 @@ func TestRunOnce_GivesClaudeFetchDesignAsAnMCPToolWhenTheStationListsIt(t *testi
 
 	// Given a station that lists fetch_design, and a claude that records how it was run
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "fetch_design"})
-	called := recordClaude(t, f.runner)
+	called := recordClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

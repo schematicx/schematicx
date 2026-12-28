@@ -22,7 +22,7 @@ import (
 func skipFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := buildFixture(t, gh, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"}, {Name: "start_subissue"}, {Name: "skip_subissue"},
 	}
 	return f
@@ -41,8 +41,8 @@ func skipArgs(n int, reason string) string {
 // skipSubissueRun runs G-1 with a claude that runs lines, each from skipCall.
 func skipSubissueRun(t *testing.T, f fixture, lines ...string) {
 	t.Helper()
-	fakeClaude(t, f.runner, strings.Join(lines, "\n"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, strings.Join(lines, "\n"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 }
@@ -242,7 +242,7 @@ func memorySkipFixture(t *testing.T, tr *refusingTracker) fixture {
 		factory.Ticket{Key: "acme/widgets#8", Title: "Add the label", State: factory.ToDo}); err != nil {
 		t.Fatal(err)
 	}
-	f.runner.Tickets = tr
+	f.engine.Tickets = tr
 	return f
 }
 
@@ -283,7 +283,7 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsItsNewReason(t *t
 	}
 
 	// When G-1 is retried and its agent skips #8 again with reason B
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	skipSubissueRun(t, f, skipCall(dir, "second", "skip_subissue", skipArgs(8, "no longer wanted")))
@@ -314,7 +314,7 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsTheSameReasonAgai
 	}
 
 	// When G-1 is retried and its agent skips #8 again with the same reason
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 	skipSubissueRun(t, f, skipCall(dir, "second", "skip_subissue", skipArgs(8, "covered by #9")))

@@ -34,16 +34,16 @@ func (g endGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 }
 
-// endFixture is a fixture whose G-1 has failed its first run, with gh as its runner's GitHub for PRs and issues.
+// endFixture is a fixture whose G-1 has failed its first run, with gh as its engine's GitHub for PRs and issues.
 func endFixture(t *testing.T, gh endGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Pulls, f.runner.Tickets = client, github.IssueTracker{Client: client}
-	fakeClaudeScript(t, f.runner, "exit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	f.engine.Pulls, f.engine.Tickets = client, github.IssueTracker{Client: client}
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return f
@@ -57,7 +57,7 @@ func TestEndWorkItem_RefusesNamingBothChecksWhenThePRAndTheIssueAreOpen(t *testi
 	setPR(t, f, 5)
 
 	// When ending G-1
-	_, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
+	_, err := f.engine.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 
 	// Then it is refused naming both checks, and G-1 stays at implement with its failed run as its latest
 	var notEndable *engine.NotEndableError
@@ -78,7 +78,7 @@ func TestEndWorkItem_EndsAWorkItemWhosePRIsMerged(t *testing.T) {
 	setPR(t, f, 5)
 
 	// When ending G-1
-	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
+	grounds, err := f.engine.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 	if err != nil {
 		t.Fatalf("EndWorkItem: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestEndWorkItem_EndsAWorkItemWithoutAPRWhoseIssueIsClosed(t *testing.T) {
 	f := endFixture(t, endGitHub{issueState: "closed"})
 
 	// When ending G-1
-	grounds, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
+	grounds, err := f.engine.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 	if err != nil {
 		t.Fatalf("EndWorkItem: %v", err)
 	}
@@ -114,12 +114,12 @@ func TestEndWorkItem_PublishesTheDoneEntryAndTheDoneStatus(t *testing.T) {
 
 	// Given G-1 whose run failed and whose issue #7 is closed, and a subscriber to G-1
 	f := endFixture(t, endGitHub{issueState: "closed"})
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
 	// When ending G-1
-	if _, err := f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil); err != nil {
+	if _, err := f.engine.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil); err != nil {
 		t.Fatalf("EndWorkItem: %v", err)
 	}
 
@@ -149,7 +149,7 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 	f := newFixture(t, "")
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}}
+	f.engine.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}}
 	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 	}
 
 	// When ending G-1
-	_, err = f.runner.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
+	_, err = f.engine.EndWorkItem(t.Context(), "G", 1, "Ended via My laptop.", nil)
 
 	// Then it is refused naming the running run, which goes on
 	var live *engine.LiveRunError

@@ -27,7 +27,7 @@ func (r *Engine) AfterStopLands(runID int64, landed func()) bool {
 	return true
 }
 
-// ReviewersOf gives the reviewers of pr with reviews as the runner names and orders them when it records them.
+// ReviewersOf gives the reviewers of pr with reviews as the engine names and orders them when it records them.
 func (r *Engine) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews []github.Review) []factory.PullRequestReview {
 	return PullRequestReviews(pr, reviews, r.configuredReviewers(ctx))
 }

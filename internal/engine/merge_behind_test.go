@@ -106,8 +106,8 @@ func TestCheckWaits_DoesNotSettleAnUpdateHoldBeforeTheNewHeadsChecksAreDone(t *t
 			tt.given(gh)
 			advanceClock(f, 5*time.Minute)
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then G-1 is still held, and no merge was asked
 			assertHeldForSettled(t, f)
@@ -127,8 +127,8 @@ func TestCheckWaits_SettlesAnUpdateHoldOnceEveryCheckOnTheNewHeadHasFinished(t *
 	mergeRunOnce(t, f)
 	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success"), checkRun("test", "completed", "failure")})
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 waits for nothing more and a new agent is queued at implement
 	d := detail(t, f.store)
@@ -146,8 +146,8 @@ func TestMergePR_MergesTheUpdatedHeadOnceItsChecksPassed(t *testing.T) {
 	mergeRunOnce(t, f)
 	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then PR #5 merged by squash pinned to upd1, after the one update
@@ -171,8 +171,8 @@ func TestMergePR_RefusesTheUpdatedHeadWhenACheckOnItFailed(t *testing.T) {
 	mergeRunOnce(t, f)
 	gh.setCheckRuns([]map[string]any{checkRun("test", "completed", "failure")})
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then merge_pr refuses for the failed check on upd1 and no merge was asked
@@ -194,7 +194,7 @@ func TestMergePR_UpdatesAgainWhenTheBaseMovedDuringTheHold(t *testing.T) {
 	f := behindFixture(t, gh)
 	mergeRunOnce(t, f)
 	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.setPullField("mergeable_state", "behind")
 
 	// When G-1's next agent calls merge_pr
@@ -265,7 +265,7 @@ func TestMergePR_HoldsAfterANotUpToDateRefusalThatFollowsAnUnreportedMergeStateH
 	f := unknownMergeStateFixture(t, gh)
 	mergeRunOnce(t, f)
 	advanceClock(f, 11*time.Minute)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.setPull(mergePull(branch, "open", false))
 
 	// When G-1's next agent calls merge_pr
@@ -287,7 +287,7 @@ func TestMergePR_FailsTheRunAfterGitHubRefusedTheMergeAsNotUpToDateThreeTimesInA
 	f := queuedChecksFixture(t, gh)
 	for range 3 {
 		mergeRunOnce(t, f)
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 	}
 
 	// When G-1's next agent calls merge_pr and GitHub refuses the merge again
@@ -316,7 +316,7 @@ func TestMergePR_UpdatesTheBranchOnTheNextCallAfterGitHubRefusedTheMergeAsNotUpT
 	f := queuedChecksFixture(t, gh)
 	mergeRunOnce(t, f)
 	gh.setPull(behindPull())
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// When G-1's next agent calls merge_pr
 	answer := mergeRunOnce(t, f)
@@ -341,8 +341,8 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTime(t *testing.T) {
 	mergeRunOnce(t, f)
 	advanceClock(f, 11*time.Minute)
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then the run failed saying what GitHub did not report after the update, and nothing was merged
@@ -368,7 +368,7 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTimeEvenWhileTheMerg
 	f := behindFixture(t, gh)
 	mergeRunOnce(t, f)
 	advanceClock(f, 11*time.Minute)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.setPullField("mergeable", nil)
 	gh.setPullField("mergeable_state", "unknown")
 
@@ -396,11 +396,11 @@ func TestCheckWaits_KeepsAnUpdateHoldWhileTheNewHeadsCheckRunsPastTenMinutesWith
 	gh.setPullField("mergeable_state", "unknown")
 	advanceClock(f, 11*time.Minute)
 
-	// When the runner checks the waits, and again once the check completed
-	checkWaits(t, f.runner)
+	// When the engine checks the waits, and again once the check completed
+	checkWaits(t, f.engine)
 	assertHeldForSettled(t, f)
 	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 stayed held while the check ran, and the hold then settled as reported
 	if d := detail(t, f.store); d.WaitFor != "" {
@@ -423,7 +423,7 @@ func TestMergePR_HoldsForTheMergeStateAfterTheUpdatedHeadsChecksPassedWhileItSta
 	gh.setPullField("mergeable", nil)
 	gh.setPullField("mergeable_state", "unknown")
 	advanceClock(f, 11*time.Minute)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// When G-1's next agent calls merge_pr
 	answer := mergeRunOnce(t, f)
@@ -452,7 +452,7 @@ func TestMergePR_RefusesForAConflictThatGitHubReportsOnlyAfterTheUpdateHoldTimed
 	gh.setPullField("mergeable", nil)
 	gh.setPullField("mergeable_state", "unknown")
 	advanceClock(f, 11*time.Minute)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.setPullField("mergeable", false)
 	gh.setPullField("mergeable_state", "dirty")
 
@@ -482,10 +482,10 @@ func TestMergePR_DoesNotOverwriteAPushThatCameInBeforeTheUpdate(t *testing.T) {
 	held := mergeRunOnce(t, f)
 	gh.setPullField("mergeable_state", "clean")
 	gh.setCheckRuns([]map[string]any{checkRun("build", "in_progress", "")})
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	whileRunning := detail(t, f.store)
 	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then the first merge_pr held G-1 without merging, it stayed held while push1's checks ran, and the next merge_pr
@@ -521,8 +521,8 @@ func TestCheckWaits_KeepsARaceHoldUntilThePushedHeadHasChecks(t *testing.T) {
 	gh.setPullField("mergeable_state", "clean")
 	advanceClock(f, 5*time.Minute)
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 is still held, and no merge was asked
 	assertHeldForSettled(t, f)
@@ -544,8 +544,8 @@ func TestCheckWaits_KeepsARaceHoldWhileThePushedHeadsCheckRunsPastTenMinutesWith
 	gh.setPullField("mergeable_state", "unknown")
 	advanceClock(f, 11*time.Minute)
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 is still held, and no merge was asked
 	assertHeldForSettled(t, f)
@@ -563,7 +563,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTime(t *testing.T) {
 	mergeRunOnce(t, f)
 	gh.setPullField("mergeable_state", "clean")
 	advanceClock(f, 10*time.Minute)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// When G-1's next agent calls merge_pr
 	mergeRunOnce(t, f)
@@ -588,7 +588,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTimeEvenWhileTheMerge
 	mergeRunOnce(t, f)
 	gh.setPullField("mergeable_state", "clean")
 	advanceClock(f, 10*time.Minute)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.setPullField("mergeable", nil)
 	gh.setPullField("mergeable_state", "unknown")
 
@@ -649,8 +649,8 @@ func TestCheckWaits_SendsAnUpdatedPullRequestThatConflictsWithItsBaseWhereAConfl
 	gh.setPullField("mergeable", false)
 	gh.setPullField("mergeable_state", "dirty")
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	data := heldEvent(t, f)
 	answer := mergeRunOnce(t, f)
 
@@ -724,7 +724,7 @@ func TestMergePR_SaysGitHubGaveNoAnswerToTheUpdate(t *testing.T) {
 	// Given PR #5 at head abc, behind its base, and GitHub never answering its update within the 50ms request limit
 	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5/update-branch": true}}
 	f := behindFixture(t, gh)
-	f.runner.GitHubRequestTimeout = 50 * time.Millisecond
+	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
 
 	// When the agent calls merge_pr
 	answer := mergeRunOnce(t, f)
@@ -750,7 +750,7 @@ func TestMergePR_FailsTheRunAfterTheBaseMovedThreeTimesInARow(t *testing.T) {
 	for range 3 {
 		mergeRunOnce(t, f)
 		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 		gh.setPullField("mergeable_state", "behind")
 	}
 
@@ -785,13 +785,13 @@ func TestMergePR_CountsUpdatesInARowAcrossHoldsForTheMergeState(t *testing.T) {
 	for range 3 {
 		mergeRunOnce(t, f)
 		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 		gh.setPullField("mergeable", nil)
 		gh.setPullField("mergeable_state", "unknown")
 		mergeRunOnce(t, f)
 		gh.setPullField("mergeable", true)
 		gh.setPullField("mergeable_state", "behind")
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 	}
 
 	// When G-1's next agent calls merge_pr
@@ -818,13 +818,13 @@ func TestMergePR_CountsUpdatesInARowAcrossHoldsForChecksThatRegisteredLate(t *te
 	for range 3 {
 		mergeRunOnce(t, f)
 		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success"), checkRun("late", "queued", "")})
 		gh.setPullField("mergeable_state", "clean")
 		mergeRunOnce(t, f)
 		gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success"), checkRun("late", "completed", "success")})
 		gh.setPullField("mergeable_state", "behind")
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 	}
 
 	// When G-1's next agent calls merge_pr
@@ -857,7 +857,7 @@ func updateAndSettle(t *testing.T, f fixture, gh *mergeGitHub) {
 	t.Helper()
 	mergeRunOnce(t, f)
 	gh.setCheckRuns([]map[string]any{checkRun("build", "completed", "success")})
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 }
 
 // assertHeldForApproval fails unless merge_pr answered approvalHold and G-1 is held at implement for person_approval

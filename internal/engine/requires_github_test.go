@@ -32,16 +32,16 @@ func githubRequiring(t *testing.T, f fixture, requires factory.Requires, gh *mer
 	)
 	setPR(t, f, 5)
 	gh.pull = mergePull(branch, "open", false)
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
 }
 
 // finishDoneOnce runs G-1's agent, which finishes with done and stops, and answers what finish answered.
 func finishDoneOnce(t *testing.T, f fixture) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'", finishWith("done"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'", finishWith("done"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -92,7 +92,7 @@ func TestFinish_RefusesAnExitRequiringAnsweredThreadsWhileTheTokensLoginIsUnknow
 	// Given G-1 at check, whose done requires answered threads, a PR without threads, and the token's login unknown
 	f := newFixture(t, "")
 	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, &mergeGitHub{})
-	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	f.engine.Trust = github.NewTrust("", []string{"alice"})
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
@@ -136,14 +136,14 @@ func TestFinish_RefusesToHoldForRunningChecksWhileThePushingWorktreeHasUncommitt
 	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, &mergeGitHub{
 		checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}},
 	})
-	check := &f.runner.Definition.Current().Factories[0].Stations[0]
+	check := &f.engine.Definition.Current().Factories[0].Stations[0]
 	check.Tools = append(check.Tools, factory.Tool{Name: "push_branch"})
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, "echo made > made.txt\n"+
+	scriptedClaude(t, f.engine, "echo made > made.txt\n"+
 		`finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -177,9 +177,9 @@ func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsA
 		t.Errorf("answer = %+v, want it to name the running build", answer)
 	}
 
-	// When the runner checks the waits once the check finished, and runs G-1's next agent, which finishes with done
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine checks the waits once the check finished, and runs G-1's next agent, which finishes with done
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -196,7 +196,7 @@ func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsA
 func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 held at check by one runner while the checks its done requires ran, which then succeeded
+	// Given G-1 held at check by one engine while the checks its done requires ran, which then succeeded
 	f := newFixture(t, "")
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{
 		{checkRun("build", "in_progress", "")},
@@ -205,15 +205,15 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testi
 	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, gh)
 	finishDoneOnce(t, f)
 
-	// When a new runner on a newly opened store of the same database recovers and checks the waits once
+	// When a new engine on a newly opened store of the same database recovers and checks the waits once
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: f.runner.Pulls,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand, Pulls: f.engine.Pulls,
 		Remote: gitremote.Git{},
 	}
 	if err := restarted.Recover(t.Context()); err != nil {
@@ -295,7 +295,7 @@ func TestFinish_RefusesAnExitRequiringPassedChecksWithoutAGitHubClient(t *testin
 	// Given G-1 at check, whose done requires passed checks, and no GitHub client
 	f := newFixture(t, "")
 	githubRequiring(t, f, factory.Requires{ChecksPassed: true}, &mergeGitHub{})
-	f.runner.Pulls = nil
+	f.engine.Pulls = nil
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)

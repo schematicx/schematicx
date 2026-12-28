@@ -17,8 +17,8 @@ func buildLimitFixture(t *testing.T, more ...string) fixture {
 	t.Helper()
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 2), station("review", to("build")))
-	scriptedClaude(t, f.runner, append([]string{"finish_ok", "finish_ok", "finish_ok", "finish_ok"}, more...)...)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, append([]string{"finish_ok", "finish_ok", "finish_ok", "finish_ok"}, more...)...)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return f
@@ -47,11 +47,11 @@ func TestGrantReviewRound_LetsExactlyOneMoreVisitThroughAndTheNextFailsAtTheLimi
 	f := buildLimitFixture(t, "finish_ok", "finish_ok", "finish_ok")
 
 	// When granting G-1 a review round and running once
-	station, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "", nil)
+	station, err := f.engine.GrantReviewRound(t.Context(), "G", 1, "", nil)
 	if err != nil {
 		t.Fatalf("GrantReviewRound: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -83,13 +83,13 @@ func TestGrantReviewRound_RefusesAWorkItemThatFailedForAnotherReasonAndGrantsNot
 	// Given G-1 at build (max_visits 2) → review → build whose first run failed because claude exited 1
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 2), station("review", to("build")))
-	scriptedClaude(t, f.runner, "exit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
 	// When granting G-1 a review round
-	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "", nil)
+	_, err := f.engine.GrantReviewRound(t.Context(), "G", 1, "", nil)
 
 	// Then it is refused as not at a limit, G-1's run stays failed, and build has no granted visit
 	var notAtLimit *engine.NotAtLimitError
@@ -109,12 +109,12 @@ func TestGrantReviewRound_RefusesAWorkItemWhoseLatestRunIsQueuedAndGrantsNothing
 
 	// Given G-1 whose review run failed at Build's limit and was retried, so its latest run is queued
 	f := buildLimitFixture(t)
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
 	// When granting G-1 a review round
-	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "", nil)
+	_, err := f.engine.GrantReviewRound(t.Context(), "G", 1, "", nil)
 
 	// Then it is refused saying its latest run is queued, and build has no granted visit
 	var notAtLimit *engine.NotAtLimitError
@@ -133,7 +133,7 @@ func TestGrantReviewRound_RefusesAStationOtherThanTheOneWhoseLimitFailedTheRun(t
 	f := buildLimitFixture(t)
 
 	// When granting G-1 a review round at review
-	_, err := f.runner.GrantReviewRound(t.Context(), "G", 1, "review", nil)
+	_, err := f.engine.GrantReviewRound(t.Context(), "G", 1, "review", nil)
 
 	// Then it is refused naming build, G-1's run stays failed, and build has no granted visit
 	var notAtLimit *engine.NotAtLimitError
