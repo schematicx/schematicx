@@ -8,18 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/worktree"
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // Recreates DesignFetcher and FactoryTools.fetchDesign of the old engine at 723c29a5.
@@ -29,9 +27,6 @@ import (
 const maxDesignRedirects = 10
 
 const maxDesignBytes = 10 << 20
-
-// designDir is the worktree folder design files go to; it is git-ignored through the clone's info/exclude.
-const designDir = "design"
 
 var designLine = regexp.MustCompile(`(?m)^[ \t]*Design:[ \t]*(\S+)[ \t]+sha256:(\S*)[ \t]*\r?$`)
 
@@ -55,11 +50,19 @@ type designSkip struct {
 	reason string
 }
 
-// designFetcher downloads the design files an issue names into worktree's design folder.
+// designFolders prepares a run's design folder and saves design files into it.
+type designFolders interface {
+	PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error
+	SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error
+}
+
+// designFetcher downloads the design files an issue names into the design folder of the run of ref and spawnRunID.
 type designFetcher struct {
-	client   *http.Client
-	hosts    []string
-	worktree string
+	client     *http.Client
+	hosts      []string
+	folders    designFolders
+	ref        string
+	spawnRunID int64
 }
 
 // fetchAll fetches every design file body names, answering the paths written, relative to the worktree, and the
@@ -69,7 +72,7 @@ func (f designFetcher) fetchAll(ctx context.Context, body string) (written []str
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	prepared := f.prepare(ctx)
+	prepared := f.folders.PrepareDesignFolder(ctx, f.ref, f.spawnRunID)
 	for _, ref := range refs {
 		if prepared != nil {
 			skipped = append(skipped, designSkip{url: ref.url, reason: prepared.Error()})
@@ -80,53 +83,9 @@ func (f designFetcher) fetchAll(ctx context.Context, body string) (written []str
 			skipped = append(skipped, designSkip{url: ref.url, reason: reason})
 			continue
 		}
-		written = append(written, designDir+"/"+name)
+		written = append(written, runner.DesignDir+"/"+name)
 	}
 	return written, skipped
-}
-
-// prepare makes the design folder and lists it in the info/exclude git reads for the worktree.
-func (f designFetcher) prepare(ctx context.Context) error {
-	if err := os.MkdirAll(filepath.Join(f.worktree, designDir), 0o750); err != nil {
-		return fmt.Errorf("could not make the design folder: %w", err)
-	}
-	out, err := worktree.Git(ctx, f.worktree, "rev-parse", "--git-path", "info/exclude")
-	if err != nil {
-		return fmt.Errorf("could not find info/exclude: %s", worktree.FirstLine(out, err))
-	}
-	exclude := strings.TrimSpace(out)
-	if !filepath.IsAbs(exclude) {
-		exclude = filepath.Join(f.worktree, exclude)
-	}
-	if err := excludeDesignDir(exclude); err != nil {
-		return fmt.Errorf("could not git-ignore the design folder: %w", err)
-	}
-	return nil
-}
-
-func excludeDesignDir(exclude string) error {
-	pattern := "/" + designDir + "/"
-	data, err := os.ReadFile(exclude) //nolint:gosec // exclude is the info/exclude path git reports for the worktree, not outside input
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if slices.Contains(strings.Split(string(data), "\n"), pattern) {
-		return nil
-	}
-	if len(data) > 0 && !bytes.HasSuffix(data, []byte("\n")) {
-		pattern = "\n" + pattern
-	}
-	if err := os.MkdirAll(filepath.Dir(exclude), 0o750); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // exclude is the info/exclude path git reports for the worktree, not outside input
-	if err != nil {
-		return err
-	}
-	if _, err := file.WriteString(pattern + "\n"); err != nil {
-		return errors.Join(err, file.Close())
-	}
-	return file.Close()
 }
 
 // fetch writes the file ref names to the design folder and answers its name, or answers why it wrote nothing.
@@ -194,41 +153,22 @@ func (f designFetcher) refuse(u *url.URL) string {
 	return ""
 }
 
-// save writes body to the design folder as name when it is at most maxDesignBytes and its SHA-256 is want. It writes
-// a temporary file and renames it into place, so a refused or failed file leaves nothing behind.
+// save writes body to the design folder as name when it is at most maxDesignBytes and its SHA-256 is want, and
+// answers why it wrote nothing otherwise.
 func (f designFetcher) save(body io.Reader, name string, want []byte) string {
-	dir := filepath.Join(f.worktree, designDir)
-	tmp, err := os.CreateTemp(dir, "."+name+".*.tmp")
-	if err != nil {
-		return fmt.Sprintf("could not write the file: %v", err)
-	}
-	sum := sha256.New()
-	reason := copyDesign(tmp, sum, body)
-	if err := tmp.Close(); err != nil && reason == "" {
-		reason = fmt.Sprintf("could not write the file: %v", err)
-	}
-	if got := sum.Sum(nil); reason == "" && !bytes.Equal(got, want) {
-		reason = fmt.Sprintf("the sha256 is %s, not the %s the issue names", hex.EncodeToString(got),
-			hex.EncodeToString(want))
-	}
-	if reason == "" {
-		if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
-			reason = fmt.Sprintf("could not write the file: %v", err)
-		}
-	}
-	if reason != "" {
-		_ = os.Remove(tmp.Name())
-	}
-	return reason
-}
-
-func copyDesign(file *os.File, sum hash.Hash, body io.Reader) string {
-	n, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(body, maxDesignBytes+1))
+	content, err := io.ReadAll(io.LimitReader(body, maxDesignBytes+1))
 	switch {
 	case err != nil:
 		return fmt.Sprintf("the download failed: %v", err)
-	case n > maxDesignBytes:
+	case len(content) > maxDesignBytes:
 		return "the file is over 10 MB"
+	}
+	if got := sha256.Sum256(content); !bytes.Equal(got[:], want) {
+		return fmt.Sprintf("the sha256 is %s, not the %s the issue names", hex.EncodeToString(got[:]),
+			hex.EncodeToString(want))
+	}
+	if err := f.folders.SaveDesignFile(f.ref, f.spawnRunID, name, content); err != nil {
+		return fmt.Sprintf("could not write the file: %v", err)
 	}
 	return ""
 }
@@ -263,7 +203,7 @@ func callFetchDesign(ctx context.Context, s ToolSet, args json.RawMessage) (Tool
 	}
 	fetcher := designFetcher{
 		client: client, hosts: s.runner.DesignHosts,
-		worktree: s.worktree(),
+		folders: s.runner.workFolders(), ref: factory.Ref(s.run.Letter, s.run.Number), spawnRunID: s.spawnRunID(),
 	}
 	return designResult(fetcher.fetchAll(ctx, box.body)), nil
 }

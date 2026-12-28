@@ -14,9 +14,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
-	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 type parsedEntry struct {
@@ -52,7 +52,7 @@ func asJSONValue(t *testing.T, v any) any {
 }
 
 // feedParser feeds lines to p one at a time and converts what it gives into run entries.
-func feedParser(t *testing.T, p agentcli.Parser, lines []string) []parsedEntry {
+func feedParser(t *testing.T, p runner.Parser, lines []string) []parsedEntry {
 	t.Helper()
 	var got []parsedEntry
 	for _, line := range lines {
@@ -73,7 +73,7 @@ func feedParser(t *testing.T, p agentcli.Parser, lines []string) []parsedEntry {
 
 func feedAll(t *testing.T, lines []string) []parsedEntry {
 	t.Helper()
-	return feedParser(t, agentcli.NewStreamParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
+	return feedParser(t, runner.NewClaudeParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
 }
 
 func toolUse(id, name, input string) string {

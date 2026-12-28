@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -150,12 +149,12 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
 	}
-	if refusal := push(ctx, target.worktree, target.branch, target.base); refusal != "" {
+	if refusal := push(ctx, s.runner.workFolders(), target.ref, target.worktree, target.branch, target.base); refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}
 	if existing == nil {
 		body := s.runner.prBodyWithSummary(ctx, prSummaryInput{
-			worktree: target.worktree, base: target.base, factory: s.run.Factory,
+			ref: target.ref, base: target.base, factory: s.run.Factory,
 			issue: box.issue, title: box.title, body: box.body,
 		})
 		opened, err := s.runner.Pulls.OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base, body)
@@ -207,7 +206,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
-	if refusal := pushChecks(ctx, target.worktree, target.branch, target.base); refusal != "" {
+	if refusal := pushChecks(ctx, s.runner.workFolders(), target.ref, target.branch, target.base); refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
 	pr, err := s.runner.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
@@ -218,14 +217,14 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return refused(fmt.Sprintf("push_branch: %s has no open PR to push onto: call open_pr to open one",
 			target.branch)), nil
 	}
-	if refusal := push(ctx, target.worktree, target.branch, target.base); refusal != "" {
+	if refusal := push(ctx, s.runner.workFolders(), target.ref, target.worktree, target.branch, target.base); refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
-	head, err := worktree.Git(ctx, target.worktree, "rev-parse", "HEAD")
+	head, err := s.runner.workFolders().Head(ctx, target.ref, 0)
 	if err != nil {
-		return refused("push_branch pushed " + target.branch + " but could not read HEAD: " + worktree.FirstLine(head, err)), nil
+		return refused("push_branch pushed " + target.branch + " but could not read HEAD: " + worktree.FirstLine(err.Error(), err)), nil
 	}
-	return ToolResult{Text: fmt.Sprintf("Pushed %s to %s, PR #%d: %s", strings.TrimSpace(head), target.branch,
+	return ToolResult{Text: fmt.Sprintf("Pushed %s to %s, PR #%d: %s", head, target.branch,
 		pr.Number, pr.URL)}, nil
 }
 
@@ -240,26 +239,28 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	if problem != "" {
 		return refusal + "; " + problem
 	}
-	status, err := worktree.Git(ctx, target.worktree, "status", "--porcelain")
+	f := s.runner.workFolders()
+	changed, err := f.HasChanges(ctx, target.ref, 0)
 	if err != nil {
-		return refusal + "; could not read the worktree's status: " + worktree.FirstLine(status, err)
+		return refusal + "; could not read the worktree's status: " + err.Error()
 	}
-	if strings.TrimSpace(status) != "" {
+	if changed {
 		return "the worktree has uncommitted changes: commit them and call push_branch"
 	}
-	head, err := worktree.Git(ctx, target.worktree, "symbolic-ref", "HEAD")
-	if err != nil || strings.TrimSpace(head) != "refs/heads/"+target.branch {
+	head, err := f.CheckedOutRef(ctx, target.ref, 0)
+	if err != nil || head != "refs/heads/"+target.branch {
 		return "the worktree is not on the work item's branch " + target.branch + ": check it out and call push_branch"
 	}
-	count, err := worktree.Git(ctx, target.worktree, "rev-list", "--count", "origin/"+target.branch+"..refs/heads/"+target.branch)
-	if err != nil || strings.TrimSpace(count) != "0" {
+	count, err := f.CommitCount(ctx, target.ref, 0, "refs/remotes/origin/"+target.branch+"..refs/heads/"+target.branch)
+	if err != nil || count != 0 {
 		return refusal
 	}
 	return ""
 }
 
+// prTarget's worktree is the path of ref's main-line worktree, which only the push itself needs.
 type prTarget struct {
-	worktree, branch, base, owner string
+	ref, worktree, branch, base, owner string
 }
 
 // prTarget is where the run's PR comes from and goes to, or why that cannot be told.
@@ -281,8 +282,9 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}
 	owner, _, _ := strings.Cut(s.run.Repo, "/")
+	// The push still runs git in the folder itself; part 4 moves it into internal/runner and drops this path.
 	return prTarget{
-		worktree: filepath.Join(s.runner.Home, "worktrees", ref), branch: branch, base: base, owner: owner,
+		ref: ref, worktree: s.runner.newFolders().Path(ref, 0), branch: branch, base: base, owner: owner,
 	}, ""
 }
 

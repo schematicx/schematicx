@@ -51,6 +51,69 @@ linters:
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the runner.
             - pkg: github.com/schematicx/schematicx/internal/workitem
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the runner.
+        run:
+          files:
+            - "**/internal/run/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/schematicx/schematicx/internal/agentcli
+              desc: internal/runner starts the agents' programs; internal/run asks it through runner.Agents.
+            - pkg: github.com/schematicx/schematicx/internal/process
+              desc: internal/runner starts the agents' programs; internal/run runs git through internal/worktree.
+        # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
+        # standard library below, internal/factory's plain data, internal/worktree, internal/process and
+        # internal/agentcli only. It starts the agents' programs, so it may use os/exec.
+        runner:
+          files:
+            - "**/internal/runner/*.go"
+            - "!$test"
+          list-mode: strict
+          allow:
+            - context$
+            - errors$
+            - fmt$
+            - io/fs$
+            - log/slog$
+            - os$
+            - os/exec$
+            - path/filepath$
+            - slices$
+            - strconv$
+            - strings$
+            - sync$
+            - time$
+            - github.com/schematicx/schematicx/internal/factory$
+            - github.com/schematicx/schematicx/internal/worktree$
+            - github.com/schematicx/schematicx/internal/process$
+            - github.com/schematicx/schematicx/internal/agentcli$
+            - encoding/json$
+        runner-tests:
+          files:
+            - "**/internal/runner/*_test.go"
+          list-mode: strict
+          allow:
+            - context$
+            - errors$
+            - fmt$
+            - io/fs$
+            - log/slog$
+            - os$
+            - path/filepath$
+            - slices$
+            - strconv$
+            - strings$
+            - sync$
+            - time$
+            - github.com/schematicx/schematicx/internal/factory$
+            - github.com/schematicx/schematicx/internal/worktree$
+            - github.com/schematicx/schematicx/internal/process$
+            - github.com/schematicx/schematicx/internal/agentcli$
+            - encoding/json$
+            - os/exec$
+            - syscall$
+            - testing$
+            - github.com/google/go-cmp/cmp$
+            - github.com/schematicx/schematicx/internal/runner$
     forbidigo:
       analyze-types: true
       forbid:

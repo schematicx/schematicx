@@ -5,26 +5,20 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/process"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 
-	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -347,8 +341,10 @@ type Runner struct {
 	// admit is held for writing by Pause and for reading by each admission of main-line work, so no admission that
 	// read "not paused" is still writing once Pause returns. Take it before mu, and never twice in one goroutine.
 	admit sync.RWMutex
-	// removeTree removes a folder directly under <home>/tmp; nil means removeRunTmpDir.
-	removeTree func(home, dir string) error
+	// folders makes and removes the runs' working folders; nil means a runner.Folders on Home and Repos.
+	folders folders
+	// removeTmpTree is the default folders' RemoveTree.
+	removeTmpTree func(home, dir string) error
 
 	measures background
 }
@@ -816,7 +812,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
 		if rr.ParentRunID != 0 {
-			r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, rr.ID))
+			r.workFolders().Remove(ctx, rr.Repo, ref, rr.ID)
 			// Nothing subscribes before the runner starts, so the ended run's agent need not be named.
 			if err := r.endSpawned(ctx, rr.ID, ref, nil, RestartReason, nil); err != nil {
 				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
@@ -826,156 +822,27 @@ func (r *Runner) Recover(ctx context.Context) error {
 		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
-		r.removeWorktree(ctx, rr.Repo, ref, r.worktreePath(ref, 0))
+		r.workFolders().Remove(ctx, rr.Repo, ref, 0)
 		w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
 		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 	}
-	r.removeLeftoverTmpDirs()
+	r.workFolders().RemoveLeftovers()
 	if len(running) == 0 {
 		return nil
 	}
-	for _, repo := range r.Repos {
-		if out, err := worktree.Prune(ctx, repo.Path); err != nil {
-			r.Logger.Error("prune worktrees", "clone", repo.Path, "err", err, "output", out)
-		}
-	}
+	r.workFolders().Prune(ctx)
 	return nil
 }
 
 // claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
 // checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !worktree.OnBranchWithPrefix(ctx, r.worktreePath(ref, 0), worktree.BranchPrefix(ref)) {
+	if !r.workFolders().OnBranchWithPrefix(ctx, ref, worktree.BranchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
-}
-
-// worktreePath is where a run of the work item ref works: the work item's own worktree on its main line, or, for the
-// spawned run spawnRunID, a checkout of the spawned run's own.
-func (r *Runner) worktreePath(ref string, spawnRunID int64) string {
-	if spawnRunID == 0 {
-		return filepath.Join(r.Home, "worktrees", ref)
-	}
-	return filepath.Join(r.Home, "worktrees", fmt.Sprintf("%s-spawn-%d", ref, spawnRunID))
-}
-
-// tmpPath is the run runID's TMPDIR. It stays short: a socket path under it, such as Chromium's SingletonSocket, has
-// a limit of about 100 characters.
-func (r *Runner) tmpPath(runID int64) string {
-	return filepath.Join(r.Home, "tmp", strconv.FormatInt(runID, 10))
-}
-
-// makeTmpDir makes dir empty, readable by the engine's user only; a folder an earlier turn left there is removed first.
-func (r *Runner) makeTmpDir(dir string) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return err
-	}
-	if err := r.removeRunTmp(dir); err != nil {
-		return err
-	}
-	root, err := openTmpRoot(r.Home)
-	if err != nil {
-		return err
-	}
-	if root == nil {
-		return fmt.Errorf("%s is missing", filepath.Dir(dir))
-	}
-	defer func() { _ = root.Close() }()
-	return root.Mkdir(filepath.Base(dir), 0o700)
-}
-
-// removeTmpDir kills the processes working inside dir, then removes it, logging a failure. A <home>/tmp that is a link
-// or no folder is refused before any process is killed.
-func (r *Runner) removeTmpDir(dir string, log *slog.Logger) {
-	root, err := openTmpRoot(r.Home)
-	if err != nil {
-		log.Error("remove run temporary folder", "path", dir, "err", err)
-		return
-	}
-	if root == nil {
-		return
-	}
-	_ = root.Close()
-	killTmpProcesses(r.Home, filepath.Base(dir), log)
-	if err := r.removeRunTmp(dir); err != nil {
-		log.Error("remove run temporary folder", "path", dir, "err", err)
-	}
-}
-
-// removeWorktree removes worktree, a run's worktree of the work item ref, from the clone of repo, when it is still
-// there.
-func (r *Runner) removeWorktree(ctx context.Context, repo, ref, worktree string) {
-	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	clone, ok := r.repo(repo)
-	if !ok {
-		r.Logger.Error("remove worktree", "work_item", ref, "err", "no clone of "+repo+" is in the config")
-		return
-	}
-	r.gitRemoveWorktree(ctx, clone.Path, worktree, r.Logger.With("work_item", ref))
-}
-
-// removeRunWorktree is gitRemoveWorktree holding the clone's lock, so a spawn never reads its source commit from the
-// worktree while git removes it.
-func (r *Runner) removeRunWorktree(ctx context.Context, clone, worktree string, log *slog.Logger) {
-	r.underCloneLock(ctx, clone, log, func() { r.gitRemoveWorktree(ctx, clone, worktree, log) })
-}
-
-// killRunProcesses is process.KillProcessesIn holding the clone's lock, so a spawn's git read in the worktree is never killed.
-func (r *Runner) killRunProcesses(ctx context.Context, clone, worktree string, log *slog.Logger) {
-	r.underCloneLock(ctx, clone, log, func() { process.KillProcessesIn(worktree, log) })
-}
-
-// underCloneLock runs cleanup holding the clone's lock, or without it once the lock stays held past
-// WorktreeRemoveLimit.
-func (r *Runner) underCloneLock(ctx context.Context, clone string, log *slog.Logger, cleanup func()) {
-	unlock, err := worktree.LockCloneWithin(ctx, clone, r.worktreeRemoveLimit())
-	if err != nil {
-		log.Warn("clean up the worktree without the clone's lock", "err", err)
-		cleanup()
-		return
-	}
-	defer unlock()
-	cleanup()
-}
-
-// gitRemoveWorktree kills the processes working inside worktree, then force-removes it from clone within
-// WorktreeRemoveLimit, even after ctx is done, logging a failure.
-func (r *Runner) gitRemoveWorktree(ctx context.Context, clone, worktreeDir string, log *slog.Logger) {
-	logCleanup(log, worktree.Remove(ctx, clone, worktreeDir, r.worktreeRemoveLimit(), log))
-}
-
-// revertAdd is worktree.Undo within WorktreeRemoveLimit, logging each step that failed.
-func (r *Runner) revertAdd(ctx context.Context, a worktree.Addition, log *slog.Logger) {
-	logCleanup(log, worktree.Undo(ctx, a, r.worktreeRemoveLimit(), log))
-}
-
-// logCleanup logs each *worktree.StepError err holds, a joined error or one.
-func logCleanup(log *slog.Logger, err error) {
-	if err == nil {
-		return
-	}
-	errs := []error{err}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		errs = joined.Unwrap()
-	}
-	for _, err := range errs {
-		var step *worktree.StepError
-		switch {
-		case !errors.As(err, &step):
-			log.Error("clean up worktree", "err", err)
-		case step.Limit > 0:
-			log.Error(step.Step+": stopped at its time limit", "limit", step.Limit, "err", step.Err, "output", step.Output)
-		case step.Branch != "":
-			log.Error(step.Step, "branch", step.Branch, "err", step.Err, "output", step.Output)
-		default:
-			log.Error(step.Step, "err", step.Err, "output", step.Output)
-		}
-	}
 }
 
 func (r *Runner) maxWorking() int {
@@ -1386,18 +1253,16 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if !ok {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
-	program, reason := agentcli.Program(provider, r.ClaudeCommand, r.CodexCommand)
-	if reason != "" {
+	if reason := r.turnAgents().Unavailable(provider); reason != "" {
 		return reason, nil, nil
 	}
 	ref := w.Ref()
+	// Every visit of the main line uses the same worktree: claude keeps sessions per working directory, so a return
+	// visit to a context: resume station finds its earlier session only there.
 	var spawnRunID int64
 	if start.spawn != nil {
 		spawnRunID = runID
 	}
-	// Every visit of the main line uses the same path: claude keeps sessions per working directory, so a return visit
-	// to a context: resume station finds its earlier session only there.
-	worktreeDir := r.worktreePath(ref, spawnRunID)
 	storeCtx := context.WithoutCancel(ctx)
 	limit := station.TimeLimit
 	if limit <= 0 {
@@ -1414,42 +1279,39 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	switch {
-	case start.resume != nil && start.resume.inPlace && worktree.Occupied(worktreeDir):
+	case start.resume != nil && start.resume.inPlace && r.workFolders().Exists(ref, spawnRunID):
 	case start.spawn != nil:
-		if reason, err := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktreeDir, *start.spawn, writesCode(station),
-			limit, log); reason != "" || err != nil {
+		if reason, err := r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station),
+			limit); reason != "" || err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
 	default:
-		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, worktreeDir, limit, log); reason != "" ||
+		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, limit, log); reason != "" ||
 			err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
-	tmpDir := r.tmpPath(runID)
+	folders := r.workFolders()
 	defer func() {
 		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
 		keepsWork := false
 		if start.spawn != nil && writesCode(station) {
-			changed, err := hasChanges(storeCtx, worktreeDir)
+			changed, err := folders.HasChanges(storeCtx, ref, spawnRunID)
 			keepsWork = changed || err != nil
 		}
-		if !box.hasAsked() && !keepsWork {
-			r.removeRunWorktree(ctx, repo.Path, worktreeDir, log)
-		} else {
-			r.killRunProcesses(ctx, repo.Path, worktreeDir, log)
-		}
-		r.removeTmpDir(tmpDir, log)
+		folders.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
+			box.hasAsked() || keepsWork)
+		folders.ReleaseTmp(ref, runID)
 	}()
-	if err := r.makeTmpDir(tmpDir); err != nil {
+	if _, err := folders.PrepareTmp(runID); err != nil {
 		return orStopped(runCtx, fmt.Sprintf("Could not make the run's temporary folder: %v", err)), nil, nil
 	}
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
 	// visit's session read an older head, which is no reading of this run's.
 	freshReading := start.resume == nil || start.resume.session == "" || start.resume.fallback != ""
 	if station.IsReviewStation() && freshReading {
-		if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
+		if err := r.storeCheckoutHead(storeCtx, runID, ref, spawnRunID, log); err != nil {
 			return "", nil, err
 		}
 	}
@@ -1461,20 +1323,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
 		return "", nil, err
 	}
-	mcpConfig, err := r.mcpConfig(token)
-	if err != nil {
-		return orStopped(runCtx, fmt.Sprintf("Could not write the MCP config: %v", err)), nil, nil
-	}
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
-	t := turn{
-		program: program, provider: provider, dir: worktreeDir, runID: runID, ref: ref, log: log,
-		session: &sessionStore{}, agent: spawnAgent(start.spawn),
-		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-		env: append(agentcli.WithoutEnv(os.Environ(), append([]string{"TMPDIR"}, r.TokenEnvs...)...),
-			fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds()), "TMPDIR="+tmpDir),
-	}
+	t := turn{runID: runID, ref: ref, session: &sessionStore{}, agent: spawnAgent(start.spawn)}
 	var prompt, session string
 	switch {
 	case start.resume != nil:
@@ -1495,15 +1347,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return "", nil, err
 		}
 	}
-	var args []string
-	if provider == factory.ProviderCodex {
-		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		t.env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, r.TokenEnvs...)...),
-			"TMPDIR="+tmpDir)
-		t.stdin = prompt
-		args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
-	} else {
-		args = claudeArgs(prompt, fac, station, mcpConfig, session)
+	req := runner.TurnRequest{
+		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
+		Session: session, AllowedTools: allowedTools(station), MCPURL: r.mcpURL(token), TimeLimit: limit,
 	}
 	var total factory.Usage
 	var fallback string
@@ -1511,7 +1357,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		total, fallback = start.resume.usage, start.resume.fallback
 	}
 	for reminded := false; ; {
-		end, err := r.runTurn(ctx, procCtx, t, args, &total)
+		end, err := r.runTurn(ctx, procCtx, t, req, &total)
 		if err != nil {
 			return "", nil, err
 		}
@@ -1530,9 +1376,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		if why, ok := stopReason(runCtx); ok {
 			return why, nil, nil
 		}
-		if fallback != "" && end.ResumeRefused() && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+		if fallback != "" && end.ResumeRefused && !errors.Is(context.Cause(runCtx), errTimeLimit) {
 			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
-				"reason", end.RefusalReason())
+				"reason", end.RefusalReason)
 			at := r.now()
 			event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
 			if err != nil {
@@ -1543,12 +1389,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			}
 			prompt, session, fallback = fallback, "", ""
 			t.session.stored = false
-			if provider == factory.ProviderCodex {
-				t.stdin = prompt
-				args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
-			} else {
-				args = claudeArgs(prompt, fac, station, mcpConfig, "")
-			}
+			req.Prompt, req.Session = prompt, ""
 			continue
 		}
 		fallback = ""
@@ -1557,8 +1398,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
 		case end.ResultError != "":
 			return end.ResultError, nil, nil
-		case end.WaitErr != nil:
-			return end.ExitReason(), nil, nil
+		case end.ExitFailed:
+			return end.ExitReason, nil, nil
 		case !end.SawResult:
 			return provider + " exited without a result", nil, nil
 		}
@@ -1575,26 +1416,22 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		switch {
 		case provider == factory.ProviderCodex && session == "":
 			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
-			t.stdin = prompt + "\n\n" + finishReminder
-			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
+			req.Prompt, req.Session = prompt+"\n\n"+finishReminder, ""
 			if station.IsReviewStation() {
-				if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
+				if err := r.storeCheckoutHead(storeCtx, runID, ref, spawnRunID, log); err != nil {
 					return "", nil, err
 				}
 			}
-		case provider == factory.ProviderCodex:
-			t.stdin = finishReminder
-			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 		default:
-			args = claudeArgs(finishReminder, fac, station, mcpConfig, session)
+			req.Prompt, req.Session = finishReminder, session
 		}
 		reminded = true
 	}
 }
 
-// addRunWorktree checks the work item w's branch out at worktree in clone under runCtx, making the branch when no
+// addRunWorktree checks the work item w's branch out at its worktree in clone under runCtx, making the branch when no
 // earlier run did and recording it, and returns why it could not. Its error is only a failing store.
-func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, clone, worktreeDir string,
+func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, clone string,
 	limit time.Duration, log *slog.Logger,
 ) (string, error) {
 	storeCtx := context.WithoutCancel(ctx)
@@ -1610,50 +1447,40 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 		}
 		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
 	}
-	branchExisted, err := worktree.HasBranch(runCtx, clone, branch)
+	folders := r.workFolders()
+	req := runner.FolderRequest{Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade}
+	prepared, err := folders.Prepare(runCtx, req)
 	if err != nil {
-		branchExisted = true
-	}
-	if err := clearWorktreePath(runCtx, clone, worktreeDir, log); err != nil {
-		log.Error("clear worktree path", "err", err)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil
 		}
-		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), worktree.FirstLine("", err)), nil
-	}
-	added := worktree.Addition{
-		Clone: clone, Branch: branch, Worktree: worktreeDir, BranchExisted: branchExisted,
-		WorktreeExisted: worktree.Occupied(worktreeDir),
-	}
-	if out, err := worktree.Add(runCtx, clone, branch, worktreeDir, branchMade); err != nil {
-		log.Error("add worktree", "err", err, "output", out)
-		if !errors.Is(err, worktree.ErrCloneBusy) {
-			r.revertAdd(ctx, added, log)
+		var prepErr *runner.PrepareError
+		if !errors.As(err, &prepErr) {
+			return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
 		}
-		if errors.Is(context.Cause(runCtx), errTimeLimit) {
-			return "stopped at the time limit of " + formatLimit(limit), nil
-		}
-		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), worktree.FirstLine(out, err)), nil
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), prepErr.FirstLine), nil
 	}
 	if !branchMade {
 		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
 			// An unrecorded branch would refuse every retry, so it goes with its worktree.
-			r.revertAdd(ctx, added, log)
+			folders.Discard(ctx, req, prepared)
 			return "", err
 		}
 	}
 	return "", nil
 }
 
-// storeCheckoutHead stores the HEAD of worktree as run runID's read head, so a review that reads its checkout and never
+// storeCheckoutHead stores the HEAD of the run's worktree as run runID's read head, so a review that reads its checkout and never
 // calls read_pr passes for that commit; a read_pr later overwrites it. A HEAD git cannot read clears the read head, which
 // leaves the pass to ask for read_pr. Its error is only a failing store.
-func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, worktreeDir string, log *slog.Logger) error {
-	out, gitErr := worktree.Git(ctx, worktreeDir, "rev-parse", "HEAD")
+func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, ref string, spawnRunID int64,
+	log *slog.Logger,
+) error {
+	head, gitErr := r.workFolders().Head(ctx, ref, spawnRunID)
 	if gitErr == nil {
-		return r.Store.SetReadHead(ctx, runID, strings.TrimSpace(out))
+		return r.Store.SetReadHead(ctx, runID, head)
 	}
-	log.Error("read checkout head", "err", gitErr, "output", out)
+	log.Error("read checkout head", "err", gitErr)
 	return r.Store.SetReadHead(ctx, runID, "")
 }
 
@@ -1663,18 +1490,10 @@ const finishReminder = "You ended your turn without calling `finish`, so your wo
 	"If the work is done, call `finish` now, as the How to finish section says. " +
 	"If you cannot do it, end your turn with one message that starts with \"I stopped:\" and gives the reason."
 
-// turn is what every agent process of one run shares.
+// turn is what storing the outputs of every agent process of one run shares.
 type turn struct {
-	program string
-	// provider is the CLI program is, factory.ProviderClaude or factory.ProviderCodex.
-	provider string
-	dir      string
-	env      []string
-	// stdin is the prompt codex reads; claude gets its prompt in its arguments.
-	stdin string
 	runID int64
 	ref   string
-	log   *slog.Logger
 	// agent is the spawned agent the run's published entries are about, nil on the work item's main line.
 	agent *AgentRef
 	// session records whether claude's session of the run is stored, which happens once per run.
@@ -1685,19 +1504,28 @@ type sessionStore struct {
 	stored bool
 }
 
-// runTurn starts the agent's program with args under procCtx, stores its stream as run entries until it exits and adds
-// its result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds
-// the summary finish handed in. Its error is only a failing store.
-func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *factory.Usage) (agentcli.TurnEnd, error) {
+// runTurn starts the agent's turn req under procCtx, stores its stream as run entries until it exits and adds its
+// result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds the
+// summary finish handed in. Its error is only a failing store, which stops the program.
+func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
+) (runner.TurnEnd, error) {
 	storeCtx := context.WithoutCancel(ctx)
-	end, err := agentcli.Turn{
-		Program: t.program, Provider: t.provider, Args: args, Dir: t.dir, Env: t.env, Stdin: t.stdin, Now: r.now,
-		Log: t.log,
-	}.Run(procCtx, func(outputs []agentcli.Output, session string) error {
-		return r.storeOutputs(storeCtx, t, outputs, session)
-	})
-	if err != nil {
-		return agentcli.TurnEnd{}, err
+	turnCtx, stopTurn := context.WithCancelCause(procCtx)
+	defer stopTurn(nil)
+	started := r.turnAgents().Start(turnCtx, req)
+	var storeErr error
+	for e := range started.Events() {
+		if storeErr != nil {
+			continue
+		}
+		if storeErr = r.storeOutputs(storeCtx, t, e.Outputs, e.Session); storeErr != nil {
+			// Nobody stores the program's outputs any more, so it is stopped rather than left until the time limit.
+			stopTurn(storeErr)
+		}
+	}
+	end := started.End()
+	if storeErr != nil {
+		return runner.TurnEnd{}, storeErr
 	}
 	if end.SawResult {
 		total.InputTokens += end.Usage.InputTokens
@@ -1705,7 +1533,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		total.CacheReadTokens += end.Usage.CacheReadTokens
 		total.CacheCreationTokens += end.Usage.CacheCreationTokens
 		if err := r.Store.SetRunTokens(storeCtx, t.runID, *total); err != nil {
-			return agentcli.TurnEnd{}, err
+			return runner.TurnEnd{}, err
 		}
 	}
 	return end, nil
@@ -1713,7 +1541,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 
 // storeOutputs stores outputs of one line of t's stream as run entries, and session once the stream names it unless
 // t's run has it already.
-func (r *Runner) storeOutputs(ctx context.Context, t turn, outputs []agentcli.Output, session string) error {
+func (r *Runner) storeOutputs(ctx context.Context, t turn, outputs []runner.Output, session string) error {
 	if session != "" && !t.session.stored {
 		if err := r.Store.SetRunSession(ctx, t.runID, session); err != nil {
 			return err
@@ -1721,7 +1549,7 @@ func (r *Runner) storeOutputs(ctx context.Context, t turn, outputs []agentcli.Ou
 		t.session.stored = true
 	}
 	for _, o := range outputs {
-		if o.Kind == agentcli.End {
+		if o.Kind == runner.End {
 			continue
 		}
 		e, err := OutputEntry(o)
@@ -1776,19 +1604,6 @@ func newMCPToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at Listen. A wildcard listen host is not an
-// address to connect to (and a proxy that exempts only loopback names refuses it), so claude gets 127.0.0.1 instead.
-func (r *Runner) mcpConfig(token string) (string, error) {
-	type server struct {
-		Type string `json:"type"`
-		URL  string `json:"url"`
-	}
-	raw, err := json.Marshal(map[string]map[string]server{"mcpServers": {
-		MCPServerName: {Type: "http", URL: r.mcpURL(token)},
-	}})
-	return string(raw), err
-}
-
 // mcpURL is the URL of the run's MCP endpoint named by token, at Listen as a local client dials it.
 func (r *Runner) mcpURL(token string) string {
 	return "http://" + dialAddress(r.Listen) + "/mcp/" + token
@@ -1807,13 +1622,14 @@ func dialAddress(listen string) string {
 	return listen
 }
 
-func claudeArgs(prompt string, fac factory.Factory, station factory.Station, mcpConfig, session string) []string {
+// allowedTools are the tools claude may use at station.
+func allowedTools(station factory.Station) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, t := range offeredAt(station) {
 		tools = append(tools, mcpToolPrefix+t.name)
 	}
-	return agentcli.ClaudeArgs(prompt, tools, mcpConfig, modelOf(fac, station), session)
+	return tools
 }
 
 // modelOf is the model station's agent runs on: the station's own, else its factory's, "" for the CLI's default.
@@ -1864,13 +1680,54 @@ func (r *Runner) repo(github string) (config.Repo, bool) {
 	return config.Repo{}, false
 }
 
-// clearWorktreePath is worktree.ClearLeftoverFolder, logging a folder it removed.
-func clearWorktreePath(ctx context.Context, clone, worktreeDir string, log *slog.Logger) error {
-	removed, err := worktree.ClearLeftoverFolder(ctx, clone, worktreeDir)
-	if removed {
-		log.Warn("removed a leftover folder at the worktree path", "path", worktreeDir)
+// folders holds the runs' working folders: temporary folders named by the run's number, and worktrees named by the
+// work item's ref and the spawned run's number.
+type folders interface {
+	PrepareTmp(runID int64) (string, error)
+	ReleaseTmp(ref string, runID int64)
+	RemoveLeftovers()
+	Exists(ref string, spawnRunID int64) bool
+	Prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error)
+	Discard(ctx context.Context, req runner.FolderRequest, prepared runner.Prepared)
+	Release(ctx context.Context, req runner.FolderRequest, keepWork bool)
+	Remove(ctx context.Context, repo, ref string, spawnRunID int64)
+	Prune(ctx context.Context)
+	HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error)
+	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)
+	CheckedOutRef(ctx context.Context, ref string, spawnRunID int64) (string, error)
+	CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error)
+	Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
+	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
+	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
+	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)
+	MergeSpawn(ctx context.Context, req runner.MergeRequest) (runner.MergeResult, error)
+	PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error
+	SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error
+}
+
+func (r *Runner) workFolders() folders {
+	if r.folders != nil {
+		return r.folders
 	}
-	return err
+	return r.newFolders()
+}
+
+func (r *Runner) newFolders() *runner.Folders {
+	clones := make([]runner.Clone, 0, len(r.Repos))
+	for _, repo := range r.Repos {
+		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
+	}
+	return &runner.Folders{
+		Home: r.Home, Clones: clones, WorktreeRemoveLimit: r.worktreeRemoveLimit(), Logger: r.Logger,
+		RemoveTree: r.removeTmpTree,
+	}
+}
+
+func (r *Runner) turnAgents() *runner.Agents {
+	return &runner.Agents{
+		ClaudeCommand: r.ClaudeCommand, CodexCommand: r.CodexCommand, HiddenEnvs: r.TokenEnvs, Folders: r.newFolders(),
+		Logger: r.Logger, Now: r.now,
+	}
 }
 
 func (r *Runner) worktreeRemoveLimit() time.Duration {

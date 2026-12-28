@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -271,91 +270,35 @@ func (r *Runner) startSpawn(ctx context.Context, runID int64, ref string) error 
 	return r.Store.StartQueuedSpawn(ctx, runID, r.now())
 }
 
-// addSpawnWorktree adds the checkout of the spawned run sp at worktree in clone under runCtx and returns why it could
-// not. A spawn at a station that writes code gets its own local branch, stored on the run, started at the HEAD of its
-// spawner's worktree, or at the head of the work item's branch when that worktree is gone; a branch an earlier turn
-// made is checked out as it is. Any other spawn gets that commit detached. Its error is only a failing store.
-func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, worktreeDir string, sp factory.QueuedSpawn,
-	writes bool, limit time.Duration, log *slog.Logger,
+// addSpawnWorktree has the checkout of the spawned run sp added under runCtx and returns why it could not. A spawn at a
+// station that writes code gets its own local branch, stored on the run; any other spawn reads detached. Its error is
+// only a failing store.
+func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, sp factory.QueuedSpawn,
+	writes bool, limit time.Duration,
 ) (string, error) {
-	var spawnerRun int64
+	ref := w.Ref()
+	req := runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID}
 	if sp.Depth > 1 {
-		spawnerRun = sp.SpawnedBy.RunID
+		req.SourceSpawnRunID = sp.SpawnedBy.RunID
 	}
-	var branch string
 	if writes {
-		branch = worktree.SpawnBranchFor(ref, sp.Station, sp.Number)
+		req.Branch = worktree.SpawnBranchFor(ref, sp.Station, sp.Number)
 	}
-	var branchExisted bool
-	var err error
-	if branch != "" {
-		branchExisted, err = worktree.HasBranch(runCtx, clone, branch)
-	}
-	var commit string
-	if err == nil && !branchExisted {
-		commit, err = r.lockedSpawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
-	}
+	_, err := r.workFolders().Prepare(runCtx, req)
 	if err == nil {
-		err = clearWorktreePath(runCtx, clone, worktreeDir, log)
-	}
-	if err == nil {
-		worktreeExisted := worktree.Occupied(worktreeDir)
-		var out string
-		out, err = worktree.AddSpawnCheckout(runCtx, clone, worktreeDir, branch, commit)
-		if err != nil {
-			log.Error("add spawn worktree", "err", err, "output", out)
-			if !errors.Is(err, worktree.ErrCloneBusy) {
-				r.revertAdd(ctx, worktree.Addition{
-					Clone: clone, Branch: branch, Worktree: worktreeDir, BranchExisted: branch == "" || branchExisted,
-					WorktreeExisted: worktreeExisted,
-				}, log)
-			}
-			err = errors.New(worktree.FirstLine(out, err))
-		}
-	}
-	if err == nil {
-		if branch == "" {
+		if req.Branch == "" {
 			return "", nil
 		}
-		return "", r.Store.SetSpawnBranch(context.WithoutCancel(ctx), sp.ID, branch)
+		return "", r.Store.SetSpawnBranch(context.WithoutCancel(ctx), sp.ID, req.Branch)
 	}
 	if errors.Is(context.Cause(runCtx), errTimeLimit) {
 		return "stopped at the time limit of " + formatLimit(limit), nil
 	}
+	var prepErr *runner.PrepareError
+	if errors.As(err, &prepErr) {
+		return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %s", ref, prepErr.FirstLine), nil
+	}
 	return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %v", ref, err), nil
-}
-
-// lockedSpawnSource is spawnSource holding the clone's lock, which the spawner's run holds while removing its worktree.
-func (r *Runner) lockedSpawnSource(ctx context.Context, clone, ref, spawnerWorktree string) (string, error) {
-	unlock, err := worktree.LockClone(ctx, clone)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-	return r.spawnSource(ctx, clone, ref, spawnerWorktree)
-}
-
-// spawnSource is the commit a spawn reads: the HEAD of the spawner's worktree, else the head of the work item's branch.
-func (r *Runner) spawnSource(ctx context.Context, clone, ref, spawnerWorktree string) (string, error) {
-	if _, err := os.Stat(spawnerWorktree); err == nil {
-		out, err := worktree.Git(ctx, spawnerWorktree, "rev-parse", "HEAD")
-		if err != nil {
-			return "", errors.New(worktree.FirstLine(out, err))
-		}
-		return strings.TrimSpace(out), nil
-	}
-	branch, err := worktree.FindBranch(ctx, clone, ref)
-	if err != nil {
-		return "", err
-	}
-	if branch == "" {
-		return "", fmt.Errorf("neither the spawner's worktree nor a branch of %s is there", ref)
-	}
-	out, err := worktree.Git(ctx, clone, "rev-parse", "refs/heads/"+branch)
-	if err != nil {
-		return "", errors.New(worktree.FirstLine(out, err))
-	}
-	return strings.TrimSpace(out), nil
 }
 
 // spawnerName is how the agent at station numbered number reads to people, such as "Build (1)".

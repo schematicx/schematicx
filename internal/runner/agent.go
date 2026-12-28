@@ -1,0 +1,268 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/factory"
+)
+
+// MCPServerName is the name the agents' programs know the factory's MCP server by; its tools reach claude prefixed
+// with mcp__<name>__.
+const MCPServerName = agentcli.MCPServerName
+
+// Agents starts the agents' programs, claude and codex, one turn at a time, each in its run's worktree with the run's
+// temporary folder as TMPDIR.
+type Agents struct {
+	// ClaudeCommand is the claude program; empty means claude on PATH.
+	ClaudeCommand string
+	// CodexCommand is the codex program; empty means codex on PATH.
+	CodexCommand string
+	// HiddenEnvs are the environment variables no agent's program gets.
+	HiddenEnvs []string
+	// Folders names the runs' worktrees and temporary folders.
+	Folders *Folders
+	// Logger receives the output lines a turn skips; nil discards them.
+	Logger *slog.Logger
+	// Now dates the outputs; nil means time.Now.
+	Now func() time.Time
+}
+
+// TurnRequest is one turn of an agent: the run RunID of the work item Ref, in the worktree of the spawned run
+// SpawnRunID (0 on the main line), on Provider's Model ("" for the program's default), with Prompt, going on in
+// Session unless that is "". claude may use AllowedTools; the run's MCP endpoint is at MCPURL, and a tool call on it
+// may last TimeLimit.
+type TurnRequest struct {
+	RunID        int64
+	Ref          string
+	SpawnRunID   int64
+	Provider     string
+	Model        string
+	Prompt       string
+	Session      string
+	AllowedTools []string
+	MCPURL       string
+	TimeLimit    time.Duration
+}
+
+// Kind is what an Output is.
+type Kind int
+
+// The kinds of output a turn gives.
+const (
+	// Text is the agent's text.
+	Text Kind = iota + 1
+	// Report is the progress sentence of a report call.
+	Report
+	// Tools is a group of tool calls.
+	Tools
+	// End is the turn's result text.
+	End
+)
+
+// Output is one thing an agent's program printed, read at At. Text holds the text of a Text, Report or End output,
+// Tools the calls of a Tools output.
+type Output struct {
+	Kind  Kind
+	Text  string
+	Tools []ToolCall
+	At    time.Time
+}
+
+// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state.
+type ToolCall struct {
+	Name   string
+	Arg    string
+	Detail string
+	State  string
+}
+
+// Event is what one line of the program's output gave, and the session the output has named so far.
+type Event struct {
+	Outputs []Output
+	Session string
+}
+
+// TurnEnd is how a turn ended: StartFailure when the program never started, else what its output reported and how it
+// exited. ExitReason says how the program failed when ExitFailed; ResumeRefused tells that it refused to go on in
+// the session, for RefusalReason.
+type TurnEnd struct {
+	StartFailure  string
+	Usage         factory.Usage
+	SawResult     bool
+	Session       string
+	LastMessage   string
+	ResultError   string
+	ExitFailed    bool
+	ExitReason    string
+	ResumeRefused bool
+	RefusalReason string
+}
+
+// Turn is a started turn. Read Events until it closes, then End.
+type Turn struct {
+	events chan Event
+	done   chan struct{}
+	end    TurnEnd
+}
+
+// Events gives each line's outputs in the order the program printed them, and closes once the program has exited.
+// The program waits while an event is not read.
+func (t *Turn) Events() <-chan Event { return t.events }
+
+// End waits for the turn to end and gives how it ended.
+func (t *Turn) End() TurnEnd {
+	<-t.done
+	return t.end
+}
+
+func (t *Turn) finish(end TurnEnd) {
+	t.end = end
+	close(t.done)
+	close(t.events)
+}
+
+// Unavailable is why provider's program cannot be found, "" when it can.
+func (a *Agents) Unavailable(provider string) string {
+	_, reason := agentcli.Program(provider, a.ClaudeCommand, a.CodexCommand)
+	return reason
+}
+
+// Start starts the turn req under ctx. Ending ctx stops the program; children it leaves behind are killed when it
+// exits.
+func (a *Agents) Start(ctx context.Context, req TurnRequest) *Turn {
+	t := &Turn{events: make(chan Event), done: make(chan struct{})}
+	program, reason := agentcli.Program(req.Provider, a.ClaudeCommand, a.CodexCommand)
+	if reason != "" {
+		t.finish(TurnEnd{StartFailure: reason})
+		return t
+	}
+	run, err := a.turn(program, req)
+	if err != nil {
+		t.finish(TurnEnd{StartFailure: fmt.Sprintf("Could not write the MCP config: %v", err)})
+		return t
+	}
+	go func() {
+		// Run's error is only the callback's, which has none.
+		end, _ := run.Run(ctx, func(outputs []agentcli.Output, session string) error {
+			t.events <- Event{Outputs: outputsOf(outputs), Session: session}
+			return nil
+		})
+		t.finish(endOf(end))
+	}()
+	return t
+}
+
+func (a *Agents) turn(program string, req TurnRequest) (agentcli.Turn, error) {
+	tmp := a.Folders.tmpPath(req.RunID)
+	t := agentcli.Turn{
+		Program: program, Provider: req.Provider, Dir: a.Folders.Path(req.Ref, req.SpawnRunID), Now: a.now,
+		Log: a.logger().With("work_item", req.Ref, "run", req.RunID),
+	}
+	if req.Provider == factory.ProviderCodex {
+		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
+		t.Env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, a.HiddenEnvs...)...),
+			"TMPDIR="+tmp)
+		t.Stdin = req.Prompt
+		t.Args = agentcli.CodexArgs(req.MCPURL, req.TimeLimit, req.Model, req.Session)
+		return t, nil
+	}
+	mcpConfig, err := mcpConfig(req.MCPURL)
+	if err != nil {
+		return agentcli.Turn{}, err
+	}
+	// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
+	t.Env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"TMPDIR"}, a.HiddenEnvs...)...),
+		fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", req.TimeLimit.Milliseconds()), "TMPDIR="+tmp)
+	t.Args = agentcli.ClaudeArgs(req.Prompt, req.AllowedTools, mcpConfig, req.Model, req.Session)
+	return t, nil
+}
+
+// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at url.
+func mcpConfig(url string) (string, error) {
+	type server struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}
+	raw, err := json.Marshal(map[string]map[string]server{"mcpServers": {
+		MCPServerName: {Type: "http", URL: url},
+	}})
+	return string(raw), err
+}
+
+func (a *Agents) now() time.Time {
+	if a.Now == nil {
+		return time.Now()
+	}
+	return a.Now()
+}
+
+func (a *Agents) logger() *slog.Logger {
+	if a.Logger == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return a.Logger
+}
+
+func endOf(e agentcli.TurnEnd) TurnEnd {
+	end := TurnEnd{
+		StartFailure: e.StartFailure, Usage: e.Usage, SawResult: e.SawResult, Session: e.Session,
+		LastMessage: e.LastMessage, ResultError: e.ResultError, ExitFailed: e.WaitErr != nil,
+		ResumeRefused: e.StartFailure == "" && e.ResumeRefused(),
+	}
+	if end.ExitFailed {
+		end.ExitReason = e.ExitReason()
+	}
+	if end.ResumeRefused {
+		end.RefusalReason = e.RefusalReason()
+	}
+	return end
+}
+
+// Parser reads an agent program's output, one line at a time, into outputs.
+type Parser struct {
+	p agentcli.Parser
+}
+
+// NewClaudeParser reads claude's stream-json output.
+func NewClaudeParser(log *slog.Logger) Parser { return Parser{agentcli.NewStreamParser(log)} }
+
+// NewCodexParser reads codex's --json output.
+func NewCodexParser(log *slog.Logger) Parser { return Parser{agentcli.NewCodexParser(log)} }
+
+// Feed reads one line and returns the outputs it completes, read at at.
+func (p Parser) Feed(line []byte, at time.Time) []Output {
+	return outputsOf(p.p.Feed(line, at))
+}
+
+func outputsOf(outputs []agentcli.Output) []Output {
+	out := make([]Output, 0, len(outputs))
+	for _, o := range outputs {
+		var tools []ToolCall
+		for _, c := range o.Tools {
+			tools = append(tools, ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
+		}
+		out = append(out, Output{Kind: kindOf(o.Kind), Text: o.Text, Tools: tools, At: o.At})
+	}
+	return out
+}
+
+func kindOf(k agentcli.Kind) Kind {
+	switch k {
+	case agentcli.Text:
+		return Text
+	case agentcli.Report:
+		return Report
+	case agentcli.Tools:
+		return Tools
+	case agentcli.End:
+		return End
+	default:
+		return Kind(0)
+	}
+}
