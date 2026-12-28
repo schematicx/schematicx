@@ -15,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -160,5 +161,73 @@ done`)
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("%s's lines (-want +got):\n%s", ref, diff)
 		}
+	}
+}
+
+func TestRunOnce_FailsTheRunWhenItsRunnerDoesNotExtendTheJobInTime(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a job lease of 100 ms on the real clock, and a runner "remote-1" that takes the turn's job and never
+	// extends it
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	taken := make(chan int64, 1)
+	go func() {
+		jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+		if err != nil || !ok {
+			t.Errorf("take = %t, %v; want a job", ok, err)
+		}
+		taken <- jobID
+	}()
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed saying remote-1 did not extend its job in time
+	d := detail(t, f.store)
+	want := "runner remote-1 did not extend its job in time"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+
+	// And a later report and extension from remote-1 are refused and add no entry
+	jobID := <-taken
+	stored, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
+		[]runner.Output{{Kind: runner.Text, Text: "Too late."}}, "", nil)
+	if stored || !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("report = %t, %v; want refused with ErrJobRefused", stored, err)
+	}
+	if _, ok, err := f.engine.ExtendJob(t.Context(), "remote-1", jobID); ok || err != nil {
+		t.Errorf("extend = %t, %v; want refused", ok, err)
+	}
+	if after := detail(t, f.store); len(after.Entries) != len(d.Entries) {
+		t.Errorf("%d entries after the late report, want %d", len(after.Entries), len(d.Entries))
+	}
+}
+
+func TestRunOnce_EndsATurnLongerThanTheJobLeaseNormallyWhenItsRunnerExtendsIt(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a job lease of 150 ms on the real clock, the local runner extending it every 50 ms, and a claude that
+	// takes 600 ms, then calls finish and prints the recorded successful stream
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	f.engine.JobLease = 150 * time.Millisecond
+	f.engine.Now = time.Now
+	runJobs(t, f.engine)
+	fakeClaude(t, f.engine, "sleep 0.6")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
 	}
 }

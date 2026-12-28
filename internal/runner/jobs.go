@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 )
 
 // Jobs hands agent turns to runners as jobs and takes their output back as reports, numbered from 1 for each job, the
@@ -13,6 +14,9 @@ type Jobs interface {
 	// TakeJob gives holder a job no runner took, waiting for one until ctx ends: its id and its turn's request, or
 	// false when ctx ended first.
 	TakeJob(ctx context.Context, holder string) (jobID int64, req TurnRequest, ok bool, err error)
+	// ExtendJob extends holder's lease on job jobID and answers its new end, or false when it is refused: holder does
+	// not hold the job, the job has ended or its lease has passed.
+	ExtendJob(ctx context.Context, holder string, jobID int64) (until time.Time, ok bool, err error)
 	// TurnStopped is closed when the turn of job jobID is to stop.
 	TurnStopped(jobID int64) <-chan struct{}
 	// ReportJob sends report number of job jobID: outputs and the session named so far, and with end, the turn's end
@@ -25,15 +29,22 @@ type Jobs interface {
 // DefaultHolder is the holder Local takes jobs as when its Holder is "".
 const DefaultHolder = "local"
 
+// DefaultExtendEvery is how often Local extends the lease of each job it holds when its ExtendEvery is zero: a third
+// of engine.DefaultJobLease, so that one late or failed extension does not lose the job.
+const DefaultExtendEvery = 10 * time.Second
+
 // maxRefusals is how many times in a row a report may be refused before Local gives the job up.
 const maxRefusals = 3
 
 // Local is the program's own runner: it takes Jobs' jobs as Holder and starts each turn with Work.Start, many at
-// once, sending each event's outputs as one report and the turn's end as the last.
+// once, sending each event's outputs as one report and the turn's end as the last. It extends each job's lease every
+// ExtendEvery while the turn runs, and stops the turn when an extension is refused.
 type Local struct {
 	Jobs   Jobs
 	Work   *Work
 	Holder string
+	// ExtendEvery is how often the lease of each job held is extended; zero means DefaultExtendEvery.
+	ExtendEvery time.Duration
 	// Logger receives the reports that could not be sent; nil discards them.
 	Logger *slog.Logger
 }
@@ -66,6 +77,7 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 		}
 	}()
 	log := l.logger().With("job", jobID, "work_item", req.Ref, "run", req.RunID)
+	go l.extend(turnCtx, jobID, stop, log)
 	s := &reports{jobs: l.Jobs, holder: l.holder(), jobID: jobID}
 	turn := l.Work.Start(turnCtx, req)
 	var failed bool
@@ -85,6 +97,33 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 	}
 	if err := s.send(context.WithoutCancel(ctx), report{end: &end}); err != nil {
 		log.Error("send the turn's end", "err", err)
+	}
+}
+
+// extend extends the lease of job jobID every ExtendEvery until ctx ends, and calls stop when an extension is refused.
+// A failing extension is logged and tried again at the next tick; the lease covers it.
+func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.Logger) {
+	every := l.ExtendEvery
+	if every <= 0 {
+		every = DefaultExtendEvery
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		_, ok, err := l.Jobs.ExtendJob(ctx, l.holder(), jobID)
+		switch {
+		case err != nil:
+			log.Error("extend the job's lease", "err", err)
+		case !ok:
+			log.Error("the job's lease was not extended; stopping the turn")
+			stop()
+			return
+		}
 	}
 }
 

@@ -23,12 +23,12 @@ func localWork(home string, logger *slog.Logger, now func() time.Time, clones ..
 	}
 }
 
-// runJobs runs the runner's Local on eng's Work as the binary does, taking eng's turns as jobs until the test ends or
-// the returned stop is called, which waits for its turns to end.
+// runJobs runs the runner's Local on eng's Work as the binary does, taking eng's turns as jobs and extending their
+// leases three times a JobLease, until the test ends or the returned stop is called, which waits for its turns to end.
 func runJobs(t *testing.T, eng *engine.Engine) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
-	local := &runner.Local{Jobs: eng, Work: workOf(t, eng), Logger: eng.Logger}
+	local := &runner.Local{Jobs: eng, Work: workOf(t, eng), Logger: eng.Logger, ExtendEvery: eng.JobLease / 3}
 	done := make(chan error, 1)
 	go func() { done <- local.Run(ctx) }()
 	stop = sync.OnceFunc(func() {

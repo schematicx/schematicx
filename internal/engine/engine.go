@@ -195,11 +195,15 @@ type Store interface {
 	TakeJob(ctx context.Context, holder string, leaseUntil time.Time) (factory.Job, bool, error)
 	// Job returns the job id.
 	Job(ctx context.Context, id int64) (factory.Job, error)
-	// EndJob marks the job id ended, so no runner takes it.
+	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
 	EndJob(ctx context.Context, id int64) error
+	// ExtendJobLease moves the lease of job jobID to until when holder holds it and it has not ended, and reports
+	// whether it did.
+	ExtendJobLease(ctx context.Context, jobID int64, holder string, until time.Time) (bool, error)
 	// StoreJobReport stores report number of job jobID from its holder in one change: session unless "", entries in
 	// order and, when last, the job's end. A number at or below the last stored is confirmed and stores nothing; one
-	// past the next is refused with the next.
+	// past the next is refused with the next. A new report from another runner or on an ended job answers
+	// factory.ErrJobRefused.
 	StoreJobReport(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry, session string,
 		last bool) (factory.JobReceipt, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
@@ -283,6 +287,8 @@ type Engine struct {
 	Events *Events
 	// Listen is the host:port the HTTP server listens on, where each run's claude reaches its MCP endpoint.
 	Listen string
+	// JobLease is how long a runner holds a job it took or extended; zero means DefaultJobLease.
+	JobLease time.Duration
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
@@ -1517,17 +1523,12 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 		return runner.TurnEnd{}, err
 	}
 	defer r.jobs.remove(job.id)
-	var got jobEnd
-	select {
-	case got = <-job.ended:
-	case <-turnCtx.Done():
-		if r.jobs.withdraw(job) {
-			if err := r.Store.EndJob(storeCtx, job.id); err != nil {
-				return runner.TurnEnd{}, err
-			}
-			return runner.TurnEnd{StartFailure: "no runner took the turn before it was stopped"}, nil
-		}
-		got = <-job.ended
+	got, failure, err := r.waitForJob(storeCtx, turnCtx, job)
+	if err != nil {
+		return runner.TurnEnd{}, err
+	}
+	if failure != "" {
+		return runner.TurnEnd{StartFailure: failure}, nil
 	}
 	if got.err != nil {
 		return runner.TurnEnd{}, got.err
