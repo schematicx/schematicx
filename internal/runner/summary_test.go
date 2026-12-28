@@ -3,8 +3,10 @@ package runner_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -72,24 +74,60 @@ func TestSummarize_KeepsTheHiddenEnvsOutOfClaudesEnvironment(t *testing.T) {
 func TestSummarize_KillsClaudeThatRunsPastTheLimit(t *testing.T) {
 	// Given claude whose child holds its output open for a minute
 	agents := newAgents(t)
+	pidFile := filepath.Join(t.TempDir(), "child")
+	t.Cleanup(func() { killPIDFrom(pidFile) })
 	program := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\nsleep 60 &\nwait\n"), 0o700); err != nil {
+	script := "#!/bin/sh\nsleep 60 &\necho $! > '" + pidFile + "'\nwait\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	agents.ClaudeCommand = program
 
 	// When summarizing within 200 ms
-	start := time.Now()
 	_, err := agents.Summarize(context.Background(), runner.SummaryRequest{
 		Ref: "G-1", Prompt: "Describe.", TimeLimit: 200 * time.Millisecond,
 	})
 
-	// Then it fails as having run past the limit, long before the child would have ended on its own
+	// Then it fails as having run past the limit, and claude's child is no longer running
 	if err == nil || !strings.HasPrefix(err.Error(), "claude ran past 200ms: ") {
 		t.Fatalf("err = %v, want claude ran past 200ms", err)
 	}
-	if took := time.Since(start); took > 30*time.Second {
-		t.Errorf("Summarize took %s: claude and its child were not killed", took)
+	pid, readErr := os.ReadFile(pidFile)
+	if readErr != nil {
+		t.Fatalf("claude did not start its child: %v", readErr)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for alive(t, strings.TrimSpace(string(pid))) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child sleep %s is still alive", strings.TrimSpace(string(pid)))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// alive reports whether pid is a process that has not exited; a zombie counts as exited.
+func alive(t *testing.T, pid string) bool {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", pid).Output()
+	if err != nil {
+		return false
+	}
+	state := strings.TrimSpace(string(out))
+	return state != "" && !strings.HasPrefix(state, "Z")
+}
+
+// killPIDFrom kills the process whose number is in file, so a failed test leaves no sleep behind.
+func killPIDFrom(file string) {
+	pid, err := os.ReadFile(file)
+	if err != nil {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(pid)))
+	if err != nil {
+		return
+	}
+	if p, err := os.FindProcess(n); err == nil {
+		_ = p.Kill()
 	}
 }
 

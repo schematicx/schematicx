@@ -343,8 +343,6 @@ type Runner struct {
 	admit sync.RWMutex
 	// folders makes and removes the runs' working folders; nil means a runner.Folders on Home and Repos.
 	folders folders
-	// agents starts the agents' turns; nil means a runner.Agents on the commands, TokenEnvs and the default folders.
-	agents agents
 	// removeTmpTree is the default folders' RemoveTree.
 	removeTmpTree func(home, dir string) error
 
@@ -1720,17 +1718,7 @@ func (r *Runner) newFolders() *runner.Folders {
 	}
 }
 
-// agents starts the agents' turns, claude and codex as they start them, one per turn, and claude's PR summaries.
-type agents interface {
-	Unavailable(provider string) string
-	Start(ctx context.Context, req runner.TurnRequest) *runner.Turn
-	Summarize(ctx context.Context, req runner.SummaryRequest) (string, error)
-}
-
-func (r *Runner) turnAgents() agents {
-	if r.agents != nil {
-		return r.agents
-	}
+func (r *Runner) turnAgents() *runner.Agents {
 	return &runner.Agents{
 		ClaudeCommand: r.ClaudeCommand, CodexCommand: r.CodexCommand, HiddenEnvs: r.TokenEnvs, Folders: r.newFolders(),
 		Logger: r.Logger, Now: r.now,
