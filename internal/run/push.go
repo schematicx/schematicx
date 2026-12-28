@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/gitremote"
 )
@@ -15,6 +16,9 @@ type Remote interface {
 	// forcing. It refuses a branch that is not ref's own before sending anything, and a rejected push's error is a
 	// *gitremote.PushError.
 	Push(ctx context.Context, clone, ref, branch, commit string) error
+	// Fetch runs git fetch from origin with refspecs in the clone, within limit when it is positive, and returns git's
+	// output.
+	Fetch(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
 }
 
 func (r *Runner) remote() Remote {

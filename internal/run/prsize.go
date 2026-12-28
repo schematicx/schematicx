@@ -182,9 +182,9 @@ func (r *Runner) squashCommits(ctx context.Context, repo, clone string) (map[int
 		return nil, err
 	}
 	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
-	if _, err := worktree.GitStdout(ctx, clone, gitMeasureLimit, "fetch", "--quiet", "origin", refspec); err != nil {
+	if out, err := r.remote().Fetch(ctx, clone, gitMeasureLimit, refspec); err != nil {
 		r.Logger.Warn("fetch the default branch to measure pull requests; measuring with what the clone has",
-			"repo", repo, "branch", branch, "err", err)
+			"repo", repo, "branch", branch, "err", err, "output", strings.TrimSpace(out))
 	}
 	history, err := worktree.GitStdout(ctx, clone, gitMeasureLimit, "log", "--first-parent", "--format=%H%x1f%cI%x1f%s",
 		"refs/remotes/origin/"+branch)
