@@ -217,6 +217,31 @@ on GitHub, and `outside_reviewers` in `config.yaml` names each by its login so a
 (see [Outside reviewers and the person](definition.md#outside-reviewers-and-the-person)). How their approvals are read
 is in [Exits and conditions](#exits-and-conditions).
 
+## Calls that need a GitHub key
+
+Every call that reaches GitHub needs a key. The engine (`internal/run`) makes them only through these interfaces,
+which `cmd/schematicx` fills in:
+
+- `Pulls` (`internal/run/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
+  token. `*github.Client` (`internal/github/pulls.go`, `checks.go`, `repos.go`) is one.
+- `Poster` and `Identity` (`internal/run/pr.go`): comments, replies and reviews posted as an identity, and its login.
+  `*github.Client` (`internal/github/pulls.go`, `login.go`) is one.
+- `TicketTracker` (`internal/run/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
+  and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
+  are the GitHub ones.
+- `Remote` (`internal/run/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
+  hooks see the agent's code, as the work item's branch, refusing any other branch; and `git fetch` from origin.
+  `gitremote.Git` (`internal/gitremote`) is the one that runs git.
+
+`internal/run` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
+requests (`internal/run/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets
+the fetch it runs before making a work item's new branch as a function in `Folders.Fetch`, set from `Remote`, and
+passes it to `worktree.Add`; it knows no GitHub, and without a `Fetch` it makes no new branch. Nothing clones.
+
+Two calls still reach origin outside these interfaces: `worktree.DefaultBranch` (`internal/worktree/branch.go`) asks
+origin for its HEAD with `git ls-remote`, and `internal/factoryedit` fetches, pushes and lists origin's branches itself
+to save a factory by pull request.
+
 ## Reviews
 
 Each review an agent posts with `review_pr` is kept with its run: the identity it posted as (the `posts_as` name, empty

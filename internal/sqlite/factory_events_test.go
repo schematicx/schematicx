@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,7 +13,7 @@ var factoryEventsAt = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 
 func storeWithFactoryEvents(t *testing.T, events ...factory.PauseEvent) *Store {
 	t.Helper()
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	for _, e := range events {
 		if err := s.AddFactoryEvent(t.Context(), e); err != nil {
 			t.Fatalf("add factory event: %v", err)

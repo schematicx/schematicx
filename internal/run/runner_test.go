@@ -25,6 +25,7 @@ import (
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/sqlite"
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 )
 
 var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
@@ -110,7 +111,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbPath := filepath.Join(t.TempDir(), "schematicx.db")
+	dbPath := sqlitetest.Path(t)
 	s, err := sqlite.Open(t.Context(), dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)

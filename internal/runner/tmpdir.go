@@ -54,6 +54,9 @@ type Folders struct {
 	Logger *slog.Logger
 	// RemoveTree removes a folder directly under <home>/tmp; nil means RemoveTmpDir.
 	RemoveTree func(home, dir string) error
+	// Fetch brings origin's branches into a clone before a new branch is made from origin's default branch; with nil,
+	// preparing a new branch fails with ErrNoFetch.
+	Fetch Fetch
 }
 
 // Clone is the clone of one repo.

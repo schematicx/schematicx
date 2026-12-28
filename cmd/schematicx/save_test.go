@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
+
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
@@ -24,7 +26,6 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -72,11 +73,7 @@ func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *ht
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
-	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := sqlitetest.Open(t)
 	const token = "save-test-token"
 	sum := sha256.Sum256([]byte(token))
 	if err := s.SetAccessTokenHash(t.Context(), hex.EncodeToString(sum[:]), time.Now()); err != nil {

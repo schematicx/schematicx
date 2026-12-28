@@ -3,14 +3,13 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestSessionLastUsedAt_FailsWithNoRowsForAnUnknownHash(t *testing.T) {
 	// Given a freshly migrated database
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 
 	// When reading a session that was never inserted
 	_, err := s.SessionLastUsedAt(t.Context(), "unknown")
@@ -23,7 +22,7 @@ func TestSessionLastUsedAt_FailsWithNoRowsForAnUnknownHash(t *testing.T) {
 
 func TestInsertSession_IsLastUsedAtItsCreation(t *testing.T) {
 	// Given a freshly migrated database
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 
 	// When inserting a session
@@ -43,7 +42,7 @@ func TestInsertSession_IsLastUsedAtItsCreation(t *testing.T) {
 
 func TestTouchSession_MovesTheLastUse(t *testing.T) {
 	// Given a stored session
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	created := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	if err := s.InsertSession(t.Context(), "hash", created); err != nil {
 		t.Fatalf("insert: %v", err)
@@ -67,7 +66,7 @@ func TestTouchSession_MovesTheLastUse(t *testing.T) {
 
 func TestDeleteSession_RemovesOnlyThatSession(t *testing.T) {
 	// Given two stored sessions
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	for _, h := range []string{"gone", "kept"} {
 		if err := s.InsertSession(t.Context(), h, now); err != nil {
@@ -91,7 +90,7 @@ func TestDeleteSession_RemovesOnlyThatSession(t *testing.T) {
 
 func TestDeleteAllSessions_EmptiesTheTable(t *testing.T) {
 	// Given two stored sessions
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	for _, h := range []string{"a", "b"} {
 		if err := s.InsertSession(t.Context(), h, now); err != nil {
