@@ -1,23 +1,48 @@
-# The client is built right after the path check: web/embed.go embeds web/dist, so every Go step needs it.
-check:
+# Serial make builds prerequisites in the order they are listed and stops at the first failure, so this order is
+# today's single run: Go, the client and pixel-diff's tests, the compare and a11y, then e2e. Setup runs once.
+check: check-go check-web-unit check-design check-web-e2e
+
+# A -j from the command line or MAKEFLAGS would start later steps before an earlier one fails, and the compare's vite
+# server during cache-check. CI gets its parallelism from separate jobs instead.
+.NOTPARALLEL:
+
+# The path check comes before the client build: a leaked path fails fast, before minutes of npm.
+paths:
 	./scripts/no-local-paths.sh
 	./scripts/no-local-paths_test.sh
 	node --test scripts/dependency-age.test.mjs
+
+# web/embed.go embeds web/dist, so every Go step and the binary e2e runs need the built client.
+web-build:
 	cd web && npm ci --no-audit --no-fund && npm run build
+
+# Builds Vite's dependency cache once, before pixel-diff's parallel tests and the compare start their dev servers.
+pixel-diff-warm: web-build
+	cd web/pixel-diff && npm ci --no-audit --no-fund && node warm.mjs
+
+check-go: paths web-build
 	golangci-lint fmt --diff
 	golangci-lint run
 	sqlc diff
 	go test -race -shuffle=on ./...
 	go run ./cmd/schematicx check
-	$(MAKE) check-web
 
-# The client's types, unit tests and lint, then pixel-diff's own tests (which skip loudly without Chromium), the
-# compare against design/refs/app.html and the accessibility check (both fail without Chromium). The compare runs after
-# cache-check, so its vite server does not count against that check. Then web/e2e opens the pages against the real
-# binary, which embeds the client: the build and its npm ci run earlier in check.
-check-web:
+web-lint: web-build
 	cd web && npm run coverage && npm run lint
-	cd web/pixel-diff && npm ci --no-audit --no-fund && node warm.mjs && node --test && node cache-check.mjs && node check-design.mjs && node check-a11y.mjs
+
+# pixel-diff's own tests skip loudly without Chromium.
+check-web-unit: web-lint pixel-diff-warm
+	cd web/pixel-diff && node --test && node cache-check.mjs
+
+# web/e2e opens the pages against the real binary, which embeds the built client.
+check-web-e2e: web-build
 	cd web/e2e && npm ci --no-audit --no-fund && node run.mjs
 
-.PHONY: check check-web
+check-web: check-web-unit check-web-e2e
+
+# Both fail without Chromium. In check this runs after cache-check, so the compare's vite server does not count
+# against that check.
+check-design: pixel-diff-warm
+	cd web/pixel-diff && node check-design.mjs && node check-a11y.mjs
+
+.PHONY: check check-go check-web check-web-unit check-web-e2e check-design paths web-build pixel-diff-warm web-lint
