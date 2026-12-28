@@ -65,9 +65,9 @@ func (r *RefusalError) Error() string { return r.Message }
 var factoryKey = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Check applies edit to a temporary copy of the definition folder and answers the problems definition.Read,
-// definition.CheckRepos and definition.CheckIdentities find there, in every factory, possibly none. It never writes to
-// the definition folder, and the copy is removed whatever the outcome. An edit that breaks a rule answers a
-// *RefusalError before any copy is made.
+// definition.CheckRepos, definition.CheckIdentities and definition.CheckMCPServers find there, in every factory,
+// possibly none. It never writes to the definition folder, and the copy is removed whatever the outcome. An edit that
+// breaks a rule answers a *RefusalError before any copy is made.
 // Recreates FactoryEdits.validate of the Kotlin application.
 func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 	if !factoryKey.MatchString(key) {
@@ -100,6 +100,7 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	default:
 		problems = append(definition.CheckRepos(def, e.served), definition.CheckIdentities(def, e.identities, e.outside)...)
+		problems = append(problems, definition.CheckMCPServers(def, e.mcpServers)...)
 	}
 	out := make([]EditProblem, 0, len(problems))
 	for _, p := range problems {
