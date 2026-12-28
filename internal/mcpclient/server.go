@@ -1,0 +1,59 @@
+package mcpclient
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// AllTools in a Server's Tools allows every tool of the server.
+const AllTools = "*"
+
+// Server is an MCP server to connect to, either a program started with Command or one reached at URL.
+type Server struct {
+	Name string
+	// Tools are the exact names of the tools that may be listed and called, or AllTools.
+	Tools []string
+	// Command starts the server as a program speaking MCP on stdin and stdout.
+	Command []string
+	// Env names the variables of this process's environment the program is given, besides what it needs to start.
+	Env []string
+	// URL reaches the server over HTTP.
+	URL string
+	// TokenEnv names the variable of this process's environment holding the token for URL.
+	TokenEnv string
+}
+
+func (s Server) validate() error {
+	switch {
+	case s.Name == "":
+		return fmt.Errorf("server %q: no name", s.Name)
+	case len(s.Command) > 0 && s.URL != "":
+		return fmt.Errorf("server %q: both a command and a URL", s.Name)
+	case len(s.Command) == 0 && s.URL == "":
+		return fmt.Errorf("server %q: neither a command nor a URL", s.Name)
+	case len(s.Tools) == 0:
+		return fmt.Errorf("server %q: no tools allowed", s.Name)
+	}
+	return nil
+}
+
+func (s Server) allows(tool string) bool {
+	return slices.Contains(s.Tools, AllTools) || slices.Contains(s.Tools, tool)
+}
+
+func validate(servers []Server) error {
+	seen := map[string]bool{}
+	var errs []error
+	for _, s := range servers {
+		if err := s.validate(); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if seen[s.Name] {
+			errs = append(errs, fmt.Errorf("server %q: named twice", s.Name))
+		}
+		seen[s.Name] = true
+	}
+	return errors.Join(errs...)
+}
