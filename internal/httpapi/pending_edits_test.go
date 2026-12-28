@@ -166,7 +166,7 @@ func TestListFactories_AsksGitHubNothingForAFolderSavedDefinition(t *testing.T) 
 	}
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(def)
-	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, nil, t.TempDir(), client)
+	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, nil, nil, t.TempDir(), client)
 	f := newServerWith(t, workItems)
 
 	// When listing the factories

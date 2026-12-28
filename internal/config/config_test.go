@@ -620,3 +620,81 @@ func TestLoad_KeepsTheOrderIdentitiesAndOutsideReviewersAreWrittenIn(t *testing.
 		t.Errorf("outside reviewer order (-want +got):\n%s", diff)
 	}
 }
+
+func TestLoad_ReadsTheMCPServers(t *testing.T) {
+	// Given a config file naming aws by its command and variables and sentry by its address and token variable
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "mcp_servers:\n" +
+		"  aws:\n    command: [uvx, awslabs.aws-api-mcp-server]\n    env: [AWS_PROFILE, AWS_REGION]\n" +
+		"  sentry:\n    url: https://mcp.sentry.dev/mcp\n    token_env: SENTRY_TOKEN\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds both servers as written
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := map[string]MCPServer{
+		"aws":    {Command: []string{"uvx", "awslabs.aws-api-mcp-server"}, Env: []string{"AWS_PROFILE", "AWS_REGION"}},
+		"sentry": {URL: "https://mcp.sentry.dev/mcp", TokenEnv: "SENTRY_TOKEN"},
+	}
+	if diff := cmp.Diff(want, got.MCPServers); diff != "" {
+		t.Errorf("mcp servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_ReadsBackTheMCPServersWriteWrote(t *testing.T) {
+	// Given a config with an MCP server written to a file
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	want := map[string]MCPServer{"aws": {Command: []string{"uvx", "aws"}, Env: []string{"AWS_PROFILE"}}}
+	if err := Write(path, Config{Definition: "/d", SessionIdleDays: 90, MaxWorking: 2, MCPServers: want}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds the same server
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff(want, got.MCPServers); diff != "" {
+		t.Errorf("mcp servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
+	cases := []struct {
+		name   string
+		server string
+		want   string
+	}{
+		{"both", "aws:\n    command: [uvx, aws]\n    url: https://aws.example.com/mcp", "both command and url"},
+		{"neither", "aws: {}", "neither command nor url"},
+		{"an empty command", "aws:\n    command: []", "command is an empty list"},
+		{"env beside url", "aws:\n    url: https://aws.example.com/mcp\n    env: [AWS_PROFILE]", "env"},
+		{"token_env beside command", "aws:\n    command: [uvx, aws]\n    token_env: AWS_TOKEN", "token_env"},
+		{"a slash in the name", "aws/prod:\n    command: [uvx, aws]", "letters, digits and hyphens"},
+		{"an underscore in the name", "aws_prod:\n    command: [uvx, aws]", "letters, digits and hyphens"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file whose MCP server has the case's settings
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "mcp_servers:\n  " + c.server + "\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the server and the reason
+			if err == nil || !strings.Contains(err.Error(), "mcp server aws") || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("load error = %v, want one naming mcp server aws and %q", err, c.want)
+			}
+		})
+	}
+}
