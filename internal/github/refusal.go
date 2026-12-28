@@ -14,8 +14,8 @@ const refusalBodyBytes = 64 << 10
 // maxRefusalErrors bounds how many of a refusal's errors are kept.
 const maxRefusalErrors = 20
 
-// tokenLeftOut stands for a message of GitHub that held the token in a form other than as written.
-const tokenLeftOut = "[left out: it held the token]"
+// heldMessage stands for a message of GitHub that held the token in a form other than as written.
+const heldMessage = "[left out: it held the token]"
 
 // refusalMessages is GitHub's message and its errors' messages in body, a refusal's JSON, as JSON of the same two
 // fields, or "" when body holds neither. Each is cut to refusalDetailBytes; one holding token as written has it taken
@@ -62,7 +62,7 @@ func safeMessage(message, token string) string {
 	if len(token) >= minRedactedToken {
 		message = strings.ReplaceAll(message, token, "[token]")
 		if holdsTokenInAnotherForm(message, token) {
-			return tokenLeftOut
+			return heldMessage
 		}
 	}
 	if len(message) > refusalDetailBytes {
