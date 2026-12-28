@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 
 func TestRecordPullRequestSize_KeepsTheFirstSizeOfAPullRequest(t *testing.T) {
 	// Given a stored size of acme/widgets#7
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	first := usage.PullRequestSize{
 		Repo: "acme/widgets", Number: 7, MergeCommit: "aaa", Title: "Add x",
 		MergedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), ChangedLines: 12,
@@ -41,7 +40,7 @@ func TestRecordPullRequestSize_KeepsTheFirstSizeOfAPullRequest(t *testing.T) {
 
 func TestPullRequestSize_AnswersNotFoundForAPullRequestWithoutSize(t *testing.T) {
 	// Given a freshly migrated database
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 
 	// When reading the size of a pull request never measured
 	_, err := s.PullRequestSize(t.Context(), "acme/widgets", 7)
@@ -55,7 +54,7 @@ func TestPullRequestSize_AnswersNotFoundForAPullRequestWithoutSize(t *testing.T)
 func TestUnmeasuredPullRequests_ListsThePullRequestsOfTheGivenReposThatHaveNoSize(t *testing.T) {
 	// Given work items with PR acme/widgets#7, measured, Acme/Widgets#8 and other/repo#9, both unmeasured, and one
 	// acme/widgets work item without a PR
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	for i, item := range []struct {
 		repo string
 		pr   any

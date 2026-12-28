@@ -3,14 +3,13 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestAccessTokenHash_FailsWithNoRowsOnAFreshDatabase(t *testing.T) {
 	// Given a freshly migrated database
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 
 	// When reading the access token hash
 	_, err := s.AccessTokenHash(t.Context())
@@ -23,7 +22,7 @@ func TestAccessTokenHash_FailsWithNoRowsOnAFreshDatabase(t *testing.T) {
 
 func TestSetAccessTokenHash_SecondSetReplacesTheFirstLeavingOneRow(t *testing.T) {
 	// Given a database with an access token hash set
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	if err := s.SetAccessTokenHash(t.Context(), "first", now); err != nil {
 		t.Fatalf("first set: %v", err)
@@ -53,7 +52,7 @@ func TestSetAccessTokenHash_SecondSetReplacesTheFirstLeavingOneRow(t *testing.T)
 
 func TestReplaceAccessToken_StoresTheNewHashAndEndsEverySession(t *testing.T) {
 	// Given a database with an access token hash and two sessions
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	if err := s.SetAccessTokenHash(t.Context(), "old", now); err != nil {
 		t.Fatalf("set hash: %v", err)
