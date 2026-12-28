@@ -98,7 +98,7 @@ func TestFactoryStatus_AnswersThePausesSinceConnectionAndReason(t *testing.T) {
 func TestFactoryStatus_CountsRunningRunsAndRunsWaitingOnSpawnsAsRunningAgents(t *testing.T) {
 	// Given G-1 with a running run and G-2 whose run waits on a spawn that is still queued
 	s, runs := startedRuns(t, 2)
-	if _, _, err := s.SpawnRun(t.Context(), runs[1], "review", "Review it", "Check it.", statusAt); err != nil {
+	if _, _, err := s.SpawnRun(t.Context(), runs[1], "review", "Review it", "Check it.", 0, statusAt); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if _, err := s.ParkRunOnSpawns(t.Context(), runs[1]); err != nil {
@@ -139,7 +139,7 @@ func TestFactoryStatus_CountsNoRunningAgentsForDoneQueuedAndQuestionWaitingRuns(
 func TestFactoryStatus_CountsNoRunningAgentsForASpawnerWhoseSpawnAsksThePerson(t *testing.T) {
 	// Given G-1 whose run waits on a started spawn that asks the person
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestFactoryStatus_CountsNoRunningAgentsForASpawnerWhoseSpawnAsksThePerson(t
 func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing.T) {
 	// Given G-1 whose run waits on a spawn that itself waits on a running spawn
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing
 	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
 		t.Fatalf("start spawn: %v", err)
 	}
-	nested, _, err := s.SpawnRun(t.Context(), spawn, "implement", "Implement it", "Build it.", statusAt)
+	nested, _, err := s.SpawnRun(t.Context(), spawn, "implement", "Implement it", "Build it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("nested spawn: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing
 func spawnerParkedOnAStartedSpawn(t *testing.T) (*sqlite.Store, int64) {
 	t.Helper()
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestFactoryStatus_CountsASpawnTheReplyStartsAgainAndItsSpawner(t *testing.T
 func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
 	// Given G-1 whose run queued a spawn and then failed before waiting on it
 	s, runs := startedRuns(t, 1)
-	if _, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt); err != nil {
+	if _, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if _, err := s.EndRun(t.Context(), runs[0], factory.RunFailed, "crashed", statusAt); err != nil {
@@ -266,7 +266,7 @@ func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
 func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn(t *testing.T) {
 	// Given G-1 whose run started a spawn and failed, and whose retry, the same agent, now waits on that spawn
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -350,7 +350,7 @@ func (r laterTurnsRunner) ActiveRuns() []int64 {
 func TestFactoryStatus_CountsASpawnWhoseTurnStartsAndParksWhileTheCountIsRead(t *testing.T) {
 	// Given G-1 parked on a spawn that asks the person, whose turn registers only after the first read of the turns
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

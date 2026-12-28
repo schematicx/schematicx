@@ -39,7 +39,7 @@ client's unit tests, the design compare or the Go tests.
 
 ## Running it
 
-`make check` runs it after the client build. On its own, with `web/dist` built (`cd web && npm run build`):
+`make check-web-e2e` (part of `make check-web` and `make check`) runs it after the client build. On its own, with `web/dist` built (`cd web && npm run build`):
 
 ```sh
 cd web/e2e

@@ -423,7 +423,7 @@ func spawnerWaitingOn(t *testing.T, f fixture, running bool) int64 {
 	if err := f.store.SetRunSession(ctx, build, sessionOfSuccess); err != nil {
 		t.Fatalf("set session: %v", err)
 	}
-	review, _, err := f.store.SpawnRun(ctx, build, "review", "Review the label", "Check the label.", now)
+	review, _, err := f.store.SpawnRun(ctx, build, "review", "Review the label", "Check the label.", 0, now)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

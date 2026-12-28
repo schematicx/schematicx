@@ -24,7 +24,7 @@ node check-design.mjs [--out <dir>] [--workers <n>]
 
 compares every state in dark and light and fails when a state's mismatch is above its limit: `MAX_MISMATCH`, or its
 entry in `KNOWN_DRIFT` with the reason it differs. `node compare.mjs --reference ../../design/refs/app.html --only
-<state>` compares a few states while you work. `make check` runs `check-design.mjs` and then `check-a11y.mjs`, before `web/e2e`;
+<state>` compares a few states while you work. `make check-design` runs `check-design.mjs` and then `check-a11y.mjs` (in `make check`, after `make check-web-unit` and before `web/e2e`);
 both need the same Chromium for playwright-core (`npx playwright-core install --with-deps chromium`), and both fail
 without it unless `PIXEL_DIFF_ALLOW_SKIP=1`, which skips both loudly.
 

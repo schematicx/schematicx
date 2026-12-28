@@ -59,7 +59,7 @@ func subissueEntries(t *testing.T, f fixture) []factory.SubissueData {
 	return got
 }
 
-func TestStartSubissue_AnswersATodoSubIssueEscapedInOneTagWithTheSpawnWaitMergeInstruction(t *testing.T) {
+func TestStartSubissue_AnswersATodoSubIssueEscapedInOneTagWithTheSpawnWithSubissueWaitMergeInstruction(t *testing.T) {
 	t.Parallel()
 
 	// Given issue #7 with open sub-issue #8 whose body tries to close the tag
@@ -80,7 +80,7 @@ func TestStartSubissue_AnswersATodoSubIssueEscapedInOneTagWithTheSpawnWaitMergeI
 		t.Errorf("answer %q closes the subissue tag more than once", text)
 	}
 	instruction := text[len(wantTag):]
-	for _, step := range []string{"spawn", "wait", "merge_subissue", "number 8", "branch"} {
+	for _, step := range []string{"spawn", "subissue 8", "wait", "merge_subissue", "number 8", "branch"} {
 		if !strings.Contains(instruction, step) {
 			t.Errorf("instruction %q does not name %s", instruction, step)
 		}

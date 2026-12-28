@@ -463,20 +463,22 @@ func (q *Queries) InsertRunEntry(ctx context.Context, arg InsertRunEntryParams) 
 
 const insertSpawnedRun = `-- name: InsertSpawnedRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number, parent_run_id, parent_station, parent_number,
-    spawn_title, spawn_message, depth)
+    spawn_title, spawn_message, depth, spawn_subissue)
 SELECT parent.work_item_id, 'queued', ?1, ?2, ?3, parent.id,
-    parent.station, parent.agent_number, ?4, ?5, parent.depth + 1
-FROM runs parent WHERE parent.id = ?6
+    parent.station, parent.agent_number, ?4, ?5, parent.depth + 1,
+    ?6
+FROM runs parent WHERE parent.id = ?7
 RETURNING id
 `
 
 type InsertSpawnedRunParams struct {
-	StartedAt    string
-	Station      string
-	AgentNumber  int64
-	SpawnTitle   string
-	SpawnMessage string
-	ParentRunID  int64
+	StartedAt     string
+	Station       string
+	AgentNumber   int64
+	SpawnTitle    string
+	SpawnMessage  string
+	SpawnSubissue int64
+	ParentRunID   int64
 }
 
 func (q *Queries) InsertSpawnedRun(ctx context.Context, arg InsertSpawnedRunParams) (int64, error) {
@@ -486,6 +488,7 @@ func (q *Queries) InsertSpawnedRun(ctx context.Context, arg InsertSpawnedRunPara
 		arg.AgentNumber,
 		arg.SpawnTitle,
 		arg.SpawnMessage,
+		arg.SpawnSubissue,
 		arg.ParentRunID,
 	)
 	var id int64
@@ -508,7 +511,7 @@ func (q *Queries) InsertVisitGrant(ctx context.Context, arg InsertVisitGrantPara
 }
 
 const latestRunOfAgent = `-- name: LatestRunOfAgent :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head, provider, model, cache_read_tokens, cache_creation_tokens, issue_updated, retry_note, read_head, station_prompt FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head, provider, model, cache_read_tokens, cache_creation_tokens, issue_updated, retry_note, read_head, station_prompt, spawn_subissue FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1
 `
 
 type LatestRunOfAgentParams struct {
@@ -559,12 +562,13 @@ func (q *Queries) LatestRunOfAgent(ctx context.Context, arg LatestRunOfAgentPara
 		&i.RetryNote,
 		&i.ReadHead,
 		&i.StationPrompt,
+		&i.SpawnSubissue,
 	)
 	return i, err
 }
 
 const latestRunOfWorkItem = `-- name: LatestRunOfWorkItem :one
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head, provider, model, cache_read_tokens, cache_creation_tokens, issue_updated, retry_note, read_head, station_prompt FROM runs WHERE work_item_id = ? AND parent_run_id IS NULL ORDER BY id DESC LIMIT 1
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head, provider, model, cache_read_tokens, cache_creation_tokens, issue_updated, retry_note, read_head, station_prompt, spawn_subissue FROM runs WHERE work_item_id = ? AND parent_run_id IS NULL ORDER BY id DESC LIMIT 1
 `
 
 func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Run, error) {
@@ -609,12 +613,13 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 		&i.RetryNote,
 		&i.ReadHead,
 		&i.StationPrompt,
+		&i.SpawnSubissue,
 	)
 	return i, err
 }
 
 const listAgentRuns = `-- name: ListAgentRuns :many
-SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number, r.session_id, r.question, r.reply, r.replied_at, r.resume_prompt, r.parent_run_id, r.parent_station, r.parent_number, r.spawn_title, r.spawn_message, r.depth, r.collected, r.waits_on_spawns, r.spawn_branch, r.reviewed_head, r.provider, r.model, r.cache_read_tokens, r.cache_creation_tokens, r.issue_updated, r.retry_note, r.read_head, r.station_prompt FROM runs r
+SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number, r.session_id, r.question, r.reply, r.replied_at, r.resume_prompt, r.parent_run_id, r.parent_station, r.parent_number, r.spawn_title, r.spawn_message, r.depth, r.collected, r.waits_on_spawns, r.spawn_branch, r.reviewed_head, r.provider, r.model, r.cache_read_tokens, r.cache_creation_tokens, r.issue_updated, r.retry_note, r.read_head, r.station_prompt, r.spawn_subissue FROM runs r
 WHERE r.work_item_id = ?1
     AND r.id = (SELECT MAX(v.id) FROM runs v
         WHERE v.work_item_id = r.work_item_id AND v.station = r.station AND v.agent_number = r.agent_number)
@@ -670,6 +675,7 @@ func (q *Queries) ListAgentRuns(ctx context.Context, workItemID int64) ([]Run, e
 			&i.RetryNote,
 			&i.ReadHead,
 			&i.StationPrompt,
+			&i.SpawnSubissue,
 		); err != nil {
 			return nil, err
 		}
@@ -908,7 +914,7 @@ func (q *Queries) ListEarlierAgents(ctx context.Context, workItemID int64) ([]Li
 
 const listEndedUncollectedSpawns = `-- name: ListEndedUncollectedSpawns :many
 SELECT s.id, s.station, s.agent_number, s.spawn_title, s.status, s.failure_reason, s.finish_summary, s.finish_outcome,
-    s.spawn_branch
+    s.spawn_branch, s.spawn_subissue
 FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
     AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
@@ -926,6 +932,7 @@ type ListEndedUncollectedSpawnsRow struct {
 	FinishSummary string
 	FinishOutcome string
 	SpawnBranch   string
+	SpawnSubissue int64
 }
 
 func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID int64) ([]ListEndedUncollectedSpawnsRow, error) {
@@ -947,6 +954,7 @@ func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID in
 			&i.FinishSummary,
 			&i.FinishOutcome,
 			&i.SpawnBranch,
+			&i.SpawnSubissue,
 		); err != nil {
 			return nil, err
 		}
@@ -962,7 +970,7 @@ func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID in
 }
 
 const listLatestRuns = `-- name: ListLatestRuns :many
-SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next, runs.station, runs.agent_number, runs.session_id, runs.question, runs.reply, runs.replied_at, runs.resume_prompt, runs.parent_run_id, runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, runs.collected, runs.waits_on_spawns, runs.spawn_branch, runs.reviewed_head, runs.provider, runs.model, runs.cache_read_tokens, runs.cache_creation_tokens, runs.issue_updated, runs.retry_note, runs.read_head, runs.station_prompt FROM runs
+SELECT runs.id, runs.work_item_id, runs.status, runs.failure_reason, runs.started_at, runs.ended_at, runs.input_tokens, runs.output_tokens, runs.mcp_token_hash, runs.finish_summary, runs.finish_short, runs.finish_outcome, runs.finish_next, runs.station, runs.agent_number, runs.session_id, runs.question, runs.reply, runs.replied_at, runs.resume_prompt, runs.parent_run_id, runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, runs.collected, runs.waits_on_spawns, runs.spawn_branch, runs.reviewed_head, runs.provider, runs.model, runs.cache_read_tokens, runs.cache_creation_tokens, runs.issue_updated, runs.retry_note, runs.read_head, runs.station_prompt, runs.spawn_subissue FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id AND r.parent_run_id IS NULL)
 `
 
@@ -1014,6 +1022,7 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 			&i.RetryNote,
 			&i.ReadHead,
 			&i.StationPrompt,
+			&i.SpawnSubissue,
 		); err != nil {
 			return nil, err
 		}
@@ -1303,7 +1312,7 @@ func (q *Queries) ListRunningRuns(ctx context.Context) ([]ListRunningRunsRow, er
 }
 
 const listRunsOfWorkItem = `-- name: ListRunsOfWorkItem :many
-SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head, provider, model, cache_read_tokens, cache_creation_tokens, issue_updated, retry_note, read_head, station_prompt FROM runs WHERE work_item_id = ? ORDER BY id
+SELECT id, work_item_id, status, failure_reason, started_at, ended_at, input_tokens, output_tokens, mcp_token_hash, finish_summary, finish_short, finish_outcome, finish_next, station, agent_number, session_id, question, reply, replied_at, resume_prompt, parent_run_id, parent_station, parent_number, spawn_title, spawn_message, depth, collected, waits_on_spawns, spawn_branch, reviewed_head, provider, model, cache_read_tokens, cache_creation_tokens, issue_updated, retry_note, read_head, station_prompt, spawn_subissue FROM runs WHERE work_item_id = ? ORDER BY id
 `
 
 func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]Run, error) {
@@ -1354,6 +1363,7 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 			&i.RetryNote,
 			&i.ReadHead,
 			&i.StationPrompt,
+			&i.SpawnSubissue,
 		); err != nil {
 			return nil, err
 		}
@@ -1369,7 +1379,8 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 }
 
 const listSpawns = `-- name: ListSpawns :many
-SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended
+SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended,
+    s.spawn_subissue
 FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
     AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
@@ -1378,11 +1389,12 @@ ORDER BY s.id
 `
 
 type ListSpawnsRow struct {
-	ID          int64
-	Station     string
-	AgentNumber int64
-	SpawnBranch string
-	Ended       int64
+	ID            int64
+	Station       string
+	AgentNumber   int64
+	SpawnBranch   string
+	Ended         int64
+	SpawnSubissue int64
 }
 
 func (q *Queries) ListSpawns(ctx context.Context, parentRunID int64) ([]ListSpawnsRow, error) {
@@ -1400,6 +1412,7 @@ func (q *Queries) ListSpawns(ctx context.Context, parentRunID int64) ([]ListSpaw
 			&i.AgentNumber,
 			&i.SpawnBranch,
 			&i.Ended,
+			&i.SpawnSubissue,
 		); err != nil {
 			return nil, err
 		}
