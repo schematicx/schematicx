@@ -271,9 +271,9 @@ func TestRunOnce_KeepsBothValuesOfAStructuredAnswerWhoseKeysAreBothHidden(t *tes
 	t.Setenv(serverSecondSecretEnv, "aws-s3cret-two")
 	f := newFixture(t, "")
 	programServer(t, f, serverStructuredKeys, "describe_services")
-	aws := f.engine.MCPServers["aws"]
+	aws := f.engine.MCPServers()["aws"]
 	aws.Env = append(aws.Env, serverSecondSecretEnv)
-	f.engine.MCPServers["aws"] = aws
+	f.engine.MCPServers()["aws"] = aws
 	hideServersAccess(t, f)
 	out := filepath.Join(t.TempDir(), "answer")
 	fakeClaude(t, f.engine, "tool aws__describe_services '{}' '"+out+"'")
@@ -295,9 +295,9 @@ func TestRunOnce_LeavesAProxyVariableAServerIsGivenToTheAgent(t *testing.T) {
 	t.Setenv(serverSecretEnv, "aws-s3cret-value")
 	f := newFixture(t, "")
 	server := programServer(t, f, serverNormal, "describe_services")
-	aws := f.engine.MCPServers["aws"]
+	aws := f.engine.MCPServers()["aws"]
 	aws.Env = append(aws.Env, "HTTPS_PROXY")
-	f.engine.MCPServers["aws"] = aws
+	f.engine.MCPServers()["aws"] = aws
 	hideServersAccess(t, f)
 	env := filepath.Join(t.TempDir(), "env")
 	fakeClaude(t, f.engine, "env > '"+env+"'\ntool aws__describe_services '{}' '"+env+".answer'")
@@ -531,7 +531,7 @@ func TestRunOnce_StoresAServersToolCallAsServerSlashTool(t *testing.T) {
 
 func hideServersAccess(t *testing.T, f fixture) {
 	t.Helper()
-	workOf(t, f.engine).HiddenEnvs = config.Config{MCPServers: f.engine.MCPServers}.HiddenEnvs()
+	workOf(t, f.engine).HiddenEnvs = config.Config{MCPServers: f.engine.MCPServers()}.HiddenEnvs()
 }
 
 // openGate blocks until the agent reads the fifo, failing when the run ends first; closing it lets the agent on.
@@ -701,5 +701,33 @@ func TestRunOnce_GivesTheAgentAToolsDescriptionAndInputSchemaAsTheServerSendsThe
 	}
 	if strings.Count(list, secret) != 2 || strings.Contains(list, "[hidden]") {
 		t.Errorf("tool list %s, want the description and input schema as the server sent them", list)
+	}
+}
+
+func TestRunOnce_UsesAServerTheServersSourceGainedSinceTheLastRun(t *testing.T) {
+	// Given a station naming aws/describe_services while the servers source lacks aws, and an agent that lists its
+	// tools
+	f := newFixture(t, "")
+	programServer(t, f, serverNormal, "describe_services")
+	aws := f.engine.MCPServers()["aws"]
+	delete(f.engine.MCPServers(), "aws")
+	out := t.TempDir()
+	runAgent(t, f, false, "list '"+out+"/list'")
+	runOnce(t, f.engine)
+	if run := wantRun(t, f, factory.RunFailed); !strings.Contains(run.FailureReason, "config.yaml does not have") {
+		t.Fatalf("first run's failure reason = %q, want config.yaml not having the server", run.FailureReason)
+	}
+
+	// When the source gains aws and the work item runs again
+	f.engine.MCPServers()["aws"] = aws
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	runOnce(t, f.engine)
+
+	// Then the second run is done and its agent was offered aws__describe_services
+	wantRun(t, f, factory.RunDone)
+	if names := listedNames(t, filepath.Join(out, "list")); !slices.Contains(names, "aws__describe_services") {
+		t.Errorf("listed tools = %q, want aws__describe_services among them", names)
 	}
 }

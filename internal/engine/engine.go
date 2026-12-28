@@ -298,9 +298,9 @@ type Engine struct {
 	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
 	// login may still turn out to repeat the main login or another identity's, which refuses the start.
 	PostersChecked func() bool
-	// MCPServers are the MCP servers a station's tools may name as <server>/<tool>, by name. Work must keep the
-	// variables each names in env and token_env from every agent's program.
-	MCPServers map[string]config.MCPServer
+	// MCPServers gives the MCP servers a station's tools may name as <server>/<tool>, by name, read once per run; nil
+	// means none. Work must keep the variables each names in env and token_env from every agent's program.
+	MCPServers func() map[string]config.MCPServer
 	// ToolServers connects a run to the MCP servers its station names; nil fails a run at a station naming any.
 	ToolServers ToolServers
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.

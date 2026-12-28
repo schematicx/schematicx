@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -20,6 +21,7 @@ type Holder struct {
 	served     []string
 	identities []string
 	outside    []string
+	// mcpServers is guarded by mu once the holder is made.
 	mcpServers []string
 	logger     *slog.Logger
 
@@ -82,12 +84,33 @@ func (h *Holder) Reload() {
 	h.reload(true)
 }
 
+// SetMCPServers makes mcpServers the MCP server names a station's <server>/<tool> tools are checked against. When they
+// differ from the last names, it reads the folder again whatever its Fingerprint, so a definition refused for naming a
+// server is taken once config.yaml has it.
+func (h *Holder) SetMCPServers(mcpServers []string) {
+	if h.dir == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if slices.Equal(h.mcpServers, mcpServers) {
+		return
+	}
+	h.mcpServers = slices.Clone(mcpServers)
+	h.reloadLocked(true)
+}
+
 func (h *Holder) reload(force bool) {
 	if h.dir == "" {
 		return
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.reloadLocked(force)
+}
+
+// reloadLocked is reload with h.mu held.
+func (h *Holder) reloadLocked(force bool) {
 	fingerprint, err := Fingerprint(h.dir)
 	if err != nil {
 		h.logger.Error("definition "+h.dir+" not reloaded: "+err.Error(), "err", err)
