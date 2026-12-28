@@ -60,4 +60,5 @@ cd web/e2e
 npx playwright show-trace test-results/<test>/trace.zip
 ```
 
-Uploading the traces from a failed CI run needs a change to `.github/workflows/ci.yml`, which is #732.
+When `check-web` fails on CI, the run's page lists an `e2e-traces` artifact under Artifacts. Download and extract it,
+then open a trace from the extracted folder with `npx playwright show-trace test-results/<test>/trace.zip`.
