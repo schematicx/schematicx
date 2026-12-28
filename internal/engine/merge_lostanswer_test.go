@@ -101,8 +101,9 @@ func TestAnswerThread_SaysTheReplyMayBePostedWhenTheGatewaysAnswerWasLost(t *tes
 	// When the agent answers PRRT_1
 	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "Renamed it."))
 
-	// Then the answer is an error saying the reply may be posted already and to call answer_thread again
-	want := "answer_thread: GitHub's answer was lost, so the reply may be posted already; call answer_thread again"
+	// Then the answer is an error saying the reply may be posted already or later, and to check the thread first
+	want := "answer_thread: GitHub's answer was lost, so the reply may be posted already or still be posted; " +
+		"check the thread with read_pr before calling answer_thread again"
 	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, want) {
 		t.Errorf("answer = %+v, want an error starting %q", answer, want)
 	}

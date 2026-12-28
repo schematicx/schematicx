@@ -242,6 +242,10 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 	}
 	out := make(map[string]Identity, len(file))
 	for _, name := range slices.Sorted(maps.Keys(file)) {
+		// The gateway's client sends the name as an HTTP header, which drops spaces around it.
+		if trimmed := strings.TrimSpace(name); trimmed == "" || trimmed != name {
+			return nil, fmt.Errorf("identity %q is blank or has spaces around it; name it without spaces", name)
+		}
 		f := file[name]
 		command, err := stringList(f.TokenCommand, "identity "+name+": token_command")
 		if err != nil {
@@ -255,6 +259,10 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 			return nil, fmt.Errorf("identity %s has both token_env and token_command; give only one", name)
 		case f.TokenEnv == "" && !hasCommand:
 			return nil, fmt.Errorf("identity %s has neither token_env nor token_command; give one", name)
+		// Code outside the gateway reads SCHEMATICX_ variables, so none of them may hold a token.
+		case strings.HasPrefix(f.TokenEnv, "SCHEMATICX_"):
+			return nil, fmt.Errorf("identity %s: token_env %s starts with SCHEMATICX_, kept for the program's own "+
+				"settings; pick another variable", name, f.TokenEnv)
 		}
 		out[name] = Identity{TokenEnv: f.TokenEnv, TokenCommand: command}
 	}

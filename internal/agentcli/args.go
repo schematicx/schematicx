@@ -46,12 +46,16 @@ func CodexArgs(mcpURL string, limit time.Duration, model, thread string) []strin
 	return append(args, "-")
 }
 
-// WithoutEnv is env without the variables names.
-func WithoutEnv(env []string, names ...string) []string {
+// gitHubTokenEnvs are the variables GitHub's tools read the main token from.
+var gitHubTokenEnvs = []string{"GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"}
+
+// WithoutTokens is env without the variables GitHub's tools read the main token from and without the variables names.
+func WithoutTokens(env []string, names ...string) []string {
+	hidden := slices.Concat(gitHubTokenEnvs, names)
 	kept := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		if !slices.Contains(names, name) {
+		if !slices.Contains(hidden, name) {
 			kept = append(kept, kv)
 		}
 	}

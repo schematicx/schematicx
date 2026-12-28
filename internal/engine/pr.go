@@ -617,8 +617,9 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		ctx = context.WithoutCancel(ctx)
 		if err := poster.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
 			if outcomeUnknown(err) {
-				return refused("answer_thread: GitHub's answer was lost, so the reply may be posted already; call " +
-					"answer_thread again with the same arguments, which does not post it twice: " +
+				return refused("answer_thread: GitHub's answer was lost, so the reply may be posted already or " +
+					"still be posted; check the thread with read_pr before calling answer_thread again, which posts " +
+					"it a second time when the first reply is not shown yet: " +
 					commandoutput.FirstLine(err.Error(), err)), nil
 			}
 			return refused("answer_thread could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil

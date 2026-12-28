@@ -109,7 +109,8 @@ func wireOf(err error) errorWire {
 // request may have gone out leaves the write's outcome unknown, not refused.
 func writeWireOf(err error) errorWire {
 	wire := wireOf(err)
-	if wire.Kind == kindUnreadable || wire.Kind == kindUnreachable {
+	var notSent *github.NotSentError
+	if wire.Kind == kindUnreadable || (wire.Kind == kindUnreachable && !errors.As(err, &notSent)) {
 		wire.Kind = kindOutcomeUnknown
 	}
 	return wire

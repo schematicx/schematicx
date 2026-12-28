@@ -494,7 +494,28 @@ func TestLoad_ReadsNoIdentitiesWhenTheKeyIsMissing(t *testing.T) {
 	}
 }
 
-func TestLoad_RejectsAnIdentityThatIsNotOneTokenSource(t *testing.T) {
+func TestLoad_RejectsAnIdentityNameThatIsBlankOrHasSurroundingSpaces(t *testing.T) {
+	for _, name := range []string{`" altair "`, `" "`} {
+		t.Run(name, func(t *testing.T) {
+			// Given a config file whose identity is named with spaces around or only spaces
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "identities:\n  " + name + ":\n    token_env: ALTAIR_GITHUB_TOKEN\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails saying the name has spaces
+			if err == nil || !strings.Contains(err.Error(), "spaces") {
+				t.Errorf("load error = %v, want one about the name's spaces", err)
+			}
+		})
+	}
+}
+
+func TestLoad_RejectsAnIdentityThatIsNotOneUsableTokenSource(t *testing.T) {
 	cases := []struct {
 		name     string
 		identity string
@@ -503,6 +524,7 @@ func TestLoad_RejectsAnIdentityThatIsNotOneTokenSource(t *testing.T) {
 		{"both", "token_env: ALTAIR_GITHUB_TOKEN\n    token_command: [vault, read, altair]", "both token_env and token_command"},
 		{"neither", "{}", "neither token_env nor token_command"},
 		{"an empty command", "token_command: []", "token_command is an empty list"},
+		{"the program's own variable", "token_env: SCHEMATICX_ALTAIR", "starts with SCHEMATICX_"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

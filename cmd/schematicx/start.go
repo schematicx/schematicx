@@ -354,12 +354,18 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 type newConns struct {
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
+	// closing is set by closeAll: Serve may report a connection it accepted before shutdown only after the sweep.
+	closing bool
 }
 
 func (n *newConns) track(conn net.Conn, state http.ConnState) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if state == http.StateNew {
+		if n.closing {
+			_ = conn.Close()
+			return
+		}
 		n.conns[conn] = struct{}{}
 	} else {
 		delete(n.conns, conn)
@@ -369,6 +375,7 @@ func (n *newConns) track(conn net.Conn, state http.ConnState) {
 func (n *newConns) closeAll() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.closing = true
 	for conn := range n.conns {
 		_ = conn.Close()
 	}

@@ -209,3 +209,20 @@ func TestGateway_AnswersAWriteGitHubDoesNotAnswerWithinTheExchangeTimeoutAsAnUnk
 			"context.DeadlineExceeded after 1", err, requests.Load())
 	}
 }
+
+func TestGateway_AnswersAWriteThatNeverReachedGitHubAsUnreachableNotAsAnUnknownOutcome(t *testing.T) {
+	// Given a gateway in front of a GitHub that refuses every connection
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	client := throughGateway(t, githubClient(closed), io.Discard)
+
+	// When merging through the gateway
+	_, err := client.MergePullRequest(t.Context(), "acme/widgets", 5, "abc")
+
+	// Then GitHub is unreachable and the outcome is not unknown
+	var unknown *gateway.OutcomeUnknownError
+	var unreachable *url.Error
+	if errors.As(err, &unknown) || !errors.As(err, &unreachable) {
+		t.Errorf("MergePullRequest = %v, want a *url.Error that is no *gateway.OutcomeUnknownError", err)
+	}
+}

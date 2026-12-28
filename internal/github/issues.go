@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -377,9 +379,13 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	read func(r io.Reader, path string) error,
 ) (link, token string, err error) {
 	var path string
+	var notSent bool
 	defer func() {
 		if err != nil {
 			err = tokenFree(err, method, path, token)
+		}
+		if notSent {
+			err = &NotSentError{Err: err}
 		}
 	}()
 	if d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration); ok {
@@ -404,7 +410,11 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if encoded != nil {
 		reqBody = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, reqURL, reqBody)
+	var wrote atomic.Bool
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(httptrace.WroteRequestInfo) { wrote.Store(true) },
+	})
+	req, err := http.NewRequestWithContext(traced, method, reqURL, reqBody)
 	if err != nil {
 		return "", token, err
 	}
@@ -421,6 +431,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		notSent = !wrote.Load()
 		return "", token, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -454,6 +465,15 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	return withoutToken(resp.Header.Get("Link"), token), token, nil
 }
+
+// NotSentError is a failure to reach GitHub before any of the request was written, so GitHub did nothing of it.
+type NotSentError struct {
+	Err error
+}
+
+func (e *NotSentError) Error() string { return e.Err.Error() }
+
+func (e *NotSentError) Unwrap() error { return e.Err }
 
 // loginReadKey marks the context of a login read; its value is where the read's exchange puts the SHA-256 of the token
 // it sent.

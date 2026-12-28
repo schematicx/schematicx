@@ -15,8 +15,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// Only the keyHolders read a token from the environment. Elsewhere an environment read names a constant variable that is not a token's, so neither GITHUB_TOKEN
-// nor an identity's token_env, which config.yaml names, can be read.
+// Only the keyHolders read a token from the environment. Elsewhere an environment read names a constant variable of
+// the program's own, which config refuses as an identity's token_env, so neither GITHUB_TOKEN nor a token_env is read.
 
 // envReaders are the functions of os and syscall that read the environment, by package path.
 var envReaders = map[string][]string{
@@ -35,6 +35,9 @@ var namedAtRunTime = map[string][]string{"internal/mcpclient": {"newRemote", "en
 // namedReaders are the envReaders whose first argument names the one variable they read.
 var namedReaders = []string{"Getenv", "LookupEnv"}
 
+// ownPrefix starts the names of the program's own variables, the only constant variables read outside the keyHolders.
+const ownPrefix = "SCHEMATICX_"
+
 func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
 	// Given the repo's Go code under internal/ and cmd/
 
@@ -51,10 +54,11 @@ func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
 }
 
 func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t *testing.T) {
-	// Given code reading GITHUB_TOKEN, GH_TOKEN under an aliased import, a variable named at run time, the whole
-	// environment and a reader kept as a value, beside reads of other constant variables, of the environment without
-	// the hidden variables, inside the gateway, in the MCP client's reads of its servers' variables and in a test, and
-	// the MCP client reading GITHUB_TOKEN or a variable named at run time elsewhere
+	// Given code reading GITHUB_TOKEN, GH_TOKEN under an aliased import, a variable not named as the program's own, one
+	// named at run time, the whole environment, the environment without only some token variables and a reader kept as
+	// a value, beside reads of the program's own variables, of the environment without the tokens and the hidden
+	// variables, inside the gateway, in the MCP client's reads of its servers' variables and in a test, and the MCP
+	// client reading GITHUB_TOKEN or a variable named at run time elsewhere
 	root := t.TempDir()
 	writeSource(t, root, "internal/engine/token.go",
 		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
@@ -65,13 +69,17 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 	writeSource(t, root, "internal/runner/all.go",
 		"package runner\nimport \"syscall\"\nfunc f() []string { return syscall.Environ() }\n")
 	writeSource(t, root, "internal/runner/hidden.go",
-		"package runner\nimport \"os\"\nfunc f() []string { return agentcli.WithoutEnv(os.Environ(), \"GH_TOKEN\") }\n"+
-			"func g() []string { return os.Environ() }\n")
+		"package runner\nimport \"os\"\nfunc f() []string { return agentcli.WithoutTokens(os.Environ(), a.HiddenEnvs...) }\n"+
+			"func g() []string { return os.Environ() }\n"+
+			"func h() []string { return agentcli.WithoutTokens(os.Environ(), \"TMPDIR\") }\n"+
+			"func i() []string { return agentcli.WithoutEnv(os.Environ(), \"GH_TOKEN\", a.HiddenEnvs...) }\n")
 	writeSource(t, root, "internal/engine/value.go",
 		"package engine\nimport \"os\"\nvar read = os.Getenv\n")
 	writeSource(t, root, "cmd/schematicx/home.go",
 		"package main\nimport \"os\"\nconst envHome = \"SCHEMATICX_HOME\"\n"+
-			"func h() string { return os.Getenv(envHome) + os.Getenv(\"HOME\") }\n")
+			"func h() string { return os.Getenv(envHome) }\n")
+	writeSource(t, root, "cmd/schematicx/credential.go",
+		"package main\nimport \"os\"\nfunc c() string { return os.Getenv(\"ALTAIR_CREDENTIAL\") }\n")
 	writeSource(t, root, "internal/gateway/main.go",
 		"package gateway\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
 	writeSource(t, root, "internal/mcpclient/http.go",
@@ -92,6 +100,7 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 	// Then each token read, run-time name, whole-environment read and kept reader is found, and nothing else
 	want := []string{
 		"cmd/schematicx/alias.go:3: os.LookupEnv(\"GH_TOKEN\")",
+		"cmd/schematicx/credential.go:3: os.Getenv(\"ALTAIR_CREDENTIAL\")",
 		"cmd/schematicx/named.go:3: os.Getenv of a variable named at run time",
 		"internal/engine/token.go:3: os.Getenv(\"GITHUB_TOKEN\")",
 		"internal/engine/value.go:3: os.Getenv kept as a value",
@@ -99,6 +108,8 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 		"internal/mcpclient/direct.go:4: os.Getenv of a variable named at run time",
 		"internal/runner/all.go:3: syscall.Environ",
 		"internal/runner/hidden.go:4: os.Environ",
+		"internal/runner/hidden.go:5: os.Environ",
+		"internal/runner/hidden.go:6: os.Environ",
 	}
 	if diff := cmp.Diff(want, violations); diff != "" {
 		t.Errorf("violations (-want +got):\n%s", diff)
@@ -207,8 +218,8 @@ type envRead struct {
 }
 
 // envReadsOf are file's environment reads that may read a token: a token's variable, one named at run time, the whole
-// environment other than as the first argument of WithoutEnv, which takes out the variables hidden from agents, or a
-// reader kept as a value. A variable named at run time is allowed in the functions named allowed.
+// environment other than as the first argument of WithoutTokens given the variables hidden from agents, which leaves
+// out the main token's and the identities' variables, or a reader kept as a value. A variable named at run time is allowed in the functions named allowed.
 func envReadsOf(file *ast.File, constants map[string]string, allowed []string) []envRead {
 	var allowedFuncs []*ast.FuncDecl
 	for _, decl := range file.Decls {
@@ -248,7 +259,7 @@ func envReadsOf(file *ast.File, constants map[string]string, allowed []string) [
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CallExpr:
-			if isWithoutEnv(n.Fun) && len(n.Args) > 0 {
+			if leavesOutTokens(n) {
 				if inner, ok := ast.Unparen(n.Args[0]).(*ast.CallExpr); ok && readerOf(inner.Fun) == "os.Environ" {
 					seen[ast.Unparen(inner.Fun)] = true
 				}
@@ -273,7 +284,7 @@ func envReadsOf(file *ast.File, constants map[string]string, allowed []string) [
 			case !ok && inAllowed(n.Pos()):
 			case !ok:
 				reads = append(reads, envRead{n.Pos(), reader + " of a variable named at run time"})
-			case strings.Contains(strings.ToUpper(name), "TOKEN"):
+			case !strings.HasPrefix(name, ownPrefix) || strings.Contains(strings.ToUpper(name), "TOKEN"):
 				reads = append(reads, envRead{n.Pos(), reader + "(" + strconv.Quote(name) + ")"})
 			}
 		case *ast.SelectorExpr:
@@ -286,12 +297,30 @@ func envReadsOf(file *ast.File, constants map[string]string, allowed []string) [
 	return reads
 }
 
-func isWithoutEnv(fun ast.Expr) bool {
-	switch fun := ast.Unparen(fun).(type) {
-	case *ast.Ident:
-		return fun.Name == "WithoutEnv"
-	case *ast.SelectorExpr:
-		return fun.Sel.Name == "WithoutEnv"
+// leavesOutTokens is whether call is WithoutTokens given HiddenEnvs, the identities' token variables, among its names.
+func leavesOutTokens(call *ast.CallExpr) bool {
+	if nameOf(call.Fun) != "WithoutTokens" || len(call.Args) < 2 {
+		return false
 	}
-	return false
+	hidden := false
+	for _, arg := range call.Args[1:] {
+		ast.Inspect(arg, func(n ast.Node) bool {
+			if expr, ok := n.(ast.Expr); ok && nameOf(expr) == "HiddenEnvs" {
+				hidden = true
+			}
+			return !hidden
+		})
+	}
+	return hidden
+}
+
+// nameOf is the name expr ends in, such as WithoutTokens of agentcli.WithoutTokens, or "" when it is no name.
+func nameOf(expr ast.Expr) string {
+	switch expr := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		return expr.Name
+	case *ast.SelectorExpr:
+		return expr.Sel.Name
+	}
+	return ""
 }
