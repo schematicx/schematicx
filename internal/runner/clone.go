@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -92,20 +93,33 @@ func stale(ctx context.Context, clone string, settings [][2]string) [][2]string 
 	var differ [][2]string
 	for _, setting := range settings {
 		out, err := worktree.Git(ctx, clone, "config", "--local", "--get", setting[0])
-		if err != nil || strings.TrimSpace(out) != setting[1] {
+		if setting[1] == "" && err == nil || setting[1] != "" && (err != nil || strings.TrimSpace(out) != setting[1]) {
 			differ = append(differ, setting)
 		}
 	}
 	return differ
 }
 
+// setAll sets each setting in clone's own config, and removes the ones whose value is "".
 func setAll(ctx context.Context, clone string, settings [][2]string) error {
 	for _, setting := range settings {
-		if out, err := worktree.Git(ctx, clone, "config", setting[0], setting[1]); err != nil {
+		args := []string{"config", "--local", setting[0], setting[1]}
+		if setting[1] == "" {
+			args = []string{"config", "--local", "--unset-all", setting[0]}
+		}
+		if out, err := worktree.Git(ctx, clone, args...); err != nil && (setting[1] != "" || exitCode(err) != 5) {
 			return fmt.Errorf("set %s in %s: %s", setting[0], clone, commandoutput.FirstLine(out, err))
 		}
 	}
 	return nil
+}
+
+func exitCode(err error) int {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return -1
 }
 
 func isClone(dir string) bool {
@@ -145,31 +159,37 @@ func makeClone(ctx context.Context, c Clone, dir string) error {
 }
 
 // commitIdentity is the user.name and user.email git commits with at the old clone, global includeIf sections that
-// match its folder included. Its own config file's values win, read with git in dir, a folder that is there, so they
-// also count when git refuses to read the old clone.
+// match its folder included, with "" for one git has none of, so a copy of a setting removed since is removed too. Its
+// own config file's values win, read with git in dir, a folder that is there, so they also count when git refuses to
+// read the old clone. A key git could not read at all is left out, so a failed read never removes a copy.
 func commitIdentity(ctx context.Context, oldClone, dir string) [][2]string {
 	if oldClone == "" {
 		return nil
 	}
 	var identity [][2]string
 	for _, key := range []string{"user.name", "user.email"} {
-		value := configValue(ctx, dir, "--includes", "--file", filepath.Join(oldClone, ".git", "config"), "--get", key)
+		value, _ := configValue(ctx, dir, "--includes", "--file", filepath.Join(oldClone, ".git", "config"), "--get", key)
 		if value == "" {
-			value = configValue(ctx, oldClone, "--get", key)
+			var err error
+			if value, err = configValue(ctx, oldClone, "--get", key); err != nil {
+				continue
+			}
 		}
-		if value != "" {
-			identity = append(identity, [2]string{key, value})
-		}
+		identity = append(identity, [2]string{key, value})
 	}
 	return identity
 }
 
-func configValue(ctx context.Context, dir string, args ...string) string {
+// configValue is the value git config gives with args in dir, "" when it has none, or an error when git failed.
+func configValue(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := worktree.Git(ctx, dir, append([]string{"config"}, args...)...)
-	if err != nil {
-		return ""
+	if exitCode(err) == 1 {
+		return "", nil
 	}
-	return strings.TrimSpace(out)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // needIdentity fails, saying what to set, when git's settings name no user.name or user.email to commit with in dir,

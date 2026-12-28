@@ -900,6 +900,34 @@ func TestPrepare_CommitsWithTheNameAndEmailAGlobalIncludeIfGivesTheOldClone(t *t
 	}
 }
 
+func TestMergeSpawn_FailsNamingWhatToSetWhenTheGlobalEmailWasRemovedAfterPrepare(t *testing.T) {
+	// Given a global name and e-mail, an old clone that names nobody itself, the work item's worktree prepared with
+	// them and a spawn's branch on origin, and then the global e-mail removed
+	global := filepath.Join(t.TempDir(), "global.gitconfig")
+	if err := os.WriteFile(global, []byte("[user]\n\tname = A Person\n\temail = old@example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"config", "--unset", "user.name"}, []string{"config", "--unset", "user.email"})
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	branch, _ := s.pushedSpawnBranch(t)
+	if err := os.WriteFile(global, []byte("[user]\n\tname = A Person\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the spawn's branch is merged into the work item's worktree
+	_, err := s.f.MergeSpawn(t.Context(), runner.MergeRequest{
+		Repo: "o/r", Ref: "G-5", SpawnRunID: 3, Branch: branch, Number: 12, Title: "Spawn",
+	})
+
+	// Then it fails saying to set user.name and user.email, rather than committing with the removed e-mail
+	if err == nil || !strings.Contains(err.Error(), "set user.name and user.email with git config --global") {
+		t.Errorf("merge error = %v, want one saying to set user.name and user.email", err)
+	}
+}
+
 func TestMergeSpawn_MergesASpawnBranchTheClonesOriginRefsAlreadyHold(t *testing.T) {
 	t.Parallel()
 
