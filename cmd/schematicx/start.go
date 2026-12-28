@@ -29,6 +29,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/mcpclient"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -284,6 +285,26 @@ func identityNames(cfg config.Config) []string {
 	return slices.Sorted(maps.Keys(cfg.Identities))
 }
 
+// toolServers connects the engine's runs to MCP servers with mcpclient, on the gateway's side of the engine.
+type toolServers struct {
+	log *slog.Logger
+	// hidden are the variables holding GitHub tokens, which Connect refuses a server naming.
+	hidden []string
+}
+
+// Connect connects to servers with mcpclient.Connect.
+func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (agentrun.ToolClient, error) {
+	client, err := mcpclient.Connect(ctx, t.log, servers, t.hidden...)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+func mcpServerNames(cfg config.Config) []string {
+	return slices.Sorted(maps.Keys(cfg.MCPServers))
+}
+
 func outsideReviewerNames(cfg config.Config) []string {
 	return slices.Sorted(maps.Keys(cfg.OutsideReviewers))
 }
@@ -374,8 +395,8 @@ func (n *newConns) closeAll() {
 // call GitHub through reads.
 func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, reads *gateway.Client) {
 	workItems.Pulls = reads
-	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg), "",
-		reads)
+	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg),
+		mcpServerNames(cfg), "", reads)
 }
 
 // serveHome serves until ctx is done, then shuts the server down and returns 0; listen opens the config's address.
@@ -398,7 +419,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 2
 	}
 	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg),
-		logger)
+		mcpServerNames(cfg), logger)
 	if err != nil {
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
@@ -457,6 +478,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
+		MCPServers: cfg.MCPServers, ToolServers: toolServers{log: logger, hidden: gateway.TokenEnvs(cfg.Identities)},
 	}
 	if err := engine.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -583,15 +605,17 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 }
 
 // localWork is the runner's Work on this machine: the clones of cfg's repos, worktrees and temporary folders under
-// home, and origin reached by the gateway's git. No agent's program gets the gateway's tokens.
+// home, and origin reached by the gateway's git. No agent's program gets the gateway's tokens or the MCP servers'
+// access.
 func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
 		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
 	}
 	return &runner.Work{
-		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand, HiddenEnvs: gateway.TokenEnvs(cfg.Identities),
-		Logger: logger, Now: time.Now,
+		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand,
+		HiddenEnvs: slices.Concat(gateway.TokenEnvs(cfg.Identities), cfg.HiddenEnvs()),
+		Logger:     logger, Now: time.Now,
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}

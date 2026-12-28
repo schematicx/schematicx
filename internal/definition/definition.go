@@ -331,6 +331,7 @@ func (r *reader) checkFactory(rel string, f factory.Factory) {
 			}
 		}
 		r.checkWorktree(file, station.Tools)
+		r.checkMCPTools(file, station.Tools)
 		r.checkWaits(file, station)
 		r.checkSpawns(file, station, f)
 		r.checkProvider(file, station, r.written[file])
@@ -504,6 +505,31 @@ func CheckIdentities(def factory.Definition, identities, outsideReviewers []stri
 	return problems
 }
 
+// CheckMCPServers refuses a station tool written <server>/<tool> whose server is not among servers, the MCP server names
+// config.yaml gives, naming each such server once per station.
+func CheckMCPServers(def factory.Definition, servers []string) ProblemErrors {
+	var problems ProblemErrors
+	for _, f := range def.Factories {
+		for _, station := range f.Stations {
+			named := map[string]bool{}
+			for _, tool := range station.Tools {
+				server, _, ok := tool.MCPServer()
+				if !ok || named[server] || slices.Contains(servers, server) {
+					continue
+				}
+				named[server] = true
+				problems = append(problems, Problem{
+					File: "factories/" + f.Key + "/stations/" + station.Name + ".md",
+					Key:  "tools",
+					Message: fmt.Sprintf("station %s of factory %s uses tools of MCP server %s, which config.yaml does "+
+						"not name: add it to mcp_servers in config.yaml", station.Name, f.Key, server),
+				})
+			}
+		}
+	}
+	return problems
+}
+
 var (
 	implementedWaits = []string{"pr_merged", "person_approval", "person_reply"}
 	deferredWaits    = []string{"spec_pr_merged", "spec_pr_approved"}
@@ -628,6 +654,28 @@ func (r *reader) checkWorktree(file string, tools []factory.Tool) {
 	for _, name := range []string{"open_pr", "push_branch"} {
 		if listed[name] {
 			r.add(file, "tools", name+" needs a worktree: add Edit, Write or Bash")
+		}
+	}
+}
+
+// checkMCPTools refuses a <server>/<tool> tool missing either part or naming a server no config.yaml could name, and
+// settings on it, as only create_issue has any.
+func (r *reader) checkMCPTools(file string, tools []factory.Tool) {
+	for _, tool := range tools {
+		server, name, ok := tool.MCPServer()
+		switch {
+		case !ok:
+		case server == "":
+			r.add(file, "tools", "tool "+tool.Name+" names no MCP server before the slash: write <server>/<tool>")
+		case name == "":
+			r.add(file, "tools", fmt.Sprintf("tool %s names no tool after the slash: write %s/<tool>, or %s/* for all its "+
+				"tools", tool.Name, server, server))
+		case !factory.IsMCPServerName(server):
+			r.add(file, "tools", fmt.Sprintf("tool %s: MCP server name %s may hold only letters, digits and hyphens",
+				tool.Name, server))
+		case tool.Settings != factory.ToolSettings{}:
+			r.add(file, "tools", fmt.Sprintf("tool %s of MCP server %s takes no settings: max_open, approval and into "+
+				"are for create_issue", tool.Name, server))
 		}
 	}
 }

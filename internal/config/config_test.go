@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -657,5 +658,202 @@ func TestLoad_KeepsTheOrderIdentitiesAndOutsideReviewersAreWrittenIn(t *testing.
 	}
 	if diff := cmp.Diff([]string{"greptile", "coderabbit"}, got.OutsideReviewerOrder); diff != "" {
 		t.Errorf("outside reviewer order (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_ReadsTheMCPServers(t *testing.T) {
+	// Given a config file naming aws by its command and variables and sentry by its address and token variable
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "mcp_servers:\n" +
+		"  aws:\n    command: [uvx, awslabs.aws-api-mcp-server]\n    env: [AWS_PROFILE, AWS_REGION]\n" +
+		"  sentry:\n    url: https://mcp.sentry.dev/mcp\n    token_env: SENTRY_TOKEN\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds both servers as written
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := map[string]MCPServer{
+		"aws":    {Command: []string{"uvx", "awslabs.aws-api-mcp-server"}, Env: []string{"AWS_PROFILE", "AWS_REGION"}},
+		"sentry": {URL: "https://mcp.sentry.dev/mcp", TokenEnv: "SENTRY_TOKEN"},
+	}
+	if diff := cmp.Diff(want, got.MCPServers); diff != "" {
+		t.Errorf("mcp servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_ReadsBackTheMCPServersWriteWrote(t *testing.T) {
+	// Given a config with an MCP server written to a file
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	want := map[string]MCPServer{"aws": {Command: []string{"uvx", "aws"}, Env: []string{"AWS_PROFILE"}}}
+	if err := Write(path, Config{Definition: "/d", SessionIdleDays: 90, MaxWorking: 2, MCPServers: want}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds the same server
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff(want, got.MCPServers); diff != "" {
+		t.Errorf("mcp servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
+	cases := []struct {
+		name   string
+		server string
+		want   string
+	}{
+		{"both", "aws:\n    command: [uvx, aws]\n    url: https://aws.example.com/mcp", "both command and url"},
+		{"neither", "aws: {}", "neither command nor url"},
+		{"an empty command", "aws:\n    command: []", "command is an empty list"},
+		{"env beside url", "aws:\n    url: https://aws.example.com/mcp\n    env: [AWS_PROFILE]", "env"},
+		{"token_env beside command", "aws:\n    command: [uvx, aws]\n    token_env: AWS_TOKEN", "token_env"},
+		{"a slash in the name", "aws/prod:\n    command: [uvx, aws]", "letters, digits and hyphens"},
+		{"an underscore in the name", "aws_prod:\n    command: [uvx, aws]", "letters, digits and hyphens"},
+		{"a variable every program gets in env", "aws:\n    command: [uvx, aws]\n    env: [PATH, AWS_PROFILE]", "PATH"},
+		{
+			"a variable every program gets in token_env", "aws:\n    url: https://aws.example.com/mcp\n    token_env: HOME",
+			"HOME",
+		},
+		{"a token over plain http", "aws:\n    url: http://aws.example.com/mcp\n    token_env: AWS_TOKEN", "https"},
+		{
+			"a token over plain http to LOCALHOST, which goes through a proxy",
+			"aws:\n    url: http://LOCALHOST:8931/mcp\n    token_env: AWS_TOKEN", "https",
+		},
+		{"a url that is not http", "aws:\n    url: ftp://aws.example.com/mcp", "http or https"},
+		{"a user in the url", "aws:\n    url: https://u@aws.example.com/mcp", "token_env"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file whose MCP server has the case's settings
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "mcp_servers:\n  " + c.server + "\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the server and the reason
+			if err == nil || !strings.Contains(err.Error(), "mcp server aws") || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("load error = %v, want one naming mcp server aws and %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestLoad_RejectsAnMCPServerNamingAnIdentitysTokenVariable(t *testing.T) {
+	cases := []struct{ name, server string }{
+		{"in env", "x:\n    command: [prog]\n    env: [ALTAIR_GITHUB_TOKEN]"},
+		{"as token_env", "x:\n    url: https://mcp.example.com\n    token_env: ALTAIR_GITHUB_TOKEN"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file whose MCP server names the variable holding an identity's GitHub token
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "identities:\n  altair: {token_env: ALTAIR_GITHUB_TOKEN}\nmcp_servers:\n  " + c.server + "\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the server, the variable and the identity
+			if err == nil || !strings.Contains(err.Error(), "mcp server x") ||
+				!strings.Contains(err.Error(), "ALTAIR_GITHUB_TOKEN") || !strings.Contains(err.Error(), "altair") {
+				t.Errorf("load error = %v, want one naming mcp server x, ALTAIR_GITHUB_TOKEN and identity altair", err)
+			}
+		})
+	}
+}
+
+func TestLoad_KeepsAPasswordInARefusedURLOutOfTheError(t *testing.T) {
+	cases := []struct{ name, url, tokenEnv string }{
+		{"a scheme that is not http", "htp://u:pw-4f9c2@aws.example.com/mcp", ""},
+		{"a token over plain http", "http://u:pw-4f9c2@aws.example.com/mcp", "AWS_TOKEN"},
+		{"a password in an https url", "https://u:pw-4f9c2@aws.example.com/mcp", ""},
+		{"a url that does not parse", "https://u:pw-4f9c2@aws.example.com:port/mcp", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file whose MCP server has a refused url holding a password
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "mcp_servers:\n  aws:\n    url: " + c.url + "\n"
+			if c.tokenEnv != "" {
+				content += "    token_env: " + c.tokenEnv + "\n"
+			}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the server, without the password
+			if err == nil || !strings.Contains(err.Error(), "mcp server aws") {
+				t.Fatalf("load error = %v, want one naming mcp server aws", err)
+			}
+			if strings.Contains(err.Error(), "pw-4f9c2") {
+				t.Errorf("load error = %v, holds the password", err)
+			}
+		})
+	}
+}
+
+func TestLoad_AcceptsATokenOverPlainHTTPToALoopbackServer(t *testing.T) {
+	cases := []string{"http://127.0.0.1:8931/mcp", "http://localhost:8931/mcp", "http://[::1]:8931/mcp"}
+	for _, url := range cases {
+		t.Run(url, func(t *testing.T) {
+			// Given a config file whose MCP server is reached on this machine over http with a token
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "mcp_servers:\n  local:\n    url: " + url + "\n    token_env: LOCAL_TOKEN\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			got, err := Load(path)
+			// Then it holds the server
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if diff := cmp.Diff(MCPServer{URL: url, TokenEnv: "LOCAL_TOKEN"}, got.MCPServers["local"]); diff != "" {
+				t.Errorf("server (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestHiddenEnvs_NamesTheIdentitiesTokensAndTheMCPServersAccess(t *testing.T) {
+	// Given an identity with a token_env, one with a token_command, a program server with an access variable and a
+	// shared variable, and a URL server with a token_env
+	c := Config{
+		Identities: map[string]Identity{
+			"altair": {TokenEnv: "ALTAIR_GITHUB_TOKEN"},
+			"vega":   {TokenCommand: []string{"gh", "auth", "token"}},
+		},
+		MCPServers: map[string]MCPServer{
+			"aws":    {Command: []string{"aws-mcp-server"}, Env: []string{"AWS_PROFILE", "HTTPS_PROXY"}},
+			"sentry": {URL: "https://mcp.example.com", TokenEnv: "SENTRY_TOKEN"},
+		},
+	}
+
+	// When asking for the variables kept from the agents
+	got := c.HiddenEnvs()
+
+	// Then they are the identity's token_env and the server's access, without the shared variable
+	slices.Sort(got)
+	if diff := cmp.Diff([]string{"ALTAIR_GITHUB_TOKEN", "AWS_PROFILE", "SENTRY_TOKEN"}, got); diff != "" {
+		t.Errorf("HiddenEnvs() mismatch (-want +got):\n%s", diff)
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 func TestMain(m *testing.M) {
 	fakeclaude.Main()
+	toolServerMain()
 	os.Exit(m.Run())
 }
 

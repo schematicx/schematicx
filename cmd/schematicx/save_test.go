@@ -69,7 +69,7 @@ func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *ht
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	repos := []string{"acme/widgets"}
-	def, err := definition.NewHolder(dir, repos, nil, nil, logger)
+	def, err := definition.NewHolder(dir, repos, nil, nil, nil, logger)
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -88,7 +88,7 @@ func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *ht
 	events := &agentrun.Events{}
 	engine := &agentrun.Engine{Store: s, Definition: def, Logger: logger, Now: time.Now, Events: events, Listen: listen}
 	workItems := workItemsSettings(config.Config{Definition: dir, Repos: []config.Repo{{GitHub: repos[0]}}}, def)
-	workItems.Editor = factoryedit.New(dir, repos, nil, nil, t.TempDir(), nil)
+	workItems.Editor = factoryedit.New(dir, repos, nil, nil, nil, t.TempDir(), nil)
 	server.Config.Handler = httpapi.New(logger, s, events, listen, 90, time.Now, workItems, engine, engine, engine)
 	server.Start()
 	t.Cleanup(server.Close)

@@ -265,6 +265,47 @@ GitHub refuses the post (a 4xx), the record is dropped. When the answer is lost,
 the run's next `review_pr` on that commit looks for the review on GitHub before it posts again (see
 [`review_pr`](definition.md)).
 
+## Other MCP servers
+
+A station whose `tools` name `<server>/<tool>` or `<server>/*` (see [definition.md](definition.md#mcp-server-tools))
+gets those tools through the factory's MCP endpoint, which its agent already has. The engine, not the agent, holds the
+servers' access.
+
+- **Connecting.** At the start of each run, before the agent starts, the engine starts each named server's `command` or
+  reaches its `url`, and lists its tools. When that fails, because the program does not start, the URL refuses the
+  connection, or the server has no tool of an exact name the station gives, the run fails at its start with a reason
+  that names the server, and the tool when one is missing. A station naming no server tool connects nothing.
+- **Names.** The agent sees each allowed tool as `<server>__<tool>` among the factory's own tools, with the server's
+  description and input schema. `claude` is allowed it as `mcp__schematicx__<server>__<tool>`. A server's name holds no
+  `_` and no factory tool's name holds `__`, so the names cannot clash. The work item's page shows such a call as
+  `<server>/<tool>`. A listed tool whose `mcp__schematicx__<server>__<tool>` holds anything but letters, digits, `_`
+  and `-`, or is longer than 64, fails the run at its start, naming the server and the tool, cut to 40 characters, as
+  the name is the server's own text: such a name could add
+  another permission to `claude`'s comma-separated `--allowedTools`, also through `<server>/*`.
+- **Allowed tools.** Only the tools the station names are listed, and a call of any other name is answered with an error
+  result without reaching the server. `<server>/*` allows every tool the server lists.
+- **Access.** The variables a server's `env` and `token_env` name are given to the server's program or sent to its URL
+  by the engine, and kept out of every agent's environment, at every station, as the identities' tokens are. The proxy
+  and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY` and their lower-case forms,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`) are not a server's access: a server
+  naming one gets it, and every agent keeps it, so naming `HTTPS_PROXY` does not cut the agents off their provider.
+- **Ending.** The server programs a run started are ended with the run: when it finishes, fails, is stopped or runs
+  out of time.
+- **Answers.** The agent gets a server's answer as text: its text blocks, each other block as its JSON, or its
+  structured content as JSON as the server wrote it when there is no block. In that text, the values of the server's
+  access variables (its `env` and `token_env`, without the proxy and certificate variables) of 8 characters or more
+  are replaced by `[hidden]`, each as it is and as it is written inside a JSON string, the longest first, so neither the
+  agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers
+  and are left as they are. Only answers to calls are changed: a tool list reaches the agent as the server sends it,
+  and any other form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden either.
+- **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
+  is over, it lists none of them and a call answers an error, also when a reply has resumed the run with new tools.
+- **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
+  on. The result holds the engine's error and what the server said, with the same values hidden. What a server says is
+  never logged or put in a run's failure reason.
+
+`claude` and `codex` stations work the same way here: both reach the servers only through the factory's endpoint.
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when
