@@ -24,6 +24,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
@@ -385,7 +386,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	runner := &agentrun.Runner{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client, Trust: trust,
+		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client, Remote: gitremote.Git{}, Trust: trust,
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,

@@ -68,11 +68,24 @@ type Prepared struct {
 // ErrNoClone is the error of a request whose repo has no clone.
 var ErrNoClone = errors.New("no clone of the repo")
 
+// ErrNoFetch is the error of preparing a new branch with Folders that have no Fetch.
+var ErrNoFetch = errors.New("no fetch from origin is set")
+
 func (f *Folders) logger() *slog.Logger {
 	if f.Logger == nil {
 		return slog.New(slog.DiscardHandler)
 	}
 	return f.Logger
+}
+
+// Fetch runs git fetch from origin in clone and returns git's output.
+type Fetch func(ctx context.Context, clone string) (string, error)
+
+func (f *Folders) fetch() Fetch {
+	if f.Fetch != nil {
+		return f.Fetch
+	}
+	return func(context.Context, string) (string, error) { return "", ErrNoFetch }
 }
 
 func (f *Folders) runLog(req FolderRequest) *slog.Logger {
@@ -124,7 +137,7 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: worktree.FirstLine("", err), Err: err}
 	}
 	prepared := Prepared{BranchExisted: branchExisted, WorktreeExisted: worktree.Occupied(worktreeDir)}
-	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade); err != nil {
+	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, f.fetch()); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
 		if !errors.Is(err, worktree.ErrCloneBusy) {
 			f.revertAdd(ctx, f.addition(clone, req, prepared), log)
