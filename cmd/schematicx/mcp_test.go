@@ -1,0 +1,278 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+)
+
+// fakeMCPProgramArg as the only argument makes the test binary an MCP server on stdin and stdout.
+const fakeMCPProgramArg = "fake-mcp-program"
+
+var fakeTools = []string{"search_issues", "get_event"}
+
+const fakeToken = "fake-sentry-token"
+
+// fakeMCPAnswer is the JSON-RPC result for method, and false for a method the fake does not know.
+func fakeMCPAnswer(method string) (any, bool) {
+	switch method {
+	case "initialize":
+		return map[string]any{
+			"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+			"serverInfo": map[string]any{"name": "fake", "version": "1"},
+		}, true
+	case "tools/list":
+		tools := []map[string]any{}
+		for _, name := range fakeTools {
+			tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object"}})
+		}
+		return map[string]any{"tools": tools}, true
+	}
+	return nil, false
+}
+
+type rpcRequest struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+}
+
+func fakeMCPReply(req rpcRequest) map[string]any {
+	result, ok := fakeMCPAnswer(req.Method)
+	if !ok {
+		return map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "no"}}
+	}
+	return map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}
+}
+
+func runFakeMCPProgram() {
+	scanner := bufio.NewScanner(os.Stdin)
+	encoder := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		var req rpcRequest
+		if json.Unmarshal(scanner.Bytes(), &req) != nil || req.ID == nil {
+			continue
+		}
+		if encoder.Encode(fakeMCPReply(req)) != nil {
+			return
+		}
+	}
+}
+
+// startFakeMCPServer serves the fake MCP server over HTTP, answering only requests bearing fakeToken.
+func startFakeMCPServer(t *testing.T) string {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+fakeToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var req rpcRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(fakeMCPReply(req))
+	}))
+	t.Cleanup(ts.Close)
+	return ts.URL + "/mcp"
+}
+
+const mcpHomeConfig = `# The home's settings.
+repos: []
+
+# Agents at once.
+max_working: 2
+`
+
+func mcpHome(t *testing.T, content string) (home, configPath string) {
+	t.Helper()
+	home = t.TempDir()
+	configPath = filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(configPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home, configPath
+}
+
+func readBytes(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestMCPAdd_AddsAURLServerAndPrintsItsTools(t *testing.T) {
+	// Given a home, a fake MCP server reached by URL and its token in SENTRY_TOKEN
+	home, configPath := mcpHome(t, mcpHomeConfig)
+	url := startFakeMCPServer(t)
+	t.Setenv("SENTRY_TOKEN", fakeToken)
+
+	// When adding it as sentry
+	code, stdout, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", url, "--token-env", "SENTRY_TOKEN")
+
+	// Then it exits 0, prints the server's tools one per line, and config.yaml holds sentry with that url and token_env
+	if code != 0 {
+		t.Fatalf("mcp add = %d, stderr %q; want 0", code, stderr)
+	}
+	if diff := cmp.Diff(strings.Join(fakeTools, "\n")+"\n", stdout); diff != "" {
+		t.Errorf("stdout (-want +got):\n%s", diff)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := map[string]config.MCPServer{"sentry": {URL: url, TokenEnv: "SENTRY_TOKEN"}}
+	if diff := cmp.Diff(want, cfg.MCPServers); diff != "" {
+		t.Errorf("mcp_servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestMCPAdd_AddsAProgramServerWithItsEnv(t *testing.T) {
+	// Given a home and AWS_PROFILE set
+	home, configPath := mcpHome(t, mcpHomeConfig)
+	t.Setenv("AWS_PROFILE", "dev")
+
+	// When adding the fake MCP program as aws, given AWS_PROFILE
+	code, stdout, stderr := runCommand("mcp", "add", "aws", "--home", home, "--env", "AWS_PROFILE", "--",
+		os.Args[0], fakeMCPProgramArg)
+
+	// Then it exits 0, prints the tools, and config.yaml holds aws as that command with env [AWS_PROFILE]
+	if code != 0 {
+		t.Fatalf("mcp add = %d, stderr %q; want 0", code, stderr)
+	}
+	if diff := cmp.Diff(strings.Join(fakeTools, "\n")+"\n", stdout); diff != "" {
+		t.Errorf("stdout (-want +got):\n%s", diff)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := map[string]config.MCPServer{
+		"aws": {Command: []string{os.Args[0], fakeMCPProgramArg}, Env: []string{"AWS_PROFILE"}},
+	}
+	if diff := cmp.Diff(want, cfg.MCPServers); diff != "" {
+		t.Errorf("mcp_servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestMCPAdd_RefusesAServerThatDoesNotAnswerAndLeavesTheConfig(t *testing.T) {
+	// Given a home and a url where nothing answers any more
+	home, configPath := mcpHome(t, mcpHomeConfig)
+	ts := httptest.NewServer(http.NotFoundHandler())
+	url := ts.URL + "/mcp"
+	ts.Close()
+
+	// When adding it
+	code, _, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", url)
+
+	// Then it exits 1, says it could not connect, and config.yaml's bytes are unchanged
+	if code != 1 {
+		t.Errorf("mcp add = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "could not connect") {
+		t.Errorf("stderr %q does not say it could not connect", stderr)
+	}
+	if diff := cmp.Diff(mcpHomeConfig, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestMCPAdd_RefusesATakenNameAndLeavesTheConfig(t *testing.T) {
+	// Given a home whose mcp_servers already has sentry, and a fake server that answers
+	original := mcpHomeConfig + "mcp_servers:\n  sentry:\n    url: https://mcp.example.com/sentry\n"
+	home, configPath := mcpHome(t, original)
+	url := startFakeMCPServer(t)
+	t.Setenv("SENTRY_TOKEN", fakeToken)
+
+	// When adding another server as sentry
+	code, _, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", url, "--token-env", "SENTRY_TOKEN")
+
+	// Then it exits 1, says the name is taken, and config.yaml's bytes are unchanged
+	if code != 1 {
+		t.Errorf("mcp add = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "taken") {
+		t.Errorf("stderr %q does not say the name is taken", stderr)
+	}
+	if diff := cmp.Diff(original, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestMCPAdd_RefusesAValuePastedWhereAVariableNameBelongsWithoutRepeatingIt(t *testing.T) {
+	url := startFakeMCPServer(t)
+	for _, tt := range []struct {
+		name  string
+		args  []string
+		value string
+		flag  string
+	}{
+		{"TokenInTokenEnv", []string{"--url", url, "--token-env", "ghp_abcdefghijklmnop1234"}, "ghp_abcdefghijklmnop1234", "--token-env"},
+		{"KeyInSecondEnv", []string{"--env", "AWS_PROFILE", "--env", "sk-ant-xyz", "--", os.Args[0], fakeMCPProgramArg}, "sk-ant-xyz", "the 2nd --env"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a home and a value pasted where a variable's name belongs
+			home, configPath := mcpHome(t, mcpHomeConfig)
+			t.Setenv("AWS_PROFILE", "dev")
+
+			// When adding the server
+			code, stdout, stderr := runCommand(append([]string{"mcp", "add", "pasted", "--home", home}, tt.args...)...)
+
+			// Then it exits 1 naming the flag, no part of the value is in stdout or stderr, and config.yaml is unchanged
+			if code != 1 {
+				t.Errorf("mcp add = %d, want 1", code)
+			}
+			if !strings.Contains(stderr, tt.flag+" is not the name") {
+				t.Errorf("stderr %q does not name %s", stderr, tt.flag)
+			}
+			for _, part := range []string{tt.value, tt.value[:6], tt.value[len(tt.value)-4:]} {
+				if strings.Contains(stdout, part) || strings.Contains(stderr, part) {
+					t.Errorf("output holds %q: stdout %q, stderr %q", part, stdout, stderr)
+				}
+			}
+			if diff := cmp.Diff(mcpHomeConfig, readBytes(t, configPath)); diff != "" {
+				t.Errorf("config.yaml (-before +after):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestMCPAdd_TellsToRunInitWhenTheHomeHasNoConfig(t *testing.T) {
+	// Given an empty home
+	home := t.TempDir()
+
+	// When adding a server
+	code, _, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", "https://mcp.example.com/sentry")
+
+	// Then it exits 1 and tells to run init first
+	if code != 1 || !strings.Contains(stderr, "run `schematicx init` first") {
+		t.Errorf("mcp add = %d, stderr %q; want 1 telling to run init first", code, stderr)
+	}
+}
+
+func TestMCPAdd_ExitsTwoWithoutAName(t *testing.T) {
+	// Given no name before the flags
+	// When running mcp add
+	code, _, _ := runCommand("mcp", "add", "--url", "https://mcp.example.com/sentry")
+
+	// Then it is a usage error
+	if code != 2 {
+		t.Errorf("mcp add = %d, want 2", code)
+	}
+}
