@@ -143,6 +143,34 @@ func TestListSubIssues_AnswersTheSubIssuesInGitHubsOrder(t *testing.T) {
 	}
 }
 
+func TestListBlockedBy_AnswersTheBlockersOfTheIssueWithTheirRepos(t *testing.T) {
+	// Given a fake GitHub listing two blockers of #9, the first open in acme/other, the second closed with no
+	// repository_url
+	fake := &subIssueGitHub{answer: `[` +
+		`{"number":5,"id":9005,"title":"B","state":"open","labels":[],` +
+		`"repository_url":"https://api.github.com/repos/acme/other"},` +
+		`{"number":8,"id":9008,"title":"A","state":"closed","state_reason":"completed","labels":[{"name":"x"}]}]`}
+	client := newSubIssueClient(t, fake)
+
+	// When listing #9's blockers
+	got, err := client.ListBlockedBy(t.Context(), "acme/widgets", 9)
+	// Then both come back with their repo and state, read with one GET of #9's blocked_by of up to 100
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.SubIssue{
+		{Number: 5, ID: 9005, Repo: "acme/other", Title: "B", State: "open", Labels: []string{}},
+		{Number: 8, ID: 9008, Repo: "acme/widgets", Title: "A", State: "closed", StateReason: "completed", Labels: []string{"x"}},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("blockers (-want +got):\n%s", diff)
+	}
+	if len(fake.requests) != 1 || fake.requests[0].Method != http.MethodGet ||
+		fake.requests[0].Path != "/repos/acme/widgets/issues/9/dependencies/blocked_by" || fake.rawQuery != "per_page=100" {
+		t.Errorf("requests = %v ?%s, want one GET of #9's dependencies/blocked_by?per_page=100", fake.requests, fake.rawQuery)
+	}
+}
+
 func TestListSubIssues_FailsWhenThereIsANextPage(t *testing.T) {
 	// Given a fake GitHub whose answer links a next page
 	fake := &subIssueGitHub{answer: `[]`, link: `<https://api.github.com/x?page=2>; rel="next"`}

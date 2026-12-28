@@ -238,6 +238,19 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		if diff := cmp.Diff(want, []factory.Ticket{first, second}, subTaskFields); diff != "" {
 			t.Errorf("created (-want +got):\n%s", diff)
 		}
+
+		// And the second's blockers name the first, to do
+		blockers, err := h.Tracker.Blockers(t.Context(), second.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []factory.Ticket
+		for _, b := range blockers {
+			got = append(got, factory.Ticket{Key: b.Key, State: b.State})
+		}
+		if diff := cmp.Diff([]factory.Ticket{{Key: first.Key, State: factory.ToDo}}, got); diff != "" {
+			t.Errorf("Blockers of the second (-want +got):\n%s", diff)
+		}
 	})
 
 	t.Run("AddLabelPutsTheLabelOnTheTicketOnce", func(t *testing.T) {
