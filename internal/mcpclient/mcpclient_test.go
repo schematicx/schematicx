@@ -2,26 +2,55 @@ package mcpclient_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
+// connectArg as the first argument makes the test binary connect to the test server, with no variable named, and
+// print the environment the server got.
+const connectArg = "mcp-test-connect"
+
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == serverArg {
 		runTestServer(os.Args[2], os.Args[3])
 		os.Exit(0)
 	}
+	if len(os.Args) == 3 && os.Args[1] == connectArg {
+		printServerEnvironment(os.Args[2])
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
+}
+
+func printServerEnvironment(record string) {
+	ctx := context.Background()
+	server := mcpclient.Server{Name: "test", Tools: []string{"env"}, Command: []string{os.Args[0], serverArg, record, "normal"}}
+	client, err := mcpclient.Connect(ctx, discard(), []mcpclient.Server{server})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer func() { _ = client.Close() }()
+	result, err := client.Call(ctx, "test", "env", json.RawMessage(`{}`))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println(string(result.Content))
 }
 
 // testServer describes the test MCP server as a program, recording what it receives to the returned file.
@@ -175,20 +204,55 @@ func TestCall_RefusesAToolThatIsNotAllowedWithoutSendingIt(t *testing.T) {
 	server, record := testServer(t, "echo")
 	client := connect(t, discard(), server)
 
+	before := received(t, record)
+
 	// When calling secret
 	_, err := client.Call(t.Context(), "test", "secret", json.RawMessage(`{}`))
 
-	// Then the call is refused naming the server and tool, and the server never received a call of it
+	// Then the call is refused naming the server and tool, and the server received nothing after connecting
 	if err == nil || !strings.Contains(err.Error(), `"test"`) || !strings.Contains(err.Error(), `"secret"`) {
 		t.Errorf("call error = %v, want one naming server test and tool secret", err)
 	}
 	if err := client.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	for _, m := range received(t, record) {
-		if m.Method == "tools/call" {
-			t.Errorf("the server received a tools/call of %q", m.Params.Name)
-		}
+	if diff := cmp.Diff(before, received(t, record)); diff != "" {
+		t.Errorf("received (-before connect's end +after the refusal):\n%s", diff)
+	}
+}
+
+func TestCall_RefusesAToolAllowedOnlyByChangingTheSliceGivenToConnect(t *testing.T) {
+	// Given the test server connected with only echo allowed, and the slice of allowed tools changed to all after it
+	server, _ := testServer(t)
+	tools := []string{"echo"}
+	server.Tools = tools
+	client := connect(t, discard(), server)
+	tools[0] = mcpclient.AllTools
+
+	// When calling secret
+	_, err := client.Call(t.Context(), "test", "secret", json.RawMessage(`{}`))
+
+	// Then the call is refused as not allowed
+	if err == nil || !strings.Contains(err.Error(), "not allowed") {
+		t.Errorf("call error = %v, want one saying secret is not allowed", err)
+	}
+}
+
+func TestCall_AnswersAProgramsPingsWithStringAndNumericIDsDuringACall(t *testing.T) {
+	// Given a program that pings the client during a call and answers the call only once both pings are answered
+	server, _ := modeServer(t, "pinging", modePing, "echo")
+	server.CallTimeout = margin
+	client := connect(t, discard(), server)
+
+	// When calling echo on it
+	got, err := echo(t, client, "pinging", "x")
+
+	// Then the call gets the program's answer
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got != "pong" {
+		t.Errorf("answer = %q, want pong", got)
 	}
 }
 
@@ -258,6 +322,48 @@ func TestConnect_GivesTheProgramOnlyTheAllowedVariablesAndWhatItNeedsToStart(t *
 		if value, ok := vars[name]; ok {
 			t.Errorf("%s = %q, want it unset", name, value)
 		}
+	}
+}
+
+func TestConnect_GivesAProgramNoVariableOfAParentWithoutAnyItNeedsToStart(t *testing.T) {
+	// Given a parent process whose only variable is a secret, which names no variable for the program
+	const secret = "MCPCLIENT_TEST_SECRET=parent-s3cret"
+	record := filepath.Join(t.TempDir(), "received.jsonl")
+	parent := exec.CommandContext(t.Context(), os.Args[0], connectArg, record)
+	parent.Env = []string{secret}
+
+	// When it connects to the test server and has it print its environment
+	out, err := parent.Output()
+	if err != nil {
+		t.Fatalf("parent: %v", err)
+	}
+
+	// Then the program's environment does not have the secret
+	if strings.Contains(string(out), "parent-s3cret") {
+		t.Errorf("the program's environment %s has the parent's secret", out)
+	}
+}
+
+func TestConnect_LogsAProgramsStderrOnAfterALineLongerThanAnyBuffer(t *testing.T) {
+	// Given a program that, when called, writes a very long stderr line and then more than a pipe holds
+	var logged lockedBuffer
+	log := slog.New(slog.NewTextHandler(&logged, nil))
+	server, _ := modeServer(t, "noisy", modeNoisy, "echo")
+	server.CallTimeout = 5 * time.Second
+	client := connect(t, log, server)
+
+	// When calling echo on it and closing the client
+	_, err := echo(t, client, "noisy", "x")
+	if closeErr := client.Close(); closeErr != nil {
+		t.Fatalf("close: %v", closeErr)
+	}
+
+	// Then the call is answered, and the log has the program's last stderr line
+	if err != nil {
+		t.Errorf("call: %v", err)
+	}
+	if !strings.Contains(logged.String(), lastNoisyLine) {
+		t.Errorf("the log does not have the line %q", lastNoisyLine)
 	}
 }
 

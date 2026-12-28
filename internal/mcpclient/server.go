@@ -63,6 +63,14 @@ func (s Server) validate() error {
 	return nil
 }
 
+// clone returns s with slices of its own, so that a caller changing its slices later changes nothing here.
+func (s Server) clone() Server {
+	s.Tools = slices.Clone(s.Tools)
+	s.Command = slices.Clone(s.Command)
+	s.Env = slices.Clone(s.Env)
+	return s
+}
+
 func (s Server) allows(tool string) bool {
 	return slices.Contains(s.Tools, AllTools) || slices.Contains(s.Tools, tool)
 }

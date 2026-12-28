@@ -135,6 +135,30 @@ func TestCall_AProgramThatExitsDuringACallFailsSayingItStopped(t *testing.T) {
 	}
 }
 
+func TestCall_AProgramThatStopsReadingFailsWithinTheLimitForArgumentsLargerThanAPipe(t *testing.T) {
+	// Given a program that stops reading its input before a call, with a short call limit
+	deaf, _ := modeServer(t, "deaf", modeDeaf, "echo")
+	deaf.CallTimeout = shortLimit
+	client := connect(t, discard(), deaf)
+
+	// When calling echo on it with a text larger than a pipe holds
+	calls := make(chan error, 1)
+	go func() {
+		_, err := echo(t, client, "deaf", strings.Repeat("x", 1024*1024))
+		calls <- err
+	}()
+
+	// Then the call fails as a deadline error within the limit and a margin
+	select {
+	case err := <-calls:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("error = %v, want one that is context.DeadlineExceeded", err)
+		}
+	case <-time.After(shortLimit + margin):
+		t.Fatalf("the call did not fail within %v", shortLimit+margin)
+	}
+}
+
 func TestCall_ALateAnswerToACancelledCallIsNotTakenAsTheNextCallsAnswer(t *testing.T) {
 	// Given a program that answers calls only after a delay, and a call to it the caller gave up on before its answer
 	slow, _ := modeServer(t, "slow", modeSlow, "echo")
@@ -220,35 +244,44 @@ func TestConnect_AProgramThatNeverAnswersFailsWithinTheConnectLimit(t *testing.T
 }
 
 func TestFailures_NeitherAnErrorNorTheLogHasAnAllowedVariableOrTheToken(t *testing.T) {
-	// Given an allowed variable and a token set to marker values, and a logger to a buffer
+	// Given an allowed variable and a token set to marker values, servers that fail or echo them, and a logger to a buffer
 	const envMarker = "env-m4rker-value"
-	t.Setenv("MCPCLIENT_TEST_MARKER", envMarker)
+	t.Setenv(leakVar, envMarker)
 	var logged lockedBuffer
 	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	hanging, _ := modeServer(t, "hanging", modeHang, "echo")
 	exiting, _ := modeServer(t, "exiting", modeExit, "echo")
+	leaking, _ := modeServer(t, "leaking", modeLeak, "echo")
 	remote := startHTTPServer(t, &httpServer{hang: true}, "echo")
-	for _, s := range []*mcpclient.Server{&hanging, &exiting, &remote} {
-		s.Env = []string{"MCPCLIENT_TEST_MARKER"}
+	leakingRemote := startHTTPServer(t, &httpServer{leak: true}, "echo")
+	leakingRemote.Name = "leaking-remote"
+	for _, s := range []*mcpclient.Server{&hanging, &exiting, &leaking, &remote, &leakingRemote} {
+		s.Env = []string{leakVar}
 		s.CallTimeout = shortLimit
 	}
-	remote.Env = nil
-	client := connect(t, log, hanging, exiting, remote)
+	remote.Env, leakingRemote.Env = nil, nil
+	client := connect(t, log, hanging, exiting, leaking, remote, leakingRemote)
 	ts := httptest.NewServer(http.NotFoundHandler())
 	addr := ts.Listener.Addr().String()
 	ts.Close()
 	unreachable := mcpclient.Server{Name: "unreachable", Tools: []string{"*"}, URL: "http://" + addr, TokenEnv: testTokenEnv}
 
-	// When each of them fails
+	// When each of them fails, and the client is closed
 	var errs []error
-	for _, server := range []string{"hanging", "hanging", "exiting", "exiting", "remote"} {
+	for _, server := range []string{"hanging", "hanging", "exiting", "exiting", "leaking", "remote", "leaking-remote"} {
 		_, err := echo(t, client, server, "x")
 		errs = append(errs, err)
 	}
 	_, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{unreachable})
 	errs = append(errs, err)
+	if err := client.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
 
-	// Then every one failed, and no error or log line has either marker
+	// Then every one failed, the echoed values are redacted, and no error or log line has either marker
+	if !strings.Contains(logged.String(), "starting with token [redacted]") {
+		t.Errorf("log = %q, want the leaking server's stderr line, redacted", logged.String())
+	}
 	for i, err := range errs {
 		if err == nil {
 			t.Errorf("failure %d: no error", i)

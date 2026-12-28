@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -67,6 +68,10 @@ func Connect(ctx context.Context, log *slog.Logger, servers []Server) (*Client, 
 	if err := validate(servers); err != nil {
 		return nil, err
 	}
+	servers = slices.Clone(servers)
+	for i := range servers {
+		servers[i] = servers[i].clone()
+	}
 	remotes := map[string]*remote{}
 	for _, s := range servers {
 		if s.URL != "" {
@@ -114,8 +119,18 @@ func initialize(ctx context.Context, t transport) error {
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "schematicx", "version": "1"},
 	}
-	if _, err := t.request(ctx, "initialize", params); err != nil {
+	raw, err := t.request(ctx, "initialize", params)
+	if err != nil {
 		return err
+	}
+	var result struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return fmt.Errorf("initialize: %w", err)
+	}
+	if result.ProtocolVersion != protocolVersion {
+		return fmt.Errorf("initialize: the server speaks MCP %q, this client only %q", result.ProtocolVersion, protocolVersion)
 	}
 	return t.notify(ctx, "notifications/initialized")
 }

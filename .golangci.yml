@@ -121,7 +121,7 @@ linters:
             - "**/internal/mcpclient/*.go"
           list-mode: lax
           deny:
-            - pkg: github.com/schematicx/schematicx/internal
+            - pkg: github.com/schematicx/schematicx
               desc: internal/mcpclient runs in the gateway, a separate program; it may use internal/process only.
           allow:
             - github.com/schematicx/schematicx/internal/process$

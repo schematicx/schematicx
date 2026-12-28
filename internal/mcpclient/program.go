@@ -28,10 +28,11 @@ type program struct {
 	cancel context.CancelFunc
 	stdin  io.WriteCloser
 	stderr sync.WaitGroup
+	redact redactor
 	// reading is closed when reading stdout has ended.
 	reading chan struct{}
-
-	writeMu sync.Mutex
+	// writing is held while a line is written to stdin; a channel rather than a mutex, so waiting for it can end.
+	writing chan struct{}
 
 	mu      sync.Mutex
 	nextID  int64
@@ -42,7 +43,8 @@ type program struct {
 }
 
 func environment(allowed []string) []string {
-	var env []string
+	// Never nil: a command with a nil Env is given all of this process's environment.
+	env := []string{}
 	for _, name := range slices.Concat(startEnv, allowed) {
 		if value, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+value)
@@ -76,28 +78,48 @@ func startProgram(ctx context.Context, log *slog.Logger, s Server) (*program, er
 		cancel()
 		return nil, fmt.Errorf("start server %q: %w", s.Name, err)
 	}
+	var values []string
+	for _, name := range s.Env {
+		values = append(values, os.Getenv(name))
+	}
 	p := &program{
-		name: s.Name, log: log, cmd: cmd, cancel: cancel, stdin: stdin,
-		reading: make(chan struct{}), pending: map[int64]chan rpcMessage{}, done: make(chan struct{}),
+		name: s.Name, log: log, cmd: cmd, cancel: cancel, stdin: stdin, redact: newRedactor(values...),
+		reading: make(chan struct{}), writing: make(chan struct{}, 1),
+		pending: map[int64]chan rpcMessage{}, done: make(chan struct{}),
 	}
 	p.stderr.Add(1)
 	go func() {
 		defer p.stderr.Done()
-		lines := bufio.NewScanner(stderr)
-		for lines.Scan() {
-			log.Info("mcp server stderr", "server", s.Name, "line", lines.Text())
-		}
+		p.logStderr(stderr)
 	}()
 	go p.read(stdout)
 	return p, nil
 }
 
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
+// maxStderrLine bounds a logged line of stderr; the rest of a longer line is dropped.
+const maxStderrLine = 16 * 1024
 
-func (e *rpcError) Error() string { return fmt.Sprintf("JSON-RPC error %d: %s", e.Code, e.Message) }
+// logStderr logs each line of stderr, redacted, and reads to its end, so the program never blocks writing to it.
+func (p *program) logStderr(stderr io.Reader) {
+	lines := bufio.NewReaderSize(stderr, maxStderrLine)
+	for {
+		line, cut, err := lines.ReadLine()
+		if err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
+				p.log.Warn("mcp server: read its stderr", "server", p.name, "error", err)
+			}
+			return
+		}
+		if !cut {
+			p.log.Info("mcp server stderr", "server", p.name, "line", p.redact.redact(string(line)))
+			continue
+		}
+		p.log.Info("mcp server stderr", "server", p.name, "line", p.redact.redactCut(string(line)), "cut", true)
+		for cut && err == nil {
+			_, cut, err = lines.ReadLine()
+		}
+	}
+}
 
 // read hands each response on stdout to the request waiting for it, until stdout ends.
 func (p *program) read(stdout io.Reader) {
@@ -121,25 +143,28 @@ func (p *program) handle(line []byte) {
 		p.log.Warn("mcp server wrote a line that is not JSON-RPC", "server", p.name)
 		return
 	}
-	if msg.Method != "" {
-		// A notification or a request from the server; this client offers no capabilities to answer it with.
-		if msg.ID != nil {
-			refusal := map[string]any{"jsonrpc": "2.0", "id": *msg.ID, "error": rpcError{Code: -32601, Message: "method not found"}}
-			if err := p.write(refusal); err != nil {
-				p.log.Warn("mcp server: refuse its request", "server", p.name, "error", err)
+	if msg.isRequest() {
+		// Answered aside, so that reading stdout goes on while the program is slow to read its stdin.
+		go func() {
+			if err := p.write(context.Background(), answer(msg)); err != nil {
+				p.log.Warn("mcp server: answer its request", "server", p.name, "method", msg.Method, "error", err)
 			}
-		}
+		}()
 		return
 	}
-	if msg.ID == nil {
+	id, ok := msg.responseID()
+	if !ok {
 		return
+	}
+	if msg.Error != nil {
+		msg.Error.Message = p.redact.redact(msg.Error.Message)
 	}
 	p.mu.Lock()
-	answer, ok := p.pending[*msg.ID]
-	delete(p.pending, *msg.ID)
+	waiting, ok := p.pending[id]
+	delete(p.pending, id)
 	p.mu.Unlock()
 	if ok {
-		answer <- msg
+		waiting <- msg
 	}
 }
 
@@ -171,8 +196,8 @@ func (p *program) request(ctx context.Context, method string, params any) (json.
 		p.mu.Unlock()
 	}()
 
-	if err := p.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
-		return nil, fmt.Errorf("%s: %w", method, err)
+	if err := p.write(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+		return nil, p.failed(ctx, method, err)
 	}
 	select {
 	case msg := <-answer:
@@ -185,11 +210,16 @@ func (p *program) request(ctx context.Context, method string, params any) (json.
 			return nil, fmt.Errorf("%s: %w", method, p.stopped)
 		}
 	case <-ctx.Done():
-		if errors.Is(context.Cause(ctx), errTimedOut) {
-			p.end(method)
-		}
-		return nil, fmt.Errorf("%s: %w", method, ctx.Err())
+		return nil, p.failed(ctx, method, ctx.Err())
 	}
+}
+
+// failed is the error of a request that failed with err; when the server's own time limit ran out, it ends the program.
+func (p *program) failed(ctx context.Context, method string, err error) error {
+	if errors.Is(context.Cause(ctx), errTimedOut) {
+		p.end(method)
+	}
+	return fmt.Errorf("%s: %w", method, err)
 }
 
 func result(method string, msg rpcMessage) (json.RawMessage, error) {
@@ -208,30 +238,46 @@ func (p *program) end(method string) {
 	}
 }
 
-func (p *program) notify(_ context.Context, method string) error {
+func (p *program) notify(ctx context.Context, method string) error {
 	p.mu.Lock()
 	stopped := p.stopped
 	p.mu.Unlock()
 	if stopped != nil {
 		return fmt.Errorf("%s: %w", method, stopped)
 	}
-	if err := p.write(map[string]any{"jsonrpc": "2.0", "method": method}); err != nil {
-		return fmt.Errorf("%s: %w", method, err)
+	if err := p.write(ctx, map[string]any{"jsonrpc": "2.0", "method": method}); err != nil {
+		return p.failed(ctx, method, err)
 	}
 	return nil
 }
 
-func (p *program) write(msg any) error {
+// write writes msg as one line to stdin, giving up when ctx ends. A write given up on goes on until it is done or the
+// program is ended, and holds up later writes until then, so that lines never interleave.
+func (p *program) write(ctx context.Context, msg any) error {
 	line, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
-	if _, err := p.stdin.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("%w: write to it: %w", ErrServerStopped, err)
+	select {
+	case p.writing <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return nil
+	written := make(chan error, 1)
+	go func() {
+		_, err := p.stdin.Write(append(line, '\n'))
+		<-p.writing
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			return fmt.Errorf("%w: write to it: %w", ErrServerStopped, err)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // close kills the program's process group and waits for it; being killed is how it is meant to end. It is called

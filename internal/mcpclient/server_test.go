@@ -2,6 +2,7 @@ package mcpclient_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,6 +61,27 @@ const (
 	// modeChild starts a child process, writes the server's and the child's pids to
 	// pidsFile(record), and never answers a tools/call.
 	modeChild = "child"
+	// modeNoisy writes a line to stderr longer than any line buffer, then more than a pipe holds, before answering.
+	modeNoisy = "noisy"
+	// modeLeak writes the value of leakVar to stderr on start, and answers tools/call with an error holding it.
+	modeLeak = "leak"
+	// modeDeaf stops reading stdin once the client has listed the tools twice, at connect and before a call.
+	modeDeaf = "deaf"
+	// modePing pings the client with a string id and a numeric id before answering a tools/call, and answers it
+	// only once both pings are answered with an empty result.
+	modePing = "ping"
+)
+
+// leakVar is the variable whose value the leak mode writes out.
+const leakVar = "MCPCLIENT_TEST_MARKER"
+
+// lastNoisyLine is the stderr line the noisy mode writes after all the others.
+const lastNoisyLine = "the noisy server is done"
+
+// The ids of the ping mode's pings, one of each type JSON-RPC allows.
+const (
+	pingStringID = `"ping-1"`
+	pingNumberID = `7`
 )
 
 // pidsFile is where the child mode writes "<server pid> <child pid>".
@@ -83,9 +105,15 @@ func runTestServer(record, mode string) {
 	if mode == modeChild {
 		startChild(record)
 	}
+	if mode == modeLeak {
+		fmt.Fprintln(os.Stderr, "starting with token", os.Getenv(leakVar))
+	}
 
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
+	pagedLists := 0
+	var heldCall json.RawMessage
+	pongs := map[string]bool{}
 	for in.Scan() {
 		line := in.Bytes()
 		if _, err := f.Write(append(append([]byte{}, line...), '\n')); err != nil {
@@ -96,8 +124,18 @@ func runTestServer(record, mode string) {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
 		}
 		if err := json.Unmarshal(line, &msg); err != nil || msg.ID == nil {
+			continue
+		}
+		if msg.Method == "" {
+			pongs[string(msg.ID)] = compactEqual(msg.Result, "{}")
+			if heldCall != nil && len(pongs) == 2 {
+				result, rpcErr := pingCallAnswer(pongs)
+				encode(out, reply(heldCall, result, rpcErr))
+				heldCall = nil
+			}
 			continue
 		}
 		if msg.Method == "tools/call" {
@@ -108,20 +146,69 @@ func runTestServer(record, mode string) {
 				os.Exit(3)
 			case modeSlow:
 				time.Sleep(slowDelay)
+			case modeNoisy:
+				writeNoise()
+			case modeLeak:
+				encode(out, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{
+					"code": -32000, "message": "bad credentials " + os.Getenv(leakVar),
+				}})
+				continue
+			case modePing:
+				heldCall = msg.ID
+				for _, id := range []string{pingStringID, pingNumberID} {
+					encode(out, map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "ping"})
+				}
+				continue
 			}
 		}
 		result, rpcErr := answer(msg.Method, msg.Params)
-		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID}
-		if rpcErr != nil {
-			reply["error"] = rpcErr
-		} else {
-			reply["result"] = result
+		encode(out, reply(msg.ID, result, rpcErr))
+		if msg.Method == "tools/list" && strings.Contains(string(msg.Params), `"cursor"`) {
+			pagedLists++
 		}
-		if err := out.Encode(reply); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+		if mode == modeDeaf && pagedLists == 2 {
+			time.Sleep(time.Hour)
 		}
 	}
+}
+
+func reply(id json.RawMessage, result any, rpcErr map[string]any) map[string]any {
+	r := map[string]any{"jsonrpc": "2.0", "id": id}
+	if rpcErr != nil {
+		r["error"] = rpcErr
+	} else {
+		r["result"] = result
+	}
+	return r
+}
+
+func encode(out *json.Encoder, msg any) {
+	if err := out.Encode(msg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// pingCallAnswer answers the held tools/call: with "pong" when both pings got an empty result, else with an error.
+func pingCallAnswer(pongs map[string]bool) (any, map[string]any) {
+	if !pongs[pingStringID] || !pongs[pingNumberID] {
+		return nil, map[string]any{"code": -32000, "message": fmt.Sprintf("pings not answered right: %v", pongs)}
+	}
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": "pong"}}, "isError": false}, nil
+}
+
+func compactEqual(raw json.RawMessage, want string) bool {
+	var b bytes.Buffer
+	return json.Compact(&b, raw) == nil && b.String() == want
+}
+
+// writeNoise writes one stderr line of 256 KiB, then 256 lines of 1 KiB, then lastNoisyLine.
+func writeNoise() {
+	fmt.Fprintln(os.Stderr, strings.Repeat("x", 256*1024))
+	for range 256 {
+		fmt.Fprintln(os.Stderr, strings.Repeat("y", 1024))
+	}
+	fmt.Fprintln(os.Stderr, lastNoisyLine)
 }
 
 // startChild starts a long sleep and writes both pids, renaming the file into place so it is never read half written.

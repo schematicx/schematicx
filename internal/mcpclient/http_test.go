@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,9 +37,37 @@ type httpServer struct {
 	status int
 	// hang makes tools/call never answer, until the client gives up on the request.
 	hang bool
+	// leak answers tools/call with a JSON-RPC error holding the request's Authorization header.
+	leak bool
+	// ping makes tools/call ping the client on its event stream, with a string id and a numeric id, and answer only
+	// once both pings are answered with an empty result.
+	ping bool
+	// version, when set, is the protocol version initialize answers with.
+	version string
+	// called, when set, is sent to when a tools/call arrives.
+	called chan struct{}
 
 	mu       sync.Mutex
 	requests []httpRequest
+	// sessions counts the sessions started; the first is testSessionID.
+	sessions int
+	expired  map[string]bool
+	pongs    chan pong
+}
+
+type pong struct {
+	id    string
+	empty bool
+}
+
+// expire makes the server answer every later request carrying session with 404, as after a restart.
+func (s *httpServer) expire(session string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.expired == nil {
+		s.expired = map[string]bool{}
+	}
+	s.expired[session] = true
 }
 
 func (s *httpServer) record() []httpRequest {
@@ -54,19 +81,30 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
+		Result json.RawMessage `json:"result"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	session := r.Header.Get("Mcp-Session-Id")
 	s.mu.Lock()
 	s.requests = append(s.requests, httpRequest{
 		Method:        msg.Method,
 		Authorization: r.Header.Get("Authorization"),
-		SessionID:     r.Header.Get("Mcp-Session-Id"),
+		SessionID:     session,
 		Version:       r.Header.Get("MCP-Protocol-Version"),
 	})
+	expired := s.expired[session]
+	if s.pongs == nil {
+		s.pongs = make(chan pong, 2)
+	}
+	pongs := s.pongs
 	s.mu.Unlock()
+	if expired {
+		http.Error(w, "no such session", http.StatusNotFound)
+		return
+	}
 	if s.status != 0 {
 		// Echoes the request's headers, as a careless proxy might.
 		http.Error(w, fmt.Sprint(r.Header), s.status)
@@ -80,24 +118,42 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
+	if msg.Method == "" {
+		pongs <- pong{id: string(msg.ID), empty: compactEqual(msg.Result, "{}")}
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	if msg.Method == "tools/call" && s.called != nil {
+		select {
+		case s.called <- struct{}{}:
+		default:
+		}
+	}
 	if s.hang && msg.Method == "tools/call" {
 		<-r.Context().Done()
 		return
 	}
-	result, rpcErr := answer(msg.Method, msg.Params)
-	reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID}
-	if rpcErr != nil {
-		reply["error"] = rpcErr
-	} else {
-		reply["result"] = result
+	if s.ping && msg.Method == "tools/call" {
+		s.pingThenAnswer(w, r, msg.ID, pongs)
+		return
 	}
-	body, err := json.Marshal(reply)
+	result, rpcErr := answer(msg.Method, msg.Params)
+	if s.leak && msg.Method == "tools/call" {
+		result, rpcErr = nil, map[string]any{"code": -32000, "message": "bad token " + r.Header.Get("Authorization")}
+	}
+	if s.version != "" && msg.Method == "initialize" {
+		result.(map[string]any)["protocolVersion"] = s.version
+	}
+	body, err := json.Marshal(reply(msg.ID, result, rpcErr))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if msg.Method == "initialize" {
-		w.Header().Set("Mcp-Session-Id", testSessionID)
+		s.mu.Lock()
+		s.sessions++
+		w.Header().Set("Mcp-Session-Id", fmt.Sprintf("session-%d", s.sessions))
+		s.mu.Unlock()
 	}
 	if !s.sse {
 		w.Header().Set("Content-Type", "application/json")
@@ -108,6 +164,30 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprint(w, ": comment\n\n")
 	_, _ = fmt.Fprint(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n\n")
 	_, _ = fmt.Fprintf(w, "id: 1\ndata: %s\n\n", body)
+}
+
+// pingThenAnswer sends both pings on an event stream and answers the call once both pongs came, or the client gave up.
+func (s *httpServer) pingThenAnswer(w http.ResponseWriter, r *http.Request, id json.RawMessage, pongs chan pong) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, pingID := range []string{pingStringID, pingNumberID} {
+		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"ping\"}\n\n", pingID)
+	}
+	w.(http.Flusher).Flush()
+	got := map[string]bool{}
+	for len(got) < 2 {
+		select {
+		case p := <-pongs:
+			got[p.id] = p.empty
+		case <-r.Context().Done():
+			return
+		}
+	}
+	result, rpcErr := pingCallAnswer(got)
+	body, err := json.Marshal(reply(id, result, rpcErr))
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", body)
 }
 
 // startHTTPServer serves s and describes it as a server reached by URL, its token in testTokenEnv.
@@ -158,18 +238,74 @@ func TestHTTP_RefusesAToolThatIsNotAllowedWithoutSendingIt(t *testing.T) {
 	// Given a server reached by URL with only echo allowed
 	s := &httpServer{}
 	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	before := s.record()
 
 	// When calling secret
 	_, err := client.Call(t.Context(), "remote", "secret", json.RawMessage(`{}`))
 
-	// Then the call is refused, and the server got no tools/call
+	// Then the call is refused, and the server got nothing after connecting
 	if err == nil || !strings.Contains(err.Error(), `"secret"`) {
 		t.Errorf("call error = %v, want one naming tool secret", err)
 	}
-	for _, r := range s.record() {
-		if r.Method == "tools/call" {
-			t.Errorf("the server got a tools/call")
-		}
+	if diff := cmp.Diff(before, s.record()); diff != "" {
+		t.Errorf("requests (-before +after the refusal):\n%s", diff)
+	}
+}
+
+func TestHTTP_StartsANewSessionWhenTheServerNoLongerKnowsItsSession(t *testing.T) {
+	// Given a server reached by URL that, after connecting, no longer knows the first session, as after a restart
+	s := &httpServer{}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	s.expire(testSessionID)
+
+	// When calling echo
+	got, err := echo(t, client, "remote", "hello")
+
+	// Then the call is answered, sent in a second session
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got != "hello" {
+		t.Errorf("echo = %q, want hello", got)
+	}
+	requests := s.record()
+	if last := requests[len(requests)-1]; last.Method != "tools/call" || last.SessionID != "session-2" {
+		t.Errorf("last request = %+v, want a tools/call in session-2", last)
+	}
+}
+
+func TestHTTP_AnswersPingsWithStringAndNumericIDsOnTheEventStreamOfACall(t *testing.T) {
+	// Given a server reached by URL that pings the client during a call and answers it only once both are answered
+	server := startHTTPServer(t, &httpServer{ping: true}, "echo")
+	server.CallTimeout = margin
+	client := connect(t, discard(), server)
+
+	// When calling echo
+	got, err := echo(t, client, "remote", "x")
+
+	// Then the call gets the server's answer
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got != "pong" {
+		t.Errorf("answer = %q, want pong", got)
+	}
+}
+
+func TestConnect_RefusesAServerThatAnswersWithAnotherProtocolVersion(t *testing.T) {
+	// Given a server reached by URL that answers initialize with an older protocol version
+	server := startHTTPServer(t, &httpServer{version: "2024-11-05"}, "echo")
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+
+	// Then connecting fails naming the server and the version
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), `"remote"`) || !strings.Contains(err.Error(), "2024-11-05") {
+		t.Errorf("error = %v, want one naming server remote and version 2024-11-05", err)
 	}
 }
 
@@ -267,19 +403,17 @@ func TestHTTP_AnUnsetTokenVariableGivesAnErrorNamingTheServerAndTheVariable(t *t
 
 func TestHTTP_CloseDuringACallFailsTheCallSayingTheClientClosed(t *testing.T) {
 	// Given a call to a server by URL that never answers it
-	s := &httpServer{hang: true}
+	s := &httpServer{hang: true, called: make(chan struct{}, 1)}
 	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
 	calls := make(chan error, 1)
 	go func() {
 		_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`))
 		calls <- err
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for !slices.ContainsFunc(s.record(), func(r httpRequest) bool { return r.Method == "tools/call" }) {
-		if time.Now().After(deadline) {
-			t.Fatal("the server did not receive the call")
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-s.called:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server did not receive the call")
 	}
 
 	// When closing the client
