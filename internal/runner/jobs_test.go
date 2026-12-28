@@ -21,8 +21,10 @@ import (
 type fakeJobs struct {
 	req  runner.TurnRequest
 	lose map[int64]bool
-	// refuseExtensions refuses every extension of the job's lease.
+	// refuseExtensions refuses every extension of the job's lease once a report was stored.
 	refuseExtensions bool
+	// stop is answered to every extension once a report was stored.
+	stop *runner.TurnStop
 
 	mu      sync.Mutex
 	given   bool
@@ -42,29 +44,32 @@ func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, 
 	return 1, f.req, true, nil
 }
 
-func (f *fakeJobs) TurnStopped(int64) <-chan struct{} { return nil }
-
-func (f *fakeJobs) ExtendJob(context.Context, string, int64) (time.Time, bool, error) {
-	if f.refuseExtensions {
-		return time.Time{}, false, nil
+func (f *fakeJobs) ExtendJob(context.Context, string, int64) (time.Time, bool, *runner.TurnStop, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.last == 0 {
+		return time.Now().Add(time.Minute), true, nil, nil
 	}
-	return time.Now().Add(time.Minute), true, nil
+	if f.refuseExtensions {
+		return time.Time{}, false, nil, nil
+	}
+	return time.Now().Add(time.Minute), true, f.stop, nil
 }
 
 func (f *fakeJobs) ReportJob(_ context.Context, _ string, _, number int64, outputs []runner.Output, _ string,
 	end *runner.TurnEnd,
-) (bool, int64, error) {
+) (bool, int64, *runner.TurnStop, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
 	case f.lose[number]:
 		delete(f.lose, number)
-		return false, 0, nil
+		return false, 0, nil, nil
 	case number <= f.last:
-		return false, 0, nil
+		return false, 0, nil, nil
 	case number > f.last+1:
 		f.refused = append(f.refused, number)
-		return false, f.last + 1, nil
+		return false, f.last + 1, nil, nil
 	}
 	f.last = number
 	for _, o := range outputs {
@@ -75,7 +80,7 @@ func (f *fakeJobs) ReportJob(_ context.Context, _ string, _, number int64, outpu
 	if end != nil {
 		f.end = end
 	}
-	return true, 0, nil
+	return true, 0, nil, nil
 }
 
 // claudeSaying is the stream-json of a claude turn that says each of texts, one line each, and ends with a result.
@@ -127,9 +132,9 @@ func TestLocal_SendsAgainFromTheNumberARefusalExpects(t *testing.T) {
 	}
 }
 
-func TestLocal_StopsTheTurnWhenAnExtensionOfItsLeaseIsRefused(t *testing.T) {
-	// Given a job of G-1's run 1 whose claude says one, waits 20 s, then says two, and Jobs that refuse every
-	// extension of the job's lease
+// pausingClaude is Work for G-1's run 1 whose claude says one, waits 20 s, then says two.
+func pausingClaude(t *testing.T) *runner.Work {
+	t.Helper()
 	program := filepath.Join(t.TempDir(), "agent")
 	script := "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + claudeSaying("one") + "EOF\nsleep 20\ncat <<'EOF'\n" +
 		claudeSaying("two") + "EOF\n"
@@ -143,6 +148,43 @@ func TestLocal_StopsTheTurnWhenAnExtensionOfItsLeaseIsRefused(t *testing.T) {
 	if err := work.PrepareTmp(1); err != nil {
 		t.Fatal(err)
 	}
+	return work
+}
+
+func TestLocal_KillsTheTurnAndSendsItsLastReportWhenAnExtensionAnswersAStop(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one, waits 20 s, then says two, and Jobs that answer every
+	// extension with a stop once claude said one
+	work := pausingClaude(t)
+	jobs := &fakeJobs{
+		req:  runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		stop: &runner.TurnStop{Cause: runner.StopRequested, Reason: "It loops"},
+	}
+
+	// When the local runner, extending at most every 10 ms, runs until Jobs have no more jobs and its turn has ended
+	started := time.Now()
+	if err := (&runner.Local{Jobs: jobs, Work: work, ExtendEvery: 10 * time.Millisecond}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then claude was killed before it said two, well inside its 20 s pause, and the turn's end was sent as the last
+	// report
+	if took := time.Since(started); took > 10*time.Second {
+		t.Errorf("Run took %s, want claude killed well before its 20 s pause ended", took)
+	}
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil {
+		t.Error("no last report with the turn's end was sent")
+	}
+}
+
+func TestLocal_StopsTheTurnWhenAnExtensionOfItsLeaseIsRefused(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one, waits 20 s, then says two, and Jobs that refuse every
+	// extension of the job's lease once claude said one
+	work := pausingClaude(t)
 	jobs := &fakeJobs{
 		req:              runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
 		refuseExtensions: true,

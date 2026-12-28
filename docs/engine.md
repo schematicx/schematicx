@@ -255,13 +255,23 @@ The engine starts no agent's turn itself: it stores each turn as a job, a row of
 (`internal/runner/jobs.go`) is the program's own runner, started with the engine in `cmd/schematicx/start.go`; it takes
 jobs through `Engine.TakeJob` as the holder `local`, which waits until a turn of the engine has a job no runner took,
 gives the oldest, and records the holder and a lease. The runner starts the turn with `runner.Work.Start`, many at once,
-and ends it when `Engine.TurnStopped` tells that the engine stops it: a stop, the time limit or the grace after finish.
+and ends it when the answer to one of its extensions or reports carries the job's stop.
+
+The engine stops a turn by cancelling its context, with the cause `StopRun`'s reason, the station's time limit or the
+end of `FinishGrace` after finish. Once that context ends, the waiting turn records the cause on the job as a
+`runner.TurnStop`, plain data a runner in another program can read: `stopped` with the stop's reason, `time_limit`,
+`finished`, or `abandoned` when the engine stops waiting for the turn, as when it shuts down. Every later answer of
+`Engine.ExtendJob` and `Engine.ReportJob` carries it. `ExtendJob` extends the lease and then waits until the job's stop
+is set or a third of the lease has passed, whichever comes first, so the runner learns of a stop at once: `runner.Local`
+starts its next extension as soon as one is answered, but no sooner than `ExtendEvery` after the last started. On a
+stop it kills the turn's program and still sends the last report with the turn's end. The run's failure reason comes
+from the engine's own cause, as before: the stop's reason, `stopped at the time limit of …`, or the finish.
 
 A job belongs to its holder until its lease ends: `Engine.JobLease` after it was taken, 30 s by default
 (`engine.DefaultJobLease`). The holder extends it with `Engine.ExtendJob`, which moves the end to a lease from now and
 answers it, and refuses a caller that is not the holder, a job that has ended or a lease that has passed. `runner.Local`
-extends each job it holds every `ExtendEvery` (10 s by default, a third of the lease, so one late extension does not
-lose the job) and stops the turn when an extension is refused. While the turn waits for the job's last report, the
+extends each job it holds at most every `ExtendEvery` (10 s by default, a third of the lease, so one late extension
+does not lose the job) and stops the turn when an extension is refused. While the turn waits for the job's last report, the
 engine watches the lease; once it has passed without an extension, the job is ended and the run fails with the reason
 `runner <holder> did not extend its job in time`. The holder's later reports and extensions are refused and change
 nothing. `Store.LapsedJobs` lists the taken jobs whose lease has passed. Lease ends are stored to the millisecond.

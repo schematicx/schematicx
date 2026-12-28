@@ -23,12 +23,11 @@ type jobBoard struct {
 	added chan struct{}
 }
 
-// jobWait is a turn waiting on its job: the turn's context, which ends when the engine stops the turn, whether a
-// runner took the job or the turn withdrew it, and where its last report or a failing store arrives.
+// jobWait is a turn waiting on its job: whether a runner took the job or the turn withdrew it, where its last report
+// or a failing store arrives, and why the turn is to end once it is.
 type jobWait struct {
 	id        int64
 	t         turn
-	ctx       context.Context
 	taken     bool
 	withdrawn bool
 	// takenCh is closed once a runner took the job, after holder is set.
@@ -43,6 +42,11 @@ type jobWait struct {
 	leaseUntil time.Time
 	lapsed     bool
 	lastStored bool
+
+	// turnStop is why the turn is to end, once stoppedCh is closed; set once.
+	turnStop    *runner.TurnStop
+	stoppedCh   chan struct{}
+	stoppedOnce sync.Once
 }
 
 type jobEnd struct {
@@ -52,6 +56,36 @@ type jobEnd struct {
 
 func (w *jobWait) end(e jobEnd) {
 	w.once.Do(func() { w.ended <- e })
+}
+
+// stop records that the job's turn is to end because of cause, the cause its turn's context was cancelled with.
+func (w *jobWait) stop(cause error) {
+	w.stoppedOnce.Do(func() {
+		w.mu.Lock()
+		w.turnStop = turnStopOf(cause)
+		w.mu.Unlock()
+		close(w.stoppedCh)
+	})
+}
+
+// stopped is why the job's turn is to end, or nil while it is not.
+func (w *jobWait) stopped() *runner.TurnStop {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.turnStop
+}
+
+func turnStopOf(cause error) *runner.TurnStop {
+	if s, ok := errors.AsType[*stopError](cause); ok {
+		return &runner.TurnStop{Cause: runner.StopRequested, Reason: s.reason}
+	}
+	switch {
+	case errors.Is(cause, errTimeLimit):
+		return &runner.TurnStop{Cause: runner.StopTimeLimit}
+	case errors.Is(cause, errFinished):
+		return &runner.TurnStop{Cause: runner.StopFinished}
+	}
+	return &runner.TurnStop{Cause: runner.StopAbandoned}
 }
 
 // untaken reports whether a turn waits on a job no runner took, and gives the channel closed when the next job is
@@ -108,8 +142,8 @@ func (b *jobBoard) remove(id int64) {
 	delete(b.waiting, id)
 }
 
-// addJob stores a job for t's turn req, whose context is turnCtx, and wakes the runners waiting in TakeJob.
-func (r *Engine) addJob(ctx, turnCtx context.Context, t turn, req runner.TurnRequest) (*jobWait, error) {
+// addJob stores a job for t's turn req and wakes the runners waiting in TakeJob.
+func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*jobWait, error) {
 	request, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("encode the turn of run %d: %w", t.runID, err)
@@ -122,7 +156,10 @@ func (r *Engine) addJob(ctx, turnCtx context.Context, t turn, req runner.TurnReq
 	if err != nil {
 		return nil, err
 	}
-	w := &jobWait{id: id, t: t, ctx: turnCtx, takenCh: make(chan struct{}), ended: make(chan jobEnd, 1)}
+	w := &jobWait{
+		id: id, t: t, takenCh: make(chan struct{}), ended: make(chan jobEnd, 1),
+		stoppedCh: make(chan struct{}),
+	}
 	if b.waiting == nil {
 		b.waiting = map[int64]*jobWait{}
 	}
@@ -135,7 +172,8 @@ func (r *Engine) addJob(ctx, turnCtx context.Context, t turn, req runner.TurnReq
 }
 
 // waitForJob waits until job's last report arrives, and answers it, or a failure: no runner took the job before the
-// turn was stopped, or its runner did not extend the lease in time, which ends the job.
+// turn was stopped, or its runner did not extend the lease in time, which ends the job. Once turnCtx ends, its cause is
+// recorded on the job as its stop, for the answers to its runner.
 func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jobEnd, string, error) {
 	taken := job.takenCh
 	stopped := turnCtx.Done()
@@ -165,6 +203,7 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 			lease.Reset(r.leaseLeft(job))
 		case <-stopped:
 			stopped = nil
+			job.stop(context.Cause(turnCtx))
 			if r.jobs.withdraw(job) {
 				if err := r.Store.EndJob(storeCtx, job.id); err != nil {
 					return jobEnd{}, "", err
@@ -200,6 +239,11 @@ func (r *Engine) jobLease() time.Duration {
 		return DefaultJobLease
 	}
 	return r.JobLease
+}
+
+// extendWait is how long ExtendJob waits for a stop: a third of the lease, as often as a runner extends it.
+func (r *Engine) extendWait() time.Duration {
+	return r.jobLease() / 3
 }
 
 // TakeJob gives holder the oldest job no runner took, waiting for one of a turn of this engine until ctx ends: the
@@ -240,20 +284,36 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 }
 
 // ExtendJob moves the end of holder's lease on job jobID to JobLease from now and answers it, or false when holder
-// does not hold the job, the job has ended or its lease has passed.
-func (r *Engine) ExtendJob(ctx context.Context, holder string, jobID int64) (time.Time, bool, error) {
+// does not hold the job, the job has ended or its lease has passed. It then waits until the job's turn is stopped, a
+// third of JobLease has passed or ctx ends, and answers the stop, if there is one, with the lease.
+func (r *Engine) ExtendJob(ctx context.Context, holder string, jobID int64) (time.Time, bool, *runner.TurnStop, error) {
 	w := r.jobs.find(jobID)
 	if w == nil {
-		return time.Time{}, false, nil
+		return time.Time{}, false, nil, nil
 	}
 	select {
 	case <-w.takenCh:
 	default:
-		return time.Time{}, false, nil
+		return time.Time{}, false, nil, nil
 	}
 	if w.holder != holder {
-		return time.Time{}, false, nil
+		return time.Time{}, false, nil, nil
 	}
+	until, ok, err := r.extendLease(ctx, w)
+	if err != nil || !ok {
+		return time.Time{}, false, nil, err
+	}
+	wait := time.NewTimer(r.extendWait())
+	defer wait.Stop()
+	select {
+	case <-w.stoppedCh:
+	case <-wait.C:
+	case <-ctx.Done():
+	}
+	return until, true, w.stopped(), nil
+}
+
+func (r *Engine) extendLease(ctx context.Context, w *jobWait) (time.Time, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := r.now()
@@ -261,7 +321,7 @@ func (r *Engine) ExtendJob(ctx context.Context, holder string, jobID int64) (tim
 		return time.Time{}, false, nil
 	}
 	until := now.Add(r.jobLease())
-	ok, err := r.Store.ExtendJobLease(context.WithoutCancel(ctx), jobID, holder, until)
+	ok, err := r.Store.ExtendJobLease(context.WithoutCancel(ctx), w.id, w.holder, until)
 	if err != nil || !ok {
 		return time.Time{}, false, err
 	}
@@ -269,50 +329,40 @@ func (r *Engine) ExtendJob(ctx context.Context, holder string, jobID int64) (tim
 	return until, true, nil
 }
 
-// TurnStopped is closed when the engine stops the turn of job jobID, and is closed already when no turn waits on the
-// job.
-func (r *Engine) TurnStopped(jobID int64) <-chan struct{} {
-	if w := r.jobs.find(jobID); w != nil {
-		return w.ctx.Done()
-	}
-	stopped := make(chan struct{})
-	close(stopped)
-	return stopped
-}
-
 // ReportJob stores report number of job jobID from holder, who took it: outputs as the run's entries, skipping the
 // result's End output, session once it is named, and with end, the turn's end, as the job's last report. It answers
 // stored, or not stored with expected 0 when report number was stored before, or with the number the job waits for
-// when this one comes too early. A new report from a runner that is not the job's holder, or on a job that has ended,
-// as one whose lease lapsed, answers factory.ErrJobRefused. Stored entries are published on Events.
+// when this one comes too early, and the turn's stop once it is to end. A new report from a runner that is not the
+// job's holder, or on a job that has ended, as one whose lease lapsed, answers factory.ErrJobRefused. Stored entries
+// are published on Events.
 func (r *Engine) ReportJob(ctx context.Context, holder string, jobID, number int64, outputs []runner.Output,
 	session string, end *runner.TurnEnd,
-) (stored bool, expected int64, err error) {
+) (stored bool, expected int64, stop *runner.TurnStop, err error) {
 	storeCtx := context.WithoutCancel(ctx)
 	w := r.jobs.find(jobID)
 	if w == nil {
 		job, err := r.Store.Job(storeCtx, jobID)
 		if err != nil {
-			return false, 0, err
+			return false, 0, nil, err
 		}
 		if job.Holder == holder && number <= job.LastReport {
-			return false, 0, nil
+			return false, 0, nil, nil
 		}
-		return false, 0, fmt.Errorf("report %d of job %d: %w: no turn waits on the job", number, jobID,
+		return false, 0, nil, fmt.Errorf("report %d of job %d: %w: no turn waits on the job", number, jobID,
 			factory.ErrJobRefused)
 	}
 	receipt, err := r.storeReport(storeCtx, w, holder, number, outputs, session, end != nil)
 	if errors.Is(err, factory.ErrJobRefused) {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	if err != nil {
 		w.end(jobEnd{err: err})
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	if receipt.Stored && end != nil {
 		w.end(jobEnd{end: *end})
 	}
-	return receipt.Stored, receipt.Expected, nil
+	return receipt.Stored, receipt.Expected, w.stopped(), nil
 }
 
 func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, number int64, outputs []runner.Output,
