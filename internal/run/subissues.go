@@ -796,7 +796,7 @@ func (r *Runner) mergeSubtask(ctx context.Context, repo, clone, ref string, spaw
 				return subtaskMerge{}, errors.New(worktree.FirstLine(out, err))
 			}
 		}
-		r.workFolders().Remove(ctx, repo, ref, spawnRunID)
+		r.workFolders().RemoveMerged(ctx, repo, ref, spawnRunID)
 	}
 	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.
 	if _, err := worktree.Git(ctx, worktreeDir, "merge-base", "--is-ancestor", "refs/heads/"+branch, "HEAD"); err == nil {
