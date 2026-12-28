@@ -77,7 +77,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 28, 9, 30, 0, 0, time.UTC)
 
-	// Given a filled value of every request and answer type of Work
+	// Given a filled value of every request and answer of Work that is not a single string, number or bool
 	cases := map[string]func(t *testing.T){
 		"FolderRequest": func(t *testing.T) {
 			roundTrip(t, runner.FolderRequest{
@@ -151,6 +151,15 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 				SawResult: true, Session: "s-1", LastMessage: "Done.", ResultError: "max turns", ExitFailed: true,
 				ExitReason: "exit status 1", ResumeRefused: true, RefusalReason: "no such session",
 			})
+		},
+		"Repos": func(t *testing.T) {
+			roundTrip(t, []string{"acme/widgets", "acme/gadgets"})
+		},
+		"MergedSubtasks": func(t *testing.T) {
+			roundTrip(t, map[int]bool{3: true, 12: true, 140: true})
+		},
+		"SaveDesignFile content": func(t *testing.T) {
+			roundTrip(t, []byte{0x89, 'P', 'N', 'G', 0xff, 0xfe, 0x01})
 		},
 	}
 

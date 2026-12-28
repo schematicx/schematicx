@@ -230,13 +230,18 @@ which `cmd/schematicx` fills in:
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
 - `Remote` (`internal/engine/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
-  hooks see the agent's code, as the work item's branch, refusing any other branch; `git fetch` from origin; and the
-  branch origin's HEAD points at, with `git ls-remote`. `gitremote.Git` (`internal/gitremote`) is the one that runs git.
+  hooks see the agent's code, as the work item's branch, refusing any other branch; and the branch origin's HEAD points
+  at, with `git ls-remote`. Both name the repo by owner/repo. `runner.RepoRemote` (`internal/runner/origin.go`) is the
+  one: it finds the work item's worktree and the repo's clone and asks `gitremote.Git` (`internal/gitremote`), which runs
+  git.
 
-`internal/engine` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
-requests (`internal/engine/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets
-the fetch it runs before making a work item's new branch as a function in `Folders.Fetch`, set from `Remote`, and
-passes it to `worktree.Add`; it knows no GitHub, and without a `Fetch` it makes no new branch. Nothing clones.
+`internal/engine` runs no git at all: it reaches the runs' folders, the agents' turns and the git work between them only
+through `Work` (`internal/engine/work.go`), whose requests and answers are plain data. `runner.Work` is the one, and
+`internal/runner` runs no `git push`, `git fetch` or `git clone` itself. `cmd/schematicx/start.go` gives `runner.Work`
+`gitremote.Git`'s `Fetch` and `DefaultBranch` as functions. `Work.Prepare` fetches before it makes a work item's new
+branch from the default branch, passing the fetch to `worktree.Add`, and without a `Fetch` it makes no new branch.
+`Work.MeasureMerged` (`internal/runner/measure.go`) fetches the default branch before it reads the squash commits of
+merged pull requests, and without a `Fetch` measures with what the clone has. Nothing clones.
 
 Opening a pull request takes its base from `Remote`'s `DefaultBranch`. To save a factory by pull request,
 `internal/factoryedit` fetches, pushes and lists origin's branches through `gitremote.Git` too, and reads the default

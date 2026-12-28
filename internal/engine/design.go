@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // Recreates DesignFetcher and FactoryTools.fetchDesign of the old engine at 723c29a5.
@@ -83,7 +82,7 @@ func (f designFetcher) fetchAll(ctx context.Context, body string) (written []str
 			skipped = append(skipped, designSkip{url: ref.url, reason: reason})
 			continue
 		}
-		written = append(written, runner.DesignDir+"/"+name)
+		written = append(written, factory.DesignDir+"/"+name)
 	}
 	return written, skipped
 }
