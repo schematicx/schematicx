@@ -275,12 +275,12 @@ func (g *answerThreadGitHub) posted() (replies []answerReply, comments []string)
 func answerThreadFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "answer_thread"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
 	return f
 }
 
@@ -293,8 +293,8 @@ func answerThreadRun(t *testing.T, f fixture, args ...string) toolAnswer {
 	for _, a := range args {
 		calls = append(calls, "tool answer_thread '"+a+"' '"+out+"'")
 	}
-	fakeClaude(t, f.runner, strings.Join(calls, "\n"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, strings.Join(calls, "\n"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -453,7 +453,7 @@ func TestAnswerThread_IsRefusedWithoutAGitHubClient(t *testing.T) {
 	// Given a station listing answer_thread with no GitHub client
 	f := answerThreadFixture(t, newAnswerThreadGitHub("open", false))
 	setPR(t, f, 12)
-	f.runner.Pulls = nil
+	f.engine.Pulls = nil
 
 	// When the agent calls answer_thread
 	answer := answerThreadRun(t, f, threadArgs(t, "PRRT_1", "hi"))
@@ -597,7 +597,7 @@ func TestAnswerThread_PostsOnceWhenTheKeptLoginReadFailedAndAFreshReadNamesIt(t 
 	// Given an open PR #12 with the review thread PRRT_1, and a token login whose kept read failed but reads again
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
-	f.runner.Trust = staleLoginTrust{fresh: "factory-bot"}
+	f.engine.Trust = staleLoginTrust{fresh: "factory-bot"}
 	setPR(t, f, 12)
 
 	// When the agent answers PRRT_1 twice with the same text
@@ -619,7 +619,7 @@ func TestAnswerThread_IsRefusedWithoutPostingAgainWhileTheTokensLoginStaysUnknow
 	// Given an open PR #12 with the review thread PRRT_1, and a token login GitHub cannot name
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
-	f.runner.Trust = staleLoginTrust{}
+	f.engine.Trust = staleLoginTrust{}
 	setPR(t, f, 12)
 
 	// When the agent answers PRRT_1 twice with the same text
@@ -752,12 +752,12 @@ func TestAnswerThread_PostsOnceWhenTheTokensAccountChangedSinceItsLoginWasRead(t
 	gh := newAnswerThreadGitHub("open", false)
 	gh.setViewer("bot-a")
 	f := answerThreadFixture(t, gh)
-	client, ok := f.runner.Pulls.(*github.Client)
+	client, ok := f.engine.Pulls.(*github.Client)
 	if !ok {
-		t.Fatalf("Pulls is %T, want *github.Client", f.runner.Pulls)
+		t.Fatalf("Pulls is %T, want *github.Client", f.engine.Pulls)
 	}
-	f.runner.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
-	if login := f.runner.Trust.TokenLogin(); login != "bot-a" {
+	f.engine.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
+	if login := f.engine.Trust.TokenLogin(); login != "bot-a" {
 		t.Fatalf("token login = %q, want bot-a", login)
 	}
 	gh.setViewer("bot-b")
@@ -783,12 +783,12 @@ func TestAnswerThread_FirstAnswerCountsAsTheFactorysOwnAfterTheTokensAccountChan
 	gh := newAnswerThreadGitHub("open", false)
 	gh.setViewer("bot-a")
 	f := answerThreadFixture(t, gh)
-	client, ok := f.runner.Pulls.(*github.Client)
+	client, ok := f.engine.Pulls.(*github.Client)
 	if !ok {
-		t.Fatalf("Pulls is %T, want *github.Client", f.runner.Pulls)
+		t.Fatalf("Pulls is %T, want *github.Client", f.engine.Pulls)
 	}
-	f.runner.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
-	if login := f.runner.Trust.TokenLogin(); login != "bot-a" {
+	f.engine.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
+	if login := f.engine.Trust.TokenLogin(); login != "bot-a" {
 		t.Fatalf("token login = %q, want bot-a", login)
 	}
 	gh.setViewer("bot-b")
@@ -802,7 +802,7 @@ func TestAnswerThread_FirstAnswerCountsAsTheFactorysOwnAfterTheTokensAccountChan
 	if answer.IsError || len(replies) != 1 {
 		t.Fatalf("answer = %+v, replies = %+v; want a non-error and one reply", answer, replies)
 	}
-	if !f.runner.Trust.IsOwnComment("bot-b", replies[0].Body) {
+	if !f.engine.Trust.IsOwnComment("bot-b", replies[0].Body) {
 		t.Errorf("IsOwnComment(bot-b, reply) = false, want true")
 	}
 }
@@ -977,7 +977,7 @@ func TestAnswerThread_WithResolveIsRefusedBeforePostingWhileTheTokensLoginIsUnkn
 	// Given an open PR #12 with the bot thread PRRT_2, and a token login GitHub cannot name
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
-	f.runner.Trust = staleLoginTrust{}
+	f.engine.Trust = staleLoginTrust{}
 	setPR(t, f, 12)
 
 	// When the agent answers PRRT_2 with resolve
@@ -1023,7 +1023,7 @@ func TestAnswerThread_WithResolvePostsAndResolvesOnceWhenRetriedAfterTheTokensLo
 	// Given an open PR #12 with the bot thread PRRT_2, and a token login GitHub names only from its second read on
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadFixture(t, gh)
-	f.runner.Trust = recoveringLoginTrust{reads: &atomic.Int32{}}
+	f.engine.Trust = recoveringLoginTrust{reads: &atomic.Int32{}}
 	setPR(t, f, 12)
 
 	// When the agent answers PRRT_2 with resolve twice with the same text

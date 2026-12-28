@@ -32,10 +32,10 @@ func unknownMergeState() map[string]any {
 	return pr
 }
 
-// advanceClock moves f's runner clock d past where it is now.
+// advanceClock moves f's engine clock d past where it is now.
 func advanceClock(f fixture, d time.Duration) {
-	later := f.runner.Now().Add(d)
-	f.runner.Now = func() time.Time { return later }
+	later := f.engine.Now().Add(d)
+	f.engine.Now = func() time.Time { return later }
 }
 
 func TestMergePR_HoldsTheWorkItemAtOnceWhileGitHubHasNotWorkedOutWhetherThePRCanMerge(t *testing.T) {
@@ -74,8 +74,8 @@ func TestCheckWaits_KeepsAWorkItemHeldWhileGitHubStillHasNotWorkedOutWhetherTheP
 	before := visitsOf(t, f, 1)
 	advanceClock(f, 5*time.Minute)
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 is still held at implement for pr_settled, with no new visit
 	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPRSettled {
@@ -98,8 +98,8 @@ func TestCheckWaits_MergesAWorkItemHeldForAnUnknownMergeStateOnceGitHubReportsTh
 	}
 	gh.setPull(mergePull(branch, "open", false))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then PR #5 merged pinned to abc, with no person retrying
@@ -121,8 +121,8 @@ func TestMergePR_FailsTheRunWhenGitHubNeverReportsWhetherThePRCanMerge(t *testin
 	mergeRunOnce(t, f)
 	advanceClock(f, 11*time.Minute)
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then the run failed saying GitHub never reported whether the PR can merge, and nothing was merged
@@ -147,7 +147,7 @@ func TestMergePR_HoldsAgainRatherThanFailingWhenGitHubAnsweredTheEarlierHoldAndT
 	f := unknownMergeStateFixture(t, gh)
 	mergeRunOnce(t, f)
 	gh.setPull(mergePull(branch, "open", false))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	advanceClock(f, 11*time.Minute)
 	gh.setPull(unknownMergeState())
 
@@ -172,14 +172,14 @@ func TestCheckWaits_MergesAfterASecondUnknownMergeStateHoldOnceGitHubReportsTheP
 	f := unknownMergeStateFixture(t, gh)
 	mergeRunOnce(t, f)
 	gh.setPull(mergePull(branch, "open", false))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	advanceClock(f, 11*time.Minute)
 	gh.setPull(unknownMergeState())
 	mergeRunOnce(t, f)
 	gh.setPull(mergePull(branch, "open", false))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then PR #5 merged pinned to abc

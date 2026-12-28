@@ -9,7 +9,7 @@ import (
 
 // waitStationRequiring gives the exit of f's wait station, its second station, which leads to deploy, requires.
 func waitStationRequiring(f fixture, requires factory.Requires) {
-	f.runner.Definition.Current().Factories[0].Stations[1].Next = factory.Next{
+	f.engine.Definition.Current().Factories[0].Stations[1].Next = factory.Next{
 		Station: "deploy", Requires: map[string]*factory.Requires{"": &requires},
 	}
 }
@@ -39,8 +39,8 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsIdentityHasNot
 	waitStationRequiring(f, factory.Requires{Approved: []string{"altair"}})
 	gh.review("alice", "APPROVED", "abc123")
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)
@@ -57,8 +57,8 @@ func TestCheckWaits_MovesFromAnApprovalWaitStationOnceItsExitsIdentityApprovedTo
 	gh.review("alice", "APPROVED", "abc123")
 	keepIdentityVerdict(t, f, "altair", "approve")
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 moved on to deploy
 	if d := detail(t, f.store); d.Item.Station != "deploy" {
@@ -76,8 +76,8 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhileItsExitsConditionsCann
 	waitStationRequiring(f, factory.Requires{ThreadsAnswered: true})
 	gh.review("alice", "APPROVED", "abc123")
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)
@@ -90,12 +90,12 @@ func TestCheckWaits_KeepsAPRMergedWaitStationWaitingOnTheMergeWhileItsExitsIdent
 	// merged
 	gh := &prGitHub{}
 	f, _, _ := waitStationFixture(t, gh, true)
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 	waitStationRequiring(f, factory.Requires{Approved: []string{"altair"}})
 	gh.set("closed", true, 0)
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at merge
 	assertAtWaitStation(t, f)
@@ -108,13 +108,13 @@ func TestCheckWaits_MovesFromAPRMergedWaitStationOnceThePRMergedAndItsExitsIdent
 	// approval kept in the store, and PR #12 merged
 	gh := &prGitHub{}
 	f, _, _ := waitStationFixture(t, gh, true)
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 	waitStationRequiring(f, factory.Requires{Approved: []string{"altair"}})
 	keepIdentityVerdict(t, f, "altair", "approve")
 	gh.set("closed", true, 0)
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 moved on to deploy
 	if d := detail(t, f.store); d.Item.Station != "deploy" {
@@ -133,8 +133,8 @@ func TestCheckWaits_MovesFromAWaitStationOnceAPersonMergedThePRTheyApprovedOnlyA
 	gh.review("alice", "APPROVED", "old999")
 	gh.merge()
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 moved on to deploy
 	if d := detail(t, f.store); d.Item.Station != "deploy" {
@@ -155,8 +155,8 @@ func TestCheckWaits_KeepsAWaitStationWaitingAfterAMergeOnAPersonsEarlierApproval
 	gh.review("alice", "APPROVED", "old999")
 	gh.merge()
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)
@@ -176,8 +176,8 @@ func TestCheckWaits_KeepsAWaitStationWaitingAfterAMergeOnAPersonsEarlierApproval
 	gh.review("bob", "CHANGES_REQUESTED", "old999")
 	gh.merge()
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)

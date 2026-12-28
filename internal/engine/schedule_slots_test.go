@@ -37,13 +37,13 @@ func (noIssues) SetState(context.Context, string, ticket.StateChange) error {
 // startScheduledByPoll makes implement run on 0 9 * * * and has a poller start its item due at now on acme/widgets.
 func startScheduledByPoll(t *testing.T, f fixture) {
 	t.Helper()
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.StartsOn.Schedule = "0 9 * * *"
 	clock := now.Add(-23 * time.Hour)
 	p := &workitem.Poller{
 		Tracker:    noIssues{},
 		Store:      f.store,
-		Definition: f.runner.Definition,
+		Definition: f.engine.Definition,
 		Repos:      []string{"acme/widgets"},
 		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:        func() time.Time { return clock },
@@ -58,10 +58,10 @@ func startScheduledByPoll(t *testing.T, f fixture) {
 
 // orderLoggingClaude puts a claude first on PATH that logs "start <ref>" and "end <ref>" around its turn, and returns
 // the log's lines.
-func orderLoggingClaude(t *testing.T, runner *engine.Engine) func() string {
+func orderLoggingClaude(t *testing.T, eng *engine.Engine) func() string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "order")
-	fakeClaudeStream(t, runner, "success.jsonl", `ref=$(basename "$PWD")
+	fakeClaudeStream(t, eng, "success.jsonl", `ref=$(basename "$PWD")
 echo "start $ref" >> '`+log+`'
 finish_ok
 echo "end $ref" >> '`+log+`'`)
@@ -79,12 +79,12 @@ func TestRunOnce_AScheduledItemWaitsWhileTheSlotsAreFull(t *testing.T) {
 
 	// Given max_working 1, labelled G-1 waiting, and a poller that then starts scheduled G-2
 	f := newFixture(t, "")
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	startScheduledByPoll(t, f)
-	order := orderLoggingClaude(t, f.runner)
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -99,8 +99,8 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 
 	// Given max_working 1, scheduled G-1 waiting, and labelled G-2 admitted after it
 	f := newScheduledFixture(t)
-	f.runner.MaxWorking = 1
-	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = factory.StartsOn{Label: "ready", Schedule: "@daily"}
+	f.engine.MaxWorking = 1
+	f.engine.Definition.Current().Factories[0].Stations[0].StartsOn = factory.StartsOn{Label: "ready", Schedule: "@daily"}
 	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
@@ -112,10 +112,10 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	order := orderLoggingClaude(t, f.runner)
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

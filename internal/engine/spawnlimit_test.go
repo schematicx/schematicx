@@ -38,7 +38,7 @@ func spawnCalls(station string, n int) string {
 
 // turnsClaude puts a claude first on PATH whose spawner runs turns[k] on its (k+1)-th start, fresh or resumed, and
 // whose spawned agents finish at once.
-func turnsClaude(t *testing.T, runner *engine.Engine, turns ...string) {
+func turnsClaude(t *testing.T, eng *engine.Engine, turns ...string) {
 	t.Helper()
 	count := filepath.Join(t.TempDir(), "turns")
 	var script strings.Builder
@@ -47,7 +47,7 @@ func turnsClaude(t *testing.T, runner *engine.Engine, turns ...string) {
 		fmt.Fprintf(&script, "%d)\n%s\n;;\n", i+1, turn)
 	}
 	script.WriteString("esac")
-	spawningClaude(t, runner, script.String(), "finish_ok")
+	spawningClaude(t, eng, script.String(), "finish_ok")
 }
 
 func runsAt(t *testing.T, f fixture, station string) int {
@@ -85,15 +85,15 @@ func TestSpawn_RefusesASpawnAtDepthTwoAndLetsASpawnAtDepthOneSpawn(t *testing.T)
 	)
 	dir := t.TempDir()
 	depthOne, depthTwo := filepath.Join(dir, "depth1"), filepath.Join(dir, "depth2")
-	spawningClaude(t, f.runner, spawnCall("plan", "Plan", "")+"\nfinish_ok", `case "$prompt" in
+	spawningClaude(t, f.engine, spawnCall("plan", "Plan", "")+"\nfinish_ok", `case "$prompt" in
 *'At station plan.'*) `+spawnCall("check", "Check", depthOne)+`
 finish_ok ;;
 *) `+spawnCall("plan", "Plan again", depthTwo)+`
 finish_ok ;;
 esac`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -117,13 +117,13 @@ func TestSpawn_RefusesAFifthWaitingSpawnUntilWaitCollectsThem(t *testing.T) {
 	)
 	dir := t.TempDir()
 	fifth, after := filepath.Join(dir, "fifth"), filepath.Join(dir, "after")
-	turnsClaude(t, f.runner,
+	turnsClaude(t, f.engine,
 		spawnCalls("review", 4)+"\n"+spawnCall("review", "Part 5", fifth)+"\ntool wait '{}'",
 		spawnCall("review", "Part 6", after)+"\nfinish_ok",
 	)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -146,15 +146,15 @@ func TestSpawn_RefusesTheThirteenthSpawnOfAnAgentCountingCollectedOnes(t *testin
 	)
 	dir := t.TempDir()
 	twelfth, thirteenth := filepath.Join(dir, "twelfth"), filepath.Join(dir, "thirteenth")
-	turnsClaude(t, f.runner,
+	turnsClaude(t, f.engine,
 		spawnCalls("review", 4)+"\ntool wait '{}'",
 		spawnCalls("review", 4)+"\ntool wait '{}'",
 		spawnCalls("review", 3)+"\n"+spawnCall("review", "Part 12", twelfth)+"\ntool wait '{}'",
 		spawnCall("review", "Part 13", thirteenth)+"\nfinish_ok",
 	)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -184,13 +184,13 @@ func TestSpawn_AcceptsAFifthSpawnOfAReviewStation(t *testing.T) {
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
 	fifthReview := filepath.Join(t.TempDir(), "review")
-	turnsClaude(t, f.runner,
+	turnsClaude(t, f.engine,
 		spawnCalls("review", 4)+"\ntool wait '{}'",
 		spawnCall("review", "Part 5", fifthReview)+"\nfinish_ok",
 	)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -210,15 +210,15 @@ func TestSpawn_RefusesWithTheFirstLimitThatAppliesInOrder(t *testing.T) {
 	withReviewSpawns(t, f)
 	dir := t.TempDir()
 	waiting, total := filepath.Join(dir, "waiting"), filepath.Join(dir, "total")
-	turnsClaude(t, f.runner,
+	turnsClaude(t, f.engine,
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\n"+spawnCall("implement", "Part 13", waiting)+"\ntool wait '{}'",
 		spawnCall("implement", "Part 13", total)+"\nfinish_ok",
 	)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -235,15 +235,15 @@ func TestSpawn_AcceptsAReviewAfterTwelveOtherSpawns(t *testing.T) {
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
 	review := filepath.Join(t.TempDir(), "review")
-	turnsClaude(t, f.runner,
+	turnsClaude(t, f.engine,
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
 		spawnCall("review", "Review", review)+"\nfinish_ok",
 	)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -262,7 +262,7 @@ func TestSpawn_RefusesTheThirteenthOtherSpawnWhateverTheReviews(t *testing.T) {
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
 	thirteenth := filepath.Join(t.TempDir(), "thirteenth")
-	turnsClaude(t, f.runner,
+	turnsClaude(t, f.engine,
 		spawnCalls("review", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
 		spawnCalls("implement", 4)+"\ntool wait '{}'",
@@ -270,8 +270,8 @@ func TestSpawn_RefusesTheThirteenthOtherSpawnWhateverTheReviews(t *testing.T) {
 		spawnCall("implement", "Part 13", thirteenth)+"\nfinish_ok",
 	)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -294,15 +294,15 @@ func TestSpawn_RefusesAReviewSpawnAtDepthTwo(t *testing.T) {
 		factory.Station{Name: "review", Next: to(factory.End), Tools: []factory.Tool{{Name: "read_pr"}}},
 	)
 	depthTwo := filepath.Join(t.TempDir(), "depth2")
-	spawningClaude(t, f.runner, spawnCall("plan", "Plan", "")+"\nfinish_ok", `case "$prompt" in
+	spawningClaude(t, f.engine, spawnCall("plan", "Plan", "")+"\nfinish_ok", `case "$prompt" in
 *'At station plan.'*) `+spawnCall("check", "Check", "")+`
 finish_ok ;;
 *) `+spawnCall("review", "Review", depthTwo)+`
 finish_ok ;;
 esac`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -320,10 +320,10 @@ func TestSpawn_RefusesAFifthWaitingReview(t *testing.T) {
 	f := newFixture(t, "")
 	withReviewSpawns(t, f)
 	fifth := filepath.Join(t.TempDir(), "fifth")
-	turnsClaude(t, f.runner, spawnCalls("review", 4)+"\n"+spawnCall("review", "Part 5", fifth)+"\nfinish_ok")
+	turnsClaude(t, f.engine, spawnCalls("review", 4)+"\n"+spawnCall("review", "Part 5", fifth)+"\nfinish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

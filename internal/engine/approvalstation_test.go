@@ -91,13 +91,13 @@ func approvalFixture(t *testing.T, gh *approvalGitHub) fixture {
 	approve := station("approve", to("deploy"))
 	approve.WaitsFor = factory.WaitPersonApproval
 	withStations(t, f, station("build", to("approve")), approve, station("deploy", to(factory.End)))
-	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
+	f.engine.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setPR(t, f, 12)
 	gh.state = "open"
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "bob"})
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
-	runOnce(t, f.runner)
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", "bob"})
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
+	runOnce(t, f.engine)
 	return f
 }
 
@@ -133,7 +133,7 @@ func TestCheckWaits_StaysAtAPersonApprovalStationWithoutATrustedApprovalOfTheHea
 			}
 
 			// When the waits are checked
-			checkWaits(t, f.runner)
+			checkWaits(t, f.engine)
 
 			// Then G-1 still waits at approve
 			assertAtApprove(t, f)
@@ -147,15 +147,15 @@ func TestCheckWaits_MovesFromAPersonApprovalStationWithTheApprovedEventOnATruste
 	// Given G-1 waiting at approve after a pass with no reviews, then alice's approval of head abc123, and a subscriber
 	gh := &approvalGitHub{}
 	f := approvalFixture(t, gh)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	assertAtApprove(t, f)
 	gh.review("alice", "APPROVED", "abc123")
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the approved event entry of PR #12 is published and G-1 moved to deploy
 	entry := <-events
@@ -184,7 +184,7 @@ func TestCheckWaits_MovesFromAPersonApprovalStationWhenThePRIsMergedByHand(t *te
 	gh.merge()
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 moved to deploy
 	if d := detail(t, f.store); d.Item.Station != "deploy" || d.WaitFor != "" {
@@ -203,14 +203,14 @@ func TestCheckWaits_KeepsAnAgentStationsApprovalWaitWithAForwardExitWhenATrusted
 	approve.WaitsFor = factory.WaitPersonApproval
 	withStations(t, f, approve, station("deploy", to(factory.End)))
 	setPR(t, f, 12)
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	scriptedClaude(t, f.runner, "finish_ok")
-	runOnce(t, f.runner)
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	scriptedClaude(t, f.engine, "finish_ok")
+	runOnce(t, f.engine)
 	gh.review("alice", "CHANGES_REQUESTED", "abc123")
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at approve rather than moving on to deploy without an approval
 	assertAtApprove(t, f)
@@ -226,10 +226,10 @@ var approvalHolds = map[string]func(t *testing.T, gh *approvalGitHub) fixture{
 		approve.WaitsFor = factory.WaitPersonApproval
 		withStations(t, f, approve, station("deploy", to(factory.End)))
 		setPR(t, f, 12)
-		f.runner.Pulls = githubClient(t, gh)
-		f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-		scriptedClaude(t, f.runner, "finish_ok")
-		runOnce(t, f.runner)
+		f.engine.Pulls = githubClient(t, gh)
+		f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
+		scriptedClaude(t, f.engine, "finish_ok")
+		runOnce(t, f.engine)
 		return f
 	},
 }
@@ -249,7 +249,7 @@ func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenThePRConflictsWith
 			gh.mu.Unlock()
 
 			// When the waits are checked
-			checkWaits(t, f.runner)
+			checkWaits(t, f.engine)
 
 			// Then G-1 still waits at approve, with no run settled or started
 			assertAtApprove(t, f)
@@ -275,7 +275,7 @@ func TestCheckWaits_KeepsAnApprovalWaitPastTheMergeStationWhenATrustedReviewerOp
 			gh.mu.Unlock()
 
 			// When the waits are checked
-			checkWaits(t, f.runner)
+			checkWaits(t, f.engine)
 
 			// Then G-1 still waits at approve rather than moving on to deploy without an approval
 			assertAtApprove(t, f)
@@ -290,11 +290,11 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingOnTheTokensOwnApprovalWhile
 	// token's login cannot be read, and factory-bot then approving head abc123
 	gh := &approvalGitHub{state: "open"}
 	f := approvalFixture(t, gh)
-	f.runner.Trust = listedLoginTrust{}
+	f.engine.Trust = listedLoginTrust{}
 	gh.review("factory-bot", "APPROVED", "abc123")
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)

@@ -131,8 +131,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackWhenTheOpenThreadIsOnTheSecondPa
 	gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
 	gh.setThreadPages(openThreadOnSecondPage())
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then the held run ended with the threads_open event of PR #5 and led back to implement under a second agent
 	want := map[string]any{"event": "threads_open", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}

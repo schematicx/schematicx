@@ -65,7 +65,7 @@ func (g *prGitHub) set(state string, merged bool, status int) {
 }
 
 // waitFixture is G-1 at station review, which waits for pr_merged and leads to deploy, then end; G-1 has PR #12 when
-// withPR is set, and the runner reads the fake GitHub gh and logs into the returned buffer.
+// withPR is set, and the engine reads the fake GitHub gh and logs into the returned buffer.
 func waitFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *bytes.Buffer) {
 	t.Helper()
 	f := newFixture(t, "")
@@ -76,9 +76,9 @@ func waitFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *bytes.Buffe
 		setPR(t, f, 12)
 	}
 	gh.set("open", false, 0)
-	f.runner.Pulls = githubClient(t, gh)
+	f.engine.Pulls = githubClient(t, gh)
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	return f, &logs
 }
 
@@ -106,8 +106,8 @@ func setPR(t *testing.T, f fixture, number int) {
 // finishHeld runs G-1's agent at review, which finishes, so G-1 is held there.
 func finishHeld(t *testing.T, f fixture) {
 	t.Helper()
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 }
@@ -139,11 +139,11 @@ func TestRunOnce_HoldsTheWorkItemAtAPRMergedStationWhenItsAgentFinishes(t *testi
 	f, _ := waitFixture(t, &prGitHub{}, true)
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, nil)
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
-	// When the runner runs once
+	// When the engine runs once
 	finishHeld(t, f)
 
 	// Then G-1 stays at review with its run done and waiting, no label changed, and the done entry was published
@@ -174,7 +174,7 @@ func TestCheckWaits_KeepsWaitingWhileThePRIsOpen(t *testing.T) {
 	finishHeld(t, f)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 is still held at review
 	assertHeld(t, f)
@@ -188,7 +188,7 @@ func TestCheckWaits_RecordsThePRsTitleAndChangedLinesAsGitHubGivesThem(t *testin
 	finishHeld(t, f)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1's PR has the title and the line counts GitHub gave
 	pr := detail(t, f.store).PR
@@ -205,16 +205,16 @@ func TestCheckWaits_PublishesTheMergedEventThenMovesToTheExitWithAQueuedRun(t *t
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)
 	finishHeld(t, f)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.set("closed", true, 0)
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, nil)
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the merged event entry of PR #12 is published, then the move to deploy at a higher seq; G-1 is at deploy
 	// with a queued run there, and its label moved from review to deploy
@@ -255,7 +255,7 @@ func TestCheckWaits_KeepsWaitingOnAPRClosedWithoutMergingAndLogsEachPass(t *test
 
 	// When the waits are checked three times
 	for range 3 {
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 	}
 
 	// Then G-1 is still held at review, and each pass logged the closed PR with the work item
@@ -278,10 +278,10 @@ func TestCheckWaits_KeepsWaitingWhenGitHubFailsAndSettlesOnTheNextPass(t *testin
 	gh.set("closed", true, http.StatusInternalServerError)
 
 	// When the waits are checked, then GitHub answers again and they are checked once more
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	heldAfterFailure := detail(t, f.store).Item.Station
 	gh.set("closed", true, 0)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the failing pass left G-1 at review and logged it, and the next moved it to deploy
 	if heldAfterFailure != "review" || !strings.Contains(logs.String(), "work_item=G-1") {
@@ -295,21 +295,21 @@ func TestCheckWaits_KeepsWaitingWhenGitHubFailsAndSettlesOnTheNextPass(t *testin
 func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 held at review by one runner, and its PR #12 merged
+	// Given G-1 held at review by one engine, and its PR #12 merged
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
 
-	// When a new runner on a newly opened store of the same database recovers and checks the waits once
+	// When a new engine on a newly opened store of the same database recovers and checks the waits once
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: githubClient(t, gh),
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand, Pulls: githubClient(t, gh),
 		Remote: gitremote.Git{},
 	}
 	if err := restarted.Recover(t.Context()); err != nil {
@@ -333,10 +333,10 @@ func TestFinish_RefusesToLeaveAPRMergedStationWhenTheWorkItemHasNoPR(t *testing.
 	// Given G-1 without a PR at review, which waits for pr_merged, and a claude that calls finish, then gives up
 	f, _ := waitFixture(t, &prGitHub{}, false)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, f.runner, "success.jsonl", "finish '{\"summary\":\"Reviewed.\",\"short\":\"reviewed\"}' '"+out+"'")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "finish '{\"summary\":\"Reviewed.\",\"short\":\"reviewed\"}' '"+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -363,11 +363,11 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 	}
 	withStations(t, f, review)
 	setPR(t, f, 12)
-	scriptedClaude(t, f.runner, `finish '{"outcome":"again","summary":"Again.","short":"again"}'`,
+	scriptedClaude(t, f.engine, `finish '{"outcome":"again","summary":"Again.","short":"again"}'`,
 		`finish '{"outcome":"done","summary":"Done.","short":"done"}'`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -384,22 +384,22 @@ func TestRunOnce_AnExitBackToAPRMergedStationMovesAtOnce(t *testing.T) {
 func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 held at review, its PR #12 merged, and the runner paused
+	// Given G-1 held at review, its PR #12 merged, and the engine paused
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
-	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+	if err := f.engine.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatal(err)
 	}
 
 	// When the waits are checked while paused, then again after Resume
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	heldWhilePaused := detail(t, f.store)
-	if _, err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
+	if _, err := f.engine.Resume(t.Context(), now, "ops", "updated"); err != nil {
 		t.Fatal(err)
 	}
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the paused check left G-1 waiting at review, and the check after resume moved it to deploy
 	if heldWhilePaused.Item.Station != "review" || heldWhilePaused.WaitFor != factory.WaitPRMerged {
@@ -414,21 +414,21 @@ func TestCheckWaits_KeepsAWaitThatIsOverHeldWhilePausedAndSettlesItAfterResume(t
 func TestCheckWaits_KeepsAWaitHeldWhenThePauseComesDuringItsPRRead(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 held at review, its PR #12 merged, and a GitHub that pauses the runner while it answers the PR read
+	// Given G-1 held at review, its PR #12 merged, and a GitHub that pauses the engine while it answers the PR read
 	gh := &prGitHub{}
 	f, _ := waitFixture(t, gh, true)
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
 	gh.whileReading = func() {
-		if _, paused := f.runner.Paused(); !paused {
-			if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+		if _, paused := f.engine.Paused(); !paused {
+			if err := f.engine.Pause(t.Context(), now, "ops", "updating"); err != nil {
 				t.Errorf("Pause: %v", err)
 			}
 		}
 	}
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits at review for its PR to merge
 	if d := detail(t, f.store); d.Item.Station != "review" || d.WaitFor != factory.WaitPRMerged {

@@ -51,17 +51,17 @@ func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictAndRunsTheSt
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
 			approvalsRequiring(t, f, gh, "coderabbit")
-			promptedClaude(t, f.runner, finishWith("done"), finishWith("other"), finishToBuildsNext)
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			promptedClaude(t, f.engine, finishWith("done"), finishWith("other"), finishToBuildsNext)
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 			assertHeldForApprovals(t, f)
 			gh.setPull(pull)
 
-			// When the runner checks the waits and runs G-1's next agent
-			checkWaits(t, f.runner)
+			// When the engine checks the waits and runs G-1's next agent
+			checkWaits(t, f.engine)
 			data := heldAtCheckEvent(t, f)
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -104,8 +104,8 @@ func TestCheckWaits_EndsAHoldForAnOutsideReviewersApprovalAsConflictWhateverItsR
 			gh.setPull(conflictingPull(false, "dirty"))
 			arrange(gh)
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then the held run ended with the conflict event of PR #5
 			if diff := cmp.Diff(conflictAt, heldAtCheckEvent(t, f)); diff != "" {
@@ -125,15 +125,15 @@ func TestCheckWaits_KeepsAHoldForApprovalsOnGitHubWhileMergeabilityIsUnknownAndE
 	finishDoneOnce(t, f)
 	gh.setPull(conflictingPull(nil, "unknown"))
 
-	// When the runner checks the waits, then again once GitHub reports the PR as not mergeable
-	checkWaits(t, f.runner)
+	// When the engine checks the waits, then again once GitHub reports the PR as not mergeable
+	checkWaits(t, f.engine)
 	held, err := f.store.AgentRun(t.Context(), "G", 1, "check", 1)
 	if err != nil {
 		t.Fatalf("read the held run: %v", err)
 	}
 	assertHeldForApprovals(t, f)
 	gh.setPull(conflictingPull(false, "dirty"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the first pass left G-1 held with no event entry, and the second ended the hold as conflict
 	if n := len(held.Entries); n > 0 && held.Entries[n-1].Kind == factory.KindEvent {
@@ -166,15 +166,15 @@ func TestRunOnce_TellsTheAgentAfterAnApprovalsHoldEndedByAConflictAboutTheConfli
 			f := newFixture(t, "")
 			gh := &mergeGitHub{}
 			approvalsRequiring(t, f, gh, "coderabbit")
-			prompts := promptedClaude(t, f.runner, finishWith("done"), finishWith("other"), finishToBuildsNext)
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			prompts := promptedClaude(t, f.engine, finishWith("done"), finishWith("other"), finishToBuildsNext)
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 			tt.end(gh)
-			checkWaits(t, f.runner)
+			checkWaits(t, f.engine)
 
-			// When the runner runs G-1's next agent at check
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs G-1's next agent at check
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -243,15 +243,15 @@ func TestFinish_RefusesTheSameExitAfterAConflictEndedAnApprovalsHoldSoNoSecondHo
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
 	out := filepath.Join(t.TempDir(), "answer")
-	promptedClaude(t, f.runner, finishWith("done"), finishWith("done")+" '"+out+"'\n"+finishWith("other"), finishToBuildsNext)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	promptedClaude(t, f.engine, finishWith("done"), finishWith("done")+" '"+out+"'\n"+finishWith("other"), finishToBuildsNext)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	gh.setPull(conflictingPull(false, "dirty"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
-	// When the runner runs G-1's next agent at check, which finishes with done, then with other
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs G-1's next agent at check, which finishes with done, then with other
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -277,21 +277,21 @@ func TestRetry_TellsTheRetriedAgentAfterAnApprovalsHoldEndedByAConflictAboutTheC
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
-	prompts := promptedClaude(t, f.runner, finishWith("done"), "exit 1", finishWith("other"), finishToBuildsNext)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	prompts := promptedClaude(t, f.engine, finishWith("done"), "exit 1", finishWith("other"), finishToBuildsNext)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	gh.setPull(conflictingPull(false, "dirty"))
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
-	// When the runner runs the retry
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs the retry
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -338,8 +338,8 @@ func TestCheckWaits_MovesFromAPersonApprovalWaitStationWhosePersonApprovedWhileT
 	gh.conflicting = true
 	gh.mu.Unlock()
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 moved on to deploy
 	if d := detail(t, f.store); d.Item.Station != "deploy" {
@@ -356,30 +356,30 @@ func TestRetry_TellsTheRetriedAgentAboutTheConflictAfterItsRunHeldForAReplyAndIt
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
-	stations := f.runner.Definition.Current().Factories[0].Stations
+	stations := f.engine.Definition.Current().Factories[0].Stations
 	stations[0].WaitsFor = factory.WaitPersonReply
-	prompts := promptedClaude(t, f.runner, finishWith("done"), finishWith("other"), "exit 1", finishWith("other"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	prompts := promptedClaude(t, f.engine, finishWith("done"), finishWith("other"), "exit 1", finishWith("other"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	gh.setPull(conflictingPull(false, "dirty"))
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	gh.mu.Lock()
 	gh.threads = aliceThread
 	gh.mu.Unlock()
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
-	// When the runner runs the retry
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs the retry
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -401,8 +401,8 @@ func TestFinish_HoldsForRunningChecksAnExitRequiringThemAndAnOutsideReviewersApp
 	f := newFixture(t, "")
 	gh := &mergeGitHub{checkRuns: [][]map[string]any{{checkRun("build", "in_progress", "")}}}
 	githubRequiring(t, f, factory.Requires{ChecksPassed: true, Approved: []string{"coderabbit"}}, gh)
-	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
 	gh.setPull(conflictingPull(false, "dirty"))
 
 	// When G-1's agent finishes with done

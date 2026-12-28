@@ -65,17 +65,17 @@ func ghIssue(number int, title string, pullRequest bool) map[string]any {
 func listIssuesRun(t *testing.T, gh *issuesGitHub, args string) (toolAnswer, *factory.Run) {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "list_issues"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Issues = github.IssueTracker{
+	f.engine.Issues = github.IssueTracker{
 		Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")},
 	}
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, f.runner, `tool list_issues '`+args+`' '`+out+`'`)
+	fakeClaude(t, f.engine, `tool list_issues '`+args+`' '`+out+`'`)
 
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -229,13 +229,13 @@ func TestRunOnce_GivesClaudeListIssuesOnlyWhenTheStationListsIt(t *testing.T) {
 			// Given a station that lists list_issues or not, and a claude that records how it was run
 			f := newFixture(t, "")
 			if tt.listed {
-				station := &f.runner.Definition.Current().Factories[0].Stations[0]
+				station := &f.engine.Definition.Current().Factories[0].Stations[0]
 				station.Tools = append(station.Tools, factory.Tool{Name: "list_issues"})
 			}
-			called := recordClaude(t, f.runner)
+			called := recordClaude(t, f.engine)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -256,14 +256,14 @@ func TestListIssues_IsNotOfferedAtAStationThatDoesNotListIt(t *testing.T) {
 	gh := &issuesGitHub{}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Issues = github.IssueTracker{
+	f.engine.Issues = github.IssueTracker{
 		Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")},
 	}
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, f.runner, `tool list_issues '{}' '`+out+`'`)
+	fakeClaude(t, f.engine, `tool list_issues '{}' '`+out+`'`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

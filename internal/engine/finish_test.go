@@ -32,13 +32,13 @@ func fakeClaudeHeader(t *testing.T) string {
 	return fakeclaude.Header(t)
 }
 
-// serveMCP serves runner's MCP endpoints with the real router and points runner's Listen at it.
-func serveMCP(t *testing.T, s *sqlite.Store, runner *engine.Engine) {
+// serveMCP serves eng's MCP endpoints with the real router and points eng's Listen at it.
+func serveMCP(t *testing.T, s *sqlite.Store, eng *engine.Engine) {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
-	runner.Listen = server.Listener.Addr().String()
+	eng.Listen = server.Listener.Addr().String()
 	server.Config.Handler = httpapi.New(slog.New(slog.NewTextHandler(io.Discard, nil)), s, &engine.Events{},
-		runner.Listen, 30, func() time.Time { return now }, httpapi.WorkItems{}, runner, runner, runner)
+		eng.Listen, 30, func() time.Time { return now }, httpapi.WorkItems{}, eng, eng, eng)
 	server.Start()
 	t.Cleanup(server.Close)
 }
@@ -80,11 +80,11 @@ func TestRunOnce_EndsTheRunDoneWithWhatTheAgentHandedInThroughFinish(t *testing.
 
 	// Given a claude that calls finish with a summary ending in its own Next line, then prints the successful stream
 	f := newFixture(t, "")
-	fakeClaudeStream(t, f.runner, "success.jsonl",
+	fakeClaudeStream(t, f.engine, "success.jsonl",
 		`finish '{"summary":"Labelled the save button.\nNext: review it","short":"labelled the button"}'`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -106,11 +106,11 @@ func TestRunOnce_KeepsASummaryLineThatOnlyContainsNextAndAddsTheNextLine(t *test
 
 	// Given a claude that calls finish with a summary whose last line has "Next:" inside it
 	f := newFixture(t, "")
-	fakeClaudeStream(t, f.runner, "success.jsonl",
+	fakeClaudeStream(t, f.engine, "success.jsonl",
 		`finish '{"summary":"Updated Next: the button now works","short":"labelled the button"}'`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -150,10 +150,10 @@ func TestFinish_RefusesWithAnErrorResultThatLeavesTheRunRunning(t *testing.T) {
 			// Given a claude that calls finish with the case's arguments, then finishes properly
 			f := newFixture(t, "")
 			out := filepath.Join(t.TempDir(), "answer")
-			fakeClaudeStream(t, f.runner, "success.jsonl", "finish '"+tt.args+"' '"+out+"'\nfinish_ok")
+			fakeClaudeStream(t, f.engine, "success.jsonl", "finish '"+tt.args+"' '"+out+"'\nfinish_ok")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -175,10 +175,10 @@ func TestFinish_AcceptsAShortOf40Characters(t *testing.T) {
 	// Given a claude that calls finish with a short of 40 characters
 	f := newFixture(t, "")
 	short := strings.Repeat("a", 40)
-	fakeClaudeStream(t, f.runner, "success.jsonl", `finish '{"summary":"Labelled it.","short":"`+short+`"}'`)
+	fakeClaudeStream(t, f.engine, "success.jsonl", `finish '{"summary":"Labelled it.","short":"`+short+`"}'`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -194,10 +194,10 @@ func TestFinish_AToolCallAfterASuccessfulFinishAnswersThatTheRunHasEnded(t *test
 	// Given a claude that calls finish, then calls it again with another short
 	f := newFixture(t, "")
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, f.runner, "finish_ok\nfinish '"+`{"summary":"Again.","short":"again"}`+"' '"+out+"'")
+	fakeClaude(t, f.engine, "finish_ok\nfinish '"+`{"summary":"Again.","short":"again"}`+"' '"+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -217,8 +217,8 @@ func TestFinish_TheTokenOfAnEndedRunAnswers404(t *testing.T) {
 	// Given a claude that notes its MCP config and calls finish, run to its end
 	f := newFixture(t, "")
 	configFile := filepath.Join(t.TempDir(), "mcp-config")
-	fakeClaude(t, f.runner, `printf '%s' "$mcp_config" > '`+configFile+`'`)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, `printf '%s' "$mcp_config" > '`+configFile+`'`)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	config, err := os.ReadFile(configFile)
@@ -245,10 +245,10 @@ func TestRunOnce_FailsTheRunWhenClaudeEndsAfterAResultWithoutCallingFinish(t *te
 
 	// Given a claude that prints the successful stream and exits 0 without calling finish
 	f := newFixture(t, "")
-	fakeClaudeStream(t, f.runner, "success.jsonl", "")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -264,12 +264,12 @@ func TestRunOnce_StopsAClaudeThatHangsAfterFinishAndEndsTheRunDone(t *testing.T)
 
 	// Given a finish grace of 100ms and a claude that calls finish, prints the successful stream and then hangs
 	f := newFixture(t, "")
-	f.runner.FinishGrace = 100 * time.Millisecond
-	fakeClaudeScript(t, f.runner, "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'\nexec sleep 30")
+	f.engine.FinishGrace = 100 * time.Millisecond
+	fakeClaudeScript(t, f.engine, "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'\nexec sleep 30")
 
-	// When the runner runs once
+	// When the engine runs once
 	done := make(chan error, 1)
-	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -290,10 +290,10 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 
 	// Given a station whose next is end, and a claude that records how it was run
 	f := newFixture(t, "")
-	called := recordClaude(t, f.runner)
+	called := recordClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -307,7 +307,7 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 
 // withOutcomes makes f's implement station lead to end on approve and back to implement on rework.
 func withOutcomes(f fixture) {
-	f.runner.Definition.Current().Factories[0].Stations[0].Next = factory.Next{
+	f.engine.Definition.Current().Factories[0].Stations[0].Next = factory.Next{
 		Outcomes: map[string]string{"rework": "implement", "approve": factory.End},
 	}
 }
@@ -322,11 +322,11 @@ func TestFinish_MatchesAnOutcomeIgnoringCaseQuotesBackticksAndTrailingPunctuatio
 			// Given a station with outcomes and a claude that finishes with the case's spelling of approve
 			f := newFixture(t, "")
 			withOutcomes(f)
-			fakeClaudeStream(t, f.runner, "success.jsonl",
+			fakeClaudeStream(t, f.engine, "success.jsonl",
 				`finish '{"outcome":"`+outcome+`","summary":"Looked it over.","short":"approved it"}'`)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -345,10 +345,10 @@ func TestFinish_ARunWithAValidOutcomeEndsDoneHoldingTheOutcomeAndItsExitStation(
 	// Given a station with outcomes and a claude that finishes with the outcome approve
 	f := newFixture(t, "")
 	withOutcomes(f)
-	fakeClaudeStream(t, f.runner, "success.jsonl", approveFinish)
+	fakeClaudeStream(t, f.engine, "success.jsonl", approveFinish)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -378,11 +378,11 @@ func TestFinish_RefusesAnInvalidOutcomeListingEveryOutcomeAndTheTriesLeft(t *tes
 			withOutcomes(f)
 			dir := t.TempDir()
 			first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
-			fakeClaudeStream(t, f.runner, "success.jsonl",
+			fakeClaudeStream(t, f.engine, "success.jsonl",
 				"finish '"+tt.args+"' '"+first+"'\nfinish '"+tt.args+"' '"+second+"'\n"+approveFinish)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -409,15 +409,15 @@ func TestFinish_TheThirdInvalidOutcomeFailsTheRunWithNoValidOutcome(t *testing.T
 	// Given a station with outcomes, a subscriber to G-1, and a claude that finishes three times with an unknown outcome
 	f := newFixture(t, "")
 	withOutcomes(f)
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 	third := filepath.Join(t.TempDir(), "third")
 	wrong := `finish '{"outcome":"ship","summary":"Looked it over.","short":"approved it"}'`
-	fakeClaudeStream(t, f.runner, "success.jsonl", wrong+"\n"+wrong+"\n"+wrong+" '"+third+"'")
+	fakeClaudeStream(t, f.engine, "success.jsonl", wrong+"\n"+wrong+"\n"+wrong+" '"+third+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -447,10 +447,10 @@ func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeA
 	// Given a station with outcomes approve and rework, and a claude that records how it was run
 	f := newFixture(t, "")
 	withOutcomes(f)
-	starts := countingClaude(t, f.runner, "cat '"+testdataPath(t, "success.jsonl")+"'", "")
+	starts := countingClaude(t, f.engine, "cat '"+testdataPath(t, "success.jsonl")+"'", "")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -483,11 +483,11 @@ func TestFinish_RefusesAnExitToAFullStationWhileAnotherExitIsOpen(t *testing.T) 
 		station("review", factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
 		station("merge", to(factory.End)))
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, "finish_ok", `finish '{"outcome":"changes","summary":"Did it.","short":"did it"}' '`+out+"'\n"+
+	scriptedClaude(t, f.engine, "finish_ok", `finish '{"outcome":"changes","summary":"Did it.","short":"did it"}' '`+out+"'\n"+
 		finishWith("pass"), "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -514,10 +514,10 @@ func TestFinish_FailsTheRunWithLimitReachedWhenEveryExitIsFull(t *testing.T) {
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 1), station("review", to("build")))
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, "finish_ok", `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.engine, "finish_ok", `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -539,16 +539,16 @@ func TestRetry_GivesTheStationWhoseLimitFailedTheRunAFreshAllowance(t *testing.T
 	// Given G-1 whose review run failed with "Build limit reached" at build (max_visits 1) → review → build
 	f := newFixture(t, "")
 	withStations(t, f, limitedBuild(to("review"), 1), station("review", to("build")))
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok", "exit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok", "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
 	// When retrying G-1 and running once
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -574,11 +574,11 @@ func TestFinish_NeverRefusesAStationWithoutMaxVisits(t *testing.T) {
 		station("review", factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "build"}}),
 		station("merge", to(factory.End)))
 	changes := finishWith("changes")
-	scriptedClaude(t, f.runner, "finish_ok", changes, "finish_ok", changes, "finish_ok", changes, "finish_ok",
+	scriptedClaude(t, f.engine, "finish_ok", changes, "finish_ok", changes, "finish_ok", changes, "finish_ok",
 		finishWith("pass"), "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

@@ -23,7 +23,7 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 	// Given a station with a time limit of 500ms, a post-checkout hook that starts a child sleep and then sleeps
 	// itself, and a claude that counts its calls
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = 500 * time.Millisecond
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 500 * time.Millisecond
 	pidFile := filepath.Join(t.TempDir(), "child")
 	hook := "#!/bin/sh\nsleep 30 & echo $! > '" + pidFile + "'\nsleep 30\n"
 	hooks := filepath.Join(f.clone, ".git", "hooks")
@@ -31,11 +31,11 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
 	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
 	calls := filepath.Join(t.TempDir(), "calls")
-	fakeClaude(t, f.runner, "echo call >> '"+calls+"'")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
 
-	// When the runner runs once
+	// When the engine runs once
 	done := make(chan error, 1)
-	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -70,7 +70,7 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 func TestRunOnce_EndsTheRunDoneWhenRemovingTheWorktreeHangsPastItsLimit(t *testing.T) {
 	// Given a worktree remove limit of 500ms, a git that hangs on worktree remove and a claude that succeeds
 	f := newFixture(t, "")
-	f.runner.WorktreeRemoveLimit = 500 * time.Millisecond
+	f.engine.WorktreeRemoveLimit = 500 * time.Millisecond
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -80,11 +80,11 @@ func TestRunOnce_EndsTheRunDoneWhenRemovingTheWorktreeHangsPastItsLimit(t *testi
 		"exec '" + realGit + "' \"$@\"\n"
 	fakeclaude.WriteExecutable(t, filepath.Join(dir, "git"), wrapper)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs once
+	// When the engine runs once
 	done := make(chan error, 1)
-	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -128,8 +128,8 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 	// Given G-1 whose first run failed on a post-checkout hook that exits 1
 	f := newFixture(t, "")
 	flag := failingPostCheckoutHook(t, f)
-	fakeClaude(t, f.runner, "true")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, "true")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	failed := detail(t, f.store)
@@ -140,10 +140,10 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 	if err := os.Remove(flag); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.runner.Retry(t.Context(), "g", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "g", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 
@@ -175,10 +175,10 @@ func TestRunOnce_KeepsABranchThatExistedBeforeAFailedAdd(t *testing.T) {
 	theirs := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
 	gitIn(t, f.clone, "checkout", "--quiet", "-")
 	failingPostCheckoutHook(t, f)
-	fakeClaude(t, f.runner, "true")
+	fakeClaude(t, f.engine, "true")
 
-	// When the runner runs G-1's first run
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs G-1's first run
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -203,10 +203,10 @@ func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
 	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, f.runner, "true")
+	fakeClaude(t, f.engine, "true")
 
-	// When the runner runs G-1, whose worktree add refuses the occupied path
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs G-1, whose worktree add refuses the occupied path
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -234,10 +234,10 @@ func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T
 	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	waitingSpawner(t, f.runner, "finish_ok")
+	waitingSpawner(t, f.engine, "finish_ok")
 
-	// When the runner runs the review, whose checkout add refuses the occupied path
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs the review, whose checkout add refuses the occupied path
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -265,10 +265,10 @@ func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *te
 	if err := os.WriteFile(stale, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs G-1
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs G-1
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -294,10 +294,10 @@ func TestRunOnce_KeepsAFileThatIsAtTheWorktreePath(t *testing.T) {
 	if err := os.WriteFile(file, []byte("notes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, f.runner, "true")
+	fakeClaude(t, f.engine, "true")
 
-	// When the runner runs G-1
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs G-1
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -324,17 +324,17 @@ func TestRetry_EndsDoneAfterRecordingTheNewBranchFailedOnce(t *testing.T) {
 			return fs.Store.MarkBranchMade(ctx, runID)
 		}
 	})
-	fakeClaude(t, f.runner, "")
-	if err := f.runner.RunOnce(t.Context()); err == nil {
+	fakeClaude(t, f.engine, "")
+	if err := f.engine.RunOnce(t.Context()); err == nil {
 		t.Fatal("first RunOnce = nil, want the store failure")
 	}
 	failed := detail(t, f.store)
 
 	// When G-1 is retried and run once more
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 
@@ -356,8 +356,8 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 		t.Fatal(err)
 	}
 	flag := failingPostCheckoutHook(t, f)
-	fakeClaude(t, f.runner, "")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, "")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	failed := detail(t, f.store)
@@ -366,10 +366,10 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 	if err := os.Remove(flag); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 
@@ -389,15 +389,15 @@ func TestRunOnce_StopsABackgroundProcessTheAgentLeftBehind(t *testing.T) {
 	f := newFixture(t, "")
 	outside := t.TempDir()
 	pidFile := filepath.Join(outside, "child")
-	fakeClaude(t, f.runner, "(cd '"+outside+"' && exec sleep 300 >/dev/null 2>&1) & echo $! > '"+pidFile+"'")
+	fakeClaude(t, f.engine, "(cd '"+outside+"' && exec sleep 300 >/dev/null 2>&1) & echo $! > '"+pidFile+"'")
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(pidFile); err == nil {
 			_ = exec.CommandContext(context.Background(), "kill", "-9", strings.TrimSpace(string(pid))).Run()
 		}
 	})
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

@@ -17,13 +17,13 @@ import (
 func answerThreadAsAltairFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 	t.Helper()
 	f := answerThreadFixture(t, gh)
-	f.runner.Definition.Current().Factories[0].Stations[0].PostsAs = "altair"
+	f.engine.Definition.Current().Factories[0].Stations[0].PostsAs = "altair"
 	if gh.viewers == nil {
 		gh.viewers = map[string]string{"Bearer altair-token": "altair"}
 	}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Posters = map[string]engine.Identity{
+	f.engine.Posters = map[string]engine.Identity{
 		"altair": &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("altair-token")},
 	}
 	return f
@@ -105,7 +105,7 @@ func TestAnswerThread_RefusesWhenTheIdentityTheStationPostsAsIsNotSetUp(t *testi
 	// Given a station posting as vega, an identity that is not set up, whose PR #12 has the thread PRRT_1
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadAsAltairFixture(t, gh)
-	f.runner.Definition.Current().Factories[0].Stations[0].PostsAs = "vega"
+	f.engine.Definition.Current().Factories[0].Stations[0].PostsAs = "vega"
 	setPR(t, f, 12)
 
 	// When the agent answers PRRT_1
@@ -126,7 +126,7 @@ func TestAnswerThread_RefusesToPostAsAnIdentityBeforeTheIdentitiesLoginsAreCheck
 	// Given a station posting as altair whose PR #12 has the thread PRRT_1, while the identities' logins are not checked
 	gh := newAnswerThreadGitHub("open", false)
 	f := answerThreadAsAltairFixture(t, gh)
-	f.runner.PostersChecked = func() bool { return false }
+	f.engine.PostersChecked = func() bool { return false }
 	setPR(t, f, 12)
 
 	// When the agent answers PRRT_1
@@ -161,7 +161,7 @@ func answerThreadAsSwitchingAltairFixture(t *testing.T, gh *answerThreadGitHub) 
 	if login, err := client.Login(t.Context()); err != nil || login != "altair" {
 		t.Fatalf("Login = %q, %v; want altair", login, err)
 	}
-	f.runner.Posters = map[string]engine.Identity{"altair": client}
+	f.engine.Posters = map[string]engine.Identity{"altair": client}
 	return f, tokens
 }
 
@@ -198,7 +198,7 @@ func TestAnswerThread_AnswersAndResolvesOnceTheIdentitysTokenIsItsLoginsAgain(t 
 	gh := newAnswerThreadGitHub("open", false)
 	f, tokens := answerThreadAsSwitchingAltairFixture(t, gh)
 	tokens.set("other-token")
-	if err := f.runner.Posters["altair"].CreateComment(t.Context(), "acme/widgets", 12, "Hi"); err == nil {
+	if err := f.engine.Posters["altair"].CreateComment(t.Context(), "acme/widgets", 12, "Hi"); err == nil {
 		t.Fatal("CreateComment with app-b's token succeeded, want it refused")
 	}
 	tokens.set("altair-token")

@@ -25,16 +25,16 @@ const sessionOfSuccess = "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"
 
 // withAskPerson makes f's implement station list ask_person.
 func withAskPerson(f fixture) {
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "ask_person"})
 }
 
 // askingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, runs script and then
 // prints that stream's result line.
-func askingClaude(t *testing.T, runner *engine.Engine, script string) {
+func askingClaude(t *testing.T, eng *engine.Engine, script string) {
 	t.Helper()
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, runner, "sed -n 1p '"+stream+"'\n"+script+"\nsed -n 3p '"+stream+"'")
+	fakeClaudeScript(t, eng, "sed -n 1p '"+stream+"'\n"+script+"\nsed -n 3p '"+stream+"'")
 }
 
 func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *testing.T) {
@@ -44,7 +44,7 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 	// prints its init line and asks the person
 	f := newFixture(t, "")
 	withAskPerson(f)
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
@@ -57,10 +57,10 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 		t.Fatalf("insert work item: %v", err)
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
-	askingClaude(t, f.runner, "echo call >> '"+calls+"'\ntool ask_person '"+`{"question":"Which colour should it be?"}`+"'")
+	askingClaude(t, f.engine, "echo call >> '"+calls+"'\ntool ask_person '"+`{"question":"Which colour should it be?"}`+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -100,10 +100,10 @@ func TestAskPerson_KeepsTheWorktreeOfTheWaitingRun(t *testing.T) {
 	// Given a station listing ask_person and a claude that leaves a file in its worktree and asks the person
 	f := newFixture(t, "")
 	withAskPerson(f)
-	askingClaude(t, f.runner, "echo draft > notes.txt\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
+	askingClaude(t, f.engine, "echo draft > notes.txt\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -121,10 +121,10 @@ func TestAskPerson_RefusesABlankQuestionAndLeavesTheRunRunning(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, f.runner, "tool ask_person '"+`{"question":"  "}`+"' '"+out+"'")
+	fakeClaude(t, f.engine, "tool ask_person '"+`{"question":"  "}`+"' '"+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -145,10 +145,10 @@ func TestAskPerson_CutsAQuestionOver4000CharactersThere(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	question := strings.Repeat("ä", 5000)
-	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"`+question+`"}`+"'")
+	askingClaude(t, f.engine, "tool ask_person '"+`{"question":"`+question+`"}`+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -192,12 +192,12 @@ func TestAskPerson_ASecondAskInTheSameTurnAnswersThatTheAgentAlreadyAsked(t *tes
 		}
 	})
 	withAskPerson(f)
-	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"First?"}`+"' &\n"+
+	askingClaude(t, f.engine, "tool ask_person '"+`{"question":"First?"}`+"' &\n"+
 		"while [ ! -e '"+parking+"' ]; do sleep 0.01; done\n"+
 		"tool ask_person '"+`{"question":"Second?"}`+"' '"+out+"'\nwait")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -218,11 +218,11 @@ func TestAskPerson_AnAskAfterTheFirstHasParkedTheRunAnswersThatTheAgentAlreadyAs
 	f := newFixture(t, "")
 	withAskPerson(f)
 	out := filepath.Join(t.TempDir(), "answer")
-	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
+	askingClaude(t, f.engine, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
 		"tool ask_person '"+`{"question":"Second?"}`+"' '"+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -243,11 +243,11 @@ func TestAskPerson_AnotherToolCalledInTheTurnAfterTheAskAnswersThatTheRunHasEnde
 	f := newFixture(t, "")
 	withAskPerson(f)
 	out := filepath.Join(t.TempDir(), "answer")
-	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
+	askingClaude(t, f.engine, "tool ask_person '"+`{"question":"First?"}`+"'\n"+
 		"tool finish '"+fakeclaude.OKFinishArgs+"' '"+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -268,8 +268,8 @@ func TestAskPerson_TheTokenOfAWaitingRunAnswers404(t *testing.T) {
 	f := newFixture(t, "")
 	withAskPerson(f)
 	configFile := filepath.Join(t.TempDir(), "mcp-config")
-	askingClaude(t, f.runner, `printf '%s' "$mcp_config" > '`+configFile+"'\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	askingClaude(t, f.engine, `printf '%s' "$mcp_config" > '`+configFile+"'\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	config, err := os.ReadFile(configFile)
@@ -316,15 +316,15 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 	})
 	dbPath = f.dbPath
 	withAskPerson(f)
-	stations := &f.runner.Definition.Current().Factories[0].Stations
+	stations := &f.engine.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, factory.Station{
 		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: factory.End},
 	})
 	out := filepath.Join(t.TempDir(), "answer")
-	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"Which colour?"}`+"' '"+out+"'")
+	askingClaude(t, f.engine, "tool ask_person '"+`{"question":"Which colour?"}`+"' '"+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -345,10 +345,10 @@ func TestRunOnce_RunsAStationThatListsAskPerson(t *testing.T) {
 	// Given a station listing ask_person and a claude that calls finish
 	f := newFixture(t, "")
 	withAskPerson(f)
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -365,23 +365,23 @@ func TestActiveRuns_KeepsARunParkedByAskPersonUntilItsClaudeExits(t *testing.T) 
 	f := newFixture(t, "")
 	withAskPerson(f)
 	gate := newPauseGate(t)
-	askingClaude(t, f.runner, "tool ask_person '"+`{"question":"Which colour?"}`+"'\n"+gate.script())
+	askingClaude(t, f.engine, "tool ask_person '"+`{"question":"Which colour?"}`+"'\n"+gate.script())
 	ran := make(chan error, 1)
-	go func() { ran <- f.runner.RunOnce(t.Context()) }()
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
 
 	// When its run has been parked, then claude exits
 	if _, err := os.ReadFile(gate.started); err != nil {
 		t.Fatalf("wait for the agent: %v", err)
 	}
 	parked := detail(t, f.store).Run
-	activeWhileParked := f.runner.ActiveRuns()
+	activeWhileParked := f.engine.ActiveRuns()
 	if err := os.WriteFile(gate.proceed, []byte("go\n"), 0o600); err != nil {
 		t.Fatalf("let the agent go on: %v", err)
 	}
 	if err := <-ran; err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	activeAfterExit := f.runner.ActiveRuns()
+	activeAfterExit := f.engine.ActiveRuns()
 
 	// Then the parked run waits and is active until claude exits, and no run is active after
 	if parked.Status != factory.RunWaiting {

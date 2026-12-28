@@ -23,8 +23,8 @@ const coderabbitLogin = "coderabbitai[bot]"
 func approvalsRequiring(t *testing.T, f fixture, gh *mergeGitHub, approved ...string) {
 	t.Helper()
 	githubRequiring(t, f, factory.Requires{Approved: approved}, gh)
-	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "altair-bot", coderabbitLogin}).
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", "altair-bot", coderabbitLogin}).
 		WithIdentityLogins("altair-bot")
 }
 
@@ -53,13 +53,13 @@ func TestFinish_HoldsTheWorkItemWhileAnOutsideReviewersApprovalIsMissingThenGoes
 	if !strings.Contains(answer.Content[0].Text, "coderabbit has not approved") {
 		t.Errorf("answer = %+v, want it to name coderabbit's missing approval", answer)
 	}
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	assertHeldForApprovals(t, f)
 
-	// When coderabbit approves, the runner checks the waits and runs G-1's next agent, which finishes with done
+	// When coderabbit approves, the engine checks the waits and runs G-1's next agent, which finishes with done
 	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -73,23 +73,23 @@ func TestFinish_HoldsTheWorkItemWhileAnOutsideReviewersApprovalIsMissingThenGoes
 func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 held at check by one runner for coderabbit's approval its done requires, which coderabbit then gave
+	// Given G-1 held at check by one engine for coderabbit's approval its done requires, which coderabbit then gave
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
 	finishDoneOnce(t, f)
 	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
 
-	// When a new runner on a newly opened store of the same database recovers and checks the waits once
+	// When a new engine on a newly opened store of the same database recovers and checks the waits once
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: f.runner.Pulls,
-		Trust: f.runner.Trust, OutsideReviewers: f.runner.OutsideReviewers,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand, Pulls: f.engine.Pulls,
+		Trust: f.engine.Trust, OutsideReviewers: f.engine.OutsideReviewers,
 		Remote: gitremote.Git{},
 	}
 	if err := restarted.Recover(t.Context()); err != nil {
@@ -113,9 +113,9 @@ func TestCheckWaits_RunsTheStationsAgentAgainWhenAnOutsideReviewerRequestsChange
 	approvalsRequiring(t, f, gh, "coderabbit")
 	finishDoneOnce(t, f)
 
-	// When coderabbit requests changes on the head and the runner checks the waits
+	// When coderabbit requests changes on the head and the engine checks the waits
 	gh.setReviews(ghReview(coderabbitLogin, "CHANGES_REQUESTED", "abc"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 is back at check with a queued run of its agent
 	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunQueued}}
@@ -133,9 +133,9 @@ func TestCheckWaits_KeepsTheHoldWhileAnOutsideReviewersChangesAreOnAnOlderCommit
 	approvalsRequiring(t, f, gh, "coderabbit")
 	finishDoneOnce(t, f)
 
-	// When coderabbit's latest review requests changes on an older commit and the runner checks the waits
+	// When coderabbit's latest review requests changes on an older commit and the engine checks the waits
 	gh.setReviews(ghReview(coderabbitLogin, "CHANGES_REQUESTED", "old1"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 is still held, with no agent queued
 	assertHeldForApprovals(t, f)
@@ -171,13 +171,13 @@ func TestFinish_CountsNoOutsideReviewersApprovalGitHubDismissedUntilItApprovesAg
 	approvalsRequiring(t, f, gh, "coderabbit")
 	gh.setReviews(ghReview(coderabbitLogin, "DISMISSED", "abc"))
 	finishDoneOnce(t, f)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	assertHeldForApprovals(t, f)
 
-	// When coderabbit approves again, the runner checks the waits and runs G-1's next agent, which finishes with done
+	// When coderabbit approves again, the engine checks the waits and runs G-1's next agent, which finishes with done
 	gh.setReviews(ghReview(coderabbitLogin, "DISMISSED", "abc"), ghReview(coderabbitLogin, "APPROVED", "abc"))
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -239,18 +239,18 @@ func TestCheckWaits_RunsTheStationsAgentOnceMoreAndLetsItLeaveWhenAPersonMergesT
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "coderabbit")
 	finishDoneOnce(t, f)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	assertHeldForApprovals(t, f)
 
-	// When a person merges PR #5, the runner checks the waits and runs G-1's next agent, which finishes with done,
+	// When a person merges PR #5, the engine checks the waits and runs G-1's next agent, which finishes with done,
 	// and then checks the waits and runs once more
 	gh.setPull(mergePull(branch, "closed", true))
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -328,13 +328,13 @@ func TestCheckWaits_KeepsTheHoldWhileAPersonsApprovalIsOfAnEarlierCommitThenEnds
 	gh.setPull(pullAtNewHead("open", false))
 	gh.setReviews(ghReview("alice", "APPROVED", "old"))
 	finishDoneOnce(t, f)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	assertHeldForApprovals(t, f)
 
-	// When alice approves new, the runner checks the waits and runs G-1's next agent, which finishes with done
+	// When alice approves new, the engine checks the waits and runs G-1's next agent, which finishes with done
 	gh.setReviews(ghReview("alice", "APPROVED", "old"), ghReview("alice", "APPROVED", "new"))
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -355,13 +355,13 @@ func TestCheckWaits_LetsTheWorkItemGoOnWhenAPersonMergesThePRTheyApprovedOnlyAnE
 	gh.setPull(pullAtNewHead("open", false))
 	gh.setReviews(ghReview("alice", "APPROVED", "old"))
 	finishDoneOnce(t, f)
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	assertHeldForApprovals(t, f)
 
-	// When a person merges PR #5, the runner checks the waits and runs G-1's next agent, which finishes with done
+	// When a person merges PR #5, the engine checks the waits and runs G-1's next agent, which finishes with done
 	gh.setPull(pullAtNewHead("closed", true))
-	checkWaits(t, f.runner)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	checkWaits(t, f.engine)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -383,7 +383,7 @@ func TestFinish_SaysAPersonsApprovalIsOnAnEarlierCommitWhileAnotherPersonRequest
 	f := newFixture(t, "")
 	gh := &mergeGitHub{}
 	approvalsRequiring(t, f, gh, "person")
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "bob"})
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", "bob"})
 	gh.setPull(pullAtNewHead("open", false))
 	gh.setReviews(ghReview("alice", "APPROVED", "old"), ghReview("bob", "CHANGES_REQUESTED", "old"))
 

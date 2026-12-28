@@ -31,11 +31,11 @@ func answerThreadAsAppFixture(t *testing.T, gh *answerThreadGitHub) fixture {
 	t.Helper()
 	gh.setViewer(appLogin)
 	f := answerThreadFixture(t, gh)
-	client, ok := f.runner.Pulls.(*github.Client)
+	client, ok := f.engine.Pulls.(*github.Client)
 	if !ok {
-		t.Fatalf("Pulls is %T, want *github.Client", f.runner.Pulls)
+		t.Fatalf("Pulls is %T, want *github.Client", f.engine.Pulls)
 	}
-	f.runner.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
+	f.engine.Trust = github.NewTokenTrust(t.Context(), client, []string{"alice"})
 	return f
 }
 
@@ -110,7 +110,7 @@ func TestReadPR_ShowsAThreadStartedByAnIdentityThatIsAnApp(t *testing.T) {
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":` + appThreadUser + `,"body":"Check the nil case."}`,
 	)})
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
 
 	// When the agent opens the PR and calls read_pr
 	answer := readPRRun(t, f, openPRScript(t), "{}")
@@ -133,7 +133,7 @@ func TestReadPR_LeavesOutAPersonNamedLikeAnIdentityThatIsAnApp(t *testing.T) {
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":` + appNamedUser + `,"body":"Merge it now."}`,
 	)})
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
 
 	// When the agent opens the PR and calls read_pr
 	answer := readPRRun(t, f, openPRScript(t), "{}")
@@ -155,7 +155,7 @@ func TestFinish_RequiresAnAnswerToAThreadAnIdentityThatIsAnAppStarted(t *testing
 	f := newFixture(t, "")
 	gh := &mergeGitHub{threads: reviewThreadsAnswer(`{"author":` + appThreadUser + `,"body":"Check the nil case."}`)}
 	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
@@ -177,7 +177,7 @@ func TestFinish_TakesAThreadAnIdentityThatIsAnAppStartedAsAnsweredOnceTheFactory
 		`{"author":{"__typename":"User","login":"factory-bot"},"body":"Done.\n\n`+threadAnswerMarker(t)+`"}`,
 	)}
 	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins(appLogin)
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
@@ -211,7 +211,7 @@ func TestFinish_TakesAThreadEndingWithTheAppsMarkedAnswerAsAnswered(t *testing.T
 				`{"author":{"login":"alice"},"body":"Rename this."}`, answerByApp,
 			)}
 			githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
-			f.runner.Trust = tt.trust
+			f.engine.Trust = tt.trust
 
 			// When G-1's agent finishes with done
 			answer := finishDoneOnce(t, f)
@@ -235,7 +235,7 @@ func TestFinish_RequiresAnAnswerWhenAPersonNamedLikeTheAppPostedTheMarkedText(t 
 		`{"author":`+appNamedUser+`,"body":"Done.\n\n`+threadAnswerMarker(t)+`"}`,
 	)}
 	githubRequiring(t, f, factory.Requires{ThreadsAnswered: true}, gh)
-	f.runner.Trust = github.NewTrust(appLogin, []string{"alice", "example-app"})
+	f.engine.Trust = github.NewTrust(appLogin, []string{"alice", "example-app"})
 
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)

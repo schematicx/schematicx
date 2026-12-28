@@ -93,10 +93,10 @@ func TestEnd_StoresTheSizeOfTheSquashMergedPullRequest(t *testing.T) {
 	f := newFixture(t, "")
 	sha := pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
 	// When G-1's agent finishes and G-1 moves to end
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then #7's size holds its title without the number, the committer date in UTC, the squash commit and its three
 	// lines of code, the lockfile left out
@@ -120,10 +120,10 @@ func TestEnd_StoresNoSizeForAPullRequestWithoutASquashCommit(t *testing.T) {
 	f := newFixture(t, "")
 	pushSquash(t, squashOrigin(t, f.clone), "Add y (#8)", addXFiles)
 	setPR(t, f, 7)
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
 	// When G-1's agent finishes
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then G-1 moved to end and #7 has no size
 	assertEndedDone(t, f)
@@ -140,8 +140,8 @@ func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *test
 	origin := squashOrigin(t, f.clone)
 	pushSquash(t, origin, "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
-	fakeClaude(t, f.runner, "")
-	runOnce(t, f.runner)
+	fakeClaude(t, f.engine, "")
+	runOnce(t, f.engine)
 	before, ok := sizeOf(t, f)
 	if !ok {
 		t.Fatal("no size stored for #7")
@@ -149,7 +149,7 @@ func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *test
 	pushSquash(t, origin, "Add x again (#7)", map[string]string{"src/z.go": "package z\n\nvar z = 1\n"})
 
 	// When measuring #7 again
-	if err := f.runner.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
+	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
 		t.Fatalf("measure: %v", err)
 	}
 
@@ -170,11 +170,11 @@ func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
 	gitIn(t, f.clone, "fetch", "--quiet", "origin")
 	setPR(t, f, 7)
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	fakeClaude(t, f.runner, "rm -rf '"+origin+"'")
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	fakeClaude(t, f.engine, "rm -rf '"+origin+"'")
 
 	// When G-1's agent finishes
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then G-1 moved to end, the failed fetch is logged and #7 is measured at the commit the clone has
 	assertEndedDone(t, f)
@@ -193,15 +193,15 @@ func TestMeasureUnmeasured_StoresThePullRequestOnceItsSquashCommitIsOnMain(t *te
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f.clone)
 	setPR(t, f, 7)
-	fakeClaude(t, f.runner, "")
-	runOnce(t, f.runner)
+	fakeClaude(t, f.engine, "")
+	runOnce(t, f.engine)
 	if size, ok := sizeOf(t, f); ok {
 		t.Fatalf("size at end = %+v, want none", size)
 	}
 	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
 
 	// When sweeping the unmeasured pull requests
-	f.runner.MeasureUnmeasured(t.Context())
+	f.engine.MeasureUnmeasured(t.Context())
 
 	// Then #7's size is stored from its squash commit
 	got, ok := sizeOf(t, f)
@@ -225,7 +225,7 @@ func TestMeasureUnmeasured_LeavesAMeasuredPullRequestAsItIs(t *testing.T) {
 	origin := squashOrigin(t, f.clone)
 	setPR(t, f, 7)
 	pushSquash(t, origin, "Add x (#7)", addXFiles)
-	f.runner.MeasureUnmeasured(t.Context())
+	f.engine.MeasureUnmeasured(t.Context())
 	before, ok := sizeOf(t, f)
 	if !ok {
 		t.Fatal("no size stored for #7 by the first sweep")
@@ -233,7 +233,7 @@ func TestMeasureUnmeasured_LeavesAMeasuredPullRequestAsItIs(t *testing.T) {
 	pushSquash(t, origin, "Add x again (#7)", map[string]string{"src/z.go": "package z\n\nvar z = 1\n"})
 
 	// When sweeping again
-	f.runner.MeasureUnmeasured(t.Context())
+	f.engine.MeasureUnmeasured(t.Context())
 
 	// Then #7's size is the first one
 	after, _ := sizeOf(t, f)
@@ -256,7 +256,7 @@ func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T
 	setPR(t, f, 7)
 
 	// When sweeping the unmeasured pull requests
-	f.runner.MeasureUnmeasured(t.Context())
+	f.engine.MeasureUnmeasured(t.Context())
 
 	// Then neither repo has a size for #7
 	for _, repo := range []string{"other/repo", "acme/widgets"} {
@@ -279,10 +279,10 @@ func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *tes
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
 	// When sweeping the unmeasured pull requests
-	f.runner.MeasureUnmeasured(t.Context())
+	f.engine.MeasureUnmeasured(t.Context())
 
 	// Then the failed fetch is logged and #7 is measured at the commit the clone has
 	if !strings.Contains(logs.String(), "fetch the default branch") {
@@ -307,20 +307,20 @@ func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
 	pushSquash(t, squashOrigin(t, f.clone), "Add x (#12)", addXFiles)
 	setPR(t, f, 12)
 	gh.set("open", false, 0)
-	f.runner.Pulls = githubClient(t, gh)
+	f.engine.Pulls = githubClient(t, gh)
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
 	release := blockUploadPack(t, f.clone)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then CheckWaits has returned with #12 not measured yet, and once the fetch is released #12 is measured
 	if _, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 12); !errors.Is(err, sqlite.ErrNotFound) {
 		t.Errorf("size of #12 before the fetch ended: err = %v, want not found", err)
 	}
 	release()
-	f.runner.WaitMeasures()
+	f.engine.WaitMeasures()
 	if _, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 12); err != nil {
 		t.Errorf("size of #12 after the fetch ended: %v", err)
 	}
@@ -363,16 +363,16 @@ func blockUploadPack(t *testing.T, clone string) func() {
 func TestMeasureUnmeasured_ARunnerWithNoRemoteFetchesNothingFromOrigin(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and a runner with no Remote
+	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and an engine with no Remote
 	f := newFixture(t, "")
 	pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
-	f.runner.Remote = nil
+	f.engine.Remote = nil
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
 	// When sweeping the unmeasured pull requests
-	f.runner.MeasureUnmeasured(t.Context())
+	f.engine.MeasureUnmeasured(t.Context())
 
 	// Then the fetch fails naming the missing remote, and #7 is not measured, since the clone lacks its squash commit
 	if !strings.Contains(logs.String(), engine.ErrNoRemote.Error()) {

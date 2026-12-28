@@ -174,8 +174,8 @@ func TestCheckWaits_MergesAWorkItemHeldForRunningChecksOnceTheyPass(t *testing.T
 		t.Fatalf("first answer = %+v, want %q", held, checksHold)
 	}
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then G-1 went back to implement under a second agent, and PR #5 merged pinned to abc
@@ -199,7 +199,7 @@ func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToItsStationAtMaxVisi
 		{checkRun("build", "completed", "success")},
 	}}
 	f := queuedChecksFixture(t, gh)
-	stations := f.runner.Definition.Current().Factories[0].Stations
+	stations := f.engine.Definition.Current().Factories[0].Stations
 	for i := range stations {
 		if stations[i].Name == "implement" {
 			stations[i].MaxVisits = 1
@@ -209,8 +209,8 @@ func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToItsStationAtMaxVisi
 		t.Fatalf("first answer = %+v, want %q", held, checksHold)
 	}
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then the hold returned G-1 to implement, as the visit it held, and its next agent merged PR #5
@@ -231,8 +231,8 @@ func TestCheckWaits_KeepsAWorkItemHeldWhileItsChecksStillRun(t *testing.T) {
 	mergeRunOnce(t, f)
 	before := visitsOf(t, f, 1)
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 is still held at implement for pr_settled, with no new visit
 	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPRSettled {
@@ -270,8 +270,8 @@ func TestCheckWaits_BringsAWorkItemWhoseCheckFailedWhileHeldBackToMergeWhichRefu
 			f := queuedChecksFixture(t, gh)
 			mergeRunOnce(t, f)
 
-			// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-			checkWaits(t, f.runner)
+			// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+			checkWaits(t, f.engine)
 			answer := mergeRunOnce(t, f)
 
 			// Then G-1 went back to implement under a second agent, whose merge_pr is refused for the failed check as
@@ -317,8 +317,8 @@ func TestCheckWaits_BringsAWorkItemHeldForRunningChecksBackToMergeOnceItsPRIsClo
 	mergeRunOnce(t, f)
 	gh.setPull(mergePull(branch, "closed", false))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then G-1 went back to implement under a second agent, whose merge_pr says the PR was closed
@@ -344,8 +344,8 @@ func TestCheckWaits_HandsTheMergeAgentAfterACheckHoldTheSummaryTheHeldAgentGot(t
 	f := queuedChecksFixture(t, gh)
 	mergeRunOnce(t, f)
 
-	// When the runner checks the waits and runs G-1's next agent
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent
+	checkWaits(t, f.engine)
 	mergeRunOnce(t, f)
 
 	// Then that agent's handoff still holds the review's summary
@@ -367,8 +367,8 @@ func TestCheckWaits_RecordsAPRClosedDuringACheckHoldAsClosedRatherThanAsFinished
 	mergeRunOnce(t, f)
 	gh.setPull(mergePull(branch, "closed", false))
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1's history records the PR as closed
 	var events []string
@@ -416,7 +416,7 @@ func spawnedMergePR(t *testing.T, f fixture) engine.ToolResult {
 	if err := f.store.SetRunMCPTokenHash(t.Context(), spawnID, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
-	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	tools, ok, err := f.engine.MCPTools(t.Context(), token)
 	if err != nil || !ok {
 		t.Fatalf("MCPTools = %t, %v; want the spawned run's tools", ok, err)
 	}
@@ -455,7 +455,7 @@ func TestCheckWaits_BringsAHeldWorkItemBackToItsStationWhenItsSkipLeadsToAStatio
 		{checkRun("build", "completed", "success")},
 	}}
 	f := queuedChecksFixture(t, gh)
-	stations := f.runner.Definition.Current().Factories[0].Stations
+	stations := f.engine.Definition.Current().Factories[0].Stations
 	for i := range stations {
 		stations[i].MaxVisits = 1
 		if stations[i].Name == "implement" {
@@ -466,8 +466,8 @@ func TestCheckWaits_BringsAHeldWorkItemBackToItsStationWhenItsSkipLeadsToAStatio
 		t.Fatalf("first answer = %+v, want %q", held, checksHold)
 	}
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then the hold returned G-1 to implement, as the visit it held, rather than keeping it waiting
 	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != "" {

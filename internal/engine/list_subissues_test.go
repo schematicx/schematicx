@@ -18,14 +18,14 @@ import (
 func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].SubissueDoneLabel = doneLabel
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
+	f.engine.Definition.Current().Factories[0].SubissueDoneLabel = doneLabel
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"},
 	}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Tickets = newSubTaskTracker(client)
+	f.engine.Tickets = newSubTaskTracker(client)
 	return f
 }
 
@@ -34,8 +34,8 @@ func buildFixture(t *testing.T, gh *subIssuesGitHub, doneLabel string) fixture {
 func listSubissuesRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "list")
-	fakeClaude(t, f.runner, script+"\ntool list_subissues '"+args+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, script+"\ntool list_subissues '"+args+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -194,12 +194,12 @@ func TestListSubissues_AnswersThatTheTrackerCannotListSubTasks(t *testing.T) {
 
 	// Given G-1's ticket acme/widgets#7 in a tracker that cannot list sub-tasks
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "list_subissues"}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "list_subissues"}}
 	tracker := &trackertest.Memory{}
 	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
-	f.runner.Tickets = unlistedTracker{tracker}
+	f.engine.Tickets = unlistedTracker{tracker}
 
 	// When the agent calls list_subissues
 	answer := listSubissuesRun(t, f, "", "{}")
@@ -328,7 +328,7 @@ func TestListSubissues_AddsOneNoteWhenTheTrackerCannotReadBlockers(t *testing.T)
 
 	// Given G-1's ticket acme/widgets#7 with two todo sub-tasks in a tracker that keeps no blockers
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "list_subissues"}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "list_subissues"}}
 	tracker := &trackertest.Memory{}
 	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
@@ -339,7 +339,7 @@ func TestListSubissues_AddsOneNoteWhenTheTrackerCannotReadBlockers(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	f.runner.Tickets = tracker
+	f.engine.Tickets = tracker
 
 	// When the agent calls list_subissues
 	answer := listSubissuesRun(t, f, "", "{}")

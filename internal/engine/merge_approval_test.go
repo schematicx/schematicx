@@ -46,8 +46,8 @@ func mergeApprovalFixture(t *testing.T, repoYAML string, origin *factory.Origin,
 		Body:    "The save button has no label.",
 		Station: "implement", CreatedAt: now.Add(-time.Minute), Origin: origin,
 	}, nil), gh, "acme/widgets")
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	stations := &f.runner.Definition.Current().Factories[0].Stations
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	stations := &f.engine.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, factory.Station{
 		Name: "triage", Prompt: "Triage.", Next: to("implement"),
 		Tools: []factory.Tool{{Name: "create_issue", Settings: factory.ToolSettings{Approval: originApproval}}},
@@ -60,7 +60,7 @@ func mergeApprovalFixture(t *testing.T, repoYAML string, origin *factory.Origin,
 // of implement's first agent queued there.
 func reviewedThenQueued(t *testing.T, f fixture, head string) {
 	t.Helper()
-	stations := &f.runner.Definition.Current().Factories[0].Stations
+	stations := &f.engine.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, factory.Station{
 		Name: "review", Prompt: "Review the PR.", Tools: []factory.Tool{{Name: "read_pr"}}, Next: to("implement"),
 	})
@@ -197,8 +197,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhichThenMerges
 	mergeRunOnce(t, f)
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
 	// Then G-1 went back to implement under a new agent, and PR #5 merged pinned to abc
@@ -227,8 +227,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedPer
 	mergeRunOnce(t, f)
 	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "abc"))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	held, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
 	if err != nil {
 		t.Fatalf("read the held run: %v", err)
@@ -281,8 +281,8 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWhenChangesAreRequestedByAnUntrustedL
 			before := visitsOf(t, f, 1)
 			gh.setReviews(ghReview(login, "CHANGES_REQUESTED", "abc"))
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then G-1 is still held at implement for the approval, with no new visit
 			d := detail(t, f.store)
@@ -302,7 +302,7 @@ func TestMergePR_RefusesAnApprovalRequiredMergeWhenTheTokensLoginIsUnknown(t *te
 	// Given a repo that needs a person's approval, a trust whose token's login is unknown and that lists alice, and
 	// alice's approval of the head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	f.engine.Trust = github.NewTrust("", []string{"alice"})
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
 
 	// When the agent calls merge_pr
@@ -483,8 +483,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenATrustedRev
 	gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
 	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	data := heldEvent(t, f)
 	answer := mergeRunOnce(t, f)
 
@@ -534,8 +534,8 @@ func TestCheckWaits_KeepsAPRHeldForApprovalWithoutAThreadLeftToAnswer(t *testing
 			gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
 			gh.setThreads(threads)
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then G-1 is still held at implement for the approval, with no new visit
 			d := detail(t, f.store)
@@ -557,8 +557,8 @@ func TestCheckWaits_SettlesAPRHeldForApprovalAsApprovedWhenNoThreadIsOpen(t *tes
 	mergeRunOnce(t, f)
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	data := heldEvent(t, f)
 	mergeRunOnce(t, f)
 
@@ -585,8 +585,8 @@ func TestCheckWaits_KeepsAnApprovedPRHeldWhenTheReviewThreadsCannotBeRead(t *tes
 	gh.threadsDown = true
 	gh.mu.Unlock()
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 is still held at implement for the approval, with no new visit
 	d := detail(t, f.store)
@@ -610,13 +610,13 @@ func TestCheckWaits_SettlesAsThreadsOpenOnceTheThreadsCanBeReadAgain(t *testing.
 	gh.mu.Lock()
 	gh.threadsDown = true
 	gh.mu.Unlock()
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	gh.mu.Lock()
 	gh.threadsDown = false
 	gh.mu.Unlock()
 
-	// When the runner checks the waits again
-	checkWaits(t, f.runner)
+	// When the engine checks the waits again
+	checkWaits(t, f.engine)
 
 	// Then the held run ended with the threads_open event of PR #5, not the approved one
 	want := map[string]any{"event": "threads_open", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
@@ -694,8 +694,8 @@ func TestCheckWaits_DoesNotSettleAsThreadsOpenOnAThreadTheFactoryAnsweredUntilTh
 			gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
 			gh.setThreads(threadsAnswer(false, tt.comments...))
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then G-1 stays held while the answer is last, and the hold settles as threads_open once alice replied
 			if !tt.open {
@@ -757,8 +757,8 @@ func TestCheckWaits_KeepsAPRHeldOnChangesRequestedOnAnOlderCommitWhileNoNewRevie
 	f, gh := heldOnStaleChanges(t)
 	before := visitsOf(t, f, 1)
 
-	// When the runner checks the waits with the reviews unchanged
-	checkWaits(t, f.runner)
+	// When the engine checks the waits with the reviews unchanged
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits for person_approval with no event entry, no new visit, and nothing merged
 	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval || d.Item.Station != "implement" {
@@ -788,8 +788,8 @@ func TestCheckWaits_SettlesAPRHeldOnChangesRequestedOnAnOlderCommitAsApprovedOnc
 	f, gh := heldOnStaleChanges(t)
 	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"), ghReview("alice", "APPROVED", "abc"))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	data := heldEvent(t, f)
 	mergeRunOnce(t, f)
 
@@ -810,8 +810,8 @@ func TestCheckWaits_BringsAPRHeldOnChangesRequestedOnAnOlderCommitBackWhenThatPe
 	f, gh := heldOnStaleChanges(t)
 	gh.setReviews(ghReview("alice", "CHANGES_REQUESTED", "old1"), ghReview("alice", "CHANGES_REQUESTED", "abc"))
 
-	// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
 	data := heldEvent(t, f)
 	answer := mergeRunOnce(t, f)
 
@@ -871,13 +871,13 @@ func TestCheckWaits_KeepsAPRHeldOnTheFactorysAnswerWhenTheKeptLoginReadFailed(t 
 			// trust listing factory-bot whose kept read of the token's login failed
 			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 			mergeRunOnce(t, f)
-			f.runner.Trust = listedLoginTrust{fresh: tt.fresh}
+			f.engine.Trust = listedLoginTrust{fresh: tt.fresh}
 			gh.setReviews(ghReview("alice", tt.review, "abc"))
 			gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?"),
 				ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then G-1 stays held for the approval
 			if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
@@ -905,12 +905,12 @@ func TestCheckWaits_KeepsAPRHeldForApprovalOnTheTokensOwnReviewWhenTheKeptLoginR
 			// a trust listing factory-bot whose kept read of the token's login failed
 			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
 			mergeRunOnce(t, f)
-			f.runner.Trust = listedLoginTrust{fresh: tt.fresh}
+			f.engine.Trust = listedLoginTrust{fresh: tt.fresh}
 			gh.setReviews(ghReview("factory-bot", tt.review, "abc"))
 			gh.setThreads(noThreads)
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then G-1 stays held at implement for the approval
 			if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPersonApproval {
@@ -927,7 +927,7 @@ func TestMergePR_RefusesOnAnUnknownLoginRatherThanCountingTheFactorysAnswerAsARe
 	// Given a repo that needs a person's approval, alice's approval of the head abc, a thread ending with factory-bot's
 	// answer, and a trust listing factory-bot whose token's login cannot be read
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	f.runner.Trust = listedLoginTrust{}
+	f.engine.Trust = listedLoginTrust{}
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
 	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?"),
 		ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
@@ -951,15 +951,15 @@ func TestCheckWaits_KeepsAHoldForApprovalOnAnIdentitysApprovalAndReleasesItOnAPe
 
 	// Given G-1 held at implement for a person's approval, with reviewer-bot an identity's login also listed as trusted
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", "reviewer-bot"}).WithIdentityLogins("reviewer-bot")
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", "reviewer-bot"}).WithIdentityLogins("reviewer-bot")
 	mergeRunOnce(t, f)
 
 	// When reviewer-bot approves the head and the waits are checked, then alice approves it too and they are checked
 	gh.setReviews(ghReview("reviewer-bot", "APPROVED", "abc"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	waitAfterIdentity := detail(t, f.store).WaitFor
 	gh.setReviews(ghReview("reviewer-bot", "APPROVED", "abc"), ghReview("alice", "APPROVED", "abc"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits for person_approval after the identity's approval, and the hold settles once alice approved
 	if waitAfterIdentity != factory.WaitPersonApproval {
@@ -986,13 +986,13 @@ func TestCheckWaits_SettlesAsThreadsOpenOnAnIdentitysUnmarkedReviewCommentButNot
 			// Given G-1 held at implement for a person's approval, reviewer-bot an identity's login, and then
 			// reviewer-bot's COMMENTED review with a thread ending in the case's comment by reviewer-bot
 			f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins("reviewer-bot")
+			f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"}).WithIdentityLogins("reviewer-bot")
 			mergeRunOnce(t, f)
 			gh.setReviews(ghReview("reviewer-bot", "COMMENTED", "abc"))
 			gh.setThreads(threadsAnswer(false, ghComment("alice", "Rename this."), ghComment("reviewer-bot", tt.body)))
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then the hold settles as threads_open on the unmarked comment and stays on the marked one
 			if !tt.open {

@@ -85,10 +85,10 @@ type claudeStarts func() (resumes, prompts []string)
 
 // recordingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, records its
 // --resume and -p, calls finish_ok and prints that stream's result line.
-func recordingClaude(t *testing.T, runner *engine.Engine) claudeStarts {
+func recordingClaude(t *testing.T, eng *engine.Engine) claudeStarts {
 	t.Helper()
 	dir := t.TempDir()
-	askingClaude(t, runner, `n=$(( $(ls '`+dir+`' | wc -l) / 2 + 1 ))
+	askingClaude(t, eng, `n=$(( $(ls '`+dir+`' | wc -l) / 2 + 1 ))
 printf '%s' "$resume" > '`+dir+`/resume'$n
 printf '%s' "$prompt" > '`+dir+`/prompt'$n
 finish_ok`)
@@ -120,10 +120,10 @@ func personReplyFixture(t *testing.T, gh *replyGitHub) (fixture, claudeStarts) {
 	review.WaitsFor = factory.WaitPersonReply
 	withStations(t, f, review, station("deploy", to(factory.End)))
 	setPR(t, f, 12)
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	starts := recordingClaude(t, f.runner)
-	runOnce(t, f.runner)
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	starts := recordingClaude(t, f.engine)
+	runOnce(t, f.engine)
 	assertHeldForReply(t, f, 1)
 	return f, starts
 }
@@ -163,13 +163,13 @@ func TestCheckWaits_ResumesTheSameAgentsSessionWithATrustedReplyAtAPersonReplySt
 	gh := &replyGitHub{}
 	f, starts := personReplyFixture(t, gh)
 	gh.set(threadsAnswer(false, ghComment("alice", "Use <b>bold</b> here.")))
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
-	// When the waits are checked and the runner runs once
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	// When the waits are checked and the engine runs once
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then the replied event of PR #12 is published first, claude's second start resumed session S with the reply
 	// escaped inside review_threads, and the same agent review 1 finished again, so G-1 is held at review again
@@ -213,13 +213,13 @@ func TestCheckWaits_LeavesAPersonReplyStationWaitingWithoutATrustedOpenReply(t *
 			gh := &replyGitHub{}
 			f, starts := personReplyFixture(t, gh)
 			gh.set(tt.threads)
-			f.runner.Events = &engine.Events{}
-			events, unsubscribe := f.runner.Events.Subscribe("G-1")
+			f.engine.Events = &engine.Events{}
+			events, unsubscribe := f.engine.Events.Subscribe("G-1")
 			defer unsubscribe()
 
-			// When the waits are checked and the runner runs once
-			checkWaits(t, f.runner)
-			runOnce(t, f.runner)
+			// When the waits are checked and the engine runs once
+			checkWaits(t, f.engine)
+			runOnce(t, f.engine)
 
 			// Then nothing is published, claude started no more, and G-1 still waits at review
 			if len(events) != 0 {
@@ -242,20 +242,20 @@ func TestCheckWaits_MovesFromAPersonReplyWaitStationWithTheRepliedEventOnATruste
 	answer := station("answer", to("deploy"))
 	answer.WaitsFor = factory.WaitPersonReply
 	withStations(t, f, station("build", to("answer")), answer, station("deploy", to(factory.End)))
-	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
+	f.engine.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setPR(t, f, 12)
 	gh := &replyGitHub{}
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	recordingClaude(t, f.runner)
-	runOnce(t, f.runner)
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	recordingClaude(t, f.engine)
+	runOnce(t, f.engine)
 	gh.set(threadsAnswer(false, ghComment("alice", "Looks right?")))
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the replied event is published first and G-1 moved to deploy
 	if got := eventOf(t, <-events)["event"]; got != factory.EventReplied {
@@ -274,13 +274,13 @@ func TestCheckWaits_DoesNotResumeAgainForAReplyTheAgentWasAlreadyResumedFor(t *t
 	gh := &replyGitHub{}
 	f, starts := personReplyFixture(t, gh)
 	gh.set(threadsAnswer(false, ghCommentWithID("C1", "alice", "Rename this.")))
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 	assertHeldForReply(t, f, 2)
 
-	// When the waits are checked again and the runner runs once
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	// When the waits are checked again and the engine runs once
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then claude was not started a third time and G-1 still waits at review
 	if _, prompts := starts(); len(prompts) != 2 {
@@ -296,15 +296,15 @@ func TestCheckWaits_ResumesAgainForANewReplyAfterAnAnsweredOne(t *testing.T) {
 	gh := &replyGitHub{}
 	f, starts := personReplyFixture(t, gh)
 	gh.set(threadsAnswer(false, ghCommentWithID("C1", "alice", "Rename this.")))
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 	assertHeldForReply(t, f, 2)
 
-	// When alice adds comment C2 to the thread and the waits are checked and the runner runs once
+	// When alice adds comment C2 to the thread and the waits are checked and the engine runs once
 	gh.set(threadsAnswer(false, ghCommentWithID("C1", "alice", "Rename this."),
 		ghCommentWithID("C2", "alice", "Still waiting.")))
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then claude was started a third time with the new reply
 	_, prompts := starts()
@@ -323,8 +323,8 @@ func TestCheckWaits_KeepsTheRepliedEventInTheResumedAgentsChat(t *testing.T) {
 	gh.set(threadsAnswer(false, ghComment("alice", "Rename this.")))
 
 	// When the waits are checked and the resumed run runs
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then reading G-1 again shows the replied event among its latest run's entries
 	var found bool
@@ -346,9 +346,9 @@ func TestCheckWaits_KeepsAPersonReplyStationWaitingWhenThePRIsMergedWithoutARepl
 	gh.merged = true
 	gh.mu.Unlock()
 
-	// When the waits are checked and the runner runs once
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	// When the waits are checked and the engine runs once
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then claude started no more and G-1 still waits at review
 	if _, prompts := starts(); len(prompts) != 1 {
@@ -367,13 +367,13 @@ func TestCheckWaits_LeavesAPersonReplyStationWaitingOnTheFactorysAnswerWhenTheKe
 			// factory-bot whose kept read of the token's login failed
 			gh := &replyGitHub{}
 			f, starts := personReplyFixture(t, gh)
-			f.runner.Trust = listedLoginTrust{fresh: fresh}
+			f.engine.Trust = listedLoginTrust{fresh: fresh}
 			gh.set(threadsAnswer(false, ghComment("alice", "Rename this."),
 				ghComment("factory-bot", answerThreadBody(t, "Renamed it."))))
 
-			// When the waits are checked and the runner runs once
-			checkWaits(t, f.runner)
-			runOnce(t, f.runner)
+			// When the waits are checked and the engine runs once
+			checkWaits(t, f.engine)
+			runOnce(t, f.engine)
 
 			// Then claude started no more and G-1 still waits at review
 			if _, prompts := starts(); len(prompts) != 1 {
@@ -392,13 +392,13 @@ func TestCheckWaits_ResumesAPersonReplyStationForAReplyOnTheSecondPageOfReviewTh
 	gh := &replyGitHub{}
 	f, starts := personReplyFixture(t, gh)
 	gh.setPages(openThreadOnSecondPage())
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
-	// When the waits are checked and the runner runs once
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	// When the waits are checked and the engine runs once
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then the replied event of PR #12 is published and the resumed agent's prompt holds the second page's thread
 	want := map[string]any{"event": "replied", "pr": 12.0, "at": now.UTC().Format(time.RFC3339)}

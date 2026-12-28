@@ -14,7 +14,7 @@ import (
 )
 
 // waitStationFixture is G-1 at build of a factory build → merge → deploy → end, where merge is a wait station for
-// pr_merged; G-1 has PR #12 when withPR is set. The runner reads the fake GitHub gh, logs into the returned buffer and
+// pr_merged; G-1 has PR #12 when withPR is set. The engine reads the fake GitHub gh, logs into the returned buffer and
 // starts a claude that finishes at each station, whose starts the returned func reads.
 func waitStationFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *bytes.Buffer, func() []string) {
 	t.Helper()
@@ -22,15 +22,15 @@ func waitStationFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *byte
 	merge := station("merge", to("deploy"))
 	merge.WaitsFor = factory.WaitPRMerged
 	withStations(t, f, station("build", to("merge")), merge, station("deploy", to(factory.End)))
-	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
+	f.engine.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	if withPR {
 		setPR(t, f, 12)
 	}
 	gh.set("open", false, 0)
-	f.runner.Pulls = githubClient(t, gh)
+	f.engine.Pulls = githubClient(t, gh)
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	return f, &logs, scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	return f, &logs, scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 }
 
 func runOnce(t *testing.T, r *engine.Engine) {
@@ -59,12 +59,12 @@ func TestRunOnce_MovesIntoAWaitStationWithoutStartingClaudeThere(t *testing.T) {
 	f, _, started := waitStationFixture(t, &prGitHub{}, true)
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, nil)
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then claude started once, at build; G-1 waits at merge with no run there, its label moved from build to merge,
 	// and the move to merge with no agent was published, then the waiting status at a higher seq
@@ -99,20 +99,20 @@ func TestCheckWaits_MovesFromAWaitStationToItsNextOnlyOnThePassAfterThePRMerges(
 	// labeler and a subscriber
 	gh := &prGitHub{}
 	f, _, started := waitStationFixture(t, gh, true)
-	runOnce(t, f.runner)
-	checkWaits(t, f.runner)
+	runOnce(t, f.engine)
+	checkWaits(t, f.engine)
 	assertAtWaitStation(t, f)
 	gh.set("closed", true, 0)
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, nil)
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
-	// When the waits are checked, then the runner runs once
-	checkWaits(t, f.runner)
+	// When the waits are checked, then the engine runs once
+	checkWaits(t, f.engine)
 	labelledOnSettle := labels.recorded()
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then the merged event entry is published, then the move to deploy's agent 1; the event is build's run's last entry
 	// before its end, the settling moved G-1's label from merge to deploy, and claude started at build and deploy, never at merge
@@ -148,11 +148,11 @@ func TestCheckWaits_KeepsAWorkItemWithoutAPRWaitingAtAWaitStationAndLogsEachPass
 
 	// Given G-1 without a PR at the wait station merge after build finished
 	f, logs, _ := waitStationFixture(t, &prGitHub{}, false)
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// When the waits are checked three times
 	for range 3 {
-		checkWaits(t, f.runner)
+		checkWaits(t, f.engine)
 	}
 
 	// Then G-1 still waits at merge, and each pass logged that it has no PR, naming the work item
@@ -172,8 +172,8 @@ func TestRunOnce_FailsAQueuedRunAtAWaitStationWithoutStartingClaude(t *testing.T
 	f, _, started := waitStationFixture(t, &prGitHub{}, true)
 	setStation(t, f, "merge")
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then claude never started and the run failed, saying merge is a wait station
 	if got := started(); len(got) != 0 {
@@ -196,14 +196,14 @@ func waitIntoSkippingReview(t *testing.T, reviews ...keptReview) (fixture, func(
 	altair := station("review-altair", to("review-polaris"))
 	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
 	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(factory.End)))
-	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
+	f.engine.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	keepReviewsAt(t, f, "build", reviews...)
 	setPR(t, f, 12)
 	gh := &prGitHub{}
 	gh.set("open", false, 0)
-	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, f.runner, "finish_ok")
-	runOnce(t, f.runner)
+	f.engine.Pulls = githubClient(t, gh)
+	scriptedClaude(t, f.engine, "finish_ok")
+	runOnce(t, f.engine)
 	return f, func() { gh.set("closed", true, 0) }
 }
 
@@ -237,7 +237,7 @@ func TestCheckWaits_SkipsTheStationASettledWaitSendsTheWorkItemToWhenItsSkipCond
 	merge()
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 is at review-polaris with a run queued there and none at review-altair, and the held build run holds
 	// the merged event entry followed by a skipped entry naming review-altair
@@ -266,7 +266,7 @@ func TestCheckWaits_EntersTheSkippableStationASettledWaitSendsTheWorkItemToWhenI
 	merge()
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 is at review-altair with a run queued there, and the held build run holds no skipped entry
 	want := []visit{
@@ -296,19 +296,19 @@ func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *t
 	altair.Skip = &factory.Skip{When: &factory.Requires{Approved: []string{"altair"}}, To: "review-polaris"}
 	altair.MaxVisits = 1
 	withStations(t, f, station("build", to("merged")), merged, altair, station("review-polaris", to(factory.End)))
-	f.runner.Definition.Current().Factories[0].Stations[1].Prompt = ""
+	f.engine.Definition.Current().Factories[0].Stations[1].Prompt = ""
 	setStation(t, f, "review-altair")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "request_changes", "aaa"})
 	setPR(t, f, 12)
 	gh := &prGitHub{}
 	gh.set("open", false, 0)
-	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, f.runner, "finish_ok")
-	runOnce(t, f.runner)
+	f.engine.Pulls = githubClient(t, gh)
+	scriptedClaude(t, f.engine, "finish_ok")
+	runOnce(t, f.engine)
 	gh.set("closed", true, 0)
 
 	// When the waits are checked, altair then approves, and the waits are checked again
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 	kept := detail(t, f.store)
 	held := runsOfG1(t, f)[1].ID
 	review := factory.PostedReview{
@@ -318,7 +318,7 @@ func TestCheckWaits_KeepsWaitingWhileTheWayIsFullAndSettlesOnceASkipOpensIt(t *t
 	if err := f.store.SaveRunReview(t.Context(), held, review); err != nil {
 		t.Fatalf("save review: %v", err)
 	}
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then G-1 was still held at merged after the first check, and after the second it is at review-polaris with a run
 	// queued there and none at review-altair

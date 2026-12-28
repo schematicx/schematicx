@@ -37,11 +37,11 @@ func leftoverSleep(t *testing.T) string {
 	return "sleep 30 & echo $! > '" + pidFile + "'"
 }
 
-// runOnceWithin runs the runner once and fails the test when it has not returned within limit.
+// runOnceWithin runs the engine once and fails the test when it has not returned within limit.
 func runOnceWithin(t *testing.T, f fixture, limit time.Duration) {
 	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -58,11 +58,11 @@ func TestRunOnce_EndsTheRunDoneWhenAChildOfClaudeKeepsItsOutputOpen(t *testing.T
 	// Given a time limit and finish grace of 1 minute and a claude that calls finish, prints the successful stream,
 	// leaves a sleep holding its stdout and exits 0
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
-	f.runner.FinishGrace = time.Minute
-	fakeClaudeStream(t, f.runner, "success.jsonl", "finish_ok\n"+leftoverSleep(t))
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
+	f.engine.FinishGrace = time.Minute
+	fakeClaudeStream(t, f.engine, "success.jsonl", "finish_ok\n"+leftoverSleep(t))
 
-	// When the runner runs once
+	// When the engine runs once
 	runOnceWithin(t, f, 5*time.Second)
 
 	// Then the run is done with the result's tokens
@@ -78,11 +78,11 @@ func TestRunOnce_EndsTheRunFailedWithoutAResultWhenAChildOfASilentClaudeKeepsIts
 	// Given a time limit and finish grace of 1 minute and a claude that leaves a sleep holding its stdout and exits 0
 	// having printed nothing
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
-	f.runner.FinishGrace = time.Minute
-	fakeClaudeScript(t, f.runner, leftoverSleep(t)+"\nexit 0")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
+	f.engine.FinishGrace = time.Minute
+	fakeClaudeScript(t, f.engine, leftoverSleep(t)+"\nexit 0")
 
-	// When the runner runs once
+	// When the engine runs once
 	runOnceWithin(t, f, 5*time.Second)
 
 	// Then the run is failed because claude exited without a result
@@ -101,10 +101,10 @@ func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) { return 0, injected }
 	})
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs once
-	err := f.runner.RunOnce(t.Context())
+	// When the engine runs once
+	err := f.engine.RunOnce(t.Context())
 
 	// Then RunOnce reports the store failure and the run is failed with a last failed entry naming it
 	if !errors.Is(err, injected) {
@@ -128,14 +128,14 @@ func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *tes
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) { return 0, injected }
 	})
-	f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	pidFile := filepath.Join(t.TempDir(), "child")
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, f.runner, "sleep 30 & echo $! > '"+pidFile+"'; while :; do cat '"+stream+"'; done")
+	fakeClaudeScript(t, f.engine, "sleep 30 & echo $! > '"+pidFile+"'; while :; do cat '"+stream+"'; done")
 
-	// When the runner runs once
+	// When the engine runs once
 	done := make(chan error, 1)
-	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
 	var err error
 	select {
 	case err = <-done:
@@ -174,10 +174,10 @@ func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 			return 0, 0, errors.New("database is closed")
 		}
 	})
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs once
-	err := f.runner.RunOnce(t.Context())
+	// When the engine runs once
+	err := f.engine.RunOnce(t.Context())
 
 	// Then RunOnce reports the failure and the run is still running, left for restart recovery
 	if err == nil {
@@ -193,7 +193,7 @@ func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *t
 
 	// Given a claude whose first tool result is padded past 10 MiB and whose second tool call ends normally
 	f := newFixture(t, "")
-	fakeClaudeScript(t, f.runner, "finish_ok\n"+
+	fakeClaudeScript(t, f.engine, "finish_ok\n"+
 		`echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"a.go"}}]}}'`+"\n"+
 		`printf '%s' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"'`+"\n"+
 		"head -c 11534336 /dev/zero | tr '\\0' a\n"+
@@ -202,8 +202,8 @@ func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *t
 		`echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"package b"}]}}'`+"\n"+
 		"cat '"+testdataPath(t, "success.jsonl")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

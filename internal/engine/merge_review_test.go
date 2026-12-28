@@ -19,7 +19,7 @@ const mergesWithoutReview = "merge: factory\nreview: none\n"
 // "" being a review that approved no head, and leaves G-1 at implement.
 func reviewedAt(t *testing.T, f fixture, heads ...string) {
 	t.Helper()
-	stations := &f.runner.Definition.Current().Factories[0].Stations
+	stations := &f.engine.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, factory.Station{
 		Name: "review", Prompt: "Review the PR.", Tools: []factory.Tool{{Name: "read_pr"}}, Next: to("implement"),
 	})
@@ -152,7 +152,7 @@ func TestMergePR_RetriesOnlyABaseBranchModifiedRefusal(t *testing.T) {
 				merges: tt.merges,
 			}
 			f := mergePRFixture(t, gh, "acme/widgets")
-			f.runner.MergeRetryDelay = time.Millisecond
+			f.engine.MergeRetryDelay = time.Millisecond
 			reviewedAt(t, f, "abc")
 
 			// When the agent calls merge_pr
@@ -171,7 +171,7 @@ func TestMergePR_RetriesOnlyABaseBranchModifiedRefusal(t *testing.T) {
 
 // mergingStation adds the station recheck, which lists read_pr and merge_pr, to f's factory.
 func mergingStation(f fixture) {
-	stations := &f.runner.Definition.Current().Factories[0].Stations
+	stations := &f.engine.Definition.Current().Factories[0].Stations
 	*stations = append(*stations, factory.Station{
 		Name: "recheck", Prompt: "Review and merge.", Tools: []factory.Tool{{Name: "read_pr"}, {Name: "merge_pr"}},
 		Next: to("implement"),
@@ -231,7 +231,7 @@ func TestMergePR_RefusesWhenASpawnedReviewAtAMergingStationAskedForChangesAfterT
 	// that asked for changes, and an exit to end that requires review and recheck passed
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
 	f := mergePRFixture(t, gh, "acme/widgets")
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires[""].Passed = []string{"review", "recheck"}
+	f.engine.Definition.Current().Factories[0].Stations[0].Next.Requires[""].Passed = []string{"review", "recheck"}
 	reviewedAt(t, f, "abc")
 	mergingStation(f)
 	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)

@@ -12,7 +12,7 @@ import (
 // serveOther adds acme/other to the repos f's factory serves.
 func serveOther(t *testing.T, f fixture) {
 	t.Helper()
-	f.runner.Repos = append(f.runner.Repos, config.Repo{Path: t.TempDir(), GitHub: "acme/other"})
+	f.engine.Repos = append(f.engine.Repos, config.Repo{Path: t.TempDir(), GitHub: "acme/other"})
 }
 
 // inOther moves gh's first sub-issue, #8, to acme/other.
@@ -114,10 +114,10 @@ func TestMergeSubissue_RefusesASubIssueInAnotherRepoWithoutMergingOrLabelling(t 
 			serveOther(t, f)
 		}
 		dir := t.TempDir()
-		mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
+		mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
 
-		// When the runner runs once
-		if err := f.runner.RunOnce(t.Context()); err != nil {
+		// When the engine runs once
+		if err := f.engine.RunOnce(t.Context()); err != nil {
 			t.Fatalf("RunOnce: %v", err)
 		}
 
@@ -147,8 +147,8 @@ func TestSubissueTools_RefuseASubIssueInAnotherServedRepoWithTheNumberOfAMergedO
 	inOther(gh)
 	f := skipFixture(t, gh)
 	serveOther(t, f)
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = append(
-		f.runner.Definition.Current().Factories[0].Stations[0].Tools, factory.Tool{Name: "merge_subissue"})
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = append(
+		f.engine.Definition.Current().Factories[0].Stations[0].Tools, factory.Tool{Name: "merge_subissue"})
 	dir := t.TempDir()
 
 	// When the agent lists the sub-issues, then starts, merges and skips #8

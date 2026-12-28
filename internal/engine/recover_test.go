@@ -43,8 +43,8 @@ func TestRecover_FailsARunningRunWithTheRestartReasonAndAFailedEntry(t *testing.
 	startRunningRun(t, f)
 	before := detail(t, f.store)
 
-	// When the runner recovers
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -74,8 +74,8 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-B", branch, worktree)
 
-	// When the runner recovers
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -95,8 +95,8 @@ func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 
-	// When the runner recovers
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -111,14 +111,14 @@ func TestRecover_LeavesADoneRunUnchanged(t *testing.T) {
 
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
-	fakeClaude(t, f.runner, "")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, "")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	before := detail(t, f.store)
 
-	// When the runner recovers
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -134,16 +134,16 @@ func TestRecover_LetsTheFailedRunBeRetried(t *testing.T) {
 	// Given G-1 whose run a restart failed, and a claude that succeeds
 	f := newFixture(t, "")
 	startRunningRun(t, f)
-	if err := f.runner.Recover(t.Context()); err != nil {
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
 	// When retrying G-1 and running once
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -166,16 +166,16 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, f.runner, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, f.engine, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
-	// When the runner recovers, G-1 is retried and the runner runs once
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers, G-1 is retried and the engine runs once
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -206,16 +206,16 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 		"-m", "stopped run")
 	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, f.runner, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, f.engine, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
-	// When the runner recovers, G-1 is retried and the runner runs once
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers, G-1 is retried and the engine runs once
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -243,8 +243,8 @@ func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 
-	// When the runner recovers
-	err := f.runner.Recover(t.Context())
+	// When the engine recovers
+	err := f.engine.Recover(t.Context())
 
 	// Then Recover fails and the run is still running with no failed entry
 	if err == nil {
@@ -271,8 +271,8 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
 	runID := detail(t, f.store).Run.ID
 
-	// When the runner recovers
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -286,22 +286,22 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 	}
 }
 
-// restartedRunner is a fresh Runner over f's store and clone, with f's definition and its own MCP server, as the
+// restartedRunner is a fresh Engine over f's store and clone, with f's definition and its own MCP server, as the
 // process after a restart makes it.
 func restartedRunner(t *testing.T, f fixture) *engine.Engine {
 	t.Helper()
-	runner := &engine.Engine{
+	eng := &engine.Engine{
 		Remote:        gitremote.Git{},
 		Store:         f.store,
-		Definition:    f.runner.Definition,
-		Repos:         f.runner.Repos,
+		Definition:    f.engine.Definition,
+		Repos:         f.engine.Repos,
 		Home:          f.home,
-		Logger:        f.runner.Logger,
-		Now:           f.runner.Now,
-		ClaudeCommand: f.runner.ClaudeCommand,
+		Logger:        f.engine.Logger,
+		Now:           f.engine.Now,
+		ClaudeCommand: f.engine.ClaudeCommand,
 	}
-	serveMCP(t, f.store, runner)
-	return runner
+	serveMCP(t, f.store, eng)
+	return eng
 }
 
 func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *testing.T) {
@@ -310,7 +310,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	// Given G-1 whose agent asked the person and waits, and G-2 with a run left running
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, f.runner, "finish_ok")
+	resumableClaude(t, f.engine, "finish_ok")
 	parkG1(t, f)
 	worktree := filepath.Join(f.home, "worktrees", "G-1")
 	if _, err := os.Stat(worktree); err != nil {
@@ -335,7 +335,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 		t.Fatalf("start run: %v", err)
 	}
 
-	// When a restarted runner recovers
+	// When a restarted engine recovers
 	if err := restartedRunner(t, f).Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -369,17 +369,17 @@ func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.
 	t.Parallel()
 
 	// Given G-1 at implement, which leads to review, whose agent asked the person in session S and waits, a
-	// restarted runner that recovered, and a claude that records its --resume and calls finish when resumed
+	// restarted engine that recovered, and a claude that records its --resume and calls finish when resumed
 	f := newFixture(t, "")
 	withAskPerson(f)
-	stations := &f.runner.Definition.Current().Factories[0].Stations
+	stations := &f.engine.Definition.Current().Factories[0].Stations
 	(*stations)[0].Next = factory.Next{Station: "review"}
 	*stations = append(*stations, factory.Station{
 		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: factory.End},
 		Prompt: "Review it.",
 	})
 	resumeFile := filepath.Join(t.TempDir(), "resume")
-	resumableClaude(t, f.runner, `printf '%s' "$resume" > '`+resumeFile+`'
+	resumableClaude(t, f.engine, `printf '%s' "$resume" > '`+resumeFile+`'
 finish_ok`)
 	parkG1(t, f)
 	restarted := restartedRunner(t, f)
@@ -387,7 +387,7 @@ finish_ok`)
 		t.Fatalf("Recover: %v", err)
 	}
 
-	// When the person replies to agent implement 1 through the restarted runner and it runs once
+	// When the person replies to agent implement 1 through the restarted engine and it runs once
 	if err := restarted.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
@@ -448,9 +448,9 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 	review := spawnerWaitingOn(t, f, true)
 	worktree := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
-	starts := waitingSpawner(t, f.runner, "finish_ok")
+	starts := waitingSpawner(t, f.engine, "finish_ok")
 
-	// When a restarted runner recovers and runs once
+	// When a restarted engine recovers and runs once
 	restarted := restartedRunner(t, f)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
@@ -488,7 +488,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 	// claude that records the order of its starts
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	spawnerWaitingOn(t, f, false)
 	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
@@ -502,7 +502,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 		t.Fatalf("insert work item: %v", err)
 	}
 	order := filepath.Join(t.TempDir(), "order")
-	fakeClaudeStream(t, f.runner, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, f.engine, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*) echo spawn >> '`+order+`'; finish '`+approvedArgs+`' ;;
 *'# Another'*) echo item >> '`+order+`'; finish_ok ;;
 *) echo spawner >> '`+order+`'; finish_ok ;;
@@ -510,7 +510,7 @@ esac`)
 	restarted := restartedRunner(t, f)
 	restarted.MaxWorking = 1
 
-	// When a restarted runner recovers and runs once
+	// When a restarted engine recovers and runs once
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -577,12 +577,12 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 	// <home>/tmp for each run
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, f.runner, "finish_ok")
+	resumableClaude(t, f.engine, "finish_ok")
 	parkG1(t, f)
 	waitingDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
 	runningDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(startG2Running(t, f), 10))
 
-	// When a restarted runner recovers
+	// When a restarted engine recovers
 	if err := restartedRunner(t, f).Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -600,11 +600,11 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 
 func TestRecover_LetsAReplyResumeTheWaitingRunInANewEmptyTmpdir(t *testing.T) {
 	// Given G-1 whose agent asked the person and waits, a read-only folder left at its run's <home>/tmp path, a
-	// restarted runner that recovered, and a claude that lists its TMPDIR and calls finish when resumed
+	// restarted engine that recovered, and a claude that lists its TMPDIR and calls finish when resumed
 	f := newFixture(t, "")
 	withAskPerson(f)
 	listing := filepath.Join(t.TempDir(), "listing")
-	resumableClaude(t, f.runner, `ls -A "$TMPDIR" > '`+listing+`' || exit 1
+	resumableClaude(t, f.engine, `ls -A "$TMPDIR" > '`+listing+`' || exit 1
 finish_ok`)
 	parkG1(t, f)
 	leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
@@ -613,7 +613,7 @@ finish_ok`)
 		t.Fatalf("Recover: %v", err)
 	}
 
-	// When the person replies to agent implement 1 and the runner runs once
+	// When the person replies to agent implement 1 and the engine runs once
 	if err := restarted.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
@@ -639,8 +639,8 @@ func TestRecover_RemovesALeftoverTmpFolderWhenNoRunWasRunning(t *testing.T) {
 	f := newFixture(t, "")
 	dir := leaveReadOnlyTmpFolder(t, f, "7")
 
-	// When the runner recovers
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -649,16 +649,16 @@ func TestRecover_RemovesALeftoverTmpFolderWhenNoRunWasRunning(t *testing.T) {
 }
 
 func TestRecover_LogsATmpFolderItCannotRemoveAndRemovesTheOthers(t *testing.T) {
-	// Given folders 1, 2 and 3 left under <home>/tmp, a filesystem refusing to remove 2, and a runner logging to a
+	// Given folders 1, 2 and 3 left under <home>/tmp, a filesystem refusing to remove 2, and an engine logging to a
 	// buffer
 	f := newFixture(t, "")
 	dirs := []string{leaveReadOnlyTmpFolder(t, f, "1"), leaveReadOnlyTmpFolder(t, f, "2"), leaveReadOnlyTmpFolder(t, f, "3")}
-	f.runner.FailTmpRemovalOf("2", errors.New("device busy"))
+	f.engine.FailTmpRemovalOf("2", errors.New("device busy"))
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
-	// When the runner recovers
-	err := f.runner.Recover(t.Context())
+	// When the engine recovers
+	err := f.engine.Recover(t.Context())
 	// Then it returns nil, logs the failed removal of 2 and removes 1 and 3
 	if err != nil {
 		t.Fatalf("Recover: %v, want nil", err)
@@ -685,8 +685,8 @@ func TestRecover_LeavesTheTargetOfAHomeTmpThatIsALink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// When the runner recovers
-	if err := f.runner.Recover(t.Context()); err != nil {
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 

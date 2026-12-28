@@ -96,9 +96,9 @@ type issueLabeler interface {
 	RemoveLabel(ctx context.Context, repo string, number int, label string) error
 }
 
-// labelWith makes f's runner set its work items' tickets through GitHub's issue tracker, over a fake GitHub that hands
+// labelWith makes f's engine set its work items' tickets through GitHub's issue tracker, over a fake GitHub that hands
 // each label call to labels, answering a failing one 422, and every other request to rest, or answers it 404 when rest
-// is nil; labels also takes the runner's sub-issue labels.
+// is nil; labels also takes the engine's sub-issue labels.
 func labelWith(t *testing.T, f fixture, labels issueLabeler, rest http.Handler) {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -133,8 +133,8 @@ func labelWith(t *testing.T, f fixture, labels issueLabeler, rest http.Handler) 
 		rest = http.NotFoundHandler()
 	}
 	mux.Handle("/", rest)
-	f.runner.Tickets = github.IssueTracker{Client: githubClient(t, mux)}
-	f.runner.Labels = github.IssueTracker{Client: githubClient(t, mux)}
+	f.engine.Tickets = github.IssueTracker{Client: githubClient(t, mux)}
+	f.engine.Labels = github.IssueTracker{Client: githubClient(t, mux)}
 }
 
 func (f *fakeLabeler) recorded() []string {
@@ -149,12 +149,12 @@ func TestRunOnce_SwapsTheStationLabelOnEachMoveAndEndsOnFactoryDone(t *testing.T
 	// Given G-1 (acme/widgets#7) at station a of a factory a → b → end, a claude that finishes at both, and a labeler
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, nil)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -176,13 +176,13 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 	// Given G-1 at station a of a factory a → b → end, a claude that finishes at both, and a labeler failing every call
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 	labelWith(t, f, &fakeLabeler{err: errors.New("GitHub is down")}, nil)
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -205,9 +205,9 @@ func TestRunOnce_AFailingLabelerStillMovesTheWorkItemAndRunsItsNextAgent(t *test
 // startedAt records station as G-1's start station in SQL, with trigger as that station's trigger label.
 func startedAt(t *testing.T, f fixture, station, trigger string) {
 	t.Helper()
-	for i, st := range f.runner.Definition.Current().Factories[0].Stations {
+	for i, st := range f.engine.Definition.Current().Factories[0].Stations {
 		if st.Name == station {
-			f.runner.Definition.Current().Factories[0].Stations[i].StartsOn.Label = trigger
+			f.engine.Definition.Current().Factories[0].Stations[i].StartsOn.Label = trigger
 		}
 	}
 	db, err := sql.Open("sqlite", f.dbPath)
@@ -229,12 +229,12 @@ func TestRunOnce_AFinishToEndRemovesTheTriggerLabelOfTheStartStation(t *testing.
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
 	startedAt(t, f, "a", "factory:ready")
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:a")
 	labelWith(t, f, labels, nil)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -272,14 +272,14 @@ func TestRunOnce_MovesToTheNextStationAlthoughTheTrackerCannotShowInProgress(t *
 	// ErrUnsupported to in progress
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 	tracker := &recordingTracker{}
-	f.runner.Tickets = tracker
+	f.engine.Tickets = tracker
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -304,12 +304,12 @@ func TestRunOnce_AScheduledItemReachingEndMakesNoTrackerCall(t *testing.T) {
 
 	// Given a scheduled G-1, which has no ticket, a claude that finishes to end, and a tracker
 	f := newScheduledFixture(t)
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 	tracker := &recordingTracker{}
-	f.runner.Tickets = tracker
+	f.engine.Tickets = tracker
 
-	// When the runner runs it
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs it
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -335,14 +335,14 @@ func TestCheckWaits_SettlingAWaitToEndRemovesTheTriggerLabelOfTheStartStation(t 
 	startedAt(t, f, "review", "factory:ready")
 	setPR(t, f, 12)
 	gh.set("open", false, 0)
-	f.runner.Pulls = githubClient(t, gh)
+	f.engine.Pulls = githubClient(t, gh)
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
 	labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:ready", "factory:review")
 	labelWith(t, f, labels, nil)
 
 	// When the waits are checked
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the issue carries factory:done and factory:gizmo, and no longer factory:ready or factory:review
 	if diff := cmp.Diff([]string{"factory:done", "factory:gizmo"}, labels.on("acme/widgets#7")); diff != "" {
@@ -360,12 +360,12 @@ func TestRunOnce_AFinishToEndKeepsATriggerLabelThatIsAlsoTheDoneOrFactoryLabel(t
 			f := newFixture(t, "")
 			withStations(t, f, station("a", to(factory.End)))
 			startedAt(t, f, "a", trigger)
-			scriptedClaude(t, f.runner, "finish_ok")
+			scriptedClaude(t, f.engine, "finish_ok")
 			labels := newIssueLabels("acme/widgets#7", "factory:gizmo", "factory:a", trigger)
 			labelWith(t, f, labels, nil)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 

@@ -47,9 +47,9 @@ func TestPushBranch_AnswersTheCommitItSentWhenTheBranchMovesDuringThePush(t *tes
 	head, out := filepath.Join(dir, "head"), filepath.Join(dir, "answer")
 
 	// When the agent commits and calls push_branch, in its first turn only, as the hook's commit makes it go on
-	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+out+"' ]; then "+commitScript(head)+
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+out+"' ]; then "+commitScript(head)+
 		" && tool push_branch '{}' '"+out+"'; fi")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -73,9 +73,9 @@ func TestPushBranch_AnswersThePushedCommitWhenOnlyTheUpstreamCannotBeSet(t *test
 	head, out := filepath.Join(dir, "head"), filepath.Join(dir, "answer")
 
 	// When the agent commits and calls push_branch, then removes the lock
-	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+out+"' ]; then "+commitScript(head)+
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+out+"' ]; then "+commitScript(head)+
 		" && tool push_branch '{}' '"+out+"'; rm -f '"+lock+"'; fi")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -92,26 +92,26 @@ func TestPushBranch_AnswersThePushedCommitWhenOnlyTheUpstreamCannotBeSet(t *test
 func TestPushBranch_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 with an open PR, whose first run made its branch and failed, a runner on the same database with no
+	// Given G-1 with an open PR, whose first run made its branch and failed, an engine on the same database with no
 	// Remote, and a claude that commits and calls push_branch in the next run
 	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, "exit 1", commitScript("/dev/null")+" && tool push_branch '{}' '"+out+"'", "exit 1")
-	runOnce(t, f.runner)
+	scriptedClaude(t, f.engine, "exit 1", commitScript("/dev/null")+" && tool push_branch '{}' '"+out+"'", "exit 1")
+	runOnce(t, f.engine)
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	bare := &engine.Engine{
-		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
-		Pulls: f.runner.Pulls,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand,
+		Pulls: f.engine.Pulls,
 	}
 	serveMCP(t, s, bare)
 	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
 
-	// When the runner with no Remote retries G-1 and runs once
+	// When the engine with no Remote retries G-1 and runs once
 	if err := bare.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
@@ -130,27 +130,27 @@ func TestPushBranch_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testi
 func TestOpenPR_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, whose first run made its branch and failed, a runner on the same database with no Remote, and a
+	// Given G-1, whose first run made its branch and failed, an engine on the same database with no Remote, and a
 	// claude that commits and calls open_pr in the next run
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, "exit 1", commitScript("/dev/null")+" && tool open_pr '{}' '"+out+"'", "exit 1")
-	runOnce(t, f.runner)
+	scriptedClaude(t, f.engine, "exit 1", commitScript("/dev/null")+" && tool open_pr '{}' '"+out+"'", "exit 1")
+	runOnce(t, f.engine)
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	bare := &engine.Engine{
-		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
-		Pulls: f.runner.Pulls,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand,
+		Pulls: f.engine.Pulls,
 	}
 	serveMCP(t, s, bare)
 	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
 
-	// When the runner with no Remote retries G-1 and runs once
+	// When the engine with no Remote retries G-1 and runs once
 	if err := bare.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}

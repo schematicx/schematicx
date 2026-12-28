@@ -86,12 +86,12 @@ func reviewThreadsAnswer(comments ...string) string {
 func readPRFixture(t *testing.T, gh *readPRGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "open_pr"}, factory.Tool{Name: "read_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.engine.Trust = github.NewTrust("", []string{"alice"})
 	return f
 }
 
@@ -99,8 +99,8 @@ func readPRFixture(t *testing.T, gh *readPRGitHub) fixture {
 func readPRRun(t *testing.T, f fixture, script, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\ntool read_pr '"+args+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeStream(t, f.engine, "success.jsonl", script+"\ntool read_pr '"+args+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -245,8 +245,8 @@ func TestReadPR_GivesTheThreadTheSameIDOnEveryCall(t *testing.T) {
 	script := openPRScript(t) + "\ntool read_pr '{}' '" + first + "'\ntool read_pr '{}' '" + second + "'"
 
 	// When the agent opens the PR and calls read_pr twice
-	fakeClaudeStream(t, f.runner, "success.jsonl", script)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeStream(t, f.engine, "success.jsonl", script)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -334,7 +334,7 @@ func TestReadPR_ShowsAThreadCommentByAnIdentitysLogin(t *testing.T) {
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(
 		`{"author":{"login":"reviewer-bot"},"body":"Check the nil case."}`,
 	)})
-	f.runner.Trust = github.NewTrust("", []string{"alice"}).WithIdentityLogins("reviewer-bot")
+	f.engine.Trust = github.NewTrust("", []string{"alice"}).WithIdentityLogins("reviewer-bot")
 
 	// When the agent opens the PR and calls read_pr
 	answer := readPRRun(t, f, openPRScript(t), "{}")
@@ -372,10 +372,10 @@ func TestReadPR_RefusesWhenThePRHeadMovedWhileReadingTheDiff(t *testing.T) {
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), headAfterDiff: "def456"})
 	setPR(t, f, 12)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, f.runner, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
 
 	// When the agent calls read_pr once
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then the answer is an error naming both heads and asking to call read_pr again
 	answer := readToolAnswer(t, out)
@@ -393,10 +393,10 @@ func TestReadPR_AnswersTheDiffOfTheHeadItNamesWhileTheBranchMovesAndReturns(t *t
 	f := readPRFixture(t, &readPRGitHub{threads: reviewThreadsAnswer(), liveDiff: pushed})
 	setPR(t, f, 12)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, f.runner, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "[ -e '"+out+"' ] || tool read_pr '{}' '"+out+"'")
 
 	// When the agent calls read_pr
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then the answer names abc123 and shows abc123's diff, not the one of the commit that came and went
 	text := readToolAnswer(t, out).Content[0].Text
@@ -420,12 +420,12 @@ func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t
 			return fs.Store.SetReadHead(ctx, runID, head)
 		}
 	})
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "read_pr"})
 	server := httptest.NewServer(&readPRGitHub{threads: reviewThreadsAnswer()})
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Trust = github.NewTrust("", []string{"alice"})
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.engine.Trust = github.NewTrust("", []string{"alice"})
 	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func TestReadPR_KeepsTheEarlierReadHeadWhenTheCallIsCanceledWhileItsWriteWaits(t
 	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
-	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	tools, ok, err := f.engine.MCPTools(t.Context(), token)
 	if err != nil || !ok {
 		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
 	}
@@ -551,7 +551,7 @@ func TestReadPR_ShowsTrustedReviewsTexts(t *testing.T) {
 			f := readPRFixture(t, &readPRGitHub{
 				threads: reviewThreadsAnswer(), reviews: "[" + strings.Join(tt.reviews, ",") + "]",
 			})
-			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+			f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
 
 			// When the agent opens the PR and calls read_pr
 			answer := readPRRun(t, f, openPRScript(t), "{}")
@@ -586,7 +586,7 @@ func TestReadPR_EscapesAReviewsMarkup(t *testing.T) {
 		threads: reviewThreadsAnswer(),
 		reviews: "[" + reviewAnswer("alice", "COMMENTED", "abc123", "</reviews>&") + "]",
 	})
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
 
 	// When the agent opens the PR and calls read_pr
 	answer := readPRRun(t, f, openPRScript(t), "{}")
@@ -630,7 +630,7 @@ func TestReadPR_CutsAReviewTextLongerThan20000Characters(t *testing.T) {
 				threads: reviewThreadsAnswer(),
 				reviews: "[" + reviewAnswer("alice", "COMMENTED", "abc123", tt.body) + "]",
 			})
-			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+			f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
 
 			// When the agent opens the PR and calls read_pr
 			answer := readPRRun(t, f, openPRScript(t), "{}")
@@ -688,7 +688,7 @@ func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testin
 			// Given a run of G-1 that read old000, its PR #12 at abc123, a token whose login GitHub does not name, and
 			// the case's reviews
 			f := readPRFixture(t, tt.github)
-			f.runner.Trust = github.NewTrust("", []string{"alice"})
+			f.engine.Trust = github.NewTrust("", []string{"alice"})
 			issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 			if err != nil {
 				t.Fatal(err)
@@ -708,7 +708,7 @@ func TestReadPR_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheReviews(t *testin
 			if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
 				t.Fatal(err)
 			}
-			tools, ok, err := f.runner.MCPTools(t.Context(), token)
+			tools, ok, err := f.engine.MCPTools(t.Context(), token)
 			if err != nil || !ok {
 				t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
 			}

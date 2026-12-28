@@ -68,11 +68,11 @@ func TestRunOnce_AReturnVisitWhoseSessionIsGoneStartsAFreshSessionWithTheFullPro
 	// resume the second build's stored session but finishes in a fresh one
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), refusesResume("finish_ok"),
+	starts := recordedClaude(t, f.engine, "finish_ok", finishWith("changes"), refusesResume("finish_ok"), refusesResume("finish_ok"),
 		finishWith("pass"))
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build ends done after a second claude call without --resume and with the full prompt, and its
 	// history holds the fallback event
@@ -108,11 +108,11 @@ func TestRunOnce_FailsAReturnVisitWhoseFreshFallbackAlsoFailsWithoutAThirdCall(t
 	// resume the second build's session and then fails the fresh one
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), refusesResume("finish_ok"),
+	starts := recordedClaude(t, f.engine, "finish_ok", finishWith("changes"), refusesResume("finish_ok"),
 		"echo 'Out of credit' >&2\nexit 1", "finish_ok")
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build failed with the fresh turn's reason after two calls of claude
 	if got := starts(); len(got) != 4 {
@@ -132,16 +132,16 @@ func TestReply_FailsAsBeforeWhenClaudeRefusesTheParkedSession(t *testing.T) {
 	withAskPerson(f)
 	calls := filepath.Join(t.TempDir(), "calls")
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, f.runner, "echo call >> '"+calls+"'\n"+refusesResume(`sed -n 1p '`+stream+`'
+	fakeClaudeScript(t, f.engine, "echo call >> '"+calls+"'\n"+refusesResume(`sed -n 1p '`+stream+`'
 tool ask_person '{"question":"Which colour?"}'
 sed -n 3p '`+stream+`'`))
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then the run failed with claude's error and claude was not started fresh
 	if d := detail(t, f.store); d.Run.Status != factory.RunFailed ||
@@ -188,14 +188,14 @@ func TestRunOnce_AReturnVisitWhoseStationIsReloadedToFreshStartsAFreshSessionWit
 	var f fixture
 	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *sqlite.Store) engine.Store {
 		return reloadingStore{Store: s, reload: func() {
-			f.runner.Definition = definition.Fixed(withBuildContext(*f.runner.Definition.Current(), "fresh"))
+			f.engine.Definition = definition.Fixed(withBuildContext(*f.engine.Definition.Current(), "fresh"))
 		}}
 	})
 	buildAndReview(t, f, "resume")
-	starts := recordedClaude(t, f.runner, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"))
+	starts := recordedClaude(t, f.engine, "finish_ok", finishWith("changes"), "finish_ok", finishWith("pass"))
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build starts claude without --resume and with the full prompt
 	got := starts()

@@ -14,7 +14,7 @@ func hangingMerge(t *testing.T, path string) (fixture, *mergeGitHub) {
 	t.Helper()
 	gh := &mergeGitHub{hangs: map[string]bool{path: true}}
 	f := checksFixture(t, gh)
-	f.runner.GitHubRequestTimeout = 50 * time.Millisecond
+	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
 	return f, gh
 }
 
@@ -86,7 +86,7 @@ func lostMergeFixture(t *testing.T, lost lostMerge) (fixture, *mergeGitHub) {
 	t.Helper()
 	gh := &mergeGitHub{mergeLost: lost}
 	f := checksFixture(t, gh)
-	f.runner.GitHubRequestTimeout = 50 * time.Millisecond
+	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
 	return f, gh
 }
 
@@ -176,9 +176,9 @@ func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *tes
 	// Given GitHub refuses every merge of PR #5 as base modified, and a budget too short for another request
 	gh := &mergeGitHub{merges: []mergeReply{{405, "Base branch was modified. Review and try the merge again."}}}
 	f := checksFixture(t, gh)
-	f.runner.MergeRetryDelay = time.Second
-	f.runner.GitHubRequestTimeout = 500 * time.Millisecond
-	f.runner.MergePRLimit = 2 * time.Second
+	f.engine.MergeRetryDelay = time.Second
+	f.engine.GitHubRequestTimeout = 500 * time.Millisecond
+	f.engine.MergePRLimit = 2 * time.Second
 
 	// When the agent calls merge_pr
 	start := time.Now()
@@ -204,8 +204,8 @@ func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
 
 	// Given GitHub never answers the read of the PR's files, with requests timing out after a minute and a 50ms budget
 	f, gh := hangingMerge(t, "/repos/acme/widgets/pulls/5/files")
-	f.runner.GitHubRequestTimeout = time.Minute
-	f.runner.MergePRLimit = 50 * time.Millisecond
+	f.engine.GitHubRequestTimeout = time.Minute
+	f.engine.MergePRLimit = 50 * time.Millisecond
 
 	// When the agent calls merge_pr
 	start := time.Now()
@@ -271,9 +271,9 @@ func TestMergePR_AsksNoRetryWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) 
 		{http.StatusOK, "Pull Request successfully merged"},
 	}}
 	f := checksFixture(t, gh)
-	f.runner.MergeRetryDelay = 500 * time.Millisecond
-	f.runner.GitHubRequestTimeout = 600 * time.Millisecond
-	f.runner.MergePRLimit = 1500 * time.Millisecond
+	f.engine.MergeRetryDelay = 500 * time.Millisecond
+	f.engine.GitHubRequestTimeout = 600 * time.Millisecond
+	f.engine.MergePRLimit = 1500 * time.Millisecond
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
@@ -295,8 +295,8 @@ func TestMergePR_AsksNoMergeWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) 
 	// Given checks that pass and a budget shorter than a merge request and the read of the merge state after it
 	gh := &mergeGitHub{}
 	f := checksFixture(t, gh)
-	f.runner.GitHubRequestTimeout = time.Second
-	f.runner.MergePRLimit = 1500 * time.Millisecond
+	f.engine.GitHubRequestTimeout = time.Second
+	f.engine.MergePRLimit = 1500 * time.Millisecond
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")

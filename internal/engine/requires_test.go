@@ -71,7 +71,7 @@ func requiringStations(t *testing.T, f fixture, approved ...string) {
 	)
 }
 
-// mainRuns are G-1's runs that the runner started, leaving out those keepReviews stored.
+// mainRuns are G-1's runs that the engine started, leaving out those keepReviews stored.
 func mainRuns(t *testing.T, f fixture, kept int) []visit {
 	t.Helper()
 	return visitsOf(t, f, 1)[kept:]
@@ -86,10 +86,10 @@ func TestFinish_RefusesAnExitWhoseApprovalIsMissingNamingOnlyTheMissingIdentity(
 	requiringStations(t, f, "altair", "polaris")
 	keepReviews(t, f, keptReview{"altair", "approve", "aaa"})
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.engine, `finish '{"outcome":"done","summary":"Did it.","short":"did it"}' '`+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -113,10 +113,10 @@ func TestFinish_TakesAnotherOutcomeAfterARefusedExitWithoutUsingATry(t *testing.
 	f := newFixture(t, "")
 	requiringStations(t, f, "polaris")
 	done := `finish '{"outcome":"done","summary":"Did it.","short":"did it"}'`
-	scriptedClaude(t, f.runner, done+"\n"+done+"\n"+done+"\n"+finishWith("other"), "finish_ok")
+	scriptedClaude(t, f.engine, done+"\n"+done+"\n"+done+"\n"+finishWith("other"), "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -139,10 +139,10 @@ func TestFinish_LeavesThroughAnExitWhoseRequiresIsEmpty(t *testing.T) {
 		Outcomes: map[string]string{"done": factory.End, "other": "check"},
 		Requires: map[string]*factory.Requires{"done": {}},
 	}))
-	scriptedClaude(t, f.runner, finishWith("done"))
+	scriptedClaude(t, f.engine, finishWith("done"))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -172,10 +172,10 @@ func TestFinish_KeepsAnApprovalOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 	f := newFixture(t, "")
 	singleExitToMerge(t, f)
 	keepReviews(t, f, keptReview{"altair", "approve", "aaa"}, keptReview{"vega", "comment", "bbb"})
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -198,10 +198,10 @@ func TestFinish_RefusesAnExitOnceTheApproverLaterRequestedChanges(t *testing.T) 
 	singleExitToMerge(t, f)
 	keepReviews(t, f, keptReview{"altair", "approve", "aaa"}, keptReview{"altair", "request_changes", "bbb"})
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, `finish '`+`{"summary":"Did it.","short":"did it"}`+`' '`+out+"'")
+	scriptedClaude(t, f.engine, `finish '`+`{"summary":"Did it.","short":"did it"}`+`' '`+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -233,7 +233,7 @@ func passingStations(t *testing.T, f fixture, head string) {
 	}
 	gh := &failingGitHub{}
 	gh.state, gh.threads, gh.headFile = "open", reviewThreadsAnswer(), headFile
-	f.runner.Pulls = githubClient(t, gh)
+	f.engine.Pulls = githubClient(t, gh)
 }
 
 // keepReviewRuns stores a done run of G-1 at review for each reviewed head, oldest first and each a minute after the
@@ -292,10 +292,10 @@ func TestFinish_RefusesAnExitRequiringAPassWhenTheStationHasNotReviewed(t *testi
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.engine, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -317,10 +317,10 @@ func TestFinish_LeavesThroughAnExitRequiringAPassOnceTheReviewPassed(t *testing.
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
 	keepReviewRuns(t, f, "aaa")
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -341,10 +341,10 @@ func TestFinish_CountsAMainLineReviewThatPassedTowardAStationBeforeMerge(t *test
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
 	setStation(t, f, "review")
-	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "tool read_pr '{}'\nfinish '"+passArgs+"'", "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -366,10 +366,10 @@ func TestFinish_KeepsAPassOnAnEarlierCommitAfterThePRMoved(t *testing.T) {
 	f := newFixture(t, "")
 	passingStations(t, f, "bbb")
 	keepReviewRuns(t, f, "aaa")
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -392,10 +392,10 @@ func TestFinish_RefusesAnExitRequiringAPassOnceTheLatestReviewSentTheWorkItemBac
 	passingStations(t, f, "aaa")
 	keepReviewRuns(t, f, "aaa", "")
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.engine, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -416,13 +416,13 @@ func TestFinish_NamesEveryUnmetConditionOfAnExit(t *testing.T) {
 	// that finishes, then stops
 	f := newFixture(t, "")
 	passingStations(t, f, "aaa")
-	check := &f.runner.Definition.Current().Factories[0].Stations[0]
+	check := &f.engine.Definition.Current().Factories[0].Stations[0]
 	check.Next.Requires[""].Approved = []string{"altair"}
 	out := filepath.Join(t.TempDir(), "answer")
-	scriptedClaude(t, f.runner, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
+	scriptedClaude(t, f.engine, `finish '{"summary":"Did it.","short":"did it"}' '`+out+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

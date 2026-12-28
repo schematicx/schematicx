@@ -39,9 +39,9 @@ func withSpawns(t *testing.T, f fixture) {
 
 // spawningClaude puts a claude first on PATH that runs spawned when its prompt holds a spawn message and spawner
 // otherwise, then prints the recorded successful stream.
-func spawningClaude(t *testing.T, runner *engine.Engine, spawner, spawned string) {
+func spawningClaude(t *testing.T, eng *engine.Engine, spawner, spawned string) {
 	t.Helper()
-	fakeClaudeStream(t, runner, "success.jsonl", "case \"$prompt\" in\n*'<spawn_message>'*)\n"+spawned+"\n;;\n*)\n"+spawner+
+	fakeClaudeStream(t, eng, "success.jsonl", "case \"$prompt\" in\n*'<spawn_message>'*)\n"+spawned+"\n;;\n*)\n"+spawner+
 		"\n;;\nesac")
 }
 
@@ -63,12 +63,12 @@ func TestSpawn_StartsASpawnedRunAtTheStationThatFinishesDoneWithItsOutcome(t *te
 	withSpawns(t, f)
 	dir := t.TempDir()
 	spawnOut, finishOut, prompt := filepath.Join(dir, "spawn"), filepath.Join(dir, "finish"), filepath.Join(dir, "prompt")
-	spawningClaude(t, f.runner,
+	spawningClaude(t, f.engine,
 		"tool spawn '"+spawnArgs+"' '"+spawnOut+"'\nfinish_ok",
 		"printf '%s' \"$prompt\" > '"+prompt+"'\nfinish '"+approvedArgs+"' '"+finishOut+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -125,13 +125,13 @@ func TestSpawn_LeavesTheWorkItemOnItsMainLineWhileAndAfterTheSpawnRuns(t *testin
 			t.Fatalf("mkfifo: %v\n%s", err, out)
 		}
 	}
-	spawningClaude(t, f.runner,
+	spawningClaude(t, f.engine,
 		"tool spawn '"+spawnArgs+"'\nfinish_ok",
 		"echo started > '"+started+"'\ncat '"+proceed+"' > /dev/null\nfinish '"+approvedArgs+"'")
 
-	// When the runner runs once, looking at G-1 while the spawned agent runs
+	// When the engine runs once, looking at G-1 while the spawned agent runs
 	ran := make(chan error, 1)
-	go func() { ran <- f.runner.RunOnce(t.Context()) }()
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
 	if _, err := os.ReadFile(started); err != nil {
 		t.Fatalf("wait for the spawned agent: %v", err)
 	}
@@ -191,10 +191,10 @@ func TestSpawn_RefusesBadArgumentsAndStoresNoRun(t *testing.T) {
 				factory.Station{Name: "docs", Next: to(factory.End)},
 			)
 			out := filepath.Join(t.TempDir(), "spawn")
-			spawningClaude(t, f.runner, "tool spawn '"+tc.args+"' '"+out+"'\nfinish_ok", "finish_ok")
+			spawningClaude(t, f.engine, "tool spawn '"+tc.args+"' '"+out+"'\nfinish_ok", "finish_ok")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -231,10 +231,10 @@ func TestSpawn_RefusesASubissueThatIsNotASubIssueOfTheTicketAndStoresNoRun(t *te
 			f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
 			out := filepath.Join(t.TempDir(), "spawn")
 			args := `{"station":"implement","title":"Build it","message":"Build it.","subissue":` + tc.subissue + `}`
-			spawningClaude(t, f.runner, "tool spawn '"+args+"' '"+out+"'\nfinish_ok", "finish_ok")
+			spawningClaude(t, f.engine, "tool spawn '"+args+"' '"+out+"'\nfinish_ok", "finish_ok")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -256,12 +256,12 @@ func TestSpawn_QueuesTheSpawnUntilAWorkingSlotFrees(t *testing.T) {
 	// finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	out := filepath.Join(t.TempDir(), "spawn")
-	spawningClaude(t, f.runner, "tool spawn '"+spawnArgs+"' '"+out+"'\nfinish_ok", "finish '"+approvedArgs+"'")
+	spawningClaude(t, f.engine, "tool spawn '"+spawnArgs+"' '"+out+"'\nfinish_ok", "finish '"+approvedArgs+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -300,11 +300,11 @@ func TestSpawnedFinish_RefusesWhatItsResultCannotBe(t *testing.T) {
 			f := newFixture(t, "")
 			withSpawns(t, f)
 			out := filepath.Join(t.TempDir(), "finish")
-			spawningClaude(t, f.runner, "tool spawn '"+spawnArgs+"'\nfinish_ok",
+			spawningClaude(t, f.engine, "tool spawn '"+spawnArgs+"'\nfinish_ok",
 				"finish '"+tc.args+"' '"+out+"'\nfinish '"+approvedArgs+"'")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -346,11 +346,11 @@ func withWritingSpawns(t *testing.T, f fixture) {
 // its HEAD in build-head, spawns an implement agent, answer in spawn, and waits; resumed, it keeps its prompt in
 // build-prompt and finishes. Implement notes the HEAD and branch it starts on in implement-start, commits, notes its
 // HEAD in implement-head and runs implement, then finishes once resumed. Fix notes its start in fix-start and finishes.
-func writingSpawnClaude(t *testing.T, runner *engine.Engine, dir, implement string) {
+func writingSpawnClaude(t *testing.T, eng *engine.Engine, dir, implement string) {
 	t.Helper()
 	note := `echo "$(git rev-parse HEAD) $(git symbolic-ref --short HEAD)" > '` + dir + `/`
 	commit := "git -c user.name=test -c user.email=test commit --quiet --allow-empty -m "
-	fakeClaudeStream(t, runner, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, eng, "success.jsonl", `case "$prompt" in
 *'Fix the edge.'*)
 `+note+`fix-start'
 finish_ok ;;
@@ -393,10 +393,10 @@ func TestSpawn_StartsAWritingSpawnOnItsOwnBranchAtTheSpawnersUnpushedHead(t *tes
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, f.runner, dir, "finish_ok")
+	writingSpawnClaude(t, f.engine, dir, "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -419,10 +419,10 @@ func TestSpawn_KeepsAWritingSpawnsBranchLocalAndNamesItInTheSpawnersResults(t *t
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, f.runner, dir, "finish_ok")
+	writingSpawnClaude(t, f.engine, dir, "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -452,10 +452,10 @@ func TestSpawn_StartsASpawnOfASpawnAtTheFirstSpawnsHead(t *testing.T) {
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, f.runner, dir, "tool spawn '"+fixSpawnArgs+"'\ntool wait '{}'")
+	writingSpawnClaude(t, f.engine, dir, "tool spawn '"+fixSpawnArgs+"'\ntool wait '{}'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -474,10 +474,10 @@ func TestSpawn_OffersAWritingSpawnNoToolThatPushes(t *testing.T) {
 	f := newFixture(t, "")
 	withWritingSpawns(t, f)
 	dir := t.TempDir()
-	writingSpawnClaude(t, f.runner, dir, "tool push_branch '{}' '"+dir+"/push'\nfinish_ok")
+	writingSpawnClaude(t, f.engine, dir, "tool push_branch '{}' '"+dir+"/push'\nfinish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -499,11 +499,11 @@ func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *test
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	seen := filepath.Join(t.TempDir(), "seen")
-	starts := waitingSpawner(t, f.runner, "(git symbolic-ref -q --short HEAD || echo detached) > '"+seen+"'\n"+reviewByMessage,
+	starts := waitingSpawner(t, f.engine, "(git symbolic-ref -q --short HEAD || echo detached) > '"+seen+"'\n"+reviewByMessage,
 		labelSpawnArgs)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -522,9 +522,9 @@ func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *test
 // failingSpawnClaude puts a claude first on PATH whose build agent, started fresh, spawns a label review and waits,
 // and resumed, records its prompt in dir and finishes. The review, and its finish reminder, run spawned and then print
 // the recorded successful stream.
-func failingSpawnClaude(t *testing.T, runner *engine.Engine, dir, spawned string) {
+func failingSpawnClaude(t *testing.T, eng *engine.Engine, dir, spawned string) {
 	t.Helper()
-	fakeClaudeStream(t, runner, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, eng, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*|*'You ended your turn without calling'*)
 `+spawned+` ;;
 *)
@@ -575,12 +575,12 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 			// agent that fails as the case says
 			f := newFixture(t, "")
 			withSpawns(t, f)
-			f.runner.Definition.Current().Factories[0].Stations[1].TimeLimit = time.Second
+			f.engine.Definition.Current().Factories[0].Stations[1].TimeLimit = time.Second
 			dir := t.TempDir()
-			failingSpawnClaude(t, f.runner, dir, tc.spawned(t))
+			failingSpawnClaude(t, f.engine, dir, tc.spawned(t))
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -606,11 +606,11 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 // review and waits; resumed, it notes its prompt in build-prompt and finishes. The review notes its branch and folder
 // in review-start and asks the person; resumed with the reply, it notes its --resume, branch and folder in
 // review-resume and finishes approved, the answer in finish.
-func askingSpawnClaude(t *testing.T, runner *engine.Engine, dir string) {
+func askingSpawnClaude(t *testing.T, eng *engine.Engine, dir string) {
 	t.Helper()
 	note := `echo "$(git symbolic-ref --short HEAD) $(pwd)" > '` + dir + `/`
 	stream := testdataPath(t, "success.jsonl")
-	fakeClaudeScript(t, runner, `sed -n 1p '`+stream+`'
+	fakeClaudeScript(t, eng, `sed -n 1p '`+stream+`'
 case "$prompt" in
 *'<person_reply>'*)
 `+note+`review-resume'
@@ -645,18 +645,18 @@ func TestSpawn_ParksOnlyTheAskingSpawnAndAReplyResumesItBeforeItsSpawner(t *test
 		},
 	)
 	dir := t.TempDir()
-	askingSpawnClaude(t, f.runner, dir)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	askingSpawnClaude(t, f.engine, dir)
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	parked := runsOfG1(t, f)
-	refusal := f.runner.Reply(t.Context(), "G", 1, "build", 1, "Go on.", nil)
+	refusal := f.engine.Reply(t.Context(), "G", 1, "build", 1, "Go on.", nil)
 
-	// When the person replies to review 1 and the runner runs once more
-	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue.", nil); err != nil {
+	// When the person replies to review 1 and the engine runs once more
+	if err := f.engine.Reply(t.Context(), "G", 1, "review", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -702,16 +702,16 @@ func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
 			Next: factory.Next{Outcomes: map[string]string{"approved": factory.End, "changes": "build"}},
 		},
 	)
-	askingSpawnClaude(t, f.runner, t.TempDir())
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	askingSpawnClaude(t, f.engine, t.TempDir())
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	f.runner.Events = &engine.Events{}
-	events, unsubscribe := f.runner.Events.Subscribe("G-1")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
 	defer unsubscribe()
 
 	// When the person replies to review 1
-	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue.", nil); err != nil {
+	if err := f.engine.Reply(t.Context(), "G", 1, "review", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 
@@ -730,7 +730,7 @@ func TestSpawn_NamesTheSubissueUnderTheBranchInTheSpawnersResultsOnlyForASpawnGi
 	// sub-issue, waits, and keeps its resumed prompt
 	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
 	dir := t.TempDir()
-	spawningClaude(t, f.runner, `if [ -z "$resume" ]; then
+	spawningClaude(t, f.engine, `if [ -z "$resume" ]; then
 tool spawn '`+subissueSpawnArgs(8)+`'
 tool spawn '`+implementSpawnArgs+`'
 tool wait '{}'
@@ -739,8 +739,8 @@ printf '%s' "$prompt" > '`+dir+`/build-prompt'
 finish_ok
 fi`, "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
