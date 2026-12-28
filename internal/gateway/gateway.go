@@ -509,7 +509,7 @@ func (s *Server) reopenIssue(w http.ResponseWriter, r *http.Request) {
 	s.answerWrite(w, r, "reopen issue", doneWire{}, err)
 }
 
-// answer writes value as JSON, or err as its kind; GitHub's text in err is neither answered nor logged.
+// answer writes value as JSON, or err as its kind with only GitHub's messages, taken from err; none are logged.
 func (s *Server) answer(w http.ResponseWriter, r *http.Request, action string, value any, err error) {
 	if err != nil {
 		s.fail(w, r, action, wireOf(err))

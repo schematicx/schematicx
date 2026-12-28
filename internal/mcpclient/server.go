@@ -75,13 +75,22 @@ func (s Server) allows(tool string) bool {
 	return slices.Contains(s.Tools, AllTools) || slices.Contains(s.Tools, tool)
 }
 
-func validate(servers []Server) error {
+// gitHubTokenEnvs are the variables GitHub's tools read the main token from.
+var gitHubTokenEnvs = []string{"GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"}
+
+func validate(servers []Server, hidden []string) error {
 	seen := map[string]bool{}
 	var errs []error
 	for _, s := range servers {
 		if err := s.validate(); err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		for _, name := range slices.Concat([]string{s.TokenEnv}, s.Env) {
+			if slices.Contains(hidden, name) {
+				errs = append(errs, fmt.Errorf("server %q: %s holds a GitHub token, which only the gateway reads", s.Name,
+					name))
+			}
 		}
 		if seen[s.Name] {
 			errs = append(errs, fmt.Errorf("server %q: named twice", s.Name))

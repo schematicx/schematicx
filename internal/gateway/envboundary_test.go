@@ -25,9 +25,12 @@ var envReaders = map[string][]string{
 }
 
 // keyHolders are the packages on the side that holds the keys, which read tokens from the environment as their job:
-// internal/gateway and the token sources of internal/github it starts, and internal/mcpclient, which reads the variables
-// config.yaml names for an MCP server.
-var keyHolders = []string{"internal/gateway", "internal/github", "internal/mcpclient"}
+// internal/gateway and the token sources of internal/github it starts.
+var keyHolders = []string{"internal/gateway", "internal/github"}
+
+// namedAtRunTime are the functions, by package, that may read a variable named at run time: internal/mcpclient's
+// reads of the variables named for an MCP server, which its Connect refuses to be one of GitHub's token variables.
+var namedAtRunTime = map[string][]string{"internal/mcpclient": {"newRemote", "environment"}}
 
 // namedReaders are the envReaders whose first argument names the one variable they read.
 var namedReaders = []string{"Getenv", "LookupEnv"}
@@ -50,7 +53,8 @@ func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
 func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t *testing.T) {
 	// Given code reading GITHUB_TOKEN, GH_TOKEN under an aliased import, a variable named at run time, the whole
 	// environment and a reader kept as a value, beside reads of other constant variables, of the environment without
-	// the hidden variables, inside the gateway, inside the MCP client and in a test
+	// the hidden variables, inside the gateway, in the MCP client's reads of its servers' variables and in a test, and
+	// the MCP client reading GITHUB_TOKEN or a variable named at run time elsewhere
 	root := t.TempDir()
 	writeSource(t, root, "internal/engine/token.go",
 		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
@@ -71,7 +75,11 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 	writeSource(t, root, "internal/gateway/main.go",
 		"package gateway\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
 	writeSource(t, root, "internal/mcpclient/http.go",
-		"package mcpclient\nimport \"os\"\nfunc f(name string) string { return os.Getenv(name) }\n")
+		"package mcpclient\nimport \"os\"\nfunc newRemote(name string) string { return os.Getenv(name) }\n"+
+			"func environment(name string) bool { _, ok := os.LookupEnv(name); return ok }\n")
+	writeSource(t, root, "internal/mcpclient/direct.go",
+		"package mcpclient\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n"+
+			"func g(name string) string { return os.Getenv(name) }\n")
 	writeSource(t, root, "internal/engine/token_test.go",
 		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
 
@@ -87,6 +95,8 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 		"cmd/schematicx/named.go:3: os.Getenv of a variable named at run time",
 		"internal/engine/token.go:3: os.Getenv(\"GITHUB_TOKEN\")",
 		"internal/engine/value.go:3: os.Getenv kept as a value",
+		"internal/mcpclient/direct.go:3: os.Getenv(\"GITHUB_TOKEN\")",
+		"internal/mcpclient/direct.go:4: os.Getenv of a variable named at run time",
 		"internal/runner/all.go:3: syscall.Environ",
 		"internal/runner/hidden.go:4: os.Environ",
 	}
@@ -146,7 +156,7 @@ func envReadViolations(root string) ([]string, error) {
 	for dir, pkg := range files {
 		constants := stringConstants(pkg)
 		for _, file := range pkg {
-			for _, found := range envReadsOf(file, constants) {
+			for _, found := range envReadsOf(file, constants, namedAtRunTime[dir]) {
 				position := fset.Position(found.at)
 				rel := filepath.ToSlash(filepath.Join(dir, filepath.Base(position.Filename)))
 				violations = append(violations, rel+":"+strconv.Itoa(position.Line)+": "+found.what)
@@ -198,8 +208,17 @@ type envRead struct {
 
 // envReadsOf are file's environment reads that may read a token: a token's variable, one named at run time, the whole
 // environment other than as the first argument of WithoutEnv, which takes out the variables hidden from agents, or a
-// reader kept as a value.
-func envReadsOf(file *ast.File, constants map[string]string) []envRead {
+// reader kept as a value. A variable named at run time is allowed in the functions named allowed.
+func envReadsOf(file *ast.File, constants map[string]string, allowed []string) []envRead {
+	var allowedFuncs []*ast.FuncDecl
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && slices.Contains(allowed, fn.Name.Name) {
+			allowedFuncs = append(allowedFuncs, fn)
+		}
+	}
+	inAllowed := func(pos token.Pos) bool {
+		return slices.ContainsFunc(allowedFuncs, func(fn *ast.FuncDecl) bool { return fn.Pos() <= pos && pos < fn.End() })
+	}
 	imported := map[string]string{}
 	for _, spec := range file.Imports {
 		path, err := strconv.Unquote(spec.Path.Value)
@@ -251,6 +270,7 @@ func envReadsOf(file *ast.File, constants map[string]string) []envRead {
 				}
 			}
 			switch {
+			case !ok && inAllowed(n.Pos()):
 			case !ok:
 				reads = append(reads, envRead{n.Pos(), reader + " of a variable named at run time"})
 			case strings.Contains(strings.ToUpper(name), "TOKEN"):
