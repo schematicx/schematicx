@@ -12,7 +12,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -86,11 +87,7 @@ func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fix
 // when pingEvery is 0.
 func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, pingEvery time.Duration) fixture {
 	t.Helper()
-	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := sqlitetest.Open(t)
 	sum := sha256.Sum256([]byte(accessToken))
 	if err := s.SetAccessTokenHash(t.Context(), hex.EncodeToString(sum[:]), start); err != nil {
 		t.Fatalf("set access token: %v", err)
