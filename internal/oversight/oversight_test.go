@@ -13,10 +13,10 @@ import (
 
 	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -77,7 +77,7 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 		item("w", "implement", &factory.Run{Status: factory.RunFailed}, ""),
 		item("X", "implement", &factory.Run{Status: factory.RunFailed}, ""),
 	}
-	tools := oversight.New(items, def, nil, &run.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(items, def, nil, &engine.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
 
 	// When calling factory_status
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
@@ -167,7 +167,7 @@ var gizmo = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 
 func callFactoryStatus(t *testing.T, s *sqlite.Store) []oversight.FactoryStatus {
 	t.Helper()
-	tools := oversight.New(s, gizmo, nil, &run.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(s, gizmo, nil, &engine.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
 	if err != nil || result.IsError {
 		t.Fatalf("factory_status = %+v, %v", result, err)

@@ -12,9 +12,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
@@ -549,7 +549,7 @@ func TestFactoryMCP_PausesTheRunnerForAConnectionGivenPause(t *testing.T) {
 		t.Fatalf("pause = error %q", result.Content[0].Text)
 	}
 	got, paused := c.f.runner.Paused()
-	if diff := cmp.Diff(run.Pause{Since: start, Connection: "My laptop", Reason: "Updating the factory"}, got); !paused ||
+	if diff := cmp.Diff(engine.Pause{Since: start, Connection: "My laptop", Reason: "Updating the factory"}, got); !paused ||
 		diff != "" {
 		t.Errorf("pause (paused %v) (-want +got):\n%s", paused, diff)
 	}

@@ -22,7 +22,7 @@ var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 // recordedLines reads a recording of run's testdata, which run's runner tests share.
 func recordedLines(t *testing.T, name string) []string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "run", "testdata", name))
+	data, err := os.ReadFile(filepath.Join("..", "engine", "testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}

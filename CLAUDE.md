@@ -15,7 +15,7 @@ Conventions for this repo. Agents and people follow them in every change.
 ```
 cmd/schematicx/        main: flags, wiring, start
 internal/workitem/     finding new work items, scheduling them and setting their ticket state; the types are in internal/factory
-internal/run/          carrying out agent runs, turns and their end state; the run and entry types are in internal/factory
+internal/engine/       carrying out agent runs, turns and their end state; the run and entry types are in internal/factory
 internal/runner/       the working folders of agent runs (worktrees, temporary folders, ending what is left in them) and starting the agents' programs in them; knows no station, database or GitHub
 internal/agentcli/     the agents' programs' (claude, codex) arguments and output, used by internal/runner to start them
 internal/worktree/     git worktrees and branches of a clone
@@ -32,7 +32,7 @@ web/                   the React client, built into the binary with `embed`
 
 **Engine, runner and gateway:** the code is split along three future programs, and a new feature belongs to one of them.
 
-- The engine (`internal/run`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `run.Remote` and `run.Pulls` for origin and GitHub, the runner's `Folders` and `Agents` for folders and agents.
+- The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, the runner's `Folders` and `Agents` for folders and agents.
 - The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
 - The gateway (`internal/gitremote`, `internal/github`) holds the keys: it is the only place git or HTTP reaches GitHub.
 

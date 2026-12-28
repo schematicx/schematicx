@@ -803,7 +803,7 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 	if result := stop(); result.code != 0 {
 		t.Fatalf("first stop = %d, stderr %q", result.code, result.stderr)
 	}
-	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -855,7 +855,7 @@ func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.
 	// Given a home on acme/widgets whose fake GitHub lists issues 7 and 8, with 7's labels added by old-bot and 8's by
 	// new-bot, answers viewer old-bot first and new-bot after, and refuses list_issues' read with 401; and a claude that
 	// calls list_issues and finishes
-	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
