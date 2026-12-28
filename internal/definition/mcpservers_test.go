@@ -118,3 +118,42 @@ func TestRead_AcceptsToolsOfAnMCPServer(t *testing.T) {
 		t.Errorf("Read error = %v, want none", err)
 	}
 }
+
+func TestStationsUsingMCPServer_NamesEachStationWhoseToolsNameTheServer(t *testing.T) {
+	// Given a factory with build listing aws/describe twice, triage listing aws/* and review listing only sentry/*
+	tools := func(names ...string) []factory.Tool {
+		var out []factory.Tool
+		for _, name := range names {
+			out = append(out, factory.Tool{Name: name})
+		}
+		return out
+	}
+	def := factory.Definition{Factories: []factory.Factory{
+		{Key: "ops", Stations: []factory.Station{
+			{Name: "build", Tools: tools("read_pr", "aws/describe", "aws/list")},
+			{Name: "review", Tools: tools("sentry/*")},
+		}},
+		{Key: "support", Stations: []factory.Station{{Name: "triage", Tools: tools("aws/*")}}},
+	}}
+
+	// When asking which stations use aws
+	stations := definition.StationsUsingMCPServer(def, "aws")
+
+	// Then they are build and triage, each once as <factory>/<station>
+	if diff := cmp.Diff([]string{"ops/build", "support/triage"}, stations); diff != "" {
+		t.Errorf("stations mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestStationsUsingMCPServer_IsEmptyForAServerNoStationNames(t *testing.T) {
+	// Given a station listing tools of sentry and a factory tool named like a server
+	def := stationWithTools("aws", "sentry/*")
+
+	// When asking which stations use aws
+	stations := definition.StationsUsingMCPServer(def, "aws")
+
+	// Then there are none
+	if len(stations) != 0 {
+		t.Errorf("stations = %v, want none", stations)
+	}
+}

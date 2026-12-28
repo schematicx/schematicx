@@ -140,3 +140,91 @@ func TestAddMCPServer_RefusesAServerTheRulesOfLoadRefuseAndLeavesTheFile(t *test
 		t.Errorf("config.yaml (-before +after):\n%s", diff)
 	}
 }
+
+func TestRemoveMCPServer_TakesOutOnlyTheEntryAndKeepsCommentsAndOtherSettings(t *testing.T) {
+	// Given a config.yaml with three servers, the middle one aws with a comment above it, and settings after them
+	head := "# The factory's home config.\nrepos: []\nmcp_servers:\n  # error tracking\n  sentry:\n" +
+		"    url: https://mcp.example.com/sentry  # hosted\n    token_env: SENTRY_TOKEN\n\n"
+	entry := "  # cloud\n  aws:\n    command: [aws-mcp, --region, eu-north-1]\n    env:\n      - AWS_PROFILE\n"
+	tail := "  # paging\n  pager:\n    url: https://mcp.example.com/pager\n\n# Agents at once.\nmax_working: 3\n"
+	path := writeConfigFile(t, head+entry+tail)
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the file is the original without aws's lines, and Load reads the other two servers
+	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := map[string]MCPServer{
+		"sentry": {URL: "https://mcp.example.com/sentry", TokenEnv: "SENTRY_TOKEN"},
+		"pager":  {URL: "https://mcp.example.com/pager"},
+	}
+	if diff := cmp.Diff(want, cfg.MCPServers); diff != "" {
+		t.Errorf("mcp_servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestRemoveMCPServer_LeavesAnEmptyMCPServersThatLoadsWhenTheLastServerGoes(t *testing.T) {
+	// Given a config.yaml whose only server is sentry, followed by another setting
+	head := "repos: []\nmcp_servers:\n"
+	tail := "\n# Agents at once.\nmax_working: 3\n"
+	path := writeConfigFile(t, head+"  sentry:\n    url: https://mcp.example.com/sentry\n"+tail)
+
+	// When removing sentry
+	if err := RemoveMCPServer(path, "sentry"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then mcp_servers stays, empty, the rest is unchanged, and Load reads no server
+	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(cfg.MCPServers) != 0 {
+		t.Errorf("mcp_servers = %v, want none", cfg.MCPServers)
+	}
+}
+
+func TestRemoveMCPServer_RefusesAServerTheFileLacksAndLeavesTheFile(t *testing.T) {
+	// Given a config.yaml with only sentry
+	original := "repos: []\nmcp_servers:\n  sentry:\n    url: https://mcp.example.com/sentry\n"
+	path := writeConfigFile(t, original)
+
+	// When removing aws
+	err := RemoveMCPServer(path, "aws")
+
+	// Then it is refused, naming aws, and the file is unchanged
+	if err == nil || !strings.Contains(err.Error(), "has no aws") {
+		t.Errorf("remove error = %v, want one saying mcp_servers has no aws", err)
+	}
+	if diff := cmp.Diff(original, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestRemoveMCPServer_RefusesAFlowStyleMCPServersAndLeavesTheFile(t *testing.T) {
+	// Given a config.yaml whose mcp_servers is written in flow style
+	original := "repos: []\nmcp_servers: {sentry: {url: 'https://mcp.example.com/sentry'}}\n"
+	path := writeConfigFile(t, original)
+
+	// When removing sentry
+	err := RemoveMCPServer(path, "sentry")
+
+	// Then it is refused, naming flow style, and the file is unchanged
+	if err == nil || !strings.Contains(err.Error(), "flow style") {
+		t.Errorf("remove error = %v, want one about flow style", err)
+	}
+	if diff := cmp.Diff(original, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
