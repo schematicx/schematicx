@@ -696,6 +696,14 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err != nil {
 		return refused(mergeSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
 	}
+	spawn, problem, err := s.ownEndedSpawn(ctx, in.Branch)
+	if err != nil {
+		return refused(problem), err
+	}
+	if problem == "" && spawn.Subissue != 0 && spawn.Subissue != number {
+		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", spawn.Branch,
+			spawn.Subissue, number, spawn.Subissue)), nil
+	}
 	doneLabel := s.subissueDoneLabel()
 	switch s.progressOf(sub, doneLabel, merged) {
 	case progressSkipped:
@@ -707,13 +715,8 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		}
 		return ToolResult{Text: text}, nil
 	}
-	spawn, problem, err := s.ownEndedSpawn(ctx, in.Branch)
-	if err != nil || problem != "" {
-		return refused(problem), err
-	}
-	if spawn.Subissue != 0 && spawn.Subissue != number {
-		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", spawn.Branch,
-			spawn.Subissue, number, spawn.Subissue)), nil
+	if problem != "" {
+		return refused(problem), nil
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if !s.runner.workFolders().Exists(ref, s.spawnRunID()) {

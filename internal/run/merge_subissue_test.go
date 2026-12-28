@@ -447,6 +447,32 @@ func TestMergeSubissue_RefusesASpawnsBranchUnderAnotherSubIssuesNumberLeavingAll
 	}
 }
 
+func TestMergeSubissue_RefusesASpawnsBranchUnderAnotherSubIssuesNumberThatIsAlreadyMergedWithoutLabelling(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issues #8 and #9 that carries no done label, and a build agent that spawns implement
+	// for each, merges #9's branch as #9, then #8's branch as #9
+	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
+	dir := t.TempDir()
+	twoSpawnsClaude(t, f.runner, dir, mergeArgs(9, secondImplementBranch), mergeArgs(9, implementBranch))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the second merge is refused naming #8, and #9 got only the done label of its own merge
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-1"))
+	want := implementBranch + " was built for #8, not #9; merge it with number 8."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	wantLabels := []string{"add factory:subissue-done to acme/widgets#9"}
+	if diff := cmp.Diff(wantLabels, append(labelsOf(labels, 8), labelsOf(labels, 9)...)); diff != "" {
+		t.Errorf("labels of #8 and #9 (-want +got):\n%s", diff)
+	}
+}
+
 func TestMergeSubissue_MergesEachSpawnByItsOwnNumberAfterARefusedMismatch(t *testing.T) {
 	t.Parallel()
 
