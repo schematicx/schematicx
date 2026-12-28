@@ -217,6 +217,19 @@ func (p *program) answerRequests(ctx context.Context) {
 				p.log.Warn("mcp server: answer its request", "server", p.name, "error", err)
 			}
 		case <-p.done:
+			p.dropRequests()
+			return
+		}
+	}
+}
+
+// dropRequests lets go of the requests left unanswered by a stopped program, once reading stdout can queue no more.
+func (p *program) dropRequests() {
+	<-p.reading
+	for {
+		select {
+		case <-p.requests:
+		default:
 			return
 		}
 	}

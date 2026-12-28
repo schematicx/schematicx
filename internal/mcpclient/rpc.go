@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -103,5 +104,6 @@ func limitDetail(s string) string {
 	for len(s) > 0 && !utf8.RuneStart(s[0]) {
 		s = s[1:]
 	}
-	return s
+	// A copy, so that the detail does not keep the whole message in memory.
+	return strings.Clone(s)
 }
