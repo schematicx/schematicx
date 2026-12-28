@@ -9,8 +9,8 @@ reviews:
   path_filters:
     # Generated or built files: reviewed at their source instead.
     - "!**/*.sql.go"
-    - "!internal/store/db.go"
-    - "!internal/store/models.go"
+    - "!internal/sqlite/db.go"
+    - "!internal/sqlite/models.go"
     - "!design/refs/**"
     - "!**/package-lock.json"
     - "!go.sum"
