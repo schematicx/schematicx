@@ -2,15 +2,118 @@ package engine_test
 
 import (
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/runner"
 )
+
+// testGateway is a gateway.Gateway served over httptest, as the binary serves it, reaching each repo's stand-in GitHub.
+type testGateway struct {
+	*gateway.Gateway
+	url string
+
+	mu       sync.Mutex
+	standIns map[string]string
+	// fetchGate, when set, holds each fetch's pack until it is closed; arrived gets a value as each one waits.
+	fetchGate chan struct{}
+	arrived   chan struct{}
+}
+
+// newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
+func newTestGateway(t *testing.T, home string) *testGateway {
+	t.Helper()
+	g := &testGateway{standIns: map[string]string{}}
+	gw, err := gateway.New(gateway.Config{Dir: filepath.Join(home, "gateway"), URL: g.standIn, Key: testGitHubKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Gateway = gw
+	handler := gw.Handler()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
+			g.waitAtGate(r)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	g.url = server.URL
+	return g
+}
+
+func (g *testGateway) waitAtGate(r *http.Request) {
+	g.mu.Lock()
+	gate, arrived := g.fetchGate, g.arrived
+	g.mu.Unlock()
+	if gate == nil {
+		return
+	}
+	select {
+	case arrived <- struct{}{}:
+	default:
+	}
+	select {
+	case <-gate:
+	case <-r.Context().Done():
+	}
+}
+
+// blockFetches makes the runners' fetches from the gateway wait until the returned release is called, which first
+// waits for a fetch to arrive, so it cannot race ahead of it.
+func (g *testGateway) blockFetches(t *testing.T) func() {
+	t.Helper()
+	gate, arrived := make(chan struct{}), make(chan struct{}, 1)
+	g.mu.Lock()
+	g.fetchGate, g.arrived = gate, arrived
+	g.mu.Unlock()
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			select {
+			case <-arrived:
+			case <-time.After(30 * time.Second):
+				t.Error("no fetch reached the gateway")
+			}
+			close(gate)
+		})
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// testGitHubKey is the key the test gateways send to GitHub.
+const testGitHubKey = "test-github-key-7f3a9c"
+
+func (g *testGateway) standIn(repo string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if url, ok := g.standIns[strings.ToLower(repo)]; ok {
+		return url
+	}
+	return filepath.Join(os.TempDir(), "no-stand-in-for", repo)
+}
+
+// setStandIn makes url repo's place on GitHub from now on.
+func (g *testGateway) setStandIn(repo, url string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.standIns[strings.ToLower(repo)] = url
+}
+
+// clone is repo's runner.Clone with the gateway as its origin and standIn as its place on GitHub.
+func (g *testGateway) clone(repo, standIn, path string) runner.Clone {
+	g.setStandIn(repo, standIn)
+	return runner.Clone{Repo: repo, URL: g.url + "/" + repo + ".git", Path: path}
+}
 
 // localWork is the runner's Work on home and clones, reaching origin with git as the binary does.
 func localWork(home string, logger *slog.Logger, now func() time.Time, clones ...runner.Clone) *runner.Work {
@@ -19,11 +122,6 @@ func localWork(home string, logger *slog.Logger, now func() time.Time, clones ..
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
-}
-
-// localRemote is git reaching origin from the clones and worktrees of work.
-func localRemote(work *runner.Work) engine.Remote {
-	return runner.RepoRemote{Work: work, Remote: gitremote.Git{}}
 }
 
 // workOf is eng's Work, which the test fixtures set to a *runner.Work.

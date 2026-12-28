@@ -27,3 +27,33 @@ type UpstreamError struct {
 }
 
 func (e *UpstreamError) Error() string { return "push " + e.Branch + ": set its upstream: " + e.Output }
+
+// NoAccessError is GitHub refusing the key for Repo, or not having Repo.
+type NoAccessError struct {
+	Repo   string
+	Output string
+}
+
+func (e *NoAccessError) Error() string {
+	return fmt.Sprintf("the key has no access to %s, or it does not exist: %s", e.Repo, e.Output)
+}
+
+// UnreachableError is GitHub not answering for Repo; the same call may be tried again.
+type UnreachableError struct {
+	Repo   string
+	Output string
+}
+
+func (e *UnreachableError) Error() string {
+	return fmt.Sprintf("GitHub cannot be reached for %s, try again: %s", e.Repo, e.Output)
+}
+
+// NotRunCommitError is a push refused before anything was sent because Commit was not handed in by run RunID.
+type NotRunCommitError struct {
+	RunID  int64
+	Commit string
+}
+
+func (e *NotRunCommitError) Error() string {
+	return fmt.Sprintf("%s was not handed in by run %d, so it is not pushed", e.Commit, e.RunID)
+}

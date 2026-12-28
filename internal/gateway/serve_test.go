@@ -30,6 +30,49 @@ func TestHandler_AcceptsAPushToTheRunsPlace(t *testing.T) {
 	}
 }
 
+func TestHandler_AcceptsAPushWithTheRunAuthorization(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway and a runner's clone with a new commit
+	gh, work := newGitHub(t)
+	g, copies, url := localGateway(t, gh, gateway.Config{})
+	head := commit(t, work, "work")
+
+	// When run 7 hands the commit in with its RunAuthorization as the Authorization header
+	out, err := gitTry(t, work, "-c", "http.extraHeader=Authorization: "+g.RunAuthorization(7),
+		"push", url, head+":refs/runs/7/turn-1")
+	// Then the copy has it at the run's place
+	if err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(gitIn(t, copyOf(copies), "rev-parse", "refs/runs/7/turn-1")); got != head {
+		t.Errorf("refs/runs/7/turn-1 = %s, want %s", got, head)
+	}
+}
+
+func TestHandler_RefusesAPushWithAnotherRunsAuthorization(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway and a runner's clone with a new commit
+	gh, work := newGitHub(t)
+	g, copies, url := localGateway(t, gh, gateway.Config{})
+	handIn(t, g, work, url, 1, commit(t, work, "handed in"))
+	head := commit(t, work, "next")
+	before := refsOf(t, copyOf(copies))
+
+	// When run 8's authorization is sent for a push to run 7's place
+	out, err := gitTry(t, work, "-c", "http.extraHeader=Authorization: "+g.RunAuthorization(8),
+		"push", url, head+":refs/runs/7/turn-1")
+
+	// Then the push is answered 403 and the copy's refs are as they were
+	if err == nil || !strings.Contains(out, "403") {
+		t.Errorf("push = %v\n%s, want it answered 403", err, out)
+	}
+	if after := refsOf(t, copyOf(copies)); after != before {
+		t.Errorf("the copy's refs changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
 func TestHandler_RefusesAPushOutsideTheRunsPlaceAndChangesNoRef(t *testing.T) {
 	t.Parallel()
 
