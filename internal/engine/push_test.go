@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/engine"
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 

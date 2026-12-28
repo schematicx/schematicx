@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 )
 
 func TestStart_MeasuresAnEndedWorkItemsUnmeasuredPullRequestOffTheStartPath(t *testing.T) {
