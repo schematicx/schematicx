@@ -154,13 +154,16 @@ func (e *UnauthorizedError) Error() string {
 	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)
 }
 
-// StatusError is GitHub answering a status other than 200, 201, 204 or 401 to a Method request for Path.
+// StatusError is GitHub answering a status other than 200, 201, 204 or 401 to a Method request for Path. Detail is
+// the start of GitHub's answer; Messages is JSON of only its message and its errors' messages, decoded from the
+// whole answer, with no form of the token, or "" when it holds neither.
 type StatusError struct {
-	Method string
-	Path   string
-	Code   int
-	Status string
-	Detail string
+	Method   string
+	Path     string
+	Code     int
+	Status   string
+	Detail   string
+	Messages string
 }
 
 func orGET(method string) string {
@@ -424,14 +427,15 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 	default:
-		detail := refusalDetail(resp.Body, token)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, refusalBodyBytes))
+		detail := refusalDetail(bytes.NewReader(body), token)
 		if resp.StatusCode == http.StatusUnauthorized {
 			c.forgetLogin()
 			return "", token, &UnauthorizedError{Source: source, Detail: detail}
 		}
 		status := &StatusError{
 			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: withoutToken(resp.Status, token),
-			Detail: detail,
+			Detail: detail, Messages: refusalMessages(body, token),
 		}
 		if isRateLimited(resp) {
 			return "", token, &RateLimitError{Wait: rateLimitWait(resp.Header), Status: status}

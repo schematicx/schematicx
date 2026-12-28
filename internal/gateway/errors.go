@@ -3,7 +3,6 @@ package gateway
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -76,7 +75,7 @@ func wireOf(err error) errorWire {
 	case errors.Is(err, github.ErrNoSuchPullRequest) && errors.As(err, &status):
 		return errorWire{
 			Kind: kindNoSuchPullRequest, Method: status.Method, Path: status.Path, Code: status.Code,
-			Detail: messagesOf(status.Detail),
+			Detail: status.Messages,
 		}
 	case errors.Is(err, github.ErrTooManySubIssues):
 		return errorWire{Kind: kindTooManySubIssues}
@@ -86,7 +85,7 @@ func wireOf(err error) errorWire {
 		wire := errorWire{Kind: kindRateLimited, WaitMillis: limited.Wait.Milliseconds()}
 		if limited.Status != nil {
 			wire.Method, wire.Path, wire.Code = limited.Status.Method, limited.Status.Path, limited.Status.Code
-			wire.Detail = messagesOf(limited.Status.Detail)
+			wire.Detail = limited.Status.Messages
 		}
 		return wire
 	case errors.As(err, &unauthorized):
@@ -94,7 +93,7 @@ func wireOf(err error) errorWire {
 	case errors.As(err, &status):
 		return errorWire{
 			Kind: kindRefused, Method: status.Method, Path: status.Path, Code: status.Code,
-			Detail: messagesOf(status.Detail),
+			Detail: status.Messages,
 		}
 	case errors.As(err, &unreadable):
 		return errorWire{
@@ -114,42 +113,6 @@ func writeWireOf(err error) errorWire {
 		wire.Kind = kindOutcomeUnknown
 	}
 	return wire
-}
-
-// messagesOf is detail, GitHub's JSON error body with the token taken out, as JSON holding only its message and the
-// messages of its errors, or "" when it holds neither: its other fields may hold the token in another form.
-func messagesOf(detail string) string {
-	var body struct {
-		Message string            `json:"message"`
-		Errors  []json.RawMessage `json:"errors"`
-	}
-	if json.Unmarshal([]byte(detail), &body) != nil {
-		return ""
-	}
-	kept := struct {
-		Message string   `json:"message,omitempty"`
-		Errors  []string `json:"errors,omitempty"`
-	}{Message: body.Message}
-	for _, raw := range body.Errors {
-		var text string
-		var object struct {
-			Message string `json:"message"`
-		}
-		switch {
-		case json.Unmarshal(raw, &text) == nil && text != "":
-			kept.Errors = append(kept.Errors, text)
-		case json.Unmarshal(raw, &object) == nil && object.Message != "":
-			kept.Errors = append(kept.Errors, object.Message)
-		}
-	}
-	if kept.Message == "" && len(kept.Errors) == 0 {
-		return ""
-	}
-	encoded, err := json.Marshal(kept)
-	if err != nil {
-		return ""
-	}
-	return string(encoded)
 }
 
 func isTimeout(err error) bool {
