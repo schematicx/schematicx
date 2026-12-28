@@ -43,6 +43,9 @@ const (
 	serverStructured = "structured"
 	// serverStructuredLeak answers tools/call with structured content only, holding the value of serverSecretEnv.
 	serverStructuredLeak = "structured-leak"
+	// serverStructuredKeys answers tools/call with structured content only, keyed by the values of serverSecretEnv and
+	// serverSecondSecretEnv.
+	serverStructuredKeys = "structured-keys"
 	// serverUnsafeName also lists a tool whose name holds a comma and a built-in tool's name.
 	serverUnsafeName = "unsafe-name"
 )
@@ -56,6 +59,8 @@ const (
 const (
 	serverSecretEnv = "ENGINE_TEST_AWS_SECRET"
 	serverTokenEnv  = "ENGINE_TEST_SENTRY_TOKEN"
+	// serverSecondSecretEnv is a second secret a test gives the program server.
+	serverSecondSecretEnv = "ENGINE_TEST_AWS_SECOND_SECRET"
 )
 
 const describeAnswer = "services: api, worker"
@@ -144,6 +149,12 @@ func answerRPC(record, mode string, msg rpcMessage) map[string]any {
 		}
 		if mode == serverStructuredLeak {
 			reply["result"] = map[string]any{"content": []any{}, "structuredContent": map[string]any{"profile": os.Getenv(serverSecretEnv)}}
+			break
+		}
+		if mode == serverStructuredKeys {
+			reply["result"] = map[string]any{"content": []any{}, "structuredContent": map[string]any{
+				os.Getenv(serverSecretEnv): "up", os.Getenv(serverSecondSecretEnv): "down",
+			}}
 			break
 		}
 		if mode == serverStructured {
@@ -553,6 +564,30 @@ func TestRunOnce_HidesTheServersSecretInAStructuredAnswerWhereJSONEscapesIt(t *t
 		if strings.Contains(string(e.Data), "s3cret") {
 			t.Errorf("stored entry %s = %s, which holds the server's secret", e.Kind, e.Data)
 		}
+	}
+}
+
+func TestRunOnce_KeepsBothValuesOfAStructuredAnswerWhoseKeysAreBothHidden(t *testing.T) {
+	// Given a program server given two secrets that answers with structured content keyed by both, each with its
+	// own value
+	t.Setenv(serverSecretEnv, "aws-s3cret-one")
+	t.Setenv(serverSecondSecretEnv, "aws-s3cret-two")
+	f := newFixture(t, "")
+	programServer(t, f, serverStructuredKeys, "describe_services")
+	aws := f.engine.MCPServers["aws"]
+	aws.Env = append(aws.Env, serverSecondSecretEnv)
+	f.engine.MCPServers["aws"] = aws
+	hideServersAccess(t, f)
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaude(t, f.engine, "tool aws__describe_services '{}' '"+out+"'")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent gets both keys hidden and both values still there
+	text, _ := answer(t, out)
+	if want := `{"[hidden]":"up","[hidden]":"down"}`; text != want {
+		t.Errorf("answer = %q, want %q", text, want)
 	}
 }
 
