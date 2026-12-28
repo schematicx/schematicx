@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
@@ -26,10 +25,13 @@ type FolderRequest struct {
 	RunID int64
 	// SpawnRunID is the spawned run whose own checkout this is, or 0 for the work item's own worktree.
 	SpawnRunID int64
-	// Branch is checked out in the worktree, made from origin's default branch unless BranchMade.
+	// Branch is checked out in the worktree, made from origin's default branch unless BranchMade. A spawn's Branch is
+	// its own, started at its source commit unless the clone has it; empty checks the source commit out detached.
 	Branch string
 	// BranchMade is whether an earlier run made Branch, whose commits a new checkout keeps.
 	BranchMade bool
+	// SourceSpawnRunID is the spawned run whose checkout a spawn starts from, or 0 for the work item's own worktree.
+	SourceSpawnRunID int64
 }
 
 // PrepareStep is the step of Prepare that failed.
@@ -40,6 +42,8 @@ const (
 	StepClear PrepareStep = "clear"
 	// StepAdd is git worktree add.
 	StepAdd PrepareStep = "add"
+	// StepSource is finding the commit a spawn starts from.
+	StepSource PrepareStep = "source"
 )
 
 // PrepareError is why Prepare could not check the branch out.
@@ -94,20 +98,23 @@ func (f *Folders) Exists(ref string, spawnRunID int64) bool {
 }
 
 // Prepare checks req.Branch out at the run's worktree under ctx, clearing a leftover folder at its path first, and
-// gives the addition to pass to Discard. A failed add is undone unless the clone was busy. Its error is a
-// *PrepareError, or ErrNoClone.
+// gives the addition to pass to Discard. A spawn's checkout is prepared as prepareSpawn says. A failed add is undone
+// unless the clone was busy. Its error is a *PrepareError, or ErrNoClone.
 func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (worktree.Addition, error) {
 	clone, ok := f.clone(req.Repo)
 	if !ok {
 		return worktree.Addition{}, fmt.Errorf("prepare worktree of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
 	}
 	log := f.runLog(req)
+	if req.SpawnRunID != 0 {
+		return f.prepareSpawn(ctx, clone, req, log)
+	}
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
 	branchExisted, err := worktree.HasBranch(ctx, clone, req.Branch)
 	if err != nil {
 		branchExisted = true
 	}
-	if err := ClearWorktreePath(ctx, clone, worktreeDir, log); err != nil {
+	if err := clearWorktreePath(ctx, clone, worktreeDir, log); err != nil {
 		log.Error("clear worktree path", "err", err)
 		return worktree.Addition{}, &PrepareError{Step: StepClear, FirstLine: worktree.FirstLine("", err), Err: err}
 	}
@@ -220,12 +227,7 @@ func (f *Folders) gitRemoveWorktree(ctx context.Context, clone, worktreeDir stri
 
 // revertAdd is worktree.Undo within the removal limit, logging each step that failed.
 func (f *Folders) revertAdd(ctx context.Context, a worktree.Addition, log *slog.Logger) {
-	RevertAddition(ctx, a, f.WorktreeRemoveLimit, log)
-}
-
-// RevertAddition is worktree.Undo within limit, logging each step that failed.
-func RevertAddition(ctx context.Context, a worktree.Addition, limit time.Duration, log *slog.Logger) {
-	logCleanup(log, worktree.Undo(ctx, a, limit, log))
+	logCleanup(log, worktree.Undo(ctx, a, f.WorktreeRemoveLimit, log))
 }
 
 // logCleanup logs each *worktree.StepError err holds, a joined error or one.
@@ -252,8 +254,8 @@ func logCleanup(log *slog.Logger, err error) {
 	}
 }
 
-// ClearWorktreePath is worktree.ClearLeftoverFolder, logging a folder it removed.
-func ClearWorktreePath(ctx context.Context, clone, worktreeDir string, log *slog.Logger) error {
+// clearWorktreePath is worktree.ClearLeftoverFolder, logging a folder it removed.
+func clearWorktreePath(ctx context.Context, clone, worktreeDir string, log *slog.Logger) error {
 	removed, err := worktree.ClearLeftoverFolder(ctx, clone, worktreeDir)
 	if removed {
 		log.Warn("removed a leftover folder at the worktree path", "path", worktreeDir)
