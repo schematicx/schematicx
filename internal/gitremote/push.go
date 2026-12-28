@@ -1,11 +1,12 @@
 // Package gitremote runs the git calls on a clone that reach its origin and so need a key: pushing a work item's
-// branch.
+// branch and fetching from origin.
 package gitremote
 
 import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -51,4 +52,15 @@ func (Git) Push(ctx context.Context, clone, ref, branch, commit string) error {
 		return &PushError{Branch: branch, Output: strings.TrimSpace(out)}
 	}
 	return nil
+}
+
+// Fetch runs git fetch --quiet origin with refspecs in the clone, within limit when it is positive, and returns git's
+// output.
+func (Git) Fetch(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error) {
+	if limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	return worktree.Git(ctx, clone, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
 }
