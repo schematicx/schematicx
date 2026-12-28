@@ -25,8 +25,8 @@ type TicketLister interface {
 	List(ctx context.Context, repo string, query ticket.ListQuery) ([]factory.Ticket, error)
 }
 
-// TicketTracker reads one ticket from its tracker, sets its state, comments on it and creates and lists its
-// sub-tasks; every ticket.Tracker is one.
+// TicketTracker reads one ticket from its tracker, sets its state, comments on it, creates and lists its sub-tasks
+// and reads their blockers; every ticket.Tracker is one.
 type TicketTracker interface {
 	// Read returns the ticket with key as the tracker has it now.
 	Read(ctx context.Context, key string) (factory.Ticket, error)
@@ -36,6 +36,8 @@ type TicketTracker interface {
 	CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error)
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
 	SubTasks(ctx context.Context, parentKey string) ([]factory.Ticket, error)
+	// Blockers returns the tickets the ticket with key is marked blocked by, as ticket.Tracker's Blockers does.
+	Blockers(ctx context.Context, key string) ([]factory.Ticket, error)
 	// Comment posts markdown as a comment on the ticket with key, as ticket.Tracker's Comment does.
 	Comment(ctx context.Context, key, markdown string) error
 }

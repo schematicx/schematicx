@@ -137,6 +137,11 @@ func (m *Memory) SubTasks(_ context.Context, parentKey string) ([]factory.Ticket
 	return subs, nil
 }
 
+// Blockers answers an error wrapping ticket.ErrUnsupported: this tracker keeps no blockers.
+func (m *Memory) Blockers(_ context.Context, key string) ([]factory.Ticket, error) {
+	return nil, fmt.Errorf("read the blockers of ticket %s: %w", key, ticket.ErrUnsupported)
+}
+
 // AddLabel puts label on the ticket with key, failing when there is none.
 func (m *Memory) AddLabel(_ context.Context, key, label string) error {
 	m.mu.Lock()
