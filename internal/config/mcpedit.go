@@ -45,7 +45,7 @@ func editFile(path string, edit func(data []byte) ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(resolved) //nolint:gosec // the config path comes from the operator's home or flags
+	data, err := os.ReadFile(resolved)
 	if err != nil {
 		return err
 	}

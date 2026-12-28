@@ -316,7 +316,7 @@ func TestAddMCPServer_WritesThroughALinkAndKeepsTheFilesPermissions(t *testing.T
 	if err := os.WriteFile(target, []byte("max_working: 2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(target, 0o644); err != nil { //nolint:gosec // the permission under test
+	if err := os.Chmod(target, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "config.yaml")
