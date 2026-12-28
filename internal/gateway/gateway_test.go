@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 )
@@ -37,14 +38,17 @@ func (e envToken) SourcedToken(context.Context) (string, string, error) {
 	return e.token, github.SourceEnv, e.err
 }
 
-// pulls is what both a *github.Client and a *gateway.Client answer.
+// pulls is what both a *github.Client and a *gateway.Client answer: every action of engine.Pulls, and the list of
+// open pull requests.
 type pulls interface {
-	PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error)
-	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
+	engine.Pulls
 	ListOpenPullRequests(ctx context.Context, repo string) ([]github.PullRequest, error)
-	OpenPullRequest(ctx context.Context, repo, title, head, base, body string) (github.PullRequest, error)
-	DefaultBranch(ctx context.Context, repo string) (string, error)
 }
+
+var (
+	_ engine.Pulls = (*github.Client)(nil)
+	_ engine.Pulls = (*gateway.Client)(nil)
+)
 
 const pullJSON = `{"number":5,"html_url":"https://github.com/acme/widgets/pull/5","state":"open","title":"Probe",` +
 	`"head":{"sha":"abc","ref":"factory/G-1"},"base":{"sha":"def"},"mergeable":true,"changed_files":2,` +
@@ -59,7 +63,8 @@ var wantPull = github.PullRequest{
 
 // standIn is a GitHub for acme/widgets, whose refusals echo the token in their bodies and headers: acme/locked
 // answers 401, acme/busy 429 asking for 30s, acme/spent 403 with no requests left, and pull request 404 and an
-// opened PR from head taken are refused.
+// opened PR from head taken are refused. A merge or branch update of a head other than abc is refused as moved, and a
+// merge of PR 6 as its base modified; a reply to review thread PRRT_gone answers GraphQL errors.
 func standIn(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var requests atomic.Int32
@@ -74,8 +79,109 @@ func standIn(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 	mux.HandleFunc("GET /repos/acme/widgets/pulls/404", func(w http.ResponseWriter, _ *http.Request) {
 		refuse(w, http.StatusNotFound)
 	})
-	mux.HandleFunc("GET /repos/acme/widgets/pulls", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "["+pullJSON+"]")
+	mux.HandleFunc("GET /repos/acme/widgets/pulls", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("head") {
+		case "acme:none":
+			_, _ = io.WriteString(w, "[]")
+		default:
+			_, _ = io.WriteString(w, "["+pullJSON+"]")
+		}
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/contents/docs/README.md", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ref") != "main" {
+			refuse(w, http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, "# Widgets\n")
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/compare/{range}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("range") != "def...abc" {
+			refuse(w, http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, wantDiff)
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/git/commits/abc", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"tree":{"sha":"tree1"}}`)
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/5/reviews", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[{"id":7,"user":{"login":"octo","type":"User"},"body":"Fine","state":"APPROVED",`+
+			`"html_url":"https://github.com/acme/widgets/pull/5#review-7","commit_id":"abc",`+
+			`"submitted_at":"2026-12-01T10:00:00Z"}]`)
+	})
+	mux.HandleFunc("POST /repos/acme/widgets/pulls/5/reviews", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			CommitID string `json:"commit_id"`
+			Event    string `json:"event"`
+			Comments []struct {
+				Path string `json:"path"`
+				Line int    `json:"line"`
+			} `json:"comments"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.CommitID != "abc" ||
+			body.Event != "COMMENT" || len(body.Comments) != 1 || body.Comments[0].Path != "a.go" ||
+			body.Comments[0].Line != 3 {
+			refuse(w, http.StatusUnprocessableEntity)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":9,"html_url":"https://github.com/acme/widgets/pull/5#review-9"}`)
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/5/files", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[{"filename":"a.go","previous_filename":"b.go"},{"filename":"c.go"}]`)
+	})
+	mux.HandleFunc("PUT /repos/acme/widgets/pulls/{number}/merge", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			SHA string `json:"sha"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case r.PathValue("number") == "6":
+			http.Error(w, `{"message":"Base branch was modified. Review and try the merge again."}`,
+				http.StatusMethodNotAllowed)
+		case body.SHA != "abc":
+			http.Error(w, `{"message":"Head branch was modified. Review and try the merge again."}`,
+				http.StatusConflict)
+		default:
+			_, _ = io.WriteString(w, `{"merged":true,"message":"Pull Request successfully merged"}`)
+		}
+	})
+	mux.HandleFunc("PUT /repos/acme/widgets/pulls/5/update-branch", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ExpectedHeadSHA string `json:"expected_head_sha"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ExpectedHeadSHA != "abc" {
+			http.Error(w, `{"message":"expected head sha didn't match current head ref."}`,
+				http.StatusUnprocessableEntity)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"message":"Updating pull request branch."}`)
+	})
+	mux.HandleFunc("POST /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":11}`)
+	})
+	mux.HandleFunc("POST /graphql", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query     string
+			Variables map[string]any
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			refuse(w, http.StatusBadRequest)
+			return
+		}
+		switch {
+		case strings.Contains(body.Query, "reviewThreads("):
+			_, _ = io.WriteString(w, reviewThreadsJSON)
+		case strings.Contains(body.Query, "node(id:"):
+			_, _ = io.WriteString(w, `{"data":{"node":{"comments":{"pageInfo":{"hasNextPage":false,"endCursor":""},`+
+				`"nodes":[{"id":"C1","author":{"__typename":"Bot","login":"coderabbitai"},"body":"Fix it"},`+
+				`{"id":"C2","author":null,"body":"Done"}]}}}}`)
+		case body.Variables["thread"] == "PRRT_gone":
+			_, _ = io.WriteString(w, `{"errors":[{"message":"Could not resolve to a node with the global id"}]}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		}
 	})
 	mux.HandleFunc("POST /repos/acme/widgets/pulls", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Head string }
@@ -113,6 +219,23 @@ func standIn(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 	}))
 	t.Cleanup(server.Close)
 	return server, &requests
+}
+
+const wantDiff = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"
+
+const reviewThreadsJSON = `{"data":{"repository":{"pullRequest":{"reviewThreads":{` +
+	`"pageInfo":{"hasNextPage":false,"endCursor":""},"nodes":[` +
+	`{"id":"PRRT_1","path":"a.go","line":3,"isResolved":false,"firstComment":{"nodes":[]},` +
+	`"comments":{"totalCount":1,"pageInfo":{"hasPreviousPage":false},` +
+	`"nodes":[{"id":"C1","author":{"__typename":"Bot","login":"coderabbitai"},"body":"Fix it"}]}},` +
+	`{"id":"PRRT_2","path":"b.go","line":null,"isResolved":true,"firstComment":{"nodes":[]},` +
+	`"comments":{"totalCount":1,"pageInfo":{"hasPreviousPage":false},` +
+	`"nodes":[{"id":"C3","author":{"__typename":"User","login":"octo"},"body":"Why?"}]}}]}}}}}`
+
+// fileAnswer is FileAt's two answers as one value.
+type fileAnswer struct {
+	Content string
+	Found   bool
 }
 
 func tokenBase64(token string) string { return base64.StdEncoding.EncodeToString([]byte(token)) }
@@ -256,6 +379,175 @@ var gatewayCases = []gatewayCase{
 		name: "DefaultBranch answers the default branch",
 		call: func(ctx context.Context, p pulls) (any, error) { return p.DefaultBranch(ctx, "acme/widgets") },
 		want: "main",
+	},
+	{
+		name: "FindPullRequest answers the branch's pull request",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.FindPullRequest(ctx, "acme/widgets", "acme", "factory/G-1")
+		},
+		want: &wantPull,
+	},
+	{
+		name: "FindPullRequest answers nil for a branch without one",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.FindPullRequest(ctx, "acme/widgets", "acme", "none")
+		},
+		want: (*github.PullRequest)(nil),
+	},
+	{
+		name: "FileAt answers the file's content",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			content, found, err := p.FileAt(ctx, "acme/widgets", "docs/README.md", "main")
+			return fileAnswer{content, found}, err
+		},
+		want: fileAnswer{Content: "# Widgets\n", Found: true},
+	},
+	{
+		name: "FileAt answers not found for a ref without the file",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			content, found, err := p.FileAt(ctx, "acme/widgets", "docs/README.md", "old")
+			return fileAnswer{content, found}, err
+		},
+		want: fileAnswer{},
+	},
+	{
+		name: "CompareDiff answers the diff",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.CompareDiff(ctx, "acme/widgets", "def", "abc")
+		},
+		want: wantDiff,
+	},
+	{
+		name: "CommitTree answers the commit's tree",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.CommitTree(ctx, "acme/widgets", "abc") },
+		want: "tree1",
+	},
+	{
+		name: "ReviewThreads answers the threads from GraphQL",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.ReviewThreads(ctx, "acme/widgets", 5) },
+		want: []github.ReviewThread{
+			{
+				ID: "PRRT_1", Path: "a.go", Line: 3,
+				Comments: []github.ReviewComment{
+					{ID: "C1", Author: "coderabbitai[bot]", AuthorIsBot: true, Body: "Fix it"},
+				},
+			},
+			{
+				ID: "PRRT_2", Path: "b.go", Resolved: true,
+				Comments: []github.ReviewComment{{ID: "C3", Author: "octo", Body: "Why?"}},
+			},
+		},
+	},
+	{
+		name: "ReviewThreadComments answers the thread's comments from GraphQL",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.ReviewThreadComments(ctx, "PRRT_1") },
+		want: []github.ReviewComment{
+			{ID: "C1", Author: "coderabbitai[bot]", AuthorIsBot: true, Body: "Fix it"}, {ID: "C2", Body: "Done"},
+		},
+	},
+	{
+		name: "Reviews answers the reviews",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.Reviews(ctx, "acme/widgets", 5) },
+		want: []github.Review{{
+			ID: 7, Author: "octo", Body: "Fine", URL: "https://github.com/acme/widgets/pull/5#review-7",
+			State: "APPROVED", CommitID: "abc", SubmittedAt: "2026-12-01T10:00:00Z",
+		}},
+	},
+	{
+		name: "PullRequestFiles answers the files with a rename's old name",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.PullRequestFiles(ctx, "acme/widgets", 5) },
+		want: []github.PullRequestFile{{Filename: "a.go", PreviousFilename: "b.go"}, {Filename: "c.go"}},
+	},
+	{
+		name: "MergePullRequest answers the merge",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.MergePullRequest(ctx, "acme/widgets", 5, "abc")
+		},
+		want: github.MergeAnswer{Merged: true, Status: 200, Message: "Pull Request successfully merged"},
+	},
+	{
+		name: "MergePullRequest answers a 405 as GitHub's refusal, not an error",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.MergePullRequest(ctx, "acme/widgets", 6, "abc")
+		},
+		want: github.MergeAnswer{Status: 405, Message: "Base branch was modified. Review and try the merge again."},
+	},
+	{
+		name: "MergePullRequest answers a 409 as GitHub's refusal, not an error",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.MergePullRequest(ctx, "acme/widgets", 5, "moved")
+		},
+		want: github.MergeAnswer{Status: 409, Message: "Head branch was modified. Review and try the merge again."},
+	},
+	{
+		name: "UpdatePullRequestBranch answers GitHub's 202",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.UpdatePullRequestBranch(ctx, "acme/widgets", 5, "abc")
+		},
+		want: github.UpdateAnswer{Status: 202, Message: "Updating pull request branch."},
+	},
+	{
+		name: "UpdatePullRequestBranch answers a 422 as GitHub's refusal, not an error",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.UpdatePullRequestBranch(ctx, "acme/widgets", 5, "moved")
+		},
+		want: github.UpdateAnswer{Status: 422, Message: "expected head sha didn't match current head ref."},
+	},
+	{
+		name: "CreateComment posts the comment",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return nil, p.CreateComment(ctx, "acme/widgets", 5, "Looks good")
+		},
+	},
+	{
+		name: "CreateComment answers a 401 as the token refused",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return nil, p.CreateComment(ctx, "acme/locked", 5, "Looks good")
+		},
+		wantErr: &errorKind{Type: "unauthorized", Source: github.SourceEnv},
+	},
+	{
+		name: "ReplyToReviewThread posts the reply",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return nil, p.ReplyToReviewThread(ctx, "PRRT_1", "Fixed")
+		},
+	},
+	{
+		name: "ReplyToReviewThread answers GraphQL errors as an error",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return nil, p.ReplyToReviewThread(ctx, "PRRT_gone", "Fixed")
+		},
+		wantErr: &errorKind{},
+	},
+	{
+		name: "ResolveReviewThread resolves the thread",
+		call: func(ctx context.Context, p pulls) (any, error) { return nil, p.ResolveReviewThread(ctx, "PRRT_1") },
+	},
+	{
+		name: "CreateReview answers the created review",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.CreateReview(ctx, "acme/widgets", 5, "abc", "COMMENT", "Two notes",
+				[]github.ReviewLineComment{{Path: "a.go", Line: 3, Body: "Name this"}})
+		},
+		want: github.CreatedReview{ID: 9, URL: "https://github.com/acme/widgets/pull/5#review-9"},
+	},
+	{
+		name: "CreateReview answers a 422 as GitHub's refusal",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.CreateReview(ctx, "acme/widgets", 5, "old", "COMMENT", "Two notes", nil)
+		},
+		want:    github.CreatedReview{},
+		wantErr: &errorKind{Type: "status", Code: 422, Method: "POST", Path: "/repos/acme/widgets/pulls/5/reviews"},
+	},
+	{
+		name: "a 429 on a write is the rate limit with its wait",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return nil, p.CreateComment(ctx, "acme/busy", 5, "Looks good")
+		},
+		wantErr: &errorKind{
+			Type: "rate limit", Code: 429, Method: "POST", Path: "/repos/acme/busy/issues/5/comments",
+			Wait: 30 * time.Second,
+		},
 	},
 	{
 		name:    "a 401 is the token refused, with its source",

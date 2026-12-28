@@ -16,7 +16,7 @@ import (
 
 // Recreates FactoryTools.openPr and the open-PR guard on finish of the old engine at 723c29a5.
 
-// Pulls finds and opens pull requests on GitHub; *github.Client is one.
+// Pulls finds and opens pull requests on GitHub; *gateway.Client is one.
 type Pulls interface {
 	// FindPullRequest returns the first PR of repo (owner/repo) from owner's branch in any state, or nil.
 	FindPullRequest(ctx context.Context, repo, owner, branch string) (*github.PullRequest, error)
@@ -61,7 +61,7 @@ type Pulls interface {
 		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
-// Poster posts on GitHub as one identity; *github.Client is one.
+// Poster posts on GitHub as one identity; *gateway.Client is one.
 type Poster interface {
 	// CreateComment posts body as a comment on issue or PR number in repo.
 	CreateComment(ctx context.Context, repo string, number int, body string) error

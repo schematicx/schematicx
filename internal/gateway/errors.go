@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,6 +24,7 @@ const (
 	kindRefused           = "refused"
 	kindUnreadable        = "unreadable"
 	kindUnreachable       = "unreachable"
+	kindOutcomeUnknown    = "outcome_unknown"
 	kindBadRequest        = "bad_request"
 	kindFailed            = "failed"
 )
@@ -36,6 +38,8 @@ type errorWire struct {
 	Source string `json:"source,omitempty"`
 	// WaitMillis is a rate limit's wait.
 	WaitMillis int64 `json:"waitMillis,omitempty"`
+	// Timeout tells that GitHub's answer did not come in time, so the rebuilt error is context.DeadlineExceeded too.
+	Timeout bool `json:"timeout,omitempty"`
 	// Message is the gateway's own words, for a request it refused or could not carry out.
 	Message string `json:"message,omitempty"`
 }
@@ -63,11 +67,28 @@ func wireOf(err error) errorWire {
 	case errors.As(err, &status):
 		return errorWire{Kind: kindRefused, Method: status.Method, Path: status.Path, Code: status.Code}
 	case errors.As(err, &unreadable):
-		return errorWire{Kind: kindUnreadable, Method: unreadable.Method, Path: unreadable.Path}
+		return errorWire{
+			Kind: kindUnreadable, Method: unreadable.Method, Path: unreadable.Path, Timeout: isTimeout(err),
+		}
 	case errors.As(err, &unreachable):
-		return errorWire{Kind: kindUnreachable, Method: unreachable.Op, Path: unreachable.URL}
+		return errorWire{Kind: kindUnreachable, Method: unreachable.Op, Path: unreachable.URL, Timeout: isTimeout(err)}
 	}
 	return errorWire{Kind: kindFailed, Message: "GitHub could not be read"}
+}
+
+// writeWireOf is err, from a *github.Client's write, as the gateway answers it: GitHub's answer lost after the
+// request may have gone out leaves the write's outcome unknown, not refused.
+func writeWireOf(err error) errorWire {
+	wire := wireOf(err)
+	if wire.Kind == kindUnreadable || wire.Kind == kindUnreachable {
+		wire.Kind = kindOutcomeUnknown
+	}
+	return wire
+}
+
+func isTimeout(err error) bool {
+	var timeout interface{ Timeout() bool }
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout())
 }
 
 // httpStatus is the gateway's own status for an answer of kind: GitHub's refusals are a bad gateway, not the
@@ -102,9 +123,13 @@ func (w errorWire) err() error {
 	case kindRefused:
 		return statusOf()
 	case kindUnreadable:
-		return &github.BodyReadError{Method: w.Method, Path: w.Path, Err: errors.New("GitHub's answer broke off")}
+		return &github.BodyReadError{Method: w.Method, Path: w.Path, Err: w.cause("GitHub's answer broke off")}
 	case kindUnreachable:
-		return &url.Error{Op: w.Method, URL: w.Path, Err: errors.New("GitHub could not be reached")}
+		return &url.Error{Op: w.Method, URL: w.Path, Err: w.cause("GitHub could not be reached")}
+	case kindOutcomeUnknown:
+		return &OutcomeUnknownError{
+			Method: w.Method, Path: w.Path, Err: w.cause("GitHub's answer to the gateway was lost"),
+		}
 	case kindKeyRefused:
 		return ErrKeyRefused
 	}
@@ -114,11 +139,20 @@ func (w errorWire) err() error {
 	return errors.New("the gateway answered: " + w.Message)
 }
 
+// cause is the error under a rebuilt one, which is context.DeadlineExceeded when GitHub's answer timed out.
+func (w errorWire) cause(text string) error {
+	if w.Timeout {
+		return fmt.Errorf("%s: %w", text, context.DeadlineExceeded)
+	}
+	return errors.New(text)
+}
+
 // ErrKeyRefused is the gateway refusing a request whose key is missing or wrong.
 var ErrKeyRefused = errors.New("the gateway refused the key")
 
-// OutcomeUnknownError is a request to the gateway whose answer was lost after the request went out, such as a
-// connection that broke or timed out: GitHub may or may not have carried it out. The client does not send it again.
+// OutcomeUnknownError is a request whose answer was lost after it went out, such as a connection that broke or timed
+// out, between the client and the gateway or, for a write, between the gateway and GitHub: GitHub may or may not have
+// carried it out. Neither the client nor the gateway sends it again.
 type OutcomeUnknownError struct {
 	Method string
 	Path   string
