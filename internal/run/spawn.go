@@ -13,7 +13,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates SpawnTools.spawn, SpawnTools.wait, AgentRuns.startSpawned, AgentRuns.parkOnSpawns, AgentRuns.collect,
@@ -255,10 +254,8 @@ func spawnResultsPrompt(results []factory.SpawnResult) string {
 // none yet.
 func (r *Runner) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
 	ref := factory.Ref(sr.Letter, sr.Number)
-	if repo, ok := r.repo(sr.Repo); ok {
-		if found, err := worktree.FindBranch(ctx, repo.Path, ref); err == nil && found != "" {
-			return found
-		}
+	if found, err := r.workFolders().FindBranch(ctx, sr.Repo, ref); err == nil && found != "" {
+		return found
 	}
 	return factory.BranchFor(ref, title)
 }

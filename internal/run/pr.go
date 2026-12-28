@@ -12,7 +12,6 @@ import (
 	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates FactoryTools.openPr and the open-PR guard on finish of the old engine at 723c29a5.
@@ -274,7 +273,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	branch, err := worktree.FindBranch(ctx, clone.Path, ref)
+	branch, err := s.runner.workFolders().FindBranch(ctx, s.run.Repo, ref)
 	if err != nil {
 		return prTarget{}, err.Error()
 	}

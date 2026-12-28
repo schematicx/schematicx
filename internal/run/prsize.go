@@ -11,14 +11,9 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/usage"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
-
-// gitMeasureLimit bounds each git call of measuring: a stuck remote must not hold the clone's lock, which runs also
-// wait on, for long.
-const gitMeasureLimit = 60 * time.Second
 
 // squashSubject is the subject GitHub writes for a squash merge: the PR's title, then its number.
 var squashSubject = regexp.MustCompile(`^(.*) \(#(\d+)\)$`)
@@ -145,49 +140,46 @@ func (r *Runner) measureRepo(ctx context.Context, repo string, numbers []int, fa
 	if !ok {
 		return fmt.Errorf("no clone of %s is in the config", repo)
 	}
-	unlock, err := worktree.LockClone(ctx, clone.Path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	squashes, err := r.squashCommits(ctx, repo, clone.Path)
-	if err != nil {
-		return err
-	}
-	for _, number := range numbers {
-		squash, ok := squashes[number]
-		if !ok {
-			continue
-		}
-		diff, err := worktree.GitStdout(ctx, clone.Path, gitMeasureLimit, "-c", "core.quotePath=false", "diff", "-w", "-U0", "-M", "--no-color",
-			"--no-ext-diff", "--no-textconv", squash.MergeCommit+"^", squash.MergeCommit)
+	folders := r.workFolders()
+	return folders.WithCloneLock(ctx, repo, func() error {
+		squashes, err := r.squashCommits(ctx, folders, repo, clone.Path)
 		if err != nil {
-			failed(number, fmt.Errorf("diff %s: %w", squash.MergeCommit, err))
-			continue
+			return err
 		}
-		squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
-		if err := r.Store.RecordPullRequestSize(ctx, squash); err != nil {
-			failed(number, err)
+		for _, number := range numbers {
+			squash, ok := squashes[number]
+			if !ok {
+				continue
+			}
+			diff, err := folders.CommitDiff(ctx, repo, squash.MergeCommit)
+			if err != nil {
+				failed(number, fmt.Errorf("diff %s: %w", squash.MergeCommit, err))
+				continue
+			}
+			squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
+			if err := r.Store.RecordPullRequestSize(ctx, squash); err != nil {
+				failed(number, err)
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // squashCommits returns the squash commits on clone's default branch, brought up to date first (a failed fetch
 // measures with what the clone has), by PR number; the newest commit wins for a number two subjects name. Each holds
 // the commit, the PR's title and the committer date. Recreates PullRequestSizes.squashCommits at 723c29a5.
-func (r *Runner) squashCommits(ctx context.Context, repo, clone string) (map[int]usage.PullRequestSize, error) {
-	branch, err := r.measureBranch(ctx, repo, clone)
+func (r *Runner) squashCommits(ctx context.Context, folders folders, repo, clone string,
+) (map[int]usage.PullRequestSize, error) {
+	branch, err := r.measureBranch(ctx, folders, repo)
 	if err != nil {
 		return nil, err
 	}
 	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
-	if out, err := r.remote().Fetch(ctx, clone, gitMeasureLimit, refspec); err != nil {
+	if out, err := r.remote().Fetch(ctx, clone, runner.GitMeasureLimit, refspec); err != nil {
 		r.Logger.Warn("fetch the default branch to measure pull requests; measuring with what the clone has",
 			"repo", repo, "branch", branch, "err", err, "output", strings.TrimSpace(out))
 	}
-	history, err := worktree.GitStdout(ctx, clone, gitMeasureLimit, "log", "--first-parent", "--format=%H%x1f%cI%x1f%s",
-		"refs/remotes/origin/"+branch)
+	history, err := folders.FirstParentLog(ctx, repo, "refs/remotes/origin/"+branch)
 	if err != nil {
 		return nil, err
 	}
@@ -217,10 +209,10 @@ func (r *Runner) squashCommits(ctx context.Context, repo, clone string) (map[int
 	return squashes, nil
 }
 
-// measureBranch is the default branch origin/HEAD points at in clone, else the one GitHub names for repo.
-func (r *Runner) measureBranch(ctx context.Context, repo, clone string) (string, error) {
-	if out, err := worktree.GitStdout(ctx, clone, gitMeasureLimit, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
-		return strings.TrimPrefix(strings.TrimSpace(out), "origin/"), nil
+// measureBranch is the default branch origin/HEAD points at in repo's clone, else the one GitHub names for repo.
+func (r *Runner) measureBranch(ctx context.Context, folders folders, repo string) (string, error) {
+	if branch, err := folders.OriginHead(ctx, repo); err == nil {
+		return branch, nil
 	}
 	if r.Pulls == nil {
 		return "", errors.New("origin/HEAD is not set and no GitHub client names the default branch")
