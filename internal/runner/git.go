@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -18,7 +19,7 @@ import (
 func (f *Folders) HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error) {
 	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), "status", "--porcelain")
 	if err != nil {
-		return false, errors.New(worktree.FirstLine(out, err))
+		return false, errors.New(commandoutput.FirstLine(out, err))
 	}
 	return strings.TrimSpace(out) != "", nil
 }
@@ -27,7 +28,7 @@ func (f *Folders) HasChanges(ctx context.Context, ref string, spawnRunID int64) 
 func (f *Folders) Head(ctx context.Context, ref string, spawnRunID int64) (string, error) {
 	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), "rev-parse", "HEAD")
 	if err != nil {
-		return "", errors.New(worktree.FirstLine(out, err))
+		return "", errors.New(commandoutput.FirstLine(out, err))
 	}
 	return strings.TrimSpace(out), nil
 }
@@ -55,7 +56,7 @@ func (f *Folders) MergedSubtasks(ctx context.Context, repo, ref string, spawnRun
 	}
 	out, err := worktree.Git(ctx, dir, "log", "--format=%(trailers:key=Subtask,valueonly)", "refs/heads/"+branch)
 	if err != nil {
-		return nil, errors.New(worktree.FirstLine(out, err))
+		return nil, errors.New(commandoutput.FirstLine(out, err))
 	}
 	merged := map[int]bool{}
 	for line := range strings.SplitSeq(out, "\n") {
@@ -72,7 +73,7 @@ func (f *Folders) MergedSubtasks(ctx context.Context, repo, ref string, spawnRun
 func (f *Folders) CheckedOutRef(ctx context.Context, ref string, spawnRunID int64) (string, error) {
 	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), "symbolic-ref", "HEAD")
 	if err != nil {
-		return "", errors.New(worktree.FirstLine(out, err))
+		return "", errors.New(commandoutput.FirstLine(out, err))
 	}
 	return strings.TrimSpace(out), nil
 }
@@ -105,7 +106,7 @@ func (f *Folders) DiffStat(ctx context.Context, ref string, spawnRunID int64, ba
 func (f *Folders) diff(ctx context.Context, ref string, spawnRunID int64, args ...string) (string, error) {
 	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), append([]string{"diff"}, args...)...)
 	if err != nil {
-		return "", errors.New(worktree.FirstLine(out, err))
+		return "", errors.New(commandoutput.FirstLine(out, err))
 	}
 	return out, nil
 }
@@ -120,7 +121,7 @@ func gitStdout(ctx context.Context, dir string, args ...string) (string, error) 
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", errors.New(worktree.FirstLine(stderr.String()+string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)))
+		return "", errors.New(commandoutput.FirstLine(stderr.String()+string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)))
 	}
 	return string(out), nil
 }

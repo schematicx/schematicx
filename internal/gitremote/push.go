@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -45,13 +47,13 @@ func (e *UpstreamError) Error() string { return "push " + e.Branch + ": set its 
 // git and its hooks run there. It never forces, so origin rejects a push that is not a fast-forward. Hooks see the
 // commit, not the branch, as the local ref. When only the upstream setting fails, the error is an *UpstreamError.
 func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error {
-	if !worktree.IsWorkItemBranch(branch, ref) {
+	if !factory.IsWorkItemBranch(branch, ref) {
 		return &NotWorkItemBranchError{Ref: ref, Branch: branch}
 	}
 	head := "refs/heads/" + branch
 	out, err := worktree.Git(ctx, checkout, "rev-parse", "--verify", "--quiet", head+"^{commit}")
 	if err != nil {
-		return fmt.Errorf("push %s: read the branch: %s", branch, worktree.FirstLine(out, err))
+		return fmt.Errorf("push %s: read the branch: %s", branch, commandoutput.FirstLine(out, err))
 	}
 	if at := strings.TrimSpace(out); at != commit {
 		return fmt.Errorf("push %s: the branch is at %s, not at %s", branch, at, commit)
@@ -64,7 +66,7 @@ func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error
 	// Config, not --set-upstream-to: origin/<branch> is missing when the fetch mapping skips it.
 	for _, kv := range [][2]string{{"remote", "origin"}, {"merge", head}} {
 		if out, err := worktree.Git(ctx, checkout, "config", "branch."+branch+"."+kv[0], kv[1]); err != nil {
-			return &UpstreamError{Branch: branch, Output: worktree.FirstLine(out, err)}
+			return &UpstreamError{Branch: branch, Output: commandoutput.FirstLine(out, err)}
 		}
 	}
 	return nil

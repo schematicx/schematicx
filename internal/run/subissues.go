@@ -10,11 +10,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates create_subissue of PlanSubIssues of the old engine at 723c29a5.
@@ -75,7 +75,7 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []fa
 		return nil, nil, refused(tool + ": " + noSubTasksReadable), false
 	}
 	if err != nil {
-		return nil, nil, refused(tool + " could not read GitHub: " + worktree.FirstLine(err.Error(), err)), false
+		return nil, nil, refused(tool + " could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), false
 	}
 	return s.runner.Tickets, subs, ToolResult{}, true
 }
@@ -165,7 +165,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	var blockerErr *ticket.BlockerError
 	if errors.As(err, &blockerErr) {
 		blockerProblem = fmt.Sprintf("could not mark it blocked by #%d: %s", keyNumber(blockerErr.Blocker),
-			worktree.FirstLine(blockerErr.Err.Error(), blockerErr.Err))
+			commandoutput.FirstLine(blockerErr.Err.Error(), blockerErr.Err))
 		err = nil
 	}
 	switch {
@@ -336,7 +336,7 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"
 	noSubTasks, err := s.trackerCannotCreateSubTasks(ctx)
 	if err != nil {
-		return refusal + "; could not read the run's entries: " + worktree.FirstLine(err.Error(), err)
+		return refusal + "; could not read the run's entries: " + commandoutput.FirstLine(err.Error(), err)
 	}
 	if noSubTasks {
 		return ""
@@ -349,7 +349,7 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 		return ""
 	}
 	if err != nil {
-		return refusal + "; could not read GitHub: " + worktree.FirstLine(err.Error(), err)
+		return refusal + "; could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)
 	}
 	if !slices.ContainsFunc(subs, func(sub factory.Ticket) bool { return s.inTicketRepo(sub.Key) }) {
 		return refusal
@@ -429,7 +429,7 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(listSubissuesName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused(listSubissuesName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	doneLabel := s.subissueDoneLabel()
 	lines := make([]string, 0, len(subs))
@@ -509,7 +509,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(startSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused(startSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	switch s.progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
@@ -552,14 +552,14 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 		return ""
 	}
 	if err != nil {
-		return refusal + "; could not read GitHub: " + worktree.FirstLine(err.Error(), err)
+		return refusal + "; could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)
 	}
 	if len(subs) == 0 {
 		return ""
 	}
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refusal + "; could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)
+		return refusal + "; could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)
 	}
 	doneLabel := s.subissueDoneLabel()
 	var todo, elsewhere []string
@@ -634,7 +634,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(mergeSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused(mergeSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	doneLabel := s.subissueDoneLabel()
 	switch s.progressOf(sub, doneLabel, merged) {
@@ -694,7 +694,7 @@ func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (factory.Spaw
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	spawns = slices.DeleteFunc(spawns, func(sp factory.Spawn) bool {
 		if sp.Branch == "" && !sp.Ended {
-			return worktree.SpawnBranchFor(ref, sp.Station, sp.Number) != branch
+			return factory.SpawnBranchFor(ref, sp.Station, sp.Number) != branch
 		}
 		return sp.Branch != branch
 	})
@@ -717,7 +717,7 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 	}
 	if err := s.runner.Labels.AddLabel(ctx, sub.Key, label); err != nil {
 		return fmt.Sprintf(" The label %s could not be added to #%d: %s", label, keyNumber(sub.Key),
-			worktree.FirstLine(err.Error(), err))
+			commandoutput.FirstLine(err.Error(), err))
 	}
 	return ""
 }
@@ -783,7 +783,7 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	number := keyNumber(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
-		return refused(skipSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused(skipSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	switch s.progressOf(sub, s.subissueDoneLabel(), merged) {
 	case progressMerged:
@@ -796,11 +796,11 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	if err := tracker.Comment(ctx, sub.Key, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
-		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, worktree.FirstLine(err.Error(), err))), nil
+		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
 	}
 	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}); err != nil {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
-			worktree.FirstLine(err.Error(), err))), nil
+			commandoutput.FirstLine(err.Error(), err))), nil
 	}
 	if err := s.recordSubissue(ctx, factory.SubissueSkipped, sub); err != nil {
 		return ToolResult{}, err

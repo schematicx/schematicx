@@ -38,6 +38,8 @@ linters:
             - errors$
             - fmt$
             - maps$
+            # Branch names of work items: a title shaped like a spawn's slug is told apart with a regexp.
+            - regexp$
             - slices$
             - sort$
             - strconv$
@@ -61,8 +63,8 @@ linters:
             - pkg: github.com/schematicx/schematicx/internal/process
               desc: internal/runner starts the agents' programs; internal/run runs git through internal/worktree.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
-        # standard library below, internal/factory's plain data, internal/worktree, internal/process and
-        # internal/agentcli only. It starts the agents' programs, so it may use os/exec.
+        # standard library below, internal/factory's plain data, internal/commandoutput, internal/worktree,
+        # internal/process and internal/agentcli only. It starts the agents' programs, so it may use os/exec.
         runner:
           files:
             - "**/internal/runner/*.go"
@@ -83,6 +85,7 @@ linters:
             - sync$
             - time$
             - github.com/schematicx/schematicx/internal/factory$
+            - github.com/schematicx/schematicx/internal/commandoutput$
             - github.com/schematicx/schematicx/internal/worktree$
             - github.com/schematicx/schematicx/internal/process$
             - github.com/schematicx/schematicx/internal/agentcli$
@@ -105,6 +108,7 @@ linters:
             - sync$
             - time$
             - github.com/schematicx/schematicx/internal/factory$
+            - github.com/schematicx/schematicx/internal/commandoutput$
             - github.com/schematicx/schematicx/internal/worktree$
             - github.com/schematicx/schematicx/internal/process$
             - github.com/schematicx/schematicx/internal/agentcli$
