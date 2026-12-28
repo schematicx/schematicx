@@ -1291,8 +1291,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	switch {
 	case start.resume != nil && start.resume.inPlace && r.workFolders().Exists(ref, spawnRunID):
 	case start.spawn != nil:
-		if reason, err := r.addSpawnWorktree(ctx, runCtx, repo.Path, ref, worktreeDir, *start.spawn, writesCode(station),
-			limit, log); reason != "" || err != nil {
+		if reason, err := r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station),
+			limit); reason != "" || err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
 	default:
