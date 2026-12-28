@@ -22,14 +22,27 @@ type mcpReloader struct {
 	mu      sync.Mutex
 	stamp   string
 	servers map[string]config.MCPServer
+	// hidden holds the env and token_env of every server held since start: a run connected before a server was removed
+	// still holds its access until it ends.
+	hidden map[string]bool
 }
 
 // newMCPReloader holds servers, the mcp_servers of the config.yaml at path as loaded at start.
 func newMCPReloader(path string, servers map[string]config.MCPServer, logger *slog.Logger,
 	namesChanged ...func(names []string),
 ) *mcpReloader {
-	return &mcpReloader{
+	r := &mcpReloader{
 		path: path, logger: logger, namesChanged: namesChanged, stamp: fileStamp(path), servers: servers,
+		hidden: map[string]bool{},
+	}
+	r.keepHidden()
+	return r
+}
+
+// keepHidden adds the variables of r.servers to r.hidden; r.mu is held or r is not shared yet.
+func (r *mcpReloader) keepHidden() {
+	for _, name := range (config.Config{MCPServers: r.servers}).HiddenEnvs() {
+		r.hidden[name] = true
 	}
 }
 
@@ -60,6 +73,7 @@ func (r *mcpReloader) Servers() map[string]config.MCPServer {
 	}
 	before := mcpNames(r.servers)
 	r.servers = cfg.MCPServers
+	r.keepHidden()
 	if names := mcpNames(r.servers); !slices.Equal(names, before) {
 		for _, changed := range r.namesChanged {
 			changed(names)
@@ -69,9 +83,12 @@ func (r *mcpReloader) Servers() map[string]config.MCPServer {
 	return r.servers
 }
 
-// HiddenEnvs are the variables of the servers' env and token_env as config.yaml is now.
+// HiddenEnvs are the variables of the env and token_env of every server config.yaml has held since start, sorted.
 func (r *mcpReloader) HiddenEnvs() []string {
-	return config.Config{MCPServers: r.Servers()}.HiddenEnvs()
+	r.Servers()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Sorted(maps.Keys(r.hidden))
 }
 
 func mcpNames(servers map[string]config.MCPServer) []string {

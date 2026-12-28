@@ -64,6 +64,21 @@ func TestMCPReloader_GivesTheServersOfConfigYAMLAsRewrittenSinceTheLastRead(t *t
 	}
 }
 
+func TestMCPReloader_KeepsHidingTheVariableOfAServerRemovedSinceItWasRead(t *testing.T) {
+	// Given a reloader of a config.yaml naming aws and sentry, read once, and config.yaml rewritten to name aws alone
+	path, r := startedReloader(t, awsAndSentry, &bytes.Buffer{})
+	r.Servers()
+	writeText(t, path, awsOnly)
+
+	// When its hidden variables are read again
+	hidden := r.HiddenEnvs()
+
+	// Then they still hold sentry's token_env, which a run connected before the removal may still use
+	if !slices.Contains(hidden, "NEW_TOKEN") {
+		t.Errorf("hidden variables = %q, want NEW_TOKEN among them", hidden)
+	}
+}
+
 func TestMCPReloader_KeepsTheLastGoodServersAndLogsOnceWhenConfigYAMLDoesNotLoad(t *testing.T) {
 	// Given a reloader of a config.yaml naming aws, and config.yaml edited into something config.Load refuses
 	var logs bytes.Buffer
