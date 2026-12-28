@@ -194,3 +194,27 @@ func TestPush_RunsTheHooksInTheGivenWorktreeNotInTheClone(t *testing.T) {
 		t.Errorf("origin's %s = %s, want %s", branch, got, head)
 	}
 }
+
+func TestPush_SetsTheUpstreamWhenTheClonesFetchMappingCoversOnlyMain(t *testing.T) {
+	t.Parallel()
+
+	// Given a clone whose origin fetch mapping covers only main, and a work item branch with a commit origin lacks
+	clone, origin := cloneWithOrigin(t)
+	gitIn(t, clone, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+	head := branchWithCommit(t, clone, branch)
+
+	// When the branch is pushed
+	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, head)
+	// Then the push succeeds, origin's branch is at the commit, and the branch tracks origin's branch of its name
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, origin, "rev-parse", "refs/heads/"+branch)); got != head {
+		t.Errorf("origin's %s = %s, want %s", branch, got, head)
+	}
+	tracking := strings.TrimSpace(gitIn(t, clone, "config", "branch."+branch+".remote")) + " " +
+		strings.TrimSpace(gitIn(t, clone, "config", "branch."+branch+".merge"))
+	if want := "origin refs/heads/" + branch; tracking != want {
+		t.Errorf("tracking = %q, want %q", tracking, want)
+	}
+}

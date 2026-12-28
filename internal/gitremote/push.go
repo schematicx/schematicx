@@ -52,8 +52,11 @@ func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error
 	if err != nil {
 		return &PushError{Branch: branch, Output: strings.TrimSpace(out)}
 	}
-	if out, err := worktree.Git(ctx, checkout, "branch", "--quiet", "--set-upstream-to=origin/"+branch, branch); err != nil {
-		return fmt.Errorf("push %s: set its upstream: %s", branch, worktree.FirstLine(out, err))
+	// Config, not --set-upstream-to: origin/<branch> is missing when the fetch mapping skips it.
+	for _, kv := range [][2]string{{"remote", "origin"}, {"merge", head}} {
+		if out, err := worktree.Git(ctx, checkout, "config", "branch."+branch+"."+kv[0], kv[1]); err != nil {
+			return fmt.Errorf("push %s: set its upstream: %s", branch, worktree.FirstLine(out, err))
+		}
 	}
 	return nil
 }
