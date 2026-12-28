@@ -15,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/usage"
@@ -357,4 +358,27 @@ func blockUploadPack(t *testing.T, clone string) func() {
 	}
 	t.Cleanup(release)
 	return release
+}
+
+func TestMeasureUnmeasured_ARunnerWithNoRemoteFetchesNothingFromOrigin(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and a runner with no Remote
+	f := newFixture(t, "")
+	pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	f.runner.Remote = nil
+	var logs bytes.Buffer
+	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	// When sweeping the unmeasured pull requests
+	f.runner.MeasureUnmeasured(t.Context())
+
+	// Then the fetch fails naming the missing remote, and #7 is not measured, since the clone lacks its squash commit
+	if !strings.Contains(logs.String(), run.ErrNoRemote.Error()) {
+		t.Errorf("logs lack the refused fetch:\n%s", logs.String())
+	}
+	if size, ok := sizeOf(t, f); ok {
+		t.Errorf("size = %+v, want none", size)
+	}
 }

@@ -1,4 +1,4 @@
-// Package worktree runs git in a clone and names and finds the branches of its work items.
+// Package worktree runs git in a clone and finds the branches in it.
 package worktree
 
 import (
