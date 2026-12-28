@@ -66,13 +66,13 @@ func newEditServer(t *testing.T) editFixture {
 func newEditServerAt(t *testing.T, dir string) editFixture {
 	t.Helper()
 	tempRoot := t.TempDir()
-	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	holder, err := definition.NewHolder(dir, testWorkItems.Repos, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
 	workItems := testWorkItems
 	workItems.Definition = holder
-	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, nil, tempRoot, nil)
+	workItems.Editor = factoryedit.New(dir, testWorkItems.Repos, nil, nil, nil, tempRoot, nil)
 	return editFixture{fixture: newServerWith(t, workItems), dir: dir, tempRoot: tempRoot, definition: holder}
 }
 

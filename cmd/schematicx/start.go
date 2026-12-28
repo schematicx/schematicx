@@ -312,6 +312,10 @@ func identityNames(cfg config.Config) []string {
 	return slices.Sorted(maps.Keys(cfg.Identities))
 }
 
+func mcpServerNames(cfg config.Config) []string {
+	return slices.Sorted(maps.Keys(cfg.MCPServers))
+}
+
 func outsideReviewerNames(cfg config.Config) []string {
 	return slices.Sorted(maps.Keys(cfg.OutsideReviewers))
 }
@@ -344,7 +348,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 2
 	}
 	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg),
-		logger)
+		mcpServerNames(cfg), logger)
 	if err != nil {
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
@@ -411,8 +415,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	workItems := workItemsSettings(cfg, def)
 	workItems.Pulls = client
-	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg), "",
-		client)
+	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg),
+		mcpServerNames(cfg), "", client)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,

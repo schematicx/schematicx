@@ -66,7 +66,7 @@ The prompt.
 | Key | Meaning |
 |---|---|
 | `starts_on` | Makes this a starting station. `label`: an open issue with this label and `factory:<key>` starts a work item here. `schedule`: each tick starts one, on every repo or those in `repos`. `manual`: a person can start one from the page. |
-| `tools` | The tools the agent may use. `Read`, `Grep` and `Glob` are always given, as are `report` and `finish`. A tool's settings follow it as a map. |
+| `tools` | The tools the agent may use. `Read`, `Grep` and `Glob` are always given, as are `report` and `finish`. A tool's settings follow it as a map. `<server>/<tool>` and `<server>/*` name tools of an MCP server from `mcp_servers` in the home's `config.yaml` (see [MCP server tools](#mcp-server-tools)). |
 | `next` | Where the work item goes when the agent finishes: one exit, or a map from outcome to exit. With a map, the agent names its outcome when it calls `finish`. An exit is a station name, `end`, or `{to, requires}`, which also sets the conditions that must hold before the work item leaves through it (see [Exits and conditions](#exits-and-conditions)). |
 | `waits_for` | After the agent finishes, wait for this before following `next`: `pr_merged`, `person_approval` or `person_reply`. `spec_pr_merged` and `spec_pr_approved` are not implemented yet, and `check` refuses them. |
 | `spawns` | Stations this station's agent may start helper agents at, and wait for: the agent gets the `spawn` and `wait` tools. They come only from `spawns`, so `check` refuses `spawn` or `wait` listed under `tools`. `check` also refuses a station that spawns itself, a target that is not a station of the factory, a target that is a wait station (it has no agent), a target listed twice, and `spawns` on a wait station. |
@@ -209,6 +209,33 @@ The engine works these out, so a station never states them:
 | `max_open` | At most this many work items started from this station's issues at once, per repo. Default 3. |
 | `approval` | `person_approval` (default): a person approves their work before it merges. `none`: the factory merges it on its own. |
 | `into` | The factory that builds the issues. Default: the station's own. |
+
+## MCP server tools
+
+Besides the factory's own tools, a station may use tools of other MCP servers. The home's `config.yaml` names each server under `mcp_servers` and says how it is reached: `command`, a program and its arguments to start, speaking MCP on its standard input and output, with `env`, the names of the environment variables it is given; or `url`, the address of a server reached over HTTP, with `token_env`, the name of the environment variable holding the bearer token sent to it. `env` and `token_env` hold names of variables, never their values, so no secret is written into the repo or the config; there is no key for a value.
+
+```yaml
+# config.yaml
+mcp_servers:
+  aws:
+    command: [uvx, awslabs.aws-api-mcp-server]
+    env: [AWS_PROFILE, AWS_REGION]
+  sentry:
+    url: https://mcp.sentry.dev/mcp
+    token_env: SENTRY_TOKEN
+```
+
+A server's name holds only letters, digits and hyphens: no `/`, which parts the server from the tool in `tools`, and no `_`. `config.yaml` is refused, naming the server, when a server has both `command` and `url` or neither, an empty `command` list, `env` beside `url`, or `token_env` beside `command`, or when its name breaks that rule.
+
+A station's `tools` then names `<server>/<tool>` for one tool of a server, or `<server>/*` for all its tools. The name is cut at its first `/`, so the server is what comes before it and the tool everything after. A name without a `/` is a tool of the factory or of the agent's program, as before.
+
+```yaml
+tools: [read_pr, aws/describe_services, sentry/*]
+```
+
+`check` refuses a tool with nothing before or after the `/`, a server part that breaks the name rule, and settings on such a tool, as `max_open`, `approval` and `into` are only for `create_issue`. A tool of a server `config.yaml` does not name is refused, naming the station, the factory and the server, by `start`, a reload (which keeps the last good definition), the editor, and `check` with `--home`, so a typo never reaches a run.
+
+When a server can change things, name its tools one by one rather than `<server>/*`: `*` also allows any tool the server adds later.
 
 ## Design fetch tool
 
