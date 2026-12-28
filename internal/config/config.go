@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -358,6 +360,11 @@ func mcpServers(file map[string]fileMCPServer) (map[string]MCPServer, error) {
 		case hasCommand && f.TokenEnv != "":
 			return nil, fmt.Errorf("mcp server %s: token_env goes with url, not command; pass variables with env", name)
 		}
+		if f.URL != "" {
+			if err := checkMCPURL(f.URL, f.TokenEnv != ""); err != nil {
+				return nil, fmt.Errorf("mcp server %s: %w", name, err)
+			}
+		}
 		// A server's variables are kept from every agent, so naming one every program needs would break all runs.
 		for _, v := range append(slices.Clone(env), f.TokenEnv) {
 			if slices.Contains(mcpclient.StartEnv, v) {
@@ -368,6 +375,27 @@ func mcpServers(file map[string]fileMCPServer) (map[string]MCPServer, error) {
 		out[name] = MCPServer{Command: command, Env: env, URL: f.URL, TokenEnv: f.TokenEnv}
 	}
 	return out, nil
+}
+
+// checkMCPURL checks that raw is an http or https URL with a host, and https when it carries a token, unless its host
+// is this machine's loopback, where no network sees the token.
+func checkMCPURL(raw string, hasToken bool) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+		return fmt.Errorf("url %q is not an http or https address", raw)
+	case hasToken && u.Scheme == "http" && !isLoopback(u.Hostname()):
+		return fmt.Errorf("url %q sends token_env's token over plain http; use https", raw)
+	}
+	return nil
+}
+
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // outsideReviewers checks that each outside reviewer has a login and a name neither person nor one of identities',

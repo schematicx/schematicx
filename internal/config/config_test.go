@@ -684,6 +684,8 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 			"a variable every program gets in token_env", "aws:\n    url: https://aws.example.com/mcp\n    token_env: HOME",
 			"HOME",
 		},
+		{"a token over plain http", "aws:\n    url: http://aws.example.com/mcp\n    token_env: AWS_TOKEN", "https"},
+		{"a url that is not http", "aws:\n    url: ftp://aws.example.com/mcp", "http or https"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -705,16 +707,41 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 	}
 }
 
+func TestLoad_AcceptsATokenOverPlainHTTPToALoopbackServer(t *testing.T) {
+	cases := []string{"http://127.0.0.1:8931/mcp", "http://localhost:8931/mcp", "http://[::1]:8931/mcp"}
+	for _, url := range cases {
+		t.Run(url, func(t *testing.T) {
+			// Given a config file whose MCP server is reached on this machine over http with a token
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "mcp_servers:\n  local:\n    url: " + url + "\n    token_env: LOCAL_TOKEN\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			got, err := Load(path)
+			// Then it holds the server
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if diff := cmp.Diff(MCPServer{URL: url, TokenEnv: "LOCAL_TOKEN"}, got.MCPServers["local"]); diff != "" {
+				t.Errorf("server (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestHiddenEnvs_NamesTheIdentitiesTokensAndTheMCPServersAccess(t *testing.T) {
-	// Given an identity with a token_env, one with a token_command, and an MCP server with an access variable, a
-	// token_env and a shared variable
+	// Given an identity with a token_env, one with a token_command, a program server with an access variable and a
+	// shared variable, and a URL server with a token_env
 	c := Config{
 		Identities: map[string]Identity{
 			"altair": {TokenEnv: "ALTAIR_GITHUB_TOKEN"},
 			"vega":   {TokenCommand: []string{"gh", "auth", "token"}},
 		},
 		MCPServers: map[string]MCPServer{
-			"aws": {Command: []string{"aws-mcp-server"}, Env: []string{"AWS_PROFILE", "HTTPS_PROXY"}, TokenEnv: "AWS_TOKEN"},
+			"aws":    {Command: []string{"aws-mcp-server"}, Env: []string{"AWS_PROFILE", "HTTPS_PROXY"}},
+			"sentry": {URL: "https://mcp.example.com", TokenEnv: "SENTRY_TOKEN"},
 		},
 	}
 
@@ -723,7 +750,7 @@ func TestHiddenEnvs_NamesTheIdentitiesTokensAndTheMCPServersAccess(t *testing.T)
 
 	// Then they are the identity's token_env and the server's access, without the shared variable
 	slices.Sort(got)
-	if diff := cmp.Diff([]string{"ALTAIR_GITHUB_TOKEN", "AWS_PROFILE", "AWS_TOKEN"}, got); diff != "" {
+	if diff := cmp.Diff([]string{"ALTAIR_GITHUB_TOKEN", "AWS_PROFILE", "SENTRY_TOKEN"}, got); diff != "" {
 		t.Errorf("HiddenEnvs() mismatch (-want +got):\n%s", diff)
 	}
 }
