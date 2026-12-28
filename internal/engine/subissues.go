@@ -508,7 +508,7 @@ func (s ToolSet) subissueDoneLabel() string {
 // mergedSubtasks is the numbers that commits of the work item's branch name in a `Subtask: #<n>` trailer; none when
 // the branch is not there yet.
 func (s ToolSet) mergedSubtasks(ctx context.Context) (map[int]bool, error) {
-	return s.engine.workFolders().MergedSubtasks(ctx, s.run.Repo, factory.Ref(s.run.Letter, s.run.Number), s.spawnRunID())
+	return s.engine.Work.MergedSubtasks(ctx, s.run.Repo, factory.Ref(s.run.Letter, s.run.Number), s.spawnRunID())
 }
 
 // Recreates start_subissue and its finish check of BuildSubIssues of the old engine at 723c29a5.
@@ -719,13 +719,13 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(problem), nil
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	if !s.engine.workFolders().Exists(ref, s.spawnRunID()) {
+	if !s.engine.Work.Exists(ref, s.spawnRunID()) {
 		return refused(mergeSubissueName + " needs the work item's worktree, which is not there."), nil
 	}
 	if _, ok := s.engine.repo(s.run.Repo); !ok {
 		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
 	}
-	res, err := s.engine.workFolders().MergeSpawn(ctx, runner.MergeRequest{
+	res, err := s.engine.Work.MergeSpawn(ctx, runner.MergeRequest{
 		Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
 		Number: number, Title: sub.Title,
 	})

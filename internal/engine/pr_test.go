@@ -691,10 +691,22 @@ func TestPushBranch_RefusesWithoutMovingTheRemoteBranch(t *testing.T) {
 			name: "an argument", pulls: openPR, script: commitScript("/dev/null"), args: `{"force":true}`,
 			want: "takes no arguments",
 		},
-		{name: "a dirty tree", pulls: openPR, script: "echo made > made.txt", args: "{}", want: "uncommitted changes"},
+		{
+			name: "a dirty tree", pulls: openPR, script: "echo made > made.txt", args: "{}",
+			want: "the worktree has uncommitted changes: commit or remove them first",
+		},
 		{
 			name: "no commits beyond the base", pulls: openPR, script: "true", args: "{}",
-			want: "no commits beyond origin/main",
+			want: branch + " has no commits beyond origin/main: commit your work first",
+		},
+		{
+			name: "another branch", pulls: openPR, script: "git checkout -q -b other && " + commitScript("/dev/null"),
+			args: "{}", want: "the worktree is on other, not on the work item's branch " + branch + ": check out " + branch +
+				" again",
+		},
+		{
+			name: "a detached HEAD", pulls: openPR, script: commitScript("/dev/null") + " && git checkout -q --detach",
+			args: "{}", want: "the worktree's HEAD is not on a branch: check out " + branch + " again",
 		},
 		{name: "no open PR", script: commitScript("/dev/null"), args: "{}", want: "call open_pr"},
 		{
@@ -904,7 +916,7 @@ func TestOpenPR_KeepsTheIdentitiesTokenEnvOutOfTheSummaryClaudesEnvironment(t *t
 	t.Setenv("UNRELATED_SETTING", "kept")
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
-	f.engine.TokenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
+	workOf(t, f.engine).HiddenEnvs = []string{"ALTAIR_GITHUB_TOKEN"}
 	envFile := filepath.Join(t.TempDir(), "env")
 	fakePRSummary(t, `env > '`+envFile+`'; echo Summary.`)
 

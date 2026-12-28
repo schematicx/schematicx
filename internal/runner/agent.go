@@ -12,10 +12,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// MCPServerName is the name the agents' programs know the factory's MCP server by; its tools reach claude prefixed
-// with mcp__<name>__.
-const MCPServerName = agentcli.MCPServerName
-
 // Agents starts the agents' programs, claude and codex, one turn at a time, each in its run's worktree with the run's
 // temporary folder as TMPDIR.
 type Agents struct {
@@ -190,7 +186,7 @@ func mcpConfig(url string) (string, error) {
 		URL  string `json:"url"`
 	}
 	raw, err := json.Marshal(map[string]map[string]server{"mcpServers": {
-		MCPServerName: {Type: "http", URL: url},
+		factory.MCPServerName: {Type: "http", URL: url},
 	}})
 	return string(raw), err
 }

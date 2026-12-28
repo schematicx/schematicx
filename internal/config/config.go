@@ -107,6 +107,20 @@ func (s MCPServer) AccessEnv() []string {
 	return envs
 }
 
+// HiddenEnvs are the variables no agent's program gets: the identities' token_env and every MCP server's access.
+func (c Config) HiddenEnvs() []string {
+	var envs []string
+	for _, identity := range c.Identities {
+		if identity.TokenEnv != "" {
+			envs = append(envs, identity.TokenEnv)
+		}
+	}
+	for _, s := range c.MCPServers {
+		envs = append(envs, s.AccessEnv()...)
+	}
+	return envs
+}
+
 // ScheduleLocation is the zone named by ScheduleZone, UTC when it is empty or names no zone.
 func (c Config) ScheduleLocation() *time.Location {
 	if c.ScheduleZone == "" {

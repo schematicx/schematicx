@@ -181,8 +181,8 @@ func TestRunOnce_EndsTheRunFailedWithTheStartErrorWhenClaudeCannotStart(t *testi
 
 	// Given G-1 and a claude whose interpreter does not exist
 	f := newFixture(t, "")
-	f.engine.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, f.engine.ClaudeCommand, "#!/nonexistent/sh\n")
+	workOf(t, f.engine).ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, workOf(t, f.engine).ClaudeCommand, "#!/nonexistent/sh\n")
 
 	// When the run goes
 	if err := f.engine.RunOnce(t.Context()); err != nil {

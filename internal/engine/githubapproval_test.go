@@ -11,7 +11,6 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -87,10 +86,10 @@ func TestCheckWaits_ARestartedEngineEndsAHoldForAnOutsideReviewersApproval(t *te
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand, Pulls: f.engine.Pulls,
+		Store: s, Definition: f.engine.Definition, Work: f.engine.Work,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, Pulls: f.engine.Pulls,
 		Trust: f.engine.Trust, OutsideReviewers: f.engine.OutsideReviewers,
-		Remote: gitremote.Git{},
+		Remote: f.engine.Remote,
 	}
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)

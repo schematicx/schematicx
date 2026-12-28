@@ -10,17 +10,15 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
-
-// DesignDir is the worktree folder design files go to; it is git-ignored through the clone's info/exclude.
-const DesignDir = "design"
 
 // PrepareDesignFolder makes the run's design folder and lists it in the info/exclude git reads for its worktree. Its
 // error's text says what could not be done, fit to show the agent.
 func (f *Folders) PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error {
 	dir := f.Path(ref, spawnRunID)
-	if err := os.MkdirAll(filepath.Join(dir, DesignDir), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, factory.DesignDir), 0o750); err != nil {
 		return fmt.Errorf("could not make the design folder: %w", err)
 	}
 	out, err := worktree.Git(ctx, dir, "rev-parse", "--git-path", "info/exclude")
@@ -38,7 +36,7 @@ func (f *Folders) PrepareDesignFolder(ctx context.Context, ref string, spawnRunI
 }
 
 func excludeDesignDir(exclude string) error {
-	pattern := "/" + DesignDir + "/"
+	pattern := "/" + factory.DesignDir + "/"
 	data, err := os.ReadFile(exclude) //nolint:gosec // exclude is the info/exclude path git reports for the worktree, not outside input
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -65,7 +63,7 @@ func excludeDesignDir(exclude string) error {
 // SaveDesignFile writes content to the run's prepared design folder as name. It writes a temporary file and renames it
 // into place, so a failed save leaves nothing behind. Its error is the file system's, unwrapped, as the agent sees it.
 func (f *Folders) SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error {
-	dir := filepath.Join(f.Path(ref, spawnRunID), DesignDir)
+	dir := filepath.Join(f.Path(ref, spawnRunID), factory.DesignDir)
 	tmp, err := os.CreateTemp(dir, "."+name+".*.tmp")
 	if err != nil {
 		return err

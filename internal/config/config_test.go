@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -701,5 +702,28 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 				t.Errorf("load error = %v, want one naming mcp server aws and %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestHiddenEnvs_NamesTheIdentitiesTokensAndTheMCPServersAccess(t *testing.T) {
+	// Given an identity with a token_env, one with a token_command, and an MCP server with an access variable, a
+	// token_env and a shared variable
+	c := Config{
+		Identities: map[string]Identity{
+			"altair": {TokenEnv: "ALTAIR_GITHUB_TOKEN"},
+			"vega":   {TokenCommand: []string{"gh", "auth", "token"}},
+		},
+		MCPServers: map[string]MCPServer{
+			"aws": {Command: []string{"aws-mcp-server"}, Env: []string{"AWS_PROFILE", "HTTPS_PROXY"}, TokenEnv: "AWS_TOKEN"},
+		},
+	}
+
+	// When asking for the variables kept from the agents
+	got := c.HiddenEnvs()
+
+	// Then they are the identity's token_env and the server's access, without the shared variable
+	slices.Sort(got)
+	if diff := cmp.Diff([]string{"ALTAIR_GITHUB_TOKEN", "AWS_PROFILE", "AWS_TOKEN"}, got); diff != "" {
+		t.Errorf("HiddenEnvs() mismatch (-want +got):\n%s", diff)
 	}
 }

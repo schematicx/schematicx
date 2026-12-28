@@ -1,11 +1,13 @@
 package runner_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
@@ -162,5 +164,141 @@ func TestDiff_FailsWithGitsMessageForABaseOriginLacks(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "origin/gone") {
 			t.Errorf("%s error = %v, want git's message naming origin/gone", name, err)
 		}
+	}
+}
+
+// pushFactsCheckout is checkoutWithOrigin for the work item G-30 of acme/widgets, with the branch feature checked out
+// and pushed to origin, so a push request for feature into main can be asked.
+func pushFactsCheckout(t *testing.T) (*runner.Folders, string, runner.PushRequest) {
+	t.Helper()
+	f, dir := checkoutWithOrigin(t, "G-30")
+	f.Clones = []runner.Clone{{Repo: "acme/widgets", Path: dir}}
+	gitIn(t, dir, []string{"checkout", "--quiet", "-b", "feature"}, []string{"push", "--quiet", "origin", "feature"})
+	return f, dir, runner.PushRequest{Repo: "acme/widgets", Ref: "G-30", Branch: "feature", Base: "main"}
+}
+
+func TestPushFacts_ShowAWorktreeWithUncommittedChanges(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree on feature with a.txt changed and not committed
+	f, dir, req := pushFactsCheckout(t)
+	writeFile(t, filepath.Join(dir, "a.txt"), "changed\n")
+
+	// When reading its push facts
+	got, err := f.PushFacts(t.Context(), req)
+	// Then they show the changes on feature
+	if err != nil {
+		t.Fatalf("push facts: %v", err)
+	}
+	if !got.Changed || got.ChangesError != "" || got.CheckedOutRef != "refs/heads/feature" {
+		t.Errorf("push facts = %+v, want changes on refs/heads/feature", got)
+	}
+}
+
+func TestPushFacts_ShowAWorktreeOnAnotherBranch(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree on other, not on feature
+	f, dir, req := pushFactsCheckout(t)
+	gitIn(t, dir, []string{"checkout", "--quiet", "-b", "other"})
+
+	// When reading its push facts for feature
+	got, err := f.PushFacts(t.Context(), req)
+	// Then the checked-out ref is other's
+	if err != nil {
+		t.Fatalf("push facts: %v", err)
+	}
+	if got.CheckedOutRef != "refs/heads/other" || got.CheckedOutRefError != "" {
+		t.Errorf("push facts = %+v, want refs/heads/other checked out", got)
+	}
+}
+
+func TestPushFacts_ShowADetachedHeadAsAReadError(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree with a detached HEAD
+	f, dir, req := pushFactsCheckout(t)
+	gitIn(t, dir, []string{"checkout", "--quiet", "--detach"})
+
+	// When reading its push facts
+	got, err := f.PushFacts(t.Context(), req)
+	// Then the checked-out ref's error is git's message
+	if err != nil {
+		t.Fatalf("push facts: %v", err)
+	}
+	if !strings.Contains(got.CheckedOutRefError, "not a symbolic ref") {
+		t.Errorf("checked-out ref error = %q, want git's \"not a symbolic ref\"", got.CheckedOutRefError)
+	}
+}
+
+func TestPushFacts_ShowABranchWithNoNewCommits(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree on feature, at origin/main and pushed
+	f, dir, req := pushFactsCheckout(t)
+
+	// When reading its push facts
+	got, err := f.PushFacts(t.Context(), req)
+	// Then no commit is beyond origin/main or unpushed, and HEAD is main's commit
+	if err != nil {
+		t.Fatalf("push facts: %v", err)
+	}
+	want := runner.PushFacts{CheckedOutRef: "refs/heads/feature", Head: gitIn(t, dir, []string{"rev-parse", "refs/remotes/origin/main"})}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("push facts (-want +got):\n%s", diff)
+	}
+}
+
+func TestPushFacts_CountCommitsBeyondTheBaseAndNotPushed(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree on feature with two commits beyond origin/main, one of them pushed
+	f, dir, req := pushFactsCheckout(t)
+	gitIn(t, dir, append(commitArgs, "one"), []string{"push", "--quiet", "origin", "feature"}, append(commitArgs, "two"))
+
+	// When reading its push facts
+	got, err := f.PushFacts(t.Context(), req)
+	// Then two commits are beyond origin/main, one is not pushed, and HEAD is the last
+	if err != nil {
+		t.Fatalf("push facts: %v", err)
+	}
+	want := runner.PushFacts{CheckedOutRef: "refs/heads/feature", AheadOfBase: 2, Unpushed: 1, Head: gitIn(t, dir, []string{"rev-parse", "HEAD"})}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("push facts (-want +got):\n%s", diff)
+	}
+}
+
+func TestPushFacts_ShowABranchOriginLacksAsAReadError(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree on fresh, which origin does not have
+	f, dir, req := pushFactsCheckout(t)
+	gitIn(t, dir, []string{"checkout", "--quiet", "-b", "fresh"})
+	req.Branch = "fresh"
+
+	// When reading its push facts for fresh
+	got, err := f.PushFacts(t.Context(), req)
+	// Then the unpushed count's error names origin/fresh
+	if err != nil {
+		t.Fatalf("push facts: %v", err)
+	}
+	if !strings.Contains(got.UnpushedError, "origin/fresh") {
+		t.Errorf("unpushed error = %q, want git's message naming origin/fresh", got.UnpushedError)
+	}
+}
+
+func TestPushFacts_FailsForARepoWithNoClone(t *testing.T) {
+	t.Parallel()
+
+	// Given folders with a clone of acme/widgets only
+	f, _, req := pushFactsCheckout(t)
+	req.Repo = "acme/other"
+
+	// When reading push facts for acme/other
+	_, err := f.PushFacts(t.Context(), req)
+
+	// Then it fails as having no clone
+	if !errors.Is(err, runner.ErrNoClone) {
+		t.Errorf("push facts error = %v, want ErrNoClone", err)
 	}
 }

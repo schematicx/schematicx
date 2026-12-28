@@ -14,10 +14,10 @@ import (
 )
 
 // SummaryRequest is a one-off claude call in the main-line worktree of the work item Ref: Prompt, answered as text
-// within TimeLimit.
+// within TimeLimit. Prompt is bytes since it holds a diff, which need not be UTF-8 and which JSON keeps only as bytes.
 type SummaryRequest struct {
 	Ref       string
-	Prompt    string
+	Prompt    []byte
 	TimeLimit time.Duration
 }
 
@@ -30,7 +30,7 @@ func (a *Agents) Summarize(ctx context.Context, req SummaryRequest) (string, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, req.TimeLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, claude, "-p", req.Prompt, "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
+	cmd := exec.CommandContext(ctx, claude, "-p", string(req.Prompt), "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = a.Folders.Path(req.Ref, 0)
 	cmd.Env = agentcli.WithoutEnv(os.Environ(), a.HiddenEnvs...)

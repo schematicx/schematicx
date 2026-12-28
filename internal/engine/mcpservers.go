@@ -170,15 +170,6 @@ func (r *Engine) serverTools(runID int64) []mcpclient.Tool {
 	return tools
 }
 
-// hiddenEnvs are the variables no agent's program gets: the identities' tokens and every MCP server's access.
-func (r *Engine) hiddenEnvs() []string {
-	envs := slices.Clone(r.TokenEnvs)
-	for _, s := range r.MCPServers {
-		envs = append(envs, s.AccessEnv()...)
-	}
-	return envs
-}
-
 // callServerTool calls the run's server tool the agent knows as name, and false when the run has no such tool. A
 // failed call is an error result holding the error and what the server said. The server's secrets are hidden in any
 // answer, and a structured-only answer is given as its JSON.

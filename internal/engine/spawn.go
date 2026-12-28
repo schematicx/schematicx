@@ -285,7 +285,7 @@ func spawnResultsPrompt(results []factory.SpawnResult) string {
 // none yet.
 func (r *Engine) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
 	ref := factory.Ref(sr.Letter, sr.Number)
-	if found, err := r.workFolders().FindBranch(ctx, sr.Repo, ref); err == nil && found != "" {
+	if found, err := r.Work.FindBranch(ctx, sr.Repo, ref); err == nil && found != "" {
 		return found
 	}
 	return factory.BranchFor(ref, title)
@@ -312,8 +312,8 @@ func (r *Engine) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w fa
 	if writes {
 		req.Branch = factory.SpawnBranchFor(ref, sp.Station, sp.Number)
 	}
-	_, err := r.workFolders().Prepare(runCtx, req)
-	if err == nil {
+	prepared, err := r.Work.Prepare(runCtx, req)
+	if err == nil && prepared.Failure == nil {
 		if req.Branch == "" {
 			return "", nil
 		}
@@ -322,9 +322,8 @@ func (r *Engine) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w fa
 	if errors.Is(context.Cause(runCtx), errTimeLimit) {
 		return "stopped at the time limit of " + formatLimit(limit), nil
 	}
-	var prepErr *runner.PrepareError
-	if errors.As(err, &prepErr) {
-		return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %s", ref, prepErr.FirstLine), nil
+	if err == nil {
+		return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %s", ref, prepared.Failure.FirstLine), nil
 	}
 	return fmt.Sprintf("Could not add a git worktree for %s's spawned agent: %v", ref, err), nil
 }

@@ -2,8 +2,10 @@ package engine_test
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,10 +15,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/usage"
 )
@@ -360,25 +362,102 @@ func blockUploadPack(t *testing.T, clone string) func() {
 	return release
 }
 
-func TestMeasureUnmeasured_AnEngineWithNoRemoteFetchesNothingFromOrigin(t *testing.T) {
+func TestMeasureUnmeasured_AWorkWithNoFetchMeasuresOnlyWhatTheCloneHas(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and an engine with no Remote
+	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and a Work with no fetch
 	f := newFixture(t, "")
 	pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
-	f.engine.Remote = nil
+	workOf(t, f.engine).Fetch = nil
 	var logs bytes.Buffer
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
 	// When sweeping the unmeasured pull requests
 	f.engine.MeasureUnmeasured(t.Context())
 
-	// Then the fetch fails naming the missing remote, and #7 is not measured, since the clone lacks its squash commit
-	if !strings.Contains(logs.String(), engine.ErrNoRemote.Error()) {
+	// Then the fetch fails naming the missing fetch, and #7 is not measured, since the clone lacks its squash commit
+	if !strings.Contains(logs.String(), runner.ErrNoFetch.Error()) {
 		t.Errorf("logs lack the refused fetch:\n%s", logs.String())
 	}
 	if size, ok := sizeOf(t, f); ok {
 		t.Errorf("size = %+v, want none", size)
+	}
+}
+
+func TestMeasurePullRequest_MeasuresGitHubsDefaultBranchWhenOriginHEADIsUnset(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #7 squash-merged on origin's main, a clone whose origin/HEAD was removed, and GitHub naming main
+	f := newFixture(t, "")
+	sha := pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	gitIn(t, f.clone, "remote", "set-head", "origin", "-d")
+	f.engine.Pulls = githubClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"full_name":"acme/widgets","default_branch":"main"}`))
+	}))
+
+	// When measuring #7
+	err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7)
+	// Then #7 is measured at its squash commit on main
+	if err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
+	}
+}
+
+func TestMeasureUnmeasured_ReportsAPullRequestWhoseDiffFailsAndStoresTheOthers(t *testing.T) {
+	t.Parallel()
+
+	// Given origin's main starting over at a root commit "Start (#2)", which has no parent to diff, then "Add x (#7)",
+	// with G-1 on PR #7 and G-2 on PR #2
+	f := newFixture(t, "")
+	origin := squashOrigin(t, f.clone)
+	root := t.TempDir()
+	gitIn(t, root, "init", "--quiet", "-b", "main")
+	gitIn(t, root, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m",
+		"Start (#2)")
+	gitIn(t, root, "push", "--quiet", "--force", origin, "main")
+	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	second, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: github.Ticket("acme/widgets", github.Issue{Number: 2, Author: "octocat"}, factory.InProgress),
+		Title:  "Start", Station: "implement",
+	})
+	if err != nil {
+		t.Fatalf("insert work item: %v", err)
+	}
+	setPROf(t, f, second, 2)
+	var logs bytes.Buffer
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	// When sweeping the unmeasured pull requests
+	f.engine.MeasureUnmeasured(t.Context())
+
+	// Then #2's failed diff is logged and not stored, and #7 is stored
+	if !strings.Contains(logs.String(), "pr=2") {
+		t.Errorf("logs lack #2's failure:\n%s", logs.String())
+	}
+	if size, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 2); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Errorf("size of #2 = %+v, %v; want none", size, err)
+	}
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size of #7 = %+v (stored %v), want one at %s", size, ok, sha)
+	}
+}
+
+// setPROf records PR number as the work item's of the given number in SQL.
+func setPROf(t *testing.T, f fixture, workItem, number int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET pr_number = ? WHERE number = ?",
+		number, workItem); err != nil {
+		t.Fatal(err)
 	}
 }
