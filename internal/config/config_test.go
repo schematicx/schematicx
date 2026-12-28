@@ -686,6 +686,7 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 		},
 		{"a token over plain http", "aws:\n    url: http://aws.example.com/mcp\n    token_env: AWS_TOKEN", "https"},
 		{"a url that is not http", "aws:\n    url: ftp://aws.example.com/mcp", "http or https"},
+		{"a user in the url", "aws:\n    url: https://u@aws.example.com/mcp", "token_env"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -702,6 +703,39 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 			// Then it fails naming the server and the reason
 			if err == nil || !strings.Contains(err.Error(), "mcp server aws") || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("load error = %v, want one naming mcp server aws and %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestLoad_KeepsAPasswordInARefusedURLOutOfTheError(t *testing.T) {
+	cases := []struct{ name, url, tokenEnv string }{
+		{"a scheme that is not http", "htp://u:pw-4f9c2@aws.example.com/mcp", ""},
+		{"a token over plain http", "http://u:pw-4f9c2@aws.example.com/mcp", "AWS_TOKEN"},
+		{"a password in an https url", "https://u:pw-4f9c2@aws.example.com/mcp", ""},
+		{"a url that does not parse", "https://u:pw-4f9c2@aws.example.com:port/mcp", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file whose MCP server has a refused url holding a password
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "mcp_servers:\n  aws:\n    url: " + c.url + "\n"
+			if c.tokenEnv != "" {
+				content += "    token_env: " + c.tokenEnv + "\n"
+			}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the server, without the password
+			if err == nil || !strings.Contains(err.Error(), "mcp server aws") {
+				t.Fatalf("load error = %v, want one naming mcp server aws", err)
+			}
+			if strings.Contains(err.Error(), "pw-4f9c2") {
+				t.Errorf("load error = %v, holds the password", err)
 			}
 		})
 	}

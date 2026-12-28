@@ -377,15 +377,18 @@ func mcpServers(file map[string]fileMCPServer) (map[string]MCPServer, error) {
 	return out, nil
 }
 
-// checkMCPURL checks that raw is an http or https URL with a host, and https when it carries a token, unless its host
-// is this machine's loopback, where no network sees the token.
+// checkMCPURL checks that raw is an http or https URL with a host and no user or password, and https when it carries a
+// token, unless its host is this machine's loopback, where no network sees the token. Its errors leave raw out, as it
+// may hold a password.
 func checkMCPURL(raw string, hasToken bool) error {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
-		return fmt.Errorf("url %q is not an http or https address", raw)
+		return errors.New("url is not an http or https address")
+	case u.User != nil:
+		return errors.New("url holds a user or password; pass access with token_env")
 	case hasToken && u.Scheme == "http" && !isLoopback(u.Hostname()):
-		return fmt.Errorf("url %q sends token_env's token over plain http; use https", raw)
+		return errors.New("url sends token_env's token over plain http; use https")
 	}
 	return nil
 }
