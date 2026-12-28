@@ -1,0 +1,92 @@
+package mcpclient
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// AllTools in a Server's Tools allows every tool of the server.
+const AllTools = "*"
+
+// The time limits used when a Server leaves its own at zero.
+const (
+	DefaultConnectTimeout = 30 * time.Second
+	DefaultCallTimeout    = 2 * time.Minute
+)
+
+// Server is an MCP server to connect to, either a program started with Command or one reached at URL.
+type Server struct {
+	Name string
+	// Tools are the exact names of the tools that may be listed and called, or AllTools.
+	Tools []string
+	// Command starts the server as a program speaking MCP on stdin and stdout.
+	Command []string
+	// Env names the variables of this process's environment the program is given, besides what it needs to start.
+	Env []string
+	// URL reaches the server over HTTP.
+	URL string
+	// TokenEnv names the variable of this process's environment holding the token for URL.
+	TokenEnv string
+	// ConnectTimeout limits starting or reaching the server, initializing it and its first tools/list.
+	ConnectTimeout time.Duration
+	// CallTimeout limits each listing of the tools and each call of one.
+	CallTimeout time.Duration
+}
+
+func (s Server) connectTimeout() time.Duration {
+	if s.ConnectTimeout > 0 {
+		return s.ConnectTimeout
+	}
+	return DefaultConnectTimeout
+}
+
+func (s Server) callTimeout() time.Duration {
+	if s.CallTimeout > 0 {
+		return s.CallTimeout
+	}
+	return DefaultCallTimeout
+}
+
+func (s Server) validate() error {
+	switch {
+	case s.Name == "":
+		return fmt.Errorf("server %q: no name", s.Name)
+	case len(s.Command) > 0 && s.URL != "":
+		return fmt.Errorf("server %q: both a command and a URL", s.Name)
+	case len(s.Command) == 0 && s.URL == "":
+		return fmt.Errorf("server %q: neither a command nor a URL", s.Name)
+	case len(s.Tools) == 0:
+		return fmt.Errorf("server %q: no tools allowed", s.Name)
+	}
+	return nil
+}
+
+// clone returns s with slices of its own, so that a caller changing its slices later changes nothing here.
+func (s Server) clone() Server {
+	s.Tools = slices.Clone(s.Tools)
+	s.Command = slices.Clone(s.Command)
+	s.Env = slices.Clone(s.Env)
+	return s
+}
+
+func (s Server) allows(tool string) bool {
+	return slices.Contains(s.Tools, AllTools) || slices.Contains(s.Tools, tool)
+}
+
+func validate(servers []Server) error {
+	seen := map[string]bool{}
+	var errs []error
+	for _, s := range servers {
+		if err := s.validate(); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if seen[s.Name] {
+			errs = append(errs, fmt.Errorf("server %q: named twice", s.Name))
+		}
+		seen[s.Name] = true
+	}
+	return errors.Join(errs...)
+}
