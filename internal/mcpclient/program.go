@@ -296,6 +296,8 @@ func (p *program) write(ctx context.Context, msg any) error {
 			return p.stopped
 		case <-time.After(2 * stderrGrace):
 			return fmt.Errorf("%w: write to it: %w", ErrServerStopped, err)
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	case <-ctx.Done():
 		return ctx.Err()

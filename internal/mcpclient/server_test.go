@@ -80,6 +80,9 @@ const (
 	modeExitLong = "exit-long-"
 	// modeToolError answers a tools/call with toolErrorResult.
 	modeToolError = "tool-error"
+	// modeClosesStdin, at its last answer to the client's second listing of the tools, before a call, closes its
+	// stdin before answering, then keeps stdout open and never writes to it again.
+	modeClosesStdin = "closes-stdin"
 )
 
 // toolErrorResult is a tool result marked as an error, with every field MCP gives a result.
@@ -205,10 +208,15 @@ func runTestServer(record, mode string) {
 			}
 		}
 		result, rpcErr := answer(msg.Method, msg.Params)
-		encode(out, reply(msg.ID, result, rpcErr))
 		if msg.Method == "tools/list" && strings.Contains(string(msg.Params), `"cursor"`) {
 			pagedLists++
 		}
+		if mode == modeClosesStdin && pagedLists == 2 {
+			_ = os.Stdin.Close()
+			encode(out, reply(msg.ID, result, rpcErr))
+			time.Sleep(time.Hour)
+		}
+		encode(out, reply(msg.ID, result, rpcErr))
 		if mode == modeDeaf && pagedLists == 2 {
 			// Straight from stdin: nothing is buffered, as the client sends the call only after this answer.
 			if _, err := os.Stdin.Read(make([]byte, 1)); err == nil {

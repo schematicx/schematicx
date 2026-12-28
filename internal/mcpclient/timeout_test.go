@@ -21,6 +21,8 @@ const (
 	shortLimit = 300 * time.Millisecond
 	// margin is how much later than its time limit a failure may come, generous for the race detector.
 	margin = 2 * time.Second
+	// stderrWaitMargin is below the two seconds a failed write waits for a program's stop reason.
+	stderrWaitMargin = time.Second
 )
 
 // hangingServers are servers, by program and by URL, that never answer a tools/call.
@@ -157,6 +159,26 @@ func TestCall_AProgramThatStopsReadingFailsWithinTheLimitForArgumentsLargerThanA
 		}
 	case <-time.After(shortLimit + margin):
 		t.Fatalf("the call did not fail within %v", shortLimit+margin)
+	}
+}
+
+func TestCall_AProgramThatClosedItsInputButKeepsItsOutputOpenFailsAsADeadlineWithinTheLimit(t *testing.T) {
+	// Given a program that closes its stdin before a call and keeps its stdout open, with a short call limit
+	closing, _ := modeServer(t, "closing", modeClosesStdin, "echo")
+	closing.CallTimeout = shortLimit
+	client := connect(t, discard(), closing)
+
+	// When calling echo on it
+	start := time.Now()
+	_, err := echo(t, client, "closing", "x")
+	elapsed := time.Since(start)
+
+	// Then the call fails as a deadline error within the limit and a small margin
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want one that is context.DeadlineExceeded", err)
+	}
+	if elapsed > shortLimit+stderrWaitMargin {
+		t.Errorf("the call failed after %v, want at most %v", elapsed, shortLimit+stderrWaitMargin)
 	}
 }
 
