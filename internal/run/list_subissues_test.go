@@ -210,3 +210,144 @@ func TestListSubissues_AnswersThatTheTrackerCannotListSubTasks(t *testing.T) {
 		t.Errorf("list_subissues = %+v, want the error %q", answer, want)
 	}
 }
+
+func TestListSubissues_NamesOnlyTheTodoSubIssuesThatStillBlockATodoOne(t *testing.T) {
+	t.Parallel()
+
+	// Given #8 to #11 where #9 and #10 are blocked by #8 and #11 by #8, #9 and #10, with #8 merged
+	gh := newSubIssuesGitHub("Add the label", "Style the button", "Test the button", "Ship it")
+	labelled(gh.subs[0], "factory:subissue-done")
+	gh.block(9, 1008)
+	gh.block(10, 1008)
+	gh.block(11, 1008, 1009, 1010)
+	f := buildFixture(t, gh, "")
+
+	// When the agent calls list_subissues
+	answer := listSubissuesRun(t, f, "", "{}")
+
+	// Then #9 and #10 are free and #11 is blocked by #9 and #10
+	want := "#8 [merged] Add the label\n#9 [todo] Style the button\n#10 [todo] Test the button\n" +
+		"#11 [todo, blocked by #9, #10] Ship it"
+	if answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want %q", answer, want)
+	}
+}
+
+func TestListSubissues_ReadsTheBlockersOfEachTodoSubIssueOnce(t *testing.T) {
+	t.Parallel()
+
+	// Given #8 to #11 with #8 merged, #9 skipped and #10 and #11 todo
+	gh := newSubIssuesGitHub("Add the label", "Style the button", "Test the button", "Ship it")
+	labelled(gh.subs[0], "factory:subissue-done")
+	gh.subs[1]["state"] = "closed"
+	f := buildFixture(t, gh, "")
+
+	// When the agent calls list_subissues
+	listSubissuesRun(t, f, "", "{}")
+
+	// Then GitHub's blocked_by is read twice, once for each todo sub-issue
+	if got := gh.blockerReads(); got != 2 {
+		t.Errorf("blocked_by GETs = %d, want 2", got)
+	}
+}
+
+func TestListSubissues_DoesNotNameASkippedBlocker(t *testing.T) {
+	t.Parallel()
+
+	// Given #8 closed without being merged and #9 blocked by it
+	gh := newSubIssuesGitHub("Add the label", "Style the button")
+	gh.subs[0]["state"] = "closed"
+	gh.block(9, 1008)
+	f := buildFixture(t, gh, "")
+
+	// When the agent calls list_subissues
+	answer := listSubissuesRun(t, f, "", "{}")
+
+	// Then #9 is listed with nothing blocking it
+	want := "#8 [skipped] Add the label\n#9 [todo] Style the button"
+	if answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want %q", answer, want)
+	}
+}
+
+func TestListSubissues_NamesABlockerOutsideTheSubIssuesByItsKeyUntilItIsClosed(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, state, want string
+	}{
+		{"open", "open", "#8 [todo, blocked by acme/other#5] Add the label"},
+		{"closed", "closed", "#8 [todo] Add the label"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given #8 blocked by acme/other#5, which is not a sub-issue of #7, in the state of the case
+			gh := newSubIssuesGitHub("Add the label")
+			gh.others["5005"] = map[string]any{
+				"number": 5, "id": 5005, "title": "Elsewhere", "state": tt.state,
+				"repository_url": "https://api.github.com/repos/acme/other",
+			}
+			gh.block(8, 5005)
+			f := buildFixture(t, gh, "")
+
+			// When the agent calls list_subissues
+			answer := listSubissuesRun(t, f, "", "{}")
+
+			// Then acme/other#5 is named by its key only while it is open
+			if answer.IsError || answer.Content[0].Text != tt.want {
+				t.Errorf("answer = %+v, want %q", answer, tt.want)
+			}
+		})
+	}
+}
+
+func TestListSubissues_AddsOneNoteWhenGitHubCannotListTheBlockers(t *testing.T) {
+	t.Parallel()
+
+	// Given two todo sub-issues and a GitHub answering 500 to every blocked_by read
+	gh := newSubIssuesGitHub("Add the label", "Style the button")
+	gh.failBlockers = true
+	f := buildFixture(t, gh, "")
+
+	// When the agent calls list_subissues
+	answer := listSubissuesRun(t, f, "", "{}")
+
+	// Then both sub-issues are listed without blockers and one line below says the blockers could not be read
+	lines := strings.Split(answer.Content[0].Text, "\n")
+	if answer.IsError || len(lines) != 3 || lines[0] != "#8 [todo] Add the label" || lines[1] != "#9 [todo] Style the button" ||
+		!strings.HasPrefix(lines[2], "The tracker could not say which tasks are blocked (") ||
+		!strings.HasSuffix(lines[2], "); check each task's blockers yourself before starting it.") {
+		t.Errorf("answer = %+v, want two todo lines and one note that the blockers could not be read", answer)
+	}
+}
+
+func TestListSubissues_AddsOneNoteWhenTheTrackerCannotReadBlockers(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's ticket acme/widgets#7 with two todo sub-tasks in a tracker that keeps no blockers
+	f := newFixture(t, "")
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "list_subissues"}}
+	tracker := &trackertest.Memory{}
+	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, title := range []string{"Add the label", "Style the button"} {
+		sub := factory.Ticket{Key: fmt.Sprintf("acme/widgets#%d", 8+i), Title: title, State: factory.ToDo}
+		if err := tracker.PutSubTask("acme/widgets#7", sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.runner.Tickets = tracker
+
+	// When the agent calls list_subissues
+	answer := listSubissuesRun(t, f, "", "{}")
+
+	// Then both are listed and one line below says the tracker cannot say which tasks are blocked
+	want := "#8 [todo] Add the label\n#9 [todo] Style the button\n" +
+		"The tracker cannot say which tasks are blocked; check each task's blockers yourself before starting it."
+	if answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want %q", answer, want)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
 func startFixture(t *testing.T, gh *subIssuesGitHub) fixture {
@@ -241,3 +242,135 @@ func TestFinish_IsNotHeldAtABuildStationWhoseTicketHasNoSubIssues(t *testing.T) 
 
 // mergeFixture is a fixture whose build station lists merge_subissue and may spawn at implement, a writing station,
 // with G-1 at build, reading gh and labelling through the returned fakeLabeler. The clone's git config names an author.
+
+func TestStartSubissue_RefusesATaskBlockedByATodoSubIssueNamingIt(t *testing.T) {
+	t.Parallel()
+
+	// Given #9 blocked by #8 and #10, which are both todo
+	gh := newSubIssuesGitHub("Add the label", "Style the button", "Test the button")
+	gh.block(9, 1008, 1010)
+	f := startFixture(t, gh)
+
+	// When the agent starts #9
+	answer := startSubissueRun(t, f, 9)[0]
+
+	// Then it is refused, naming both blockers, and nothing is recorded
+	want := "#9 is blocked by #8, #10: start it once each is merged or skipped."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the refusal %q", answer, want)
+	}
+	if got := subissueEntries(t, f); len(got) != 0 {
+		t.Errorf("subissue entries = %+v, want none", got)
+	}
+}
+
+func TestStartSubissue_StartsATaskWhoseBlockersAreAllMergedOrSkipped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		given func(gh *subIssuesGitHub)
+		// commit is a script line that commits to the work item's branch before the start.
+		commit string
+	}{
+		{"labelled done", func(gh *subIssuesGitHub) { labelled(gh.subs[0], "factory:subissue-done") }, ""},
+		{"merged by a Subtask trailer", func(*subIssuesGitHub) {}, subtaskCommit(8)},
+		{"skipped", func(gh *subIssuesGitHub) { gh.subs[0]["state"] = "closed" }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given #9 blocked by #8, which is merged or skipped as the case says
+			gh := newSubIssuesGitHub("Add the label", "Style the button")
+			tt.given(gh)
+			gh.block(9, 1008)
+			f := startFixture(t, gh)
+
+			// When the agent starts #9
+			planFinishRun(t, f, tt.commit+"\ntool start_subissue '{\"number\":9}' /dev/null\n"+subtaskCommit(9))
+
+			// Then #9 is started
+			got := subissueEntries(t, f)
+			if len(got) != 1 || got[0].Action != factory.SubissueStarted || got[0].Number != 9 {
+				t.Errorf("subissue entries = %+v, want one started entry for #9", got)
+			}
+		})
+	}
+}
+
+func TestStartSubissue_RefusesATaskBlockedByAnOpenIssueInAnotherRepoNamingItsKey(t *testing.T) {
+	t.Parallel()
+
+	// Given #8 blocked by acme/other#5, which is open and not a sub-issue of #7
+	gh := newSubIssuesGitHub("Add the label")
+	gh.others["5005"] = map[string]any{
+		"number": 5, "id": 5005, "title": "Elsewhere", "state": "open",
+		"repository_url": "https://api.github.com/repos/acme/other",
+	}
+	gh.block(8, 5005)
+	f := startFixture(t, gh)
+
+	// When the agent starts #8
+	answer := startSubissueRun(t, f, 8)[0]
+
+	// Then it is refused, naming acme/other#5 by its key, and nothing is recorded
+	want := "#8 is blocked by acme/other#5: start it once each is merged or skipped."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the refusal %q", answer, want)
+	}
+	if got := subissueEntries(t, f); len(got) != 0 {
+		t.Errorf("subissue entries = %+v, want none", got)
+	}
+}
+
+func TestStartSubissue_StartsATaskWhenGitHubCannotListItsBlockers(t *testing.T) {
+	t.Parallel()
+
+	// Given #8 and a GitHub answering 500 to every blocked_by read
+	gh := newSubIssuesGitHub("Add the label")
+	gh.failBlockers = true
+	f := startFixture(t, gh)
+
+	// When the agent starts #8, merges it and finishes
+	out := filepath.Join(t.TempDir(), "start")
+	planFinishRun(t, f, "tool start_subissue '{\"number\":8}' '"+out+"'\n"+subtaskCommit(8))
+
+	// Then #8 is started and the answer says its blockers could not be checked
+	answer := readToolAnswer(t, out)
+	text := answer.Content[0].Text
+	if answer.IsError || !strings.HasPrefix(text, "<subissue>\n#8 Add the label") ||
+		!strings.Contains(text, "could not check the blockers of #8") {
+		t.Errorf("answer = %+v, want #8's text and a note that its blockers could not be checked", answer)
+	}
+	if got := subissueEntries(t, f); len(got) != 1 || got[0].Number != 8 {
+		t.Errorf("subissue entries = %+v, want one started entry for #8", got)
+	}
+}
+
+func TestStartSubissue_StartsATaskWhenTheTrackerCannotReadBlockers(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's ticket acme/widgets#7 with todo sub-task #8 in a tracker that keeps no blockers
+	f := newFixture(t, "")
+	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "start_subissue"}}
+	tracker := &trackertest.Memory{}
+	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sub := factory.Ticket{Key: "acme/widgets#8", Title: "Add the label", State: factory.ToDo}
+	if err := tracker.PutSubTask("acme/widgets#7", sub); err != nil {
+		t.Fatal(err)
+	}
+	f.runner.Tickets = tracker
+
+	// When the agent starts #8
+	answer := startSubissueRun(t, f, 8)[0]
+
+	// Then #8 is started and the answer says its blockers could not be checked
+	text := answer.Content[0].Text
+	if answer.IsError || !strings.HasPrefix(text, "<subissue>\n#8 Add the label") ||
+		!strings.Contains(text, "could not check the blockers of #8") {
+		t.Errorf("answer = %+v, want #8's text and a note that its blockers could not be checked", answer)
+	}
+}

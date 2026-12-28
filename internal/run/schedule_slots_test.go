@@ -130,6 +130,7 @@ func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (facto
 }
 
 func (noIssues) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
+func (noIssues) Blockers(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
 func (noIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 

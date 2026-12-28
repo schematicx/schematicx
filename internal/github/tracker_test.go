@@ -35,6 +35,8 @@ type issueGitHub struct {
 	// subs are the keys of each issue's sub-issues in order; failBlockers answers each blocked_by 422.
 	subs         map[string][]string
 	failBlockers bool
+	// blockers are the keys of the issues each issue is marked blocked by, in the order they were marked.
+	blockers map[string][]string
 	// comments are the bodies of the comments posted on each issue, oldest first.
 	comments map[string][]string
 }
@@ -226,8 +228,8 @@ func (f *issueGitHub) handler() http.Handler {
 	return mux
 }
 
-// subIssueHandlers serve creating an issue, numbered from 100, listing and adding sub-issues, and blocked_by, which
-// is logged as "block <key> by <id>".
+// subIssueHandlers serve creating an issue, numbered from 100, listing and adding sub-issues, and marking and listing
+// blocked_by, a mark logged as "block <key> by <id>".
 func (f *issueGitHub) subIssueHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /repos/{owner}/{repo}/issues", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Title, Body string }
@@ -290,7 +292,25 @@ func (f *issueGitHub) subIssueHandlers(mux *http.ServeMux) {
 				http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
 				return
 			}
+			for key, issue := range f.issues {
+				if issue["id"] == in.IssueID {
+					if f.blockers == nil {
+						f.blockers = map[string][]string{}
+					}
+					f.blockers[pathKey(r)] = append(f.blockers[pathKey(r)], key)
+				}
+			}
 			_, _ = w.Write([]byte(`{}`))
+		})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/issues/{number}/dependencies/blocked_by",
+		func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			list := []map[string]any{}
+			for _, key := range f.blockers[pathKey(r)] {
+				list = append(list, f.issues[key])
+			}
+			_ = json.NewEncoder(w).Encode(list)
 		})
 }
 
