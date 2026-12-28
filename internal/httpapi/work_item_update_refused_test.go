@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // updateRefused is merge_pr's answer when GitHub refuses the update of PR #5's behind branch with a 403.
@@ -58,7 +58,7 @@ func TestGetWorkItem_ShowsWhyGitHubRefusedTheBranchUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	parser := agentcli.NewStreamParser(slog.New(slog.DiscardHandler))
+	parser := runner.NewClaudeParser(slog.New(slog.DiscardHandler))
 	for _, line := range mergePRStream(t, updateRefused) {
 		for _, o := range parser.Feed(line, admitted) {
 			e, err := run.OutputEntry(o)
