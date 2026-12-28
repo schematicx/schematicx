@@ -171,6 +171,22 @@ func TestRemoveMCPServer_TakesOutOnlyTheEntryAndKeepsCommentsAndOtherSettings(t 
 	}
 }
 
+func TestRemoveMCPServer_KeepsAFileCommentAboveTheServerAtAnotherIndentation(t *testing.T) {
+	// Given a config.yaml whose server aws has a comment at the file's own indentation right above it
+	head := "mcp_servers:\n  sentry:\n    url: https://mcp.example.com/sentry\n# Keep this file readable by the owner only.\n"
+	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n")
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the file comment stays
+	if diff := cmp.Diff(head, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
 func TestRemoveMCPServer_LeavesAnEmptyMCPServersThatLoadsWhenTheLastServerGoes(t *testing.T) {
 	// Given a config.yaml whose only server is sentry, followed by another setting
 	head := "repos: []\nmcp_servers:\n"

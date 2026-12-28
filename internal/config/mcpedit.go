@@ -184,7 +184,7 @@ func checkOnlyAdded(before Config, updated []byte, name string, server MCPServer
 }
 
 // RemoveMCPServer takes server name out of mcp_servers in the config at path, leaving every byte outside the entry as
-// it was. The entry is its lines and the comment lines right above it; removing the last server leaves mcp_servers
+// it was. The entry is its lines and the comment lines right above it at its indentation; removing the last server leaves mcp_servers
 // empty. It refuses a flow-style mcp_servers. The result must load with Load's rules and read the same as before
 // besides the server, or nothing is written.
 func RemoveMCPServer(path, name string) error {
@@ -241,7 +241,7 @@ func spliceOutMCPServer(data []byte, name string) ([]byte, error) {
 }
 
 // entryLines gives the 0-based lines [start, end) of server name in root's mcp_servers, with the comment lines right
-// above its key. Blank and comment lines after it belong to what follows.
+// above its key at its indentation. Blank and comment lines after it belong to what follows.
 func entryLines(lines []string, root *yaml.Node, name string) (start, end int, err error) {
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, value := root.Content[i], root.Content[i+1]
@@ -280,7 +280,8 @@ func serverLines(lines []string, root *yaml.Node, i int, servers *yaml.Node, j i
 		end--
 	}
 	start = key.Line - 1
-	for start > 0 && strings.HasPrefix(strings.TrimSpace(lines[start-1]), "#") {
+	indent := strings.Repeat(" ", key.Column-1)
+	for start > 0 && strings.HasPrefix(lines[start-1], indent+"#") {
 		start--
 	}
 	return start, end
