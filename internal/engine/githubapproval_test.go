@@ -86,7 +86,7 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *te
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	restarted := &engine.Runner{
+	restarted := &engine.Engine{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: f.runner.Pulls,
 		Trust: f.runner.Trust, OutsideReviewers: f.runner.OutsideReviewers,

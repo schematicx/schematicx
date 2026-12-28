@@ -383,7 +383,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	tracker := github.IssueTracker{Client: client}
-	runner := &agentrun.Runner{
+	runner := &agentrun.Engine{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client, Remote: gitremote.Git{}, Trust: trust,

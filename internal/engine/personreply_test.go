@@ -85,7 +85,7 @@ type claudeStarts func() (resumes, prompts []string)
 
 // recordingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, records its
 // --resume and -p, calls finish_ok and prints that stream's result line.
-func recordingClaude(t *testing.T, runner *engine.Runner) claudeStarts {
+func recordingClaude(t *testing.T, runner *engine.Engine) claudeStarts {
 	t.Helper()
 	dir := t.TempDir()
 	askingClaude(t, runner, `n=$(( $(ls '`+dir+`' | wc -l) / 2 + 1 ))

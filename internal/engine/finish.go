@@ -180,7 +180,7 @@ func (b *finishBox) result() (factory.Finish, bool) {
 }
 
 // openFinishBox makes the box where finish hands in run runID's result; until it is closed, finish calls go to it.
-func (r *Runner) openFinishBox(runID int64, w factory.WorkItem) *finishBox {
+func (r *Engine) openFinishBox(runID int64, w factory.WorkItem) *finishBox {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.finishes == nil {
@@ -191,14 +191,14 @@ func (r *Runner) openFinishBox(runID int64, w factory.WorkItem) *finishBox {
 	return box
 }
 
-func (r *Runner) closeFinishBox(runID int64) {
+func (r *Engine) closeFinishBox(runID int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.finishes, runID)
 }
 
 // finishedArrival is where run runID's finish toward next takes its work item, as judged when its agent finished.
-func (r *Runner) finishedArrival(runID int64, next string) (factory.Arrival, bool) {
+func (r *Engine) finishedArrival(runID int64, next string) (factory.Arrival, bool) {
 	box, ok := r.finishBox(runID)
 	if !ok {
 		return factory.Arrival{}, false
@@ -206,7 +206,7 @@ func (r *Runner) finishedArrival(runID int64, next string) (factory.Arrival, boo
 	return box.arrivalTo(next)
 }
 
-func (r *Runner) finishBox(runID int64) (*finishBox, bool) {
+func (r *Engine) finishBox(runID int64) (*finishBox, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	box, ok := r.finishes[runID]
@@ -367,7 +367,7 @@ func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
 }
 
 // isMergeStation reports whether station is the merge station of factory.
-func (r *Runner) isMergeStation(factoryKey, station string) bool {
+func (r *Engine) isMergeStation(factoryKey, station string) bool {
 	f, _, ok := r.findStation(factoryKey, station)
 	if !ok {
 		return false

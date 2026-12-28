@@ -18,7 +18,7 @@ var ErrNotWaiting = errors.New("the agent is not waiting for a reply")
 // item or agent answers the store's not-found error.
 //
 // history, when not nil, is added to the work item's history with the reply, in one change.
-func (r *Runner) Reply(ctx context.Context, letter string, number int, station string, agentNumber int,
+func (r *Engine) Reply(ctx context.Context, letter string, number int, station string, agentNumber int,
 	text string, history *factory.HistoryEntry,
 ) error {
 	ref := factory.Ref(letter, number)
@@ -34,7 +34,7 @@ func (r *Runner) Reply(ctx context.Context, letter string, number int, station s
 	return nil
 }
 
-func (r *Runner) storeReply(ctx context.Context, letter string, number int, station string, agentNumber int,
+func (r *Engine) storeReply(ctx context.Context, letter string, number int, station string, agentNumber int,
 	entry factory.Entry, text string, history *factory.HistoryEntry,
 ) error {
 	ref := factory.Ref(letter, number)

@@ -41,7 +41,7 @@ func mergeArgs(n int, branch string) string {
 // mergeClaude puts a claude first on PATH. Build, started fresh, spawns an implement agent and waits; resumed, it calls
 // merge_subissue once per args, answer i in dir/merge-i, and finishes. Implement runs implement in its worktree and
 // finishes.
-func mergeClaude(t *testing.T, runner *engine.Runner, dir, implement string, args ...string) {
+func mergeClaude(t *testing.T, runner *engine.Engine, dir, implement string, args ...string) {
 	t.Helper()
 	spawningClaude(t, runner, `if [ -z "$resume" ]; then
 tool spawn '`+implementSpawnArgs+`'
@@ -398,7 +398,7 @@ func subissueSpawnArgs(n int) string {
 // twoSpawnsClaude puts a claude first on PATH. Build, started fresh, spawns implement for #8, then for #9, and waits;
 // resumed, it calls merge_subissue once per args, answer i in dir/merge-i, and finishes. Implement writes
 // built-<n>.txt for the sub-issue its message names, so the two branches never conflict, and finishes.
-func twoSpawnsClaude(t *testing.T, runner *engine.Runner, dir string, args ...string) {
+func twoSpawnsClaude(t *testing.T, runner *engine.Engine, dir string, args ...string) {
 	t.Helper()
 	spawningClaude(t, runner, `if [ -z "$resume" ]; then
 tool spawn '`+subissueSpawnArgs(8)+`'

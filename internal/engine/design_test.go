@@ -74,7 +74,7 @@ type designRun struct {
 
 // fetchDesignRun runs G-1 with body at a station that lists fetch_design, with the runner set by setup, and a claude
 // that calls fetch_design with args, notes what the worktree then holds and calls finish.
-func fetchDesignRun(t *testing.T, body, args string, setup func(*engine.Runner)) designRun {
+func fetchDesignRun(t *testing.T, body, args string, setup func(*engine.Engine)) designRun {
 	t.Helper()
 	f := newFixtureWithBody(t, "", body)
 	station := &f.runner.Definition.Current().Factories[0].Stations[0]
@@ -113,8 +113,8 @@ if [ -d design ]; then cp -R design/. '`+out+`/design/'; fi`)
 }
 
 // serving makes the runner download from server, with its host the only design host.
-func serving(server *httptest.Server) func(*engine.Runner) {
-	return func(r *engine.Runner) {
+func serving(server *httptest.Server) func(*engine.Engine) {
+	return func(r *engine.Engine) {
 		r.DesignClient = server.Client()
 		r.DesignHosts = []string{hostOf(server)}
 	}
@@ -203,7 +203,7 @@ func TestFetchDesign_WritesNothingForARefusedFileAndNamesTheReason(t *testing.T)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given an issue naming one file the fetch refuses
-			setup := func(r *engine.Runner) {
+			setup := func(r *engine.Engine) {
 				serving(server)(r)
 				if tt.hosts != nil {
 					r.DesignHosts = tt.hosts
@@ -267,7 +267,7 @@ func TestFetchDesign_MatchesTheDesignHostCaseInsensitively(t *testing.T) {
 	body := designLine("https://example.com:"+port+"/files/mock.png", mockPNG)
 
 	// When the agent calls fetch_design
-	got := fetchDesignRun(t, body, "{}", func(r *engine.Runner) {
+	got := fetchDesignRun(t, body, "{}", func(r *engine.Engine) {
 		r.DesignClient = client
 		r.DesignHosts = []string{"EXAMPLE.com"}
 	})

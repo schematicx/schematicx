@@ -58,7 +58,7 @@ func startScheduledByPoll(t *testing.T, f fixture) {
 
 // orderLoggingClaude puts a claude first on PATH that logs "start <ref>" and "end <ref>" around its turn, and returns
 // the log's lines.
-func orderLoggingClaude(t *testing.T, runner *engine.Runner) func() string {
+func orderLoggingClaude(t *testing.T, runner *engine.Engine) func() string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "order")
 	fakeClaudeStream(t, runner, "success.jsonl", `ref=$(basename "$PWD")

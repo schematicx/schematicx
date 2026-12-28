@@ -45,7 +45,7 @@ func (e *NotEndableError) Error() string { return e.Why }
 // wrapping the store's not found. It publishes the done entry and status, mirrors the move on the issue's labels and
 // closes the issue out as a finished run's move to End does. history, when not nil, is added to the work item's history
 // with the end, in one change, its Detail holding the grounds.
-func (r *Runner) EndWorkItem(ctx context.Context, letter string, number int, summary string,
+func (r *Engine) EndWorkItem(ctx context.Context, letter string, number int, summary string,
 	history *factory.HistoryEntry,
 ) (string, error) {
 	ref := factory.Ref(letter, number)
@@ -102,7 +102,7 @@ func liveRun(runs []factory.Run) *LiveRunError {
 
 // endGrounds answers why w may end, its PR pr (0 for none) merged on GitHub or its ticket done in its tracker now, or
 // a *NotEndableError naming each check that failed.
-func (r *Runner) endGrounds(ctx context.Context, w factory.WorkItem, pr int) (string, error) {
+func (r *Engine) endGrounds(ctx context.Context, w factory.WorkItem, pr int) (string, error) {
 	prWhy := "it has no PR"
 	if pr != 0 {
 		var merged bool
@@ -122,7 +122,7 @@ func (r *Runner) endGrounds(ctx context.Context, w factory.WorkItem, pr int) (st
 }
 
 // prCheck reports whether PR number of repo is merged, with what GitHub said of it.
-func (r *Runner) prCheck(ctx context.Context, repo string, number int) (bool, string) {
+func (r *Engine) prCheck(ctx context.Context, repo string, number int) (bool, string) {
 	if r.Pulls == nil {
 		return false, fmt.Sprintf("PR #%d cannot be read: no GitHub client", number)
 	}
@@ -141,7 +141,7 @@ func (r *Runner) prCheck(ctx context.Context, repo string, number int) (bool, st
 
 // issueCheck reports whether tk is done as its tracker has it now, with what the tracker said of it. A GitHub issue
 // is named by its number and done when closed.
-func (r *Runner) issueCheck(ctx context.Context, tk factory.Ticket) (bool, string) {
+func (r *Engine) issueCheck(ctx context.Context, tk factory.Ticket) (bool, string) {
 	name, from, client, states := "ticket "+tk.Key, "its tracker", "tracker", ticketStateWords
 	if n := github.IssueNumber(&tk); n != 0 {
 		name, from, client, states = fmt.Sprintf("issue #%d", n), "GitHub", "GitHub", issueStateWords
@@ -167,7 +167,7 @@ var (
 
 // storeEnd stores w ended with a done run holding summary and publishes its done entry and status. A run that became
 // live since the check answers a *LiveRunError.
-func (r *Runner) storeEnd(ctx context.Context, w factory.WorkItem, summary string, history *factory.HistoryEntry,
+func (r *Engine) storeEnd(ctx context.Context, w factory.WorkItem, summary string, history *factory.HistoryEntry,
 ) (int64, error) {
 	ref := w.Ref()
 	at := r.now()

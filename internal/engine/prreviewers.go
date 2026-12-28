@@ -118,7 +118,7 @@ func knownPlace(known ConfiguredReviewers, review factory.PullRequestReview) int
 }
 
 // configuredReviewers are the identities whose login is known and the outside reviewers, each in config.yaml's order.
-func (r *Runner) configuredReviewers(ctx context.Context) ConfiguredReviewers {
+func (r *Engine) configuredReviewers(ctx context.Context) ConfiguredReviewers {
 	var known ConfiguredReviewers
 	for _, name := range inOrder(r.IdentityOrder, r.Posters) {
 		if login := r.Posters[name].IdentityLogin(ctx); login != "" {
@@ -174,7 +174,7 @@ func submittedAt(at string) time.Time {
 // recordPullRequest stores the title, size and reviewers of pr, the PR in repo of the work item ref and run runID, and
 // tells the page when it stored any. The reviewers of a merged pr are final, kept by later reads. An ended work
 // item's stay as they are. A failed read or write is logged and keeps what was stored.
-func (r *Runner) recordPullRequest(ctx context.Context, runID int64, repo, ref string, pr github.PullRequest,
+func (r *Engine) recordPullRequest(ctx context.Context, runID int64, repo, ref string, pr github.PullRequest,
 	log *slog.Logger,
 ) {
 	detailsErr := r.Store.SetPullRequestDetails(ctx, runID, pr.Title, pr.Additions, pr.Deletions)
@@ -191,7 +191,7 @@ func (r *Runner) recordPullRequest(ctx context.Context, runID int64, repo, ref s
 // within storeCtx, reporting whether it stored them. Those of a merged pr are stored as final, and later reads do
 // not change them. An ended work item's stay, unless atMerge says pr is the merge the factory just made. A failed
 // read or write is logged and keeps the stored ones.
-func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, repo string, pr github.PullRequest,
+func (r *Engine) recordReviews(readCtx, storeCtx context.Context, runID int64, repo string, pr github.PullRequest,
 	atMerge bool, log *slog.Logger,
 ) bool {
 	reviews, err := r.Pulls.Reviews(readCtx, repo, pr.Number)
@@ -217,7 +217,7 @@ func (r *Runner) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 // any station, as CheckWaits reads the waiting ones. An ended work item's PR is not read, also when it ended during
 // the pass: its last reviewers read stay.
 // A failed read is logged and keeps what was stored.
-func (r *Runner) refreshPullRequests(ctx context.Context) error {
+func (r *Engine) refreshPullRequests(ctx context.Context) error {
 	if r.Pulls == nil {
 		return nil
 	}

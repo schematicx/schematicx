@@ -585,7 +585,7 @@ func (s ToolSet) holdAfterOutOfDate(ctx context.Context, number int) (ToolResult
 
 // unreportedHold reports whether the latest ended main-line run among runs is a hold that isHold accepts whose wait
 // settled because GitHub never reported what it waited for, rather than because GitHub answered.
-func (r *Runner) unreportedHold(ctx context.Context, runs []factory.Run, isHold func(factory.Run) bool) (bool, error) {
+func (r *Engine) unreportedHold(ctx context.Context, runs []factory.Run, isHold func(factory.Run) bool) (bool, error) {
 	for _, prev := range slices.Backward(runs) {
 		if prev.SpawnedBy != nil || prev.EndedAt.IsZero() {
 			continue
@@ -768,7 +768,7 @@ func (s ToolSet) readFailed(ctx context.Context, err error, what, prefix string)
 }
 
 // mayMerge reports whether MayMerge lists repo, matched case-insensitively as GitHub matches repository names.
-func (r *Runner) mayMerge(repo string) bool {
+func (r *Engine) mayMerge(repo string) bool {
 	for _, listed := range r.MayMerge {
 		if strings.EqualFold(listed, repo) {
 			return true

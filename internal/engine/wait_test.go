@@ -112,7 +112,7 @@ func finishHeld(t *testing.T, f fixture) {
 	}
 }
 
-func checkWaits(t *testing.T, r *engine.Runner) {
+func checkWaits(t *testing.T, r *engine.Engine) {
 	t.Helper()
 	if err := r.CheckWaits(t.Context()); err != nil {
 		t.Fatalf("CheckWaits: %v", err)
@@ -307,7 +307,7 @@ func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	restarted := &engine.Runner{
+	restarted := &engine.Engine{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: githubClient(t, gh),
 		Remote: gitremote.Git{},

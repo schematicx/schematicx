@@ -54,7 +54,7 @@ func to(name string) factory.Next { return factory.Next{Station: name} }
 
 // scriptedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful
 // stream. It returns a reader of the station each start was at, read from its prompt.
-func scriptedClaude(t *testing.T, runner *engine.Runner, scripts ...string) func() []string {
+func scriptedClaude(t *testing.T, runner *engine.Engine, scripts ...string) func() []string {
 	t.Helper()
 	out := t.TempDir()
 	var cases strings.Builder
@@ -353,7 +353,7 @@ func TestRunOnce_TheNextStationsIssueEntryCarriesTheLabelTheWorkItemEnteredOn(t 
 // until a short wait shows the runner keeps that run back.
 type moveHeldStore struct {
 	*sqlite.Store
-	runner *engine.Runner
+	runner *engine.Engine
 	events <-chan engine.Event
 }
 

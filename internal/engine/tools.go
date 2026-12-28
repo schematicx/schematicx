@@ -148,7 +148,7 @@ func writesCode(station factory.Station) bool {
 type ToolSet struct {
 	run     factory.StationRun
 	station factory.Station
-	runner  *Runner
+	runner  *Engine
 	// pending is a review handed in but not stored yet, which counts as the latest of its station; nil for none.
 	pending *pendingReview
 	// visiting is the station of a visit still running, which counts toward its max_visits; empty for none.
@@ -167,7 +167,7 @@ func (s ToolSet) spawnRunID() int64 {
 
 // MCPTools returns the tools of the run whose MCP token is token, and false when no run has it that is running or
 // still in the turn that asked the person.
-func (r *Runner) MCPTools(ctx context.Context, token string) (ToolSet, bool, error) {
+func (r *Engine) MCPTools(ctx context.Context, token string) (ToolSet, bool, error) {
 	if token == "" {
 		return ToolSet{}, false, nil
 	}

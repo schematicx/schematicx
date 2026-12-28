@@ -39,7 +39,7 @@ func (noRemote) Fetch(context.Context, string, time.Duration, ...string) (string
 
 func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 
-func (r *Runner) remote() Remote {
+func (r *Engine) remote() Remote {
 	if r.Remote != nil {
 		return r.Remote
 	}

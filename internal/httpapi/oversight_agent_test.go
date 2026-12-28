@@ -19,7 +19,7 @@ import (
 )
 
 // installClaude makes runner's claude a fake that runs script after fakeclaude's header.
-func installClaude(t *testing.T, runner *engine.Runner, script string) {
+func installClaude(t *testing.T, runner *engine.Engine, script string) {
 	t.Helper()
 	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
 	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
@@ -27,7 +27,7 @@ func installClaude(t *testing.T, runner *engine.Runner, script string) {
 
 // newOversightRunServer serves gizmo's G-1 at implement, whose agent may ask the person, through a runner set up to
 // run it, and returns a client holding the owner's session.
-func newOversightRunServer(t *testing.T) (c oauthClient, runner *engine.Runner) {
+func newOversightRunServer(t *testing.T) (c oauthClient, runner *engine.Engine) {
 	t.Helper()
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
@@ -41,7 +41,7 @@ func newOversightRunServer(t *testing.T) (c oauthClient, runner *engine.Runner) 
 	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner
 }
 
-func runOnce(t *testing.T, runner *engine.Runner) {
+func runOnce(t *testing.T, runner *engine.Engine) {
 	t.Helper()
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)

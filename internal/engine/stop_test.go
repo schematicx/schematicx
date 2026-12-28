@@ -134,7 +134,7 @@ func TestStopRun_EndsTheRunFailedWithTheStopsReasonWhenItLandsBeforeTheAgentsCom
 	t.Parallel()
 
 	// Given G-1 whose run is stopped once its worktree is added and before its claude starts
-	var runner *engine.Runner
+	var runner *engine.Engine
 	stopped := make(chan error, 1)
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.setRunMCPTokenHash = func(ctx context.Context, runID int64, hash string) error {

@@ -69,7 +69,7 @@ type fixture struct {
 	clock   *clock
 	events  *engine.Events
 	// runner serves the router's retries; a test that runs work items fills in its definition, repos and home.
-	runner *engine.Runner
+	runner *engine.Engine
 }
 
 // newRouter builds the real router for listen on a migrated database whose access token is accessToken, with 90 idle
@@ -96,7 +96,7 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	events := &engine.Events{}
-	runner := &engine.Runner{Store: s, Remote: gitremote.Git{}, Logger: logger, Now: c.now, Events: events, Listen: listen}
+	runner := &engine.Engine{Store: s, Remote: gitremote.Git{}, Logger: logger, Now: c.now, Events: events, Listen: listen}
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner)
 	if pingEvery != 0 {
 		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner, pingEvery)

@@ -16,7 +16,7 @@ import (
 
 // resumableClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, then runs onResume
 // when called with --resume and asks the person "Which colour?" otherwise, and prints that stream's result line.
-func resumableClaude(t *testing.T, runner *engine.Runner, onResume string) {
+func resumableClaude(t *testing.T, runner *engine.Engine, onResume string) {
 	t.Helper()
 	askingClaude(t, runner, `if [ -n "$resume" ]; then
 `+onResume+`

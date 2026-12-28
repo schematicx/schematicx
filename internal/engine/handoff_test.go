@@ -19,7 +19,7 @@ import (
 
 // promptedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful
 // stream. It returns a reader of the -p prompt of each start.
-func promptedClaude(t *testing.T, runner *engine.Runner, scripts ...string) func() []string {
+func promptedClaude(t *testing.T, runner *engine.Engine, scripts ...string) func() []string {
 	t.Helper()
 	out := t.TempDir()
 	var cases strings.Builder

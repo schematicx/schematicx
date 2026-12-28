@@ -854,7 +854,7 @@ func TestPushBranch_PushesWhenALocalBranchNamedLikeTheBaseIsAtHead(t *testing.T)
 
 // watchChanges gives runner fresh Events and returns a func that ends the watch and answers the work items told as
 // changed outside their runs, in order.
-func watchChanges(runner *engine.Runner) func() []string {
+func watchChanges(runner *engine.Engine) func() []string {
 	runner.Events = &engine.Events{}
 	all, unsubscribe := runner.Events.SubscribeAll()
 	var changed []string

@@ -42,7 +42,7 @@ type runStop struct {
 // run whose end the store refused answers the store's error and stays stoppable, so a later StopRun can end it.
 // history, when not nil, is added to the work item's history in the same change that ends the run failed with reason,
 // and with nothing else.
-func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, history *factory.HistoryEntry) error {
+func (r *Engine) StopRun(ctx context.Context, runID int64, reason string, history *factory.HistoryEntry) error {
 	r.mu.Lock()
 	s, ok := r.stops[runID]
 	if ok && s.stopping {
@@ -73,7 +73,7 @@ func (r *Runner) StopRun(ctx context.Context, runID int64, reason string, histor
 // ActiveRuns answers the runs whose agent this runner has started and not yet seen end, including a run its agent
 // parked with ask_person or ended with finish while its claude has not exited. It leaves out a run kept stoppable
 // only so a failed end can still be stored, as its agent's turn is over; the store still counts it as running.
-func (r *Runner) ActiveRuns() []int64 {
+func (r *Engine) ActiveRuns() []int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ids := make([]int64, 0, len(r.stops))
@@ -86,7 +86,7 @@ func (r *Runner) ActiveRuns() []int64 {
 }
 
 // stoppable makes run runID stoppable through stop until forgetStop.
-func (r *Runner) stoppable(runID int64, stop context.CancelCauseFunc) {
+func (r *Engine) stoppable(runID int64, stop context.CancelCauseFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stops == nil {
@@ -98,7 +98,7 @@ func (r *Runner) stoppable(runID int64, stop context.CancelCauseFunc) {
 // forgetStop tells a StopRun waiting on run runID that it has ended: stored failed with failedWith unless that is "",
 // or not stored at all when endErr is not nil. A run not stored is still running with no agent left to end it, so it
 // stays stoppable: a later StopRun stores it failed with that stop's reason through endFailed.
-func (r *Runner) forgetStop(runID int64, failedWith string, endErr error, endFailed func(reason string) error) {
+func (r *Engine) forgetStop(runID int64, failedWith string, endErr error, endFailed func(reason string) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s, ok := r.stops[runID]; ok {
@@ -120,7 +120,7 @@ func (r *Runner) forgetStop(runID int64, failedWith string, endErr error, endFai
 }
 
 // endStopped stores run runID, whose agent has already ended, failed with the reason of the stop cause.
-func (r *Runner) endStopped(runID int64, cause error, endFailed func(reason string) error) {
+func (r *Engine) endStopped(runID int64, cause error, endFailed func(reason string) error) {
 	var reason string
 	if s, ok := errors.AsType[*stopError](cause); ok {
 		reason = s.reason
@@ -135,7 +135,7 @@ func (r *Runner) endStopped(runID int64, cause error, endFailed func(reason stri
 
 // stopHistory is the history StopRun gave for run runID when the run ends with status and reason because of that stop,
 // else nil.
-func (r *Runner) stopHistory(runID int64, status factory.Status, reason string) *factory.HistoryEntry {
+func (r *Engine) stopHistory(runID int64, status factory.Status, reason string) *factory.HistoryEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.stops[runID]

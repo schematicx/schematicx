@@ -33,7 +33,7 @@ func fakeClaudeHeader(t *testing.T) string {
 }
 
 // serveMCP serves runner's MCP endpoints with the real router and points runner's Listen at it.
-func serveMCP(t *testing.T, s *sqlite.Store, runner *engine.Runner) {
+func serveMCP(t *testing.T, s *sqlite.Store, runner *engine.Engine) {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	runner.Listen = server.Listener.Addr().String()

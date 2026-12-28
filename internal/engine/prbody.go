@@ -42,7 +42,7 @@ type prSummaryInput struct {
 // prBodyWithSummary is the description of the PR from in.ref's main-line worktree: claude's summary of the change followed by a line
 // closing the issue, or the fallback body when claude fails, times out or writes nothing. A work item without an issue
 // gets no closing line. A title holding tool-call markup is left out of the fallback body, so no body holds such markup.
-func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) string {
+func (r *Engine) prBodyWithSummary(ctx context.Context, in prSummaryInput) string {
 	closes, implements := "", "This PR implements "+in.title
 	switch titled := !holdsToolCallMarkup(in.title); {
 	case in.issue != 0 && titled:
@@ -64,7 +64,7 @@ func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 	return summary + closes
 }
 
-func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
+func (r *Engine) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
 	f := r.workFolders()
 	diff, err := f.Diff(ctx, in.ref, 0, in.base)
 	if err != nil {
@@ -108,7 +108,7 @@ func holdsToolCallMarkup(summary string) bool {
 	return false
 }
 
-func (r *Runner) prSummaryPrompt(in prSummaryInput, diff, stat string) string {
+func (r *Engine) prSummaryPrompt(in prSummaryInput, diff, stat string) string {
 	prompt := builtinPRSummaryPrompt
 	for _, f := range r.Definition.Current().Factories {
 		if f.Key == in.factory && strings.TrimSpace(f.PRSummary) != "" {
@@ -132,7 +132,7 @@ func (r *Runner) prSummaryPrompt(in prSummaryInput, diff, stat string) string {
 	return b.String()
 }
 
-func (r *Runner) logger() *slog.Logger {
+func (r *Engine) logger() *slog.Logger {
 	if r.Logger == nil {
 		return slog.New(slog.DiscardHandler)
 	}

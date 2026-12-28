@@ -26,7 +26,7 @@ func noteHead(seen string) string {
 
 // claudeNotingHead puts a claude on PATH that notes its HEAD with noteHead and finishes, and returns a reader of the
 // lines noted.
-func claudeNotingHead(t *testing.T, runner *engine.Runner) func() []string {
+func claudeNotingHead(t *testing.T, runner *engine.Engine) func() []string {
 	t.Helper()
 	seen := filepath.Join(t.TempDir(), "seen")
 	fakeClaude(t, runner, noteHead(seen))
