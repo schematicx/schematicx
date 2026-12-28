@@ -73,8 +73,8 @@ linters:
               desc: internal/engine reaches origin only through engine.Remote, which cmd/schematicx sets to the gateway.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
         # standard library below, internal/factory's plain data, internal/commandoutput, internal/worktree,
-        # internal/process and internal/agentcli only. It starts the agents' programs, so it may use os/exec. The strict
-        # list already refuses the packages denied below; the denies say why.
+        # internal/process, internal/agentcli and internal/usage's pure line count only. It starts the agents' programs,
+        # so it may use os/exec. The strict list already refuses the packages denied below; the denies say why.
         runner:
           files:
             - "**/internal/runner/*.go"
@@ -110,6 +110,7 @@ linters:
             - github.com/schematicx/schematicx/internal/worktree$
             - github.com/schematicx/schematicx/internal/process$
             - github.com/schematicx/schematicx/internal/agentcli$
+            - github.com/schematicx/schematicx/internal/usage$
             - encoding/json$
         runner-tests:
           files:

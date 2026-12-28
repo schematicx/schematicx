@@ -66,11 +66,11 @@ func (r *Engine) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 
 func (r *Engine) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
 	f := r.Work
-	diff, err := f.Diff(ctx, in.ref, 0, in.base)
+	diffBytes, err := f.Diff(ctx, in.ref, 0, in.base)
 	if err != nil {
 		log.Warn("pr summary without the diff", "err", err)
-		diff = ""
 	}
+	diff := string(diffBytes)
 	stat, err := f.DiffStat(ctx, in.ref, 0, in.base)
 	if err != nil {
 		log.Warn("pr summary without the diff stat", "err", err)

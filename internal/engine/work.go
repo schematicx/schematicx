@@ -37,7 +37,7 @@ type Work interface {
 	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)
 	// PushFacts reads the work item's own worktree for a push of req's branch, under its clone's lock.
 	PushFacts(ctx context.Context, req runner.PushRequest) (runner.PushFacts, error)
-	Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
+	Diff(ctx context.Context, ref string, spawnRunID int64, base string) ([]byte, error)
 	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
 	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)

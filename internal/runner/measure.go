@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
+	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -53,31 +54,58 @@ type MeasuredPullRequest struct {
 	Title string
 	// MergedAt is the commit's committer date in UTC.
 	MergedAt time.Time
-	// Diff is the commit's diff against its first parent, without context lines or whitespace changes, with renames
-	// found and paths unquoted.
-	Diff string
-	// Failure is why Diff could not be read.
+	// ChangedLines is usage.ChangedLines of the commit's diff against its first parent, taken without context lines or
+	// whitespace changes, with renames found and paths unquoted.
+	ChangedLines int
+	// Failure is why the diff could not be read.
 	Failure string
 }
 
-// MeasureMerged reads, under req.Repo's clone's lock, the squash commits of req's PRs on origin's default branch,
-// fetched first within GitMeasureLimit. A PR with no squash commit there is left out of the answer.
+// MeasureMerged reads the squash commits of req's PRs on origin's default branch of req.Repo's clone, fetched first
+// within GitMeasureLimit, and counts their changed lines one diff at a time. A PR with no squash commit there is left
+// out of the answer.
 func (f *Folders) MeasureMerged(ctx context.Context, req MeasureRequest) (Measured, error) {
 	clone, err := f.configuredClone(req.Repo)
 	if err != nil {
 		return Measured{}, err
 	}
+	measured, squashes, err := f.squashesOnDefaultBranch(ctx, clone, req.DefaultBranch)
+	if err != nil || measured.OriginHeadUnset {
+		return measured, err
+	}
+	// The diffs run outside the clone's lock, which pushes wait on: a commit's objects never change once fetched.
+	for _, number := range req.Numbers {
+		pr, ok := squashes[number]
+		if !ok {
+			continue
+		}
+		diff, err := commitDiff(ctx, clone, pr.MergeCommit)
+		if err != nil {
+			pr.Failure = fmt.Sprintf("diff %s: %v", pr.MergeCommit, err)
+		} else {
+			pr.ChangedLines = usage.ChangedLines(diff)
+		}
+		measured.PullRequests = append(measured.PullRequests, pr)
+	}
+	return measured, nil
+}
+
+// squashesOnDefaultBranch fetches origin's default branch into clone, or defaultBranch when origin/HEAD is not set, and
+// reads its squash commits by PR number, under the clone's lock.
+func (f *Folders) squashesOnDefaultBranch(
+	ctx context.Context, clone, defaultBranch string,
+) (Measured, map[int]MeasuredPullRequest, error) {
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
-		return Measured{}, err
+		return Measured{}, nil, err
 	}
 	defer unlock()
 	var measured Measured
 	if measured.Branch, err = originHead(ctx, clone); err != nil {
-		if req.DefaultBranch == "" {
-			return Measured{OriginHeadUnset: true}, nil
+		if defaultBranch == "" {
+			return Measured{OriginHeadUnset: true}, nil, nil
 		}
-		measured.Branch = req.DefaultBranch
+		measured.Branch = defaultBranch
 	}
 	remoteRef := "refs/remotes/origin/" + measured.Branch
 	if out, err := f.fetch()(ctx, clone, GitMeasureLimit, "+refs/heads/"+measured.Branch+":"+remoteRef); err != nil {
@@ -86,23 +114,13 @@ func (f *Folders) MeasureMerged(ctx context.Context, req MeasureRequest) (Measur
 	history, err := worktree.GitStdout(ctx, clone, GitMeasureLimit, "log", "--first-parent",
 		"--format=%H%x1f%cI%x1f%s", remoteRef)
 	if err != nil {
-		return Measured{}, err
+		return Measured{}, nil, err
 	}
 	squashes, err := squashCommits(history)
 	if err != nil {
-		return Measured{}, err
+		return Measured{}, nil, err
 	}
-	for _, number := range req.Numbers {
-		pr, ok := squashes[number]
-		if !ok {
-			continue
-		}
-		if pr.Diff, err = commitDiff(ctx, clone, pr.MergeCommit); err != nil {
-			pr.Failure = fmt.Sprintf("diff %s: %v", pr.MergeCommit, err)
-		}
-		measured.PullRequests = append(measured.PullRequests, pr)
-	}
-	return measured, nil
+	return measured, squashes, nil
 }
 
 // originHead is the branch refs/remotes/origin/HEAD points at in clone, without "origin/"; an error when it is not set.

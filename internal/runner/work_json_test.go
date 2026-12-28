@@ -118,7 +118,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 			roundTrip(t, runner.Measured{
 				Branch: "main", OriginHeadUnset: true, FetchFailure: "fatal: could not read from remote",
 				PullRequests: []runner.MeasuredPullRequest{{
-					Number: 7, MergeCommit: "abc1234", Title: "Add x", MergedAt: at, Diff: "+x",
+					Number: 7, MergeCommit: "abc1234", Title: "Add x", MergedAt: at, ChangedLines: 12,
 					Failure: "diff abc1234: exit status 128",
 				}},
 			})
@@ -160,6 +160,9 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 		},
 		"SaveDesignFile content": func(t *testing.T) {
 			roundTrip(t, []byte{0x89, 'P', 'N', 'G', 0xff, 0xfe, 0x01})
+		},
+		"Diff": func(t *testing.T) {
+			roundTrip(t, []byte("+caf\xe9 in Latin-1\n-\xff\n"))
 		},
 	}
 

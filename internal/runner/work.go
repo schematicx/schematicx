@@ -143,9 +143,14 @@ func (w *Work) PushFacts(ctx context.Context, req PushRequest) (PushFacts, error
 	return w.folders().PushFacts(ctx, req)
 }
 
-// Diff is the run's worktree's diff against base, as Folders.Diff says.
-func (w *Work) Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error) {
-	return w.folders().Diff(ctx, ref, spawnRunID, base)
+// Diff is the run's worktree's diff against base, as Folders.Diff says, as bytes: git's output need not be UTF-8,
+// which a JSON string would not keep.
+func (w *Work) Diff(ctx context.Context, ref string, spawnRunID int64, base string) ([]byte, error) {
+	diff, err := w.folders().Diff(ctx, ref, spawnRunID, base)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(diff), nil
 }
 
 // DiffStat is the run's worktree's diff stat against base, as Folders.DiffStat says.

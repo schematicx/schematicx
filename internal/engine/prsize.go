@@ -158,7 +158,7 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, fa
 		}
 		size := usage.PullRequestSize{
 			Repo: repo, Number: pr.Number, MergeCommit: pr.MergeCommit, Title: pr.Title, MergedAt: pr.MergedAt,
-			ChangedLines: usage.ChangedLines(pr.Diff),
+			ChangedLines: pr.ChangedLines,
 		}
 		if err := r.Store.RecordPullRequestSize(ctx, size); err != nil {
 			failed(pr.Number, err)

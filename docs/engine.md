@@ -950,8 +950,8 @@ moves to `end`, its PR is measured in the background (`Engine.MeasurePullRequest
 sweep, every work item PR of a configured repo without a size is (`Engine.MeasureUnmeasured`), so a failed or early
 measure is tried again at the next start. Measuring fetches the default branch (`refs/remotes/origin/HEAD`, else the
 one GitHub names) into the factory's clone under the clone's lock (a failed fetch measures with what the clone has),
-finds the squash commit by a subject ending ` (#<n>)` on `git log --first-parent`, and runs `git diff -w -U0 -M
-<sha>^ <sha>` through `usage.ChangedLines`: blank lines are dropped; an added line whose trimmed text equals a deleted
+finds the squash commit by a subject ending ` (#<n>)` on `git log --first-parent`, and then, with the lock let go, runs
+`git diff -w -U0 -M <sha>^ <sha>` through `usage.ChangedLines` in the runner, one PR at a time: blank lines are dropped; an added line whose trimmed text equals a deleted
 line's anywhere in the PR is moved code and drops out with its pair; each hunk then counts max(added, deleted), so a
 modified line counts once; lockfiles (`package-lock.json`, `*.lock`), snapshots (`__snapshots__/`, `*.snap`),
 `design/` and binary files count nothing. A PR with no squash commit stores nothing, and a stored row never changes.

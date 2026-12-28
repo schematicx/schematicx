@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -95,18 +94,6 @@ func pushSquash(t *testing.T, origin, subject, content string) string {
 	return gitIn(t, work, []string{"rev-parse", "HEAD"})
 }
 
-// changedLines are the added and deleted lines of a unified diff.
-func changedLines(diff string) []string {
-	var changed []string
-	for line := range strings.SplitSeq(diff, "\n") {
-		if (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) &&
-			!strings.HasPrefix(line, "+++") && !strings.HasPrefix(line, "---") {
-			changed = append(changed, line)
-		}
-	}
-	return changed
-}
-
 func TestMeasureMerged_AnswersTheSquashCommitsOfThePRsOnOriginsDefaultBranch(t *testing.T) {
 	t.Parallel()
 
@@ -116,20 +103,15 @@ func TestMeasureMerged_AnswersTheSquashCommitsOfThePRsOnOriginsDefaultBranch(t *
 
 	// When measuring PRs #3 and #9 of g/repo
 	measured, err := f.MeasureMerged(t.Context(), runner.MeasureRequest{Repo: "g/repo", Numbers: []int{3, 9}})
-	// Then the answer is #3's squash commit on the fetched main, its title, merged-at in UTC and diff, and no #9
+	// Then the answer is #3's squash commit on the fetched main, its title, merged-at in UTC and changed lines, and no #9
 	if err != nil {
 		t.Fatalf("measure merged: %v", err)
-	}
-	if len(measured.PullRequests) == 1 {
-		if diff := cmp.Diff([]string{"+a"}, changedLines(measured.PullRequests[0].Diff)); diff != "" {
-			t.Errorf("changed lines (-want +got):\n%s", diff)
-		}
-		measured.PullRequests[0].Diff = ""
 	}
 	want := runner.Measured{
 		Branch: "main",
 		PullRequests: []runner.MeasuredPullRequest{{
 			Number: 3, MergeCommit: commit, Title: "Add a", MergedAt: time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC),
+			ChangedLines: 1,
 		}},
 	}
 	if diff := cmp.Diff(want, measured); diff != "" {
@@ -137,25 +119,25 @@ func TestMeasureMerged_AnswersTheSquashCommitsOfThePRsOnOriginsDefaultBranch(t *
 	}
 }
 
-func TestMeasureMerged_LeavesWhitespaceChangesOutOfTheDiff(t *testing.T) {
+func TestMeasureMerged_LeavesWhitespaceChangesUncounted(t *testing.T) {
 	t.Parallel()
 
-	// Given PR #3 adding a line, then PR #4 adding one and only re-indenting another, squash-merged on origin's main
+	// Given PR #3 adding a line, then PR #4 adding one and only widening another's inner space, on origin's main
 	f, _, origin := measuredRepo(t)
-	pushSquash(t, origin, "Add a (#3)", "keep\n")
-	pushSquash(t, origin, "Change a (#4)", "  keep\nnew\n")
+	pushSquash(t, origin, "Add a (#3)", "keep me\n")
+	pushSquash(t, origin, "Change a (#4)", "keep  me\nnew\n")
 
 	// When measuring PR #4
 	measured, err := f.MeasureMerged(t.Context(), runner.MeasureRequest{Repo: "G/repo", Numbers: []int{4}})
-	// Then its diff adds the new line and leaves the re-indented one out
+	// Then it counts the new line only
 	if err != nil {
 		t.Fatalf("measure merged: %v", err)
 	}
 	if len(measured.PullRequests) != 1 {
 		t.Fatalf("pull requests = %+v, want #4 only", measured.PullRequests)
 	}
-	if diff := cmp.Diff([]string{"+new"}, changedLines(measured.PullRequests[0].Diff)); diff != "" {
-		t.Errorf("changed lines (-want +got):\n%s", diff)
+	if got := measured.PullRequests[0].ChangedLines; got != 1 {
+		t.Errorf("changed lines = %d, want 1", got)
 	}
 }
 
@@ -261,7 +243,7 @@ func TestMeasureMerged_AnswersAFailedDiffForItsPROnly(t *testing.T) {
 
 	// When measuring PRs #2 and #3
 	measured, err := f.MeasureMerged(t.Context(), runner.MeasureRequest{Repo: "G/repo", Numbers: []int{2, 3}})
-	// Then #2 has a failure and #3 its diff
+	// Then #2 has a failure and #3 its changed lines
 	if err != nil {
 		t.Fatalf("measure merged: %v", err)
 	}
@@ -272,8 +254,8 @@ func TestMeasureMerged_AnswersAFailedDiffForItsPROnly(t *testing.T) {
 	if byNumber[2].Failure == "" {
 		t.Errorf("#2 = %+v, want a failed diff", byNumber[2])
 	}
-	if byNumber[3].Failure != "" || byNumber[3].Diff == "" {
-		t.Errorf("#3 = %+v, want its diff", byNumber[3])
+	if byNumber[3].Failure != "" || byNumber[3].ChangedLines != 1 {
+		t.Errorf("#3 = %+v, want 1 changed line", byNumber[3])
 	}
 }
 
