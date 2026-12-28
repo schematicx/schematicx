@@ -290,7 +290,9 @@ type Runner struct {
 	Labels Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
-	// Remote pushes the work item's branch for open_pr and push_branch and fetches from origin; nil uses gitremote.Git.
+	// Remote pushes the work item's branch for open_pr and push_branch, fetches from origin and reads its default
+	// branch; with nil, open_pr and push_branch are refused and every fetch and default-branch read fails with
+	// ErrNoRemote.
 	Remote Remote
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
@@ -1721,7 +1723,7 @@ func (r *Runner) newFolders() *runner.Folders {
 	}
 	return &runner.Folders{
 		Home: r.Home, Clones: clones, WorktreeRemoveLimit: r.worktreeRemoveLimit(), Logger: r.Logger,
-		RemoveTree: r.removeTmpTree, Fetch: r.fetchOrigin,
+		RemoveTree: r.removeTmpTree, Fetch: r.fetchOrigin, DefaultBranch: r.remote().DefaultBranch,
 	}
 }
 

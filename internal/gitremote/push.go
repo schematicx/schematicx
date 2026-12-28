@@ -1,9 +1,10 @@
 // Package gitremote runs the git calls on a clone that reach its origin and so need a key: pushing a work item's
-// branch and fetching from origin.
+// branch or a factory edit's, fetching from origin and reading origin's branches.
 package gitremote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,39 +17,13 @@ import (
 // Git reaches a clone's origin with the git program and the key it is set up with.
 type Git struct{}
 
-// NotWorkItemBranchError is a push refused before anything was sent because Branch is not the work item Ref's own.
-type NotWorkItemBranchError struct {
-	Ref    string
-	Branch string
-}
-
-func (e *NotWorkItemBranchError) Error() string {
-	return fmt.Sprintf("%s is not the branch of %s, so it is not pushed", e.Branch, e.Ref)
-}
-
-// PushError is a push origin rejected; Output is git's trimmed message.
-type PushError struct {
-	Branch string
-	Output string
-}
-
-func (e *PushError) Error() string { return "git push was rejected: " + e.Output }
-
-// UpstreamError is a push origin accepted, so the commit is on origin, whose upstream setting failed afterwards.
-type UpstreamError struct {
-	Branch string
-	Output string
-}
-
-func (e *UpstreamError) Error() string { return "push " + e.Branch + ": set its upstream: " + e.Output }
-
 // Push pushes commit, which the checkout's branch must be at, to origin's branch of the same name and sets that as
 // the branch's upstream. The branch must be the work item ref's own. checkout is a clone or one of its worktrees, and
 // git and its hooks run there. It never forces, so origin rejects a push that is not a fast-forward. Hooks see the
-// commit, not the branch, as the local ref. When only the upstream setting fails, the error is an *UpstreamError.
+// commit, not the branch, as the local ref. When only the upstream setting fails, the error is an *factory.UpstreamError.
 func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error {
 	if !factory.IsWorkItemBranch(branch, ref) {
-		return &NotWorkItemBranchError{Ref: ref, Branch: branch}
+		return &factory.NotWorkItemBranchError{Ref: ref, Branch: branch}
 	}
 	head := "refs/heads/" + branch
 	out, err := worktree.Git(ctx, checkout, "rev-parse", "--verify", "--quiet", head+"^{commit}")
@@ -61,12 +36,12 @@ func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error
 	// The commit, not the branch, so a commit made after the check above is not sent unchecked.
 	out, err = worktree.Git(ctx, checkout, "push", "origin", commit+":"+head)
 	if err != nil {
-		return &PushError{Branch: branch, Output: strings.TrimSpace(out)}
+		return &factory.PushError{Branch: branch, Output: strings.TrimSpace(out)}
 	}
 	// Config, not --set-upstream-to: origin/<branch> is missing when the fetch mapping skips it.
 	for _, kv := range [][2]string{{"remote", "origin"}, {"merge", head}} {
 		if out, err := worktree.Git(ctx, checkout, "config", "branch."+branch+"."+kv[0], kv[1]); err != nil {
-			return &UpstreamError{Branch: branch, Output: commandoutput.FirstLine(out, err)}
+			return &factory.UpstreamError{Branch: branch, Output: commandoutput.FirstLine(out, err)}
 		}
 	}
 	return nil
@@ -81,4 +56,34 @@ func (Git) Fetch(ctx context.Context, clone string, limit time.Duration, refspec
 		defer cancel()
 	}
 	return worktree.Git(ctx, clone, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
+}
+
+// DefaultBranch is the name of the branch origin's HEAD points at.
+func (Git) DefaultBranch(ctx context.Context, clone string) (string, error) {
+	out, err := worktree.Git(ctx, clone, "ls-remote", "--symref", "origin", "HEAD")
+	if err != nil {
+		return "", errors.New(commandoutput.FirstLine(out, err))
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		target, ok := strings.CutPrefix(line, "ref: refs/heads/")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(target, "\t")
+		return name, nil
+	}
+	return "", errors.New("origin has no HEAD branch")
+}
+
+// Heads runs git ls-remote --heads origin in the clone and returns git's output: a line per branch of origin, its
+// commit and its ref.
+func (Git) Heads(ctx context.Context, clone string) (string, error) {
+	return worktree.Git(ctx, clone, "ls-remote", "--heads", "origin")
+}
+
+// PushNewBranch pushes the checkout's branch to origin's branch of the same name with --set-upstream, never forcing,
+// and returns git's output.
+func (Git) PushNewBranch(ctx context.Context, checkout, branch string) (string, error) {
+	ref := "refs/heads/" + branch
+	return worktree.Git(ctx, checkout, "push", "--quiet", "--set-upstream", "origin", ref+":"+ref)
 }

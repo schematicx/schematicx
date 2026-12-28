@@ -10,6 +10,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
@@ -89,6 +90,7 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *te
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand, Pulls: f.runner.Pulls,
 		Trust: f.runner.Trust, OutsideReviewers: f.runner.OutsideReviewers,
+		Remote: gitremote.Git{},
 	}
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)

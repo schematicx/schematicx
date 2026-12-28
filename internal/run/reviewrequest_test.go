@@ -14,6 +14,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/repoyaml"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
@@ -395,6 +396,7 @@ func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *run.Runner 
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: clock.now, Pulls: f.runner.Pulls,
 		Trust: f.runner.Trust, MayMerge: f.runner.MayMerge,
+		Remote: gitremote.Git{},
 	}
 	if err := r.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)

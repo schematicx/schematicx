@@ -7,26 +7,43 @@ import (
 	"strings"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/gitremote"
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // Remote reaches a clone's origin, which needs a key; gitremote.Git is one.
 type Remote interface {
 	// Push pushes commit, which the checkout's branch must be at, to origin as the work item ref's branch and sets
 	// its upstream, never forcing. checkout is a clone or one of its worktrees; git and its hooks run there. It
-	// refuses a branch that is not ref's own before sending anything, a rejected push's error is a
-	// *gitremote.PushError, and a sent one whose upstream could not be set gives a *gitremote.UpstreamError.
+	// refuses a branch that is not ref's own before sending anything with a *factory.NotWorkItemBranchError, a
+	// rejected push's error is a *factory.PushError, and a sent one whose upstream could not be set gives a
+	// *factory.UpstreamError.
 	Push(ctx context.Context, checkout, ref, branch, commit string) error
 	// Fetch runs git fetch from origin with refspecs in the clone, within limit when it is positive, and returns git's
 	// output.
 	Fetch(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
+	// DefaultBranch is the name of the branch origin's HEAD points at.
+	DefaultBranch(ctx context.Context, clone string) (string, error)
 }
+
+// ErrNoRemote is the error of every call to origin by a Runner with no Remote.
+var ErrNoRemote = errors.New("no remote is set, so origin cannot be reached")
+
+// noRemote is the Remote of a Runner that has none: it reaches nothing and answers ErrNoRemote.
+type noRemote struct{}
+
+func (noRemote) Push(context.Context, string, string, string, string) error { return ErrNoRemote }
+
+func (noRemote) Fetch(context.Context, string, time.Duration, ...string) (string, error) {
+	return "", ErrNoRemote
+}
+
+func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 
 func (r *Runner) remote() Remote {
 	if r.Remote != nil {
 		return r.Remote
 	}
-	return gitremote.Git{}
+	return noRemote{}
 }
 
 // Recreates BuildService.push and target of the old engine at 723c29a5.
@@ -70,9 +87,9 @@ func push(ctx context.Context, f folders, remote Remote, target prTarget) (commi
 		return "", "could not read the worktree's HEAD: " + err.Error()
 	}
 	err = remote.Push(ctx, target.worktree, target.ref, target.branch, commit)
-	var rejected *gitremote.PushError
-	var notOwn *gitremote.NotWorkItemBranchError
-	var upstream *gitremote.UpstreamError
+	var rejected *factory.PushError
+	var notOwn *factory.NotWorkItemBranchError
+	var upstream *factory.UpstreamError
 	switch {
 	case err == nil, errors.As(err, &upstream):
 		// Origin has the commit; a later push names its refspec, so a missing upstream blocks nothing.

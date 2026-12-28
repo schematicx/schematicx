@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
@@ -95,7 +96,7 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	events := &run.Events{}
-	runner := &run.Runner{Store: s, Logger: logger, Now: c.now, Events: events, Listen: listen}
+	runner := &run.Runner{Store: s, Remote: gitremote.Git{}, Logger: logger, Now: c.now, Events: events, Listen: listen}
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner)
 	if pingEvery != 0 {
 		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner, pingEvery)
