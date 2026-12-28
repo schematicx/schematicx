@@ -65,7 +65,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # pixel-diff's tests and web/e2e drive a real Chromium; without one they fail.
+      # web/e2e drives a real Chromium and fails without one; pixel-diff's tests skip without it.
       - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
 
       - run: make check-web

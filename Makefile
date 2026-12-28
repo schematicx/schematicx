@@ -2,6 +2,10 @@
 # today's single run: Go, the client and pixel-diff's tests, the compare and a11y, then e2e. Setup runs once.
 check: check-go check-web-unit check-design check-web-e2e
 
+# A -j from the command line or MAKEFLAGS would start later steps before an earlier one fails, and the compare's vite
+# server during cache-check. CI gets its parallelism from separate jobs instead.
+.NOTPARALLEL:
+
 # The path check comes before the client build: a leaked path fails fast, before minutes of npm.
 paths:
 	./scripts/no-local-paths.sh
