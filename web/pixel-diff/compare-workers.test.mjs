@@ -16,7 +16,9 @@ const reason = await browserUnavailable(here);
 if (reason) console.error(`\n!!! The pixel-diff worker tests did NOT run: ${reason}. !!!\n`);
 
 describe("compare on several workers", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
-  const appReference = path.join(repoRoot, "design", "refs", "app.html");
+  const marksName = `00-stub-marks-${process.pid}`;
+  const marksFile = path.join(repoRoot, "design", `${marksName}.html`);
+  const marksStateSetFile = path.join(here, "states", `${marksName}.mjs`);
   const name = `00-stub-broken-${process.pid}`;
   const designFile = path.join(repoRoot, "design", `${name}.html`);
   const stateSetFile = path.join(here, "states", `${name}.mjs`);
@@ -33,6 +35,32 @@ describe("compare on several workers", { skip: reason ? `pixel-diff tests did NO
 
   before(() => {
     out = mkdtempSync(path.join(tmpdir(), "pixel-diff-workers-"));
+    // Each state and theme gets a red square of its own size, so a mixed-up result shows in its pixel count.
+    const sides = { "#one": { dark: 10, light: 20 }, "#two": { dark: 30, light: 40 }, "#three": { dark: 50, light: 60 }, "#four": { dark: 70, light: 80 } };
+    writeFileSync(
+      marksFile,
+      `<!doctype html><body style="margin:0;background:#336699"><div id="root"><i></i></div>
+<script>
+  window.drawStubMark = () => {
+    const side = ${JSON.stringify(sides)}[location.hash][localStorage.getItem("factoryAppearance")];
+    const mark = document.createElement("div");
+    mark.style.cssText = "position:fixed;left:0;top:0;width:" + side + "px;height:" + side + "px;background:#ff0000;z-index:2147483647";
+    document.body.append(mark);
+  };
+</script>`,
+    );
+    // "page" covers the whole of both pages, the live client too; "mark" then draws the stub's square over that cover.
+    writeFileSync(
+      marksStateSetFile,
+      `export const targets = {
+  page: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+  mark: async (page) => {
+    await page.evaluate(() => window.drawStubMark?.());
+    return null;
+  },
+};
+export default ["one", "two", "three", "four"].map((name) => ({ name, route: "#" + name, expect: "stub", steps: [{ goto: "#" + name }], exempt: ["page", "mark"] }));`,
+    );
     writeFileSync(designFile, `<!doctype html><body style="margin:0;background:#336699"><div id="root"><i></i></div></body>`);
     writeFileSync(
       stateSetFile,
@@ -46,24 +74,35 @@ export default [
   });
 
   after(() => {
+    rmSync(marksFile, { force: true });
+    rmSync(marksStateSetFile, { force: true });
     rmSync(designFile, { force: true });
     rmSync(stateSetFile, { force: true });
     rmSync(out, { recursive: true, force: true });
   });
 
-  test("Given four design app states in both themes When comparing on one worker and on three Then every state has the same mismatch and pixels, in the same order", async () => {
+  test("Given four stub states with marks of different sizes in both themes When comparing on one worker and on three Then each state and theme has its own mark's pixels, in the same order", async () => {
     // Given
-    const args = ["--reference", appReference, "--theme", "both", "--only", "overview-default,building-one-floor,overview-lift,overview-station"];
+    const args = ["--reference", marksFile, "--theme", "both"];
 
     // When
     const one = await compareRun([...args, "--workers", "1"]);
     const three = await compareRun([...args, "--workers", "3"]);
 
     // Then
-    const measures = (r) => r.results.map(({ state, theme, mismatch, pixels, error }) => ({ state, theme, mismatch, pixels, error }));
-    assert.equal(one.results.length, 8, one.stderr);
-    assert.deepEqual(one.results.filter((r) => r.error !== undefined), []);
-    assert.deepEqual(measures(three), measures(one));
+    const measures = (r) => r.results?.map(({ state, theme, pixels, error }) => ({ state, theme, pixels, error }));
+    const expected = [
+      ["one", "dark", 100],
+      ["two", "dark", 900],
+      ["three", "dark", 2500],
+      ["four", "dark", 4900],
+      ["one", "light", 400],
+      ["two", "light", 1600],
+      ["three", "light", 3600],
+      ["four", "light", 6400],
+    ].map(([state, theme, pixels]) => ({ state, theme, pixels, error: undefined }));
+    assert.deepEqual(measures(one), expected, one.stderr);
+    assert.deepEqual(measures(three), expected, three.stderr);
   });
 
   test("Given a state set with one state whose step throws When comparing on three workers Then the run exits 1 with that state's FAIL line and the other states' results", async () => {

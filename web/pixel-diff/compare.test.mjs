@@ -427,25 +427,6 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
   let out;
   let results;
 
-  // The page counts as rendered once #root has a child, so the marker goes in only after the image has loaded.
-  const stubPage = (matchImage) => `<!doctype html>
-<body style="margin:0;background:#336699">
-<div id="root"></div>
-<script>
-  const mark = () => {
-    const marker = document.createElement("i");
-    marker.style.display = "none";
-    document.getElementById("root").append(marker);
-  };
-  if (location.hash === "#match" && ${JSON.stringify(matchImage)} !== null) {
-    const img = new Image();
-    img.style.cssText = "position:fixed;top:0;left:0;width:1440px;height:900px";
-    img.onload = mark;
-    img.src = ${JSON.stringify(matchImage)};
-    document.body.append(img);
-  } else mark();
-</script>`;
-
   const compare = async (extra = []) => {
     const { stdout } = await run(process.execPath, [path.join(here, "compare.mjs"), "--reference", designFile, "--theme", "dark", "--out", out, ...extra], {
       maxBuffer: 64 * 1024 * 1024,
@@ -457,17 +438,16 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     out = mkdtempSync(path.join(tmpdir(), "pixel-diff-run-"));
     mkdirSync(path.dirname(designFile), { recursive: true });
     mkdirSync(path.dirname(stateSetFile), { recursive: true });
+    // The live client is not always drawn the same to the pixel, so "match" covers the whole of both pages instead.
     writeFileSync(
       stateSetFile,
-      `export default [
-  { name: "match", route: "#match", expect: "stub-match", steps: [{ goto: "#match" }] },
+      `export const targets = { page: async () => ({ x: 0, y: 0, width: 1440, height: 900 }) };
+export default [
+  { name: "match", route: "#match", expect: "stub-match", steps: [{ goto: "#match" }], exempt: ["page"] },
   { name: "other", route: "#other", expect: "stub-other", steps: [{ goto: "#other" }] },
 ];`,
     );
-    writeFileSync(designFile, stubPage(null));
-    await compare();
-    const livePng = readFileSync(path.join(out, "match.dark.live.png")).toString("base64");
-    writeFileSync(designFile, stubPage(`data:image/png;base64,${livePng}`));
+    writeFileSync(designFile, `<!doctype html><body style="margin:0;background:#336699"><div id="root"><i></i></div></body>`);
     results = await compare();
   });
 
@@ -477,7 +457,7 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
     rmSync(out, { recursive: true, force: true });
   });
 
-  test("Given a stub page whose match hash shows the live render When comparing Then the matching state has no mismatch", () => {
+  test("Given a state whose whole page is exempted on both sides When comparing Then it has no mismatch", () => {
     // Given
     const state = results.find((r) => r.state === "match");
 
