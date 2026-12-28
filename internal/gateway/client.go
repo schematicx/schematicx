@@ -178,8 +178,7 @@ func (c *Client) UpdatePullRequestBranch(ctx context.Context, repo string, numbe
 // CreateComment posts body as a comment on issue or pull request number of repo (owner/repo); a lost answer is an
 // *OutcomeUnknownError and the comment is not posted again.
 func (c *Client) CreateComment(ctx context.Context, repo string, number int, body string) error {
-	path := "/issues/" + strconv.Itoa(number) + "/comments"
-	if err := c.call(ctx, http.MethodPost, repo, path, textWire{Body: body}, &doneWire{}); err != nil {
+	if err := c.call(ctx, http.MethodPost, repo, issuePath(number, "/comments"), textWire{Body: body}, &doneWire{}); err != nil {
 		return fmt.Errorf("comment on %s#%d: %w", repo, number, err)
 	}
 	return nil
@@ -215,6 +214,134 @@ func (c *Client) CreateReview(ctx context.Context, repo string, number int, comm
 	}
 	return created, nil
 }
+
+// ListOpenIssues returns every open issue and pull request in repo (owner/repo) carrying label.
+func (c *Client) ListOpenIssues(ctx context.Context, repo, label string) ([]github.Issue, error) {
+	var issues []github.Issue
+	path := "/open-issues?" + url.Values{"label": {label}}.Encode()
+	if err := c.call(ctx, http.MethodGet, repo, path, nil, &issues); err != nil {
+		return nil, fmt.Errorf("list open issues of %s labelled %s: %w", repo, label, err)
+	}
+	return issues, nil
+}
+
+// ListIssues returns up to limit issues of repo (owner/repo) in state (open, closed or all; "" means open), newest
+// first, carrying label when it is not "", leaving pull requests out.
+func (c *Client) ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error) {
+	var issues []github.Issue
+	path := "/issues?" + url.Values{"state": {state}, "label": {label}, "limit": {strconv.Itoa(limit)}}.Encode()
+	if err := c.call(ctx, http.MethodGet, repo, path, nil, &issues); err != nil {
+		return nil, fmt.Errorf("list %s issues of %s: %w", state, repo, err)
+	}
+	return issues, nil
+}
+
+// Issue returns issue number of repo (owner/repo) as GitHub has it now.
+func (c *Client) Issue(ctx context.Context, repo string, number int) (github.Issue, error) {
+	var issue github.Issue
+	if err := c.call(ctx, http.MethodGet, repo, issuePath(number, ""), nil, &issue); err != nil {
+		return github.Issue{}, fmt.Errorf("read issue %s#%d: %w", repo, number, err)
+	}
+	return issue, nil
+}
+
+// LabelAdders returns, per label name, the login that last added it to issue number in repo (owner/repo).
+func (c *Client) LabelAdders(ctx context.Context, repo string, number int) (map[string]string, error) {
+	var adders map[string]string
+	if err := c.call(ctx, http.MethodGet, repo, issuePath(number, "/label-adders"), nil, &adders); err != nil {
+		return nil, fmt.Errorf("read who labelled %s#%d: %w", repo, number, err)
+	}
+	return adders, nil
+}
+
+// AddLabels adds labels to issue number of repo (owner/repo), keeping the labels it already carries; a lost answer
+// is an *OutcomeUnknownError and the labels are not added again.
+func (c *Client) AddLabels(ctx context.Context, repo string, number int, labels ...string) error {
+	if err := c.call(ctx, http.MethodPost, repo, issuePath(number, "/labels"), labelsWire{Labels: labels},
+		&doneWire{}); err != nil {
+		return fmt.Errorf("add labels %q to %s#%d: %w", labels, repo, number, err)
+	}
+	return nil
+}
+
+// RemoveLabel removes label from issue number of repo (owner/repo); an issue that does not carry it is not an error.
+func (c *Client) RemoveLabel(ctx context.Context, repo string, number int, label string) error {
+	path := issuePath(number, "/labels/"+url.PathEscape(label))
+	if err := c.call(ctx, http.MethodDelete, repo, path, nil, &doneWire{}); err != nil {
+		return fmt.Errorf("remove label %q from %s#%d: %w", label, repo, number, err)
+	}
+	return nil
+}
+
+// CreateIssue opens an issue in repo (owner/repo) with title and body; a lost answer is an *OutcomeUnknownError and
+// the issue is not opened again.
+func (c *Client) CreateIssue(ctx context.Context, repo, title, body string) (github.CreatedIssue, error) {
+	var created github.CreatedIssue
+	if err := c.call(ctx, http.MethodPost, repo, "/issues", createIssueWire{Title: title, Body: body},
+		&created); err != nil {
+		return github.CreatedIssue{}, fmt.Errorf("create issue %q in %s: %w", title, repo, err)
+	}
+	return created, nil
+}
+
+// AddSubIssue makes the issue whose id is childID a sub-issue of issue parent of repo (owner/repo); a lost answer is
+// an *OutcomeUnknownError and the sub-issue is not added again.
+func (c *Client) AddSubIssue(ctx context.Context, repo string, parent int, childID int64) error {
+	if err := c.call(ctx, http.MethodPost, repo, issuePath(parent, "/sub-issues"), issueIDWire{ID: childID},
+		&doneWire{}); err != nil {
+		return fmt.Errorf("add issue id %d as a sub-issue of %s#%d: %w", childID, repo, parent, err)
+	}
+	return nil
+}
+
+// AddBlockedBy marks issue number of repo (owner/repo) as blocked by the issue whose id is blockerID; a lost answer
+// is an *OutcomeUnknownError and the mark is not asked again.
+func (c *Client) AddBlockedBy(ctx context.Context, repo string, number int, blockerID int64) error {
+	if err := c.call(ctx, http.MethodPost, repo, issuePath(number, "/blocked-by"), issueIDWire{ID: blockerID},
+		&doneWire{}); err != nil {
+		return fmt.Errorf("mark %s#%d blocked by issue id %d: %w", repo, number, blockerID, err)
+	}
+	return nil
+}
+
+// ListSubIssues returns the sub-issues of issue parent of repo (owner/repo) in GitHub's order. More than 100 answer
+// an error wrapping github.ErrTooManySubIssues.
+func (c *Client) ListSubIssues(ctx context.Context, repo string, parent int) ([]github.SubIssue, error) {
+	var subs []github.SubIssue
+	if err := c.call(ctx, http.MethodGet, repo, issuePath(parent, "/sub-issues"), nil, &subs); err != nil {
+		return nil, fmt.Errorf("list sub-issues of %s#%d: %w", repo, parent, err)
+	}
+	return subs, nil
+}
+
+// ListBlockedBy returns the issues that issue number of repo (owner/repo) is marked blocked by, open and closed. More
+// than 100 answer an error wrapping github.ErrTooManyBlockers.
+func (c *Client) ListBlockedBy(ctx context.Context, repo string, number int) ([]github.SubIssue, error) {
+	var blockers []github.SubIssue
+	if err := c.call(ctx, http.MethodGet, repo, issuePath(number, "/blocked-by"), nil, &blockers); err != nil {
+		return nil, fmt.Errorf("list the blockers of %s#%d: %w", repo, number, err)
+	}
+	return blockers, nil
+}
+
+// CloseIssue closes issue number of repo (owner/repo) with GitHub's state_reason reason (completed, not_planned, …).
+func (c *Client) CloseIssue(ctx context.Context, repo string, number int, reason string) error {
+	if err := c.call(ctx, http.MethodPost, repo, issuePath(number, "/close"), closeIssueWire{Reason: reason},
+		&doneWire{}); err != nil {
+		return fmt.Errorf("close %s#%d as %s: %w", repo, number, reason, err)
+	}
+	return nil
+}
+
+// ReopenIssue reopens issue number of repo (owner/repo).
+func (c *Client) ReopenIssue(ctx context.Context, repo string, number int) error {
+	if err := c.call(ctx, http.MethodPost, repo, issuePath(number, "/reopen"), doneWire{}, &doneWire{}); err != nil {
+		return fmt.Errorf("reopen %s#%d: %w", repo, number, err)
+	}
+	return nil
+}
+
+func issuePath(number int, rest string) string { return "/issues/" + strconv.Itoa(number) + rest }
 
 func pullPath(number int, rest string) string { return "/pulls/" + strconv.Itoa(number) + rest }
 

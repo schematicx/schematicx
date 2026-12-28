@@ -40,6 +40,42 @@ var writes = []write{
 			return c.CreateComment(ctx, "acme/widgets", 5, "Looks good")
 		},
 	},
+	{
+		name: "a comment on a ticket",
+		path: "/repos/acme/widgets/issues/5/comments",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			return github.IssueTracker{Client: c}.Comment(ctx, "acme/widgets#5", "Looks good")
+		},
+	},
+	{
+		name: "a new issue",
+		path: "/repos/acme/widgets/issues",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			_, err := c.CreateIssue(ctx, "acme/widgets", "New", "Text")
+			return err
+		},
+	},
+	{
+		name: "a label",
+		path: "/repos/acme/widgets/issues/7/labels",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			return c.AddLabels(ctx, "acme/widgets", 7, "factory:build")
+		},
+	},
+	{
+		name: "a sub-issue",
+		path: "/repos/acme/widgets/issues/7/sub_issues",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			return c.AddSubIssue(ctx, "acme/widgets", 7, 80)
+		},
+	},
+	{
+		name: "a blocker",
+		path: "/repos/acme/widgets/issues/8/dependencies/blocked_by",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			return c.AddBlockedBy(ctx, "acme/widgets", 8, 100)
+		},
+	},
 }
 
 // cuttingStandIn is a GitHub that takes every request in and breaks its connection without an answer, counting them.

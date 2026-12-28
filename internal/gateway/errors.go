@@ -19,6 +19,8 @@ const (
 	kindKeyRefused        = "key_refused"
 	kindNoToken           = "no_token"
 	kindNoSuchPullRequest = "no_such_pull_request"
+	kindTooManySubIssues  = "too_many_sub_issues"
+	kindTooManyBlockers   = "too_many_blockers"
 	kindRateLimited       = "rate_limited"
 	kindTokenRefused      = "token_refused"
 	kindRefused           = "refused"
@@ -56,6 +58,10 @@ func wireOf(err error) errorWire {
 		return errorWire{Kind: kindNoToken}
 	case errors.Is(err, github.ErrNoSuchPullRequest) && errors.As(err, &status):
 		return errorWire{Kind: kindNoSuchPullRequest, Method: status.Method, Path: status.Path, Code: status.Code}
+	case errors.Is(err, github.ErrTooManySubIssues):
+		return errorWire{Kind: kindTooManySubIssues}
+	case errors.Is(err, github.ErrTooManyBlockers):
+		return errorWire{Kind: kindTooManyBlockers}
 	case errors.As(err, &limited):
 		wire := errorWire{Kind: kindRateLimited, WaitMillis: limited.Wait.Milliseconds()}
 		if limited.Status != nil {
@@ -116,6 +122,10 @@ func (w errorWire) err() error {
 		return github.ErrNoToken
 	case kindNoSuchPullRequest:
 		return fmt.Errorf("%w: %w", github.ErrNoSuchPullRequest, statusOf())
+	case kindTooManySubIssues:
+		return github.ErrTooManySubIssues
+	case kindTooManyBlockers:
+		return github.ErrTooManyBlockers
 	case kindRateLimited:
 		return &github.RateLimitError{Wait: time.Duration(w.WaitMillis) * time.Millisecond, Status: statusOf()}
 	case kindTokenRefused:

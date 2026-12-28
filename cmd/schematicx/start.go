@@ -130,9 +130,9 @@ func triggerLabels(def factory.Definition) (factoryLabel, trigger string) {
 	return "", ""
 }
 
-// newPoller polls the config's repositories for issues labelled for the definition's factories, reading GitHub with
-// client. It trusts nobody until trustTokensLogin sets its Trust.
-func newPoller(client *github.Client, opts startOptions, cfg config.Config, def *definition.Holder, s *sqlite.Store,
+// newPoller polls the config's repositories for issues labelled for the definition's factories, reading them with
+// issues. It trusts nobody until trustTokensLogin sets its Trust.
+func newPoller(issues github.IssueClient, opts startOptions, cfg config.Config, def *definition.Holder, s *sqlite.Store,
 	logger *slog.Logger,
 ) *workitem.Poller {
 	repos := make([]string, 0, len(cfg.Repos))
@@ -140,7 +140,7 @@ func newPoller(client *github.Client, opts startOptions, cfg config.Config, def 
 		repos = append(repos, r.GitHub)
 	}
 	return &workitem.Poller{
-		Tracker:    github.IssueTracker{Client: client},
+		Tracker:    github.IssueTracker{Client: issues},
 		Store:      s,
 		Definition: def,
 		Repos:      repos,
@@ -441,7 +441,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("stop the gateway", "err", err)
 		}
 	}()
-	tracker := github.IssueTracker{Client: client}
+	tracker := github.IssueTracker{Client: throughGateway}
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
@@ -455,7 +455,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	poller := newPoller(client, opts, cfg, def, s, logger)
+	poller := newPoller(throughGateway, opts, cfg, def, s, logger)
 	poller.Created = events.Changed
 	poller.Paused = func() bool {
 		_, paused := engine.Paused()
