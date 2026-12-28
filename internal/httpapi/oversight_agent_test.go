@@ -13,37 +13,37 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
-// installClaude makes runner's claude a fake that runs script after fakeclaude's header.
-func installClaude(t *testing.T, runner *run.Runner, script string) {
+// installClaude makes eng's claude a fake that runs script after fakeclaude's header.
+func installClaude(t *testing.T, eng *engine.Engine, script string) {
 	t.Helper()
-	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
+	eng.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, eng.ClaudeCommand, "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
 }
 
-// newOversightRunServer serves gizmo's G-1 at implement, whose agent may ask the person, through a runner set up to
+// newOversightRunServer serves gizmo's G-1 at implement, whose agent may ask the person, through an engine set up to
 // run it, and returns a client holding the owner's session.
-func newOversightRunServer(t *testing.T) (c oauthClient, runner *run.Runner) {
+func newOversightRunServer(t *testing.T) (c oauthClient, eng *engine.Engine) {
 	t.Helper()
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 	}})
 	f := newServerWith(t, workItems)
-	runner, _ = newStreamRunnerOf(t, f, factory.Station{
+	eng, _ = newStreamEngineOf(t, f, factory.Station{
 		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
 		Prompt: "Build it.", Tools: []factory.Tool{{Name: "ask_person"}},
 	})
-	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner
+	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, eng
 }
 
-func runOnce(t *testing.T, runner *run.Runner) {
+func runOnce(t *testing.T, eng *engine.Engine) {
 	t.Helper()
-	if err := runner.RunOnce(t.Context()); err != nil {
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 }
@@ -71,28 +71,28 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 
 	// Given G-1 whose agent implement 1 asked the person, a claude that records the prompt it resumes with, and a
 	// connection named "My laptop" given reply
-	c, runner := newOversightRunServer(t)
-	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
+	c, eng := newOversightRunServer(t)
+	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	promptFile := filepath.Join(t.TempDir(), "prompt")
-	installClaude(t, runner, "if [ -z \"$resume\" ]; then sed -n 1p '"+stream+"'; "+
+	installClaude(t, eng, "if [ -z \"$resume\" ]; then sed -n 1p '"+stream+"'; "+
 		"tool ask_person '{\"question\":\"Which label?\"}'; sed -n 3p '"+stream+"'; exit 0; fi\n"+
 		"printf '%s' \"$prompt\" > '"+promptFile+"'\nfinish_ok\ncat '"+stream+"'")
-	runOnce(t, runner)
+	runOnce(t, eng)
 	if status := latestRun(t, c.f).Status; status != factory.RunWaiting {
 		t.Fatalf("G-1's run is %s, want waiting", status)
 	}
 	token := c.connectWith([]string{"reply"})
 
-	// When it replies "Use Save." and the runner runs again
+	// When it replies "Use Save." and the engine runs again
 	result := c.callWith(token, "reply",
 		`{"ref":"G-1","station":"implement","number":1,"text":"Use Save.","reason":"The agent asked which label"}`)
 	if result.IsError {
 		t.Fatalf("reply = error %q", result.Content[0].Text)
 	}
-	runOnce(t, runner)
+	runOnce(t, eng)
 
 	// Then the reply is answered as accepted, the agent resumed with it and finished, and G-1's history records the
 	// reply with the reason
@@ -145,15 +145,15 @@ func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetri
 	t.Parallel()
 
 	// Given G-1 whose agent is running in its worktree, and a connection named "My laptop" given stop_run and retry
-	c, runner := newOversightRunServer(t)
+	c, eng := newOversightRunServer(t)
 	started := filepath.Join(t.TempDir(), "started")
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
-	installClaude(t, runner, "echo started > '"+started+"'\nexec sleep 60")
+	installClaude(t, eng, "echo started > '"+started+"'\nexec sleep 60")
 	token := c.connectWith([]string{"stop_run", "retry"})
 	ran := make(chan error, 1)
-	go func() { ran <- runner.RunOnce(t.Context()) }()
+	go func() { ran <- eng.RunOnce(t.Context()) }()
 	if _, err := os.ReadFile(started); err != nil {
 		t.Fatalf("wait for claude to start: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetri
 	if want := "stopped via My laptop: It loops on one test"; r.Status != factory.RunFailed || r.FailureReason != want {
 		t.Errorf("G-1's run = %s %q, want failed %q", r.Status, r.FailureReason, want)
 	}
-	if _, err := os.Stat(filepath.Join(runner.Home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(eng.Home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("G-1's worktree: stat err = %v, want it gone", err)
 	}
 	wantHistory := []string{"via My laptop: stopped run — It loops on one test"}
@@ -189,15 +189,15 @@ func TestStopRunTool_RefusesARunThatFinishedBeforeItsProcessExitedAndRecordsNoth
 	t.Parallel()
 
 	// Given G-1 whose agent has called finish and is still running, and a connection given stop_run
-	c, runner := newOversightRunServer(t)
+	c, eng := newOversightRunServer(t)
 	started := filepath.Join(t.TempDir(), "started")
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
-	installClaude(t, runner, "finish_ok\necho started > '"+started+"'\nexec sleep 60")
+	installClaude(t, eng, "finish_ok\necho started > '"+started+"'\nexec sleep 60")
 	token := c.connectWith([]string{"stop_run"})
 	ran := make(chan error, 1)
-	go func() { ran <- runner.RunOnce(t.Context()) }()
+	go func() { ran <- eng.RunOnce(t.Context()) }()
 	if _, err := os.ReadFile(started); err != nil {
 		t.Fatalf("wait for claude to start: %v", err)
 	}

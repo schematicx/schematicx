@@ -11,9 +11,9 @@ import (
 
 	"github.com/schematicx/schematicx/internal/activity"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -38,46 +38,46 @@ type Store interface {
 	RunningAgents(ctx context.Context, active []int64) (int, error)
 }
 
-// Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
-// grants review rounds, accepts PR heads as reviewed, and pauses and resumes the factory; *run.Runner is one.
+// Engine retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
+// grants review rounds, accepts PR heads as reviewed, and pauses and resumes the factory; *engine.Engine is one.
 // Each method that takes a history adds it, when not nil, to the work item's history in the same change as its action.
-type Runner interface {
+type Engine interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
-	// run.ErrNotRetryable, and an unknown work item an error wrapping sqlite.ErrNotFound.
+	// engine.ErrNotRetryable, and an unknown work item an error wrapping sqlite.ErrNotFound.
 	Retry(ctx context.Context, letter string, number int, note string, history *factory.HistoryEntry) error
 	// RefreshIssue rereads a work item's issue from GitHub and stores it for its next run, reporting whether it
-	// changed. It answers run.ErrNoIssue, run.ErrIssueUnreadable or sqlite.ErrNotFound when it cannot.
+	// changed. It answers engine.ErrNoIssue, engine.ErrIssueUnreadable or sqlite.ErrNotFound when it cannot.
 	RefreshIssue(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (bool, error)
 	// Reply hands text to agent agentNumber at station of a work item as the person's reply. An agent that is not
-	// waiting answers run.ErrNotWaiting, and an unknown work item or agent an error wrapping sqlite.ErrNotFound.
+	// waiting answers engine.ErrNotWaiting, and an unknown work item or agent an error wrapping sqlite.ErrNotFound.
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
 		history *factory.HistoryEntry) error
 	// StopRun stops a running run and waits until it has ended as failed with reason; a run that is not running
-	// answers run.ErrNotRunning.
+	// answers engine.ErrNotRunning.
 	StopRun(ctx context.Context, runID int64, reason string, history *factory.HistoryEntry) error
 	// EndWorkItem moves a work item to End with summary as its last run's, only when GitHub says its PR is merged or
-	// its issue closed, and answers those grounds. It answers a *run.NotEndableError when neither holds, a
-	// *run.LiveRunError while a run has not ended, and an error wrapping sqlite.ErrNotFound for an unknown work item.
+	// its issue closed, and answers those grounds. It answers a *engine.NotEndableError when neither holds, a
+	// *engine.LiveRunError while a run has not ended, and an error wrapping sqlite.ErrNotFound for an unknown work item.
 	EndWorkItem(ctx context.Context, letter string, number int, summary string,
 		history *factory.HistoryEntry) (string, error)
 	// GrantReviewRound gives a work item whose latest main-line run failed at a station's max_visits one more visit
 	// there and retries it, answering the station; station, when not empty, must be it. Any other work item answers a
-	// *run.NotAtLimitError, and an unknown one an error wrapping sqlite.ErrNotFound.
+	// *engine.NotAtLimitError, and an unknown one an error wrapping sqlite.ErrNotFound.
 	GrantReviewRound(ctx context.Context, letter string, number int, station string,
 		history *factory.HistoryEntry) (string, error)
 	// AcceptHead moves a work item's latest passing review to its PR's current head when GitHub says both heads have
-	// the same tree. Any other work item answers a *run.NotAcceptedError, and an unknown one an error wrapping
+	// the same tree. Any other work item answers a *engine.NotAcceptedError, and an unknown one an error wrapping
 	// sqlite.ErrNotFound.
-	AcceptHead(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (run.AcceptedHead,
+	AcceptHead(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (engine.AcceptedHead,
 		error)
 	// Pause holds the factory's queued work from at on, for reason given by connection, while running agents finish; a
-	// paused factory answers run.ErrAlreadyPaused.
+	// paused factory answers engine.ErrAlreadyPaused.
 	Pause(ctx context.Context, at time.Time, connection, reason string) error
 	// Resume ends the pause at at, for reason given by connection, so held work starts, and returns the pause it ended; a
-	// factory that is not paused answers run.ErrNotPaused.
-	Resume(ctx context.Context, at time.Time, connection, reason string) (run.Pause, error)
+	// factory that is not paused answers engine.ErrNotPaused.
+	Resume(ctx context.Context, at time.Time, connection, reason string) (engine.Pause, error)
 	// Paused answers the factory's pause and true while it is paused.
-	Paused() (run.Pause, bool)
+	Paused() (engine.Pause, bool)
 	// ActiveRuns answers the runs whose agent's turn has not exited, also after it parked or ended its run.
 	ActiveRuns() []int64
 }
@@ -96,7 +96,7 @@ type Tool struct {
 	InputSchema json.RawMessage
 	// Writes is whether the tool changes the factory rather than only reading it.
 	Writes bool
-	call   func(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, error)
+	call   func(ctx context.Context, o *Oversight, args json.RawMessage) (engine.ToolResult, error)
 	write  writeCall
 }
 
@@ -158,19 +158,19 @@ func Grantable(name string) bool {
 	return i >= 0 && catalogue[i].Available()
 }
 
-// Oversight answers the factory tools from the store, the definition, GitHub and the runner.
+// Oversight answers the factory tools from the store, the definition, GitHub and the engine.
 type Oversight struct {
 	workItems  Store
 	definition *definition.Holder
 	pulls      Pulls
-	runner     Runner
+	engine     Engine
 	now        func() time.Time
 }
 
 // New returns the factory tools reading work items from workItems, factories from def and pull requests from pulls,
-// and retrying through runner; a nil pulls is GitHub that cannot be read. now stamps history entries.
-func New(workItems Store, def *definition.Holder, pulls Pulls, runner Runner, now func() time.Time) *Oversight {
-	return &Oversight{workItems: workItems, definition: def, pulls: pulls, runner: runner, now: now}
+// and retrying through engine; a nil pulls is GitHub that cannot be read. now stamps history entries.
+func New(workItems Store, def *definition.Holder, pulls Pulls, engine Engine, now func() time.Time) *Oversight {
+	return &Oversight{workItems: workItems, definition: def, pulls: pulls, engine: engine, now: now}
 }
 
 // ToolSet is the factory tools one connection was given.
@@ -186,11 +186,11 @@ func (o *Oversight) For(connection string, granted []string) ToolSet {
 }
 
 // List returns the granted tools.
-func (s ToolSet) List() []run.ToolInfo {
-	var infos []run.ToolInfo
+func (s ToolSet) List() []engine.ToolInfo {
+	var infos []engine.ToolInfo
 	for _, t := range catalogue {
 		if t.Available() && slices.Contains(s.granted, t.Name) {
-			infos = append(infos, run.ToolInfo{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+			infos = append(infos, engine.ToolInfo{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
 		}
 	}
 	return infos
@@ -198,10 +198,10 @@ func (s ToolSet) List() []run.ToolInfo {
 
 // Call runs the tool name with args. A tool the connection was not given, known or not, answers an error result; the
 // error is only a failing store.
-func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (run.ToolResult, error) {
+func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (engine.ToolResult, error) {
 	i := slices.IndexFunc(catalogue, func(t Tool) bool { return t.Name == name })
 	if i < 0 || !catalogue[i].Available() || !slices.Contains(s.granted, name) {
-		return run.ToolResult{Text: fmt.Sprintf("This connection was not given the tool %s.", name), IsError: true}, nil
+		return engine.ToolResult{Text: fmt.Sprintf("This connection was not given the tool %s.", name), IsError: true}, nil
 	}
 	if t := catalogue[i]; t.write != nil {
 		return s.callWrite(ctx, t, args)

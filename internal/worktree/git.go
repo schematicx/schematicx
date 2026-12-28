@@ -1,10 +1,9 @@
-// Package worktree runs git in a clone and names and finds the branches of its work items.
+// Package worktree runs git in a clone and finds the branches in it.
 package worktree
 
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -40,17 +39,4 @@ func GitStdout(ctx context.Context, dir string, limit time.Duration, args ...str
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil
-}
-
-// FirstLine is the first non-blank line of a command's output, or err's own text when the output has none.
-func FirstLine(output string, err error) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(output), "\n")
-	if line = strings.TrimSpace(line); line != "" {
-		return line
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.String()
-	}
-	return err.Error()
 }

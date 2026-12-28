@@ -21,12 +21,12 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	agentrun "github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
-	agentrun "github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -166,7 +166,7 @@ func trustTokensLogin(ctx context.Context, client *github.Client, listed []strin
 	return github.NewTokenTrust(ctx, client, listed)
 }
 
-// laterTrust is the poller's trust once trustTokensLogin has made it, trusting nobody until then. It lets the runner
+// laterTrust is the poller's trust once trustTokensLogin has made it, trusting nobody until then. It lets the engine
 // start while the token's login is still being read.
 type laterTrust struct {
 	trust atomic.Pointer[github.Trust]
@@ -383,7 +383,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	tracker := github.IssueTracker{Client: client}
-	runner := &agentrun.Runner{
+	engine := &agentrun.Engine{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client, Remote: gitremote.Git{}, Trust: trust,
@@ -391,7 +391,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 	}
-	if err := runner.Recover(ctx); err != nil {
+	if err := engine.Recover(ctx); err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -399,13 +399,13 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	poller := newPoller(client, opts, cfg, def, s, logger)
 	poller.Created = events.Changed
 	poller.Paused = func() bool {
-		_, paused := runner.Paused()
+		_, paused := engine.Paused()
 		return paused
 	}
-	poller.Admit = runner.Admit
+	poller.Admit = engine.Admit
 	poller.ProblemChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {
-		if err := runner.CheckWaits(ctx); err != nil && ctx.Err() == nil {
+		if err := engine.CheckWaits(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("check waits", "err", err)
 		}
 	}
@@ -416,7 +416,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-			workItems, runner, runner, runner),
+			workItems, engine, engine, engine),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Requests end with ctx, so open event streams do not hold Shutdown until its timeout.
@@ -424,8 +424,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	// Deferred first so it runs last: the poller's CheckWaits and the runner both start measures.
-	defer runner.WaitMeasures()
+	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures.
+	defer engine.WaitMeasures()
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
 	refused := make(chan error, 1)
@@ -478,7 +478,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	ran := make(chan struct{})
 	go func() {
 		defer close(ran)
-		runner.Run(runCtx)
+		engine.Run(runCtx)
 	}()
 	defer func() {
 		stopRunning()
@@ -487,7 +487,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	measured := make(chan struct{})
 	go func() {
 		defer close(measured)
-		runner.MeasureUnmeasured(runCtx)
+		engine.MeasureUnmeasured(runCtx)
 	}()
 	defer func() {
 		stopRunning()

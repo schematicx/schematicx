@@ -23,7 +23,7 @@ func (g *countingGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // withPRReviews is G-1 with PR #12 and, unless reviews is nil, reviews stored as its reviewers, served by a router
-// whose work items and runner both read a counting fake GitHub.
+// whose work items and engine both read a counting fake GitHub.
 func withPRReviews(t *testing.T, reviews []factory.PullRequestReview) (fixture, *countingGitHub) {
 	t.Helper()
 	gh := &countingGitHub{}
@@ -33,7 +33,7 @@ func withPRReviews(t *testing.T, reviews []factory.PullRequestReview) (fixture, 
 	workItems := testWorkItems
 	workItems.Pulls = pulls
 	f := newServerWith(t, workItems)
-	f.runner.Pulls = pulls
+	f.engine.Pulls = pulls
 	runID := insertRunningRun(t, f)
 	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatalf("set PR: %v", err)

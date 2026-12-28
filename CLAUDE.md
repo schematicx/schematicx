@@ -2,7 +2,7 @@
 
 Conventions for this repo. Agents and people follow them in every change.
 
-**Check command:** `make check`. It runs, in order: `scripts/no-local-paths.sh`, the client's `npm ci` and build into `web/dist` (which `web/embed.go` embeds, so it comes before every Go step), `golangci-lint fmt --diff`, `golangci-lint run`, `sqlc diff`, `go test -race -shuffle=on ./...`, `schematicx check` on the examples, then `make check-web`: `web/`'s types, vitest and oxlint, then `web/pixel-diff`'s tests, the compare of the client against `design/refs/app.html` (`web/pixel-diff/check-design.mjs`, which fails when a state is above its mismatch limit) and then the accessibility check (`web/pixel-diff/check-a11y.mjs`, which runs axe on every state in dark and light and fails on a serious or critical violation). Both run their states on several pages at once, one per core by default, or `--workers <n>`; their results keep one worker's order. So issues no longer need a separate "Done when" line for either. Both need `web/node_modules`, `web/pixel-diff/node_modules`, and the same Chromium for playwright-core, installed with `cd web/pixel-diff && npx playwright-core install --with-deps chromium` (as `.github/workflows/ci.yml` does) or found through `PLAYWRIGHT_BROWSERS_PATH`. When either cannot run, it is a failure, not a skip. `PIXEL_DIFF_ALLOW_SKIP=1` lets both skip loudly instead; it is for a person's own machine only, never CI or the factory. Last, `web/e2e` (after the client build, which the binary embeds) opens every page against the real binary with @playwright/test, under a 60 s limit that does not count the build, on the same Chromium and with the same `PIXEL_DIFF_ALLOW_SKIP` rule; `web/e2e/README.md` has its rules. A change is done when `make check` passes; CI runs the same command.
+**Check command:** `make check`. It runs three targets, each of which also works alone from a clean checkout and does its own setup (the client's `npm ci` and build into `web/dist`, which `web/embed.go` embeds; `web/pixel-diff`'s `npm ci` and `node warm.mjs`). `make check-go` runs `scripts/no-local-paths.sh` (before the client build), `golangci-lint fmt --diff`, `golangci-lint run`, `sqlc diff`, `go test -race -shuffle=on ./...` and `schematicx check` on the examples. `make check-web` runs `web/`'s types, vitest and oxlint, `web/pixel-diff`'s tests and cache check (`check-web-unit`), then `web/e2e` (`check-web-e2e`). `make check-design` runs the compare of the client against `design/refs/app.html` (`web/pixel-diff/check-design.mjs`, which fails when a state is above its mismatch limit) and then the accessibility check (`web/pixel-diff/check-a11y.mjs`, which runs axe on every state in dark and light and fails on a serious or critical violation). `make check` runs every step once, in the order check-go, check-web-unit, check-design, check-web-e2e, and stops at the first failure; CI runs the three targets as parallel jobs, gated by a `check` job. Both run their states on several pages at once, one per core by default, or `--workers <n>`; their results keep one worker's order. So issues no longer need a separate "Done when" line for either. Both need `web/node_modules`, `web/pixel-diff/node_modules`, and the same Chromium for playwright-core, installed with `cd web/pixel-diff && npx playwright-core install --with-deps chromium` (as `.github/workflows/ci.yml` does) or found through `PLAYWRIGHT_BROWSERS_PATH`. When either cannot run, it is a failure, not a skip. `PIXEL_DIFF_ALLOW_SKIP=1` lets both skip loudly instead; it is for a person's own machine only, never CI or the factory. `web/e2e` (after the client build, which the binary embeds) opens every page against the real binary with @playwright/test, under a 60 s limit that does not count the build, on the same Chromium and with the same `PIXEL_DIFF_ALLOW_SKIP` rule; `web/e2e/README.md` has its rules. A change is done when `make check` passes.
 
 **Design:** `design/refs/app.html` is the one design reference. It is the design app: the old client's fixture app plus Go's own screens, with its source in `design/src`, rebuilt with `cd design && npm run build` (commit the rebuilt file with the source). Its states are described in `web/pixel-diff/states/app.mjs`, each as a scene and the steps that reach it; `design/README.md` and `web/pixel-diff/README.md` say more.
 
@@ -15,17 +15,28 @@ Conventions for this repo. Agents and people follow them in every change.
 ```
 cmd/schematicx/        main: flags, wiring, start
 internal/workitem/     finding new work items, scheduling them and setting their ticket state; the types are in internal/factory
-internal/run/          carrying out agent runs, turns and their end state; the run and entry types are in internal/factory
+internal/engine/       carrying out agent runs, turns and their end state; the run and entry types are in internal/factory
 internal/runner/       the working folders of agent runs (worktrees, temporary folders, ending what is left in them) and starting the agents' programs in them; knows no station, database or GitHub
 internal/agentcli/     the agents' programs' (claude, codex) arguments and output, used by internal/runner to start them
 internal/worktree/     git worktrees and branches of a clone
 internal/process/      process groups killed whole, and killing every process working in a folder
-internal/factory/      what a factory, a station, a work item and a run are; imports nothing from this repo
+internal/factory/      what a factory, a station, a work item and a run are, and a work item's branch names; imports nothing from this repo
+internal/commandoutput/ the first line of a command's output or error, for messages
+internal/gitremote/    git calls that reach origin (push, fetch, origin's default branch and branches); the gateway's git side
+internal/github/       GitHub's HTTP API: pull requests, checks, issues, logins
 internal/definition/   reading the factory definition
 internal/sqlite/       SQLite: open, migrate, the SQL migrations and queries, the Go sqlc generates, transactions
 internal/httpapi/      HTTP handlers and the event stream; no business rules
 web/                   the React client, built into the binary with `embed`
 ```
+
+**Engine, runner and gateway:** the code is split along three future programs, and a new feature belongs to one of them.
+
+- The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, the runner's `Folders` and `Agents` for folders and agents.
+- The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
+- The gateway (`internal/gitremote`, `internal/github`) holds the keys: it is the only place git or HTTP reaches GitHub.
+
+`.golangci.yml`'s depguard rules enforce the line; a change that needs to cross it adds to an interface, not an import.
 
 Packages are named after what they're about, not after a layer: no `utils`, `common`, `models` or `services`. Business rules live in the domain packages; `httpapi` and `sqlite` translate.
 
@@ -44,7 +55,7 @@ Packages are named after what they're about, not after a layer: no `utils`, `com
 - Each test is Given / When / Then, written as three comment lines, and named after the behaviour: `TestStartRun_RefusesWhenTheStationIsBusy`.
 - Tests that touch the database use a real SQLite file in `t.TempDir()`, migrated by the real migrations. No mocked database. They get it from `internal/sqlite/sqlitetest` (`Path` or `Open`): a copy of one file migrated once per test program. `internal/sqlite`'s own tests use its in-package `openMigrated`. Only tests about opening or migrating a database run the migrations themselves.
 - HTTP handlers are tested through `httptest` against the real router.
-- `claude -p` is replaced in tests by a script that prints a recorded result, set through `Runner.ClaudeCommand`, which the binary leaves empty to find `claude` on `PATH`.
+- `claude -p` is replaced in tests by a script that prints a recorded result, set through `Engine.ClaudeCommand`, which the binary leaves empty to find `claude` on `PATH`.
 - Table tests where cases share one shape; separate tests where they don't.
 
 **Linting:** golangci-lint v2 with `.golangci.yml`: the default linters (errcheck, govet, ineffassign, staticcheck, unused) plus `errorlint`, `bodyclose`, `noctx`, `sqlclosecheck`, `rowserrcheck`, `nilerr`, `misspell`, `revive` (exported names documented). Formatting with `gofumpt` and `goimports` through `golangci-lint fmt`. No `//nolint` without a reason after it.

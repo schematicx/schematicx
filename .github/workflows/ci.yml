@@ -1,4 +1,5 @@
-# Runs `make check`, the same command people and the factory run, and govulncheck, on every PR and push to main.
+# Runs make check's three targets, the same ones people and the factory run, as parallel jobs on every PR and push to
+# main; the `check` job gathers them, since the rules for main require a status named check. Also runs govulncheck.
 # On PRs, dependency-review also fails a PR that adds a vulnerable or disallowed-licence dependency.
 # The Go tools are set up only once go.mod exists; until then the check has no Go steps.
 name: CI
@@ -11,9 +12,9 @@ on:
 permissions:
   contents: read
 
+# arm64 like the build agents: Chromium on x86_64 antialiases text differently, so the design compare disagreed.
 jobs:
-  check:
-    # arm64 like the build agents: Chromium on x86_64 antialiases text differently, so the design compare disagreed.
+  check-go:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
@@ -38,7 +39,8 @@ jobs:
         with:
           node-version: 24
 
-      # Age check for npm and Go versions the PR adds; it needs the network and the base branch, so it stays out of make check.
+      # Age check for npm and Go versions the PR adds; it needs the network and the base branch, so it stays out of
+      # make check. It runs in this job only, so once per PR.
       - name: Dependency cooldown
         if: github.event_name == 'pull_request'
         run: |
@@ -46,10 +48,68 @@ jobs:
           node scripts/dependency-age.mjs npm origin/${{ github.base_ref }}
           node scripts/dependency-age.mjs go origin/${{ github.base_ref }}
 
-      # pixel-diff's tests drive a real Chromium; without one they skip.
+      - run: make check-go
+
+  check-web:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # web/e2e/run.mjs builds the binary with go build.
+      - if: hashFiles('go.mod') != ''
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # web/e2e drives a real Chromium and fails without one; pixel-diff's tests skip without it.
       - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
 
-      - run: make check
+      - run: make check-web
+
+      # The e2e suite keeps a trace.zip of each failing test; open it with npx playwright show-trace.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-traces
+          path: |
+            web/e2e/test-results
+            web/e2e/playwright-report
+          if-no-files-found: ignore
+
+  check-design:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - run: cd web/pixel-diff && npm ci --no-audit --no-fund && npx playwright-core install --with-deps chromium
+
+      - run: make check-design
+
+  # The status the rules for main require. A skipped or cancelled job counts as a failure, so check never passes
+  # without all three.
+  check:
+    needs: [check-go, check-web, check-design]
+    if: always()
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Every check job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              exit 1
+            fi
+          done
 
   dependency-review:
     if: github.event_name == 'pull_request'

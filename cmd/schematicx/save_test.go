@@ -21,11 +21,11 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	agentrun "github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
-	agentrun "github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -86,10 +86,10 @@ func savingServer(t *testing.T) (*httptest.Server, string, *workitem.Poller, *ht
 	server := httptest.NewUnstartedServer(nil)
 	listen := server.Listener.Addr().String()
 	events := &agentrun.Events{}
-	runner := &agentrun.Runner{Store: s, Definition: def, Logger: logger, Now: time.Now, Events: events, Listen: listen}
+	engine := &agentrun.Engine{Store: s, Definition: def, Logger: logger, Now: time.Now, Events: events, Listen: listen}
 	workItems := workItemsSettings(config.Config{Definition: dir, Repos: []config.Repo{{GitHub: repos[0]}}}, def)
 	workItems.Editor = factoryedit.New(dir, repos, nil, nil, t.TempDir(), nil)
-	server.Config.Handler = httpapi.New(logger, s, events, listen, 90, time.Now, workItems, runner, runner, runner)
+	server.Config.Handler = httpapi.New(logger, s, events, listen, 90, time.Now, workItems, engine, engine, engine)
 	server.Start()
 	t.Cleanup(server.Close)
 	return server, dir, poller, signInCookie(t, server.URL, token)

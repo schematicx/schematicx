@@ -323,7 +323,7 @@ func parkRunWithEntry(ctx context.Context, q *Queries, runID int64, question fac
 }
 
 // ReplyToRun stores text as the reply to the latest run of agent agentNumber at station of the work item letter-number,
-// pending for the runner, and appends the reply entry, in one transaction, returning the entry's seq and whether the
+// pending for the engine, and appends the reply entry, in one transaction, returning the entry's seq and whether the
 // agent is a spawned one. A run that is not waiting, or whose reply is already pending, answers factory.ErrStatusDiffers;
 // an unknown work item or agent answers ErrNotFound. history, when not nil, is added to the work item's history in the
 // same transaction.

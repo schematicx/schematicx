@@ -19,11 +19,11 @@ import (
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/connection"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/web"
@@ -37,7 +37,7 @@ const maxSignInBody = 4 << 10
 type api struct {
 	logger    *slog.Logger
 	store     *sqlite.Store
-	events    *run.Events
+	events    *engine.Events
 	guard     *access.Guard
 	throttle  *access.Throttle
 	idleDays  int
@@ -53,15 +53,15 @@ type api struct {
 	pingEvery time.Duration
 }
 
-// Retrier runs a failed work item again and rereads a work item's issue; *run.Runner is one. The factory tools retry
+// Retrier runs a failed work item again and rereads a work item's issue; *engine.Engine is one. The factory tools retry
 // and refresh_issue go through it too.
 type Retrier interface {
-	oversight.Runner
+	oversight.Engine
 }
 
-// Replier hands the person's reply to an agent waiting for one; *run.Runner is one.
+// Replier hands the person's reply to an agent waiting for one; *engine.Engine is one.
 type Replier interface {
-	// Reply answers run.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
+	// Reply answers engine.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
 	// sqlite.ErrNotFound for an unknown work item or agent. history, when not nil, is added to the work item's history.
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
 		history *factory.HistoryEntry) error
@@ -111,13 +111,13 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside
 // sessions, with its tools from mcpTools. The factory's own MCP endpoint is at /mcp, signed in to with OAuth under
 // /oauth/ and /.well-known/, with the factory tools of workItems.Definition and s.
-func New(logger *slog.Logger, s *sqlite.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
+func New(logger *slog.Logger, s *sqlite.Store, events *engine.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 ) http.Handler {
 	return newHandler(logger, s, events, listen, idleDays, now, workItems, retrier, replier, mcpTools, defaultPingEvery)
 }
 
-func newHandler(logger *slog.Logger, s *sqlite.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
+func newHandler(logger *slog.Logger, s *sqlite.Store, events *engine.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools, pingEvery time.Duration,
 ) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
@@ -291,7 +291,7 @@ type workItemWire struct {
 	PullRequests []pullRequestWire `json:"pullRequests,omitempty"`
 	// AskingStation is the station of a spawned agent waiting for the person's reply while the work item runs on.
 	AskingStation string `json:"askingStation,omitempty"`
-	// Replied is set while the latest run waits with a reply of the person the runner has not resumed it on yet.
+	// Replied is set while the latest run waits with a reply of the person the engine has not resumed it on yet.
 	Replied bool `json:"replied,omitempty"`
 	// FailReason is why the latest run failed, absent unless the work item failed.
 	FailReason string `json:"failReason,omitempty"`
@@ -696,7 +696,7 @@ func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
-	case errors.Is(err, run.ErrNotRetryable):
+	case errors.Is(err, engine.ErrNotRetryable):
 		a.writeError(w, r, http.StatusConflict, "only a failed work item can be retried")
 	case err != nil:
 		a.internalError(w, r, err)
@@ -713,7 +713,7 @@ const maxReplyBody = maxReplyRunes*12 + 1<<10
 
 // replyToAgent handles POST /api/work-items/{id}/agents/{station}/{number}/reply with the body {"text": "…"}: it
 // stores the person's reply to the agent waiting for one, which the run's reply entry and the event stream then show,
-// and answers 202; the runner resumes the agent with it once a working slot is free. A text that is missing, blank or
+// and answers 202; the engine resumes the agent with it once a working slot is free. A text that is missing, blank or
 // over 20,000 characters, or a malformed body, answers 400; an agent not waiting for a reply answers 409; an unknown
 // work item or agent answers 404.
 func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
@@ -740,7 +740,7 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such agent")
-	case errors.Is(err, run.ErrNotWaiting):
+	case errors.Is(err, engine.ErrNotWaiting):
 		a.writeError(w, r, http.StatusConflict, "not waiting for a reply")
 	case err != nil:
 		a.internalError(w, r, err)

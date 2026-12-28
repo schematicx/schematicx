@@ -52,8 +52,8 @@ func TestAdd_GivesUpAtItsTimeLimitWhileAnotherRunHoldsTheClone(t *testing.T) {
 	defer cancel()
 
 	// When the run adds its worktree
-	noFetch := func(context.Context, string) (string, error) { return "", nil }
-	_, err := Add(ctx, clone, "schematicx/G-2-another", filepath.Join(t.TempDir(), "G-2"), false, noFetch)
+	noOrigin := func(context.Context, string) (string, error) { return "", nil }
+	_, err := Add(ctx, clone, "schematicx/G-2-another", filepath.Join(t.TempDir(), "G-2"), false, noOrigin, noOrigin)
 
 	// Then it gives up waiting, saying the clone was busy and the time limit passed
 	if !errors.Is(err, ErrCloneBusy) || !errors.Is(err, errTestLimit) {

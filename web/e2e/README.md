@@ -19,7 +19,7 @@ client's unit tests, the design compare or the Go tests.
   connections, so it checks that hidden tabs hold none of them and a front tab's pages still load.
 - **No GitHub, no agents.** The engine runs with `GITHUB_TOKEN=not-a-real-token`, a closed local port as
   `HTTPS_PROXY`/`HTTP_PROXY`, and a fake `claude` first on `PATH` that leaves a marker file; the run fails when the
-  marker exists. Seed only work items the runner never picks up: ended, failed waiting for Retry, or waiting for a
+  marker exists. Seed only work items the engine never picks up: ended, failed waiting for Retry, or waiting for a
   person.
 - **A title names its page.** Each title starts with the page (`Floor: Given …`), so a failure on CI names the page
   and, from the failed `expect`, what was expected on it.
@@ -39,7 +39,7 @@ client's unit tests, the design compare or the Go tests.
 
 ## Running it
 
-`make check` runs it after the client build. On its own, with `web/dist` built (`cd web && npm run build`):
+`make check-web-e2e` (part of `make check-web` and `make check`) runs it after the client build. On its own, with `web/dist` built (`cd web && npm run build`):
 
 ```sh
 cd web/e2e
@@ -60,4 +60,5 @@ cd web/e2e
 npx playwright show-trace test-results/<test>/trace.zip
 ```
 
-Uploading the traces from a failed CI run needs a change to `.github/workflows/ci.yml`, which is #732.
+When a Playwright smoke test fails on CI, the run's page lists an `e2e-traces` artifact under Artifacts. Download and
+extract it, then open a trace from the extracted folder with `npx playwright show-trace test-results/<test>/trace.zip`.

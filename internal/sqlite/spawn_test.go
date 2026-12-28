@@ -14,7 +14,7 @@ func TestSpawnRun_LeavesTheWorkItemsShownRunAndRetryOnItsMainLine(t *testing.T) 
 	// Given G-1 whose run failed and spawned a run that is queued
 	s := openRunStore(t)
 	failed := failedRun(t, s)
-	if _, _, err := s.SpawnRun(t.Context(), failed, "review", "Review it", "Check it.", admitted); err != nil {
+	if _, _, err := s.SpawnRun(t.Context(), failed, "review", "Review it", "Check it.", 0, admitted); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 
@@ -65,7 +65,7 @@ func TestSpawnRun_QueuesTheNextAgentAtTheStationOneLevelDeeperUntilStarted(t *te
 	}
 
 	// When it spawns a run at review and the spawn is started
-	runID, number, err := s.SpawnRun(t.Context(), parent, "review", "Review it", "Check it.", admitted)
+	runID, number, err := s.SpawnRun(t.Context(), parent, "review", "Review it", "Check it.", 0, admitted)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -107,7 +107,7 @@ func spawnerWithTwoSpawns(t *testing.T, s *Store) (spawner, first, second int64)
 	}
 	spawned := make([]int64, 2)
 	for i, title := range []string{"Review the label", "Review the docs"} {
-		id, _, err := s.SpawnRun(t.Context(), spawner, "review", title, "Check it.", admitted)
+		id, _, err := s.SpawnRun(t.Context(), spawner, "review", title, "Check it.", 0, admitted)
 		if err != nil {
 			t.Fatalf("spawn: %v", err)
 		}
@@ -287,7 +287,7 @@ func TestSpawnTally_CountsTheSpawnsOfEveryRunOfTheAgentButNotThoseOfItsSpawns(t 
 	}
 	spawn := func(parent int64, station string) int64 {
 		t.Helper()
-		id, _, err := s.SpawnRun(t.Context(), parent, station, "Look", "Look at it.", admitted)
+		id, _, err := s.SpawnRun(t.Context(), parent, station, "Look", "Look at it.", 0, admitted)
 		if err != nil {
 			t.Fatalf("spawn: %v", err)
 		}
@@ -360,7 +360,7 @@ func TestCountLiveSpawns_CountsRunningAndQueuedSpawnsOfTheLettersOpenWorkItemsBy
 	}
 	g1 := startMainRun(t, s, "G", 1)
 	spawnRunning(t, s, g1, "implement")
-	if _, _, err := s.SpawnRun(t.Context(), g1, "implement", "Implement it", "Do it.", admitted); err != nil {
+	if _, _, err := s.SpawnRun(t.Context(), g1, "implement", "Implement it", "Do it.", 0, admitted); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	spawnRunning(t, s, g1, "review")
@@ -397,7 +397,7 @@ func startMainRun(t *testing.T, s *Store, letter string, number int) int64 {
 
 func spawnRunning(t *testing.T, s *Store, parent int64, station string) int64 {
 	t.Helper()
-	id, _, err := s.SpawnRun(t.Context(), parent, station, "Do a part", "Do it.", admitted)
+	id, _, err := s.SpawnRun(t.Context(), parent, station, "Do a part", "Do it.", 0, admitted)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -405,4 +405,80 @@ func spawnRunning(t *testing.T, s *Store, parent int64, station string) int64 {
 		t.Fatalf("start spawn: %v", err)
 	}
 	return id
+}
+
+func TestListSpawns_ReturnsTheSubissueEachSpawnBuilds(t *testing.T) {
+	// Given G-1's running agent that spawned implement for sub-issue #8 and a review for none
+	s := openRunStore(t)
+	parent, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	implement, _, err := s.SpawnRun(t.Context(), parent, "implement", "Build #8", "Do it.", 8, admitted)
+	if err != nil {
+		t.Fatalf("spawn implement: %v", err)
+	}
+	review, _, err := s.SpawnRun(t.Context(), parent, "review", "Review it", "Check it.", 0, admitted)
+	if err != nil {
+		t.Fatalf("spawn review: %v", err)
+	}
+
+	// When listing the agent's spawns
+	spawns, err := s.ListSpawns(t.Context(), parent)
+	if err != nil {
+		t.Fatalf("list spawns: %v", err)
+	}
+
+	// Then the implement spawn names #8 and the review none
+	want := []factory.Spawn{
+		{RunID: implement, Station: "implement", Number: 2, Subissue: 8},
+		{RunID: review, Station: "review", Number: 1},
+	}
+	if diff := cmp.Diff(want, spawns); diff != "" {
+		t.Errorf("spawns (-want +got):\n%s", diff)
+	}
+}
+
+func TestCollectSpawns_NamesTheSubissueEachSpawnBuilt(t *testing.T) {
+	// Given a spawner parked on an implement spawn for sub-issue #8 and a review for none, both done
+	s := openRunStore(t)
+	spawner, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawned := make([]int64, 0, 2)
+	for _, sp := range []struct {
+		station  string
+		subissue int
+	}{{"implement", 8}, {"review", 0}} {
+		id, _, err := s.SpawnRun(t.Context(), spawner, sp.station, "Do "+sp.station, "Do it.", sp.subissue, admitted)
+		if err != nil {
+			t.Fatalf("spawn %s: %v", sp.station, err)
+		}
+		if err := s.StartQueuedSpawn(t.Context(), id, admitted); err != nil {
+			t.Fatalf("start spawn: %v", err)
+		}
+		spawned = append(spawned, id)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	for _, id := range spawned {
+		endSpawn(t, s, id, factory.RunDone, "", factory.Finish{Summary: "Done.", Short: "done"})
+	}
+
+	// When collecting the spawner's spawns
+	collected, err := s.CollectSpawns(t.Context(), spawner)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	// Then the implement result names #8 and the review result none
+	got := make([]int, 0, len(collected.Results))
+	for _, res := range collected.Results {
+		got = append(got, res.Subissue)
+	}
+	if diff := cmp.Diff([]int{8, 0}, got); diff != "" {
+		t.Errorf("subissues (-want +got):\n%s", diff)
+	}
 }

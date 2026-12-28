@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 const pauseDescription = "Pause the factory: agents already running finish, with the agents they spawn, but no " +
@@ -21,23 +21,23 @@ var pauseSchema = json.RawMessage(`{"type":"object","properties":{` + reasonSche
 
 func callPause(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Reason string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
 		return toolError("pause takes reason as a string: %v", err), nil
 	}
-	err := o.runner.Pause(ctx, history.At, history.Connection, history.Reason)
-	if errors.Is(err, run.ErrAlreadyPaused) {
-		if p, ok := o.runner.Paused(); ok {
+	err := o.engine.Pause(ctx, history.At, history.Connection, history.Reason)
+	if errors.Is(err, engine.ErrAlreadyPaused) {
+		if p, ok := o.engine.Paused(); ok {
 			return toolError("The factory is already paused since %s by %s: %s.", p.Since.UTC().Format(time.RFC3339),
 				p.Connection, p.Reason), nil
 		}
 		return toolError("The factory is already paused."), nil
 	}
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("pause: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("pause: %w", err)
 	}
 	return answer("pause", map[string]any{
 		"paused": true, "since": history.At.UTC().Format(time.RFC3339), "reason": history.Reason,
@@ -46,19 +46,19 @@ func callPause(ctx context.Context, o *Oversight, _ string, history *factory.His
 
 func callResume(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Reason string `json:"reason"`
 	}
 	if err := decodeArgs(args, &in); err != nil {
 		return toolError("resume takes reason as a string: %v", err), nil
 	}
-	p, err := o.runner.Resume(ctx, history.At, history.Connection, history.Reason)
-	if errors.Is(err, run.ErrNotPaused) {
+	p, err := o.engine.Resume(ctx, history.At, history.Connection, history.Reason)
+	if errors.Is(err, engine.ErrNotPaused) {
 		return toolError("The factory is not paused."), nil
 	}
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("resume: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("resume: %w", err)
 	}
 	return answer("resume", map[string]any{
 		"paused": false, "since": p.Since.UTC().Format(time.RFC3339), "reason": history.Reason,

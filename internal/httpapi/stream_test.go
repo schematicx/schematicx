@@ -13,9 +13,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -115,7 +115,7 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude, and a stream open on it
 	f := newServer(t)
-	runner, gate := newStreamRunnerOf(t, f,
+	eng, gate := newStreamEngineOf(t, f,
 		factory.Station{
 			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
@@ -134,7 +134,7 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 		}
 	}()
 	ran := make(chan error, 1)
-	go func() { ran <- runner.RunOnce(t.Context()) }()
+	go func() { ran <- eng.RunOnce(t.Context()) }()
 	ranErr := sync.OnceValue(func() error { return <-ran })
 	t.Cleanup(func() {
 		openGate(t, gate)
@@ -378,7 +378,7 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 
 	// When G-1 changes outside its run, and then its run publishes a waiting status
 	f.events.Changed("G-1")
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 1000, Status: factory.RunWaiting})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: 1000, Status: factory.RunWaiting})
 
 	// Then the stream's first event is that waiting status
 	got, ok := stream.next()

@@ -9,10 +9,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -24,9 +24,9 @@ type factoryStatusAnswer struct {
 	RunningAgents int     `json:"runningAgents"`
 }
 
-func factoryStatusOf(t *testing.T, s oversight.Store, runner oversight.Runner) factoryStatusAnswer {
+func factoryStatusOf(t *testing.T, s oversight.Store, eng oversight.Engine) factoryStatusAnswer {
 	t.Helper()
-	tools := oversight.New(s, gizmo, nil, runner, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(s, gizmo, nil, eng, time.Now).For("My laptop", []string{"factory_status"})
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
 	if err != nil || result.IsError {
 		t.Fatalf("factory_status = %+v, %v", result, err)
@@ -65,11 +65,11 @@ func startedRuns(t *testing.T, n int) (*sqlite.Store, []int64) {
 }
 
 func TestFactoryStatus_AnswersNotPausedWithoutPauseFields(t *testing.T) {
-	// Given a runner that is not paused
-	runner := &run.Runner{}
+	// Given an engine that is not paused
+	eng := &engine.Engine{}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, listed{}, runner)
+	got := factoryStatusOf(t, listed{}, eng)
 
 	// Then it answers paused false and no pause fields
 	if diff := cmp.Diff(factoryStatusAnswer{}, got); diff != "" {
@@ -78,14 +78,14 @@ func TestFactoryStatus_AnswersNotPausedWithoutPauseFields(t *testing.T) {
 }
 
 func TestFactoryStatus_AnswersThePausesSinceConnectionAndReason(t *testing.T) {
-	// Given a runner paused by ops for an update
-	runner := storedRunner(t)
-	if err := runner.Pause(t.Context(), statusAt, "ops", "updating"); err != nil {
+	// Given an engine paused by ops for an update
+	eng := storedEngine(t)
+	if err := eng.Pause(t.Context(), statusAt, "ops", "updating"); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, listed{}, runner)
+	got := factoryStatusOf(t, listed{}, eng)
 
 	// Then it answers paused since then, by ops, for the update
 	since, by, reason := "2026-12-24T09:00:00Z", "ops", "updating"
@@ -98,7 +98,7 @@ func TestFactoryStatus_AnswersThePausesSinceConnectionAndReason(t *testing.T) {
 func TestFactoryStatus_CountsRunningRunsAndRunsWaitingOnSpawnsAsRunningAgents(t *testing.T) {
 	// Given G-1 with a running run and G-2 whose run waits on a spawn that is still queued
 	s, runs := startedRuns(t, 2)
-	if _, _, err := s.SpawnRun(t.Context(), runs[1], "review", "Review it", "Check it.", statusAt); err != nil {
+	if _, _, err := s.SpawnRun(t.Context(), runs[1], "review", "Review it", "Check it.", 0, statusAt); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if _, err := s.ParkRunOnSpawns(t.Context(), runs[1]); err != nil {
@@ -106,7 +106,7 @@ func TestFactoryStatus_CountsRunningRunsAndRunsWaitingOnSpawnsAsRunningAgents(t 
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then two agents still run
 	if got.RunningAgents != 2 {
@@ -128,7 +128,7 @@ func TestFactoryStatus_CountsNoRunningAgentsForDoneQueuedAndQuestionWaitingRuns(
 	askThePerson(t, s, runs[2])
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then no agent runs
 	if got.RunningAgents != 0 {
@@ -139,7 +139,7 @@ func TestFactoryStatus_CountsNoRunningAgentsForDoneQueuedAndQuestionWaitingRuns(
 func TestFactoryStatus_CountsNoRunningAgentsForASpawnerWhoseSpawnAsksThePerson(t *testing.T) {
 	// Given G-1 whose run waits on a started spawn that asks the person
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestFactoryStatus_CountsNoRunningAgentsForASpawnerWhoseSpawnAsksThePerson(t
 	askThePerson(t, s, spawn)
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then no agent runs
 	if got.RunningAgents != 0 {
@@ -163,7 +163,7 @@ func TestFactoryStatus_CountsNoRunningAgentsForASpawnerWhoseSpawnAsksThePerson(t
 func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing.T) {
 	// Given G-1 whose run waits on a spawn that itself waits on a running spawn
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing
 	if err := s.StartQueuedSpawn(t.Context(), spawn, statusAt); err != nil {
 		t.Fatalf("start spawn: %v", err)
 	}
-	nested, _, err := s.SpawnRun(t.Context(), spawn, "implement", "Implement it", "Build it.", statusAt)
+	nested, _, err := s.SpawnRun(t.Context(), spawn, "implement", "Implement it", "Build it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("nested spawn: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then all three agents still run
 	if got.RunningAgents != 3 {
@@ -197,7 +197,7 @@ func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing
 func spawnerParkedOnAStartedSpawn(t *testing.T) (*sqlite.Store, int64) {
 	t.Helper()
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestFactoryStatus_CountsASpawnerWhoseSpawnsHaveEndedUntilItIsCollected(t *t
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then the spawner counts as a running agent
 	if got.RunningAgents != 1 {
@@ -236,7 +236,7 @@ func TestFactoryStatus_CountsASpawnTheReplyStartsAgainAndItsSpawner(t *testing.T
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then the spawn and its spawner count as running agents
 	if got.RunningAgents != 2 {
@@ -247,7 +247,7 @@ func TestFactoryStatus_CountsASpawnTheReplyStartsAgainAndItsSpawner(t *testing.T
 func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
 	// Given G-1 whose run queued a spawn and then failed before waiting on it
 	s, runs := startedRuns(t, 1)
-	if _, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt); err != nil {
+	if _, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if _, err := s.EndRun(t.Context(), runs[0], factory.RunFailed, "crashed", statusAt); err != nil {
@@ -255,7 +255,7 @@ func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then the queued spawn counts as a running agent, as it still starts
 	if got.RunningAgents != 1 {
@@ -266,7 +266,7 @@ func TestFactoryStatus_CountsAQueuedSpawnWhoseSpawnerFailed(t *testing.T) {
 func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn(t *testing.T) {
 	// Given G-1 whose run started a spawn and failed, and whose retry, the same agent, now waits on that spawn
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, &run.Runner{})
+	got := factoryStatusOf(t, s, &engine.Engine{})
 
 	// Then the running spawn and the retry waiting on it both count
 	if got.RunningAgents != 2 {
@@ -297,22 +297,22 @@ func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn
 	}
 }
 
-// turnsRunner is a runner whose agents' turns for the runs in active have not exited.
-type turnsRunner struct {
-	*run.Runner
+// turnsEngine is an engine whose agents' turns for the runs in active have not exited.
+type turnsEngine struct {
+	*engine.Engine
 	active []int64
 }
 
-func (r turnsRunner) ActiveRuns() []int64 { return r.active }
+func (r turnsEngine) ActiveRuns() []int64 { return r.active }
 
 func TestFactoryStatus_CountsARunParkedOnAQuestionWhileItsTurnHasNotExited(t *testing.T) {
 	// Given G-1 whose run asks the person, and whose agent's turn has not exited yet
 	s, runs := startedRuns(t, 1)
 	askThePerson(t, s, runs[0])
-	runner := turnsRunner{Runner: &run.Runner{}, active: runs}
+	eng := turnsEngine{Engine: &engine.Engine{}, active: runs}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then its agent still runs
 	if got.RunningAgents != 1 {
@@ -323,10 +323,10 @@ func TestFactoryStatus_CountsARunParkedOnAQuestionWhileItsTurnHasNotExited(t *te
 func TestFactoryStatus_CountsARunningRunWithAnActiveTurnOnce(t *testing.T) {
 	// Given G-1 with a running run whose agent's turn is active
 	s, runs := startedRuns(t, 1)
-	runner := turnsRunner{Runner: &run.Runner{}, active: runs}
+	eng := turnsEngine{Engine: &engine.Engine{}, active: runs}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then one agent runs
 	if got.RunningAgents != 1 {
@@ -334,14 +334,14 @@ func TestFactoryStatus_CountsARunningRunWithAnActiveTurnOnce(t *testing.T) {
 	}
 }
 
-// laterTurnsRunner answers each ActiveRuns call with the next of turns, then with the last one.
-type laterTurnsRunner struct {
-	*run.Runner
+// laterTurnsEngine answers each ActiveRuns call with the next of turns, then with the last one.
+type laterTurnsEngine struct {
+	*engine.Engine
 	turns [][]int64
 	calls *int
 }
 
-func (r laterTurnsRunner) ActiveRuns() []int64 {
+func (r laterTurnsEngine) ActiveRuns() []int64 {
 	i := min(*r.calls, len(r.turns)-1)
 	*r.calls++
 	return r.turns[i]
@@ -350,7 +350,7 @@ func (r laterTurnsRunner) ActiveRuns() []int64 {
 func TestFactoryStatus_CountsASpawnWhoseTurnStartsAndParksWhileTheCountIsRead(t *testing.T) {
 	// Given G-1 parked on a spawn that asks the person, whose turn registers only after the first read of the turns
 	s, runs := startedRuns(t, 1)
-	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)
+	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", 0, statusAt)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -361,10 +361,10 @@ func TestFactoryStatus_CountsASpawnWhoseTurnStartsAndParksWhileTheCountIsRead(t 
 		t.Fatalf("start spawn: %v", err)
 	}
 	askThePerson(t, s, spawn)
-	runner := laterTurnsRunner{Runner: &run.Runner{}, turns: [][]int64{{}, {spawn}}, calls: new(int)}
+	eng := laterTurnsEngine{Engine: &engine.Engine{}, turns: [][]int64{{}, {spawn}}, calls: new(int)}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then the spawn's agent still runs
 	if got.RunningAgents != 1 {
@@ -379,10 +379,10 @@ func TestFactoryStatus_DoesNotCountATurnThatExitedWhileTheCountWasRead(t *testin
 		t.Fatalf("end run: %v", err)
 	}
 	turns := [][]int64{{runs[0]}, {runs[1]}, {runs[1]}}
-	runner := laterTurnsRunner{Runner: &run.Runner{}, turns: turns, calls: new(int)}
+	eng := laterTurnsEngine{Engine: &engine.Engine{}, turns: turns, calls: new(int)}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then only G-2's agent runs
 	if got.RunningAgents != 1 {

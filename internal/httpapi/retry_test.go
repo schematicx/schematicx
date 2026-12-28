@@ -7,10 +7,10 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 // postRetry posts to ref's retry path with a session, and with origin as its Origin when it is set, and returns the
@@ -35,11 +35,11 @@ func postRetry(t *testing.T, f fixture, ref, origin string) int {
 	return resp.StatusCode
 }
 
-// failFirstClaude sets the runner's claude to one that exits 1 on its first call and prints the recorded successful
+// failFirstClaude sets the engine's claude to one that exits 1 on its first call and prints the recorded successful
 // stream after calling finish on every later one, counting its calls in a file.
-func failFirstClaude(t *testing.T, runner *run.Runner) {
+func failFirstClaude(t *testing.T, eng *engine.Engine) {
 	t.Helper()
-	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +47,8 @@ func failFirstClaude(t *testing.T, runner *run.Runner) {
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "echo call >> '" + calls + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
 		"finish_ok\ncat '" + stream + "'\n"
-	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
+	eng.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, eng.ClaudeCommand, script)
 }
 
 func detailOf(t *testing.T, f fixture) workItemDetailResponse {
@@ -74,16 +74,16 @@ func TestRetryWorkItem_RunsAFailedWorkItemAgainAndShowsOnlyTheNewRunsEntries(t *
 
 	// Given G-1 whose first run failed, with a claude that fails only on its first call
 	f := newServer(t)
-	runner, _ := newStreamRunner(t, f)
-	failFirstClaude(t, runner)
-	if err := runner.RunOnce(t.Context()); err != nil {
+	eng, _ := newStreamEngine(t, f)
+	failFirstClaude(t, eng)
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	failed := detailOf(t, f)
 
-	// When retrying G-1 and letting the runner run the new run
+	// When retrying G-1 and letting the engine run the new run
 	status := postRetry(t, f, "G-1", "")
-	if err := runner.RunOnce(t.Context()); err != nil {
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 
@@ -108,14 +108,14 @@ func TestRetryWorkItem_ShowsTheRetriedWorkItemRunningWithoutEntriesUntilItStarts
 
 	// Given G-1 whose run failed
 	f := newServer(t)
-	runner, _ := newStreamRunner(t, f)
-	failFirstClaude(t, runner)
-	if err := runner.RunOnce(t.Context()); err != nil {
+	eng, _ := newStreamEngine(t, f)
+	failFirstClaude(t, eng)
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	before := detailOf(t, f)
 
-	// When retrying G-1 without the runner starting it
+	// When retrying G-1 without the engine starting it
 	status := postRetry(t, f, "G-1", "")
 
 	// Then G-1 shows running without entries or failure reason, at a higher seq
@@ -191,7 +191,7 @@ func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	spawnID, _, err := f.store.SpawnRun(ctx, runID, "review", "Review it", "Check it.", start)
+	spawnID, _, err := f.store.SpawnRun(ctx, runID, "review", "Review it", "Check it.", 0, start)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -228,9 +228,9 @@ func TestRetryWorkItem_RefusesAForeignOriginWith403AndStartsNothing(t *testing.T
 
 	// Given G-1 whose run failed
 	f := newServer(t)
-	runner, _ := newStreamRunner(t, f)
-	failFirstClaude(t, runner)
-	if err := runner.RunOnce(t.Context()); err != nil {
+	eng, _ := newStreamEngine(t, f)
+	failFirstClaude(t, eng)
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	before := detailOf(t, f)

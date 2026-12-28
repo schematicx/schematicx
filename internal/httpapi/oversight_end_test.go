@@ -39,16 +39,16 @@ func (g endGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // newEndServer serves G-1, whose run at implement failed with PR #12 recorded as its pull request when withPR is set,
-// through a runner reading gh as GitHub.
+// through an engine reading gh as GitHub.
 func newEndServer(t *testing.T, gh endGitHub, withPR bool) oauthClient {
 	t.Helper()
 	c := newOAuthServer(t)
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
-	c.f.runner.Pulls, c.f.runner.Tickets = client, github.IssueTracker{Client: client}
-	c.f.runner.Definition = definition.Fixed(factory.Definition{})
-	t.Cleanup(c.f.runner.WaitMeasures)
+	c.f.engine.Pulls, c.f.engine.Tickets = client, github.IssueTracker{Client: client}
+	c.f.engine.Definition = definition.Fixed(factory.Definition{})
+	t.Cleanup(c.f.engine.WaitMeasures)
 	runID := startActivityRun(t, c.f, "G", start)
 	if withPR {
 		if err := c.f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
@@ -142,7 +142,7 @@ func TestEndWorkItemTool_RefusesWhileARunIsRunningNamingItAndRecordsNothing(t *t
 	c := newOAuthServer(t)
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	c.f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
+	c.f.engine.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
 	startActivityRun(t, c.f, "G", start)
 	token := c.connectWith([]string{"end_work_item"})
 
@@ -171,7 +171,7 @@ func newWaitingEndServer(t *testing.T, park func(f fixture, runID int64)) (c oau
 	c = newOAuthServer(t)
 	server := httptest.NewServer(endGitHub{issueState: "closed"})
 	t.Cleanup(server.Close)
-	c.f.runner.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
+	c.f.engine.Tickets = github.IssueTracker{Client: &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}}
 	park(c.f, startActivityRun(t, c.f, "G", start))
 	return c, c.connectWith([]string{"end_work_item"})
 }
@@ -221,7 +221,7 @@ func TestEndWorkItemTool_AdvisesWaitingForTheSpawnsOfARunWaitingOnThem(t *testin
 func TestEndWorkItemTool_AdvisesWaitingForARepliedRunToGoOnRatherThanReplyingAgain(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 whose run at implement has the person's reply and waits for the runner to resume it
+	// Given G-1 whose run at implement has the person's reply and waits for the engine to resume it
 	c, token := newWaitingEndServer(t, func(f fixture, runID int64) {
 		asked := entry(t, factory.KindQuestion, factory.QuestionData{Text: "Which label?", At: start.Format(time.RFC3339)}, start)
 		if _, _, err := f.store.ParkRun(t.Context(), runID, asked, "Which label?"); err != nil {

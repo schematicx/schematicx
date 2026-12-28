@@ -1,0 +1,76 @@
+package engine
+
+import (
+	"context"
+	"errors"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/ticket"
+	"github.com/schematicx/schematicx/internal/workitem"
+)
+
+// closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done as completed, when w moves to End in a
+// factory with a merge station and its PR, stored with run runID, is merged, whether the factory or a person merged it
+// and whichever station w ends from. Like the moves, the tracker only mirrors the store, so a failing call is logged
+// and swallowed. The branch is kept. Call it outside lockRef.
+// Recreates MergeCloseout.closeOut of the old engine at 723c29a5.
+func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID int64, next string) {
+	if next != factory.End || r.Pulls == nil || r.Tickets == nil || w.Ticket == nil || !r.hasMergeStation(w.Factory) {
+		return
+	}
+	if !r.prMerged(ctx, w, runID) {
+		return
+	}
+	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
+	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, done)
+	log := r.Logger.With("work_item", w.Ref(), "ticket", w.Ticket.Key)
+	subs, err := r.Tickets.SubTasks(ctx, w.Ticket.Key)
+	if err != nil {
+		if !errors.Is(err, ticket.ErrUnsupported) {
+			log.Error("list the sub-tasks of a merged work item", "err", err)
+		}
+		return
+	}
+	for _, sub := range subs {
+		if sub.State == factory.Done {
+			continue
+		}
+		if !sameRepo(sub.Key, w.Ticket.Key) {
+			log.Warn("leave open a sub-task in another repo than its parent's", "sub_task", sub.Key)
+			continue
+		}
+		if err := r.Tickets.SetState(ctx, sub.Key, done); err != nil {
+			log.Error("close a sub-task of a merged work item", "sub_task", sub.Key, "err", err)
+		}
+	}
+}
+
+// hasMergeStation reports whether factory has a merge station.
+func (r *Engine) hasMergeStation(factoryKey string) bool {
+	for _, f := range r.Definition.Current().Factories {
+		if f.Key == factoryKey {
+			_, ok := factory.MergeStation(f)
+			return ok
+		}
+	}
+	return false
+}
+
+// prMerged reports whether GitHub says the PR stored with run runID is merged; a failure to tell is logged and is no.
+func (r *Engine) prMerged(ctx context.Context, w factory.WorkItem, runID int64) bool {
+	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo)
+	number, _, err := r.Store.PullRequest(ctx, runID)
+	if err != nil {
+		log.Error("read the pull request of a work item at end", "err", err)
+		return false
+	}
+	if number == 0 {
+		return false
+	}
+	pr, err := r.Pulls.PullRequest(ctx, w.Repo, number)
+	if err != nil {
+		log.Error("read whether the pull request of a work item at end is merged", "pr", number, "err", err)
+		return false
+	}
+	return pr.Merged
+}
