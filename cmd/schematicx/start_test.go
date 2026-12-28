@@ -1062,3 +1062,38 @@ func TestStart_ReadsTheDefinitionEditorsPullRequestsThroughTheGateway(t *testing
 		t.Errorf("SavePullRequest with the gateway stopped = %v, want another error", stoppedErr)
 	}
 }
+
+func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
+	// Given a gateway started under a context the signal has since canceled, in front of a GitHub taking comments
+	var posted atomic.Int32
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/5/comments" {
+			posted.Add(1)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":1}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(fakeGitHub.Close)
+	signalled, signal := context.WithCancel(t.Context())
+	client, _, stop, err := startGateway(signalled, gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+	signal()
+
+	// When the engine posts a comment it sends regardless of the signal
+	err = client.CreateComment(context.WithoutCancel(signalled), "acme/widgets", 5, "Looks good")
+
+	// Then GitHub gets the comment and the post succeeds
+	if err != nil || posted.Load() != 1 {
+		t.Errorf("CreateComment = %v after %d posts, want nil after 1", err, posted.Load())
+	}
+}

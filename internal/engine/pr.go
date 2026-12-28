@@ -478,6 +478,11 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
 	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
+		if outcomeUnknown(err) {
+			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost, so the comment may be on pull request "+
+				"#%d already; read the pull request before commenting again: %s", number,
+				commandoutput.FirstLine(err.Error(), err))), nil
+		}
 		return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	at := s.engine.now()
@@ -612,6 +617,11 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
 		if err := poster.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
+			if outcomeUnknown(err) {
+				return refused("answer_thread: GitHub's answer was lost, so the reply may be posted already; call " +
+					"answer_thread again with the same arguments, which does not post it twice: " +
+					commandoutput.FirstLine(err.Error(), err)), nil
+			}
 			return refused("answer_thread could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 		}
 	}

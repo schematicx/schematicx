@@ -397,3 +397,41 @@ func TestGateway_AnswersNoIdentityTokenGitHubEchoes(t *testing.T) {
 type staticTokenSource string
 
 func (s staticTokenSource) Token(context.Context) (string, error) { return string(s), nil }
+
+func TestGateway_AnswersAnIdentitysFailingTokenSourceNamingTheVariableOrTheProgram(t *testing.T) {
+	failing := filepath.Join(t.TempDir(), "mint-token")
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho ghp_printed_secret\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		identity config.Identity
+		want     string
+	}{
+		{
+			name: "an unset token_env", identity: config.Identity{TokenEnv: "VEGA_GITHUB_TOKEN"},
+			want: "no GitHub token: VEGA_GITHUB_TOKEN is unset or blank",
+		},
+		{
+			name: "a failing token_command", identity: config.Identity{TokenCommand: []string{failing}},
+			want: "no GitHub token: token_command " + failing + ": exit status 3",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a gateway holding identity vega, whose token source gives no token
+			t.Setenv("VEGA_GITHUB_TOKEN", "")
+			standIn := newLoginStandIn(t, map[string]string{"ghp_main_secret": "factory-bot"})
+			client := identityGateway(t, standIn.Server, staticTokenSource("ghp_main_secret"),
+				map[string]config.Identity{"vega": tc.identity}, io.Discard)
+
+			// When posting a comment as vega
+			err := client.As("vega").CreateComment(t.Context(), "acme/widgets", 5, "Looks good")
+
+			// Then the error is the token source's, naming the variable or the program and its exit status
+			var source *github.TokenSourceError
+			if !errors.As(err, &source) || source.Error() != tc.want {
+				t.Errorf("CreateComment = %v, want a *github.TokenSourceError %q", err, tc.want)
+			}
+		})
+	}
+}

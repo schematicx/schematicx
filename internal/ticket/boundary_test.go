@@ -294,10 +294,9 @@ func writeGo(t *testing.T, root, rel, src string) {
 	}
 }
 
-// boundaryViolations type-checks the packages under root's internal/ and cmd/, leaving out internal/github,
-// internal/gateway, testdata and tests, and reports each selection of a method named in methods that allowed does not cover. Only a selection the
-// types show to be a struct field, such as a work item's Issue, is not one. Files the build leaves out on this platform
-// can't be type-checked, so there every selection of such a name counts.
+// boundaryViolations reports each selection of a method in methods, outside internal/github, internal/gateway,
+// testdata and tests, that allowed does not cover. Files this platform's build leaves out can't be type-checked, so
+// there every selection of such a name counts, also a struct field's.
 func boundaryViolations(ctx context.Context, root string, methods []string, allowed []allowedCall) ([]string, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {

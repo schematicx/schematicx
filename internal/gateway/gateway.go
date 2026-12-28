@@ -115,43 +115,71 @@ func newServer(gh *github.Client, identities map[string]*github.Client, logger *
 		github: gh, identities: identities, key: base64.RawURLEncoding.EncodeToString(b), logger: logger,
 		mux: http.NewServeMux(),
 	}
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}", s.pullRequest)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls", s.listOpenPullRequests)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/pulls", s.openPullRequest)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/checks", s.checks)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/default-branch", s.defaultBranch)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/branch-pull", s.findPullRequest)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/file", s.fileAt)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/compare", s.compareDiff)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/tree", s.commitTree)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/review-threads", s.reviewThreads)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.reviews)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.createReview)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/files", s.pullRequestFiles)
-	s.mux.HandleFunc("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/merge", s.mergePullRequest)
-	s.mux.HandleFunc("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/update-branch", s.updatePullRequestBranch)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/open-issues", s.listOpenIssues)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues", s.listIssues)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues", s.createIssue)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}", s.issue)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/label-adders", s.labelAdders)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels", s.addLabels)
-	s.mux.HandleFunc("DELETE /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels/{label}", s.removeLabel)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.listSubIssues)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.addSubIssue)
-	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.listBlockedBy)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.addBlockedBy)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/close", s.closeIssue)
-	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/reopen", s.reopenIssue)
-	s.mux.HandleFunc("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
-	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
-	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
-	s.mux.HandleFunc("GET /gateway/v1/login", s.login)
-	s.mux.HandleFunc("POST /gateway/v1/login/current", s.currentLogin)
-	s.mux.HandleFunc("GET /gateway/v1/login/identity", s.identityLogin)
-	s.mux.HandleFunc("GET /gateway/v1/login/kept-identity", s.keptIdentityLogin)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}", s.pullRequest)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls", s.listOpenPullRequests)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/pulls", s.openPullRequest)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/checks", s.checks)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/default-branch", s.defaultBranch)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/branch-pull", s.findPullRequest)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/file", s.fileAt)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/compare", s.compareDiff)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/tree", s.commitTree)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/review-threads", s.reviewThreads)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.reviews)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.createReview)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/files", s.pullRequestFiles)
+	s.handle("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/merge", s.mergePullRequest)
+	s.handle("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/update-branch", s.updatePullRequestBranch)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/open-issues", s.listOpenIssues)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues", s.listIssues)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues", s.createIssue)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}", s.issue)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/label-adders", s.labelAdders)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels", s.addLabels)
+	s.handle("DELETE /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels/{label}", s.removeLabel)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.listSubIssues)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.addSubIssue)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.listBlockedBy)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.addBlockedBy)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/close", s.closeIssue)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/reopen", s.reopenIssue)
+	s.handle("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
+	s.handle("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
+	s.handle("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
+	s.handle("GET /gateway/v1/login", s.login)
+	s.handle("POST /gateway/v1/login/current", s.currentLogin)
+	s.handle("GET /gateway/v1/login/identity", s.identityLogin)
+	s.handle("GET /gateway/v1/login/kept-identity", s.keptIdentityLogin)
 	return s, nil
+}
+
+// handle serves pattern with h, after answering 400 to a request whose owner or repo is no GitHub name: the github
+// package puts both into its URLs as they are, so a "?" or "/" in one would reach another endpoint.
+func (s *Server) handle(pattern string, h http.HandlerFunc) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(pattern, "{owner}") && (!isGitHubName(r.PathValue("owner")) ||
+			!isGitHubName(r.PathValue("repo"))) {
+			s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the repository is not a GitHub owner/repo"})
+			return
+		}
+		h(w, r)
+	})
+}
+
+// isGitHubName reports whether segment can be a GitHub owner or repository name: letters, digits, "-", "_" and ".",
+// and not a dot segment.
+func isGitHubName(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." {
+		return false
+	}
+	for _, c := range segment {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 // Client returns a client of s served at baseURL, holding s's key, that sends with httpClient (nil means
@@ -239,7 +267,7 @@ func (s *Server) openPullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr, err := s.githubOf(r).OpenPullRequest(r.Context(), repoOf(r), body.Title, body.Head, body.Base, body.Body)
-	s.answer(w, r, "open pull request", pr, err)
+	s.answerWrite(w, r, "open pull request", pr, err)
 }
 
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) {

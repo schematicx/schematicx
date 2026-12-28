@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,7 +13,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
-// leftOut stands for GitHub's own words in an error, which never cross the gateway: they may echo the token.
+// leftOut stands for GitHub's own words in an error when they hold no message of a refusal: they may echo the token.
 const leftOut = "GitHub's detail is left out by the gateway"
 
 // The kinds of error the gateway answers; the client rebuilds each as the Go error the github package gives.
@@ -24,6 +26,7 @@ const (
 	kindRateLimited       = "rate_limited"
 	kindTokenRefused      = "token_refused"
 	kindAccountChanged    = "account_changed"
+	kindTokenSource       = "token_source"
 	kindUnknownIdentity   = "unknown_identity"
 	kindRefused           = "refused"
 	kindUnreadable        = "unreadable"
@@ -33,13 +36,15 @@ const (
 	kindFailed            = "failed"
 )
 
-// errorWire is an error as the gateway answers it. It holds no text from GitHub, only what the kind needs.
+// errorWire is an error as the gateway answers it. Of GitHub's text it holds only a refusal's messages.
 type errorWire struct {
 	Kind   string `json:"kind"`
 	Method string `json:"method,omitempty"`
 	Path   string `json:"path,omitempty"`
 	Code   int    `json:"code,omitempty"`
 	Source string `json:"source,omitempty"`
+	// Detail is GitHub's refusal as JSON holding only its message and errors' messages, "" when it has none.
+	Detail string `json:"detail,omitempty"`
 	// WaitMillis is a rate limit's wait.
 	WaitMillis int64 `json:"waitMillis,omitempty"`
 	// Timeout tells that GitHub's answer did not come in time, so the rebuilt error is context.DeadlineExceeded too.
@@ -60,13 +65,19 @@ func wireOf(err error) errorWire {
 	var status *github.StatusError
 	var unreadable *github.BodyReadError
 	var unreachable *url.Error
+	var source *github.TokenSourceError
 	switch {
 	case errors.As(err, &changed):
 		return errorWire{Kind: kindAccountChanged, Identity: changed.Identity, Login: changed.Login, Other: changed.Other}
 	case errors.Is(err, github.ErrNoToken):
 		return errorWire{Kind: kindNoToken}
+	case errors.As(err, &source):
+		return errorWire{Kind: kindTokenSource, Message: source.Text}
 	case errors.Is(err, github.ErrNoSuchPullRequest) && errors.As(err, &status):
-		return errorWire{Kind: kindNoSuchPullRequest, Method: status.Method, Path: status.Path, Code: status.Code}
+		return errorWire{
+			Kind: kindNoSuchPullRequest, Method: status.Method, Path: status.Path, Code: status.Code,
+			Detail: messagesOf(status.Detail),
+		}
 	case errors.Is(err, github.ErrTooManySubIssues):
 		return errorWire{Kind: kindTooManySubIssues}
 	case errors.Is(err, github.ErrTooManyBlockers):
@@ -75,12 +86,16 @@ func wireOf(err error) errorWire {
 		wire := errorWire{Kind: kindRateLimited, WaitMillis: limited.Wait.Milliseconds()}
 		if limited.Status != nil {
 			wire.Method, wire.Path, wire.Code = limited.Status.Method, limited.Status.Path, limited.Status.Code
+			wire.Detail = messagesOf(limited.Status.Detail)
 		}
 		return wire
 	case errors.As(err, &unauthorized):
 		return errorWire{Kind: kindTokenRefused, Source: unauthorized.Source}
 	case errors.As(err, &status):
-		return errorWire{Kind: kindRefused, Method: status.Method, Path: status.Path, Code: status.Code}
+		return errorWire{
+			Kind: kindRefused, Method: status.Method, Path: status.Path, Code: status.Code,
+			Detail: messagesOf(status.Detail),
+		}
 	case errors.As(err, &unreadable):
 		return errorWire{
 			Kind: kindUnreadable, Method: unreadable.Method, Path: unreadable.Path, Timeout: isTimeout(err),
@@ -99,6 +114,42 @@ func writeWireOf(err error) errorWire {
 		wire.Kind = kindOutcomeUnknown
 	}
 	return wire
+}
+
+// messagesOf is detail, GitHub's JSON error body with the token taken out, as JSON holding only its message and the
+// messages of its errors, or "" when it holds neither: its other fields may hold the token in another form.
+func messagesOf(detail string) string {
+	var body struct {
+		Message string            `json:"message"`
+		Errors  []json.RawMessage `json:"errors"`
+	}
+	if json.Unmarshal([]byte(detail), &body) != nil {
+		return ""
+	}
+	kept := struct {
+		Message string   `json:"message,omitempty"`
+		Errors  []string `json:"errors,omitempty"`
+	}{Message: body.Message}
+	for _, raw := range body.Errors {
+		var text string
+		var object struct {
+			Message string `json:"message"`
+		}
+		switch {
+		case json.Unmarshal(raw, &text) == nil && text != "":
+			kept.Errors = append(kept.Errors, text)
+		case json.Unmarshal(raw, &object) == nil && object.Message != "":
+			kept.Errors = append(kept.Errors, object.Message)
+		}
+	}
+	if kept.Message == "" && len(kept.Errors) == 0 {
+		return ""
+	}
+	encoded, err := json.Marshal(kept)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
 }
 
 func isTimeout(err error) bool {
@@ -123,7 +174,7 @@ func (w errorWire) err() error {
 	statusOf := func() *github.StatusError {
 		return &github.StatusError{
 			Method: w.Method, Path: w.Path, Code: w.Code, Status: fmt.Sprintf("%d %s", w.Code, http.StatusText(w.Code)),
-			Detail: leftOut,
+			Detail: cmp.Or(w.Detail, leftOut),
 		}
 	}
 	switch w.Kind {
@@ -139,6 +190,8 @@ func (w errorWire) err() error {
 		return &github.RateLimitError{Wait: time.Duration(w.WaitMillis) * time.Millisecond, Status: statusOf()}
 	case kindTokenRefused:
 		return &github.UnauthorizedError{Source: w.Source, Detail: leftOut}
+	case kindTokenSource:
+		return &github.TokenSourceError{Text: w.Message}
 	case kindAccountChanged:
 		return &github.AccountChangedError{Identity: w.Identity, Login: w.Login, Other: w.Other}
 	case kindUnknownIdentity:
@@ -198,3 +251,6 @@ func (e *OutcomeUnknownError) Error() string {
 }
 
 func (e *OutcomeUnknownError) Unwrap() error { return e.Err }
+
+// OutcomeUnknown tells a caller that knows no gateway that GitHub may have carried the request out.
+func (e *OutcomeUnknownError) OutcomeUnknown() bool { return true }

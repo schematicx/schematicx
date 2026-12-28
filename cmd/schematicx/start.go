@@ -326,7 +326,8 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 		Handler:           gw,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		// Shutdown stops the gateway last and bounds its wait, so a write the engine sends at shutdown runs to its end.
+		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()

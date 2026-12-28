@@ -26,6 +26,14 @@ type write struct {
 
 var writes = []write{
 	{
+		name: "a pull request",
+		path: "/repos/acme/widgets/pulls",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			_, err := c.OpenPullRequest(ctx, "acme/widgets", "Probe", "factory/G-1", "main", "Text")
+			return err
+		},
+	},
+	{
 		name: "a merge",
 		path: "/repos/acme/widgets/pulls/5/merge",
 		call: func(ctx context.Context, c *gateway.Client) error {

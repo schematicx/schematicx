@@ -1,0 +1,271 @@
+package gateway_test
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+// Only internal/gateway, with the token sources of internal/github it starts, reads a GitHub token from the
+// environment. Elsewhere an environment read names a constant variable that is not a token's, so neither GITHUB_TOKEN
+// nor an identity's token_env, which config.yaml names, can be read.
+
+// envReaders are the functions of os and syscall that read the environment, by package path.
+var envReaders = map[string][]string{
+	"os":      {"Getenv", "LookupEnv", "Environ", "ExpandEnv", "Expand"},
+	"syscall": {"Getenv", "Environ"},
+}
+
+// namedReaders are the envReaders whose first argument names the one variable they read.
+var namedReaders = []string{"Getenv", "LookupEnv"}
+
+func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
+	// Given the repo's Go code under internal/ and cmd/
+
+	// When looking for environment reads outside internal/gateway and internal/github
+	violations, err := envReadViolations(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then there are none
+	if len(violations) != 0 {
+		t.Errorf("environment reads that may read a token:\n%s", strings.Join(violations, "\n"))
+	}
+}
+
+func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t *testing.T) {
+	// Given code reading GITHUB_TOKEN, GH_TOKEN under an aliased import, a variable named at run time, the whole
+	// environment and a reader kept as a value, beside reads of other constant variables, of the environment without
+	// the hidden variables, inside the gateway and in a test
+	root := t.TempDir()
+	writeSource(t, root, "internal/engine/token.go",
+		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
+	writeSource(t, root, "cmd/schematicx/alias.go",
+		"package main\nimport o \"os\"\nfunc f() { _, _ = o.LookupEnv(\"GH_TOKEN\") }\n")
+	writeSource(t, root, "cmd/schematicx/named.go",
+		"package main\nimport \"os\"\nfunc g(name string) string { return os.Getenv(name) }\n")
+	writeSource(t, root, "internal/runner/all.go",
+		"package runner\nimport \"syscall\"\nfunc f() []string { return syscall.Environ() }\n")
+	writeSource(t, root, "internal/runner/hidden.go",
+		"package runner\nimport \"os\"\nfunc f() []string { return agentcli.WithoutEnv(os.Environ(), \"GH_TOKEN\") }\n"+
+			"func g() []string { return os.Environ() }\n")
+	writeSource(t, root, "internal/engine/value.go",
+		"package engine\nimport \"os\"\nvar read = os.Getenv\n")
+	writeSource(t, root, "cmd/schematicx/home.go",
+		"package main\nimport \"os\"\nconst envHome = \"SCHEMATICX_HOME\"\n"+
+			"func h() string { return os.Getenv(envHome) + os.Getenv(\"HOME\") }\n")
+	writeSource(t, root, "internal/gateway/main.go",
+		"package gateway\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
+	writeSource(t, root, "internal/engine/token_test.go",
+		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
+
+	// When looking for environment reads outside internal/gateway and internal/github
+	violations, err := envReadViolations(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then each token read, run-time name, whole-environment read and kept reader is found, and nothing else
+	want := []string{
+		"cmd/schematicx/alias.go:3: os.LookupEnv(\"GH_TOKEN\")",
+		"cmd/schematicx/named.go:3: os.Getenv of a variable named at run time",
+		"internal/engine/token.go:3: os.Getenv(\"GITHUB_TOKEN\")",
+		"internal/engine/value.go:3: os.Getenv kept as a value",
+		"internal/runner/all.go:3: syscall.Environ",
+		"internal/runner/hidden.go:4: os.Environ",
+	}
+	if diff := cmp.Diff(want, violations); diff != "" {
+		t.Errorf("violations (-want +got):\n%s", diff)
+	}
+}
+
+func writeSource(t *testing.T, root, rel, src string) {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// envReadViolations lists, as path:line and what it reads, every environment read in the non-test Go files under
+// root's internal/ and cmd/, outside internal/gateway and internal/github, that may read a token.
+func envReadViolations(root string) ([]string, error) {
+	fset := token.NewFileSet()
+	files := map[string][]*ast.File{}
+	for _, top := range []string{"internal", "cmd"} {
+		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if d.IsDir() {
+				if rel == "internal/gateway" || rel == "internal/github" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+				return nil
+			}
+			file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			dir := filepath.Dir(rel)
+			files[dir] = append(files[dir], file)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	var violations []string
+	for dir, pkg := range files {
+		constants := stringConstants(pkg)
+		for _, file := range pkg {
+			for _, found := range envReadsOf(file, constants) {
+				position := fset.Position(found.at)
+				rel := filepath.ToSlash(filepath.Join(dir, filepath.Base(position.Filename)))
+				violations = append(violations, rel+":"+strconv.Itoa(position.Line)+": "+found.what)
+			}
+		}
+	}
+	slices.Sort(violations)
+	return violations, nil
+}
+
+// stringConstants are the package-level constants of pkg given as one string literal, by name.
+func stringConstants(pkg []*ast.File) map[string]string {
+	constants := map[string]string{}
+	for _, file := range pkg {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok || len(value.Names) != len(value.Values) {
+					continue
+				}
+				for i, name := range value.Names {
+					if text, ok := stringLiteral(value.Values[i]); ok {
+						constants[name.Name] = text
+					}
+				}
+			}
+		}
+	}
+	return constants
+}
+
+func stringLiteral(expr ast.Expr) (string, bool) {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	text, err := strconv.Unquote(lit.Value)
+	return text, err == nil
+}
+
+type envRead struct {
+	at   token.Pos
+	what string
+}
+
+// envReadsOf are file's environment reads that may read a token: a token's variable, one named at run time, the whole
+// environment other than as the first argument of WithoutEnv, which takes out the variables hidden from agents, or a
+// reader kept as a value.
+func envReadsOf(file *ast.File, constants map[string]string) []envRead {
+	imported := map[string]string{}
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || envReaders[path] == nil {
+			continue
+		}
+		name := path
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		imported[name] = path
+	}
+	// readerOf is expr's environment reader as package.Function, such as os.Getenv, or "" when it is none.
+	readerOf := func(expr ast.Expr) string {
+		sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
+		if !ok {
+			return ""
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || !slices.Contains(envReaders[imported[pkg.Name]], sel.Sel.Name) {
+			return ""
+		}
+		return imported[pkg.Name] + "." + sel.Sel.Name
+	}
+	var reads []envRead
+	seen := map[ast.Expr]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if isWithoutEnv(n.Fun) && len(n.Args) > 0 {
+				if inner, ok := ast.Unparen(n.Args[0]).(*ast.CallExpr); ok && readerOf(inner.Fun) == "os.Environ" {
+					seen[ast.Unparen(inner.Fun)] = true
+				}
+			}
+			reader := readerOf(n.Fun)
+			if reader == "" || seen[ast.Unparen(n.Fun)] {
+				return true
+			}
+			seen[ast.Unparen(n.Fun)] = true
+			if !slices.Contains(namedReaders, reader[strings.Index(reader, ".")+1:]) {
+				reads = append(reads, envRead{n.Pos(), reader})
+				return true
+			}
+			name, ok := "", false
+			if len(n.Args) > 0 {
+				name, ok = stringLiteral(n.Args[0])
+				if ident, isIdent := n.Args[0].(*ast.Ident); isIdent {
+					name, ok = constants[ident.Name]
+				}
+			}
+			switch {
+			case !ok:
+				reads = append(reads, envRead{n.Pos(), reader + " of a variable named at run time"})
+			case strings.Contains(strings.ToUpper(name), "TOKEN"):
+				reads = append(reads, envRead{n.Pos(), reader + "(" + strconv.Quote(name) + ")"})
+			}
+		case *ast.SelectorExpr:
+			if reader := readerOf(n); reader != "" && !seen[n] {
+				reads = append(reads, envRead{n.Pos(), reader + " kept as a value"})
+			}
+		}
+		return true
+	})
+	return reads
+}
+
+func isWithoutEnv(fun ast.Expr) bool {
+	switch fun := ast.Unparen(fun).(type) {
+	case *ast.Ident:
+		return fun.Name == "WithoutEnv"
+	case *ast.SelectorExpr:
+		return fun.Sel.Name == "WithoutEnv"
+	}
+	return false
+}

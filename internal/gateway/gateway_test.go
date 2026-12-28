@@ -556,6 +556,27 @@ var pullCases = []gatewayCase{
 		},
 	},
 	{
+		name: "a 429 on a merge is the rate limit with its wait, not GitHub's refusal",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.MergePullRequest(ctx, "acme/busy", 5, "abc")
+		},
+		want: github.MergeAnswer{},
+		wantErr: &errorKind{
+			Type: "rate limit", Code: 429, Method: "PUT", Path: "/repos/acme/busy/pulls/5/merge", Wait: 30 * time.Second,
+		},
+	},
+	{
+		name: "a 429 on a branch update is the rate limit with its wait, not GitHub's refusal",
+		call: func(ctx context.Context, p pulls) (any, error) {
+			return p.UpdatePullRequestBranch(ctx, "acme/busy", 5, "abc")
+		},
+		want: github.UpdateAnswer{},
+		wantErr: &errorKind{
+			Type: "rate limit", Code: 429, Method: "PUT", Path: "/repos/acme/busy/pulls/5/update-branch",
+			Wait: 30 * time.Second,
+		},
+	},
+	{
 		name:    "a 401 is the token refused, with its source",
 		call:    func(ctx context.Context, p pulls) (any, error) { return p.DefaultBranch(ctx, "acme/locked") },
 		want:    "",
@@ -746,4 +767,29 @@ func clientOf(t *testing.T, server *httptest.Server) *gateway.Client {
 
 func githubClient(server *httptest.Server) *github.Client {
 	return &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: envToken{token: "ghp_secret_token_1234"}}
+}
+
+func TestGateway_AnswersARefusalWithGitHubsMessageAsGitHubDoesDirectly(t *testing.T) {
+	for _, through := range []string{"directly", "through the gateway"} {
+		t.Run(through, func(t *testing.T) {
+			// Given a stand-in GitHub that refuses a review of an old commit with a 422 whose message echoes the token,
+			// read directly or through a gateway
+			const token = "ghp_secret_token_1234"
+			server, _ := standIn(t, token)
+			direct := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: envToken{token: token}}
+			var p pulls = direct
+			if through == "through the gateway" {
+				p = throughGateway(t, direct, io.Discard)
+			}
+
+			// When posting the review
+			_, err := p.CreateReview(t.Context(), "acme/widgets", 5, "old", "COMMENT", "Two notes", nil)
+
+			// Then the error quotes GitHub's message with the token taken out
+			var status *github.StatusError
+			if !errors.As(err, &status) || !strings.Contains(status.Detail, "refused Bearer [token]") {
+				t.Errorf("CreateReview = %v, want a *github.StatusError quoting %q", err, "refused Bearer [token]")
+			}
+		})
+	}
 }
