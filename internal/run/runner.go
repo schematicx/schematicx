@@ -15,13 +15,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
@@ -347,8 +347,8 @@ type Runner struct {
 	// admit is held for writing by Pause and for reading by each admission of main-line work, so no admission that
 	// read "not paused" is still writing once Pause returns. Take it before mu, and never twice in one goroutine.
 	admit sync.RWMutex
-	// removeTree removes a folder directly under <home>/tmp; nil means removeRunTmpDir.
-	removeTree func(home, dir string) error
+	// folders makes and removes the runs' temporary folders; nil means a runner.Folders on Home.
+	folders folders
 
 	measures background
 }
@@ -832,7 +832,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 	}
-	r.removeLeftoverTmpDirs()
+	r.tmpFolders().RemoveLeftovers(r.Logger)
 	if len(running) == 0 {
 		return nil
 	}
@@ -860,49 +860,6 @@ func (r *Runner) worktreePath(ref string, spawnRunID int64) string {
 		return filepath.Join(r.Home, "worktrees", ref)
 	}
 	return filepath.Join(r.Home, "worktrees", fmt.Sprintf("%s-spawn-%d", ref, spawnRunID))
-}
-
-// tmpPath is the run runID's TMPDIR. It stays short: a socket path under it, such as Chromium's SingletonSocket, has
-// a limit of about 100 characters.
-func (r *Runner) tmpPath(runID int64) string {
-	return filepath.Join(r.Home, "tmp", strconv.FormatInt(runID, 10))
-}
-
-// makeTmpDir makes dir empty, readable by the engine's user only; a folder an earlier turn left there is removed first.
-func (r *Runner) makeTmpDir(dir string) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return err
-	}
-	if err := r.removeRunTmp(dir); err != nil {
-		return err
-	}
-	root, err := openTmpRoot(r.Home)
-	if err != nil {
-		return err
-	}
-	if root == nil {
-		return fmt.Errorf("%s is missing", filepath.Dir(dir))
-	}
-	defer func() { _ = root.Close() }()
-	return root.Mkdir(filepath.Base(dir), 0o700)
-}
-
-// removeTmpDir kills the processes working inside dir, then removes it, logging a failure. A <home>/tmp that is a link
-// or no folder is refused before any process is killed.
-func (r *Runner) removeTmpDir(dir string, log *slog.Logger) {
-	root, err := openTmpRoot(r.Home)
-	if err != nil {
-		log.Error("remove run temporary folder", "path", dir, "err", err)
-		return
-	}
-	if root == nil {
-		return
-	}
-	_ = root.Close()
-	killTmpProcesses(r.Home, filepath.Base(dir), log)
-	if err := r.removeRunTmp(dir); err != nil {
-		log.Error("remove run temporary folder", "path", dir, "err", err)
-	}
 }
 
 // removeWorktree removes worktree, a run's worktree of the work item ref, from the clone of repo, when it is still
@@ -1426,7 +1383,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
-	tmpDir := r.tmpPath(runID)
+	tmpFolders := r.tmpFolders()
 	defer func() {
 		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
@@ -1440,9 +1397,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		} else {
 			r.killRunProcesses(ctx, repo.Path, worktreeDir, log)
 		}
-		r.removeTmpDir(tmpDir, log)
+		tmpFolders.ReleaseTmp(runID, log)
 	}()
-	if err := r.makeTmpDir(tmpDir); err != nil {
+	tmpDir, err := tmpFolders.PrepareTmp(runID)
+	if err != nil {
 		return orStopped(runCtx, fmt.Sprintf("Could not make the run's temporary folder: %v", err)), nil, nil
 	}
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
@@ -1871,6 +1829,20 @@ func clearWorktreePath(ctx context.Context, clone, worktreeDir string, log *slog
 		log.Warn("removed a leftover folder at the worktree path", "path", worktreeDir)
 	}
 	return err
+}
+
+// folders holds the runs' temporary folders, each named by its run's number.
+type folders interface {
+	PrepareTmp(runID int64) (string, error)
+	ReleaseTmp(runID int64, log *slog.Logger)
+	RemoveLeftovers(log *slog.Logger)
+}
+
+func (r *Runner) tmpFolders() folders {
+	if r.folders != nil {
+		return r.folders
+	}
+	return &runner.Folders{Home: r.Home}
 }
 
 func (r *Runner) worktreeRemoveLimit() time.Duration {

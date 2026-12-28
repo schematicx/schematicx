@@ -51,6 +51,43 @@ linters:
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the runner.
             - pkg: github.com/schematicx/schematicx/internal/workitem
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the runner.
+        # internal/runner becomes its own program: it may use internal/factory, internal/worktree and internal/process only.
+        runner:
+          files:
+            - "**/internal/runner/*.go"
+          deny:
+            - pkg: github.com/schematicx/schematicx/internal/run$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/workitem$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/sqlite$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/httpapi$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/definition$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/github$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/ticket$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/config$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/oversight$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/factoryedit$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/connection$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/access$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/activity$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/usage$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/repoyaml$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
+            - pkg: github.com/schematicx/schematicx/internal/layout$
+              desc: internal/runner keeps the working folders of agent runs on one machine; it knows no station, factory, outcome, database or GitHub.
     forbidigo:
       analyze-types: true
       forbid:
