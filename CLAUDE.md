@@ -23,6 +23,7 @@ internal/process/      process groups killed whole, and killing every process wo
 internal/factory/      what a factory, a station, a work item and a run are, and a work item's branch names; imports nothing from this repo
 internal/commandoutput/ the first line of a command's output or error, for messages
 internal/gitremote/    git calls that reach origin (push, fetch, origin's default branch and branches); the gateway's git side
+internal/gateway/      the gateway's bare copies of the repos, what runners may fetch from and hand in to them over git's HTTP protocol, and the pushes to GitHub
 internal/github/       GitHub's HTTP API: pull requests, checks, issues, logins
 internal/definition/   reading the factory definition
 internal/sqlite/       SQLite: open, migrate, the SQL migrations and queries, the Go sqlc generates, transactions
@@ -34,7 +35,7 @@ web/                   the React client, built into the binary with `embed`
 
 - The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, `engine.Work` for folders, turns and the git work between them.
 - The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
-- The gateway (`internal/gitremote`, `internal/github`) holds the keys: it is the only place git or HTTP reaches GitHub.
+- The gateway (`internal/gateway`, `internal/gitremote`, `internal/github`) holds the keys: it is the only place git or HTTP reaches GitHub.
 
 `.golangci.yml`'s depguard rules enforce the line; a change that needs to cross it adds to an interface, not an import.
 

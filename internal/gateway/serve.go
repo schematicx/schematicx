@@ -1,0 +1,242 @@
+package gateway
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cgi" //nolint:gosec // httpoxy is fixed since Go 1.6.3, which drops the Proxy header
+	"os"
+	"strconv"
+	"strings"
+)
+
+// RunHeader carries the id of the run a push hands commits in for, and RunKeyHeader its RunKey.
+const (
+	RunHeader    = "Schematicx-Run"
+	RunKeyHeader = "Schematicx-Run-Key"
+)
+
+// requestSlack is what a push's request may hold beyond the pack: the command list.
+const requestSlack = 1 << 20
+
+// Handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/. A fetch first brings the copy
+// up to date from GitHub and is answered 503 when GitHub cannot be reached. A push may only create or move refs under
+// refs/runs/<run id>/, with the run's id in RunHeader and its RunKey in RunKeyHeader; anything else is answered 403.
+func (g *Gateway) Handler() http.Handler {
+	return http.HandlerFunc(g.serve)
+}
+
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
+	repo, rest, ok := splitPath(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	path, err := g.copyPath(repo)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	switch {
+	case rest == "info/refs" && r.Method == http.MethodGet && r.URL.Query().Get("service") == "git-upload-pack":
+		if err := g.Update(r.Context(), repo); err != nil {
+			g.fail(w, err)
+			return
+		}
+	case rest == "git-upload-pack" && r.Method == http.MethodPost:
+		if !exists(path) {
+			http.NotFound(w, r)
+			return
+		}
+		if !g.spool(w, r, r.Body, g.maxPushSize) {
+			return
+		}
+	case rest == "info/refs" && r.Method == http.MethodGet && r.URL.Query().Get("service") == "git-receive-pack":
+		if _, ok := g.pushingRun(r); !ok {
+			http.Error(w, "a push needs the run's id and key", http.StatusForbidden)
+			return
+		}
+		if err := g.ensure(r.Context(), repo); err != nil {
+			g.fail(w, err)
+			return
+		}
+	case rest == "git-receive-pack" && r.Method == http.MethodPost:
+		runID, ok := g.pushingRun(r)
+		if !ok {
+			http.Error(w, "a push needs the run's id and key", http.StatusForbidden)
+			return
+		}
+		if !exists(path) {
+			http.NotFound(w, r)
+			return
+		}
+		if enc := r.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
+			http.Error(w, "a push's request must not be encoded", http.StatusUnsupportedMediaType)
+			return
+		}
+		body, err := checkCommands(r.Body, RunPlace(runID))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if !g.spool(w, r, body, g.maxPushSize+requestSlack) {
+			return
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	r.Header.Del(RunHeader)
+	r.Header.Del(RunKeyHeader)
+	g.backend().ServeHTTP(w, r)
+}
+
+// spool keeps up to limit bytes of body in a file that becomes r's body, with its length set, since net/http/cgi
+// refuses the chunked bodies git sends for large requests. When it fails it has answered the request.
+func (g *Gateway) spool(w http.ResponseWriter, r *http.Request, body io.Reader, limit int64) bool {
+	f, err := os.CreateTemp(g.making, "request-*")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	_ = os.Remove(f.Name())
+	context.AfterFunc(r.Context(), func() { _ = f.Close() })
+	n, err := io.Copy(f, io.LimitReader(body, limit+1))
+	if err == nil && n > limit {
+		http.Error(w, fmt.Sprintf("the request is larger than %d bytes", limit), http.StatusRequestEntityTooLarge)
+		return false
+	}
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	r.Body = f
+	r.ContentLength = n
+	r.TransferEncoding = nil
+	return true
+}
+
+func (g *Gateway) backend() *cgi.Handler {
+	return &cgi.Handler{
+		Path: g.gitPath,
+		Args: append(g.hardening(), "http-backend"),
+		Env: []string{
+			"GIT_PROJECT_ROOT=" + g.dir,
+			"GIT_HTTP_EXPORT_ALL=1",
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		},
+	}
+}
+
+func (g *Gateway) fail(w http.ResponseWriter, err error) {
+	var unreachable *UnreachableError
+	var noAccess *NoAccessError
+	switch {
+	case errors.As(err, &unreachable):
+		w.Header().Set("Retry-After", "10")
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	case errors.As(err, &noAccess):
+		http.Error(w, err.Error(), http.StatusBadGateway)
+	default:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+func (g *Gateway) pushingRun(r *http.Request) (int64, bool) {
+	runID, err := strconv.ParseInt(r.Header.Get(RunHeader), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return runID, g.runKeyValid(runID, r.Header.Get(RunKeyHeader))
+}
+
+// splitPath splits /<owner>/<repo>.git/<rest> into "owner/repo" and rest.
+func splitPath(p string) (repo, rest string, ok bool) {
+	parts := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 3)
+	if len(parts) != 3 {
+		return "", "", false
+	}
+	name, ok := strings.CutSuffix(parts[1], ".git")
+	if !ok {
+		return "", "", false
+	}
+	return parts[0] + "/" + name, parts[2], true
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path) //nolint:gosec // copyPath checked the owner and repo names, so path stays under the home folder
+	return err == nil
+}
+
+// checkCommands reads a receive-pack request's command list and refuses it unless every command creates or moves a
+// ref under place. It returns the whole request, the part it read included.
+func checkCommands(body io.Reader, place string) (io.Reader, error) {
+	var read bytes.Buffer
+	in := bufio.NewReader(io.TeeReader(body, &read))
+	commands := 0
+	for {
+		line, flush, err := readPacket(in)
+		if err != nil {
+			return nil, fmt.Errorf("read the push's commands: %w", err)
+		}
+		if flush {
+			break
+		}
+		if commands == 0 && strings.HasPrefix(line, "shallow ") {
+			continue
+		}
+		if err := checkCommand(line, place); err != nil {
+			return nil, err
+		}
+		commands++
+	}
+	// The bufio.Reader may have read beyond the flush; the tee holds all it took from body.
+	return io.MultiReader(&read, body), nil
+}
+
+func checkCommand(line, place string) error {
+	line, _, _ = strings.Cut(line, "\x00")
+	fields := strings.Fields(line)
+	if len(fields) != 3 {
+		return fmt.Errorf("%q is not a push command", line)
+	}
+	newID, ref := fields[1], fields[2]
+	if strings.Trim(newID, "0") == "" {
+		return fmt.Errorf("deleting %s is not allowed", ref)
+	}
+	if rest, ok := strings.CutPrefix(ref, place); !ok || rest == "" {
+		return fmt.Errorf("pushing to %s is not allowed; only refs under %s are", ref, place)
+	}
+	return nil
+}
+
+// readPacket reads one pkt-line: its payload without the trailing newline, or flush for a flush-pkt.
+func readPacket(in *bufio.Reader) (line string, flush bool, err error) {
+	var size [4]byte
+	if _, err := io.ReadFull(in, size[:]); err != nil {
+		return "", false, err
+	}
+	n, err := strconv.ParseUint(string(size[:]), 16, 16)
+	if err != nil {
+		return "", false, fmt.Errorf("bad pkt-line length %q", size)
+	}
+	if n == 0 {
+		return "", true, nil
+	}
+	if n < 5 {
+		return "", false, fmt.Errorf("unexpected pkt-line length %d", n)
+	}
+	payload := make([]byte, n-4)
+	if _, err := io.ReadFull(in, payload); err != nil {
+		return "", false, err
+	}
+	return strings.TrimSuffix(string(payload), "\n"), false, nil
+}
