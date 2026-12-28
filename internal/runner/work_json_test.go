@@ -100,6 +100,17 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 		"MergeResult": func(t *testing.T) {
 			roundTrip(t, runner.MergeResult{Commit: "abc1234", Conflict: "CONFLICT (content)", NothingNew: true})
 		},
+		"PushRequest": func(t *testing.T) {
+			roundTrip(t, runner.PushRequest{Repo: "acme/widgets", Ref: "G-1", Branch: "schematicx/G-1-work", Base: "main"})
+		},
+		"PushFacts": func(t *testing.T) {
+			roundTrip(t, runner.PushFacts{
+				CheckedOutRef: "refs/heads/schematicx/G-1-work", CheckedOutRefError: "fatal: not a symbolic ref",
+				Changed: true, ChangesError: "fatal: not a git repository", AheadOfBase: 2,
+				AheadOfBaseError: "fatal: bad revision", Unpushed: 1, UnpushedError: "fatal: ambiguous argument",
+				Head: "abc1234", HeadError: "fatal: bad HEAD",
+			})
+		},
 		"SummaryRequest": func(t *testing.T) {
 			roundTrip(t, runner.SummaryRequest{Ref: "G-1", Prompt: "Summarize the diff.", TimeLimit: time.Minute})
 		},
