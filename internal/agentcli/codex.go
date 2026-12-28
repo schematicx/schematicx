@@ -100,7 +100,7 @@ func (p *CodexParser) started(item codexItem, at time.Time) []Output {
 		if item.Tool == "report" {
 			return p.report(item.Arguments, at)
 		}
-		call = ToolCall{Name: item.Tool, Arg: toolArg(item.Arguments), State: ToolOK}
+		call = ToolCall{Name: endpointToolName(item.Tool), Arg: toolArg(item.Arguments), State: ToolOK}
 	case "command_execution":
 		call = ToolCall{Name: "Bash", Arg: cut(item.Command), State: ToolOK}
 	default:

@@ -21,6 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/mcpclient"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/workitem"
@@ -297,6 +298,11 @@ type Engine struct {
 	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
 	// login may still turn out to repeat the main login or another identity's, which refuses the start.
 	PostersChecked func() bool
+	// MCPServers are the MCP servers a station's tools may name as <server>/<tool>, by name. Work must keep the
+	// variables each names in env and token_env from every agent's program.
+	MCPServers map[string]config.MCPServer
+	// ToolServers connects a run to the MCP servers its station names; nil fails a run at a station naming any.
+	ToolServers ToolServers
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
 	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
@@ -323,7 +329,9 @@ type Engine struct {
 	working  int
 	started  int
 	finishes map[int64]*finishBox
-	stops    map[int64]*runStop
+	// servers are the MCP servers each running run is connected to, by run ID.
+	servers map[int64]*runServers
+	stops   map[int64]*runStop
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -1260,6 +1268,10 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
+	if reason := r.connectServers(runCtx, runID, station); reason != "" {
+		return orStopped(runCtx, reason), nil, nil
+	}
+	defer r.releaseServers(runID)
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
 	if start.resume != nil && start.resume.session == "" && provider != factory.ProviderCodex {
 		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
@@ -1309,6 +1321,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
 		return "", nil, err
 	}
+	r.bindServers(runID, hashToken(token))
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
@@ -1335,7 +1348,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	req := runner.TurnRequest{
 		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
-		Session: session, AllowedTools: allowedTools(station), MCPURL: r.mcpURL(token), TimeLimit: limit,
+		Session: session, AllowedTools: allowedTools(station, r.serverTools(runID)), MCPURL: r.mcpURL(token), TimeLimit: limit,
 	}
 	var total factory.Usage
 	var fallback string
@@ -1607,11 +1620,14 @@ func dialAddress(listen string) string {
 }
 
 // allowedTools are the tools claude may use at station.
-func allowedTools(station factory.Station) []string {
+func allowedTools(station factory.Station, serverTools []mcpclient.Tool) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, t := range offeredAt(station) {
 		tools = append(tools, mcpToolPrefix+t.name)
+	}
+	for _, t := range serverTools {
+		tools = append(tools, mcpToolPrefix+serverToolName(t))
 	}
 	return tools
 }

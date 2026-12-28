@@ -23,7 +23,7 @@ func TestCheck_RefusesAKeyThatLeavesTheFactoriesFolderAsAnUnknownFactory(t *test
 	if err := os.WriteFile(filepath.Join(dir, "x", "stations", "build.md"), []byte("---\n---\nB.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	editor := factoryedit.New(dir, nil, nil, nil, t.TempDir(), nil)
+	editor := factoryedit.New(dir, nil, nil, nil, nil, t.TempDir(), nil)
 
 	// When checking an edit of the key ../x
 	_, err := editor.Check("../x", factoryedit.Edit{Deletes: []string{"factories/../x/stations/build.md"}})
@@ -38,7 +38,7 @@ func TestCheck_RefusesAKeyThatLeavesTheFactoriesFolderAsAnUnknownFactory(t *test
 
 func TestCheck_RefusesAKeyThatLeavesTheFactoriesFolderBeforeOpeningTheDefinitionFolder(t *testing.T) {
 	// Given an editor whose definition folder does not exist, so any file lookup would fail
-	editor := factoryedit.New(filepath.Join(t.TempDir(), "missing"), nil, nil, nil, t.TempDir(), nil)
+	editor := factoryedit.New(filepath.Join(t.TempDir(), "missing"), nil, nil, nil, nil, t.TempDir(), nil)
 
 	// When checking an edit of the key ../x
 	_, err := editor.Check("../x", factoryedit.Edit{Deletes: []string{"factories/../x/stations/build.md"}})
@@ -77,7 +77,7 @@ func fullExampleWithPriority(t *testing.T) (string, string) {
 func TestSave_KeepsAStationsPriorityWhenAnotherFieldChanges(t *testing.T) {
 	// Given a definition whose build station has priority: 10
 	dir, content := fullExampleWithPriority(t)
-	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, t.TempDir(), nil)
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, nil, t.TempDir(), nil)
 
 	// When saving an edit of build that changes its time limit and keeps the rest of its front matter
 	edited := strings.Replace(content, "time_limit: 2h", "time_limit: 3h", 1)
@@ -112,7 +112,7 @@ func TestSave_KeepsAStationsPriorityWhenAnotherFieldChanges(t *testing.T) {
 func TestSave_RefusesANegativePriorityWithAProblemNamingTheStationAndKey(t *testing.T) {
 	// Given a definition whose build station has priority: 10
 	dir, content := fullExampleWithPriority(t)
-	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, t.TempDir(), nil)
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, nil, t.TempDir(), nil)
 
 	// When saving an edit of build that sets its priority to -1
 	edited := strings.Replace(content, "priority: 10", "priority: -1", 1)
@@ -136,5 +136,23 @@ func TestSave_RefusesANegativePriorityWithAProblemNamingTheStationAndKey(t *test
 	}
 	if string(raw) != content {
 		t.Errorf("build.md = %q, want it unchanged", raw)
+	}
+}
+
+func TestCheck_RefusesAStationUsingAToolOfAnMCPServerConfigDoesNotName(t *testing.T) {
+	// Given the full example and config naming only the MCP server aws
+	dir, content := fullExampleWithPriority(t)
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, []string{"aws"}, t.TempDir(), nil)
+
+	// When checking an edit of build that adds every tool of sentry
+	edited := strings.Replace(content, "tools: [", "tools: [sentry/*, ", 1)
+	problems, err := editor.Check("full", factoryedit.Edit{Changes: []factoryedit.FileChange{{Path: buildPath, Content: edited}}})
+	// Then it is answered with one problem of build under tools naming sentry
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(problems) != 1 || problems[0].Station != "build" || problems[0].Key != "tools" ||
+		!strings.Contains(problems[0].Message, "MCP server sentry") {
+		t.Errorf("problems = %+v, want one problem of build under tools naming MCP server sentry", problems)
 	}
 }

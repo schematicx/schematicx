@@ -31,7 +31,7 @@ func write(t *testing.T, path, content string) {
 
 func holder(t *testing.T, dir string, logs *bytes.Buffer) *definition.Holder {
 	t.Helper()
-	h, err := definition.NewHolder(dir, nil, nil, nil, slog.New(slog.NewTextHandler(logs, nil)))
+	h, err := definition.NewHolder(dir, nil, nil, nil, nil, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestNewHolder_RefusesAFolderWithProblems(t *testing.T) {
 	write(t, station, "---\nstarts_on: { label: ready }\nnext: missing\n---\nAnswer.\n")
 
 	// When holding it
-	_, err := definition.NewHolder(dir, nil, nil, nil, slog.New(slog.DiscardHandler))
+	_, err := definition.NewHolder(dir, nil, nil, nil, nil, slog.New(slog.DiscardHandler))
 
 	// Then it is refused naming the missing station
 	if err == nil || !strings.Contains(err.Error(), "missing") {
@@ -181,7 +181,7 @@ func TestNewHolder_RefusesAPostsAsNamingAnIdentityConfigDoesNotHave(t *testing.T
 	write(t, station, vegaStation)
 
 	// When holding it
-	_, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, slog.New(slog.DiscardHandler))
+	_, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, nil, slog.New(slog.DiscardHandler))
 
 	// Then it is refused naming the station and the identity
 	if err == nil || !strings.Contains(err.Error(), "answer") || !strings.Contains(err.Error(), "vega") {
@@ -195,7 +195,7 @@ func TestNewHolder_TakesAPostsAsNamingAnIdentityConfigHas(t *testing.T) {
 	write(t, station, vegaStation)
 
 	// When holding it
-	h, err := definition.NewHolder(dir, nil, []string{"vega"}, nil, slog.New(slog.DiscardHandler))
+	h, err := definition.NewHolder(dir, nil, []string{"vega"}, nil, nil, slog.New(slog.DiscardHandler))
 	// Then it holds the station posting as vega
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
@@ -209,7 +209,7 @@ func TestHolderReload_KeepsTheLastGoodDefinitionWhenAPostsAsNamesAnUnknownIdenti
 	// Given a holder of the minimal example, with config naming only altair
 	dir, station := minimalCopy(t)
 	var logs bytes.Buffer
-	h, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	h, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -225,5 +225,43 @@ func TestHolderReload_KeepsTheLastGoodDefinitionWhenAPostsAsNamesAnUnknownIdenti
 	if !strings.Contains(logs.String(), "not reloaded:") || !strings.Contains(logs.String(), "station answer") ||
 		!strings.Contains(logs.String(), "vega") {
 		t.Errorf("logs = %q, want a not reloaded line naming station answer and vega", logs.String())
+	}
+}
+
+const awsStation = "---\nstarts_on: { label: ready }\ntools: [aws/describe_services]\nnext: end\n---\nAnswer briefly.\n"
+
+func TestNewHolder_RefusesAToolOfAnMCPServerConfigDoesNotName(t *testing.T) {
+	// Given the minimal example whose station uses a tool of aws, while config names only sentry
+	dir, station := minimalCopy(t)
+	write(t, station, awsStation)
+
+	// When holding it
+	_, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, slog.New(slog.DiscardHandler))
+
+	// Then it is refused naming the station and the server
+	if err == nil || !strings.Contains(err.Error(), "station answer") || !strings.Contains(err.Error(), "MCP server aws") {
+		t.Fatalf("err = %v, want a problem naming station answer and MCP server aws", err)
+	}
+}
+
+func TestHolderReload_KeepsTheLastGoodDefinitionWhenAToolNamesAnUnknownMCPServer(t *testing.T) {
+	// Given a holder of the minimal example, with config naming only sentry
+	dir, station := minimalCopy(t)
+	var logs bytes.Buffer
+	h, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatalf("NewHolder: %v", err)
+	}
+
+	// When its station is changed to use a tool of aws and the holder reloads
+	write(t, station, awsStation)
+	h.Reload()
+
+	// Then it keeps the example's prompt and logs the problem naming the server
+	if got := answerPrompt(h); got != "Read the issue and answer it in a short summary.\n" {
+		t.Errorf("prompt = %q, want the example's", got)
+	}
+	if !strings.Contains(logs.String(), "not reloaded:") || !strings.Contains(logs.String(), "MCP server aws") {
+		t.Errorf("logs = %q, want a not reloaded line naming MCP server aws", logs.String())
 	}
 }

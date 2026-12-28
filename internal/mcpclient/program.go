@@ -18,8 +18,9 @@ import (
 	"github.com/schematicx/schematicx/internal/process"
 )
 
-// startEnv is what any program needs to start; nothing else of this process's environment is passed on unless named.
-var startEnv = []string{"PATH", "HOME", "USER", "LANG", "TMPDIR"}
+// StartEnv is what any program needs to start, passed to every program; nothing else of this process's environment is
+// passed on unless named.
+var StartEnv = []string{"PATH", "HOME", "USER", "LANG", "TMPDIR"}
 
 // program is an MCP server started as a program, spoken to with newline-delimited JSON-RPC on its stdin and stdout.
 // Responses are matched to requests by id, so requests may overlap and a late answer is never taken for another's.
@@ -48,12 +49,27 @@ type program struct {
 func environment(allowed []string) []string {
 	// Never nil: a command with a nil Env is given all of this process's environment.
 	env := []string{}
-	for _, name := range slices.Concat(startEnv, allowed) {
+	for _, name := range slices.Concat(StartEnv, allowed) {
 		if value, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+value)
 		}
 	}
 	return env
+}
+
+// AccessValues are the values of the set variables of names, for hiding a server's access in its answers. It never
+// reads one of GitHub's main token variables; the caller passes no identity's token_env, which Connect refuses.
+func AccessValues(names []string) []string {
+	var values []string
+	for _, name := range names {
+		if slices.Contains(gitHubTokenEnvs, name) {
+			continue
+		}
+		if value, ok := os.LookupEnv(name); ok {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 func startProgram(ctx context.Context, log *slog.Logger, s Server) (*program, error) {

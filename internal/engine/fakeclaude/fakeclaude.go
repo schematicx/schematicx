@@ -21,6 +21,8 @@ const (
 	envOut       = "SCHEMATICX_FAKE_CLAUDE_OUT"
 	envMCPConfig = "SCHEMATICX_FAKE_CLAUDE_MCP_CONFIG"
 	envMCPURL    = "SCHEMATICX_FAKE_CODEX_MCP_URL"
+	// envList set to 1 makes the call a tools/list instead of a tools/call.
+	envList = "SCHEMATICX_FAKE_CLAUDE_LIST"
 )
 
 // EnvPRSummary names an sh script that a fake claude runs with its arguments in place of its own script when called
@@ -54,8 +56,8 @@ func Main() {
 
 // Header opens a fake claude's sh script. It defines `tool NAME ARGS [OUT]`, which calls the tool NAME with the JSON
 // ARGS on the run's MCP endpoint as claude would, without the race detector's 1s sleep at exit, writing the JSON-RPC
-// answer to OUT when given and exiting 9 when the call fails, `finish ARGS [OUT]`, which calls finish that way, and
-// `finish_ok`, which calls finish with OKFinishArgs.
+// answer to OUT when given and exiting 9 when the call fails, `list OUT`, which writes the answer to tools/list to OUT
+// that way, `finish ARGS [OUT]`, which calls finish that way, and `finish_ok`, which calls finish with OKFinishArgs.
 // $mcp_config is the --mcp-config claude got, $prompt its -p and $resume its --resume, empty without one. A call with
 // --output-format text runs the script EnvPRSummary names; any other call first does what EnvRecordTmpdir and EnvRun
 // ask.
@@ -79,16 +81,17 @@ if [ -n "$summary" ]; then
 fi
 [ -n "$` + EnvRecordTmpdir + `" ] && printf '%s\n' "$TMPDIR" >> "$` + EnvRecordTmpdir + `"
 if [ -n "$` + EnvRun + `" ]; then sh -c "$` + EnvRun + `" || exit 8; fi
-tool() { GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0" ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut + `="$3" ` + envMCPConfig + `="$mcp_config" '` +
+tool() { GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0" ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut + `="$3" ` + envList + `="$4" ` + envMCPConfig + `="$mcp_config" '` +
 		self + `' || exit 9; }
+list() { tool list '' "$1" 1; }
 finish() { tool finish "$1" "$2"; }
 finish_ok() { finish '` + OKFinishArgs + `'; }
 `
 }
 
 // CodexHeader opens a fake codex's sh script. It reads codex's stdin into $prompt, takes $mcp_url from the
-// -c mcp_servers.schematicx.url= argument and $resume from the argument after resume, and defines tool, finish and
-// finish_ok as Header does, calling the endpoint at $mcp_url. When record is not "", it writes its arguments, each
+// -c mcp_servers.schematicx.url= argument and $resume from the argument after resume, and defines tool, list, finish
+// and finish_ok as Header does, calling the endpoint at $mcp_url. When record is not "", it writes its arguments, each
 // ended by a NUL, to record/args, its environment to record/env and its stdin to record/stdin.
 func CodexHeader(t testing.TB, record string) string {
 	t.Helper()
@@ -115,7 +118,8 @@ prompt=$(cat '` + record + `/stdin')
 		header += "prompt=$(cat)\n"
 	}
 	return header + `tool() { GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0" ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut +
-		`="$3" ` + envMCPURL + `="$mcp_url" '` + self + `' || exit 9; }
+		`="$3" ` + envList + `="$4" ` + envMCPURL + `="$mcp_url" '` + self + `' || exit 9; }
+list() { tool list '' "$1" 1; }
 finish() { tool finish "$1" "$2"; }
 finish_ok() { finish '` + OKFinishArgs + `'; }
 `
@@ -145,7 +149,7 @@ func Post(ctx context.Context, url, body string) (*http.Response, error) {
 }
 
 // callTool initializes the server at the fake codex's MCP URL, or else the one named schematicx in the MCP config,
-// then calls tool with the arguments.
+// then calls tool with the arguments, or lists the tools when envList is set.
 func callTool(tool string) error {
 	url := os.Getenv(envMCPURL)
 	if url == "" {
@@ -163,11 +167,15 @@ func callTool(tool string) error {
 	if _, err := postRPC(url, initialize); err != nil {
 		return err
 	}
-	params, err := json.Marshal(map[string]any{"name": tool, "arguments": json.RawMessage(os.Getenv(envArgs))})
-	if err != nil {
-		return err
+	request := `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`
+	if os.Getenv(envList) == "" {
+		params, err := json.Marshal(map[string]any{"name": tool, "arguments": json.RawMessage(os.Getenv(envArgs))})
+		if err != nil {
+			return err
+		}
+		request = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":` + string(params) + `}`
 	}
-	answer, err := postRPC(url, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":`+string(params)+`}`)
+	answer, err := postRPC(url, request)
 	if err != nil {
 		return err
 	}

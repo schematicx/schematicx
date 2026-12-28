@@ -421,6 +421,25 @@ func TestCheck_WithAHomeRefusesAPostsAsTheConfigDoesNotName(t *testing.T) {
 	}
 }
 
+func TestCheck_WithAHomeRefusesAToolOfAnMCPServerTheConfigDoesNotName(t *testing.T) {
+	// Given a home naming no MCP servers and a station using every tool of sentry
+	home := writeCheckHome(t, "")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/triage.md",
+		"---\nstarts_on: { label: ready }\ntools: [sentry/*]\nnext: end\n---\nT.\n")
+
+	// When checking it with the home
+	code, stdout, stderr := runCommand("check", "--home", home, dir)
+
+	// Then it prints the problem under tools naming the station and the server, and exits 1
+	prefix := filepath.Join(dir, "factories/minimal/stations/triage.md") + ": tools: "
+	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, "station triage") ||
+		!strings.Contains(stderr, "MCP server sentry") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming triage and sentry under %q", code, stdout, stderr, prefix)
+	}
+}
+
 func TestCheck_WithAHomeRefusesAnApprovedNameTheConfigDoesNotName(t *testing.T) {
 	// Given a home naming no identities and a station whose exit requires vega's approval
 	home := writeCheckHome(t, "")

@@ -213,3 +213,57 @@ func TestCodexParser_GivesTheErrorOfAFailedTurnOrErrorLine(t *testing.T) {
 		})
 	}
 }
+
+func toolNames(p agentcli.Parser, lines []string) []string {
+	var names []string
+	for _, line := range lines {
+		for _, out := range p.Feed([]byte(line), now) {
+			for _, call := range out.Tools {
+				names = append(names, call.Name)
+			}
+		}
+	}
+	return names
+}
+
+func TestStreamParser_ShowsAnMCPServersToolAsServerSlashTool(t *testing.T) {
+	t.Parallel()
+
+	// Given a claude stream calling the factory endpoint's aws__describe_services and then its own finish
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1",` +
+			`"name":"mcp__schematicx__aws__describe_services","input":{}}]},"session_id":"s1"}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
+		`{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"t2",` +
+			`"name":"mcp__schematicx__finish","input":{}}]},"session_id":"s1"}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]}}`,
+	}
+
+	// When feeding it to a parser
+	names := toolNames(agentcli.NewStreamParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
+
+	// Then the server's tool shows as aws/describe_services and the factory's own as finish
+	if diff := cmp.Diff([]string{"aws/describe_services", "finish"}, names); diff != "" {
+		t.Errorf("tool names (-want +got):\n%s", diff)
+	}
+}
+
+func TestCodexParser_ShowsAnMCPServersToolAsServerSlashTool(t *testing.T) {
+	t.Parallel()
+
+	// Given a codex stream calling the factory endpoint's aws__describe_services and then its own read_pr
+	lines := []string{
+		`{"type":"item.started","item":{"id":"i1","type":"mcp_tool_call","server":"schematicx",` +
+			`"tool":"aws__describe_services","arguments":{},"status":"in_progress"}}`,
+		`{"type":"item.started","item":{"id":"i2","type":"mcp_tool_call","server":"schematicx",` +
+			`"tool":"read_pr","arguments":{"number":12},"status":"in_progress"}}`,
+	}
+
+	// When feeding it to a codex parser
+	names := toolNames(agentcli.NewCodexParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
+
+	// Then the server's tool shows as aws/describe_services and the factory's own as read_pr
+	if diff := cmp.Diff([]string{"aws/describe_services", "read_pr"}, names); diff != "" {
+		t.Errorf("tool names (-want +got):\n%s", diff)
+	}
+}

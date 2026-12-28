@@ -2,8 +2,9 @@
 // address to listen on, how long sessions last, how many agents run at once, the hosts fetch_design may download
 // design files from (design_hosts) and the GitHub logins, besides the token's own, whose labels start work
 // (trusted_logins), the repositories whose pull requests the factory may merge (may_merge), the zone schedules run
-// in (schedule_zone), the GitHub identities stations may post as (identities) and the reviewers outside the factory
-// whose approvals an exit may require (outside_reviewers).
+// in (schedule_zone), the GitHub identities stations may post as (identities), the reviewers outside the factory
+// whose approvals an exit may require (outside_reviewers) and the MCP servers stations' tools may come from
+// (mcp_servers).
 package config
 
 import (
@@ -12,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +23,9 @@ import (
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
 // Defaults for the fields a config file may leave out.
@@ -54,6 +60,8 @@ type Config struct {
 	// OutsideReviewers are the reviewers outside the factory, such as CodeRabbit, whose approval on GitHub an exit's
 	// requires may name, each a GitHub login by name. No name is both an identity and an outside reviewer, nor person.
 	OutsideReviewers map[string]string `yaml:"outside_reviewers,omitempty"`
+	// MCPServers are the MCP servers a station's tools may name as <server>/<tool>, by name.
+	MCPServers map[string]MCPServer `yaml:"mcp_servers,omitempty"`
 	// IdentityOrder are the names of Identities in the order config.yaml writes them.
 	IdentityOrder []string `yaml:"-"`
 	// OutsideReviewerOrder are the names of OutsideReviewers in the order config.yaml writes them.
@@ -69,6 +77,51 @@ type Identity struct {
 	TokenEnv string `yaml:"token_env,omitempty"`
 	// TokenCommand is a program and its arguments whose output is the identity's token.
 	TokenCommand []string `yaml:"token_command,omitempty"`
+}
+
+// MCPServer is how an MCP server is reached: a program to start, or the address of a server already running. It
+// holds the names of environment variables, never their values, so config.yaml holds no secret.
+type MCPServer struct {
+	// Command is the program and its arguments to start, speaking MCP on its standard input and output.
+	Command []string `yaml:"command,omitempty"`
+	// Env names the environment variables Command is given.
+	Env []string `yaml:"env,omitempty"`
+	// URL is the address of a server reached over HTTP.
+	URL string `yaml:"url,omitempty"`
+	// TokenEnv names the environment variable holding the bearer token sent to URL.
+	TokenEnv string `yaml:"token_env,omitempty"`
+}
+
+// SharedEnv are the proxy and certificate variables a server's program may need besides mcpclient.StartEnv. They are
+// not a server's access: a server naming one in env gets it, and agents keep it, so it is never hidden from them.
+var SharedEnv = []string{
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE",
+}
+
+// AccessEnv names the variables holding the server's access: its env and token_env, without SharedEnv.
+func (s MCPServer) AccessEnv() []string {
+	var envs []string
+	for _, v := range append(slices.Clone(s.Env), s.TokenEnv) {
+		if v != "" && !slices.Contains(SharedEnv, v) {
+			envs = append(envs, v)
+		}
+	}
+	return envs
+}
+
+// HiddenEnvs are the variables no agent's program gets: the identities' token_env and every MCP server's access.
+func (c Config) HiddenEnvs() []string {
+	var envs []string
+	for _, identity := range c.Identities {
+		if identity.TokenEnv != "" {
+			envs = append(envs, identity.TokenEnv)
+		}
+	}
+	for _, s := range c.MCPServers {
+		envs = append(envs, s.AccessEnv()...)
+	}
+	return envs
 }
 
 // ScheduleLocation is the zone named by ScheduleZone, UTC when it is empty or names no zone.
@@ -129,18 +182,27 @@ func writeAndClose(f *os.File, data []byte) error {
 
 // fileConfig is Config as decoded from the file, keeping the numbers raw so a missing key differs from 0.
 type fileConfig struct {
-	Repos            []Repo                  `yaml:"repos"`
-	Definition       string                  `yaml:"definition"`
-	Listen           string                  `yaml:"listen"`
-	SessionIdleDays  yaml.Node               `yaml:"session_idle_days"`
-	MaxWorking       yaml.Node               `yaml:"max_working"`
-	DesignHosts      []string                `yaml:"design_hosts"`
-	TrustedLogins    yaml.Node               `yaml:"trusted_logins"`
-	MayMerge         yaml.Node               `yaml:"may_merge"`
-	CodexCommand     string                  `yaml:"codex_command"`
-	ScheduleZone     string                  `yaml:"schedule_zone"`
-	Identities       map[string]fileIdentity `yaml:"identities"`
-	OutsideReviewers map[string]string       `yaml:"outside_reviewers"`
+	Repos            []Repo                   `yaml:"repos"`
+	Definition       string                   `yaml:"definition"`
+	Listen           string                   `yaml:"listen"`
+	SessionIdleDays  yaml.Node                `yaml:"session_idle_days"`
+	MaxWorking       yaml.Node                `yaml:"max_working"`
+	DesignHosts      []string                 `yaml:"design_hosts"`
+	TrustedLogins    yaml.Node                `yaml:"trusted_logins"`
+	MayMerge         yaml.Node                `yaml:"may_merge"`
+	CodexCommand     string                   `yaml:"codex_command"`
+	ScheduleZone     string                   `yaml:"schedule_zone"`
+	Identities       map[string]fileIdentity  `yaml:"identities"`
+	OutsideReviewers map[string]string        `yaml:"outside_reviewers"`
+	MCPServers       map[string]fileMCPServer `yaml:"mcp_servers"`
+}
+
+// fileMCPServer is MCPServer as decoded from the file, keeping command and env raw so an empty list differs from none.
+type fileMCPServer struct {
+	Command  yaml.Node `yaml:"command"`
+	Env      yaml.Node `yaml:"env"`
+	URL      string    `yaml:"url"`
+	TokenEnv string    `yaml:"token_env"`
 }
 
 // fileIdentity is Identity as decoded from the file, keeping token_command raw so an empty list differs from none.
@@ -201,6 +263,10 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
 	c.OutsideReviewers, err = outsideReviewers(f.OutsideReviewers, c.Identities)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
+	c.MCPServers, err = mcpServers(f.MCPServers, c.Identities)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
@@ -274,6 +340,85 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 		out[name] = Identity{TokenEnv: f.TokenEnv, TokenCommand: command}
 	}
 	return out, nil
+}
+
+// mcpServers checks that each MCP server has a valid name and is either a command with env or a url with token_env,
+// naming no identity's token_env, giving nil when there are none.
+func mcpServers(file map[string]fileMCPServer, ids map[string]Identity) (map[string]MCPServer, error) {
+	if len(file) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]MCPServer, len(file))
+	for _, name := range slices.Sorted(maps.Keys(file)) {
+		if !factory.IsMCPServerName(name) {
+			return nil, fmt.Errorf("mcp server %s: a name holds only letters, digits and hyphens", name)
+		}
+		f := file[name]
+		command, err := stringList(f.Command, "mcp server "+name+": command")
+		if err != nil {
+			return nil, err
+		}
+		env, err := stringList(f.Env, "mcp server "+name+": env")
+		if err != nil {
+			return nil, err
+		}
+		hasCommand := f.Command.Kind != 0
+		switch {
+		case hasCommand && f.URL != "":
+			return nil, fmt.Errorf("mcp server %s has both command and url; give only one", name)
+		case !hasCommand && f.URL == "":
+			return nil, fmt.Errorf("mcp server %s has neither command nor url; give one", name)
+		case hasCommand && len(command) == 0:
+			return nil, fmt.Errorf("mcp server %s: command is an empty list; name the program to run", name)
+		case f.URL != "" && f.Env.Kind != 0:
+			return nil, fmt.Errorf("mcp server %s: env goes with command, not url; send a token with token_env", name)
+		case hasCommand && f.TokenEnv != "":
+			return nil, fmt.Errorf("mcp server %s: token_env goes with url, not command; pass variables with env", name)
+		}
+		if f.URL != "" {
+			if err := checkMCPURL(f.URL, f.TokenEnv != ""); err != nil {
+				return nil, fmt.Errorf("mcp server %s: %w", name, err)
+			}
+		}
+		// A server's variables are kept from every agent, so naming one every program needs would break all runs.
+		for _, v := range append(slices.Clone(env), f.TokenEnv) {
+			if slices.Contains(mcpclient.StartEnv, v) {
+				return nil, fmt.Errorf("mcp server %s names %s, which every program gets already (%s); leave it out",
+					name, v, strings.Join(mcpclient.StartEnv, ", "))
+			}
+			for _, id := range slices.Sorted(maps.Keys(ids)) {
+				if v != "" && ids[id].TokenEnv == v {
+					return nil, fmt.Errorf("mcp server %s names %s, which holds identity %s's GitHub token that only "+
+						"the gateway reads; leave it out", name, v, id)
+				}
+			}
+		}
+		out[name] = MCPServer{Command: command, Env: env, URL: f.URL, TokenEnv: f.TokenEnv}
+	}
+	return out, nil
+}
+
+// checkMCPURL wants https for a token off loopback; its errors leave raw out, as it may hold a password.
+func checkMCPURL(raw string, hasToken bool) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+		return errors.New("url is not an http or https address")
+	case u.User != nil:
+		return errors.New("url holds a user or password; pass access with token_env")
+	case hasToken && u.Scheme == "http" && !isLoopback(u.Hostname()):
+		return errors.New("url sends token_env's token over plain http; use https")
+	}
+	return nil
+}
+
+// Exact case: Go's transport bypasses HTTP_PROXY only for lower-case localhost, so other spellings may cross a proxy.
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // outsideReviewers checks that each outside reviewer has a login and a name neither person nor one of identities',
