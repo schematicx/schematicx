@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/process"
 )
@@ -39,10 +40,18 @@ func openTmpRoot(home string) (*os.Root, error) {
 	return root, nil
 }
 
-// Folders makes and removes the temporary folders of runs under <Home>/tmp.
+// Folders makes and removes the working folders of runs: their temporary folders under <Home>/tmp and their
+// worktrees under <Home>/worktrees.
 type Folders struct {
 	// Home is the engine's home folder; a run's temporary folder is <Home>/tmp/<run number>.
 	Home string
+	// Clones maps each repo's owner/repo, matched case-insensitively, to the path of its clone.
+	Clones map[string]string
+	// WorktreeRemoveLimit bounds each git step of removing a worktree and the wait for its clone's lock; it must be
+	// positive.
+	WorktreeRemoveLimit time.Duration
+	// Logger receives what could not be cleaned up; nil discards it.
+	Logger *slog.Logger
 	// RemoveTree removes a folder directly under <home>/tmp; nil means RemoveTmpDir.
 	RemoveTree func(home, dir string) error
 }
@@ -120,7 +129,8 @@ func (f *Folders) removeRunTmp(dir string) error {
 
 // RemoveLeftovers kills the processes working in each entry of <home>/tmp, then removes it, logging each that will
 // not go; a missing folder is fine.
-func (f *Folders) RemoveLeftovers(log *slog.Logger) {
+func (f *Folders) RemoveLeftovers() {
+	log := f.logger()
 	tmpRoot := filepath.Join(f.Home, "tmp")
 	root, err := openTmpRoot(f.Home)
 	if err != nil {
@@ -175,9 +185,10 @@ func (f *Folders) PrepareTmp(runID int64) (string, error) {
 	return dir, nil
 }
 
-// ReleaseTmp kills the processes working inside the run runID's temporary folder, then removes it, logging a failure.
-// A <home>/tmp that is a link or no folder is refused before any process is killed.
-func (f *Folders) ReleaseTmp(runID int64, log *slog.Logger) {
+// ReleaseTmp kills the processes working inside the run runID's temporary folder, then removes it, logging a failure
+// with the work item ref. A <home>/tmp that is a link or no folder is refused before any process is killed.
+func (f *Folders) ReleaseTmp(ref string, runID int64) {
+	log := f.logger().With("work_item", ref, "run", runID)
 	dir := f.tmpPath(runID)
 	root, err := openTmpRoot(f.Home)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -296,7 +297,7 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 		commit, err = r.lockedSpawnSource(runCtx, clone, ref, r.worktreePath(ref, spawnerRun))
 	}
 	if err == nil {
-		err = clearWorktreePath(runCtx, clone, worktreeDir, log)
+		err = runner.ClearWorktreePath(runCtx, clone, worktreeDir, log)
 	}
 	if err == nil {
 		worktreeExisted := worktree.Occupied(worktreeDir)
@@ -305,10 +306,10 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, clone, ref, workt
 		if err != nil {
 			log.Error("add spawn worktree", "err", err, "output", out)
 			if !errors.Is(err, worktree.ErrCloneBusy) {
-				r.revertAdd(ctx, worktree.Addition{
+				runner.RevertAddition(ctx, worktree.Addition{
 					Clone: clone, Branch: branch, Worktree: worktreeDir, BranchExisted: branch == "" || branchExisted,
 					WorktreeExisted: worktreeExisted,
-				}, log)
+				}, r.worktreeRemoveLimit(), log)
 			}
 			err = errors.New(worktree.FirstLine(out, err))
 		}
