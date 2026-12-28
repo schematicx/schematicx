@@ -161,17 +161,28 @@ func (f *Folders) branchFromOrigin(ctx context.Context, clone, branch string) (s
 		return "", err
 	}
 	defer unlock()
+	return f.originBranch(ctx, clone, branch, true)
+}
+
+// originBranch is branchFromOrigin for a caller that holds the clone's lock, fetching first when the clone has no copy
+// of origin's branch only when fetch is set.
+func (f *Folders) originBranch(ctx context.Context, clone, branch string, fetch bool) (string, error) {
 	if has, err := worktree.HasBranch(ctx, clone, branch); err != nil || has {
 		return "", err
 	}
 	remote := "refs/remotes/origin/" + branch
-	if _, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", remote); err != nil {
+	if !hasRef(ctx, clone, remote) && fetch {
 		if out, err := f.fetch()(ctx, clone, 0); err != nil {
 			return out, err
 		}
 	}
-	if _, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", remote); err != nil {
+	if !hasRef(ctx, clone, remote) {
 		return "", nil
 	}
 	return worktree.Git(ctx, clone, "branch", "--no-track", branch, remote)
+}
+
+func hasRef(ctx context.Context, clone, ref string) bool {
+	_, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", ref)
+	return err == nil
 }

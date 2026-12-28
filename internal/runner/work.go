@@ -17,7 +17,7 @@ const DefaultWorktreeRemoveLimit = time.Minute
 // folders, the actions in them between turns, and the agents' turns and PR summaries. Its requests and answers are
 // plain data. Set its fields before the first call; later changes to them apply from the next call.
 type Work struct {
-	// Home is the engine's home folder; the runner's clones go under <Home>/clones, worktrees under <Home>/worktrees
+	// Home is the engine's home folder; the runner's clones go under <Home>/clones, worktrees under <Home>/checkouts
 	// and temporary folders under <Home>/tmp.
 	Home string
 	// Clones are the repos, in the config's order.

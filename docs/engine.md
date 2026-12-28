@@ -266,8 +266,9 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    only. The repo's `pre-push` hook runs here, once per push, on the runner and without the GitHub key, so a hook that
    needs the key does not work. It runs when it is in the repo, named by a `core.hooksPath` inside the repo that the
    configured clone sets, which the runner's clone takes over when it is made. A hook only in the configured clone's
-   `.git/hooks`, or in a `core.hooksPath` of its own outside the repo, is not carried over and does not run: `start`
-   warns about each such `pre-push` hook. A hook named by the person's global git settings runs, as those apply to the
+   `.git/hooks`, in a `core.hooksPath` of its own outside the repo, or in a folder inside the repo that git does not
+   track (such as husky's generated `.husky/_`, which a fresh checkout lacks) does not run: `start` warns about each
+   such `pre-push` hook. A hook named by the person's global git settings runs, as those apply to the
    runner's clone too. A failing hook's output, or the gateway's refusal, is the tool's answer, and nothing
    reaches GitHub. The gateway takes a push only to refs under the run's own `refs/runs/<run id>/`, and never a
    deletion.
@@ -292,13 +293,16 @@ and reads the default branch from GitHub.
 #### Updating to the gateway
 
 Finish or push open work before updating to the version with the gateway: the runner does not take work over from the
-configured clone or from the worktrees an earlier version made under `<home>/worktrees`. An open work item goes on
-from its branch on GitHub, found by the work item's ref, also when the issue's title has changed since. The old
+configured clone or from the worktrees an earlier version made under `<home>/worktrees`. An open work item goes on from
+its branch on GitHub, found by the work item's ref after a fetch, also when the issue's title has changed since. The old
 worktrees and the configured clone are only read, never changed or deleted: no commit, stash, fetch into them or
-clean-up. When an old worktree of the work item or of its spawns has uncommitted changes, or a branch of the work item
-or of its spawns in the configured clone has commits that are on no branch on GitHub, the run fails before an agent
-starts, with a message that names the folder or the branch and says to push the work first and then retry. An agent's
-session from before the update belongs to the old worktree's folder, so a run that resumes it may not find it.
+clean-up. When an old worktree of the work item or of its spawns has uncommitted changes or untracked files, or a branch
+of the work item or of its spawns in the configured clone has commits that are on no branch on GitHub, the run fails
+before an agent starts, with a message that names the folder or the branch and says to push the work first and then
+retry; so does an old worktree or configured clone that git cannot read. The configured clone's branches are checked
+only until the runner's clone has the work item's branch, so later local commits there are the person's own. A spawn's
+branch pushed to GitHub by hand is taken from there for its merge or its next checkout. An agent's session from before
+the update belongs to the old worktree's folder, so a run that resumes it may not find it.
 
 ## Reviews
 

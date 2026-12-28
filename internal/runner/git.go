@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
-	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -114,9 +112,7 @@ func (f *Folders) diff(ctx context.Context, ref string, spawnRunID int64, args .
 // gitStdout runs git in dir and gives its standard output alone, so a warning such as an ambiguous ref's is no part of
 // it; its error is git's first line.
 func gitStdout(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
-	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = process.DrainDelay
+	cmd := worktree.Command(ctx, dir, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

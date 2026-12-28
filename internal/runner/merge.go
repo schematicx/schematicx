@@ -31,9 +31,9 @@ type MergeResult struct {
 }
 
 // MergeSpawn commits what the spawned run left uncommitted in its worktree, when it is still there, onto its branch and
-// removes that worktree, then merges the branch into the checkout IntoRunID names without fast-forward, the merge commit
-// carrying the trailer Subtask: #<n>. A merge that fails is aborted, leaving the worktree's HEAD and status as they
-// were. The git calls hold the clone's lock, as they move refs of the clone.
+// removes that worktree, makes the branch from origin's when the clone has none, then merges the branch into the
+// checkout IntoRunID names without fast-forward, the merge commit carrying the trailer Subtask: #<n>. A merge that fails
+// is aborted, leaving the worktree's HEAD and status as they were. The git calls hold the clone's lock, as they move refs of the clone.
 func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult, error) {
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
@@ -62,6 +62,9 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 			}
 		}
 		f.removeMerged(ctx, req.Repo, req.Ref, req.SpawnRunID)
+	}
+	if out, err := f.originBranch(ctx, clone, req.Branch, true); err != nil {
+		return MergeResult{}, fmt.Errorf("make %s from origin's: %s", req.Branch, commandoutput.FirstLine(out, err))
 	}
 	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.
 	if _, err := worktree.Git(ctx, worktreeDir, "merge-base", "--is-ancestor", "refs/heads/"+req.Branch, "HEAD"); err == nil {

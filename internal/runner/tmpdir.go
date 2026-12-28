@@ -41,7 +41,7 @@ func openTmpRoot(home string) (*os.Root, error) {
 }
 
 // Folders makes and removes the working folders of runs: their temporary folders under <Home>/tmp and their
-// worktrees under <Home>/worktrees, of the runner's own clones under <Home>/clones.
+// worktrees under <Home>/checkouts, of the runner's own clones under <Home>/clones.
 type Folders struct {
 	// Home is the engine's home folder; a run's temporary folder is <Home>/tmp/<run number>.
 	Home string
