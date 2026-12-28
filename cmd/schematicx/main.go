@@ -25,6 +25,10 @@ commands:
   start [--home <dir>]
                      serve the client and the API on the config's listen address, printing only that address,
                      until interrupted
+  mcp add <name> [--home <dir>] --url <url> [--token-env <VAR>]
+  mcp add <name> [--home <dir>] [--env <VAR>]... -- <program> [args...]
+                     connect to an MCP server and list its tools, then add it to config.yaml's mcp_servers,
+                     keeping the file's comments and other settings; --env and --token-env name variables
   token reset [--home <dir>]
                      make a new access token, print it once and end every session
 `
@@ -85,6 +89,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 			return 2
 		}
 		return start(opts, stdout, stderr, logger)
+	case "mcp":
+		if len(args) < 2 || args[1] != "add" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		opts, ok := parseMCPAdd(args[2:], stderr)
+		if !ok {
+			return 2
+		}
+		return mcpAdd(opts, stdout, stderr, logger)
 	case "token":
 		if len(args) < 2 || args[1] != "reset" {
 			fmt.Fprint(stderr, usage)

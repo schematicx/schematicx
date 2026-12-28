@@ -221,11 +221,20 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
+	c, err := parse(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// parse reads a config from data with Load's rules.
+func parse(data []byte) (Config, error) {
 	var f fileConfig
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c := Config{
 		Repos: f.Repos, Definition: f.Definition, Listen: f.Listen, DesignHosts: f.DesignHosts,
@@ -236,43 +245,43 @@ func Load(path string) (Config, error) {
 	}
 	days, err := sessionIdleDays(f.SessionIdleDays, c.Listen)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c.SessionIdleDays = days
 	c.MaxWorking, err = positiveInt(f.MaxWorking, "max_working", DefaultMaxWorking)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c.TrustedLogins, err = stringList(f.TrustedLogins, "trusted_logins")
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c.MayMerge, err = stringList(f.MayMerge, "may_merge")
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c.ScheduleZone = f.ScheduleZone
 	if c.ScheduleZone == "" {
 		c.ScheduleZone = DefaultScheduleZone
 	}
 	if _, err := time.LoadLocation(c.ScheduleZone); err != nil {
-		return Config{}, fmt.Errorf("read config %s: schedule_zone %q is not an IANA time zone: %w", path, c.ScheduleZone, err)
+		return Config{}, fmt.Errorf("schedule_zone %q is not an IANA time zone: %w", c.ScheduleZone, err)
 	}
 	c.Identities, err = identities(f.Identities)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c.OutsideReviewers, err = outsideReviewers(f.OutsideReviewers, c.Identities)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c.MCPServers, err = mcpServers(f.MCPServers, c.Identities)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	c.IdentityOrder, c.OutsideReviewerOrder, err = namedOrder(data)
 	if err != nil {
-		return Config{}, fmt.Errorf("read config %s: %w", path, err)
+		return Config{}, err
 	}
 	return c, nil
 }
@@ -342,17 +351,13 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 	return out, nil
 }
 
-// mcpServers checks that each MCP server has a valid name and is either a command with env or a url with token_env,
-// naming no identity's token_env, giving nil when there are none.
+// mcpServers checks each MCP server with CheckMCPServer, giving nil when there are none.
 func mcpServers(file map[string]fileMCPServer, ids map[string]Identity) (map[string]MCPServer, error) {
 	if len(file) == 0 {
 		return nil, nil
 	}
 	out := make(map[string]MCPServer, len(file))
 	for _, name := range slices.Sorted(maps.Keys(file)) {
-		if !factory.IsMCPServerName(name) {
-			return nil, fmt.Errorf("mcp server %s: a name holds only letters, digits and hyphens", name)
-		}
 		f := file[name]
 		command, err := stringList(f.Command, "mcp server "+name+": command")
 		if err != nil {
@@ -362,40 +367,64 @@ func mcpServers(file map[string]fileMCPServer, ids map[string]Identity) (map[str
 		if err != nil {
 			return nil, err
 		}
-		hasCommand := f.Command.Kind != 0
-		switch {
-		case hasCommand && f.URL != "":
-			return nil, fmt.Errorf("mcp server %s has both command and url; give only one", name)
-		case !hasCommand && f.URL == "":
-			return nil, fmt.Errorf("mcp server %s has neither command nor url; give one", name)
-		case hasCommand && len(command) == 0:
-			return nil, fmt.Errorf("mcp server %s: command is an empty list; name the program to run", name)
-		case f.URL != "" && f.Env.Kind != 0:
-			return nil, fmt.Errorf("mcp server %s: env goes with command, not url; send a token with token_env", name)
-		case hasCommand && f.TokenEnv != "":
-			return nil, fmt.Errorf("mcp server %s: token_env goes with url, not command; pass variables with env", name)
+		// A key given with an empty list must differ from a key left out.
+		if f.Command.Kind != 0 && command == nil {
+			command = []string{}
 		}
-		if f.URL != "" {
-			if err := checkMCPURL(f.URL, f.TokenEnv != ""); err != nil {
-				return nil, fmt.Errorf("mcp server %s: %w", name, err)
-			}
+		if f.Env.Kind != 0 && env == nil {
+			env = []string{}
 		}
-		// A server's variables are kept from every agent, so naming one every program needs would break all runs.
-		for _, v := range append(slices.Clone(env), f.TokenEnv) {
-			if slices.Contains(mcpclient.StartEnv, v) {
-				return nil, fmt.Errorf("mcp server %s names %s, which every program gets already (%s); leave it out",
-					name, v, strings.Join(mcpclient.StartEnv, ", "))
-			}
-			for _, id := range slices.Sorted(maps.Keys(ids)) {
-				if v != "" && ids[id].TokenEnv == v {
-					return nil, fmt.Errorf("mcp server %s names %s, which holds identity %s's GitHub token that only "+
-						"the gateway reads; leave it out", name, v, id)
-				}
-			}
+		s := MCPServer{Command: command, Env: env, URL: f.URL, TokenEnv: f.TokenEnv}
+		if err := CheckMCPServer(name, s, ids); err != nil {
+			return nil, err
 		}
-		out[name] = MCPServer{Command: command, Env: env, URL: f.URL, TokenEnv: f.TokenEnv}
+		if len(s.Env) == 0 {
+			s.Env = nil
+		}
+		out[name] = s
 	}
 	return out, nil
+}
+
+// CheckMCPServer checks that server name has a valid name and is either a command with env or a url with token_env,
+// naming neither a variable every program gets nor an identity's token_env. A nil Command or Env stands for the key
+// left out, an empty one for the key given with an empty list.
+func CheckMCPServer(name string, s MCPServer, ids map[string]Identity) error {
+	if !factory.IsMCPServerName(name) {
+		return fmt.Errorf("mcp server %s: a name holds only letters, digits and hyphens", name)
+	}
+	hasCommand := s.Command != nil
+	switch {
+	case hasCommand && s.URL != "":
+		return fmt.Errorf("mcp server %s has both command and url; give only one", name)
+	case !hasCommand && s.URL == "":
+		return fmt.Errorf("mcp server %s has neither command nor url; give one", name)
+	case hasCommand && len(s.Command) == 0:
+		return fmt.Errorf("mcp server %s: command is an empty list; name the program to run", name)
+	case s.URL != "" && s.Env != nil:
+		return fmt.Errorf("mcp server %s: env goes with command, not url; send a token with token_env", name)
+	case hasCommand && s.TokenEnv != "":
+		return fmt.Errorf("mcp server %s: token_env goes with url, not command; pass variables with env", name)
+	}
+	if s.URL != "" {
+		if err := checkMCPURL(s.URL, s.TokenEnv != ""); err != nil {
+			return fmt.Errorf("mcp server %s: %w", name, err)
+		}
+	}
+	// A server's variables are kept from every agent, so naming one every program needs would break all runs.
+	for _, v := range append(slices.Clone(s.Env), s.TokenEnv) {
+		if slices.Contains(mcpclient.StartEnv, v) {
+			return fmt.Errorf("mcp server %s names %s, which every program gets already (%s); leave it out",
+				name, v, strings.Join(mcpclient.StartEnv, ", "))
+		}
+		for _, id := range slices.Sorted(maps.Keys(ids)) {
+			if v != "" && ids[id].TokenEnv == v {
+				return fmt.Errorf("mcp server %s names %s, which holds identity %s's GitHub token that only "+
+					"the gateway reads; leave it out", name, v, id)
+			}
+		}
+	}
+	return nil
 }
 
 // checkMCPURL wants https for a token off loopback; its errors leave raw out, as it may hold a password.
