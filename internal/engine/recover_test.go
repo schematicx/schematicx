@@ -20,7 +20,6 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/gitremote"
 )
 
 // startRunningRun stores a running run of G-1 started an hour before now, as a process stopped mid-run leaves it.
@@ -291,14 +290,12 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 func restartedEngine(t *testing.T, f fixture) *engine.Engine {
 	t.Helper()
 	eng := &engine.Engine{
-		Remote:        gitremote.Git{},
-		Store:         f.store,
-		Definition:    f.engine.Definition,
-		Repos:         f.engine.Repos,
-		Home:          f.home,
-		Logger:        f.engine.Logger,
-		Now:           f.engine.Now,
-		ClaudeCommand: f.engine.ClaudeCommand,
+		Remote:     f.engine.Remote,
+		Work:       f.engine.Work,
+		Store:      f.store,
+		Definition: f.engine.Definition,
+		Logger:     f.engine.Logger,
+		Now:        f.engine.Now,
 	}
 	serveMCP(t, f.store, eng)
 	return eng
@@ -649,13 +646,14 @@ func TestRecover_RemovesALeftoverTmpFolderWhenNoRunWasRunning(t *testing.T) {
 }
 
 func TestRecover_LogsATmpFolderItCannotRemoveAndRemovesTheOthers(t *testing.T) {
-	// Given folders 1, 2 and 3 left under <home>/tmp, a filesystem refusing to remove 2, and an engine logging to a
-	// buffer
+	// Given folders 1, 2 and 3 left under <home>/tmp, a filesystem refusing to remove 2, and an engine and its work
+	// logging to a buffer
 	f := newFixture(t, "")
 	dirs := []string{leaveReadOnlyTmpFolder(t, f, "1"), leaveReadOnlyTmpFolder(t, f, "2"), leaveReadOnlyTmpFolder(t, f, "3")}
-	f.engine.FailTmpRemovalOf("2", errors.New("device busy"))
+	failTmpRemovalOf(t, f.engine, "2", errors.New("device busy"))
 	var logs bytes.Buffer
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	workOf(t, f.engine).Logger = f.engine.Logger
 
 	// When the engine recovers
 	err := f.engine.Recover(t.Context())

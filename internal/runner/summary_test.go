@@ -25,7 +25,7 @@ func TestSummarize_RunsClaudeWithoutToolsInTheMainLineWorktree(t *testing.T) {
 
 	// When summarizing G-1 with a prompt
 	summary, err := agents.Summarize(context.Background(), runner.SummaryRequest{
-		Ref: "G-1", Prompt: "Describe the change.", TimeLimit: time.Minute,
+		Ref: "G-1", Prompt: []byte("Describe the change."), TimeLimit: time.Minute,
 	})
 	// Then claude's output is the summary, from claude run in G-1's worktree with no tools and only the prompt
 	if err != nil {
@@ -57,7 +57,7 @@ func TestSummarize_KeepsTheHiddenEnvsOutOfClaudesEnvironment(t *testing.T) {
 
 	// When summarizing
 	if _, err := agents.Summarize(context.Background(), runner.SummaryRequest{
-		Ref: "G-1", Prompt: "Describe.", TimeLimit: time.Minute,
+		Ref: "G-1", Prompt: []byte("Describe."), TimeLimit: time.Minute,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestSummarize_KillsClaudeThatRunsPastTheLimit(t *testing.T) {
 	// When summarizing within 1 s
 	start := time.Now()
 	_, err := agents.Summarize(context.Background(), runner.SummaryRequest{
-		Ref: "G-1", Prompt: "Describe.", TimeLimit: time.Second,
+		Ref: "G-1", Prompt: []byte("Describe."), TimeLimit: time.Second,
 	})
 	elapsed := time.Since(start)
 
@@ -156,7 +156,7 @@ func TestSummarize_FailsWithClaudesFirstStderrLine(t *testing.T) {
 
 	// When summarizing
 	_, err := agents.Summarize(context.Background(), runner.SummaryRequest{
-		Ref: "G-1", Prompt: "Describe.", TimeLimit: time.Minute,
+		Ref: "G-1", Prompt: []byte("Describe."), TimeLimit: time.Minute,
 	})
 
 	// Then the error names the exit and the first line claude wrote on standard error
@@ -172,7 +172,7 @@ func TestSummarize_FailsWhenClaudeCannotBeFound(t *testing.T) {
 
 	// When summarizing
 	_, err := agents.Summarize(context.Background(), runner.SummaryRequest{
-		Ref: "G-1", Prompt: "Describe.", TimeLimit: time.Minute,
+		Ref: "G-1", Prompt: []byte("Describe."), TimeLimit: time.Minute,
 	})
 
 	// Then it fails finding claude

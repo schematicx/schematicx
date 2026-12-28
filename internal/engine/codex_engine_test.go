@@ -299,7 +299,7 @@ func TestRunOnce_RunsTheConfiguredCodexCommand(t *testing.T) {
 	body := "#!/bin/sh\n" + fakeclaude.CodexHeader(t, record) + "finish_ok\ncat '" +
 		testdataPath(t, "codex/success.jsonl") + "'\n"
 	fakeclaude.WriteExecutable(t, command, body)
-	f.engine.CodexCommand = command
+	workOf(t, f.engine).CodexCommand = command
 
 	// When the engine runs once
 	if err := f.engine.RunOnce(t.Context()); err != nil {

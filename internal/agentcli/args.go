@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // ClaudeArgs is the argv of `claude -p` with prompt, streaming JSON, allowed only tools, with the MCP config file at
@@ -27,7 +29,7 @@ func ClaudeArgs(prompt string, tools []string, mcpConfig, model, session string)
 // CodexArgs is the argv of `codex exec`, reading its prompt from stdin, read-only, with the run's MCP endpoint at mcpURL
 // as its one schematicx server whose tool calls may last limit. It resumes thread when that is not "".
 func CodexArgs(mcpURL string, limit time.Duration, model, thread string) []string {
-	server := "mcp_servers." + MCPServerName
+	server := "mcp_servers." + factory.MCPServerName
 	args := []string{
 		"exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check",
 		"-c", `approval_policy="never"`,

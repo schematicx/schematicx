@@ -10,7 +10,6 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/gitremote"
 )
 
 func review(login, state, at string) github.Review {
@@ -235,7 +234,6 @@ func TestEngineReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *t
 
 	// Given an engine whose identity vega's login cannot be found yet, and altair's can, written vega first
 	eng := &engine.Engine{
-		Remote: gitremote.Git{},
 		Posters: map[string]engine.Identity{
 			"vega": loginOnly{}, "altair": loginOnly{login: "schematicx-altair[bot]"},
 		},
@@ -264,7 +262,6 @@ func TestEngineReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
 
 	// Given an engine whose identities and outside reviewers are written against alphabetical order
 	eng := &engine.Engine{
-		Remote: gitremote.Git{},
 		Posters: map[string]engine.Identity{
 			"vega": loginOnly{login: "schematicx-vega[bot]"}, "altair": loginOnly{login: "schematicx-altair[bot]"},
 		},

@@ -27,6 +27,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -383,12 +384,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	tracker := github.IssueTracker{Client: client}
+	work := localWork(home, cfg, logger)
 	engine := &agentrun.Engine{
-		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
+		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client, Remote: gitremote.Git{}, Trust: trust,
-		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
-		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
+		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client,
+		Remote: runner.RepoRemote{Work: work, Remote: gitremote.Git{}}, Trust: trust,
+		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
+		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 	}
 	if err := engine.Recover(ctx); err != nil {
@@ -515,4 +518,19 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	return code
+}
+
+// localWork is the runner's Work on this machine: the clones of cfg's repos, worktrees and temporary folders under
+// home, and origin reached by the gateway's git. No agent's program gets the identities' tokens.
+func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work {
+	clones := make([]runner.Clone, 0, len(cfg.Repos))
+	for _, repo := range cfg.Repos {
+		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
+	}
+	return &runner.Work{
+		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand, HiddenEnvs: identityTokenEnvs(cfg),
+		Logger: logger, Now: time.Now,
+		Fetch:         gitremote.Git{}.Fetch,
+		DefaultBranch: gitremote.Git{}.DefaultBranch,
+	}
 }

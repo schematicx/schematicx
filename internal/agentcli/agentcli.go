@@ -8,11 +8,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// MCPServerName is the name the agents' programs know the factory's MCP server by; its tools reach claude prefixed
-// with mcp__<name>__.
-const MCPServerName = "schematicx"
-
-const mcpToolPrefix = "mcp__" + MCPServerName + "__"
+const mcpToolPrefix = "mcp__" + factory.MCPServerName + "__"
 
 // Kind is what an Output is.
 type Kind int

@@ -125,3 +125,54 @@ func gitStdout(ctx context.Context, dir string, args ...string) (string, error) 
 	}
 	return string(out), nil
 }
+
+// PushRequest names the work item ref's branch in repo and the base branch on origin its PR goes into.
+type PushRequest struct {
+	Repo, Ref, Branch, Base string
+}
+
+// PushFacts are what tells whether the work item's own worktree can be pushed, read together: the ref HEAD points at,
+// whether the tree has changes, the commits beyond origin/<base> and those of the branch not on origin/<branch>, and
+// HEAD's commit. Each read that failed leaves its value zero and git's first line in its Error.
+type PushFacts struct {
+	CheckedOutRef      string
+	CheckedOutRefError string
+	Changed            bool
+	ChangesError       string
+	AheadOfBase        int
+	AheadOfBaseError   string
+	Unpushed           int
+	UnpushedError      string
+	Head               string
+	HeadError          string
+}
+
+// PushFacts reads req's work item's own worktree under its clone's lock, so no other run moves a ref in between.
+func (f *Folders) PushFacts(ctx context.Context, req PushRequest) (PushFacts, error) {
+	clone, ok := f.clone(req.Repo)
+	if !ok {
+		return PushFacts{}, fmt.Errorf("read push facts of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
+	}
+	unlock, err := worktree.LockClone(ctx, clone)
+	if err != nil {
+		return PushFacts{}, err
+	}
+	defer unlock()
+	var facts PushFacts
+	facts.CheckedOutRef, facts.CheckedOutRefError = withErrorText(f.CheckedOutRef(ctx, req.Ref, 0))
+	facts.Changed, facts.ChangesError = withErrorText(f.HasChanges(ctx, req.Ref, 0))
+	facts.AheadOfBase, facts.AheadOfBaseError = withErrorText(
+		f.CommitCount(ctx, req.Ref, 0, "refs/remotes/origin/"+req.Base+"..HEAD"))
+	facts.Unpushed, facts.UnpushedError = withErrorText(
+		f.CommitCount(ctx, req.Ref, 0, "refs/remotes/origin/"+req.Branch+"..refs/heads/"+req.Branch))
+	facts.Head, facts.HeadError = withErrorText(f.Head(ctx, req.Ref, 0))
+	return facts, nil
+}
+
+func withErrorText[T any](v T, err error) (T, string) {
+	if err != nil {
+		var zero T
+		return zero, err.Error()
+	}
+	return v, ""
+}
