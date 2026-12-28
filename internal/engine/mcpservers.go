@@ -84,13 +84,19 @@ func stationServers(station factory.Station, configured map[string]config.MCPSer
 	return servers, ""
 }
 
-// connectServers connects run runID to the servers station's tools name and keeps their allowed tools for it, and
-// returns why it could not. A station naming none connects nothing.
-func (r *Engine) connectServers(ctx context.Context, runID int64, station factory.Station) string {
-	var configured map[string]config.MCPServer
-	if r.MCPServers != nil {
-		configured = r.MCPServers()
+// configuredServers are the MCP servers as r.MCPServers gives them now, nil when it is unset.
+func (r *Engine) configuredServers() map[string]config.MCPServer {
+	if r.MCPServers == nil {
+		return nil
 	}
+	return r.MCPServers()
+}
+
+// connectServers connects run runID to the servers of configured that station's tools name and keeps their allowed
+// tools for it, and returns why it could not. A station naming none connects nothing.
+func (r *Engine) connectServers(ctx context.Context, runID int64, station factory.Station,
+	configured map[string]config.MCPServer,
+) string {
 	servers, reason := stationServers(station, configured)
 	if reason != "" || len(servers) == 0 {
 		return reason

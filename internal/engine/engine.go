@@ -994,6 +994,8 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 	if start.spawn != nil {
 		stationName = start.spawn.Station
 	}
+	// Read first: a change of the servers' names reloads the definition, and the station must be read after it.
+	configured := r.configuredServers()
 	fac, station, found := r.findStation(w.Factory, stationName)
 	if start.spawn != nil {
 		station = spawnedStation(station)
@@ -1021,7 +1023,7 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", stationName, w.Factory)
 	} else {
 		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, box, log)
+		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, configured, box, log)
 		if box.hasAsked() {
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
@@ -1233,7 +1235,8 @@ type resumeTurn struct {
 // output; it returns why the run failed, or "" and what the agent handed in through finish, which box receives. Its
 // error is only a failing store, which the caller turns into a failed run when the store still accepts it.
 func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, start agentStart,
-	fac factory.Factory, station factory.Station, box *finishBox, log *slog.Logger,
+	fac factory.Factory, station factory.Station, configured map[string]config.MCPServer, box *finishBox,
+	log *slog.Logger,
 ) (string, *factory.Finish, error) {
 	if station.IsWaitStation() {
 		return fmt.Sprintf("station %s is a wait station: no agent runs there", station.Name), nil, nil
@@ -1268,7 +1271,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
-	if reason := r.connectServers(runCtx, runID, station); reason != "" {
+	if reason := r.connectServers(runCtx, runID, station, configured); reason != "" {
 		return orStopped(runCtx, reason), nil, nil
 	}
 	defer r.releaseServers(runID)

@@ -731,3 +731,31 @@ func TestRunOnce_UsesAServerTheServersSourceGainedSinceTheLastRun(t *testing.T) 
 		t.Errorf("listed tools = %q, want aws__describe_services among them", names)
 	}
 }
+
+func TestRunOnce_GivesTheAgentAToolTheDefinitionGainedWhenTheServersWereReadForTheRun(t *testing.T) {
+	// Given a station naming no tool, and a servers source whose read reloads the definition so the station names
+	// aws/describe_services, as the binary's does when the server names change
+	f := newFixture(t, "")
+	programServer(t, f, serverNormal)
+	servers := f.engine.MCPServers()
+	reloaded := false
+	f.engine.MCPServers = func() map[string]config.MCPServer {
+		if !reloaded {
+			station := &f.engine.Definition.Current().Factories[0].Stations[0]
+			station.Tools = append(station.Tools, factory.Tool{Name: "aws/describe_services"})
+			reloaded = true
+		}
+		return servers
+	}
+	out := t.TempDir()
+	runAgent(t, f, false, "list '"+out+"/list'")
+
+	// When the work item runs
+	runOnce(t, f.engine)
+
+	// Then its first run's agent was offered aws__describe_services
+	wantRun(t, f, factory.RunDone)
+	if names := listedNames(t, filepath.Join(out, "list")); !slices.Contains(names, "aws__describe_services") {
+		t.Errorf("listed tools = %q, want aws__describe_services among them", names)
+	}
+}
