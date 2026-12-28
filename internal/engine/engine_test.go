@@ -34,8 +34,10 @@ type fixture struct {
 	store  *sqlite.Store
 	engine *engine.Engine
 	clone  string
-	home   string
-	dbPath string
+	// personClone is the clone that path in config.yaml names, which the runner's clone takes its git identity from.
+	personClone string
+	home        string
+	dbPath      string
 	// origin is acme/widgets' stand-in GitHub, a bare repo the gateway reaches as its place on GitHub.
 	origin  string
 	gateway *testGateway
@@ -173,7 +175,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	}
 	serveMCP(t, s, eng)
 	t.Cleanup(eng.WaitMeasures)
-	return fixture{store: s, engine: eng, clone: clone, home: home, dbPath: dbPath, origin: origin, gateway: gw}
+	return fixture{store: s, engine: eng, clone: clone, personClone: old, home: home, dbPath: dbPath, origin: origin, gateway: gw}
 }
 
 // fakeClaude makes eng's claude a script that runs script, then calls finish with fakeclaude.OKFinishArgs and prints
