@@ -308,6 +308,26 @@ func TestMCPAdd_RefusesAGitHubTokenVariableWithoutTellingWhetherItIsSet(t *testi
 	}
 }
 
+func TestMCPAdd_RefusesAnEmptyTokenEnv(t *testing.T) {
+	// Given a home and a fake MCP server reached by URL
+	home, configPath := mcpHome(t, mcpHomeConfig)
+	url := startFakeMCPServer(t)
+
+	// When adding it with --token-env given as empty, as an unset shell variable expands
+	code, _, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", url, "--token-env", "")
+
+	// Then it exits 1 naming --token-env, and config.yaml is unchanged
+	if code != 1 {
+		t.Errorf("mcp add = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "--token-env") {
+		t.Errorf("stderr %q does not name --token-env", stderr)
+	}
+	if diff := cmp.Diff(mcpHomeConfig, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
 func TestMCPAdd_TellsToRunInitWhenTheHomeHasNoConfig(t *testing.T) {
 	// Given an empty home
 	home := t.TempDir()

@@ -31,7 +31,9 @@ type mcpAddOptions struct {
 	name     string
 	url      string
 	tokenEnv string
-	env      []string
+	// tokenEnvGiven tells an empty --token-env from none.
+	tokenEnvGiven bool
+	env           []string
 	// command is what follows --, nil when no -- was given.
 	command []string
 }
@@ -74,6 +76,7 @@ func parseMCPAdd(args []string, stderr io.Writer) (mcpAddOptions, bool) {
 		return opts, false
 	}
 	opts.env = env
+	flags.Visit(func(f *flag.Flag) { opts.tokenEnvGiven = opts.tokenEnvGiven || f.Name == "token-env" })
 	return opts, true
 }
 
@@ -254,7 +257,7 @@ func checkVariableNames(opts mcpAddOptions, identityTokenEnvs []string) error {
 			return err
 		}
 	}
-	if opts.tokenEnv != "" {
+	if opts.tokenEnvGiven {
 		return check("--token-env", opts.tokenEnv)
 	}
 	return nil
