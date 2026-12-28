@@ -455,7 +455,7 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 			"before starting it.")
 	case blockerErr != nil:
 		lines = append(lines, fmt.Sprintf("The tracker could not say which tasks are blocked (%s); check each task's "+
-			"blockers yourself before starting it.", worktree.FirstLine(blockerErr.Error(), blockerErr)))
+			"blockers yourself before starting it.", commandoutput.FirstLine(blockerErr.Error(), blockerErr)))
 	}
 	return ToolResult{Text: strings.Join(lines, "\n")}, nil
 }
@@ -589,7 +589,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 			"blockers of #%d; make sure none is still to build.", number)
 	case blockerErr != nil:
 		text += fmt.Sprintf("\n\nstart_subissue could not check the blockers of #%d (%s); make sure none is still "+
-			"to build.", number, worktree.FirstLine(blockerErr.Error(), blockerErr))
+			"to build.", number, commandoutput.FirstLine(blockerErr.Error(), blockerErr))
 	}
 	return ToolResult{Text: text}, nil
 }
