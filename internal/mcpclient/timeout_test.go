@@ -1,0 +1,268 @@
+package mcpclient_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/mcpclient"
+)
+
+const (
+	shortLimit = 300 * time.Millisecond
+	// margin is how much later than its time limit a failure may come, generous for the race detector.
+	margin = 2 * time.Second
+)
+
+// hangingServers are servers, by program and by URL, that never answer a tools/call.
+func hangingServers(t *testing.T) map[string]mcpclient.Server {
+	t.Helper()
+	program, _ := modeServer(t, "hanging", modeHang, "echo")
+	remote := startHTTPServer(t, &httpServer{hang: true}, "echo")
+	remote.Name = "hanging"
+	return map[string]mcpclient.Server{"Program": program, "URL": remote}
+}
+
+func echo(t *testing.T, client *mcpclient.Client, server, text string) (string, error) {
+	t.Helper()
+	args, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Call(t.Context(), server, "echo", args)
+	if err != nil {
+		return "", err
+	}
+	return texts(t, result)[0].Text, nil
+}
+
+func TestCall_AServerThatNeverAnswersFailsNamingItAndTheToolWithinTheLimit(t *testing.T) {
+	for name, hanging := range hangingServers(t) {
+		t.Run(name, func(t *testing.T) {
+			// Given a server that never answers a call, with a short call limit
+			hanging.CallTimeout = shortLimit
+			client := connect(t, discard(), hanging)
+
+			// When calling echo on it
+			start := time.Now()
+			_, err := echo(t, client, "hanging", "x")
+			elapsed := time.Since(start)
+
+			// Then the call fails within the limit and a margin, naming the server and tool, as a deadline error
+			if err == nil {
+				t.Fatal("call succeeded, want an error")
+			}
+			if elapsed > shortLimit+margin {
+				t.Errorf("the call failed after %v, want at most %v", elapsed, shortLimit+margin)
+			}
+			if !strings.Contains(err.Error(), `"hanging"`) || !strings.Contains(err.Error(), `"echo"`) {
+				t.Errorf("error = %v, want one naming server hanging and tool echo", err)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("error = %v, want one that is context.DeadlineExceeded", err)
+			}
+		})
+	}
+}
+
+func TestCall_AnotherServerAnswersRightAfterOneTimedOut(t *testing.T) {
+	for name, hanging := range hangingServers(t) {
+		t.Run(name, func(t *testing.T) {
+			// Given a server that never answers a call and another that does, in one client
+			hanging.CallTimeout = shortLimit
+			other, _ := modeServer(t, "other", "normal", "echo")
+			client := connect(t, discard(), hanging, other)
+
+			// When a call to the hanging server times out, and then echo is called on the other
+			if _, err := echo(t, client, "hanging", "x"); err == nil {
+				t.Fatal("call on the hanging server succeeded, want an error")
+			}
+			got, err := echo(t, client, "other", "hello")
+			// Then the other server answers
+			if err != nil {
+				t.Fatalf("call on the other server: %v", err)
+			}
+			if got != "hello" {
+				t.Errorf("echo = %q, want hello", got)
+			}
+		})
+	}
+}
+
+func TestCall_AProgramThatTimedOutIsEndedAndLaterCallsSayItStopped(t *testing.T) {
+	// Given a program that never answers a call, whose first call timed out
+	hanging, _ := modeServer(t, "hanging", modeHang, "echo")
+	hanging.CallTimeout = shortLimit
+	client := connect(t, discard(), hanging)
+	if _, err := echo(t, client, "hanging", "x"); err == nil {
+		t.Fatal("first call succeeded, want an error")
+	}
+
+	// When calling it again
+	_, err := echo(t, client, "hanging", "y")
+
+	// Then the call fails at once saying the server stopped
+	if !errors.Is(err, mcpclient.ErrServerStopped) {
+		t.Errorf("error = %v, want one that is ErrServerStopped", err)
+	}
+}
+
+func TestCall_AProgramThatExitsDuringACallFailsSayingItStopped(t *testing.T) {
+	// Given a program that exits when it is called
+	exiting, _ := modeServer(t, "exiting", modeExit, "echo")
+	client := connect(t, discard(), exiting)
+
+	// When calling echo on it, and once more
+	_, first := echo(t, client, "exiting", "x")
+	_, second := echo(t, client, "exiting", "y")
+
+	// Then both calls fail naming the server and tool and saying it stopped
+	for _, err := range []error{first, second} {
+		if !errors.Is(err, mcpclient.ErrServerStopped) {
+			t.Errorf("error = %v, want one that is ErrServerStopped", err)
+		}
+		if err == nil || !strings.Contains(err.Error(), `"exiting"`) || !strings.Contains(err.Error(), `"echo"`) {
+			t.Errorf("error = %v, want one naming server exiting and tool echo", err)
+		}
+	}
+}
+
+func TestCall_ALateAnswerToACancelledCallIsNotTakenAsTheNextCallsAnswer(t *testing.T) {
+	// Given a program that answers calls only after a delay, and a call to it the caller gave up on before its answer
+	slow, _ := modeServer(t, "slow", modeSlow, "echo")
+	client := connect(t, discard(), slow)
+	ctx, cancel := context.WithTimeout(t.Context(), slowDelay/5)
+	_, err := client.Call(ctx, "slow", "echo", json.RawMessage(`{"text":"first"}`))
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first call error = %v, want a deadline error", err)
+	}
+
+	// When calling it again
+	got, err := echo(t, client, "slow", "second")
+	// Then the second call answers with its own text, not the first's
+	if err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if got != "second" {
+		t.Errorf("echo = %q, want second", got)
+	}
+}
+
+func TestCall_ACallUnderItsLimitGetsTheAnswerOfASlowServer(t *testing.T) {
+	// Given a program that answers calls after a delay below the call limit
+	slow, _ := modeServer(t, "slow", modeSlow, "echo")
+	slow.CallTimeout = slowDelay + margin
+	client := connect(t, discard(), slow)
+
+	// When calling echo on it twice
+	first, err1 := echo(t, client, "slow", "first")
+	second, err2 := echo(t, client, "slow", "second")
+
+	// Then each call gets its own answer
+	if err1 != nil || err2 != nil {
+		t.Fatalf("calls: %v, %v", err1, err2)
+	}
+	if diff := cmp.Diff([]string{"first", "second"}, []string{first, second}); diff != "" {
+		t.Errorf("answers (-want +got):\n%s", diff)
+	}
+}
+
+func TestConnect_AURLWithNothingListeningGivesAnErrorNamingTheServer(t *testing.T) {
+	// Given a server reached by a URL where nothing listens
+	ts := httptest.NewServer(http.NotFoundHandler())
+	addr := ts.Listener.Addr().String()
+	ts.Close()
+	server := mcpclient.Server{Name: "unreachable", Tools: []string{"*"}, URL: "http://" + addr + "/mcp"}
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+
+	// Then connecting fails naming the server
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), `"unreachable"`) {
+		t.Errorf("error = %v, want one naming server unreachable", err)
+	}
+}
+
+func TestConnect_AProgramThatNeverAnswersFailsWithinTheConnectLimit(t *testing.T) {
+	// Given a program that never answers anything: a shell reading its input forever
+	server := mcpclient.Server{Name: "silent", Tools: []string{"*"}, Command: []string{"sh", "-c", "cat >/dev/null"}}
+	server.ConnectTimeout = shortLimit
+
+	// When connecting to it
+	start := time.Now()
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+	elapsed := time.Since(start)
+
+	// Then connecting fails within the limit and a margin, naming the server
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if elapsed > shortLimit+margin {
+		t.Errorf("connect failed after %v, want at most %v", elapsed, shortLimit+margin)
+	}
+	if !strings.Contains(err.Error(), `"silent"`) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want a deadline error naming server silent", err)
+	}
+}
+
+func TestFailures_NeitherAnErrorNorTheLogHasAnAllowedVariableOrTheToken(t *testing.T) {
+	// Given an allowed variable and a token set to marker values, and a logger to a buffer
+	const envMarker = "env-m4rker-value"
+	t.Setenv("MCPCLIENT_TEST_MARKER", envMarker)
+	var logged lockedBuffer
+	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	hanging, _ := modeServer(t, "hanging", modeHang, "echo")
+	exiting, _ := modeServer(t, "exiting", modeExit, "echo")
+	remote := startHTTPServer(t, &httpServer{hang: true}, "echo")
+	for _, s := range []*mcpclient.Server{&hanging, &exiting, &remote} {
+		s.Env = []string{"MCPCLIENT_TEST_MARKER"}
+		s.CallTimeout = shortLimit
+	}
+	remote.Env = nil
+	client := connect(t, log, hanging, exiting, remote)
+	ts := httptest.NewServer(http.NotFoundHandler())
+	addr := ts.Listener.Addr().String()
+	ts.Close()
+	unreachable := mcpclient.Server{Name: "unreachable", Tools: []string{"*"}, URL: "http://" + addr, TokenEnv: testTokenEnv}
+
+	// When each of them fails
+	var errs []error
+	for _, server := range []string{"hanging", "hanging", "exiting", "exiting", "remote"} {
+		_, err := echo(t, client, server, "x")
+		errs = append(errs, err)
+	}
+	_, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{unreachable})
+	errs = append(errs, err)
+
+	// Then every one failed, and no error or log line has either marker
+	for i, err := range errs {
+		if err == nil {
+			t.Errorf("failure %d: no error", i)
+			continue
+		}
+		for _, marker := range []string{envMarker, testToken} {
+			if strings.Contains(err.Error(), marker) {
+				t.Errorf("error = %v, has the marker %q", err, marker)
+			}
+		}
+	}
+	for _, marker := range []string{envMarker, testToken} {
+		if strings.Contains(logged.String(), marker) {
+			t.Errorf("log = %q, has the marker %q", logged.String(), marker)
+		}
+	}
+}

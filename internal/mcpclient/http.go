@@ -55,11 +55,13 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 	return r, nil
 }
 
+// request sends method and reads its response. The lock covers only the session's state, so a request that hangs
+// does not hold up others.
 func (r *remote) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.nextID++
 	id := r.nextID
+	r.mu.Unlock()
 	resp, err := r.post(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", method, err)
@@ -70,21 +72,21 @@ func (r *remote) request(ctx context.Context, method string, params any) (json.R
 	}
 	msg, err := readResponse(resp, id)
 	if err != nil {
-		return nil, fmt.Errorf("read the answer to %s: %w", method, err)
+		return nil, fmt.Errorf("read the answer to %s from server %q: %w", method, r.name, err)
 	}
 	if msg.Error != nil {
 		return nil, fmt.Errorf("%s: %w", method, msg.Error)
 	}
 	if method == "initialize" {
+		r.mu.Lock()
 		r.sessionID = resp.Header.Get("Mcp-Session-Id")
 		r.initialized = true
+		r.mu.Unlock()
 	}
 	return msg.Result, nil
 }
 
 func (r *remote) notify(ctx context.Context, method string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	resp, err := r.post(ctx, map[string]any{"jsonrpc": "2.0", "method": method})
 	if err != nil {
 		return fmt.Errorf("%s: %w", method, err)
@@ -111,10 +113,13 @@ func (r *remote) post(ctx context.Context, msg any) (*http.Response, error) {
 	if r.token != "" {
 		req.Header.Set("Authorization", "Bearer "+r.token)
 	}
-	if r.initialized {
+	r.mu.Lock()
+	initialized, sessionID := r.initialized, r.sessionID
+	r.mu.Unlock()
+	if initialized {
 		req.Header.Set("MCP-Protocol-Version", protocolVersion)
-		if r.sessionID != "" {
-			req.Header.Set("Mcp-Session-Id", r.sessionID)
+		if sessionID != "" {
+			req.Header.Set("Mcp-Session-Id", sessionID)
 		}
 	}
 	resp, err := r.client.Do(req)

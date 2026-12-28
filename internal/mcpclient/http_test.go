@@ -33,6 +33,8 @@ type httpRequest struct {
 type httpServer struct {
 	sse    bool
 	status int
+	// hang makes tools/call never answer, until the client gives up on the request.
+	hang bool
 
 	mu       sync.Mutex
 	requests []httpRequest
@@ -73,6 +75,10 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg.ID == nil {
 		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	if s.hang && msg.Method == "tools/call" {
+		<-r.Context().Done()
 		return
 	}
 	result, rpcErr := answer(msg.Method, msg.Params)
@@ -179,6 +185,8 @@ func TestHTTP_SendsTheTokenOnEveryRequestAndTheSessionAfterInitialize(t *testing
 	want := []httpRequest{
 		{Method: "initialize", Authorization: bearer},
 		{Method: "notifications/initialized", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
+		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
 		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
 		{Method: "tools/list", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
 		{Method: "tools/call", Authorization: bearer, SessionID: testSessionID, Version: "2025-06-18"},
