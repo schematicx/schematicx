@@ -57,15 +57,16 @@ type Collected struct {
 }
 
 // SpawnResult is what a spawned run of agent Number at Station, given Title, hands its spawner: a done run's Outcome,
-// "" when its station has none, and Summary, or a failed run's Reason, and the Branch it worked on, "" for a read-only
-// spawn.
+// "" when its station has none, and Summary, or a failed run's Reason, the Branch it worked on, "" for a read-only
+// spawn, and the Subissue it was given to build, 0 for none.
 type SpawnResult struct {
-	Station string
-	Number  int
-	Title   string
-	Status  Status
-	Outcome string
-	Summary string
-	Reason  string
-	Branch  string
+	Station  string
+	Number   int
+	Title    string
+	Status   Status
+	Outcome  string
+	Summary  string
+	Reason   string
+	Branch   string
+	Subissue int
 }

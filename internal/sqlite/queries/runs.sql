@@ -368,7 +368,7 @@ WHERE agent.id = sqlc.arg(parent_run_id) AND s.collected = 0 AND s.status NOT IN
 
 -- name: ListEndedUncollectedSpawns :many
 SELECT s.id, s.station, s.agent_number, s.spawn_title, s.status, s.failure_reason, s.finish_summary, s.finish_outcome,
-    s.spawn_branch
+    s.spawn_branch, s.spawn_subissue
 FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
     AND s.parent_station = agent.station AND s.parent_number = agent.agent_number

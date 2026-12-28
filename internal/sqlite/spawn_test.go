@@ -438,3 +438,47 @@ func TestListSpawns_ReturnsTheSubissueEachSpawnBuilds(t *testing.T) {
 		t.Errorf("spawns (-want +got):\n%s", diff)
 	}
 }
+
+func TestCollectSpawns_NamesTheSubissueEachSpawnBuilt(t *testing.T) {
+	// Given a spawner parked on an implement spawn for sub-issue #8 and a review for none, both done
+	s := openRunStore(t)
+	spawner, _, err := s.StartRun(t.Context(), "G", 1, admitted, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	spawned := make([]int64, 0, 2)
+	for _, sp := range []struct {
+		station  string
+		subissue int
+	}{{"implement", 8}, {"review", 0}} {
+		id, _, err := s.SpawnRun(t.Context(), spawner, sp.station, "Do "+sp.station, "Do it.", sp.subissue, admitted)
+		if err != nil {
+			t.Fatalf("spawn %s: %v", sp.station, err)
+		}
+		if err := s.StartQueuedSpawn(t.Context(), id, admitted); err != nil {
+			t.Fatalf("start spawn: %v", err)
+		}
+		spawned = append(spawned, id)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	for _, id := range spawned {
+		endSpawn(t, s, id, factory.RunDone, "", factory.Finish{Summary: "Done.", Short: "done"})
+	}
+
+	// When collecting the spawner's spawns
+	collected, err := s.CollectSpawns(t.Context(), spawner)
+	if err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	// Then the implement result names #8 and the review result none
+	got := make([]int, 0, len(collected.Results))
+	for _, res := range collected.Results {
+		got = append(got, res.Subissue)
+	}
+	if diff := cmp.Diff([]int{8, 0}, got); diff != "" {
+		t.Errorf("subissues (-want +got):\n%s", diff)
+	}
+}

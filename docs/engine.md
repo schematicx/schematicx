@@ -907,7 +907,8 @@ Reason: stopped at the time limit of 1h
 
 The spawns come oldest first, separated by a blank line. `Outcome` is `none` when the spawn's station has no outcomes,
 and a failed spawn has `Outcome: failed` and `Reason:` in place of `Summary:`. `Branch` is the spawn's own branch, and
-`none` for a read-only spawn. Every value is escaped (`&`, `<` and `>`),
+`none` for a read-only spawn. A spawn given a `subissue` has a `Sub-issue: #<n>` line after `Branch`; one without
+has none. Every value is escaped (`&`, `<` and `>`),
 so a summary cannot close the block. A collected spawn's result is given once; the spawner may spawn again and wait
 again.
 

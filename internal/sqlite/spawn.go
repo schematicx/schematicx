@@ -256,6 +256,7 @@ func collectSpawns(ctx context.Context, q *Queries, runID int64) (factory.Collec
 		c.Results = append(c.Results, factory.SpawnResult{
 			Station: row.Station, Number: int(row.AgentNumber), Title: row.SpawnTitle, Status: factory.Status(row.Status),
 			Outcome: row.FinishOutcome, Summary: row.FinishSummary, Reason: row.FailureReason, Branch: row.SpawnBranch,
+			Subissue: int(row.SpawnSubissue),
 		})
 	}
 	n, err := q.ResumeSpawner(ctx, runID)
