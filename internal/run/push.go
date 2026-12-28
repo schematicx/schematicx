@@ -12,10 +12,11 @@ import (
 
 // Remote reaches a clone's origin, which needs a key; gitremote.Git is one.
 type Remote interface {
-	// Push pushes the clone's branch at commit to origin as the work item ref's branch and sets its upstream, never
-	// forcing. It refuses a branch that is not ref's own before sending anything, and a rejected push's error is a
+	// Push pushes commit, which the checkout's branch must be at, to origin as the work item ref's branch and sets
+	// its upstream, never forcing. checkout is a clone or one of its worktrees; git and its hooks run there. It
+	// refuses a branch that is not ref's own before sending anything, and a rejected push's error is a
 	// *gitremote.PushError.
-	Push(ctx context.Context, clone, ref, branch, commit string) error
+	Push(ctx context.Context, checkout, ref, branch, commit string) error
 	// Fetch runs git fetch from origin with refspecs in the clone, within limit when it is positive, and returns git's
 	// output.
 	Fetch(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
@@ -58,27 +59,28 @@ func pushChecks(ctx context.Context, f folders, ref, branch, base string) string
 	return ""
 }
 
-// push pushes branch of the work item ref from clone to origin after pushChecks on ref's main-line worktree, never
-// forcing, and answers why it did not, or "".
-func push(ctx context.Context, f folders, remote Remote, clone, ref, branch, base string) string {
-	if refusal := pushChecks(ctx, f, ref, branch, base); refusal != "" {
-		return refusal
+// push pushes the target's branch from its worktree to origin after pushChecks, never forcing, and answers the commit
+// it pushed, or why it did not.
+func push(ctx context.Context, f folders, remote Remote, target prTarget) (commit, refusal string) {
+	if refusal := pushChecks(ctx, f, target.ref, target.branch, target.base); refusal != "" {
+		return "", refusal
 	}
-	commit, err := f.Head(ctx, ref, 0)
+	commit, err := f.Head(ctx, target.ref, 0)
 	if err != nil {
-		return "could not read the worktree's HEAD: " + err.Error()
+		return "", "could not read the worktree's HEAD: " + err.Error()
 	}
-	err = remote.Push(ctx, clone, ref, branch, commit)
+	err = remote.Push(ctx, target.worktree, target.ref, target.branch, commit)
 	var rejected *gitremote.PushError
 	var notOwn *gitremote.NotWorkItemBranchError
 	switch {
 	case err == nil:
-		return ""
+		return commit, ""
 	case errors.As(err, &rejected):
-		return "git push was rejected: " + rejected.Output
+		return "", "git push was rejected: " + rejected.Output
 	case errors.As(err, &notOwn):
-		return fmt.Sprintf("%s is not the work item's own branch, so it is not pushed", notOwn.Branch)
+		return "", fmt.Sprintf("%s is not the work item's own branch, so it is not pushed: check out the work item's "+
+			"branch and delete %s", notOwn.Branch, notOwn.Branch)
 	default:
-		return "could not push " + branch + ": " + err.Error()
+		return "", "could not push " + target.branch + ": " + err.Error()
 	}
 }

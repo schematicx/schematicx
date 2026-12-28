@@ -229,8 +229,9 @@ which `cmd/schematicx` fills in:
 - `TicketTracker` (`internal/run/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
-- `Remote` (`internal/run/push.go`): `git push` of the work item's branch, which refuses any other branch, and
-  `git fetch` from origin. `gitremote.Git` (`internal/gitremote`) is the one that runs git.
+- `Remote` (`internal/run/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
+  hooks see the agent's code, as the work item's branch, refusing any other branch; and `git fetch` from origin.
+  `gitremote.Git` (`internal/gitremote`) is the one that runs git.
 
 `internal/run` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
 requests (`internal/run/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets

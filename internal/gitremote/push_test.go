@@ -2,7 +2,9 @@ package gitremote_test
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -160,5 +162,35 @@ func TestPush_RefusesWhenTheBranchIsNotAtTheCommit(t *testing.T) {
 	}
 	if after := refsOf(t, origin); after != before {
 		t.Errorf("origin's refs = %q, want them unchanged at %q", after, before)
+	}
+}
+
+func TestPush_RunsTheHooksInTheGivenWorktreeNotInTheClone(t *testing.T) {
+	t.Parallel()
+
+	// Given a clone on main, a linked worktree whose branch adds required.txt, and a hook that needs that file
+	clone, origin := cloneWithOrigin(t)
+	hooks := filepath.Join(clone, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\ntest -f required.txt\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, clone, "config", "core.hooksPath", hooks)
+	linked := filepath.Join(t.TempDir(), "G-1")
+	gitIn(t, clone, "worktree", "add", "--quiet", "-b", branch, linked, "main")
+	if err := os.WriteFile(filepath.Join(linked, "required.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, linked, "add", "required.txt")
+	head := commit(t, linked, "add required.txt")
+
+	// When the branch is pushed from the linked worktree
+	err := gitremote.Git{}.Push(t.Context(), linked, ref, branch, head)
+	// Then the hook passed, and origin's branch is at the commit
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, origin, "rev-parse", "refs/heads/"+branch)); got != head {
+		t.Errorf("origin's %s = %s, want %s", branch, got, head)
 	}
 }

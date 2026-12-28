@@ -149,7 +149,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
 	}
-	if refusal := push(ctx, s.runner.workFolders(), s.runner.remote(), target.clone, target.ref, target.branch, target.base); refusal != "" {
+	if _, refusal := push(ctx, s.runner.workFolders(), s.runner.remote(), target); refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}
 	if existing == nil {
@@ -217,12 +217,9 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return refused(fmt.Sprintf("push_branch: %s has no open PR to push onto: call open_pr to open one",
 			target.branch)), nil
 	}
-	if refusal := push(ctx, s.runner.workFolders(), s.runner.remote(), target.clone, target.ref, target.branch, target.base); refusal != "" {
+	head, refusal := push(ctx, s.runner.workFolders(), s.runner.remote(), target)
+	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
-	}
-	head, err := s.runner.workFolders().Head(ctx, target.ref, 0)
-	if err != nil {
-		return refused("push_branch pushed " + target.branch + " but could not read HEAD: " + worktree.FirstLine(err.Error(), err)), nil
 	}
 	return ToolResult{Text: fmt.Sprintf("Pushed %s to %s, PR #%d: %s", head, target.branch,
 		pr.Number, pr.URL)}, nil
@@ -258,9 +255,9 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	return ""
 }
 
-// prTarget's clone is the path of the run's repo's clone, which the push sends from.
+// prTarget's worktree is the path of ref's main-line worktree, which the push sends from.
 type prTarget struct {
-	ref, clone, branch, base, owner string
+	ref, worktree, branch, base, owner string
 }
 
 // prTarget is where the run's PR comes from and goes to, or why that cannot be told.
@@ -282,7 +279,9 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}
 	owner, _, _ := strings.Cut(s.run.Repo, "/")
-	return prTarget{ref: ref, clone: clone.Path, branch: branch, base: base, owner: owner}, ""
+	return prTarget{
+		ref: ref, worktree: s.runner.newFolders().Path(ref, 0), branch: branch, base: base, owner: owner,
+	}, ""
 }
 
 // needsOpenPR is why a finish at a station listing open_pr is refused, or "" when the work item's stored PR is open

@@ -32,24 +32,28 @@ type PushError struct {
 
 func (e *PushError) Error() string { return "git push was rejected: " + e.Output }
 
-// Push pushes the clone's branch, which must be the work item ref's own and point at commit, to origin's branch of the
-// same name and sets it as the branch's upstream. It never forces, so origin rejects a push that is not a fast-forward.
-func (Git) Push(ctx context.Context, clone, ref, branch, commit string) error {
+// Push pushes commit, which the checkout's branch must be at, to origin's branch of the same name and sets that as
+// the branch's upstream. The branch must be the work item ref's own. checkout is a clone or one of its worktrees, and
+// git and its hooks run there. It never forces, so origin rejects a push that is not a fast-forward.
+func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error {
 	if !worktree.IsWorkItemBranch(branch, ref) {
 		return &NotWorkItemBranchError{Ref: ref, Branch: branch}
 	}
 	head := "refs/heads/" + branch
-	out, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", head+"^{commit}")
+	out, err := worktree.Git(ctx, checkout, "rev-parse", "--verify", "--quiet", head+"^{commit}")
 	if err != nil {
 		return fmt.Errorf("push %s: read the branch: %s", branch, worktree.FirstLine(out, err))
 	}
 	if at := strings.TrimSpace(out); at != commit {
 		return fmt.Errorf("push %s: the branch is at %s, not at %s", branch, at, commit)
 	}
-	// The local branch, not the bare commit, so --set-upstream sets branch.<branch>.remote and merge as agents expect.
-	out, err = worktree.Git(ctx, clone, "push", "--set-upstream", "origin", head+":"+head)
+	// The commit, not the branch, so a commit made after the check above is not sent unchecked.
+	out, err = worktree.Git(ctx, checkout, "push", "origin", commit+":"+head)
 	if err != nil {
 		return &PushError{Branch: branch, Output: strings.TrimSpace(out)}
+	}
+	if out, err := worktree.Git(ctx, checkout, "branch", "--quiet", "--set-upstream-to=origin/"+branch, branch); err != nil {
+		return fmt.Errorf("push %s: set its upstream: %s", branch, worktree.FirstLine(out, err))
 	}
 	return nil
 }
