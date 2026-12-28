@@ -292,7 +292,7 @@ func TestCheckWaits_KeepsWaitingWhenGitHubFailsAndSettlesOnTheNextPass(t *testin
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerSettlesAWaitStoredBeforeTheRestart(t *testing.T) {
+func TestCheckWaits_ARestartedEngineSettlesAWaitStoredBeforeTheRestart(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held at review by one engine, and its PR #12 merged

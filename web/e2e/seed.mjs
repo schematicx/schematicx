@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-// What the seed holds, for the tests to expect. Every work item is one the runner never picks up: ended, failed
+// What the seed holds, for the tests to expect. Every work item is one the engine never picks up: ended, failed
 // waiting for Retry, or waiting for a person; anything else would start an agent.
 export const seeded = {
   repo: "acme/widgets",

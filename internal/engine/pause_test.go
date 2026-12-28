@@ -396,7 +396,7 @@ func TestResume_ReturnsThePauseItEnds(t *testing.T) {
 	}
 }
 
-func TestResume_RefusesARunnerThatIsNotPausedAndStoresNoEvent(t *testing.T) {
+func TestResume_RefusesAnEngineThatIsNotPausedAndStoresNoEvent(t *testing.T) {
 	t.Parallel()
 
 	// Given an engine that is not paused
@@ -448,7 +448,7 @@ func TestResume_AFailingStoreKeepsThePause(t *testing.T) {
 	}
 }
 
-func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueuedWork(t *testing.T) {
+func TestRecover_AnEngineRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueuedWork(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 without a run, held by a paused engine through one pass, and a claude that finishes
@@ -486,7 +486,7 @@ func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueue
 	}
 }
 
-func TestPaused_ANewRunnerIsNotPaused(t *testing.T) {
+func TestPaused_ANewEngineIsNotPaused(t *testing.T) {
 	t.Parallel()
 
 	// Given a newly made engine

@@ -84,7 +84,7 @@ export default async function globalSetup() {
       await server.stop();
       const agentStarted = existsSync(claude.marker);
       rmSync(dir, { recursive: true, force: true });
-      if (agentStarted) throw new Error("The engine started claude during the suite; seed only work items the runner never picks up.");
+      if (agentStarted) throw new Error("The engine started claude during the suite; seed only work items the engine never picks up.");
     };
   } catch (error) {
     await server?.stop();

@@ -70,7 +70,7 @@ func TestFinish_HoldsTheWorkItemWhileAnOutsideReviewersApprovalIsMissingThenGoes
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *testing.T) {
+func TestCheckWaits_ARestartedEngineEndsAHoldForAnOutsideReviewersApproval(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held at check by one engine for coderabbit's approval its done requires, which coderabbit then gave

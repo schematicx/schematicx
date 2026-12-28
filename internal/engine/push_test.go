@@ -89,7 +89,7 @@ func TestPushBranch_AnswersThePushedCommitWhenOnlyTheUpstreamCannotBeSet(t *test
 	}
 }
 
-func TestPushBranch_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
+func TestPushBranch_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 with an open PR, whose first run made its branch and failed, an engine on the same database with no
@@ -127,7 +127,7 @@ func TestPushBranch_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testi
 	}
 }
 
-func TestOpenPR_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
+func TestOpenPR_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1, whose first run made its branch and failed, an engine on the same database with no Remote, and a

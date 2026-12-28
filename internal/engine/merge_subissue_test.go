@@ -582,7 +582,7 @@ tool spawn '`+subissueSpawnArgs(9)+`'
 tool wait '{}' ;;
 esac`, implementBySubissue)
 	parkG1(t, f)
-	restarted := restartedRunner(t, f)
+	restarted := restartedEngine(t, f)
 	restarted.Tickets, restarted.Labels = f.engine.Tickets, f.engine.Labels
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)

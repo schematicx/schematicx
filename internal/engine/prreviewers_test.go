@@ -230,7 +230,7 @@ type loginOnly struct {
 
 func (l loginOnly) IdentityLogin(context.Context) string { return l.login }
 
-func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *testing.T) {
+func TestEngineReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *testing.T) {
 	t.Parallel()
 
 	// Given an engine whose identity vega's login cannot be found yet, and altair's can, written vega first
@@ -259,7 +259,7 @@ func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *t
 	}
 }
 
-func TestRunnerReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
+func TestEngineReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
 	t.Parallel()
 
 	// Given an engine whose identities and outside reviewers are written against alphabetical order

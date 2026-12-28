@@ -193,7 +193,7 @@ func TestFinish_HoldsTheWorkItemWhileTheChecksAnExitRequiresStillRunThenRunsItsA
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testing.T) {
+func TestCheckWaits_ARestartedEngineEndsAHoldForTheChecksAnExitRequires(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held at check by one engine while the checks its done requires ran, which then succeeded

@@ -286,9 +286,9 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 	}
 }
 
-// restartedRunner is a fresh Engine over f's store and clone, with f's definition and its own MCP server, as the
+// restartedEngine is a fresh Engine over f's store and clone, with f's definition and its own MCP server, as the
 // process after a restart makes it.
-func restartedRunner(t *testing.T, f fixture) *engine.Engine {
+func restartedEngine(t *testing.T, f fixture) *engine.Engine {
 	t.Helper()
 	eng := &engine.Engine{
 		Remote:        gitremote.Git{},
@@ -336,7 +336,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	}
 
 	// When a restarted engine recovers
-	if err := restartedRunner(t, f).Recover(t.Context()); err != nil {
+	if err := restartedEngine(t, f).Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -365,7 +365,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	}
 }
 
-func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.T) {
+func TestRecover_LetsAReplyToARestartedEngineResumeTheWaitingSession(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 at implement, which leads to review, whose agent asked the person in session S and waits, a
@@ -382,7 +382,7 @@ func TestRecover_LetsAReplyToARestartedRunnerResumeTheWaitingSession(t *testing.
 	resumableClaude(t, f.engine, `printf '%s' "$resume" > '`+resumeFile+`'
 finish_ok`)
 	parkG1(t, f)
-	restarted := restartedRunner(t, f)
+	restarted := restartedEngine(t, f)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 	starts := waitingSpawner(t, f.engine, "finish_ok")
 
 	// When a restarted engine recovers and runs once
-	restarted := restartedRunner(t, f)
+	restarted := restartedEngine(t, f)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -507,7 +507,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 *'# Another'*) echo item >> '`+order+`'; finish_ok ;;
 *) echo spawner >> '`+order+`'; finish_ok ;;
 esac`)
-	restarted := restartedRunner(t, f)
+	restarted := restartedEngine(t, f)
 	restarted.MaxWorking = 1
 
 	// When a restarted engine recovers and runs once
@@ -583,7 +583,7 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 	runningDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(startG2Running(t, f), 10))
 
 	// When a restarted engine recovers
-	if err := restartedRunner(t, f).Recover(t.Context()); err != nil {
+	if err := restartedEngine(t, f).Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
@@ -608,7 +608,7 @@ func TestRecover_LetsAReplyResumeTheWaitingRunInANewEmptyTmpdir(t *testing.T) {
 finish_ok`)
 	parkG1(t, f)
 	leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
-	restarted := restartedRunner(t, f)
+	restarted := restartedEngine(t, f)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}

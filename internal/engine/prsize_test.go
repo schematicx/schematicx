@@ -360,7 +360,7 @@ func blockUploadPack(t *testing.T, clone string) func() {
 	return release
 }
 
-func TestMeasureUnmeasured_ARunnerWithNoRemoteFetchesNothingFromOrigin(t *testing.T) {
+func TestMeasureUnmeasured_AnEngineWithNoRemoteFetchesNothingFromOrigin(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and an engine with no Remote

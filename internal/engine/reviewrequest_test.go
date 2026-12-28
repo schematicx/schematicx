@@ -404,7 +404,7 @@ func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *engine.Engi
 	return r
 }
 
-func TestCheckWaits_ARestartedRunnerPostsNoReviewRequestBeforeTheIntervalSinceTheHoldBegan(t *testing.T) {
+func TestCheckWaits_ARestartedEnginePostsNoReviewRequestBeforeTheIntervalSinceTheHoldBegan(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, and the server restarted
@@ -420,7 +420,7 @@ func TestCheckWaits_ARestartedRunnerPostsNoReviewRequestBeforeTheIntervalSinceTh
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainBeforeTheIntervalSinceTheRecordedOne(t *testing.T) {
+func TestCheckWaits_ARestartedEngineDoesNotPostAReviewRequestAgainBeforeTheIntervalSinceTheRecordedOne(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, asked at the hour, then a restart
@@ -437,7 +437,7 @@ func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainBeforeTheInter
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainAFractionOfASecondBeforeTheInterval(t *testing.T) {
+func TestCheckWaits_ARestartedEngineDoesNotPostAReviewRequestAgainAFractionOfASecondBeforeTheInterval(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, asked at 900ms past the hour, then a
@@ -738,7 +738,7 @@ func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *t
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerKeepsTheRepoSpacing(t *testing.T) {
+func TestCheckWaits_ARestartedEngineKeepsTheRepoSpacing(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 and G-2 held since now in one repo asking again every hour, G-1 asked for at the hour, then a restart
