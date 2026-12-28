@@ -685,6 +685,10 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 			"HOME",
 		},
 		{"a token over plain http", "aws:\n    url: http://aws.example.com/mcp\n    token_env: AWS_TOKEN", "https"},
+		{
+			"a token over plain http to LOCALHOST, which goes through a proxy",
+			"aws:\n    url: http://LOCALHOST:8931/mcp\n    token_env: AWS_TOKEN", "https",
+		},
 		{"a url that is not http", "aws:\n    url: ftp://aws.example.com/mcp", "http or https"},
 		{"a user in the url", "aws:\n    url: https://u@aws.example.com/mcp", "token_env"},
 	}

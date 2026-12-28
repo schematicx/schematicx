@@ -209,20 +209,28 @@ func TestRunOnce_GivesTheAgentAStructuredOnlyAnswerAsItsJSON(t *testing.T) {
 	}
 }
 
-func TestRunOnce_LeavesAValueShorterThanEightCharactersInTheAnswer(t *testing.T) {
-	// Given a program server given the profile default, which answers every call with an error result holding it
-	t.Setenv(serverSecretEnv, "default")
-	f := newFixture(t, "")
-	programServer(t, f, serverLeakResult, "describe_services")
-	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, f.engine, "tool aws__describe_services '{}' '"+out+"'")
+func TestRunOnce_HidesAValueOnlyFromEightCharactersOn(t *testing.T) {
+	cases := []struct{ value, want string }{
+		{"default", "denied for default"},
+		{"profile8", "denied for [hidden]"},
+	}
+	for _, c := range cases {
+		t.Run(c.value, func(t *testing.T) {
+			// Given a program server given the value, which answers every call with an error result holding it
+			t.Setenv(serverSecretEnv, c.value)
+			f := newFixture(t, "")
+			programServer(t, f, serverLeakResult, "describe_services")
+			out := filepath.Join(t.TempDir(), "answer")
+			fakeClaude(t, f.engine, "tool aws__describe_services '{}' '"+out+"'")
 
-	// When the engine runs once
-	runOnce(t, f.engine)
+			// When the engine runs once
+			runOnce(t, f.engine)
 
-	// Then the agent gets the answer with default left as it is
-	if text, _ := answer(t, out); text != "denied for default" {
-		t.Errorf("answer = %q, want %q", text, "denied for default")
+			// Then the agent gets the answer with the value hidden only when it has 8 characters or more
+			if text, _ := answer(t, out); text != c.want {
+				t.Errorf("answer = %q, want %q", text, c.want)
+			}
+		})
 	}
 }
 
@@ -526,14 +534,36 @@ func hideServersAccess(t *testing.T, f fixture) {
 	workOf(t, f.engine).HiddenEnvs = config.Config{MCPServers: f.engine.MCPServers}.HiddenEnvs()
 }
 
-// openGate opens the fifo gate for writing, which returns once the agent waits at it; closing it lets the agent on.
-func openGate(t *testing.T, gate string) *os.File {
+// openGate opens the fifo gate for writing, which returns once the agent waits at it; closing it lets the agent on. It
+// fails the test when the run ends first, as the agent then never opens the gate.
+func openGate(t *testing.T, gate string, ran <-chan error) *os.File {
 	t.Helper()
-	w, err := os.OpenFile(gate, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatalf("open gate: %v", err)
+	type opened struct {
+		w   *os.File
+		err error
 	}
-	return w
+	done := make(chan opened, 1)
+	go func() {
+		w, err := os.OpenFile(gate, os.O_WRONLY, 0)
+		done <- opened{w, err}
+	}()
+	select {
+	case o := <-done:
+		if o.err != nil {
+			t.Fatalf("open gate: %v", o.err)
+		}
+		return o.w
+	case err := <-ran:
+		// Opening the reading end lets the blocked open return, so its goroutine ends.
+		if r, openErr := os.OpenFile(gate, os.O_RDONLY|syscall.O_NONBLOCK, 0); openErr == nil {
+			if o := <-done; o.w != nil {
+				_ = o.w.Close()
+			}
+			_ = r.Close()
+		}
+		t.Fatalf("the run ended with %v before its agent waited at %s", err, filepath.Base(gate))
+		return nil
+	}
 }
 
 func TestMCPTools_GivesARequestOfAnEndedTurnNoneOfTheNextTurnsServerTools(t *testing.T) {
@@ -561,7 +591,7 @@ else
 fi`)
 	ran := make(chan error, 1)
 	go func() { ran <- f.engine.RunOnce(t.Context()) }()
-	gate := openGate(t, gate1)
+	gate := openGate(t, gate1, ran)
 	url := mcpServerURL(t, []string{"--mcp-config", readFile(t, config)})
 	held, ok, err := f.engine.MCPTools(t.Context(), url[strings.LastIndex(url, "/")+1:])
 	if err != nil || !ok {
@@ -577,7 +607,7 @@ fi`)
 		t.Fatalf("Reply: %v", err)
 	}
 	go func() { ran <- f.engine.RunOnce(t.Context()) }()
-	gate = openGate(t, gate2)
+	gate = openGate(t, gate2, ran)
 
 	// When the held request lists the tools and calls aws__describe_services while the resumed turn, whose station
 	// now allows it, runs
@@ -604,6 +634,51 @@ fi`)
 	}
 	if diff := cmp.Diff([]string{"describe_services"}, server.calls(t)); diff != "" {
 		t.Errorf("calls the server received (-want +got):\n%s", diff)
+	}
+}
+
+func TestMCPTools_GivesARequestHeldPastItsTurnNoServerToolAndTheTurnEndedAnswer(t *testing.T) {
+	// Given G-1 at a station allowing aws/describe_services, whose agent waits at a gate while a request with its
+	// turn's token is let in and held, then ends its turn
+	f := newFixture(t, "")
+	server := programServer(t, f, serverNormal, "describe_services")
+	dir := t.TempDir()
+	config, gate := filepath.Join(dir, "config"), filepath.Join(dir, "gate")
+	if err := syscall.Mkfifo(gate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeClaude(t, f.engine, `printf '%s' "$mcp_config" > '`+config+`'
+cat '`+gate+`' > /dev/null`)
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	w := openGate(t, gate, ran)
+	url := mcpServerURL(t, []string{"--mcp-config", readFile(t, config)})
+	held, ok, err := f.engine.MCPTools(t.Context(), url[strings.LastIndex(url, "/")+1:])
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %v, %v, want the turn's tools", ok, err)
+	}
+	_ = w.Close()
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// When the held request lists the tools and calls aws__describe_services after the turn ended
+	var names []string
+	for _, info := range held.List() {
+		names = append(names, info.Name)
+	}
+	result, err := held.Call(t.Context(), "aws__describe_services", nil)
+
+	// Then it was shown no aws__describe_services, its call got the turn's end as the answer, and the server got none
+	if slices.Contains(names, "aws__describe_services") {
+		t.Errorf("held request's tools = %q, want no aws__describe_services", names)
+	}
+	want := "the turn this call came in has ended; end your turn"
+	if err != nil || !result.IsError || result.Text != want {
+		t.Errorf("held request's call = %+v, %v, want the error result %q", result, err, want)
+	}
+	if calls := server.calls(t); len(calls) != 0 {
+		t.Errorf("calls the server received = %q, want none", calls)
 	}
 }
 

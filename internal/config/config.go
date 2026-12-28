@@ -393,8 +393,10 @@ func checkMCPURL(raw string, hasToken bool) error {
 	return nil
 }
 
+// isLoopback holds only host spellings Go's HTTP transport sends straight to the host, never through HTTP_PROXY: it
+// bypasses the proxy for localhost in lower case only.
 func isLoopback(host string) bool {
-	if strings.EqualFold(host, "localhost") {
+	if host == "localhost" {
 		return true
 	}
 	ip := net.ParseIP(host)
