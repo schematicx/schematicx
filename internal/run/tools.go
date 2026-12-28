@@ -159,11 +159,15 @@ type ToolSet struct {
 
 // worktree is where the run works: its work item's worktree on the main line, its own checkout when spawned.
 func (s ToolSet) worktree() string {
-	var spawnRunID int64
+	return s.runner.worktreePath(factory.Ref(s.run.Letter, s.run.Number), s.spawnRunID())
+}
+
+// spawnRunID is the run's number when it is spawned and works in its own checkout, else 0.
+func (s ToolSet) spawnRunID() int64 {
 	if s.run.Spawner != nil {
-		spawnRunID = s.run.ID
+		return s.run.ID
 	}
-	return s.runner.worktreePath(factory.Ref(s.run.Letter, s.run.Number), spawnRunID)
+	return 0
 }
 
 // MCPTools returns the tools of the run whose MCP token is token, and false when no run has it that is running or

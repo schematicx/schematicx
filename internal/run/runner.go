@@ -839,7 +839,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 // claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
 // checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !worktree.OnBranchWithPrefix(ctx, r.worktreePath(ref, 0), worktree.BranchPrefix(ref)) {
+	if !r.workFolders().OnBranchWithPrefix(ctx, ref, worktree.BranchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
@@ -1262,13 +1262,12 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		return reason, nil, nil
 	}
 	ref := w.Ref()
+	// Every visit of the main line uses the same worktree: claude keeps sessions per working directory, so a return
+	// visit to a context: resume station finds its earlier session only there.
 	var spawnRunID int64
 	if start.spawn != nil {
 		spawnRunID = runID
 	}
-	// Every visit of the main line uses the same path: claude keeps sessions per working directory, so a return visit
-	// to a context: resume station finds its earlier session only there.
-	worktreeDir := r.worktreePath(ref, spawnRunID)
 	storeCtx := context.WithoutCancel(ctx)
 	limit := station.TimeLimit
 	if limit <= 0 {
@@ -1303,7 +1302,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
 		keepsWork := false
 		if start.spawn != nil && writesCode(station) {
-			changed, err := hasChanges(storeCtx, worktreeDir)
+			changed, err := folders.HasChanges(storeCtx, ref, spawnRunID)
 			keepsWork = changed || err != nil
 		}
 		folders.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
@@ -1317,7 +1316,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	// visit's session read an older head, which is no reading of this run's.
 	freshReading := start.resume == nil || start.resume.session == "" || start.resume.fallback != ""
 	if station.IsReviewStation() && freshReading {
-		if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
+		if err := r.storeCheckoutHead(storeCtx, runID, ref, spawnRunID, log); err != nil {
 			return "", nil, err
 		}
 	}
@@ -1424,7 +1423,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
 			req.Prompt, req.Session = prompt+"\n\n"+finishReminder, ""
 			if station.IsReviewStation() {
-				if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
+				if err := r.storeCheckoutHead(storeCtx, runID, ref, spawnRunID, log); err != nil {
 					return "", nil, err
 				}
 			}
@@ -1476,15 +1475,17 @@ func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	return "", nil
 }
 
-// storeCheckoutHead stores the HEAD of worktree as run runID's read head, so a review that reads its checkout and never
+// storeCheckoutHead stores the HEAD of the run's worktree as run runID's read head, so a review that reads its checkout and never
 // calls read_pr passes for that commit; a read_pr later overwrites it. A HEAD git cannot read clears the read head, which
 // leaves the pass to ask for read_pr. Its error is only a failing store.
-func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, worktreeDir string, log *slog.Logger) error {
-	out, gitErr := worktree.Git(ctx, worktreeDir, "rev-parse", "HEAD")
+func (r *Runner) storeCheckoutHead(ctx context.Context, runID int64, ref string, spawnRunID int64,
+	log *slog.Logger,
+) error {
+	head, gitErr := r.workFolders().Head(ctx, ref, spawnRunID)
 	if gitErr == nil {
-		return r.Store.SetReadHead(ctx, runID, strings.TrimSpace(out))
+		return r.Store.SetReadHead(ctx, runID, head)
 	}
-	log.Error("read checkout head", "err", gitErr, "output", out)
+	log.Error("read checkout head", "err", gitErr)
 	return r.Store.SetReadHead(ctx, runID, "")
 }
 
@@ -1698,6 +1699,10 @@ type folders interface {
 	Remove(ctx context.Context, repo, ref string, spawnRunID int64)
 	RemoveMerged(ctx context.Context, repo, ref string, spawnRunID int64)
 	Prune(ctx context.Context)
+	HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error)
+	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)
+	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
+	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)
 }
 
 func (r *Runner) workFolders() folders {

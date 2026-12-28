@@ -466,31 +466,7 @@ func (s ToolSet) subissueDoneLabel() string {
 // mergedSubtasks is the numbers that commits of the work item's branch name in a `Subtask: #<n>` trailer; none when
 // the branch is not there yet.
 func (s ToolSet) mergedSubtasks(ctx context.Context) (map[int]bool, error) {
-	dir := s.worktree()
-	if _, err := os.Stat(dir); err != nil {
-		clone, ok := s.runner.repo(s.run.Repo)
-		if !ok {
-			return nil, nil
-		}
-		dir = clone.Path
-	}
-	ref := factory.Ref(s.run.Letter, s.run.Number)
-	branch, err := worktree.FindBranch(ctx, dir, ref)
-	if err != nil || branch == "" {
-		return nil, err
-	}
-	out, err := worktree.Git(ctx, dir, "log", "--format=%(trailers:key=Subtask,valueonly)", "refs/heads/"+branch)
-	if err != nil {
-		return nil, errors.New(worktree.FirstLine(out, err))
-	}
-	merged := map[int]bool{}
-	for line := range strings.SplitSeq(out, "\n") {
-		digits, ok := strings.CutPrefix(strings.TrimSpace(line), "#")
-		if n, err := strconv.Atoi(digits); ok && err == nil {
-			merged[n] = true
-		}
-	}
-	return merged, nil
+	return s.runner.workFolders().MergedSubtasks(ctx, s.run.Repo, factory.Ref(s.run.Letter, s.run.Number), s.spawnRunID())
 }
 
 // Recreates start_subissue and its finish check of BuildSubIssues of the old engine at 723c29a5.
