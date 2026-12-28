@@ -14,8 +14,8 @@ import (
 type Remote interface {
 	// Push pushes commit, which the checkout's branch must be at, to origin as the work item ref's branch and sets
 	// its upstream, never forcing. checkout is a clone or one of its worktrees; git and its hooks run there. It
-	// refuses a branch that is not ref's own before sending anything, and a rejected push's error is a
-	// *gitremote.PushError.
+	// refuses a branch that is not ref's own before sending anything, a rejected push's error is a
+	// *gitremote.PushError, and a sent one whose upstream could not be set gives a *gitremote.UpstreamError.
 	Push(ctx context.Context, checkout, ref, branch, commit string) error
 	// Fetch runs git fetch from origin with refspecs in the clone, within limit when it is positive, and returns git's
 	// output.
@@ -72,8 +72,10 @@ func push(ctx context.Context, f folders, remote Remote, target prTarget) (commi
 	err = remote.Push(ctx, target.worktree, target.ref, target.branch, commit)
 	var rejected *gitremote.PushError
 	var notOwn *gitremote.NotWorkItemBranchError
+	var upstream *gitremote.UpstreamError
 	switch {
-	case err == nil:
+	case err == nil, errors.As(err, &upstream):
+		// Origin has the commit; a later push names its refspec, so a missing upstream blocks nothing.
 		return commit, ""
 	case errors.As(err, &rejected):
 		return "", "git push was rejected: " + rejected.Output

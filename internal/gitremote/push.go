@@ -32,9 +32,18 @@ type PushError struct {
 
 func (e *PushError) Error() string { return "git push was rejected: " + e.Output }
 
+// UpstreamError is a push origin accepted, so the commit is on origin, whose upstream setting failed afterwards.
+type UpstreamError struct {
+	Branch string
+	Output string
+}
+
+func (e *UpstreamError) Error() string { return "push " + e.Branch + ": set its upstream: " + e.Output }
+
 // Push pushes commit, which the checkout's branch must be at, to origin's branch of the same name and sets that as
 // the branch's upstream. The branch must be the work item ref's own. checkout is a clone or one of its worktrees, and
-// git and its hooks run there. It never forces, so origin rejects a push that is not a fast-forward.
+// git and its hooks run there. It never forces, so origin rejects a push that is not a fast-forward. Hooks see the
+// commit, not the branch, as the local ref. When only the upstream setting fails, the error is an *UpstreamError.
 func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error {
 	if !worktree.IsWorkItemBranch(branch, ref) {
 		return &NotWorkItemBranchError{Ref: ref, Branch: branch}
@@ -55,7 +64,7 @@ func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error
 	// Config, not --set-upstream-to: origin/<branch> is missing when the fetch mapping skips it.
 	for _, kv := range [][2]string{{"remote", "origin"}, {"merge", head}} {
 		if out, err := worktree.Git(ctx, checkout, "config", "branch."+branch+"."+kv[0], kv[1]); err != nil {
-			return fmt.Errorf("push %s: set its upstream: %s", branch, worktree.FirstLine(out, err))
+			return &UpstreamError{Branch: branch, Output: worktree.FirstLine(out, err)}
 		}
 	}
 	return nil

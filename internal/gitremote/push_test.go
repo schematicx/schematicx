@@ -218,3 +218,30 @@ func TestPush_SetsTheUpstreamWhenTheClonesFetchMappingCoversOnlyMain(t *testing.
 		t.Errorf("tracking = %q, want %q", tracking, want)
 	}
 }
+
+func TestPush_GivesAnUpstreamErrorWhenOriginTookTheCommitButTheUpstreamCannotBeSet(t *testing.T) {
+	t.Parallel()
+
+	// Given a work item branch with a commit origin lacks, and a pre-push hook that locks the clone's config
+	clone, origin := cloneWithOrigin(t)
+	hooks := filepath.Join(clone, ".git", "hooks")
+	lock := filepath.Join(clone, ".git", "config.lock")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\ntouch '"+lock+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, clone, "config", "core.hooksPath", hooks)
+	head := branchWithCommit(t, clone, branch)
+
+	// When the branch is pushed
+	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, head)
+
+	// Then the error is an UpstreamError, and origin's branch is at the commit
+	var upstream *gitremote.UpstreamError
+	if !errors.As(err, &upstream) {
+		t.Fatalf("Push = %v, want an *UpstreamError", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, origin, "rev-parse", "refs/heads/"+branch)); got != head {
+		t.Errorf("origin's %s = %s, want %s", branch, got, head)
+	}
+}

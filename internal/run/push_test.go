@@ -54,3 +54,32 @@ func TestPushBranch_AnswersTheCommitItSentWhenTheBranchMovesDuringThePush(t *tes
 		t.Errorf("answer = %+v, want it to name the pushed commit %s", answer, commit)
 	}
 }
+
+func TestPushBranch_AnswersThePushedCommitWhenOnlyTheUpstreamCannotBeSet(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and a pre-push hook that locks the clone's config, so the upstream cannot be set after the push
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	hooks, lock := filepath.Join(f.clone, ".git", "hooks"), filepath.Join(f.clone, ".git", "config.lock")
+	fakeclaude.WriteExecutable(t, filepath.Join(hooks, "pre-push"), "#!/bin/sh\ntouch '"+lock+"'\n")
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, f.clone, "config", "core.hooksPath", hooks)
+	head, out := filepath.Join(dir, "head"), filepath.Join(dir, "answer")
+
+	// When the agent commits and calls push_branch, then removes the lock
+	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+out+"' ]; then "+commitScript(head)+
+		" && tool push_branch '{}' '"+out+"'; rm -f '"+lock+"'; fi")
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the answer names the pushed commit, and origin's branch is at it
+	commit := readFileTrimmed(t, head)
+	if answer := readToolAnswer(t, out); answer.IsError || !strings.Contains(answer.Content[0].Text, "Pushed "+commit+" ") {
+		t.Errorf("answer = %+v, want it to name the pushed commit %s", answer, commit)
+	}
+	if got := originBranch(t, f); got != commit {
+		t.Errorf("origin's branch = %s, want %s", got, commit)
+	}
+}
