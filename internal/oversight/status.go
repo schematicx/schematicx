@@ -8,7 +8,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // FactoryStatus is the counts of one factory's work items that factory_status answers.
@@ -124,7 +124,7 @@ const (
 	stateStalled
 )
 
-func stateOf(item store.WorkItemRun) state {
+func stateOf(item sqlite.WorkItemRun) state {
 	r := item.Run
 	switch {
 	case item.Item.Ended:

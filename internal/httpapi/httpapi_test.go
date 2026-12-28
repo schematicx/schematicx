@@ -28,7 +28,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -63,7 +63,7 @@ type fixture struct {
 	handler http.Handler
 	listen  string
 	server  *httptest.Server
-	store   *store.Store
+	store   *sqlite.Store
 	clock   *clock
 	events  *run.Events
 	// runner serves the router's retries; a test that runs work items fills in its definition, repos and home.
@@ -86,7 +86,7 @@ func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fix
 // when pingEvery is 0.
 func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, pingEvery time.Duration) fixture {
 	t.Helper()
-	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -818,7 +818,7 @@ func decodeWorkItems(t *testing.T, body string) workItemsResponse {
 	return got
 }
 
-func insertWorkItem(t *testing.T, s *store.Store, w factory.WorkItem) {
+func insertWorkItem(t *testing.T, s *sqlite.Store, w factory.WorkItem) {
 	t.Helper()
 	if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
 		t.Fatalf("insert work item: %v", err)

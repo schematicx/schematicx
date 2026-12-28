@@ -15,7 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // pauseGate is a pair of fifos a claude script uses to say it started and wait until the test lets it go on.
@@ -260,7 +260,7 @@ func TestPause_HoldsAReplyToAMainLineAgentUntilResume(t *testing.T) {
 }
 
 // factoryEvents lists every factory event stored, newest first.
-func factoryEvents(t *testing.T, s *store.Store) []factory.PauseEvent {
+func factoryEvents(t *testing.T, s *sqlite.Store) []factory.PauseEvent {
 	t.Helper()
 	events, _, err := s.FactoryEvents(t.Context(), nil, 100)
 	if err != nil {
@@ -459,7 +459,7 @@ func TestRecover_ARunnerRestartedOnThePausedDatabaseIsNotPausedAndStartsTheQueue
 	runOnce(t, f.runner)
 
 	// When a new runner on a newly opened store of the same database recovers and runs once
-	s, err := store.Open(t.Context(), f.dbPath)
+	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

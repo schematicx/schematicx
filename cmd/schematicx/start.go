@@ -26,7 +26,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -130,7 +130,7 @@ func triggerLabels(def factory.Definition) (factoryLabel, trigger string) {
 
 // newPoller polls the config's repositories for issues labelled for the definition's factories, reading GitHub with
 // client. It trusts nobody until trustTokensLogin sets its Trust.
-func newPoller(client *github.Client, opts startOptions, cfg config.Config, def *definition.Holder, s *store.Store,
+func newPoller(client *github.Client, opts startOptions, cfg config.Config, def *definition.Holder, s *sqlite.Store,
 	logger *slog.Logger,
 ) *workitem.Poller {
 	repos := make([]string, 0, len(cfg.Repos))
@@ -358,7 +358,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	defer unlock()
-	s, err := store.Open(ctx, filepath.Join(home, "schematicx.db"))
+	s, err := sqlite.Open(ctx, filepath.Join(home, "schematicx.db"))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

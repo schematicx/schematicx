@@ -5,5 +5,5 @@ sql:
     queries: internal/sqlite/queries
     gen:
       go:
-        package: store
-        out: internal/store
+        package: sqlite
+        out: internal/sqlite

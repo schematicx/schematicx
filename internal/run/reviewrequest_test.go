@@ -16,7 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/repoyaml"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // asksCodeRabbitAgain is a repo.yaml that holds for a person's approval and asks CodeRabbit again every hour, the
@@ -386,7 +386,7 @@ func TestCheckWaits_PostsNoReviewRequestWhenRepoYAMLIsMissing(t *testing.T) {
 // restartedOnNewStore is a new runner on a newly opened store of f's database, as a restart makes, reading clock.
 func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *run.Runner {
 	t.Helper()
-	s, err := store.Open(t.Context(), f.dbPath)
+	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

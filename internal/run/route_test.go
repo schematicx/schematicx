@@ -16,7 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // Recreates the move cases of FactoryToolsTest, TriageEndToEndTest, RenamedStationsTest and the re-entry case of
@@ -352,7 +352,7 @@ func TestRunOnce_TheNextStationsIssueEntryCarriesTheLabelTheWorkItemEnteredOn(t 
 // moveHeldStore holds each move after its commit until the work item's next run has published its issue entry, or
 // until a short wait shows the runner keeps that run back.
 type moveHeldStore struct {
-	*store.Store
+	*sqlite.Store
 	runner *run.Runner
 	events <-chan run.Event
 }
