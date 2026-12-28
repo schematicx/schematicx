@@ -1707,6 +1707,7 @@ type folders interface {
 	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
 	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)
+	MergeSpawn(ctx context.Context, req runner.MergeRequest) (runner.MergeResult, error)
 }
 
 func (r *Runner) workFolders() folders {
