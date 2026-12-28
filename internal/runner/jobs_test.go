@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -19,6 +21,8 @@ import (
 type fakeJobs struct {
 	req  runner.TurnRequest
 	lose map[int64]bool
+	// refuseExtensions refuses every extension of the job's lease.
+	refuseExtensions bool
 
 	mu      sync.Mutex
 	given   bool
@@ -39,6 +43,13 @@ func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, 
 }
 
 func (f *fakeJobs) TurnStopped(int64) <-chan struct{} { return nil }
+
+func (f *fakeJobs) ExtendJob(context.Context, string, int64) (time.Time, bool, error) {
+	if f.refuseExtensions {
+		return time.Time{}, false, nil
+	}
+	return time.Now().Add(time.Minute), true, nil
+}
 
 func (f *fakeJobs) ReportJob(_ context.Context, _ string, _, number int64, outputs []runner.Output, _ string,
 	end *runner.TurnEnd,
@@ -113,5 +124,39 @@ func TestLocal_SendsAgainFromTheNumberARefusalExpects(t *testing.T) {
 	}
 	if jobs.end == nil || !jobs.end.SawResult || jobs.end.LastMessage != "five" {
 		t.Errorf("end = %+v, want a result with the last message five", jobs.end)
+	}
+}
+
+func TestLocal_StopsTheTurnWhenAnExtensionOfItsLeaseIsRefused(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one, waits 20 s, then says two, and Jobs that refuse every
+	// extension of the job's lease
+	program := filepath.Join(t.TempDir(), "agent")
+	script := "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + claudeSaying("one") + "EOF\nsleep 20\ncat <<'EOF'\n" +
+		claudeSaying("two") + "EOF\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &fakeJobs{
+		req:              runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		refuseExtensions: true,
+	}
+
+	// When the local runner, extending every 10 ms, runs until Jobs have no more jobs and its turn has ended
+	if err := (&runner.Local{Jobs: jobs, Work: work, ExtendEvery: 10 * time.Millisecond}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then the turn was stopped before claude said two
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
 	}
 }

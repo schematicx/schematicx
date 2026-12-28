@@ -54,6 +54,25 @@ func (q *Queries) EndJob(ctx context.Context, id int64) error {
 	return err
 }
 
+const extendJobLease = `-- name: ExtendJobLease :execrows
+UPDATE jobs SET lease_until = ?1
+WHERE id = ?2 AND holder = ?3 AND holder <> '' AND ended = 0
+`
+
+type ExtendJobLeaseParams struct {
+	LeaseUntil string
+	ID         int64
+	Holder     string
+}
+
+func (q *Queries) ExtendJobLease(ctx context.Context, arg ExtendJobLeaseParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, extendJobLease, arg.LeaseUntil, arg.ID, arg.Holder)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getJob = `-- name: GetJob :one
 SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs WHERE id = ?1
 `
@@ -81,6 +100,43 @@ WHERE run_id = ?1 ORDER BY id
 
 func (q *Queries) ListJobsOfRun(ctx context.Context, runID int64) ([]Job, error) {
 	rows, err := q.db.QueryContext(ctx, listJobsOfRun, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Job
+	for rows.Next() {
+		var i Job
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.Request,
+			&i.Holder,
+			&i.LeaseUntil,
+			&i.LastReport,
+			&i.Ended,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLapsedJobs = `-- name: ListLapsedJobs :many
+SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs
+WHERE holder <> '' AND ended = 0 AND lease_until < ?1 ORDER BY id
+`
+
+func (q *Queries) ListLapsedJobs(ctx context.Context, at string) ([]Job, error) {
+	rows, err := q.db.QueryContext(ctx, listLapsedJobs, at)
 	if err != nil {
 		return nil, err
 	}

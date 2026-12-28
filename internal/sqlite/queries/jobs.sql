@@ -20,3 +20,11 @@ UPDATE jobs SET ended = 1 WHERE id = sqlc.arg(id);
 -- name: ListJobsOfRun :many
 SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs
 WHERE run_id = sqlc.arg(run_id) ORDER BY id;
+
+-- name: ExtendJobLease :execrows
+UPDATE jobs SET lease_until = sqlc.arg(lease_until)
+WHERE id = sqlc.arg(id) AND holder = sqlc.arg(holder) AND holder <> '' AND ended = 0;
+
+-- name: ListLapsedJobs :many
+SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs
+WHERE holder <> '' AND ended = 0 AND lease_until < sqlc.arg(at) ORDER BY id;

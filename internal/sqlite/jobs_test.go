@@ -3,6 +3,7 @@ package sqlite
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -116,7 +117,10 @@ func TestStoreJobReport_EndsTheJobAndStoresTheSessionOnTheLastReport(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []factory.Job{{ID: jobID, RunID: runID, Request: []byte(`{"RunID":1}`), Holder: "local", LastReport: 1, Ended: true}}
+	want := []factory.Job{{
+		ID: jobID, RunID: runID, Request: []byte(`{"RunID":1}`), Holder: "local", LeaseUntil: admitted, LastReport: 1,
+		Ended: true,
+	}}
 	if diff := cmp.Diff(want, jobs); diff != "" {
 		t.Errorf("jobs (-want +got):\n%s", diff)
 	}
@@ -133,12 +137,140 @@ func TestStoreJobReport_RefusesAReportFromAnotherHolder(t *testing.T) {
 	_, err := s.StoreJobReport(t.Context(), jobID, "other", 1, []factory.Entry{newEntry(t, factory.KindMessage)}, "",
 		false)
 
-	// Then it answers ErrNotHolder and nothing is stored
-	if !errors.Is(err, ErrNotHolder) {
-		t.Errorf("err = %v, want ErrNotHolder", err)
+	// Then it is refused and nothing is stored
+	if !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("err = %v, want ErrJobRefused", err)
 	}
 	if diff := cmp.Diff([]string{factory.KindIssue}, entryKinds(t, s, runID)); diff != "" {
 		t.Errorf("entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestStoreJobReport_RefusesAReportOnAnEndedJobAndStoresNothing(t *testing.T) {
+	// Given a taken job that was ended before any report
+	s, runID, jobID := takenJob(t)
+	if err := s.EndJob(t.Context(), jobID); err != nil {
+		t.Fatal(err)
+	}
+
+	// When its holder sends report 1
+	_, err := s.StoreJobReport(t.Context(), jobID, "local", 1, []factory.Entry{newEntry(t, factory.KindMessage)}, "",
+		true)
+
+	// Then it is refused, nothing is stored and the job's last report is still 0
+	if !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("err = %v, want ErrJobRefused", err)
+	}
+	if diff := cmp.Diff([]string{factory.KindIssue}, entryKinds(t, s, runID)); diff != "" {
+		t.Errorf("entries (-want +got):\n%s", diff)
+	}
+	if j, err := s.Job(t.Context(), jobID); err != nil || j.LastReport != 0 {
+		t.Errorf("job = %+v, %v; want last report 0", j, err)
+	}
+}
+
+func TestExtendJobLease_MovesTheLeaseOfTheHolder(t *testing.T) {
+	// Given a job taken by "local" until admitted
+	s, _, jobID := takenJob(t)
+	later := admitted.Add(1500 * time.Millisecond)
+
+	// When "local" extends it to 1.5 s later
+	ok, err := s.ExtendJobLease(t.Context(), jobID, "local", later)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it is extended and the job's lease ends then
+	j, err := s.Job(t.Context(), jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || !j.LeaseUntil.Equal(later) {
+		t.Errorf("extended = %t, lease until %v; want extended until %v", ok, j.LeaseUntil, later)
+	}
+}
+
+func TestExtendJobLease_RefusesAnotherHolderOrAnEndedJobAndLeavesTheJobAsItWas(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		holder string
+		ended  bool
+	}{
+		{name: "another holder", holder: "other"},
+		{name: "ended job", holder: "local", ended: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a job taken by "local" until admitted, ended or not
+			s, _, jobID := takenJob(t)
+			if tc.ended {
+				if err := s.EndJob(t.Context(), jobID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := s.Job(t.Context(), jobID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// When the holder of the case extends it by a minute
+			ok, err := s.ExtendJobLease(t.Context(), jobID, tc.holder, admitted.Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Then it is refused and the job is unchanged
+			after, err := s.Job(t.Context(), jobID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
+				t.Error("extended, want refused")
+			}
+			if diff := cmp.Diff(before, after); diff != "" {
+				t.Errorf("job (-before +after):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestLapsedJobs_ListsTheTakenJobsWhoseLeasePassed(t *testing.T) {
+	// Given four jobs of a run: one taken until admitted, one taken until a minute later, one taken until admitted
+	// and ended, and one untaken
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for range 4 {
+		id, err := s.CreateJob(t.Context(), runID, []byte(`{}`), admitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	for _, until := range []time.Time{admitted, admitted.Add(time.Minute), admitted} {
+		if _, ok, err := s.TakeJob(t.Context(), "local", until); err != nil || !ok {
+			t.Fatalf("take = %t, %v", ok, err)
+		}
+	}
+	if err := s.EndJob(t.Context(), ids[2]); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the lapsed jobs are listed half a second after admitted
+	jobs, err := s.LapsedJobs(t.Context(), admitted.Add(500*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then only the first is listed
+	var got []int64
+	for _, j := range jobs {
+		got = append(got, j.ID)
+	}
+	if diff := cmp.Diff(ids[:1], got); diff != "" {
+		t.Errorf("lapsed (-want +got):\n%s", diff)
 	}
 }
 
