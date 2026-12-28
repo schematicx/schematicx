@@ -24,7 +24,7 @@ const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
 func newMCPServer(t *testing.T) fixture {
 	t.Helper()
 	f := newServer(t)
-	f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+	f.engine.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G",
 		Stations: []factory.Station{{Name: "implement", Tools: []factory.Tool{{Name: "Edit"}}}},
 	}}})
@@ -235,7 +235,7 @@ func TestMCP_ToolsListOffersFetchDesignAtAStationThatListsIt(t *testing.T) {
 
 	// Given a running run with an MCP token at a station that lists Edit and fetch_design
 	f := newMCPServer(t)
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "Edit"}, {Name: "fetch_design"}}
 
 	// When listing the tools
 	reply := call(t, f, "tools/list", "")
@@ -484,7 +484,7 @@ func TestMCP_ToolsListOffersCommentPROnlyAtAStationThatListsIt(t *testing.T) {
 
 			// Given a running run at a station with the case's tools
 			f := newMCPServer(t)
-			f.runner.Definition.Current().Factories[0].Stations[0].Tools = tt.tools
+			f.engine.Definition.Current().Factories[0].Stations[0].Tools = tt.tools
 
 			// When listing the tools
 			reply := call(t, f, "tools/list", "")
@@ -530,7 +530,7 @@ func listedTools(c oauthClient, bearer string) []string {
 	return names
 }
 
-func TestFactoryMCP_PausesTheRunnerForAConnectionGivenPause(t *testing.T) {
+func TestFactoryMCP_PausesTheEngineForAConnectionGivenPause(t *testing.T) {
 	t.Parallel()
 
 	// Given a connection named "My laptop" given pause
@@ -541,14 +541,14 @@ func TestFactoryMCP_PausesTheRunnerForAConnectionGivenPause(t *testing.T) {
 	listed := listedTools(c, token)
 	result := c.callWith(token, "pause", `{"reason":"Updating the factory"}`)
 
-	// Then pause is listed, the call succeeds, and the runner is paused by the connection for the reason
+	// Then pause is listed, the call succeeds, and the engine is paused by the connection for the reason
 	if diff := cmp.Diff([]string{"pause"}, listed); diff != "" {
 		t.Errorf("tools/list (-want +got):\n%s", diff)
 	}
 	if result.IsError {
 		t.Fatalf("pause = error %q", result.Content[0].Text)
 	}
-	got, paused := c.f.runner.Paused()
+	got, paused := c.f.engine.Paused()
 	if diff := cmp.Diff(engine.Pause{Since: start, Connection: "My laptop", Reason: "Updating the factory"}, got); !paused ||
 		diff != "" {
 		t.Errorf("pause (paused %v) (-want +got):\n%s", paused, diff)
@@ -566,14 +566,14 @@ func TestFactoryMCP_RefusesPauseToAConnectionNotGivenIt(t *testing.T) {
 	listed := listedTools(c, token)
 	result := c.callWith(token, "pause", `{"reason":"Updating the factory"}`)
 
-	// Then pause is not listed, the call answers an error, and the runner is not paused
+	// Then pause is not listed, the call answers an error, and the engine is not paused
 	if diff := cmp.Diff([]string{"retry"}, listed); diff != "" {
 		t.Errorf("tools/list (-want +got):\n%s", diff)
 	}
 	if !result.IsError {
 		t.Errorf("pause = %q, want an error", result.Content[0].Text)
 	}
-	if _, paused := c.f.runner.Paused(); paused {
-		t.Error("the runner is paused, want not paused")
+	if _, paused := c.f.engine.Paused(); paused {
+		t.Error("the engine is paused, want not paused")
 	}
 }

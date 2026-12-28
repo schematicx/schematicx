@@ -184,8 +184,8 @@ func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t 
 	// and measured there
 	f := newServerWith(t, usageSettings)
 	insertBuiltAndReviewed(t, f)
-	f.runner.Repos = []config.Repo{{Path: squashMergedRemote(t), GitHub: "acme/widgets"}}
-	if err := f.runner.MeasurePullRequest(t.Context(), "acme/widgets", 12); err != nil {
+	f.engine.Repos = []config.Repo{{Path: squashMergedRemote(t), GitHub: "acme/widgets"}}
+	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 12); err != nil {
 		t.Fatalf("measure #12: %v", err)
 	}
 

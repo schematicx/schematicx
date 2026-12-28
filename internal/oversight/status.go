@@ -30,7 +30,7 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 		return engine.ToolResult{}, err
 	}
 	// Read before the count: Pause waits for every admission, so a paused answer counts each agent admitted before it.
-	p, paused := o.runner.Paused()
+	p, paused := o.engine.Paused()
 	agents, err := o.runningAgents(ctx)
 	if err != nil {
 		return engine.ToolResult{}, fmt.Errorf("factory status: %w", err)
@@ -51,13 +51,13 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 
 // runningAgents recounts with the latest turns until they stay the same across a count, as turns start and exit.
 func (o *Oversight) runningAgents(ctx context.Context) (int, error) {
-	active := o.runner.ActiveRuns()
+	active := o.engine.ActiveRuns()
 	for {
 		n, err := o.workItems.RunningAgents(ctx, active)
 		if err != nil {
 			return 0, err
 		}
-		latest := o.runner.ActiveRuns()
+		latest := o.engine.ActiveRuns()
 		if sameRuns(active, latest) {
 			return n, nil
 		}

@@ -508,7 +508,7 @@ func TestListWorkItems_ShowsAWorkItemWhoseRunWaitsAsNeedsInputWithoutElapsedSeco
 	}
 }
 
-// holdRun ends the running run runID done to review and holds G-1, with PR #12, for pr_merged, as the runner does at a
+// holdRun ends the running run runID done to review and holds G-1, with PR #12, for pr_merged, as the engine does at a
 // station that waits for it.
 func holdRun(t *testing.T, f fixture, runID int64) {
 	t.Helper()
@@ -935,7 +935,7 @@ func TestGetWorkItem_NamesTheSpawnedAgentWaitingForThePerson(t *testing.T) {
 func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent(t *testing.T) {
 	t.Parallel()
 
-	// Given a session and G-1 whose asking review has a reply the runner has not resumed it on yet
+	// Given a session and G-1 whose asking review has a reply the engine has not resumed it on yet
 	f := newServer(t)
 	insertBuildWaitingOnAnAskingReview(t, f)
 	reply := entry(t, factory.KindReply, factory.ReplyData{Text: "Save.", At: "2026-12-16T09:01:00Z"}, start)
@@ -962,7 +962,7 @@ func TestListWorkItems_NamesNoAskingStationOnceThePersonRepliedToTheSpawnedAgent
 func TestListWorkItems_MarksAWaitingRunWhoseReplyIsPendingAsReplied(t *testing.T) {
 	t.Parallel()
 
-	// Given a session and G-1 whose run asked the person and has a reply the runner has not resumed it on yet
+	// Given a session and G-1 whose run asked the person and has a reply the engine has not resumed it on yet
 	f := newServer(t)
 	parkRun(t, f, insertRunningRun(t, f))
 	reply := entry(t, factory.KindReply, factory.ReplyData{Text: "Save.", At: "2026-12-16T09:01:00Z"}, start)

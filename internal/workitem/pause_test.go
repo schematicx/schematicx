@@ -35,7 +35,7 @@ func TestPollOnce_AdmitsNoLabelledIssueWhilePausedAndAdmitsItAfterResume(t *test
 	}
 }
 
-// pauseGate is a stand-in for the runner's Admit: it calls each start until pause is called.
+// pauseGate is a stand-in for the engine's Admit: it calls each start until pause is called.
 type pauseGate struct {
 	mu     sync.Mutex
 	paused bool

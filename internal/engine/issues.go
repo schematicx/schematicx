@@ -75,10 +75,10 @@ func callListIssues(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if refusal != "" {
 		return ToolResult{Text: refusal, IsError: true}, nil
 	}
-	if s.runner.Issues == nil {
+	if s.engine.Issues == nil {
 		return ToolResult{Text: "list_issues cannot reach the tracker: no tracker is set up.", IsError: true}, nil
 	}
-	tickets, err := s.runner.Issues.List(ctx, s.run.Repo, ticket.ListQuery{
+	tickets, err := s.engine.Issues.List(ctx, s.run.Repo, ticket.ListQuery{
 		States: issueStates[state], Label: label, Limit: maxListedIssues,
 	})
 	if errors.Is(err, ticket.ErrUnsupported) {

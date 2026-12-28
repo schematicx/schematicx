@@ -56,7 +56,7 @@ type api struct {
 // Retrier runs a failed work item again and rereads a work item's issue; *engine.Engine is one. The factory tools retry
 // and refresh_issue go through it too.
 type Retrier interface {
-	oversight.Runner
+	oversight.Engine
 }
 
 // Replier hands the person's reply to an agent waiting for one; *engine.Engine is one.
@@ -291,7 +291,7 @@ type workItemWire struct {
 	PullRequests []pullRequestWire `json:"pullRequests,omitempty"`
 	// AskingStation is the station of a spawned agent waiting for the person's reply while the work item runs on.
 	AskingStation string `json:"askingStation,omitempty"`
-	// Replied is set while the latest run waits with a reply of the person the runner has not resumed it on yet.
+	// Replied is set while the latest run waits with a reply of the person the engine has not resumed it on yet.
 	Replied bool `json:"replied,omitempty"`
 	// FailReason is why the latest run failed, absent unless the work item failed.
 	FailReason string `json:"failReason,omitempty"`
@@ -713,7 +713,7 @@ const maxReplyBody = maxReplyRunes*12 + 1<<10
 
 // replyToAgent handles POST /api/work-items/{id}/agents/{station}/{number}/reply with the body {"text": "…"}: it
 // stores the person's reply to the agent waiting for one, which the run's reply entry and the event stream then show,
-// and answers 202; the runner resumes the agent with it once a working slot is free. A text that is missing, blank or
+// and answers 202; the engine resumes the agent with it once a working slot is free. A text that is missing, blank or
 // over 20,000 characters, or a malformed body, answers 400; an agent not waiting for a reply answers 409; an unknown
 // work item or agent answers 404.
 func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {

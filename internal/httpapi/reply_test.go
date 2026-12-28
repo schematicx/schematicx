@@ -171,10 +171,10 @@ func TestReplyToAgent_AnswersNotFoundForAnUnknownAgentOrWorkItem(t *testing.T) {
 func TestReplyToAgent_StreamsTheReplyEntryThenTheRunningStatusAfterTheQuestionAndWaiting(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 whose run asked a question in a claude session and waits, a runner whose claude waits for a gate, and
+	// Given G-1 whose run asked a question in a claude session and waits, an engine whose claude waits for a gate, and
 	// G-1's event stream open past its stored events up to the waiting status
 	f := newServer(t)
-	runner, gate := newStreamRunner(t, f)
+	eng, gate := newStreamEngine(t, f)
 	runID, _, err := f.store.StartRun(t.Context(), "G", 1, start, entry(t, factory.KindIssue, factory.IssueData{
 		Title: "Label the button", Body: "The save button has no label.", Label: "ready", At: "2026-12-16T09:00:00Z",
 	}, start))
@@ -195,10 +195,10 @@ func TestReplyToAgent_StreamsTheReplyEntryThenTheRunningStatusAfterTheQuestionAn
 		events = append(events, e)
 	}
 
-	// When replying to the agent and letting the runner resume it
+	// When replying to the agent and letting the engine resume it
 	status, body := postReply(t, f, "G-1", "implement", "1", `{"text":"Use Save."}`)
 	ran := make(chan error, 1)
-	go func() { ran <- runner.RunOnce(t.Context()) }()
+	go func() { ran <- eng.RunOnce(t.Context()) }()
 	ranErr := sync.OnceValue(func() error { return <-ran })
 	t.Cleanup(func() {
 		openGate(t, gate)

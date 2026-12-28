@@ -243,7 +243,7 @@ func finishInfo(station factory.Station) ToolInfo {
 }
 
 func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok {
 		return runEnded, nil
 	}
@@ -331,7 +331,7 @@ func (s ToolSet) approvesHead(outcome, next string) bool {
 	if outcome == "pass" {
 		return true
 	}
-	fac, _, _ := s.runner.findStation(s.run.Factory, s.station.Name)
+	fac, _, _ := s.engine.findStation(s.run.Factory, s.station.Name)
 	merge, ok := factory.MergeStation(fac)
 	return ok && merge.Name == next
 }
@@ -340,10 +340,10 @@ func (s ToolSet) approvesHead(outcome, next string) bool {
 // PR is not merged, cannot be read, or does not exist, as reaching End closes the issue as completed. The error is
 // only a failing store.
 func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
-	if next != factory.End || !s.runner.isMergeStation(s.run.Factory, s.station.Name) {
+	if next != factory.End || !s.engine.isMergeStation(s.run.Factory, s.station.Name) {
 		return "", nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return "", err
 	}
@@ -351,11 +351,11 @@ func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
 	if number == 0 {
 		return fmt.Sprintf("cannot leave %s yet: the work item has no pull request, so nothing is merged", title), nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return fmt.Sprintf("cannot leave %s yet: pull request #%d cannot be read, as no GitHub client is set up", title,
 			number), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	pr, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return fmt.Sprintf("cannot leave %s yet: pull request #%d could not be read (%s); call finish again", title,
 			number, commandoutput.FirstLine(err.Error(), err)), nil
@@ -383,17 +383,17 @@ func (r *Engine) isMergeStation(factoryKey, station string) bool {
 func (s ToolSet) reviewedHead(ctx context.Context) (head, refusal string, err error) {
 	const refusalText = "cannot finish the review yet: the pull request's head commit could not be read (%s); " +
 		"call finish again"
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return "", "", err
 	}
 	if number == 0 {
 		return "", fmt.Sprintf(refusalText, "the work item has no PR"), nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return "", fmt.Sprintf(refusalText, "no GitHub client is set up"), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	pr, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return "", fmt.Sprintf(refusalText, err.Error()), nil
 	}
@@ -413,7 +413,7 @@ func (s ToolSet) reviewedHead(ctx context.Context) (head, refusal string, err er
 // readHeadIs returns the run's read head (its checkout's commit or its last read_pr's) when it is head, the head commit
 // of PR number, or else why not, a clause that ends telling the agent to call read_pr. The error is a failing store.
 func (s ToolSet) readHeadIs(ctx context.Context, number int, head string) (read, unread string, err error) {
-	read, err = s.runner.Store.ReadHead(ctx, s.run.ID)
+	read, err = s.engine.Store.ReadHead(ctx, s.run.ID)
 	if err != nil {
 		return "", "", err
 	}
@@ -537,11 +537,11 @@ func (s ToolSet) full(ctx context.Context, station string) (maxVisits int, full 
 	if station == factory.End {
 		return 0, false, nil
 	}
-	_, st, ok := s.runner.findStation(s.run.Factory, station)
+	_, st, ok := s.engine.findStation(s.run.Factory, station)
 	if !ok || st.MaxVisits <= 0 || station == s.continuing {
 		return 0, false, nil
 	}
-	visits, granted, err := s.runner.Store.CountedVisits(ctx, s.run.ID, station, limitReason(station))
+	visits, granted, err := s.engine.Store.CountedVisits(ctx, s.run.ID, station, limitReason(station))
 	if err != nil {
 		return 0, false, err
 	}

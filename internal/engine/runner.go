@@ -26,7 +26,7 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// DefaultInterval is how often the runner looks for work items to start when nothing wakes it.
+// DefaultInterval is how often the engine looks for work items to start when nothing wakes it.
 const DefaultInterval = 5 * time.Second
 
 // alwaysAllowed are the tools every station's agent gets, as docs/definition.md says.
@@ -456,12 +456,12 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // without a run or with a queued one, while fewer than MaxWorking are going. They start highest station priority first,
 // a spawned run with its own station's priority; equal ones in that order of kinds, replies by reply time, spawners and
 // queued spawns by run, visits by work item age. A running agent is never stopped for a higher priority. Each run goes
-// on in runs, reports a failing store to failed and wakes the runner when it ends. left says whether work may be
+// on in runs, reports a failing store to failed and wakes the engine when it ends. left says whether work may be
 // waiting for a free place; the error is only a failing store or ctx ending. A start that fails does not keep the
 // others from starting; its error is returned after them. While paused, only the work of agents still running starts:
 // their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
-// runner, can start it.
+// engine, can start it.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
 	if r.workingCount() >= r.maxWorking() {
 		return true, nil
@@ -498,7 +498,7 @@ type startOutcome int
 
 const (
 	started startOutcome = iota
-	// turnGoing is a run whose turn has not ended yet; its end wakes the runner.
+	// turnGoing is a run whose turn has not ended yet; its end wakes the engine.
 	turnGoing
 	// heldByPause is main-line work the pause keeps from starting until Resume.
 	heldByPause
@@ -675,7 +675,7 @@ func (r *Engine) resumeRun(ctx context.Context, runID int64, ref string, agent *
 	return nil
 }
 
-// Retry queues a new run of the work item letter-number, which the runner starts as it would a new work item, and
+// Retry queues a new run of the work item letter-number, which the engine starts as it would a new work item, and
 // publishes its running status. Only a work item whose latest run failed can be retried; any other answers
 // ErrNotRetryable. The old runs and their entries stay stored. The issue's title and body are first reread from
 // GitHub and stored with the queued run, so the run never starts from the text they replace. A non-empty note is
@@ -817,7 +817,7 @@ func (r *Engine) Recover(ctx context.Context) error {
 		ref := factory.Ref(rr.Letter, rr.Number)
 		if rr.ParentRunID != 0 {
 			r.workFolders().Remove(ctx, rr.Repo, ref, rr.ID)
-			// Nothing subscribes before the runner starts, so the ended run's agent need not be named.
+			// Nothing subscribes before the engine starts, so the ended run's agent need not be named.
 			if err := r.endSpawned(ctx, rr.ID, ref, nil, RestartReason, nil); err != nil {
 				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
 			}

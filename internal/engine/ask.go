@@ -34,7 +34,7 @@ var askPersonTool = mcpTool{
 }
 
 func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok {
 		return runEnded, nil
 	}
@@ -56,21 +56,21 @@ func callAskPerson(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	}
 	parked := false
 	defer func() { box.endAsking(parked) }()
-	at := s.runner.now()
+	at := s.engine.now()
 	entry, err := factory.NewEntry(factory.KindQuestion, factory.QuestionData{Text: question, At: formatTime(at)}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("ask for run %d: %w", s.run.ID, err)
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	unlock := s.runner.lockRef(ref)
+	unlock := s.engine.lockRef(ref)
 	defer unlock()
-	entrySeq, waitSeq, err := s.runner.Store.ParkRun(ctx, s.run.ID, entry, question)
+	entrySeq, waitSeq, err := s.engine.Store.ParkRun(ctx, s.run.ID, entry, question)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	parked = true
 	entry.Seq = entrySeq
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: stationRunAgent(s.run)})
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: factory.RunWaiting, Agent: stationRunAgent(s.run)})
+	s.engine.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: stationRunAgent(s.run)})
+	s.engine.Events.Publish(Event{WorkItem: ref, Seq: waitSeq, Status: factory.RunWaiting, Agent: stationRunAgent(s.run)})
 	return ToolResult{Text: "Your turn ends now: stop without writing anything more."}, nil
 }

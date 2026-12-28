@@ -144,18 +144,18 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 	}
 	var trust *github.Trust
 	if slices.Contains(names, factory.PersonApprover) {
-		if s.runner.Trust != nil {
-			trust = s.runner.Trust.Resolved(s.githubCtx(ctx))
+		if s.engine.Trust != nil {
+			trust = s.engine.Trust.Resolved(s.githubCtx(ctx))
 		}
 		if trust.TokenLogin() == "" {
 			return nil, nil, &unknownTokenLoginError{what: "a person's approval cannot be told apart from the factory's own"}
 		}
 	}
-	reviews, err := s.runner.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, pr.number)
+	reviews, err := s.engine.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, pr.number)
 	if err != nil {
 		return nil, nil, &githubUnreadError{what: fmt.Sprintf("the reviews of pull request #%d", pr.number), err: err}
 	}
-	missingNames, changedNames := s.runner.judgeApprovals(reviews, pr.head, names, trust)
+	missingNames, changedNames := s.engine.judgeApprovals(reviews, pr.head, names, trust)
 	for _, name := range changedNames {
 		changed = append(changed, fmt.Sprintf("- %s requested changes on pull request #%d's head %s", approverName(name),
 			pr.number, pr.head))

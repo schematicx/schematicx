@@ -9,23 +9,23 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// ErrAlreadyPaused is Pause's answer for a runner that is paused already.
+// ErrAlreadyPaused is Pause's answer for an engine that is paused already.
 var ErrAlreadyPaused = errors.New("the factory is already paused")
 
-// ErrNotPaused is Resume's answer for a runner that is not paused.
+// ErrNotPaused is Resume's answer for an engine that is not paused.
 var ErrNotPaused = errors.New("the factory is not paused")
 
-// Pause is why and since when a runner holds its queued work: Since, by the connection named Connection, for Reason.
+// Pause is why and since when an engine holds its queued work: Since, by the connection named Connection, for Reason.
 type Pause struct {
 	Since      time.Time
 	Connection string
 	Reason     string
 }
 
-// Pause holds the runner's queued work from at on, for reason given by the connection named connection: runs already
+// Pause holds the engine's queued work from at on, for reason given by the connection named connection: runs already
 // going finish, with the agents they spawn, but no queued main-line run starts until Resume. The pause is kept only in
-// memory, so a new Runner is not paused; its PauseEvent is stored first, and a store that fails leaves the runner as
-// it was. A paused runner answers ErrAlreadyPaused, keeps its pause and stores nothing.
+// memory, so a new Engine is not paused; its PauseEvent is stored first, and a store that fails leaves the engine as
+// it was. A paused engine answers ErrAlreadyPaused, keeps its pause and stores nothing.
 // Pause first waits for every Admit already admitting to return.
 func (r *Engine) Pause(ctx context.Context, at time.Time, connection, reason string) error {
 	r.admit.Lock()
@@ -44,8 +44,8 @@ func (r *Engine) Pause(ctx context.Context, at time.Time, connection, reason str
 }
 
 // Resume ends the pause at at, for reason given by the connection named connection, returns the pause it ended, and
-// wakes the runner, so the held work starts at once. Its PauseEvent is stored first, and a store that fails keeps the
-// pause. A runner that is not paused answers ErrNotPaused and stores nothing.
+// wakes the engine, so the held work starts at once. Its PauseEvent is stored first, and a store that fails keeps the
+// pause. An engine that is not paused answers ErrNotPaused and stores nothing.
 func (r *Engine) Resume(ctx context.Context, at time.Time, connection, reason string) (Pause, error) {
 	ended, err := r.endPause(ctx, at, connection, reason)
 	if err != nil {
@@ -70,7 +70,7 @@ func (r *Engine) endPause(ctx context.Context, at time.Time, connection, reason 
 	return ended, nil
 }
 
-// Admit calls start, which writes the start of main-line work to the store, unless the runner is paused, and reports
+// Admit calls start, which writes the start of main-line work to the store, unless the engine is paused, and reports
 // whether it did. Pause waits for a start already called to return, so after Pause no admitted work is still being
 // written and none is admitted until Resume. start must not call Admit or Pause, nor wait on claude or git, and waits on
 // GitHub for at most one write, as Pause waits for it.
@@ -92,7 +92,7 @@ func (r *Engine) admitUnlessSpawned(spawn *factory.QueuedSpawn, start func() err
 	return r.Admit(start)
 }
 
-// Paused returns the runner's pause and true while it is paused.
+// Paused returns the engine's pause and true while it is paused.
 func (r *Engine) Paused() (Pause, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
