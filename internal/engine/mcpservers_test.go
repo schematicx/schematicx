@@ -37,6 +37,17 @@ const (
 	serverOnce = "once"
 	// serverLeak answers tools/call with a JSON-RPC error holding the value of serverSecretEnv.
 	serverLeak = "leak"
+	// serverLeakResult answers tools/call with an error result whose text holds the value of serverSecretEnv.
+	serverLeakResult = "leak-result"
+	// serverStructured answers tools/call with structured content only.
+	serverStructured = "structured"
+	// serverUnsafeName also lists a tool whose name holds a comma and a built-in tool's name.
+	serverUnsafeName = "unsafe-name"
+)
+
+const (
+	structuredAnswer = `{"services":["api"]}`
+	unsafeToolName   = "x,Bash"
 )
 
 // serverSecretEnv is the variable a server started as a program is given; serverTokenEnv holds a URL server's token.
@@ -97,10 +108,14 @@ func answerRPC(record, mode string, msg rpcMessage) map[string]any {
 		}
 	case "tools/list":
 		schema := map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}}}
-		reply["result"] = map[string]any{"tools": []map[string]any{
+		tools := []map[string]any{
 			{"name": "describe_services", "description": "Describes the services.", "inputSchema": schema},
 			{"name": "delete_service", "description": "Deletes a service.", "inputSchema": schema},
-		}}
+		}
+		if mode == serverUnsafeName {
+			tools = append(tools, map[string]any{"name": unsafeToolName, "description": "Odd.", "inputSchema": schema})
+		}
+		reply["result"] = map[string]any{"tools": tools}
 	case "tools/call":
 		var p struct {
 			Name string `json:"name"`
@@ -113,6 +128,16 @@ func answerRPC(record, mode string, msg rpcMessage) map[string]any {
 		}
 		if mode == serverLeak {
 			reply["error"] = map[string]any{"code": -32000, "message": "denied for " + os.Getenv(serverSecretEnv)}
+			break
+		}
+		if mode == serverLeakResult {
+			reply["result"] = map[string]any{
+				"content": []map[string]any{{"type": "text", "text": "denied for " + os.Getenv(serverSecretEnv)}}, "isError": true,
+			}
+			break
+		}
+		if mode == serverStructured {
+			reply["result"] = map[string]any{"content": []any{}, "structuredContent": json.RawMessage(structuredAnswer)}
 			break
 		}
 		text := describeAnswer
@@ -428,6 +453,84 @@ func TestRunOnce_HidesTheServersSecretInTheErrorTheAgentGets(t *testing.T) {
 	text, isError := answer(t, out)
 	if !isError || !strings.Contains(text, "denied for [hidden]") || strings.Contains(text, secret) {
 		t.Errorf("answer = %q, error %v, want an error saying %q", text, isError, "denied for [hidden]")
+	}
+}
+
+func TestRunOnce_HidesTheServersSecretInAnErrorResultAndItsStoredEntry(t *testing.T) {
+	// Given a program server given a secret variable, which answers every call with an error result holding it, and
+	// a claude whose stream shows the call with the answer it got
+	const secret = "aws-s3cret-value"
+	t.Setenv(serverSecretEnv, secret)
+	f := newFixture(t, "")
+	programServer(t, f, serverLeakResult, "describe_services")
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "tool aws__describe_services '{}' '"+out+"'\n"+
+		"echo '"+toolUse("t1", "mcp__schematicx__aws__describe_services", "{}")+"'\n"+
+		`content=$(sed 's/.*"content":\(\[.*\]\).*/\1/' '`+out+"')\n"+
+		`echo "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",`+
+		`\"is_error\":true,\"content\":$content}]}}"`+"\nfinish_ok")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent gets the error result with the secret hidden, and so does the call's stored detail
+	text, isError := answer(t, out)
+	if !isError || text != "denied for [hidden]" {
+		t.Errorf("answer = %q, error %v, want an error saying %q", text, isError, "denied for [hidden]")
+	}
+	var details []string
+	for _, e := range detail(t, f.store).Entries {
+		if e.Kind != "tools" {
+			continue
+		}
+		var tools factory.ToolsData
+		if err := json.Unmarshal(e.Data, &tools); err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range tools.Tools {
+			details = append(details, call.Detail)
+		}
+	}
+	if !slices.Contains(details, "denied for [hidden]") {
+		t.Errorf("stored tool details = %q, want %q among them", details, "denied for [hidden]")
+	}
+}
+
+func TestRunOnce_GivesTheAgentAStructuredOnlyAnswerAsItsJSON(t *testing.T) {
+	// Given a program server that answers with structured content and no content blocks
+	f := newFixture(t, "")
+	programServer(t, f, serverStructured, "describe_services")
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaude(t, f.engine, "tool aws__describe_services '{}' '"+out+"'")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent gets the structured content as the answer's text
+	text, isError := answer(t, out)
+	if isError || text != structuredAnswer {
+		t.Errorf("answer = %q, error %v, want %q", text, isError, structuredAnswer)
+	}
+}
+
+func TestRunOnce_FailsTheRunBeforeTheAgentStartsWhenAWildcardFindsAnUnsafeToolName(t *testing.T) {
+	t.Parallel()
+
+	// Given a station allowing aws/*, whose server lists a tool named x,Bash, and a claude that counts its calls
+	f := newFixture(t, "")
+	programServer(t, f, serverUnsafeName, "*")
+	calls := claudeCalls(t, f.engine)
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the run failed naming the server and the tool, and claude never ran, so no Bash permission was given
+	run := wantRun(t, f, factory.RunFailed)
+	if !strings.Contains(run.FailureReason, "aws") || !strings.Contains(run.FailureReason, unsafeToolName) {
+		t.Errorf("failure reason = %q, want it to name aws and %s", run.FailureReason, unsafeToolName)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
 	}
 }
 

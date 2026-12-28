@@ -214,7 +214,7 @@ func TestCodexParser_GivesTheErrorOfAFailedTurnOrErrorLine(t *testing.T) {
 	}
 }
 
-func toolNames[P agentcli.Parser](p P, lines []string) []string {
+func toolNames(p agentcli.Parser, lines []string) []string {
 	var names []string
 	for _, line := range lines {
 		for _, out := range p.Feed([]byte(line), now) {

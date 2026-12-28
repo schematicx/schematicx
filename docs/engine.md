@@ -268,16 +268,21 @@ servers' access.
 - **Names.** The agent sees each allowed tool as `<server>__<tool>` among the factory's own tools, with the server's
   description and input schema. `claude` is allowed it as `mcp__schematicx__<server>__<tool>`. A server's name holds no
   `_` and no factory tool's name holds `__`, so the names cannot clash. The work item's page shows such a call as
-  `<server>/<tool>`.
+  `<server>/<tool>`. A listed tool whose `mcp__schematicx__<server>__<tool>` holds anything but letters, digits, `_`
+  and `-`, or is longer than 64, fails the run at its start, naming the server and the tool: such a name could add
+  another permission to `claude`'s comma-separated `--allowedTools`, also through `<server>/*`.
 - **Allowed tools.** Only the tools the station names are listed, and a call of any other name is answered with an error
   result without reaching the server. `<server>/*` allows every tool the server lists.
 - **Access.** The variables a server's `env` and `token_env` name are given to the server's program or sent to its URL
   by the engine, and kept out of every agent's environment, at every station, as the identities' tokens are.
 - **Ending.** The server programs a run started are ended with the run: when it finishes, fails, is stopped or runs
   out of time.
+- **Answers.** The agent gets a server's answer as text: its text blocks, each other block as its JSON, or its
+  structured content as JSON when there is no block. The values of that server's `env` and `token_env` variables are
+  replaced by `[hidden]` in every answer, so neither the agent nor the run's entries get them.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
-  on. The result holds the engine's error and what the server said, with the values of that server's `env` and
-  `token_env` variables replaced by `[hidden]`. What a server says is never logged or put in a run's failure reason.
+  on. The result holds the engine's error and what the server said, with the same values hidden. What a server says is
+  never logged or put in a run's failure reason.
 
 `claude` and `codex` stations work the same way here: both reach the servers only through the factory's endpoint.
 

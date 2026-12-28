@@ -212,7 +212,7 @@ The engine works these out, so a station never states them:
 
 ## MCP server tools
 
-Besides the factory's own tools, a station may use tools of other MCP servers. The home's `config.yaml` names each server under `mcp_servers` and says how it is reached: `command`, a program and its arguments to start, speaking MCP on its standard input and output, with `env`, the names of the environment variables it is given; or `url`, the address of a server reached over HTTP, with `token_env`, the name of the environment variable holding the bearer token sent to it. `env` and `token_env` hold names of variables, never their values, so no secret is written into the repo or the config; there is no key for a value.
+Besides the factory's own tools, a station may use tools of other MCP servers. The home's `config.yaml` names each server under `mcp_servers` and says how it is reached: `command`, a program and its arguments to start, speaking MCP on its standard input and output, with `env`, the names of the environment variables it is given besides `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR`, which every program gets; or `url`, the address of a server reached over HTTP, with `token_env`, the name of the environment variable holding the bearer token sent to it. `env` and `token_env` hold names of variables, never their values, so no secret is written into the repo or the config; there is no key for a value.
 
 ```yaml
 # config.yaml
@@ -225,7 +225,7 @@ mcp_servers:
     token_env: SENTRY_TOKEN
 ```
 
-A server's name holds only letters, digits and hyphens: no `/`, which parts the server from the tool in `tools`, and no `_`. `config.yaml` is refused, naming the server, when a server has both `command` and `url` or neither, an empty `command` list, `env` beside `url`, or `token_env` beside `command`, or when its name breaks that rule.
+A server's name holds only letters, digits and hyphens: no `/`, which parts the server from the tool in `tools`, and no `_`. `config.yaml` is refused, naming the server, when a server has both `command` and `url` or neither, an empty `command` list, `env` beside `url`, `token_env` beside `command`, `env` or `token_env` naming one of the variables every program gets (no agent gets a server's variables, so naming `PATH` would break every run), or when its name breaks that rule.
 
 A station's `tools` then names `<server>/<tool>` for one tool of a server, or `<server>/*` for all its tools. The name is cut at its first `/`, so the server is what comes before it and the tool everything after. A name without a `/` is a tool of the factory or of the agent's program, as before.
 

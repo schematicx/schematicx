@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
 // Defaults for the fields a config file may leave out.
@@ -324,6 +325,13 @@ func mcpServers(file map[string]fileMCPServer) (map[string]MCPServer, error) {
 			return nil, fmt.Errorf("mcp server %s: env goes with command, not url; send a token with token_env", name)
 		case hasCommand && f.TokenEnv != "":
 			return nil, fmt.Errorf("mcp server %s: token_env goes with url, not command; pass variables with env", name)
+		}
+		// A server's variables are kept from every agent, so naming one every program needs would break all runs.
+		for _, v := range append(slices.Clone(env), f.TokenEnv) {
+			if slices.Contains(mcpclient.StartEnv, v) {
+				return nil, fmt.Errorf("mcp server %s names %s, which every program gets already (%s); leave it out",
+					name, v, strings.Join(mcpclient.StartEnv, ", "))
+			}
 		}
 		out[name] = MCPServer{Command: command, Env: env, URL: f.URL, TokenEnv: f.TokenEnv}
 	}

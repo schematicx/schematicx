@@ -678,6 +678,11 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 		{"token_env beside command", "aws:\n    command: [uvx, aws]\n    token_env: AWS_TOKEN", "token_env"},
 		{"a slash in the name", "aws/prod:\n    command: [uvx, aws]", "letters, digits and hyphens"},
 		{"an underscore in the name", "aws_prod:\n    command: [uvx, aws]", "letters, digits and hyphens"},
+		{"a variable every program gets in env", "aws:\n    command: [uvx, aws]\n    env: [PATH, AWS_PROFILE]", "PATH"},
+		{
+			"a variable every program gets in token_env", "aws:\n    url: https://aws.example.com/mcp\n    token_env: HOME",
+			"HOME",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

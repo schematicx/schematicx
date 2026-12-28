@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -28,6 +29,9 @@ type ToolClient interface {
 	Close() error
 }
 
+// safeToolName is a tool name Claude's API takes.
+var safeToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 // hiddenValue replaces the value of a server's env or token_env variable in what a server said.
 const hiddenValue = "[hidden]"
 
@@ -36,7 +40,7 @@ type runServers struct {
 	client ToolClient
 	tools  map[string]mcpclient.Tool
 	order  []string
-	// hidden names the variables whose values never reach the agent through a server's error.
+	// hidden names the variables whose values never reach the agent through what a server said.
 	hidden []string
 }
 
@@ -96,6 +100,12 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	rs := &runServers{client: client, tools: map[string]mcpclient.Tool{}}
 	for _, t := range tools {
 		name := serverToolName(t)
+		// The name joins claude's comma-separated --allowedTools, and its API takes only these names.
+		if !safeToolName.MatchString(mcpToolPrefix + name) {
+			r.closeServers(client)
+			return fmt.Sprintf("The MCP server %s has the tool %q, whose name the agent cannot be given: only letters, "+
+				"digits, _ and -, at most 64 with its prefix %s", t.Server, t.Name, mcpToolPrefix+t.Server+"__")
+		}
 		rs.tools[name] = t
 		rs.order = append(rs.order, name)
 	}
@@ -167,7 +177,8 @@ func (r *Engine) hiddenEnvs() []string {
 }
 
 // callServerTool calls the run's server tool the agent knows as name, and false when the run has no such tool. A
-// failed call is an error result holding the error and what the server said, with the server's secrets hidden.
+// failed call is an error result holding the error and what the server said. The server's secrets are hidden in any
+// answer, and a structured-only answer is given as its JSON.
 func (r *Engine) callServerTool(ctx context.Context, runID int64, name string, args json.RawMessage) (ToolResult,
 	bool,
 ) {
@@ -190,7 +201,11 @@ func (r *Engine) callServerTool(ctx context.Context, runID int64, name string, a
 		}
 		return ToolResult{Text: text, IsError: true}, true
 	}
-	return ToolResult{Text: resultText(result.Content), IsError: result.IsError}, true
+	text := resultText(result.Content)
+	if text == "" && len(result.StructuredContent) > 0 {
+		text = string(result.StructuredContent)
+	}
+	return ToolResult{Text: hideValues(text, rs.hidden), IsError: result.IsError}, true
 }
 
 // hideValues replaces the set values of the variables envs in text with hiddenValue.

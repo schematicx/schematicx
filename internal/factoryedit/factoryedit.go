@@ -48,9 +48,9 @@ type Editor struct {
 // New returns an editor of the definition folder dir. served is the GitHub owner/repo of each served repository, which
 // a station's starts_on repos must be among, identities the identity names config.yaml gives, which a station's
 // posts_as must be among, and outsideReviewers its outside reviewer names, which with identities and person an exit's
-// approved must be among, and mcpServers its MCP server names, which a station's <server>/<tool> tools must name. A check copies the definition into a new folder under tempRoot, or under
-// the system's temporary folder when tempRoot is "". gh opens the pull request of a pull-request save; it may be nil
-// when saves only write the folder.
+// approved must be among, and mcpServers its MCP server names, which a station's <server>/<tool> tools must name. A
+// check copies the definition into a new folder under tempRoot, or under the system's temporary folder when tempRoot
+// is "". gh opens the pull request of a pull-request save; it may be nil when saves only write the folder.
 func New(dir string, served, identities, outsideReviewers, mcpServers []string, tempRoot string,
 	gh PullRequests,
 ) *Editor {
