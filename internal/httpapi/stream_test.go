@@ -13,9 +13,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -378,7 +378,7 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 
 	// When G-1 changes outside its run, and then its run publishes a waiting status
 	f.events.Changed("G-1")
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 1000, Status: factory.RunWaiting})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: 1000, Status: factory.RunWaiting})
 
 	// Then the stream's first event is that waiting status
 	got, ok := stream.next()

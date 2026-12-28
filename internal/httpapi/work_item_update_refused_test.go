@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
@@ -24,7 +24,7 @@ func mergePRStream(t *testing.T, answer string) [][]byte {
 	t.Helper()
 	call, err := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{
 		"id": "msg_01", "content": []any{map[string]any{
-			"type": "tool_use", "id": "toolu_01", "name": "mcp__" + run.MCPServerName + "__merge_pr",
+			"type": "tool_use", "id": "toolu_01", "name": "mcp__" + engine.MCPServerName + "__merge_pr",
 			"input": map[string]any{},
 		}},
 	}})
@@ -61,7 +61,7 @@ func TestGetWorkItem_ShowsWhyGitHubRefusedTheBranchUpdate(t *testing.T) {
 	parser := runner.NewClaudeParser(slog.New(slog.DiscardHandler))
 	for _, line := range mergePRStream(t, updateRefused) {
 		for _, o := range parser.Feed(line, admitted) {
-			e, err := run.OutputEntry(o)
+			e, err := engine.OutputEntry(o)
 			if err != nil {
 				t.Fatalf("convert %+v: %v", o, err)
 			}

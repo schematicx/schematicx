@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"unicode/utf8"
 
-	"github.com/schematicx/schematicx/internal/run"
+	"github.com/schematicx/schematicx/internal/engine"
 )
 
 // maxMCPBody is the largest MCP request body accepted, in characters.
@@ -26,16 +26,16 @@ const (
 	rpcInvalidParams  = -32602
 )
 
-// MCPTools finds the MCP tools of a running run by its token; *run.Runner is one.
+// MCPTools finds the MCP tools of a running run by its token; *engine.Runner is one.
 type MCPTools interface {
 	// MCPTools answers false when no running run has token.
-	MCPTools(ctx context.Context, token string) (run.ToolSet, bool, error)
+	MCPTools(ctx context.Context, token string) (engine.ToolSet, bool, error)
 }
 
 // mcpToolSet is the tools one MCP endpoint offers: a run's, or a connection's factory tools.
 type mcpToolSet interface {
-	List() []run.ToolInfo
-	Call(ctx context.Context, name string, args json.RawMessage) (run.ToolResult, error)
+	List() []engine.ToolInfo
+	Call(ctx context.Context, name string, args json.RawMessage) (engine.ToolResult, error)
 }
 
 type rpcError struct {
@@ -140,7 +140,7 @@ func (a *api) answerMCP(w http.ResponseWriter, r *http.Request, tools mcpToolSet
 		a.writeRPCResult(w, r, id, map[string]any{
 			"protocolVersion": p.ProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]string{"name": run.MCPServerName, "version": "1"},
+			"serverInfo":      map[string]string{"name": engine.MCPServerName, "version": "1"},
 		})
 	case "ping":
 		a.writeRPCResult(w, r, id, map[string]any{})

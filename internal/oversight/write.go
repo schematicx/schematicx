@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -18,7 +18,7 @@ import (
 // the work item's history in the same change, so a change is never left unrecorded; a refused call answers an error
 // result and records nothing. connection is the calling connection's name.
 type writeCall func(ctx context.Context, o *Oversight, connection string, history *factory.HistoryEntry,
-	args json.RawMessage) (run.ToolResult, error)
+	args json.RawMessage) (engine.ToolResult, error)
 
 const reasonSchema = `"reason":{"type":"string","minLength":1,"description":"Why, in a sentence; the work item's ` +
 	`history keeps it with this connection's name."}`
@@ -38,7 +38,7 @@ var refreshIssueSchema = json.RawMessage(`{"type":"object","properties":{` + ref
 	`},"required":["ref","reason"],"additionalProperties":false}`)
 
 // callWrite refuses a call without a reason, runs the write tool t and records what it did with the connection's name.
-func (s ToolSet) callWrite(ctx context.Context, t Tool, args json.RawMessage) (run.ToolResult, error) {
+func (s ToolSet) callWrite(ctx context.Context, t Tool, args json.RawMessage) (engine.ToolResult, error) {
 	var in struct {
 		Reason string `json:"reason"`
 	}
@@ -73,7 +73,7 @@ func withAction(history *factory.HistoryEntry, action string, detail any) (*fact
 
 func callRetry(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Note   string `json:"note"`
@@ -92,20 +92,20 @@ func callRetry(ctx context.Context, o *Oversight, _ string, history *factory.His
 		Note string `json:"note,omitempty"`
 	}{Note: note})
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	err = o.runner.Retry(ctx, letter, number, note, history)
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
-	case errors.Is(err, run.ErrNotRetryable):
+	case errors.Is(err, engine.ErrNotRetryable):
 		why, err := o.notRetryableWhy(ctx, letter, number)
 		if err != nil {
-			return run.ToolResult{}, fmt.Errorf("retry %s: %w", ref, err)
+			return engine.ToolResult{}, fmt.Errorf("retry %s: %w", ref, err)
 		}
 		return toolError("%s cannot be retried: %s; only a work item whose latest run failed can be.", ref, why), nil
 	case err != nil:
-		return run.ToolResult{}, fmt.Errorf("retry %s: %w", ref, err)
+		return engine.ToolResult{}, fmt.Errorf("retry %s: %w", ref, err)
 	}
 	return answer("retry", map[string]any{"ref": ref, "status": string(factory.RunQueued)})
 }
@@ -126,7 +126,7 @@ func (o *Oversight) notRetryableWhy(ctx context.Context, letter string, number i
 
 func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Reason string `json:"reason"`
@@ -141,18 +141,18 @@ func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *fact
 	ref := factory.Ref(letter, number)
 	history, err := withAction(history, factory.ActionRefreshedIssue, nil)
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	changed, err := o.runner.RefreshIssue(ctx, letter, number, history)
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
-	case errors.Is(err, run.ErrNoIssue):
+	case errors.Is(err, engine.ErrNoIssue):
 		return toolError("%s has no GitHub issue to reread.", ref), nil
-	case errors.Is(err, run.ErrIssueUnreadable):
+	case errors.Is(err, engine.ErrIssueUnreadable):
 		return toolError("%s: %v", ref, err), nil
 	case err != nil:
-		return run.ToolResult{}, fmt.Errorf("refresh issue of %s: %w", ref, err)
+		return engine.ToolResult{}, fmt.Errorf("refresh issue of %s: %w", ref, err)
 	}
 	return answer("refresh issue", map[string]any{"ref": ref, "changed": changed})
 }
@@ -181,7 +181,7 @@ var stopRunSchema = json.RawMessage(`{"type":"object","properties":{` + refSchem
 
 func callReply(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Ref     string `json:"ref"`
 		Station string `json:"station"`
@@ -209,16 +209,16 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *factory.His
 		Text    string `json:"text"`
 	}{Station: in.Station, Number: in.Number, Text: in.Text})
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	err = o.runner.Reply(ctx, letter, number, in.Station, in.Number, in.Text, history)
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
-	case errors.Is(err, run.ErrNotWaiting):
+	case errors.Is(err, engine.ErrNotWaiting):
 		return toolError("Agent %s %d of %s is not waiting for a reply.", in.Station, in.Number, ref), nil
 	case err != nil:
-		return run.ToolResult{}, fmt.Errorf("reply to %s: %w", ref, err)
+		return engine.ToolResult{}, fmt.Errorf("reply to %s: %w", ref, err)
 	}
 	return answer("reply", map[string]any{
 		"ref": ref, "station": in.Station, "number": in.Number, "accepted": true,
@@ -227,7 +227,7 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *factory.His
 
 func callStopRun(ctx context.Context, o *Oversight, connection string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Ref     string `json:"ref"`
 		Station string `json:"station"`
@@ -255,17 +255,17 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, history *
 		Number  int    `json:"number"`
 	}{Station: r.Station, Number: r.Number})
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	err = o.runner.StopRun(ctx, r.ID, reason, history)
 	switch {
-	case errors.Is(err, run.ErrNotRunning):
+	case errors.Is(err, engine.ErrNotRunning):
 		return toolError("%s's run of %s %d is not running.", ref, r.Station, r.Number), nil
-	case errors.Is(err, run.ErrEndedFirst):
+	case errors.Is(err, engine.ErrEndedFirst):
 		return toolError("%s's run of %s %d ended before it could be stopped; get_work_item says how.", ref, r.Station,
 			r.Number), nil
 	case err != nil:
-		return run.ToolResult{}, fmt.Errorf("stop run of %s: %w", ref, err)
+		return engine.ToolResult{}, fmt.Errorf("stop run of %s: %w", ref, err)
 	}
 	return answer("stop run", map[string]any{
 		"ref": ref, "station": r.Station, "number": r.Number, "status": string(factory.RunFailed), "failure_reason": reason,
@@ -324,7 +324,7 @@ var endWorkItemSchema = json.RawMessage(`{"type":"object","properties":{` + refS
 
 func callEndWorkItem(ctx context.Context, o *Oversight, connection string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Reason string `json:"reason"`
@@ -340,11 +340,11 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	summary := "Ended via " + connection + ": " + strings.TrimSpace(in.Reason)
 	history, err := withAction(history, factory.ActionEndedWorkItem, nil)
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	grounds, err := o.runner.EndWorkItem(ctx, letter, number, summary, history)
-	var notEndable *run.NotEndableError
-	var live *run.LiveRunError
+	var notEndable *engine.NotEndableError
+	var live *engine.LiveRunError
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
@@ -354,13 +354,13 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	case errors.As(err, &live):
 		return toolError("%s cannot be ended while %s; %s.", ref, live.Error(), liveRunHint(live)), nil
 	case err != nil:
-		return run.ToolResult{}, fmt.Errorf("end %s: %w", ref, err)
+		return engine.ToolResult{}, fmt.Errorf("end %s: %w", ref, err)
 	}
 	return answer("end work item", map[string]any{"ref": ref, "station": factory.End, "grounds": grounds})
 }
 
 // liveRunHint is what a caller can do about live so the work item can be ended; stop_run stops only a running run.
-func liveRunHint(live *run.LiveRunError) string {
+func liveRunHint(live *engine.LiveRunError) string {
 	switch {
 	case live.Status == factory.RunQueued:
 		return "stop that run once it has started"
@@ -386,7 +386,7 @@ var grantReviewRoundSchema = json.RawMessage(`{"type":"object","properties":{` +
 
 func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Ref     string `json:"ref"`
 		Station string `json:"station"`
@@ -402,10 +402,10 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *
 	ref := factory.Ref(letter, number)
 	history, err := withAction(history, factory.ActionGrantedRound, nil)
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	station, err := o.runner.GrantReviewRound(ctx, letter, number, strings.TrimSpace(in.Station), history)
-	var notAtLimit *run.NotAtLimitError
+	var notAtLimit *engine.NotAtLimitError
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
@@ -413,7 +413,7 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *
 		return toolError("%s is not at a review limit: %s; only a work item whose latest run failed because a "+
 			"station reached its max_visits can be granted a round.", ref, notAtLimit.Why), nil
 	case err != nil:
-		return run.ToolResult{}, fmt.Errorf("grant review round to %s: %w", ref, err)
+		return engine.ToolResult{}, fmt.Errorf("grant review round to %s: %w", ref, err)
 	}
 	return answer("grant review round", map[string]any{"ref": ref, "station": station, "status": string(factory.RunQueued)})
 }
@@ -429,7 +429,7 @@ var acceptHeadSchema = json.RawMessage(`{"type":"object","properties":{` + refSc
 
 func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *factory.HistoryEntry,
 	args json.RawMessage,
-) (run.ToolResult, error) {
+) (engine.ToolResult, error) {
 	var in struct {
 		Ref    string `json:"ref"`
 		Reason string `json:"reason"`
@@ -444,10 +444,10 @@ func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *factor
 	ref := factory.Ref(letter, number)
 	history, err := withAction(history, factory.ActionAcceptedHead, nil)
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	accepted, err := o.runner.AcceptHead(ctx, letter, number, history)
-	var notAccepted *run.NotAcceptedError
+	var notAccepted *engine.NotAcceptedError
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
@@ -455,7 +455,7 @@ func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *factor
 		return toolError("%s's head cannot be accepted: %s; only a PR head whose tree equals the tree of the head its "+
 			"latest passing review approved can be.", ref, notAccepted.Why), nil
 	case err != nil:
-		return run.ToolResult{}, fmt.Errorf("accept head of %s: %w", ref, err)
+		return engine.ToolResult{}, fmt.Errorf("accept head of %s: %w", ref, err)
 	}
 	return answer("accept head", map[string]any{
 		"ref": ref, "pr": accepted.PR, "oldHead": accepted.Old, "newHead": accepted.New, "tree": accepted.Tree,

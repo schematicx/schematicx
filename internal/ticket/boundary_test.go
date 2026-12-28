@@ -47,8 +47,8 @@ type allowedCall struct {
 }
 
 var allowedCalls = []allowedCall{
-	{"internal/run/reviewrequest.go", "CreateComment", "a review request is a comment on the work item's pull request"},
-	{"internal/run/pr.go", "CreateComment", "comment_pr comments on a pull request"},
+	{"internal/engine/reviewrequest.go", "CreateComment", "a review request is a comment on the work item's pull request"},
+	{"internal/engine/pr.go", "CreateComment", "comment_pr comments on a pull request"},
 }
 
 var repoRoot = filepath.Join("..", "..")

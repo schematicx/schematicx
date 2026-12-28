@@ -17,9 +17,9 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
@@ -107,7 +107,7 @@ func streamContext(t *testing.T) (context.Context, context.CancelFunc) {
 // newStreamRunner stores G-1 at station implement of factory gizmo, whose implement leads to end, and returns f's
 // runner, set up for it on a fresh clone, with a claude that waits for the file gate, calls finish and then prints the
 // recorded successful stream one line every 50ms.
-func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) {
+func newStreamRunner(t *testing.T, f fixture) (runner *engine.Runner, gate string) {
 	t.Helper()
 	return newStreamRunnerOf(t, f, factory.Station{
 		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
@@ -116,7 +116,7 @@ func newStreamRunner(t *testing.T, f fixture) (runner *run.Runner, gate string) 
 }
 
 // newStreamRunnerOf is newStreamRunner with stations as gizmo's stations, the first being implement.
-func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (runner *run.Runner, gate string) {
+func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (runner *engine.Runner, gate string) {
 	t.Helper()
 	clone, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{
@@ -139,7 +139,7 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (ru
 		Body:    "The save button has no label.",
 		Station: "implement", CreatedAt: start,
 	})
-	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func publishEntry(t *testing.T, f fixture, runID int64, e factory.Entry) {
 		t.Fatalf("add %s entry: %v", e.Kind, err)
 	}
 	e.Seq = seq
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: seq, Entry: &e})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: seq, Entry: &e})
 }
 
 func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *testing.T) {
@@ -383,8 +383,8 @@ func TestWorkItemEvents_StreamsTheQuestionThenTheWaitingStatusAndStaysOpen(t *te
 
 	// When the run is parked with its question, both published as ask_person does, then a later entry is published
 	question, waitSeq := parkRun(t, f, runID)
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: question.Seq, Entry: &question})
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: waitSeq, Status: factory.RunWaiting})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: question.Seq, Entry: &question})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: waitSeq, Status: factory.RunWaiting})
 	publishEntry(t, f, runID, entry(t, factory.KindMessage, factory.MessageData{Text: "Using Save."}, start))
 	var events []streamEvent
 	for range 3 {
@@ -498,8 +498,8 @@ func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t 
 	}
 
 	// When the runner publishes a move into the wait station merge, with no agent, then the waiting status
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 10, Moved: &factory.Move{Station: "merge"}})
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: 11, Status: factory.RunWaiting})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: 10, Moved: &factory.Move{Station: "merge"}})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: 11, Status: factory.RunWaiting})
 	moved, _ := stream.next()
 	waiting, open := stream.next()
 
@@ -529,22 +529,22 @@ func TestWorkItemEvents_StreamsASpawnedAgentsEntriesAndEndWithItsAgentAndStaysOp
 	}
 
 	// When review 1's message, done entry and done status are published for it, then an entry of build 1
-	review := &run.AgentRef{Station: "review", Number: 1}
+	review := &engine.AgentRef{Station: "review", Number: 1}
 	message := entry(t, factory.KindMessage, factory.MessageData{Text: "Looks fine."}, start)
 	seq, err := f.store.AddRunEntry(t.Context(), review1, message)
 	if err != nil {
 		t.Fatalf("add entry: %v", err)
 	}
 	message.Seq = seq
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: seq, Entry: &message, Agent: review})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: seq, Entry: &message, Agent: review})
 	done := entry(t, factory.KindDone, factory.EndData{At: "2026-12-16T09:00:00Z", Text: "Fine."}, start)
 	entrySeq, endSeq, err := f.store.EndRunWithEntry(t.Context(), review1, done, factory.RunDone, "", factory.Finish{}, start)
 	if err != nil {
 		t.Fatalf("end review 1: %v", err)
 	}
 	done.Seq = entrySeq
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: entrySeq, Entry: &done, Agent: review})
-	f.events.Publish(run.Event{WorkItem: "G-1", Seq: endSeq, Status: factory.RunDone, Agent: review})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: entrySeq, Entry: &done, Agent: review})
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: endSeq, Status: factory.RunDone, Agent: review})
 	publishEntry(t, f, build, entry(t, factory.KindMessage, factory.MessageData{Text: "Collected."}, start))
 	var events []streamEvent
 	for range 4 {

@@ -9,9 +9,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/oversight"
-	"github.com/schematicx/schematicx/internal/run"
 )
 
 // cancellingRunner retries by cancelling the caller's context, as a client that disconnects mid-retry, and fails the
@@ -43,7 +43,7 @@ func TestWriteTool_RunsItsActionToTheEndWhenTheCallerGoesAway(t *testing.T) {
 }
 
 // pauseTools is the pause and resume tools over runner, given to the connection ops, with the clock at.
-func pauseTools(runner *run.Runner, at time.Time) oversight.ToolSet {
+func pauseTools(runner *engine.Runner, at time.Time) oversight.ToolSet {
 	return oversight.New(listed{}, definition.Fixed(factory.Definition{}), nil, runner, func() time.Time { return at }).
 		For("ops", []string{"pause", "resume"})
 }
@@ -62,7 +62,7 @@ func TestPauseTool_PausesTheFactoryAndAnswersSinceAndReason(t *testing.T) {
 		t.Errorf("pause = %+v, %v; want %s", result, err, want)
 	}
 	got, paused := runner.Paused()
-	if diff := cmp.Diff(run.Pause{Since: at, Connection: "ops", Reason: "updating"}, got); !paused || diff != "" {
+	if diff := cmp.Diff(engine.Pause{Since: at, Connection: "ops", Reason: "updating"}, got); !paused || diff != "" {
 		t.Errorf("pause (paused %v) (-want +got):\n%s", paused, diff)
 	}
 }
@@ -85,7 +85,7 @@ func TestPauseTool_RefusesAPausedFactoryAndKeepsItsPause(t *testing.T) {
 		t.Errorf("pause = %+v, %v; want the error %q", result, err, want)
 	}
 	got, paused := runner.Paused()
-	if diff := cmp.Diff(run.Pause{Since: at, Connection: "ops", Reason: "updating"}, got); !paused || diff != "" {
+	if diff := cmp.Diff(engine.Pause{Since: at, Connection: "ops", Reason: "updating"}, got); !paused || diff != "" {
 		t.Errorf("pause (paused %v) (-want +got):\n%s", paused, diff)
 	}
 }

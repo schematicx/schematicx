@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
@@ -37,9 +37,9 @@ func postRetry(t *testing.T, f fixture, ref, origin string) int {
 
 // failFirstClaude sets the runner's claude to one that exits 1 on its first call and prints the recorded successful
 // stream after calling finish on every later one, counting its calls in a file.
-func failFirstClaude(t *testing.T, runner *run.Runner) {
+func failFirstClaude(t *testing.T, runner *engine.Runner) {
 	t.Helper()
-	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

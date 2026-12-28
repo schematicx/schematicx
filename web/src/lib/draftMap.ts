@@ -5,7 +5,7 @@ import { serializeStation } from "./stationText";
 /** Where every route of a Go factory ends: `next: end`, drawn as the Done card. */
 export const END: FinalStation = { name: "end", title: "Done" };
 
-// internal/run's writesCode: a station listing one of these works in a worktree, any other reads a clone.
+// internal/engine's writesCode: a station listing one of these works in a worktree, any other reads a clone.
 const WRITE_TOOLS = ["Edit", "Write", "Bash"];
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
