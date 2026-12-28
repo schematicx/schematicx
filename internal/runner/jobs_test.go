@@ -35,11 +35,24 @@ type fakeJobs struct {
 	texts   []string
 	end     *runner.TurnEnd
 	refused []int64
+	// announced are the announcements, as holder:places; takenAfter those made before the first take.
+	announced  []string
+	takenAfter []string
+}
+
+func (f *fakeJobs) Announce(_ context.Context, holder string, places int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.announced = append(f.announced, fmt.Sprintf("%s:%d", holder, places))
+	return nil
 }
 
 func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.takenAfter == nil {
+		f.takenAfter = append([]string{}, f.announced...)
+	}
 	if f.given {
 		return 0, runner.TurnRequest{}, false, nil
 	}
@@ -100,6 +113,27 @@ func claudeSaying(texts ...string) string {
 	fmt.Fprintf(&b, `{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"%s",`+
 		`"usage":{"input_tokens":1,"output_tokens":1}}`+"\n", claudeSession)
 	return b.String()
+}
+
+func TestLocal_AnnouncesItsHolderAndPlacesBeforeItTakesAJob(t *testing.T) {
+	// Given Jobs with no job for a local runner laptop of 3 places
+	jobs := &fakeJobs{given: true}
+	local := &runner.Local{Jobs: jobs, Work: &runner.Work{Home: t.TempDir()}, Holder: "laptop", Places: 3}
+
+	// When the local runner runs until Jobs have no job for it
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then it announced itself once, with its 3 places, before it asked for a job
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"laptop:3"}, jobs.takenAfter); diff != "" {
+		t.Errorf("announced before the first take (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"laptop:3"}, jobs.announced); diff != "" {
+		t.Errorf("announced (-want +got):\n%s", diff)
+	}
 }
 
 func TestLocal_SendsAgainFromTheNumberARefusalExpects(t *testing.T) {

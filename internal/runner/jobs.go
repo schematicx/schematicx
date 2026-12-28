@@ -11,6 +11,8 @@ import (
 // Jobs hands agent turns to runners as jobs and takes their output back as reports, numbered from 1 for each job, the
 // last carrying the turn's end. The answers to extensions and reports carry the job's stop once the turn is to end.
 type Jobs interface {
+	// Announce tells that holder takes jobs, for at most places runs at once; a later announcement replaces the places.
+	Announce(ctx context.Context, holder string, places int) error
 	// TakeJob gives holder a job no runner took, waiting for one until ctx ends: its id and its turn's request, or
 	// false when ctx ended first.
 	TakeJob(ctx context.Context, holder string) (jobID int64, req TurnRequest, ok bool, err error)
@@ -58,23 +60,32 @@ const DefaultExtendEvery = 10 * time.Second
 // maxRefusals is how many times in a row a report may be refused before Local gives the job up.
 const maxRefusals = 3
 
-// Local is the program's own runner: it takes Jobs' jobs as Holder and starts each turn with Work.Start, many at
-// once, sending each event's outputs as one report and the turn's end as the last. It extends each job's lease while
+// Local is the program's own runner: it announces itself to Jobs as Holder with Places, then takes Jobs' jobs and starts
+// each turn with Work.Start, many at once, sending each event's outputs as one report and the turn's end as the last. It extends each job's lease while
 // the turn runs, again as soon as an extension is answered and at most once every ExtendEvery, and stops the turn when
 // an extension is refused or an answer carries a stop.
 type Local struct {
 	Jobs   Jobs
 	Work   *Work
 	Holder string
+	// Places is how many runs it offers to work for at once; zero means 1.
+	Places int
 	// ExtendEvery is how often the lease of each job held is extended; zero means DefaultExtendEvery.
 	ExtendEvery time.Duration
 	// Logger receives the reports that could not be sent; nil discards them.
 	Logger *slog.Logger
 }
 
-// Run takes and runs jobs until ctx ends, then stops the turns still going and returns once each has sent its end.
-// Its error is only Jobs' failing to give a job.
+// Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
+// has sent its end. Its error is only Jobs' failing to take the announcement or to give a job.
 func (l *Local) Run(ctx context.Context) error {
+	places := l.Places
+	if places <= 0 {
+		places = 1
+	}
+	if err := l.Jobs.Announce(ctx, l.holder(), places); err != nil {
+		return fmt.Errorf("announce runner %s: %w", l.holder(), err)
+	}
 	var turns sync.WaitGroup
 	defer turns.Wait()
 	for {

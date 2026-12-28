@@ -4,7 +4,9 @@ RETURNING id;
 
 -- name: TakeJob :one
 UPDATE jobs SET holder = sqlc.arg(holder), lease_until = sqlc.arg(lease_until)
-WHERE id = (SELECT o.id FROM jobs o WHERE o.holder = '' AND o.ended = 0 ORDER BY o.id LIMIT 1)
+WHERE id = (
+    SELECT o.id FROM jobs o WHERE o.holder = '' AND o.ended = 0 AND o.run_id IN (sqlc.slice(run_ids)) ORDER BY o.id LIMIT 1
+)
 RETURNING id, run_id, request;
 
 -- name: GetJob :one

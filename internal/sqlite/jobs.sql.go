@@ -7,6 +7,7 @@ package sqlite
 
 import (
 	"context"
+	"strings"
 )
 
 const advanceJobReport = `-- name: AdvanceJobReport :execrows
@@ -169,13 +170,16 @@ func (q *Queries) ListLapsedJobs(ctx context.Context, at string) ([]Job, error) 
 
 const takeJob = `-- name: TakeJob :one
 UPDATE jobs SET holder = ?1, lease_until = ?2
-WHERE id = (SELECT o.id FROM jobs o WHERE o.holder = '' AND o.ended = 0 ORDER BY o.id LIMIT 1)
+WHERE id = (
+    SELECT o.id FROM jobs o WHERE o.holder = '' AND o.ended = 0 AND o.run_id IN (/*SLICE:run_ids*/?) ORDER BY o.id LIMIT 1
+)
 RETURNING id, run_id, request
 `
 
 type TakeJobParams struct {
 	Holder     string
 	LeaseUntil string
+	RunIds     []int64
 }
 
 type TakeJobRow struct {
@@ -185,7 +189,19 @@ type TakeJobRow struct {
 }
 
 func (q *Queries) TakeJob(ctx context.Context, arg TakeJobParams) (TakeJobRow, error) {
-	row := q.db.QueryRowContext(ctx, takeJob, arg.Holder, arg.LeaseUntil)
+	query := takeJob
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Holder)
+	queryParams = append(queryParams, arg.LeaseUntil)
+	if len(arg.RunIds) > 0 {
+		for _, v := range arg.RunIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(arg.RunIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
 	var i TakeJobRow
 	err := row.Scan(&i.ID, &i.RunID, &i.Request)
 	return i, err

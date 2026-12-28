@@ -18,7 +18,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
 
-	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -191,8 +190,9 @@ type Store interface {
 	ListRunningRuns(ctx context.Context) ([]factory.RunningRun, error)
 	// CreateJob stores an untaken job for a turn of run runID, request being the turn's request as JSON.
 	CreateJob(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error)
-	// TakeJob gives the oldest untaken job to holder until leaseUntil, or answers false when there is none.
-	TakeJob(ctx context.Context, holder string, leaseUntil time.Time) (factory.Job, bool, error)
+	// TakeJob gives the oldest untaken job of one of the runs runIDs to holder until leaseUntil, or answers false when
+	// there is none.
+	TakeJob(ctx context.Context, holder string, runIDs []int64, leaseUntil time.Time) (factory.Job, bool, error)
 	// Job returns the job id.
 	Job(ctx context.Context, id int64) (factory.Job, error)
 	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
@@ -270,7 +270,8 @@ type Store interface {
 const RestartReason = "stopped by a restart"
 
 // Engine starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's
-// clone, `claude -p` in it, and the output stream stored as entries. At most MaxWorking runs go at once.
+// clone, `claude -p` in it, and the output stream stored as entries. A run starts only while a runner that announced
+// itself has a free place, and holds that place until it ends.
 type Engine struct {
 	Store      Store
 	Definition *definition.Holder
@@ -279,10 +280,8 @@ type Engine struct {
 	Work Work
 	// Interval is the time between looks for work; zero means DefaultInterval.
 	Interval time.Duration
-	// MaxWorking is how many runs may go at once; zero means config.DefaultMaxWorking.
-	MaxWorking int
-	Logger     *slog.Logger
-	Now        func() time.Time
+	Logger   *slog.Logger
+	Now      func() time.Time
 	// Events gets each stored entry and status change; nil publishes nothing.
 	Events *Events
 	// Listen is the host:port the HTTP server listens on, where each run's claude reaches its MCP endpoint.
@@ -340,11 +339,14 @@ type Engine struct {
 
 	jobs jobBoard
 
-	mu       sync.Mutex
-	working  int
-	started  int
-	finishes map[int64]*finishBox
-	stops    map[int64]*runStop
+	mu      sync.Mutex
+	working int
+	started int
+	// runners are the announced runners' places, by holder; placesHeld the place each going run holds, by run.
+	runners    map[string]*runnerPlaces
+	placesHeld map[int64]*heldPlace
+	finishes   map[int64]*finishBox
+	stops      map[int64]*runStop
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -418,7 +420,7 @@ func (r *Engine) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs every work item that has never had a run or has a queued one, at most MaxWorking at once, highest
+// RunOnce runs every work item that has never had a run or has a queued one, as the runners' places allow, highest
 // station priority first and oldest work item first among equal ones, and returns when they have all ended and the PRs
 // they ended are measured. A run that cannot start or fails is stored as failed;
 // only a failing store ends RunOnce early, after the runs already going have ended.
@@ -458,7 +460,7 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 }
 
 // startWaiting starts runs for replied agents, spawners whose spawns have all ended, queued spawns and work items
-// without a run or with a queued one, while fewer than MaxWorking are going. They start highest station priority first,
+// without a run or with a queued one, while a runner has a free place. They start highest station priority first,
 // a spawned run with its own station's priority; equal ones in that order of kinds, replies by reply time, spawners and
 // queued spawns by run, visits by work item age. A running agent is never stopped for a higher priority. Each run goes
 // on in runs, reports a failing store to failed and wakes the engine when it ends. left says whether work may be
@@ -468,7 +470,7 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
 // engine, can start it.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
-	if r.workingCount() >= r.maxWorking() {
+	if !r.placeFree() {
 		return true, nil
 	}
 	starts, err := r.waitingStarts(ctx, runs, failed)
@@ -480,7 +482,7 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		return cmp.Compare(priority(b.factory, b.station), priority(a.factory, a.station))
 	})
 	for _, w := range starts {
-		if r.workingCount() >= r.maxWorking() {
+		if !r.placeFree() {
 			return true, startErr
 		}
 		if err := ctx.Err(); err != nil {
@@ -577,10 +579,10 @@ func (r *Engine) startReplied(ctx context.Context, rr factory.RepliedRun, runs *
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(rr.ID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		start := agentStart{spawn: rr.Spawn, resume: &resumeTurn{
 			session: rr.Session, prompt: replyPrompt(rr.Reply), usage: rr.Usage, inPlace: true,
 		}}
@@ -600,10 +602,10 @@ func (r *Engine) startCollecting(ctx context.Context, ws factory.WaitingSpawner,
 	if err != nil {
 		return started, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(ws.ID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		start := agentStart{spawn: ws.Spawn, resume: &resumeTurn{
 			session: c.Session, prompt: spawnResultsPrompt(c.Results), usage: c.Usage, inPlace: true,
 		}}
@@ -619,10 +621,10 @@ func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, r
 	if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
 		return started, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(sp.ID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		if err := r.runStarted(ctx, sp.ID, sp.Item, agentStart{spawn: &sp}); err != nil {
 			failed(err)
 		}
@@ -641,10 +643,10 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, runs *sync.
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(runID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		if err := r.runStarted(ctx, runID, w, start); err != nil {
 			failed(err)
 		}
@@ -854,33 +856,17 @@ func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) error
 	return r.Store.MarkBranchMade(ctx, runID)
 }
 
-func (r *Engine) maxWorking() int {
-	if r.MaxWorking <= 0 {
-		return config.DefaultMaxWorking
-	}
-	return r.MaxWorking
-}
-
 func (r *Engine) workingCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.working
 }
 
-// startedCount is how many times addWorking has counted a run starting.
+// startedCount is how many times a run has taken a place.
 func (r *Engine) startedCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.started
-}
-
-func (r *Engine) addWorking(n int) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.working += n
-	if n > 0 {
-		r.started += n
-	}
 }
 
 // startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the

@@ -256,7 +256,7 @@ func TestSpawn_QueuesTheSpawnUntilAWorkingSlotFrees(t *testing.T) {
 	// finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	out := filepath.Join(t.TempDir(), "spawn")
 	spawningClaude(t, f.engine, "tool spawn '"+spawnArgs+"' '"+out+"'\nfinish_ok", "finish '"+approvedArgs+"'")
 

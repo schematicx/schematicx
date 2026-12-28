@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -65,10 +66,11 @@ func TestRunOnce_RunsTheTurnAsOneJobWhoseReportsAreTheRunsEntries(t *testing.T) 
 	}
 }
 
-func TestRunOnce_StartsNoTurnWithoutARunnerToTakeItsJob(t *testing.T) {
+func TestRunOnce_StartsNoTurnWhileItsRunnerTakesNoJob(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, no runner taking jobs, and a claude that marks that it started and says a thing
+	// Given G-1, a runner remote-1 of 1 place that takes no job, and a claude that marks that it started and says a
+	// thing
 	created := make(chan struct{})
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
 		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
@@ -78,6 +80,7 @@ func TestRunOnce_StartsNoTurnWithoutARunnerToTakeItsJob(t *testing.T) {
 			return s.CreateJob(ctx, runID, request, at)
 		}}
 	})
+	announce(t, f.engine, "remote-1")
 	started := filepath.Join(t.TempDir(), "started")
 	fakeClaude(t, f.engine, "touch '"+started+"'\n"+
 		`echo '{"type":"assistant","message":{"id":"m0","content":[{"type":"text","text":"Reading the issue."}]}}'`)
@@ -118,8 +121,9 @@ func TestRunOnce_StartsNoTurnWithoutARunnerToTakeItsJob(t *testing.T) {
 func TestRunOnce_FailsARunWhoseJobNoRunnerTookAtTheTimeLimit(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, a station time limit of 100 ms and no runner to take the turn's job
+	// Given G-1, a station time limit of 100 ms and a runner remote-1 of 1 place that takes no job
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, "remote-1")
 	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 100 * time.Millisecond
 	fakeClaude(t, f.engine, "")
 
@@ -147,7 +151,7 @@ func TestRunOnce_StoresEveryLineOfThreeAgentsAtOnceInTheOrderEachPrintedThem(t *
 			t.Fatal(err)
 		}
 	}
-	f.engine.MaxWorking = 3
+	f.setPlaces(t, 3)
 	const lines = 200
 	barrier := t.TempDir()
 	fakeClaude(t, f.engine, `ref=$(basename "$PWD")
@@ -190,9 +194,10 @@ done`)
 func TestRunOnce_FailsTheRunWhenItsRunnerDoesNotExtendTheJobInTime(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, a job lease of 100 ms on the real clock, and a runner "remote-1" that takes the turn's job and never
-	// extends it
+	// Given G-1, a job lease of 100 ms on the real clock, and a runner "remote-1" of 1 place that takes the turn's job
+	// and never extends it
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, "remote-1")
 	f.engine.JobLease = 100 * time.Millisecond
 	f.engine.Now = time.Now
 	ctx, cancel := context.WithCancel(t.Context())
@@ -241,7 +246,7 @@ func TestRunOnce_EndsATurnLongerThanTheJobLeaseNormallyWhenItsRunnerExtendsIt(t 
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
 	f.engine.JobLease = 150 * time.Millisecond
 	f.engine.Now = time.Now
-	runJobs(t, f.engine)
+	runJobs(t, f.engine, config.DefaultMaxWorking)
 	fakeClaude(t, f.engine, "sleep 0.6")
 
 	// When the engine runs once
@@ -321,5 +326,83 @@ func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnsw
 	}
 	if diff := cmp.Diff([]runner.TurnStop{{Cause: runner.StopTimeLimit}}, jobs.extensionStops()); diff != "" {
 		t.Errorf("stops in the extensions' answers (-want +got):\n%s", diff)
+	}
+}
+
+// announce announces the runner holder of 1 place to eng, as a runner taking no job by itself.
+func announce(t *testing.T, eng *engine.Engine, holder string) {
+	t.Helper()
+	if err := eng.Announce(t.Context(), holder, 1); err != nil {
+		t.Fatalf("announce %s: %v", holder, err)
+	}
+}
+
+func TestRunOnce_StartsNoRunAndLeavesTheWorkItemWaitingWhileNoRunnerIsAnnounced(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting and no runner announced
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs once for 300 ms
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := f.engine.RunOnce(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RunOnce = %v, want it still waiting at the deadline", err)
+	}
+
+	// Then G-1 has no run and is still waiting for one
+	if d := detail(t, f.store); d.Run != nil {
+		t.Errorf("run = %+v, want none", d.Run)
+	}
+	waiting, err := f.store.ListWaitingWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waiting) != 1 || waiting[0].Ref() != "G-1" {
+		t.Errorf("waiting = %+v, want G-1", waiting)
+	}
+}
+
+func TestTakeJob_GivesARunnerOnlyTheJobsOfTheRunsHoldingItsPlaces(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 running on the one place of runner remote-1, with a job lease of 100 ms on the real clock, and its
+	// turn's job stored, and a runner other of 1 place announced after it started
+	created := make(chan struct{})
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
+			int64, error,
+		) {
+			defer close(created)
+			return s.CreateJob(ctx, runID, request, at)
+		}}
+	})
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	fakeClaude(t, f.engine, "")
+	announce(t, f.engine, "remote-1")
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	<-created
+	announce(t, f.engine, "other")
+
+	// When other and then remote-1 ask for a job, other without waiting for one
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	_, _, otherGot, otherErr := f.engine.TakeJob(stopped, "other")
+	waiting, stopWaiting := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stopWaiting()
+	jobID, req, got, err := f.engine.TakeJob(waiting, "remote-1")
+
+	// Then other gets none, and remote-1 gets G-1's turn
+	if otherGot || otherErr != nil {
+		t.Errorf("other's take = %t, %v; want no job", otherGot, otherErr)
+	}
+	if !got || err != nil || req.Ref != "G-1" {
+		t.Errorf("remote-1's take = job %d of %q, %t, %v; want G-1's job", jobID, req.Ref, got, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
 	}
 }

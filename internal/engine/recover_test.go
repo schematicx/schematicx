@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
@@ -289,6 +290,12 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 // process after a restart makes it.
 func restartedEngine(t *testing.T, f fixture) *engine.Engine {
 	t.Helper()
+	return restartedEngineWithPlaces(t, f, config.DefaultMaxWorking)
+}
+
+// restartedEngineWithPlaces is restartedEngine whose runner announces places places.
+func restartedEngineWithPlaces(t *testing.T, f fixture, places int) *engine.Engine {
+	t.Helper()
 	eng := &engine.Engine{
 		Remote:     f.engine.Remote,
 		Work:       f.engine.Work,
@@ -298,7 +305,7 @@ func restartedEngine(t *testing.T, f fixture) *engine.Engine {
 		Now:        f.engine.Now,
 	}
 	serveMCP(t, f.store, eng)
-	restartJobs(t, f, eng)
+	restartJobs(t, f, eng, places)
 	return eng
 }
 
@@ -486,7 +493,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 	// claude that records the order of its starts
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	spawnerWaitingOn(t, f, false)
 	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
@@ -505,8 +512,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 *'# Another'*) echo item >> '`+order+`'; finish_ok ;;
 *) echo spawner >> '`+order+`'; finish_ok ;;
 esac`)
-	restarted := restartedEngine(t, f)
-	restarted.MaxWorking = 1
+	restarted := restartedEngineWithPlaces(t, f, 1)
 
 	// When a restarted engine recovers and runs once
 	if err := restarted.Recover(t.Context()); err != nil {

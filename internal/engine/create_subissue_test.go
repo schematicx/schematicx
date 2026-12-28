@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
@@ -430,7 +431,7 @@ fi`)
 		Remote: f.engine.Remote,
 	}
 	serveMCP(t, s, restarted)
-	restartJobs(t, f, restarted)
+	restartJobs(t, f, restarted, config.DefaultMaxWorking)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}

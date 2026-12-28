@@ -22,7 +22,7 @@ func takenJob(t *testing.T) (s *Store, runID, jobID int64) {
 	if err != nil {
 		t.Fatalf("create job: %v", err)
 	}
-	if _, ok, err := s.TakeJob(t.Context(), "local", admitted); err != nil || !ok {
+	if _, ok, err := s.TakeJob(t.Context(), "local", []int64{runID}, admitted); err != nil || !ok {
 		t.Fatalf("take job = %v, %v; want it taken", ok, err)
 	}
 	return s, runID, jobID
@@ -250,7 +250,7 @@ func TestLapsedJobs_ListsTheTakenJobsWhoseLeasePassed(t *testing.T) {
 		ids = append(ids, id)
 	}
 	for _, until := range []time.Time{admitted, admitted.Add(time.Minute), admitted} {
-		if _, ok, err := s.TakeJob(t.Context(), "local", until); err != nil || !ok {
+		if _, ok, err := s.TakeJob(t.Context(), "local", []int64{runID}, until); err != nil || !ok {
 			t.Fatalf("take = %t, %v", ok, err)
 		}
 	}
@@ -293,7 +293,7 @@ func TestTakeJob_TakesTheOldestUntakenJobOnce(t *testing.T) {
 	// When jobs are taken three times
 	var taken []int64
 	for range 3 {
-		j, ok, err := s.TakeJob(t.Context(), "local", admitted)
+		j, ok, err := s.TakeJob(t.Context(), "local", []int64{runID}, admitted)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,4 +315,44 @@ func runSession(t *testing.T, s *Store, runID int64) string {
 		t.Fatal(err)
 	}
 	return session
+}
+
+func TestTakeJob_TakesOnlyAJobOfTheRunsNamed(t *testing.T) {
+	// Given G-1 and G-2 running, and a job of G-1's run created before one of G-2's
+	s := openRunStore(t)
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 8, admitted)); err != nil {
+		t.Fatal(err)
+	}
+	var runs, jobs []int64
+	for number := 1; number <= 2; number++ {
+		runID, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, factory.KindIssue))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := s.CreateJob(t.Context(), runID, []byte(`{}`), admitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs, jobs = append(runs, runID), append(jobs, id)
+	}
+
+	// When a job of G-2's run is taken twice
+	var taken []int64
+	for range 2 {
+		j, ok, err := s.TakeJob(t.Context(), "remote", runs[1:], admitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			taken = append(taken, j.ID)
+		}
+	}
+
+	// Then only G-2's job is taken, and G-1's stays untaken
+	if diff := cmp.Diff(jobs[1:], taken); diff != "" {
+		t.Errorf("taken (-want +got):\n%s", diff)
+	}
+	if j, err := s.Job(t.Context(), jobs[0]); err != nil || j.Holder != "" {
+		t.Errorf("G-1's job held by %q, %v; want untaken", j.Holder, err)
+	}
 }

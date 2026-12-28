@@ -9,7 +9,8 @@ Each time a work item enters a station is one visit, and each visit is one agent
 process and its own entries. A visit's agent has a number, 1, 2, … per station on the work item, so a work item sent
 back to `build` a second time gets `build`'s agent 2.
 
-A new work item's first visit starts when a working slot is free (`max_working` in the config). A visit queued by a move
+A new work item's first visit starts when a working slot is free: a place on a runner that announced itself (see
+[Runners and places](#runners-and-places)); the program's own runner offers `max_working` places. A visit queued by a move
 waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs at
 stations of equal priority; at a station with a higher `priority` it does, as the next paragraph says. A work item a
 station's schedule started takes a working slot like any other, in the same order.
@@ -19,8 +20,8 @@ When a slot is free, the waiting run of the station with the highest `priority` 
 counts: replied agents, spawners whose spawns have all ended, queued spawns and visits; a spawned run counts with its
 own station's priority, not its spawner's. Equal priorities start in that order of kinds: replied agents in the order of
 their replies, spawners and queued spawns in the order their runs were made, and visits oldest work item first, so a
-definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and
-`max_working` is never passed. A station with a low priority can wait long when there is always a run waiting at one
+definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and no
+runner is given more runs than its places. A station with a low priority can wait long when there is always a run waiting at one
 with a higher priority.
 
 The agent works in a git worktree under `<home>/worktrees/<ref>` on the work item's branch `schematicx/<ref>-<slug>`, the
@@ -248,13 +249,24 @@ Opening a pull request takes its base from `Remote`'s `DefaultBranch`. To save a
 `internal/factoryedit` fetches, pushes and lists origin's branches through `gitremote.Git` too, and reads the default
 branch from GitHub.
 
+## Runners and places
+
+A runner announces itself with `Engine.Announce`: its holder name and how many runs it works for at once, its places.
+`runner.Local` announces itself as it starts, before it takes a job; `cmd/schematicx/start.go` gives it `max_working`
+places. A later announcement of the same holder replaces its places, and every announcement wakes the engine. A run
+starts only while some runner has a place no run holds; with no runner announced, waiting work starts nothing and stays
+waiting. A starting run takes a place on the runner with the most free places, the first by name among equal ones, and
+holds it from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
+goes to that runner only: `Engine.TakeJob` gives a holder only the jobs of runs holding its places. The places live in
+the engine's memory, so after a restart each runner announces itself again.
+
 ## Jobs and reports
 
 The engine starts no agent's turn itself: it stores each turn as a job, a row of `jobs` holding the turn's
 `runner.TurnRequest` as JSON, and waits for a runner to take it and report how it went. `runner.Local`
 (`internal/runner/jobs.go`) is the program's own runner, started with the engine in `cmd/schematicx/start.go`; it takes
-jobs through `Engine.TakeJob` as the holder `local`, which waits until a turn of the engine has a job no runner took,
-gives the oldest, and records the holder and a lease. The runner starts the turn with `runner.Work.Start`, many at once,
+jobs through `Engine.TakeJob` as the holder `local`, which waits until a turn of a run holding one of its places has a
+job no runner took, gives the oldest, and records the holder and a lease. The runner starts the turn with `runner.Work.Start`, many at once,
 and ends it when the answer to one of its extensions or reports carries the job's stop.
 
 The engine stops a turn by cancelling its context, with the cause `StopRun`'s reason, the station's time limit or the
