@@ -1,0 +1,241 @@
+package runner_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
+)
+
+const claudeSession = "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"
+
+// claudeLines is the stream-json of a claude turn that says one thing and ends with a result.
+const claudeLines = `{"type":"system","subtype":"init","session_id":"` + claudeSession + `","tools":["Read"]}
+{"type":"assistant","message":{"id":"msg_01","content":[{"type":"text","text":"The button needs a label."}],"usage":{"input_tokens":120,"output_tokens":18}},"session_id":"` + claudeSession + `"}
+{"type":"result","subtype":"success","is_error":false,"result":"The button gets the label Save.","session_id":"` + claudeSession + `","usage":{"input_tokens":120,"output_tokens":18}}
+`
+
+// fakeProgram writes a program into a folder of its own that records its arguments, environment, working folder and
+// stdin in that folder, then prints lines; it returns the program's path and the folder.
+func fakeProgram(t *testing.T, lines string) (program, records string) {
+	t.Helper()
+	records = t.TempDir()
+	program = filepath.Join(records, "agent")
+	script := "#!/bin/sh\n" +
+		`for a in "$@"; do printf '%s\n' "$a"; done > '` + records + "/args'\n" +
+		"env > '" + records + "/env'\n" +
+		"pwd > '" + records + "/dir'\n" +
+		"cat > '" + records + "/stdin'\n" +
+		"cat <<'EOF'\n" + lines + "EOF\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return program, records
+}
+
+func readRecord(t *testing.T, records, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(records, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// newAgents is an Agents on a home in t.TempDir() with the worktree of G-1's main line made.
+func newAgents(t *testing.T) *runner.Agents {
+	t.Helper()
+	folders := &runner.Folders{Home: t.TempDir(), WorktreeRemoveLimit: time.Minute}
+	if err := os.MkdirAll(folders.Path("G-1", 0), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &runner.Agents{Folders: folders, HiddenEnvs: []string{"SCHEMATICX_TEST_TOKEN"}}
+}
+
+// runTurn starts req and reads its events until the turn ends.
+func runTurn(t *testing.T, agents *runner.Agents, req runner.TurnRequest) ([]runner.Event, runner.TurnEnd) {
+	t.Helper()
+	turn := agents.Start(context.Background(), req)
+	var events []runner.Event
+	for e := range turn.Events() {
+		events = append(events, e)
+	}
+	return events, turn.End()
+}
+
+func envNames(env string) []string {
+	var names []string
+	for line := range strings.SplitSeq(env, "\n") {
+		if name, _, ok := strings.Cut(line, "="); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func TestAgentsStart_GivesClaudeItsArgumentsAndEnvironment(t *testing.T) {
+	// Given a claude, a hidden token env and a TMPDIR in the engine's environment
+	t.Setenv("SCHEMATICX_TEST_TOKEN", "secret")
+	agents := newAgents(t)
+	program, records := fakeProgram(t, claudeLines)
+	t.Setenv("TMPDIR", t.TempDir())
+	agents.ClaudeCommand = program
+
+	// When a claude turn of run 7 starts, resuming a session
+	_, end := runTurn(t, agents, runner.TurnRequest{
+		RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude, Model: "opus", Prompt: "Do it.", Session: "s-1",
+		AllowedTools: []string{"Read", "mcp__schematicx__finish"}, MCPURL: "http://127.0.0.1:1/mcp/tok",
+		TimeLimit: time.Minute,
+	})
+
+	// Then claude gets its arguments, works in the worktree, and has the run's TMPDIR and tool timeout but no token
+	if end.StartFailure != "" {
+		t.Fatalf("StartFailure = %q", end.StartFailure)
+	}
+	wantArgs := []string{
+		"-p", "Do it.", "--output-format", "stream-json", "--verbose", "--allowedTools", "Read,mcp__schematicx__finish",
+		"--mcp-config", `{"mcpServers":{"schematicx":{"type":"http","url":"http://127.0.0.1:1/mcp/tok"}}}`,
+		"--strict-mcp-config", "--model", "opus", "--resume", "s-1",
+	}
+	if diff := cmp.Diff(wantArgs, strings.Split(strings.TrimSuffix(readRecord(t, records, "args"), "\n"), "\n")); diff != "" {
+		t.Errorf("args (-want +got):\n%s", diff)
+	}
+	dir, err := filepath.EvalSymlinks(agents.Folders.Path("G-1", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(readRecord(t, records, "dir")); got != dir {
+		t.Errorf("dir = %q, want %q", got, dir)
+	}
+	env := readRecord(t, records, "env")
+	tmp := filepath.Join(agents.Folders.Home, "tmp", "7")
+	for _, want := range []string{"MCP_TOOL_TIMEOUT=60000\n", "TMPDIR=" + tmp + "\n"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %q", want)
+		}
+	}
+	names := envNames(env)
+	if slices.Contains(names, "SCHEMATICX_TEST_TOKEN") {
+		t.Error("env has SCHEMATICX_TEST_TOKEN")
+	}
+	if n := strings.Count(env, "\nTMPDIR="); n != 1 {
+		t.Errorf("env has %d TMPDIR, want 1", n)
+	}
+}
+
+func TestAgentsStart_GivesCodexItsArgumentsEnvironmentAndPromptOnStdin(t *testing.T) {
+	// Given a codex, a hidden token env and an OpenAI API key in the engine's environment
+	t.Setenv("SCHEMATICX_TEST_TOKEN", "secret")
+	t.Setenv("OPENAI_API_KEY", "sk-test")
+	agents := newAgents(t)
+	program, records := fakeProgram(t, "")
+	agents.CodexCommand = program
+
+	// When a codex turn of run 7 starts in a fresh thread
+	_, end := runTurn(t, agents, runner.TurnRequest{
+		RunID: 7, Ref: "G-1", Provider: factory.ProviderCodex, Model: "gpt", Prompt: "Do it.",
+		MCPURL: "http://127.0.0.1:1/mcp/tok", TimeLimit: 90 * time.Second,
+	})
+
+	// Then codex gets its arguments, reads the prompt on stdin, and has the run's TMPDIR but no token or API key
+	if end.StartFailure != "" {
+		t.Fatalf("StartFailure = %q", end.StartFailure)
+	}
+	wantArgs := []string{
+		"exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check",
+		"-c", `approval_policy="never"`,
+		"-c", `mcp_servers.schematicx.url="http://127.0.0.1:1/mcp/tok"`,
+		"-c", "mcp_servers.schematicx.tool_timeout_sec=90",
+		"-c", `mcp_servers.schematicx.default_tools_approval_mode="approve"`,
+		"--model", "gpt", "-",
+	}
+	if diff := cmp.Diff(wantArgs, strings.Split(strings.TrimSuffix(readRecord(t, records, "args"), "\n"), "\n")); diff != "" {
+		t.Errorf("args (-want +got):\n%s", diff)
+	}
+	if got := readRecord(t, records, "stdin"); got != "Do it." {
+		t.Errorf("stdin = %q, want %q", got, "Do it.")
+	}
+	env := readRecord(t, records, "env")
+	if want := "TMPDIR=" + filepath.Join(agents.Folders.Home, "tmp", "7") + "\n"; !strings.Contains(env, want) {
+		t.Errorf("env lacks %q", want)
+	}
+	names := envNames(env)
+	for _, hidden := range []string{"SCHEMATICX_TEST_TOKEN", "OPENAI_API_KEY"} {
+		if slices.Contains(names, hidden) {
+			t.Errorf("env has %s", hidden)
+		}
+	}
+}
+
+func TestAgentsStart_StreamsTheOutputsInOrder(t *testing.T) {
+	// Given a claude that says one thing and ends with a result
+	agents := newAgents(t)
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	agents.Now = func() time.Time { return at }
+	agents.ClaudeCommand, _ = fakeProgram(t, claudeLines)
+
+	// When its turn runs
+	events, end := runTurn(t, agents, runner.TurnRequest{
+		RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude, Prompt: "Do it.", TimeLimit: time.Minute,
+	})
+
+	// Then the text comes before the result, each with the session named, and the end holds the result
+	var got []runner.Event
+	for _, e := range events {
+		if len(e.Outputs) > 0 {
+			got = append(got, e)
+		}
+	}
+	want := []runner.Event{
+		{Outputs: []runner.Output{{Kind: runner.Text, Text: "The button needs a label.", At: at}}, Session: claudeSession},
+		{Outputs: []runner.Output{{Kind: runner.End, Text: "The button gets the label Save.", At: at}}, Session: claudeSession},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+	wantEnd := runner.TurnEnd{
+		Usage: factory.Usage{InputTokens: 120, OutputTokens: 18}, SawResult: true, Session: claudeSession,
+		LastMessage: "The button needs a label.",
+	}
+	if diff := cmp.Diff(wantEnd, end); diff != "" {
+		t.Errorf("end (-want +got):\n%s", diff)
+	}
+}
+
+func TestAgentsStart_GivesAStartFailureWhenTheProgramIsMissing(t *testing.T) {
+	// Given a configured claude that does not exist
+	agents := newAgents(t)
+	missing := filepath.Join(t.TempDir(), "claude")
+	agents.ClaudeCommand = missing
+
+	// When a claude turn starts
+	events, end := runTurn(t, agents, runner.TurnRequest{RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude})
+
+	// Then it gives no output and a StartFailure naming the program and why
+	want := `Could not start claude: exec: "` + missing + `": stat ` + missing + `: no such file or directory`
+	if end.StartFailure != want || len(events) != 0 {
+		t.Errorf("StartFailure = %q with %d events, want %q and none", end.StartFailure, len(events), want)
+	}
+}
+
+func TestAgentsStart_SaysClaudeIsNotOnPathWhenNoneIsConfiguredOrFound(t *testing.T) {
+	// Given no claude configured and none on PATH
+	t.Setenv("PATH", t.TempDir())
+	agents := newAgents(t)
+
+	// When a claude turn starts
+	_, end := runTurn(t, agents, runner.TurnRequest{RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude})
+
+	// Then its StartFailure says claude is not on PATH
+	if want := "claude is not on PATH."; end.StartFailure != want {
+		t.Errorf("StartFailure = %q, want %q", end.StartFailure, want)
+	}
+}
