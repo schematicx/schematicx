@@ -16,7 +16,7 @@ import (
 
 // Recreates FactoryTools.openPr and the open-PR guard on finish of the old engine at 723c29a5.
 
-// Pulls finds and opens pull requests on GitHub; *github.Client is one.
+// Pulls finds and opens pull requests on GitHub; *gateway.Client is one.
 type Pulls interface {
 	// FindPullRequest returns the first PR of repo (owner/repo) from owner's branch in any state, or nil.
 	FindPullRequest(ctx context.Context, repo, owner, branch string) (*github.PullRequest, error)
@@ -61,7 +61,7 @@ type Pulls interface {
 		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
-// Poster posts on GitHub as one identity; *github.Client is one.
+// Poster posts on GitHub as one identity; *gateway.Client is one.
 type Poster interface {
 	// CreateComment posts body as a comment on issue or PR number in repo.
 	CreateComment(ctx context.Context, repo string, number int, body string) error
@@ -75,7 +75,7 @@ type Poster interface {
 		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
-// Identity is a config.yaml identity a station's posts_as may name: it posts with its own token; *github.Client is one.
+// Identity is a config.yaml identity a station's posts_as may name, posting with its own token, as *gateway.Client.
 type Identity interface {
 	Poster
 	// IdentityLogin returns the identity's login, which stays the same while the factory runs; "" while it is unknown.
@@ -477,6 +477,11 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
 	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
+		if outcomeUnknown(err) {
+			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost, so the comment may be on pull request "+
+				"#%d already; read the pull request before commenting again: %s", number,
+				commandoutput.FirstLine(err.Error(), err))), nil
+		}
 		return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	at := s.engine.now()
@@ -611,6 +616,12 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		// A reply GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 		ctx = context.WithoutCancel(ctx)
 		if err := poster.ReplyToReviewThread(ctx, thread.ID, body); err != nil {
+			if outcomeUnknown(err) {
+				return refused("answer_thread: GitHub's answer was lost, so the reply may be posted already or " +
+					"still be posted; check the thread with read_pr before calling answer_thread again, which posts " +
+					"it a second time when the first reply is not shown yet: " +
+					commandoutput.FirstLine(err.Error(), err)), nil
+			}
 			return refused("answer_thread could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 		}
 	}

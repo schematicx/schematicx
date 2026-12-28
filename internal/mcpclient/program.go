@@ -57,6 +57,21 @@ func environment(allowed []string) []string {
 	return env
 }
 
+// AccessValues are the values of the set variables of names, for hiding a server's access in its answers. It never
+// reads one of GitHub's token variables, as Connect refuses a server naming one.
+func AccessValues(names []string) []string {
+	var values []string
+	for _, name := range names {
+		if slices.Contains(gitHubTokenEnvs, name) {
+			continue
+		}
+		if value, ok := os.LookupEnv(name); ok {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
 func startProgram(ctx context.Context, log *slog.Logger, s Server) (*program, error) {
 	// The program outlives the ctx it is started with, so only close ends it.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))

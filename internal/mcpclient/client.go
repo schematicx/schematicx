@@ -73,9 +73,10 @@ type Result struct {
 
 // Connect starts each server's program or reaches it at its URL, initializes an MCP session with it and lists its
 // tools, all within the server's connect limit. Every server, and the token of each reached by URL, is checked before
-// any is started; on an error the programs started so far are closed.
-func Connect(ctx context.Context, log *slog.Logger, servers []Server) (*Client, error) {
-	if err := validate(servers); err != nil {
+// any is started; on an error the programs started so far are closed. No server may name GitHub's token variables or
+// one of hidden, such as the identities' token_env, as its TokenEnv or in its Env: only the gateway reads those.
+func Connect(ctx context.Context, log *slog.Logger, servers []Server, hidden ...string) (*Client, error) {
+	if err := validate(servers, slices.Concat(gitHubTokenEnvs, hidden)); err != nil {
 		return nil, err
 	}
 	servers = slices.Clone(servers)

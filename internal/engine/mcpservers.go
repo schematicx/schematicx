@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -240,8 +239,7 @@ const minHiddenLength = 8
 // it showing. Other forms, such as \u0026 for &, are not covered.
 func secretForms(envs []string) []string {
 	var forms []string
-	for _, name := range envs {
-		value := os.Getenv(name)
+	for _, value := range mcpclient.AccessValues(envs) {
 		if utf8.RuneCountInString(value) < minHiddenLength {
 			continue
 		}

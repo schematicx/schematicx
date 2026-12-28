@@ -15,8 +15,31 @@ import (
 // IssueTracker is GitHub's issues as a ticket.Tracker, a label being a start signal. An open issue is to do and a
 // closed one done; GitHub has no state for in progress, which an open issue shows by its station label alone.
 type IssueTracker struct {
-	Client *Client
+	Client IssueClient
 }
+
+// NewIssueTracker is the IssueTracker reading and changing issues with client.
+func NewIssueTracker(client IssueClient) IssueTracker { return IssueTracker{Client: client} }
+
+// IssueClient is the calls on GitHub's issues that IssueTracker makes, as *Client answers them.
+type IssueClient interface {
+	ListOpenIssues(ctx context.Context, repo, label string) ([]Issue, error)
+	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]Issue, error)
+	Issue(ctx context.Context, repo string, number int) (Issue, error)
+	LabelAdders(ctx context.Context, repo string, number int) (map[string]string, error)
+	AddLabels(ctx context.Context, repo string, number int, labels ...string) error
+	RemoveLabel(ctx context.Context, repo string, number int, label string) error
+	CreateIssue(ctx context.Context, repo, title, body string) (CreatedIssue, error)
+	AddSubIssue(ctx context.Context, repo string, parent int, childID int64) error
+	AddBlockedBy(ctx context.Context, repo string, number int, blockerID int64) error
+	ListSubIssues(ctx context.Context, repo string, parent int) ([]SubIssue, error)
+	ListBlockedBy(ctx context.Context, repo string, number int) ([]SubIssue, error)
+	CreateComment(ctx context.Context, repo string, number int, body string) error
+	CloseIssue(ctx context.Context, repo string, number int, reason string) error
+	ReopenIssue(ctx context.Context, repo string, number int) error
+}
+
+var _ IssueClient = (*Client)(nil)
 
 // Started returns repo's open issues carrying the label signal, leaving pull requests out.
 func (tr IssueTracker) Started(ctx context.Context, repo, signal string) ([]factory.Ticket, error) {

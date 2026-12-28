@@ -495,7 +495,45 @@ func TestLoad_ReadsNoIdentitiesWhenTheKeyIsMissing(t *testing.T) {
 	}
 }
 
-func TestLoad_RejectsAnIdentityThatIsNotOneTokenSource(t *testing.T) {
+func TestLoad_RejectsAnIdentityNameWithACharacterOtherThanLettersDigitsDashUnderscoreOrDot(t *testing.T) {
+	for _, name := range []string{`" altair "`, `" "`, `""`, `"al\ntair"`, `"al\rtair"`, `"al\0tair"`, `"al tair"`, `"al/tair"`} {
+		t.Run(name, func(t *testing.T) {
+			// Given a config file whose identity is named name
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "identities:\n  " + name + ":\n    token_env: ALTAIR_GITHUB_TOKEN\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the characters a name may hold
+			if err == nil || !strings.Contains(err.Error(), "only letters, digits") {
+				t.Errorf("load error = %v, want one about the characters a name may hold", err)
+			}
+		})
+	}
+}
+
+func TestLoad_AcceptsAnIdentityNameOfLettersDigitsDashUnderscoreAndDot(t *testing.T) {
+	// Given a config file whose identity is named with every kind of character a name may hold
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "identities:\n  Al-tair_2.bot:\n    token_env: ALTAIR_GITHUB_TOKEN\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+
+	// Then it holds that identity
+	if _, ok := got.Identities["Al-tair_2.bot"]; err != nil || !ok {
+		t.Errorf("load = %v, %v; want the identity Al-tair_2.bot", got.Identities, err)
+	}
+}
+
+func TestLoad_RejectsAnIdentityThatIsNotOneUsableTokenSource(t *testing.T) {
 	cases := []struct {
 		name     string
 		identity string
@@ -504,6 +542,7 @@ func TestLoad_RejectsAnIdentityThatIsNotOneTokenSource(t *testing.T) {
 		{"both", "token_env: ALTAIR_GITHUB_TOKEN\n    token_command: [vault, read, altair]", "both token_env and token_command"},
 		{"neither", "{}", "neither token_env nor token_command"},
 		{"an empty command", "token_command: []", "token_command is an empty list"},
+		{"the program's own variable", "token_env: SCHEMATICX_ALTAIR", "starts with SCHEMATICX_"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -301,6 +302,13 @@ func mappingKeys(node yaml.Node) []string {
 	return keys
 }
 
+// identityName reports whether name is one an HTTP header carries unchanged, as the gateway's client sends it.
+func identityName(name string) bool {
+	return name != "" && strings.IndexFunc(name, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.'
+	}) < 0
+}
+
 // identities checks that each identity has exactly one token source, giving nil when there are none.
 func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 	if len(file) == 0 {
@@ -308,6 +316,9 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 	}
 	out := make(map[string]Identity, len(file))
 	for _, name := range slices.Sorted(maps.Keys(file)) {
+		if !identityName(name) {
+			return nil, fmt.Errorf("identity %q: a name may hold only letters, digits, '-', '_' and '.'", name)
+		}
 		f := file[name]
 		command, err := stringList(f.TokenCommand, "identity "+name+": token_command")
 		if err != nil {
@@ -321,6 +332,10 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 			return nil, fmt.Errorf("identity %s has both token_env and token_command; give only one", name)
 		case f.TokenEnv == "" && !hasCommand:
 			return nil, fmt.Errorf("identity %s has neither token_env nor token_command; give one", name)
+		// Code outside the gateway reads SCHEMATICX_ variables, so none of them may hold a token.
+		case strings.HasPrefix(f.TokenEnv, "SCHEMATICX_"):
+			return nil, fmt.Errorf("identity %s: token_env %s starts with SCHEMATICX_, kept for the program's own "+
+				"settings; pick another variable", name, f.TokenEnv)
 		}
 		out[name] = Identity{TokenEnv: f.TokenEnv, TokenCommand: command}
 	}
@@ -377,9 +392,7 @@ func mcpServers(file map[string]fileMCPServer) (map[string]MCPServer, error) {
 	return out, nil
 }
 
-// checkMCPURL checks that raw is an http or https URL with a host and no user or password, and https when it carries a
-// token, unless its host is this machine's loopback, where no network sees the token. Its errors leave raw out, as it
-// may hold a password.
+// checkMCPURL wants https for a token off loopback; its errors leave raw out, as it may hold a password.
 func checkMCPURL(raw string, hasToken bool) error {
 	u, err := url.Parse(raw)
 	switch {
@@ -393,8 +406,7 @@ func checkMCPURL(raw string, hasToken bool) error {
 	return nil
 }
 
-// isLoopback holds only host spellings Go's HTTP transport sends straight to the host, never through HTTP_PROXY: it
-// bypasses the proxy for localhost in lower case only.
+// Exact case: Go's transport bypasses HTTP_PROXY only for lower-case localhost, so other spellings may cross a proxy.
 func isLoopback(host string) bool {
 	if host == "localhost" {
 		return true

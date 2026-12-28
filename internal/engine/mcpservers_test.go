@@ -534,8 +534,7 @@ func hideServersAccess(t *testing.T, f fixture) {
 	workOf(t, f.engine).HiddenEnvs = config.Config{MCPServers: f.engine.MCPServers}.HiddenEnvs()
 }
 
-// openGate opens the fifo gate for writing, which returns once the agent waits at it; closing it lets the agent on. It
-// fails the test when the run ends first, as the agent then never opens the gate.
+// openGate blocks until the agent reads the fifo, failing when the run ends first; closing it lets the agent on.
 func openGate(t *testing.T, gate string, ran <-chan error) *os.File {
 	t.Helper()
 	type opened struct {

@@ -163,21 +163,22 @@ identities:
 ```
 
 `token_env` is the environment variable that holds the identity's token, read at each request and trimmed; an unset
-or blank variable fails the request naming the variable. An identity gives exactly one token source: `config.yaml`
+or blank variable fails the request naming the variable. An identity's name may hold only letters, digits, `-`,
+`_` and `.`, as the gateway's client sends it in a header. An identity gives exactly one token source: `config.yaml`
 is refused naming the identity when it gives both `token_env` and `token_command`, or neither, and when
 `token_command` is an empty list.
 
 `token_command` is a program and its arguments, such as `[mint-token, polaris]` for an app installation token. The
-engine runs the program itself, without a shell, so `$X`, `;` and quotes reach it as plain text. Its standard output,
-trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
-lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
-that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
-request, and a late 401 for an older token keeps a newer one. A failed run fails the request naming the program and
-its exit status, never its output, as either stream may hold a token.
+gateway (`internal/gateway`) runs the program itself, without a shell, so `$X`, `;` and quotes reach it as plain text.
+Its standard output, trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an
+installation token lasts an hour, and the program runs again for the first request after that. When GitHub answers
+401, the kept token that request sent is dropped, the program runs again and the request is sent once more; a second
+401 fails the request, and a late 401 for an older token keeps a newer one. A failed run fails the request naming the
+program and its exit status, never its output, as either stream may hold a token.
 
 An identity's account doesn't change while the factory runs: the first login read for it is its login until the
 factory restarts. Before anything is sent with an identity's token other than the one its login was read with, its
-first token included, the engine reads that token's login from GitHub, and the request fails when the login cannot be
+first token included, the gateway reads that token's login from GitHub, and the request fails when the login cannot be
 read. That read shares the request's one retry after a 401, and the request is sent with the token whose login it
 read. A new token of the same login is used. A new token of another login sends nothing, for reads and posts alike,
 and after a 401 too: the request fails with an error that names the identity and both logins and says that the
@@ -186,7 +187,9 @@ The token never appears in a log, a history entry or an error, even when an answ
 
 An agent never gets an identity's token, as the engine posts for it: every identity's `token_env` variable is taken
 out of the environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not,
-and of the claude that writes a pull request's summary. The main token's variable, `GITHUB_TOKEN`, is not taken out.
+and of the claude that writes a pull request's summary. The variables GitHub's tools read the main token from,
+`GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `GH_ENTERPRISE_TOKEN`, are taken out of them too: the
+gateway names these variables to the runner, and pushes go through the gateway's git.
 
 A station with `posts_as: altair` posts its `comment_pr` comments and `review_pr` reviews with altair's token, and `answer_thread` replies in
 and resolves review threads with it too, telling its own earlier answer by altair's login. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
@@ -219,13 +222,15 @@ is in [Exits and conditions](#exits-and-conditions).
 
 ## Calls that need a GitHub key
 
-Every call that reaches GitHub needs a key. The engine (`internal/engine`) makes them only through these interfaces,
-which `cmd/schematicx` fills in:
+Every call that reaches GitHub needs a key, and only the gateway (`internal/gateway`) holds one: it reads the main
+token and each identity's, runs `token_command` and reads the logins. The engine (`internal/engine`) makes its calls
+only through these interfaces, which `cmd/schematicx` fills in with a `gateway.Client` of the gateway it starts, naming
+an identity with `As` and never sending a token:
 
 - `Pulls` (`internal/engine/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
-  token. `*github.Client` (`internal/github/pulls.go`, `checks.go`, `repos.go`) is one.
+  token. `*gateway.Client` is one, and so is `*github.Client`, which the gateway calls GitHub with.
 - `Poster` and `Identity` (`internal/engine/pr.go`): comments, replies and reviews posted as an identity, and its login.
-  `*github.Client` (`internal/github/pulls.go`, `login.go`) is one.
+  `*gateway.Client`, named with `As`, is one.
 - `TicketTracker` (`internal/engine/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
