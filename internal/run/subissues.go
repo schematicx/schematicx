@@ -580,9 +580,10 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	text := fmt.Sprintf("<subissue>\n#%d %s\n\n%s\n</subissue>\n\n"+
-		"Spawn the implement station with this sub-issue as its message (spawn). Once every free sub-issue of "+
-		"this round is spawned, call wait once, then merge_subissue with number %d and the spawn's branch.",
-		number, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Text)), number)
+		"Spawn the implement station with this sub-issue as its message and subissue %d (spawn). Once every free "+
+		"sub-issue of this round is spawned, call wait once, then merge_subissue with number %d and the branch of "+
+		"the result that names Sub-issue: #%d.",
+		number, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Text)), number, number, number)
 	switch {
 	case errors.Is(blockerErr, ticket.ErrUnsupported):
 		text += fmt.Sprintf("\n\nThe tracker cannot say what blocks a task, so start_subissue could not check the "+
@@ -695,6 +696,14 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err != nil {
 		return refused(mergeSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
 	}
+	spawn, problem, err := s.ownSpawn(ctx, in.Branch)
+	if err != nil {
+		return refused(problem), err
+	}
+	if spawn.Subissue != 0 && spawn.Subissue != number {
+		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", in.Branch,
+			spawn.Subissue, number, spawn.Subissue)), nil
+	}
 	doneLabel := s.subissueDoneLabel()
 	switch s.progressOf(sub, doneLabel, merged) {
 	case progressSkipped:
@@ -706,9 +715,8 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		}
 		return ToolResult{Text: text}, nil
 	}
-	spawn, problem, err := s.ownEndedSpawn(ctx, in.Branch)
-	if err != nil || problem != "" {
-		return refused(problem), err
+	if problem != "" {
+		return refused(problem), nil
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if !s.runner.workFolders().Exists(ref, s.spawnRunID()) {
@@ -743,9 +751,10 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
 }
 
-// ownEndedSpawn is the latest spawn of the run's agent on branch, or why it is refused: no spawn of the agent works on
-// branch, or that spawn has not ended. A spawn not started yet counts as on the branch it will get.
-func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (factory.Spawn, string, error) {
+// ownSpawn is the latest spawn of the run's agent on branch, and why it is refused: no spawn of the agent works on
+// branch, or that spawn has not ended, which still answers the spawn. A spawn not started yet counts as on the branch
+// it will get.
+func (s ToolSet) ownSpawn(ctx context.Context, branch string) (factory.Spawn, string, error) {
 	spawns, err := s.runner.Store.ListSpawns(ctx, s.run.ID)
 	if err != nil {
 		return factory.Spawn{}, "", err
@@ -763,7 +772,7 @@ func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (factory.Spaw
 	}
 	spawn := spawns[len(spawns)-1]
 	if !spawn.Ended {
-		return factory.Spawn{}, fmt.Sprintf("The spawn on %s is still running or queued; call wait for its result "+
+		return spawn, fmt.Sprintf("The spawn on %s is still running or queued; call wait for its result "+
 			"before merging it.", branch), nil
 	}
 	return spawn, "", nil

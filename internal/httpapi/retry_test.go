@@ -191,7 +191,7 @@ func insertRunWaitingOnAFailedSpawn(t *testing.T, f fixture) {
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	spawnID, _, err := f.store.SpawnRun(ctx, runID, "review", "Review it", "Check it.", start)
+	spawnID, _, err := f.store.SpawnRun(ctx, runID, "review", "Review it", "Check it.", 0, start)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

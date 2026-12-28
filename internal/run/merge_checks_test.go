@@ -404,7 +404,7 @@ func spawnedMergePR(t *testing.T, f fixture) run.ToolResult {
 	if err := f.store.SetPullRequest(t.Context(), parentID, 5, "https://github.com/acme/widgets/pull/5"); err != nil {
 		t.Fatal(err)
 	}
-	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Merge it", "Merge the PR.", now)
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Merge it", "Merge the PR.", 0, now)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
