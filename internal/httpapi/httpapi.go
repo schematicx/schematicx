@@ -62,7 +62,7 @@ type Retrier interface {
 // Replier hands the person's reply to an agent waiting for one; *run.Runner is one.
 type Replier interface {
 	// Reply answers run.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
-	// store.ErrNotFound for an unknown work item or agent. history, when not nil, is added to the work item's history.
+	// sqlite.ErrNotFound for an unknown work item or agent. history, when not nil, is added to the work item's history.
 	Reply(ctx context.Context, letter string, number int, station string, agentNumber int, text string,
 		history *factory.HistoryEntry) error
 }
