@@ -21,10 +21,10 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
-	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 )
