@@ -38,16 +38,18 @@ func (e envToken) SourcedToken(context.Context) (string, string, error) {
 	return e.token, github.SourceEnv, e.err
 }
 
-// pulls is what both a *github.Client and a *gateway.Client answer: every action of engine.Pulls, and the list of
-// open pull requests.
+// pulls is what both a *github.Client and a *gateway.Client answer: every action of engine.Pulls and of
+// github.IssueClient, and the list of open pull requests.
 type pulls interface {
 	engine.Pulls
+	github.IssueClient
 	ListOpenPullRequests(ctx context.Context, repo string) ([]github.PullRequest, error)
 }
 
 var (
-	_ engine.Pulls = (*github.Client)(nil)
-	_ engine.Pulls = (*gateway.Client)(nil)
+	_ engine.Pulls       = (*github.Client)(nil)
+	_ engine.Pulls       = (*gateway.Client)(nil)
+	_ github.IssueClient = (*gateway.Client)(nil)
 )
 
 const pullJSON = `{"number":5,"html_url":"https://github.com/acme/widgets/pull/5","state":"open","title":"Probe",` +
@@ -213,6 +215,7 @@ func standIn(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 		w.Header().Set("Retry-After", "7")
 		refuse(w, http.StatusForbidden)
 	})
+	issueHandlers(mux, refuse)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		mux.ServeHTTP(w, r)
@@ -286,6 +289,8 @@ type errorKind struct {
 	Source         string
 	Wait           time.Duration
 	OutcomeUnknown bool
+	TooManySubs    bool
+	TooManyBlocks  bool
 }
 
 func kindOf(err error) *errorKind {
@@ -294,6 +299,7 @@ func kindOf(err error) *errorKind {
 	}
 	kind := &errorKind{
 		NoSuchPull: errors.Is(err, github.ErrNoSuchPullRequest), NoToken: errors.Is(err, github.ErrNoToken),
+		TooManySubs: errors.Is(err, github.ErrTooManySubIssues), TooManyBlocks: errors.Is(err, github.ErrTooManyBlockers),
 	}
 	var limited *github.RateLimitError
 	var unauthorized *github.UnauthorizedError
@@ -336,7 +342,7 @@ type gatewayCase struct {
 	wantErr  *errorKind
 }
 
-var gatewayCases = []gatewayCase{
+var pullCases = []gatewayCase{
 	{
 		name: "PullRequest answers the pull request",
 		call: func(ctx context.Context, p pulls) (any, error) { return p.PullRequest(ctx, "acme/widgets", 5) },

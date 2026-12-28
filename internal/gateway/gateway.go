@@ -70,6 +70,24 @@ type createReviewWire struct {
 	Comments []github.ReviewLineComment `json:"comments"`
 }
 
+type labelsWire struct {
+	Labels []string `json:"labels"`
+}
+
+type createIssueWire struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+// issueIDWire names an issue by GitHub's id of it, as a sub-issue or a blocker.
+type issueIDWire struct {
+	ID int64 `json:"id"`
+}
+
+type closeIssueWire struct {
+	Reason string `json:"reason"`
+}
+
 // doneWire is the answer to a write that answers nothing but that it was done.
 type doneWire struct{}
 
@@ -103,6 +121,19 @@ func NewServer(gh *github.Client, logger *slog.Logger) (*Server, error) {
 	s.mux.HandleFunc("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/merge", s.mergePullRequest)
 	s.mux.HandleFunc("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/update-branch", s.updatePullRequestBranch)
 	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/open-issues", s.listOpenIssues)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues", s.listIssues)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues", s.createIssue)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}", s.issue)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/label-adders", s.labelAdders)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels", s.addLabels)
+	s.mux.HandleFunc("DELETE /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels/{label}", s.removeLabel)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.listSubIssues)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.addSubIssue)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.listBlockedBy)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.addBlockedBy)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/close", s.closeIssue)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/reopen", s.reopenIssue)
 	s.mux.HandleFunc("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
 	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
 	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
@@ -305,6 +336,125 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	created, err := s.github.CreateReview(r.Context(), repoOf(r), number, body.CommitID, body.Event, body.Body,
 		body.Comments)
 	s.answerWrite(w, r, "create review", created, err)
+}
+
+func (s *Server) listOpenIssues(w http.ResponseWriter, r *http.Request) {
+	issues, err := s.github.ListOpenIssues(r.Context(), repoOf(r), r.URL.Query().Get("label"))
+	s.answer(w, r, "list open issues", issues, err)
+}
+
+func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit, err := strconv.Atoi(query.Get("limit"))
+	if err != nil {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the limit is not a number"})
+		return
+	}
+	issues, err := s.github.ListIssues(r.Context(), repoOf(r), query.Get("state"), query.Get("label"), limit)
+	s.answer(w, r, "list issues", issues, err)
+}
+
+func (s *Server) createIssue(w http.ResponseWriter, r *http.Request) {
+	var body createIssueWire
+	if !s.decode(w, r, "CreateIssue", &body) {
+		return
+	}
+	created, err := s.github.CreateIssue(r.Context(), repoOf(r), body.Title, body.Body)
+	s.answerWrite(w, r, "create issue", created, err)
+}
+
+func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	issue, err := s.github.Issue(r.Context(), repoOf(r), number)
+	s.answer(w, r, "issue", issue, err)
+}
+
+func (s *Server) labelAdders(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	adders, err := s.github.LabelAdders(r.Context(), repoOf(r), number)
+	s.answer(w, r, "label adders", adders, err)
+}
+
+func (s *Server) addLabels(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body labelsWire
+	if !ok || !s.decode(w, r, "AddLabels", &body) {
+		return
+	}
+	err := s.github.AddLabels(r.Context(), repoOf(r), number, body.Labels...)
+	s.answerWrite(w, r, "add labels", doneWire{}, err)
+}
+
+func (s *Server) removeLabel(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	err := s.github.RemoveLabel(r.Context(), repoOf(r), number, r.PathValue("label"))
+	s.answerWrite(w, r, "remove label", doneWire{}, err)
+}
+
+func (s *Server) listSubIssues(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	subs, err := s.github.ListSubIssues(r.Context(), repoOf(r), number)
+	s.answer(w, r, "list sub-issues", subs, err)
+}
+
+func (s *Server) addSubIssue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body issueIDWire
+	if !ok || !s.decode(w, r, "AddSubIssue", &body) {
+		return
+	}
+	err := s.github.AddSubIssue(r.Context(), repoOf(r), number, body.ID)
+	s.answerWrite(w, r, "add sub-issue", doneWire{}, err)
+}
+
+func (s *Server) listBlockedBy(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	blockers, err := s.github.ListBlockedBy(r.Context(), repoOf(r), number)
+	s.answer(w, r, "list blocked by", blockers, err)
+}
+
+func (s *Server) addBlockedBy(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body issueIDWire
+	if !ok || !s.decode(w, r, "AddBlockedBy", &body) {
+		return
+	}
+	err := s.github.AddBlockedBy(r.Context(), repoOf(r), number, body.ID)
+	s.answerWrite(w, r, "add blocked by", doneWire{}, err)
+}
+
+func (s *Server) closeIssue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body closeIssueWire
+	if !ok || !s.decode(w, r, "CloseIssue", &body) {
+		return
+	}
+	err := s.github.CloseIssue(r.Context(), repoOf(r), number, body.Reason)
+	s.answerWrite(w, r, "close issue", doneWire{}, err)
+}
+
+func (s *Server) reopenIssue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	err := s.github.ReopenIssue(r.Context(), repoOf(r), number)
+	s.answerWrite(w, r, "reopen issue", doneWire{}, err)
 }
 
 // answer writes value as JSON, or err as its kind; GitHub's text in err is neither answered nor logged.

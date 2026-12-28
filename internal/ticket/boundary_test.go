@@ -24,7 +24,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// Outside the tracker's own code no code may call GitHub's issue API; it goes through ticket.Tracker.
+// Outside the tracker's own code, and the gateway that carries its calls to GitHub, no code may call GitHub's issue
+// API; it goes through ticket.Tracker.
 
 // issueMethods are the exported methods of github.Client that read or write issues.
 var issueMethods = []string{
@@ -49,7 +50,6 @@ type allowedCall struct {
 var allowedCalls = []allowedCall{
 	{"internal/engine/reviewrequest.go", "CreateComment", "a review request is a comment on the work item's pull request"},
 	{"internal/engine/pr.go", "CreateComment", "comment_pr comments on a pull request"},
-	{"internal/gateway/gateway.go", "CreateComment", "the gateway passes engine.Pulls' comment on a pull request to GitHub"},
 }
 
 var repoRoot = filepath.Join("..", "..")
@@ -57,7 +57,7 @@ var repoRoot = filepath.Join("..", "..")
 func TestCode_CallsNoGitHubIssueMethodOutsideTheTracker(t *testing.T) {
 	// Given the repo's Go code under internal/ and cmd/
 
-	// When looking for calls of GitHub's issue methods outside internal/github
+	// When looking for calls of GitHub's issue methods outside internal/github and internal/gateway
 	found, err := boundaryViolations(t.Context(), repoRoot, issueMethods, allowedCalls)
 	if err != nil {
 		t.Fatal(err)
@@ -70,13 +70,15 @@ func TestCode_CallsNoGitHubIssueMethodOutsideTheTracker(t *testing.T) {
 }
 
 func TestBoundaryViolations_FindIssueCallsInEveryPackageButGitHubAndTests(t *testing.T) {
-	// Given a repo calling ReopenIssue in internal/run, in a new nested package, in internal/github and in a test
+	// Given a repo calling ReopenIssue in internal/run, in a new nested package, in internal/github, in
+	// internal/gateway and in a test
 	root := fixtureModule(t)
 	call := "func f(c client) { _ = c.ReopenIssue(nil, \"o/r\", 1) }\n"
 	writeGo(t, root, "internal/run/run.go", "package run\n"+call)
 	writeGo(t, root, "internal/foo/bar/bar.go", "package bar\n"+call)
 	writeGo(t, root, "cmd/tool/main.go", "package main\n"+call)
 	writeGo(t, root, "internal/github/client.go", "package github\n"+call)
+	writeGo(t, root, "internal/gateway/client.go", "package gateway\n"+call)
 	writeGo(t, root, "internal/run/run_test.go", "package run\n"+call)
 
 	// When looking for calls of GitHub's issue methods
@@ -85,7 +87,7 @@ func TestBoundaryViolations_FindIssueCallsInEveryPackageButGitHubAndTests(t *tes
 		t.Fatal(err)
 	}
 
-	// Then the calls outside internal/github and tests are found
+	// Then the calls outside internal/github, internal/gateway and tests are found
 	want := []string{"cmd/tool/main.go", "internal/foo/bar/bar.go", "internal/run/run.go"}
 	var files []string
 	for _, v := range found {
@@ -292,8 +294,8 @@ func writeGo(t *testing.T, root, rel, src string) {
 	}
 }
 
-// boundaryViolations type-checks the packages under root's internal/ and cmd/, leaving out internal/github, testdata
-// and tests, and reports each selection of a method named in methods that allowed does not cover. Only a selection the
+// boundaryViolations type-checks the packages under root's internal/ and cmd/, leaving out internal/github,
+// internal/gateway, testdata and tests, and reports each selection of a method named in methods that allowed does not cover. Only a selection the
 // types show to be a struct field, such as a work item's Issue, is not one. Files the build leaves out on this platform
 // can't be type-checked, so there every selection of such a name counts.
 func boundaryViolations(ctx context.Context, root string, methods []string, allowed []allowedCall) ([]string, error) {
@@ -457,8 +459,15 @@ func selectionsOf(f *ast.File, fset *token.FileSet, info *types.Info, file strin
 
 // isCodeDir reports whether rel, a directory relative to the repo root, holds code the boundary covers.
 func isCodeDir(rel string) bool {
-	return (rel == "cmd" || strings.HasPrefix(rel, "cmd/") || strings.HasPrefix(rel, "internal/")) &&
-		rel != "internal/github" && !strings.HasPrefix(rel, "internal/github/")
+	if rel != "cmd" && !strings.HasPrefix(rel, "cmd/") && !strings.HasPrefix(rel, "internal/") {
+		return false
+	}
+	for _, passThrough := range []string{"internal/github", "internal/gateway"} {
+		if rel == passThrough || strings.HasPrefix(rel, passThrough+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 type listedPackage struct {
