@@ -282,9 +282,10 @@ servers' access.
 - **Ending.** The server programs a run started are ended with the run: when it finishes, fails, is stopped or runs
   out of time.
 - **Answers.** The agent gets a server's answer as text: its text blocks, each other block as its JSON, or its
-  structured content as JSON when there is no block. The values of that server's `env` and `token_env` variables are
-  replaced by `[hidden]` in every answer, the longest value first, and in the decoded strings and keys of JSON, which
-  an encoder may have escaped, so neither the agent nor the run's entries get them.
+  structured content as JSON as the server wrote it when there is no block. In that text, the values of the server's
+  access variables (its `env` and `token_env`, without the proxy and certificate variables) are replaced by `[hidden]`,
+  each as it is and as it is written inside a JSON string, the longest first, so neither the agent nor the run's
+  entries get them. Any other form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
   on. The result holds the engine's error and what the server said, with the same values hidden. What a server says is
   never logged or put in a run's failure reason.

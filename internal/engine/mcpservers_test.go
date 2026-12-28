@@ -70,6 +70,10 @@ func toolServerMain() {
 	if err := os.WriteFile(filepath.Join(record, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		os.Exit(1)
 	}
+	//nolint:gosec // record is the test's own temporary folder
+	if err := os.WriteFile(filepath.Join(record, "https_proxy"), []byte(os.Getenv("HTTPS_PROXY")), 0o600); err != nil {
+		os.Exit(1)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
 	for in.Scan() {
@@ -520,9 +524,9 @@ func TestRunOnce_GivesTheAgentAStructuredOnlyAnswerAsItsJSON(t *testing.T) {
 }
 
 func TestRunOnce_HidesTheServersSecretInAStructuredAnswerWhereJSONEscapesIt(t *testing.T) {
-	// Given a program server given a secret holding &, which JSON escapes as \u0026, that answers with structured
+	// Given a program server given a secret holding a quote, which JSON escapes as \", that answers with structured
 	// content holding it, and a claude whose stream shows the call with the answer it got
-	const secret = "aws&s3cret-value"
+	const secret = `aws"s3cret-value`
 	t.Setenv(serverSecretEnv, secret)
 	f := newFixture(t, "")
 	programServer(t, f, serverStructuredLeak, "describe_services")
@@ -565,9 +569,16 @@ func TestRunOnce_LeavesAProxyVariableAServerIsGivenToTheAgent(t *testing.T) {
 	// When the engine runs once
 	runOnce(t, f.engine)
 
-	// Then the server answered, and the agent has HTTPS_PROXY but not the server's secret
+	// Then the server got HTTPS_PROXY and answered, and the agent has HTTPS_PROXY but not the server's secret
 	if calls := server.calls(t); !slices.Equal(calls, []string{"describe_services"}) {
 		t.Errorf("server calls = %q, want describe_services", calls)
+	}
+	serverProxy, err := os.ReadFile(filepath.Join(server.record, "https_proxy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(serverProxy) != "http://proxy.example.com:3128" {
+		t.Errorf("server's HTTPS_PROXY = %q, want http://proxy.example.com:3128", serverProxy)
 	}
 	data, err := os.ReadFile(env)
 	if err != nil {

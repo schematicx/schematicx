@@ -98,19 +98,20 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 		return "Could not list the tools of the station's MCP servers: " + err.Error()
 	}
 	rs := &runServers{client: client, tools: map[string]mcpclient.Tool{}}
+	for _, s := range servers {
+		rs.hidden = append(rs.hidden, r.MCPServers[s.Name].AccessEnv()...)
+	}
+	secrets := secretForms(rs.hidden)
 	for _, t := range tools {
 		name := serverToolName(t)
 		// The name joins claude's comma-separated --allowedTools, and its API takes only these names.
 		if !safeToolName.MatchString(mcpToolPrefix + name) {
 			r.closeServers(client)
 			return fmt.Sprintf("The MCP server %s has the tool %q, whose name the agent cannot be given: only letters, "+
-				"digits, _ and -, at most 64 with its prefix %s", t.Server, cutName(t.Name), mcpToolPrefix+t.Server+"__")
+				"digits, _ and -, at most 64 with its prefix %s", t.Server, cutName(hideValues(t.Name, secrets)), mcpToolPrefix+t.Server+"__")
 		}
 		rs.tools[name] = t
 		rs.order = append(rs.order, name)
-	}
-	for _, s := range servers {
-		rs.hidden = append(rs.hidden, r.MCPServers[s.Name].AccessEnv()...)
 	}
 	r.mu.Lock()
 	if r.servers == nil {
@@ -195,36 +196,53 @@ func (r *Engine) callServerTool(ctx context.Context, runID int64, name string, a
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	secrets := secretValues(rs.hidden)
+	secrets := secretForms(rs.hidden)
 	result, err := rs.client.Call(ctx, tool.Server, tool.Name, args)
 	if err != nil {
 		text := err.Error()
 		if serverErr, ok := errors.AsType[*mcpclient.ServerError](err); ok && serverErr.Detail != "" {
-			text += ": " + hideValues(serverErr.Detail, secrets)
+			text += ": " + serverErr.Detail
 		}
-		return ToolResult{Text: text, IsError: true}, true
+		return ToolResult{Text: hideValues(text, secrets), IsError: true}, true
 	}
-	text := resultText(result.Content, secrets)
+	text := resultText(result.Content)
 	if text == "" && len(result.StructuredContent) > 0 {
-		text = hideInJSON(result.StructuredContent, secrets)
+		text = string(result.StructuredContent)
 	}
 	return ToolResult{Text: hideValues(text, secrets), IsError: result.IsError}, true
 }
 
-// secretValues are the set values of the variables envs, longest first, so a shorter value that is part of a longer
-// one cannot leave the rest of it showing.
-func secretValues(envs []string) []string {
-	var values []string
+// secretForms are the set values of the variables envs, each as it is and as it is written inside a JSON string,
+// longest first, so a shorter value that is part of a longer one cannot leave the rest of it showing. Other forms,
+// such as \u0026 for &, are not covered.
+func secretForms(envs []string) []string {
+	var forms []string
 	for _, name := range envs {
-		if value := os.Getenv(name); value != "" {
-			values = append(values, value)
+		value := os.Getenv(name)
+		if value == "" {
+			continue
+		}
+		forms = append(forms, value)
+		if escaped := jsonStringBody(value); escaped != value {
+			forms = append(forms, escaped)
 		}
 	}
-	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
-	return values
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
+	return slices.Compact(forms)
 }
 
-// hideValues replaces each of secrets in text with hiddenValue.
+// jsonStringBody is s as JSON writes it between a string's quotes, leaving &, < and > as they are.
+func jsonStringBody(s string) string {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return s
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(out.String(), "\n"), `"`), `"`)
+}
+
+// hideValues replaces each of secrets in text with hiddenValue, in their order.
 func hideValues(text string, secrets []string) string {
 	for _, s := range secrets {
 		text = strings.ReplaceAll(text, s, hiddenValue)
@@ -232,51 +250,12 @@ func hideValues(text string, secrets []string) string {
 	return text
 }
 
-// hideInJSON is data as JSON with secrets hidden in its decoded strings and keys, which an encoder may have escaped
-// out of reach of a plain replace; data that is no JSON is hidden as text.
-func hideInJSON(data json.RawMessage, secrets []string) string {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return hideValues(string(data), secrets)
-	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(hideInValue(v, secrets)); err != nil {
-		return hideValues(string(data), secrets)
-	}
-	return hideValues(strings.TrimSuffix(out.String(), "\n"), secrets)
-}
-
-func hideInValue(v any, secrets []string) any {
-	switch v := v.(type) {
-	case string:
-		return hideValues(v, secrets)
-	case []any:
-		out := make([]any, len(v))
-		for i, e := range v {
-			out[i] = hideInValue(e, secrets)
-		}
-		return out
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, e := range v {
-			out[hideValues(k, secrets)] = hideInValue(e, secrets)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-// resultText is a tool result's content as one text with secrets hidden: each text block's text, and each other
-// block as its JSON.
-func resultText(content json.RawMessage, secrets []string) string {
+// resultText is a tool result's content as one text: each text block's text, and each other block as its JSON as
+// the server wrote it.
+func resultText(content json.RawMessage) string {
 	var blocks []json.RawMessage
 	if err := json.Unmarshal(content, &blocks); err != nil {
-		return hideInJSON(content, secrets)
+		return string(content)
 	}
 	parts := make([]string, 0, len(blocks))
 	for _, b := range blocks {
@@ -288,7 +267,7 @@ func resultText(content json.RawMessage, secrets []string) string {
 			parts = append(parts, block.Text)
 			continue
 		}
-		parts = append(parts, hideInJSON(b, secrets))
+		parts = append(parts, string(b))
 	}
 	return strings.Join(parts, "\n")
 }
