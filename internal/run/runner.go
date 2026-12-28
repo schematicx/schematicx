@@ -1720,10 +1720,11 @@ func (r *Runner) newFolders() *runner.Folders {
 	}
 }
 
-// agents starts the agents' turns: claude and codex as they start them, one per turn.
+// agents starts the agents' turns, claude and codex as they start them, one per turn, and claude's PR summaries.
 type agents interface {
 	Unavailable(provider string) string
 	Start(ctx context.Context, req runner.TurnRequest) *runner.Turn
+	Summarize(ctx context.Context, req runner.SummaryRequest) (string, error)
 }
 
 func (r *Runner) turnAgents() agents {
