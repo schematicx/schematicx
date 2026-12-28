@@ -2,9 +2,10 @@ package oversight_test
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -17,11 +18,7 @@ import (
 // storedRunner is a runner over a freshly migrated store, so its pauses and resumes are stored.
 func storedRunner(t *testing.T) *run.Runner {
 	t.Helper()
-	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := sqlitetest.Open(t)
 	return &run.Runner{Store: s}
 }
 

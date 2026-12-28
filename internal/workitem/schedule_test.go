@@ -3,10 +3,11 @@ package workitem_test
 import (
 	"bytes"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -34,11 +35,7 @@ type scheduleFixture struct {
 // "0 9 * * *" in UTC, limited to repos when any are given.
 func newSchedulePoller(t *testing.T, repos ...string) scheduleFixture {
 	t.Helper()
-	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := sqlitetest.Open(t)
 	return scheduleFixtureOn(s, repos...)
 }
 
