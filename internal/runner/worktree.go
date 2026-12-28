@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/process"
@@ -83,14 +84,14 @@ func (f *Folders) logger() *slog.Logger {
 	return f.Logger
 }
 
-// Fetch runs git fetch from origin in clone and returns git's output.
-type Fetch func(ctx context.Context, clone string) (string, error)
+// Fetch runs git fetch from origin with refspecs in clone, within limit when it is positive, and returns git's output.
+type Fetch func(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
 
 func (f *Folders) fetch() Fetch {
 	if f.Fetch != nil {
 		return f.Fetch
 	}
-	return func(context.Context, string) (string, error) { return "", ErrNoFetch }
+	return func(context.Context, string, time.Duration, ...string) (string, error) { return "", ErrNoFetch }
 }
 
 // DefaultBranch reads the name of the branch origin's HEAD points at for clone.
@@ -152,7 +153,8 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
 	prepared := Prepared{BranchExisted: branchExisted, WorktreeExisted: worktree.Occupied(worktreeDir)}
-	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, f.fetch(), f.defaultBranch()); err != nil {
+	fetchAll := func(ctx context.Context, clone string) (string, error) { return f.fetch()(ctx, clone, 0) }
+	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, fetchAll, f.defaultBranch()); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
 		if !errors.Is(err, worktree.ErrCloneBusy) {
 			f.revertAdd(ctx, f.addition(clone, req, prepared), log)

@@ -3,13 +3,8 @@ package runner
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"strings"
-	"sync"
 	"time"
-
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // DefaultWorktreeRemoveLimit is how long removing a run's worktree may take before git is stopped.
@@ -33,7 +28,8 @@ type Work struct {
 	WorktreeRemoveLimit time.Duration
 	// RemoveTree removes a folder directly under <home>/tmp; nil means RemoveTmpDir.
 	RemoveTree func(home, dir string) error
-	// Fetch brings origin's branches into a clone before a new branch is made; nil fails such a Prepare.
+	// Fetch brings origin's branches into a clone before a new branch is made, and the default branch before measuring
+	// PRs; nil fails such a Prepare, and measures with what the clone has.
 	Fetch Fetch
 	// DefaultBranch names origin's default branch, which a new branch is made from; nil fails such a Prepare.
 	DefaultBranch DefaultBranch
@@ -41,10 +37,6 @@ type Work struct {
 	Logger *slog.Logger
 	// Now dates the turns' outputs; nil means time.Now.
 	Now func() time.Time
-
-	mu sync.Mutex
-	// unlocks holds the release of each clone's lock LockClone took, by repo.
-	unlocks map[string]func()
 }
 
 // PrepareFailure is the step of Prepare that failed and the first line of git's output, or of the error when git
@@ -176,50 +168,9 @@ func (w *Work) FindBranch(ctx context.Context, repo, ref string) (string, error)
 	return w.folders().FindBranch(ctx, repo, ref)
 }
 
-// LockClone takes repo's clone's lock, so the git calls until UnlockClone see no other run's in between. A second
-// LockClone of the same repo waits for the first's UnlockClone.
-func (w *Work) LockClone(ctx context.Context, repo string) error {
-	clone, ok := w.folders().clone(repo)
-	if !ok {
-		return fmt.Errorf("no clone of %s is in the config", repo)
-	}
-	unlock, err := worktree.LockClone(ctx, clone)
-	if err != nil {
-		return err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.unlocks == nil {
-		w.unlocks = map[string]func(){}
-	}
-	w.unlocks[strings.ToLower(repo)] = unlock
-	return nil
-}
-
-// UnlockClone releases the lock LockClone took on repo's clone; it does nothing when none is held.
-func (w *Work) UnlockClone(repo string) {
-	w.mu.Lock()
-	unlock, ok := w.unlocks[strings.ToLower(repo)]
-	delete(w.unlocks, strings.ToLower(repo))
-	w.mu.Unlock()
-	if ok {
-		unlock()
-	}
-}
-
-// OriginHead is the branch refs/remotes/origin/HEAD points at in repo's clone, without "origin/".
-func (w *Work) OriginHead(ctx context.Context, repo string) (string, error) {
-	return w.folders().OriginHead(ctx, repo)
-}
-
-// FirstParentLog is the first-parent history of ref in repo's clone, as Folders.FirstParentLog says.
-func (w *Work) FirstParentLog(ctx context.Context, repo, ref string) (string, error) {
-	return w.folders().FirstParentLog(ctx, repo, ref)
-}
-
-// CommitDiff is commit's diff against its first parent in repo's clone, as Folders.CommitDiff says.
-func (w *Work) CommitDiff(ctx context.Context, repo, commit string) (string, error) {
-	return w.folders().CommitDiff(ctx, repo, commit)
+// MeasureMerged reads the squash commits of req's PRs in its repo's clone, as Folders.MeasureMerged does.
+func (w *Work) MeasureMerged(ctx context.Context, req MeasureRequest) (Measured, error) {
+	return w.folders().MeasureMerged(ctx, req)
 }
 
 // MergeSpawn merges a spawned run's branch into the checkout req names, as Folders.MergeSpawn does.

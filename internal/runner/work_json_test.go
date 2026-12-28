@@ -111,6 +111,18 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 				Head: "abc1234", HeadError: "fatal: bad HEAD",
 			})
 		},
+		"MeasureRequest": func(t *testing.T) {
+			roundTrip(t, runner.MeasureRequest{Repo: "acme/widgets", Numbers: []int{7, 9}, DefaultBranch: "main"})
+		},
+		"Measured": func(t *testing.T) {
+			roundTrip(t, runner.Measured{
+				Branch: "main", OriginHeadUnset: true, FetchFailure: "fatal: could not read from remote",
+				PullRequests: []runner.MeasuredPullRequest{{
+					Number: 7, MergeCommit: "abc1234", Title: "Add x", MergedAt: at, Diff: "+x",
+					Failure: "diff abc1234: exit status 128",
+				}},
+			})
+		},
 		"SummaryRequest": func(t *testing.T) {
 			roundTrip(t, runner.SummaryRequest{Ref: "G-1", Prompt: "Summarize the diff.", TimeLimit: time.Minute})
 		},

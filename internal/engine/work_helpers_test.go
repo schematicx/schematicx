@@ -1,7 +1,6 @@
 package engine_test
 
 import (
-	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,9 +16,7 @@ import (
 func localWork(home string, logger *slog.Logger, now func() time.Time, clones ...runner.Clone) *runner.Work {
 	return &runner.Work{
 		Home: home, Clones: clones, Logger: logger, Now: now,
-		Fetch: func(ctx context.Context, clone string) (string, error) {
-			return gitremote.Git{}.Fetch(ctx, clone, 0)
-		},
+		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
 }

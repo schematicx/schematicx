@@ -31,7 +31,7 @@ func TestPrepare_MakesAFirstVisitsBranchFromTheInjectedDefaultBranchTheInjectedF
 	gitIn(t, mirror, []string{"clone", "--quiet", "--bare", origin, "."})
 	fetched := gitIn(t, ahead, []string{"clone", "--quiet", mirror, "."}, append(commitArgs, "only in the mirror"),
 		[]string{"push", "--quiet", "origin", "main"}, []string{"rev-parse", "HEAD"})
-	fetch := func(ctx context.Context, clone string) (string, error) {
+	fetch := func(ctx context.Context, clone string, _ time.Duration, _ ...string) (string, error) {
 		return worktree.Git(ctx, clone, "fetch", "--quiet", mirror, "+refs/heads/main:refs/remotes/origin/trunk")
 	}
 	defaultBranch := func(context.Context, string) (string, error) { return "trunk", nil }
@@ -56,7 +56,7 @@ func TestPrepare_FailsWhenNoDefaultBranchReadIsSet(t *testing.T) {
 
 	// Given a clone of origin and Folders with a fetch but no default-branch read
 	clone, _ := cloneOfOrigin(t)
-	fetch := func(context.Context, string) (string, error) { return "", nil }
+	fetch := func(context.Context, string, time.Duration, ...string) (string, error) { return "", nil }
 	f := &runner.Folders{
 		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", Path: clone}},
 		WorktreeRemoveLimit: 5 * time.Second, Fetch: fetch,
@@ -80,7 +80,7 @@ func TestPrepare_FailsWithGitsOutputWhenTheFetchFails(t *testing.T) {
 
 	// Given a clone of origin and a fetch that fails with git's message
 	clone, _ := cloneOfOrigin(t)
-	fetch := func(context.Context, string) (string, error) {
+	fetch := func(context.Context, string, time.Duration, ...string) (string, error) {
 		return "fatal: could not read from remote repository\n", errors.New("git fetch: exit status 128")
 	}
 	f := &runner.Folders{
