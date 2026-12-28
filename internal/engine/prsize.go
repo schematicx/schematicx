@@ -57,14 +57,14 @@ func (b *background) Wait() {
 }
 
 // WaitMeasures returns once the measuring of every PR whose work item moved to End has ended.
-func (r *Runner) WaitMeasures() {
+func (r *Engine) WaitMeasures() {
 	r.measures.Wait()
 }
 
 // measureOnEnd stores the size of w's PR, stored with run runID, when w moves to End, in any factory. It measures in
 // the background so the move never waits on a fetch; a failure is logged and swallowed, as the size is only a
 // statistic. Recreates MergedPullRequestSizing.workItemEnded of the old engine at 723c29a5.
-func (r *Runner) measureOnEnd(ctx context.Context, w factory.WorkItem, runID int64, next string) {
+func (r *Engine) measureOnEnd(ctx context.Context, w factory.WorkItem, runID int64, next string) {
 	if next != factory.End {
 		return
 	}
@@ -89,7 +89,7 @@ func (r *Runner) measureOnEnd(ctx context.Context, w factory.WorkItem, runID int
 // default branch of the factory's clone. A PR with no squash commit there (not merged yet, or merged another way)
 // gets no row; a stored row is never changed. Recreates PullRequestSizes.record and recordRepo of the old engine at
 // 723c29a5.
-func (r *Runner) MeasurePullRequest(ctx context.Context, repo string, number int) error {
+func (r *Engine) MeasurePullRequest(ctx context.Context, repo string, number int) error {
 	var failure error
 	if err := r.measureRepo(ctx, repo, []int{number}, func(_ int, err error) { failure = err }); err != nil {
 		return err
@@ -101,7 +101,7 @@ func (r *Runner) MeasurePullRequest(ctx context.Context, repo string, number int
 // size, with one fetch and one log per repo. It retries the PRs whose measuring at end failed or came before their
 // squash commit reached the default branch. Failures are logged and swallowed per repo and per PR. Recreates
 // PullRequestSizes.backfill of the old engine at 723c29a5, sizes only.
-func (r *Runner) MeasureUnmeasured(ctx context.Context) {
+func (r *Engine) MeasureUnmeasured(ctx context.Context) {
 	repos := make([]string, 0, len(r.Repos))
 	for _, repo := range r.Repos {
 		repos = append(repos, repo.GitHub)
@@ -135,7 +135,7 @@ func (r *Runner) MeasureUnmeasured(ctx context.Context) {
 // measureRepo stores the size of each of repo's PRs numbers that has a squash commit on the clone's default branch,
 // reading that branch once under the clone's lock. A failure for one PR goes to failed and the others go on; the
 // error is one that stopped them all.
-func (r *Runner) measureRepo(ctx context.Context, repo string, numbers []int, failed func(number int, err error)) error {
+func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, failed func(number int, err error)) error {
 	clone, ok := r.repo(repo)
 	if !ok {
 		return fmt.Errorf("no clone of %s is in the config", repo)
@@ -168,7 +168,7 @@ func (r *Runner) measureRepo(ctx context.Context, repo string, numbers []int, fa
 // squashCommits returns the squash commits on clone's default branch, brought up to date first (a failed fetch
 // measures with what the clone has), by PR number; the newest commit wins for a number two subjects name. Each holds
 // the commit, the PR's title and the committer date. Recreates PullRequestSizes.squashCommits at 723c29a5.
-func (r *Runner) squashCommits(ctx context.Context, folders folders, repo, clone string,
+func (r *Engine) squashCommits(ctx context.Context, folders folders, repo, clone string,
 ) (map[int]usage.PullRequestSize, error) {
 	branch, err := r.measureBranch(ctx, folders, repo)
 	if err != nil {
@@ -210,7 +210,7 @@ func (r *Runner) squashCommits(ctx context.Context, folders folders, repo, clone
 }
 
 // measureBranch is the default branch origin/HEAD points at in repo's clone, else the one GitHub names for repo.
-func (r *Runner) measureBranch(ctx context.Context, folders folders, repo string) (string, error) {
+func (r *Engine) measureBranch(ctx context.Context, folders folders, repo string) (string, error) {
 	if branch, err := folders.OriginHead(ctx, repo); err == nil {
 		return branch, nil
 	}

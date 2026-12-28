@@ -234,7 +234,7 @@ func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *t
 	t.Parallel()
 
 	// Given a runner whose identity vega's login cannot be found yet, and altair's can, written vega first
-	runner := &engine.Runner{
+	runner := &engine.Engine{
 		Remote: gitremote.Git{},
 		Posters: map[string]engine.Identity{
 			"vega": loginOnly{}, "altair": loginOnly{login: "schematicx-altair[bot]"},
@@ -263,7 +263,7 @@ func TestRunnerReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
 	t.Parallel()
 
 	// Given a runner whose identities and outside reviewers are written against alphabetical order
-	runner := &engine.Runner{
+	runner := &engine.Engine{
 		Remote: gitremote.Git{},
 		Posters: map[string]engine.Identity{
 			"vega": loginOnly{login: "schematicx-vega[bot]"}, "altair": loginOnly{login: "schematicx-altair[bot]"},

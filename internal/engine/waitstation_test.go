@@ -33,7 +33,7 @@ func waitStationFixture(t *testing.T, gh *prGitHub, withPR bool) (fixture, *byte
 	return f, &logs, scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
 }
 
-func runOnce(t *testing.T, r *engine.Runner) {
+func runOnce(t *testing.T, r *engine.Engine) {
 	t.Helper()
 	if err := r.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)

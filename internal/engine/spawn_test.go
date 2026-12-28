@@ -39,7 +39,7 @@ func withSpawns(t *testing.T, f fixture) {
 
 // spawningClaude puts a claude first on PATH that runs spawned when its prompt holds a spawn message and spawner
 // otherwise, then prints the recorded successful stream.
-func spawningClaude(t *testing.T, runner *engine.Runner, spawner, spawned string) {
+func spawningClaude(t *testing.T, runner *engine.Engine, spawner, spawned string) {
 	t.Helper()
 	fakeClaudeStream(t, runner, "success.jsonl", "case \"$prompt\" in\n*'<spawn_message>'*)\n"+spawned+"\n;;\n*)\n"+spawner+
 		"\n;;\nesac")
@@ -346,7 +346,7 @@ func withWritingSpawns(t *testing.T, f fixture) {
 // its HEAD in build-head, spawns an implement agent, answer in spawn, and waits; resumed, it keeps its prompt in
 // build-prompt and finishes. Implement notes the HEAD and branch it starts on in implement-start, commits, notes its
 // HEAD in implement-head and runs implement, then finishes once resumed. Fix notes its start in fix-start and finishes.
-func writingSpawnClaude(t *testing.T, runner *engine.Runner, dir, implement string) {
+func writingSpawnClaude(t *testing.T, runner *engine.Engine, dir, implement string) {
 	t.Helper()
 	note := `echo "$(git rev-parse HEAD) $(git symbolic-ref --short HEAD)" > '` + dir + `/`
 	commit := "git -c user.name=test -c user.email=test commit --quiet --allow-empty -m "
@@ -522,7 +522,7 @@ func TestSpawn_ChecksAReadOnlySpawnOutWithoutABranchAndReportsBranchNone(t *test
 // failingSpawnClaude puts a claude first on PATH whose build agent, started fresh, spawns a label review and waits,
 // and resumed, records its prompt in dir and finishes. The review, and its finish reminder, run spawned and then print
 // the recorded successful stream.
-func failingSpawnClaude(t *testing.T, runner *engine.Runner, dir, spawned string) {
+func failingSpawnClaude(t *testing.T, runner *engine.Engine, dir, spawned string) {
 	t.Helper()
 	fakeClaudeStream(t, runner, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*|*'You ended your turn without calling'*)
@@ -606,7 +606,7 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 // review and waits; resumed, it notes its prompt in build-prompt and finishes. The review notes its branch and folder
 // in review-start and asks the person; resumed with the reply, it notes its --resume, branch and folder in
 // review-resume and finishes approved, the answer in finish.
-func askingSpawnClaude(t *testing.T, runner *engine.Runner, dir string) {
+func askingSpawnClaude(t *testing.T, runner *engine.Engine, dir string) {
 	t.Helper()
 	note := `echo "$(git symbolic-ref --short HEAD) $(pwd)" > '` + dir + `/`
 	stream := testdataPath(t, "success.jsonl")

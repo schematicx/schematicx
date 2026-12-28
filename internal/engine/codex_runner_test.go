@@ -61,7 +61,7 @@ func fakeCodex(t *testing.T, script string) func() codexCall {
 }
 
 // claudeCalls puts a claude first on PATH that only counts its calls in the returned file.
-func claudeCalls(t *testing.T, runner *engine.Runner) string {
+func claudeCalls(t *testing.T, runner *engine.Engine) string {
 	t.Helper()
 	calls := filepath.Join(t.TempDir(), "calls")
 	fakeClaudeScript(t, runner, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")

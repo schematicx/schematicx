@@ -23,7 +23,7 @@ import (
 // failing store. While the runner is paused it does nothing, so a wait that is over stays held until resume; a pause
 // that comes during the GitHub reads holds it too, as each settling goes through Admit, and no review request is
 // posted after it. A review request that came due during the pause is posted by the first pass after resume.
-func (r *Runner) CheckWaits(ctx context.Context) error {
+func (r *Engine) CheckWaits(ctx context.Context) error {
 	if _, paused := r.Paused(); paused {
 		return nil
 	}
@@ -61,7 +61,7 @@ func (r *Runner) CheckWaits(ctx context.Context) error {
 // waitStationExitAllows reports whether the conditions on the exit of w's wait station hold, as no agent there calls
 // finish to have them judged. Unmet, only waited for or unread, the work item keeps waiting for the next pass, logged.
 // Any other wait is judged by its agent's finish.
-func (r *Runner) waitStationExitAllows(ctx context.Context, w factory.Wait) bool {
+func (r *Engine) waitStationExitAllows(ctx context.Context, w factory.Wait) bool {
 	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
 	if !found || !st.IsWaitStation() || st.Next.ExitRequires("") == nil {
 		return true
@@ -95,7 +95,7 @@ func (r *Runner) waitStationExitAllows(ctx context.Context, w factory.Wait) bool
 	return true
 }
 
-func (r *Runner) atWaitStation(w factory.Wait) bool {
+func (r *Engine) atWaitStation(w factory.Wait) bool {
 	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
 	return found && st.IsWaitStation()
 }
@@ -108,7 +108,7 @@ func (r *Runner) atWaitStation(w factory.Wait) bool {
 // own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval. A conflict with the
 // base ends such a hold too, and comes first, as merge_pr then refuses and its agent picks the exit. A github_approvals
 // wait ends as approvalsOver says: on a conflict first, by the same rule, then on its approvals.
-func (r *Runner) waitOver(ctx context.Context, w factory.Wait) (factory.EventData, []github.ReviewThread, bool) {
+func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventData, []github.ReviewThread, bool) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != factory.WaitPRMerged && w.WaitFor != factory.WaitPersonApproval && w.WaitFor != factory.WaitPersonReply &&
 		w.WaitFor != factory.WaitPRSettled && w.WaitFor != factory.WaitGitHubApprovals {
@@ -156,11 +156,11 @@ func (r *Runner) waitOver(ctx context.Context, w factory.Wait) (factory.EventDat
 	return factory.EventData{}, nil, false
 }
 
-func (r *Runner) event(kind string, w factory.Wait) factory.EventData {
+func (r *Engine) event(kind string, w factory.Wait) factory.EventData {
 	return factory.EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
 }
 
-func (r *Runner) approvalVerdict(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
+func (r *Engine) approvalVerdict(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
 	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
 	// GitHub will not merge a conflicting PR, so no approval, review or login can help the hold.
 	if backToOwnStation && hasConflicts(pr) {
@@ -199,7 +199,7 @@ func (r *Runner) approvalVerdict(ctx context.Context, w factory.Wait, pr github.
 
 // requiresAnsweredThreads reports whether the merge exit of w's station requires answered threads, so an open thread
 // is the factory's to answer rather than something the hold waits out.
-func (r *Runner) requiresAnsweredThreads(w factory.Wait) bool {
+func (r *Engine) requiresAnsweredThreads(w factory.Wait) bool {
 	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
 	if !found {
 		return false
@@ -215,7 +215,7 @@ func (r *Runner) requiresAnsweredThreads(w factory.Wait) bool {
 // resolvedTrust is r's trust with the token's login read once now, a failed read read again; nil without a trust.
 // known is false, logged, while the login stays unknown: the factory's own reviews and answers cannot then be told
 // apart from a reviewer's, so a hold decides nothing.
-func (r *Runner) resolvedTrust(ctx context.Context, log *slog.Logger) (trust *github.Trust, known bool) {
+func (r *Engine) resolvedTrust(ctx context.Context, log *slog.Logger) (trust *github.Trust, known bool) {
 	if r.Trust == nil {
 		return nil, true
 	}
@@ -229,7 +229,7 @@ func (r *Runner) resolvedTrust(ctx context.Context, log *slog.Logger) (trust *gi
 
 // threadsOpen reports whether w's PR has a thread a trusted reviewer left for the factory to answer, as trust, resolved
 // by the caller, tells logins apart. A reviewer such as CodeRabbit withholds its approval until those are resolved.
-func (r *Runner) threadsOpen(ctx context.Context, w factory.Wait, trust *github.Trust) (bool, error) {
+func (r *Engine) threadsOpen(ctx context.Context, w factory.Wait, trust *github.Trust) (bool, error) {
 	threads, err := r.Pulls.ReviewThreads(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		return false, fmt.Errorf("read review threads of PR #%d: %w", w.PR, err)
@@ -245,7 +245,7 @@ func (r *Runner) threadsOpen(ctx context.Context, w factory.Wait, trust *github.
 // marked unreported, once mergeStateWaitLimit has passed since the hold began. A hold after a branch update, or after a
 // push that raced one, is over as newHeadSettled says. Any other is over once no check on the PR's head still runs. A
 // failed read is not settled.
-func (r *Runner) settled(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
+func (r *Engine) settled(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
 	event := r.event(factory.EventSettled, w)
 	runs, err := r.Store.Runs(ctx, w.Item.Letter, w.Item.Number)
 	if err != nil {
@@ -286,7 +286,7 @@ func (r *Runner) settled(ctx context.Context, w factory.Wait, pr github.PullRequ
 // the push, so a missing new head or a head without checks keeps waiting; it settles only, marked unreported, once
 // mergeStateWaitLimit has passed since the hold began. Running checks keep it waiting with no limit, since checks may
 // take longer than that limit. A conflict with the base settles it at once with the conflict event.
-func (r *Runner) newHeadSettled(ctx context.Context, w factory.Wait, held factory.Run, pr github.PullRequest, event factory.EventData,
+func (r *Engine) newHeadSettled(ctx context.Context, w factory.Wait, held factory.Run, pr github.PullRequest, event factory.EventData,
 	from string, log *slog.Logger,
 ) (factory.EventData, bool) {
 	// GitHub will not merge a conflicting PR, so the hold ends for merge_pr to refuse it and its agent to pick the exit.
@@ -312,7 +312,7 @@ func (r *Runner) newHeadSettled(ctx context.Context, w factory.Wait, held factor
 }
 
 // updatedFrom is the head of the latest branch update that run runID recorded, "" when it recorded none.
-func (r *Runner) updatedFrom(ctx context.Context, runID int64) (string, error) {
+func (r *Engine) updatedFrom(ctx context.Context, runID int64) (string, error) {
 	entries, err := r.Store.RunEntries(ctx, runID)
 	if err != nil {
 		return "", fmt.Errorf("read the entries of run %d: %w", runID, err)
@@ -334,7 +334,7 @@ func (r *Runner) updatedFrom(ctx context.Context, runID int64) (string, error) {
 
 // repliedThreads returns the threads of w's PR that a trusted person replied on with a comment not answered yet, none
 // when reading them fails.
-func (r *Runner) repliedThreads(ctx context.Context, w factory.Wait, log *slog.Logger) []github.ReviewThread {
+func (r *Engine) repliedThreads(ctx context.Context, w factory.Wait, log *slog.Logger) []github.ReviewThread {
 	threads, err := r.Pulls.ReviewThreads(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read review threads of a waiting work item's PR", "err", err)
@@ -432,7 +432,7 @@ const (
 // when it arrives at a wait station, or the done status at End. A hold back to w's station goes on with its visit
 // there when every station after it on the way has reached its max_visits. When every station on the way has and the
 // way leads away from w's station, the wait is left as it is, for a later check to settle, and moved is false.
-func (r *Runner) settle(ctx context.Context, w factory.Wait, data factory.EventData) (moved bool, err error) {
+func (r *Engine) settle(ctx context.Context, w factory.Wait, data factory.EventData) (moved bool, err error) {
 	at := r.now()
 	entry, err := factory.NewEntry(factory.KindEvent, data, at)
 	if err != nil {
@@ -466,7 +466,7 @@ func (r *Runner) settle(ctx context.Context, w factory.Wait, data factory.EventD
 	return true, nil
 }
 
-func (r *Runner) settleLocked(ctx context.Context, w factory.Wait, entry factory.Entry, to factory.Arrival, at time.Time) error {
+func (r *Engine) settleLocked(ctx context.Context, w factory.Wait, entry factory.Entry, to factory.Arrival, at time.Time) error {
 	ref := w.Item.Ref()
 	unlock := r.lockRef(ref)
 	defer unlock()
@@ -487,7 +487,7 @@ func (r *Runner) settleLocked(ctx context.Context, w factory.Wait, entry factory
 // resumeHeld ends w's wait at its agent's station and queues a run of the same agent that resumes its claude session
 // with the threads a trusted person replied on, starting with an event entry holding data, and publishes the entry,
 // then the running status; the work item does not move. The replied comments are recorded so they wake it only once.
-func (r *Runner) resumeHeld(ctx context.Context, w factory.Wait, data factory.EventData, threads []github.ReviewThread) error {
+func (r *Engine) resumeHeld(ctx context.Context, w factory.Wait, data factory.EventData, threads []github.ReviewThread) error {
 	at := r.now()
 	entry, err := factory.NewEntry(factory.KindEvent, data, at)
 	if err != nil {
@@ -517,7 +517,7 @@ func (r *Runner) resumeHeld(ctx context.Context, w factory.Wait, data factory.Ev
 
 // personReplyPrompt is the prompt of the turn that resumes a held agent once a trusted person replied on PR pr: the
 // trusted comments of threads, escaped so they cannot close their tags.
-func (r *Runner) personReplyPrompt(pr int, threads []github.ReviewThread) string {
+func (r *Engine) personReplyPrompt(pr int, threads []github.ReviewThread) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "What you were waiting for has happened on GitHub: a person replied on PR #%d.\n", pr)
 	writeReviewThreads(&b, threads, r.trusted)

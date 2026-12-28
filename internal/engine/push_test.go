@@ -103,7 +103,7 @@ func TestPushBranch_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	bare := &engine.Runner{
+	bare := &engine.Engine{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
 		Pulls: f.runner.Pulls,
@@ -142,7 +142,7 @@ func TestOpenPR_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	bare := &engine.Runner{
+	bare := &engine.Engine{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
 		Pulls: f.runner.Pulls,

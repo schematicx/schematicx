@@ -37,7 +37,7 @@ func postRetry(t *testing.T, f fixture, ref, origin string) int {
 
 // failFirstClaude sets the runner's claude to one that exits 1 on its first call and prints the recorded successful
 // stream after calling finish on every later one, counting its calls in a file.
-func failFirstClaude(t *testing.T, runner *engine.Runner) {
+func failFirstClaude(t *testing.T, runner *engine.Engine) {
 	t.Helper()
 	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {

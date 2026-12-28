@@ -144,7 +144,7 @@ const (
 // waiting spawns (reviews included) and spawns in all; "" when none does. Spawns at review stations count toward
 // neither the total nor a limit of their own, so a long review loop never runs out. The caller holds the work item's
 // lock, so no spawn lands between the count and the insert.
-func (r *Runner) spawnLimit(ctx context.Context, sr factory.StationRun, station string) (string, error) {
+func (r *Engine) spawnLimit(ctx context.Context, sr factory.StationRun, station string) (string, error) {
 	if sr.Depth >= maxSpawnDepth {
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
 			maxSpawnDepth, sr.Depth), nil
@@ -174,7 +174,7 @@ func (r *Runner) spawnLimit(ctx context.Context, sr factory.StationRun, station 
 
 // reviewStations is the set of factory's review stations in one read of the definition, so a reload cannot mix two
 // definitions in one spawn decision.
-func (r *Runner) reviewStations(factory string) map[string]bool {
+func (r *Engine) reviewStations(factory string) map[string]bool {
 	review := map[string]bool{}
 	for _, f := range r.Definition.Current().Factories {
 		if f.Key != factory {
@@ -241,7 +241,7 @@ func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, er
 // collect takes the results of the waiting spawner ws's ended spawns and moves it back to running, publishing its
 // status when it is on the work item's main line. Its session is read here, not when ws was listed, as the turn that
 // called wait may have stored it since.
-func (r *Runner) collect(ctx context.Context, ws factory.WaitingSpawner) (factory.Collected, error) {
+func (r *Engine) collect(ctx context.Context, ws factory.WaitingSpawner) (factory.Collected, error) {
 	ref := ws.Item.Ref()
 	unlock := r.lockRef(ref)
 	defer unlock()
@@ -283,7 +283,7 @@ func spawnResultsPrompt(results []factory.SpawnResult) string {
 
 // spawnBranch is the branch a spawn of the run sr reads: its work item's branch, named from title when the clone has
 // none yet.
-func (r *Runner) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
+func (r *Engine) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
 	ref := factory.Ref(sr.Letter, sr.Number)
 	if found, err := r.workFolders().FindBranch(ctx, sr.Repo, ref); err == nil && found != "" {
 		return found
@@ -292,7 +292,7 @@ func (r *Runner) spawnBranch(ctx context.Context, sr factory.StationRun, title s
 }
 
 // startSpawn moves the queued spawned run runID of the work item ref to running.
-func (r *Runner) startSpawn(ctx context.Context, runID int64, ref string) error {
+func (r *Engine) startSpawn(ctx context.Context, runID int64, ref string) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
 	return r.Store.StartQueuedSpawn(ctx, runID, r.now())
@@ -301,7 +301,7 @@ func (r *Runner) startSpawn(ctx context.Context, runID int64, ref string) error 
 // addSpawnWorktree has the checkout of the spawned run sp added under runCtx and returns why it could not. A spawn at a
 // station that writes code gets its own local branch, stored on the run; any other spawn reads detached. Its error is
 // only a failing store.
-func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, sp factory.QueuedSpawn,
+func (r *Engine) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, sp factory.QueuedSpawn,
 	writes bool, limit time.Duration,
 ) (string, error) {
 	ref := w.Ref()
@@ -405,7 +405,7 @@ func finishSpawned(ctx context.Context, s ToolSet, box *finishBox, in map[string
 // endSpawned stores the spawned run runID of the work item ref as done with a done entry holding finish's summary when
 // reason is empty, else as failed with a failed entry saying reason. The work item stays where it is, so nothing moves,
 // no label changes and no wait is held. It publishes the entry and the status for agent, and nothing when agent is nil.
-func (r *Runner) endSpawned(ctx context.Context, runID int64, ref string, agent *AgentRef, reason string,
+func (r *Engine) endSpawned(ctx context.Context, runID int64, ref string, agent *AgentRef, reason string,
 	finish *factory.Finish,
 ) error {
 	at := r.now()

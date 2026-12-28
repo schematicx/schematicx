@@ -33,7 +33,7 @@ var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 
 type fixture struct {
 	store  *sqlite.Store
-	runner *engine.Runner
+	runner *engine.Engine
 	clone  string
 	home   string
 	dbPath string
@@ -136,7 +136,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	if wrap != nil {
 		runStore = wrap(s)
 	}
-	runner := &engine.Runner{
+	runner := &engine.Engine{
 		Remote:     gitremote.Git{},
 		Store:      runStore,
 		Definition: definition.Fixed(def),
@@ -152,13 +152,13 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 
 // fakeClaude makes runner's claude a script that runs script, then calls finish with fakeclaude.OKFinishArgs and prints
 // the recorded successful stream.
-func fakeClaude(t *testing.T, runner *engine.Runner, script string) {
+func fakeClaude(t *testing.T, runner *engine.Engine, script string) {
 	t.Helper()
 	fakeClaudeStream(t, runner, "success.jsonl", script+"\nfinish_ok")
 }
 
 // fakeClaudeStream makes runner's claude a script that runs script, then prints the recorded stream testdata/name.
-func fakeClaudeStream(t *testing.T, runner *engine.Runner, name, script string) {
+func fakeClaudeStream(t *testing.T, runner *engine.Engine, name, script string) {
 	t.Helper()
 	fakeClaudeScript(t, runner, script+"\ncat '"+testdataPath(t, name)+"'")
 }
@@ -262,7 +262,7 @@ type claudeCall struct {
 
 // recordClaude puts a claude on PATH that writes its working dir, arguments and MCP_TOOL_TIMEOUT to files and returns
 // a reader of them.
-func recordClaude(t *testing.T, runner *engine.Runner) func() claudeCall {
+func recordClaude(t *testing.T, runner *engine.Engine) func() claudeCall {
 	t.Helper()
 	out := t.TempDir()
 	fakeClaude(t, runner, `pwd -P > '`+out+`/dir'
@@ -808,7 +808,7 @@ func TestRetry_PublishesRunningOnlyAfterTheFailedRunsEntryAndStatus(t *testing.T
 
 // failFirstClaude puts a claude first on PATH that exits 1 on its first call and prints the recorded successful
 // stream on every later one, counting its calls in a file.
-func failFirstClaude(t *testing.T, runner *engine.Runner) {
+func failFirstClaude(t *testing.T, runner *engine.Engine) {
 	t.Helper()
 	calls := filepath.Join(t.TempDir(), "calls")
 	fakeClaude(t, runner, "echo call >> '"+calls+"'\nif [ \"$(wc -l < '"+calls+"')\" -eq 1 ]; then echo 'first call fails' >&2; "+
@@ -900,7 +900,7 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 
 // fakeClaudeScript makes runner's claude a script that runs script, which can call finish through the run's MCP endpoint
 // as fakeClaudeHeader says.
-func fakeClaudeScript(t *testing.T, runner *engine.Runner, script string) {
+func fakeClaudeScript(t *testing.T, runner *engine.Engine, script string) {
 	t.Helper()
 	runner.ClaudeCommand = writeFakeClaude(t, script)
 }

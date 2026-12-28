@@ -107,7 +107,7 @@ func streamContext(t *testing.T) (context.Context, context.CancelFunc) {
 // newStreamRunner stores G-1 at station implement of factory gizmo, whose implement leads to end, and returns f's
 // runner, set up for it on a fresh clone, with a claude that waits for the file gate, calls finish and then prints the
 // recorded successful stream one line every 50ms.
-func newStreamRunner(t *testing.T, f fixture) (runner *engine.Runner, gate string) {
+func newStreamRunner(t *testing.T, f fixture) (runner *engine.Engine, gate string) {
 	t.Helper()
 	return newStreamRunnerOf(t, f, factory.Station{
 		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
@@ -116,7 +116,7 @@ func newStreamRunner(t *testing.T, f fixture) (runner *engine.Runner, gate strin
 }
 
 // newStreamRunnerOf is newStreamRunner with stations as gizmo's stations, the first being implement.
-func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (runner *engine.Runner, gate string) {
+func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (runner *engine.Engine, gate string) {
 	t.Helper()
 	clone, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{

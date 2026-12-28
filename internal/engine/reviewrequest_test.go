@@ -58,7 +58,7 @@ func heldForReview(t *testing.T, repoYAML string) (fixture, *mergeGitHub, *testC
 	return f, gh, clock
 }
 
-func checkWaitsAt(t *testing.T, r *engine.Runner, clock *testClock, at time.Time) {
+func checkWaitsAt(t *testing.T, r *engine.Engine, clock *testClock, at time.Time) {
 	t.Helper()
 	clock.set(at)
 	checkWaits(t, r)
@@ -385,14 +385,14 @@ func TestCheckWaits_PostsNoReviewRequestWhenRepoYAMLIsMissing(t *testing.T) {
 }
 
 // restartedOnNewStore is a new runner on a newly opened store of f's database, as a restart makes, reading clock.
-func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *engine.Runner {
+func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *engine.Engine {
 	t.Helper()
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	r := &engine.Runner{
+	r := &engine.Engine{
 		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: clock.now, Pulls: f.runner.Pulls,
 		Trust: f.runner.Trust, MayMerge: f.runner.MayMerge,

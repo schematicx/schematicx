@@ -26,7 +26,7 @@ type claudeStart struct {
 
 // recordedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful stream.
 // It returns a reader of the prompt and session each start got.
-func recordedClaude(t *testing.T, runner *engine.Runner, scripts ...string) func() []claudeStart {
+func recordedClaude(t *testing.T, runner *engine.Engine, scripts ...string) func() []claudeStart {
 	t.Helper()
 	prompts, resumes := t.TempDir(), t.TempDir()
 	var cases strings.Builder

@@ -38,7 +38,7 @@ func spawnCalls(station string, n int) string {
 
 // turnsClaude puts a claude first on PATH whose spawner runs turns[k] on its (k+1)-th start, fresh or resumed, and
 // whose spawned agents finish at once.
-func turnsClaude(t *testing.T, runner *engine.Runner, turns ...string) {
+func turnsClaude(t *testing.T, runner *engine.Engine, turns ...string) {
 	t.Helper()
 	count := filepath.Join(t.TempDir(), "turns")
 	var script strings.Builder

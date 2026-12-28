@@ -777,7 +777,7 @@ func threadPlace(t github.ReviewThread) string {
 	return fmt.Sprintf("%s:%d", t.Path, t.Line)
 }
 
-func (r *Runner) trusted(login string) bool {
+func (r *Engine) trusted(login string) bool {
 	return r.Trust != nil && r.Trust.Trusted(login)
 }
 

@@ -21,7 +21,7 @@ const reminderPrompt = "You ended your turn without calling `finish`, so your wo
 
 // countingClaude puts a claude on PATH that records its working dir and arguments for each start, then runs the
 // script for that start: first on the first start, then on every later one. It returns a reader of the starts.
-func countingClaude(t *testing.T, runner *engine.Runner, first, then string) func() []claudeCall {
+func countingClaude(t *testing.T, runner *engine.Engine, first, then string) func() []claudeCall {
 	t.Helper()
 	out := t.TempDir()
 	fakeClaudeScript(t, runner, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))

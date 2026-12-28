@@ -43,7 +43,7 @@ func TestWriteTool_RunsItsActionToTheEndWhenTheCallerGoesAway(t *testing.T) {
 }
 
 // pauseTools is the pause and resume tools over runner, given to the connection ops, with the clock at.
-func pauseTools(runner *engine.Runner, at time.Time) oversight.ToolSet {
+func pauseTools(runner *engine.Engine, at time.Time) oversight.ToolSet {
 	return oversight.New(listed{}, definition.Fixed(factory.Definition{}), nil, runner, func() time.Time { return at }).
 		For("ops", []string{"pause", "resume"})
 }

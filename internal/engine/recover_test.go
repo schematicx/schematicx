@@ -288,9 +288,9 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 
 // restartedRunner is a fresh Runner over f's store and clone, with f's definition and its own MCP server, as the
 // process after a restart makes it.
-func restartedRunner(t *testing.T, f fixture) *engine.Runner {
+func restartedRunner(t *testing.T, f fixture) *engine.Engine {
 	t.Helper()
-	runner := &engine.Runner{
+	runner := &engine.Engine{
 		Remote:        gitremote.Git{},
 		Store:         f.store,
 		Definition:    f.runner.Definition,

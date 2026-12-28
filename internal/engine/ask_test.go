@@ -31,7 +31,7 @@ func withAskPerson(f fixture) {
 
 // askingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, runs script and then
 // prints that stream's result line.
-func askingClaude(t *testing.T, runner *engine.Runner, script string) {
+func askingClaude(t *testing.T, runner *engine.Engine, script string) {
 	t.Helper()
 	stream := testdataPath(t, "success.jsonl")
 	fakeClaudeScript(t, runner, "sed -n 1p '"+stream+"'\n"+script+"\nsed -n 3p '"+stream+"'")

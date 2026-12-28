@@ -53,13 +53,13 @@ type api struct {
 	pingEvery time.Duration
 }
 
-// Retrier runs a failed work item again and rereads a work item's issue; *engine.Runner is one. The factory tools retry
+// Retrier runs a failed work item again and rereads a work item's issue; *engine.Engine is one. The factory tools retry
 // and refresh_issue go through it too.
 type Retrier interface {
 	oversight.Runner
 }
 
-// Replier hands the person's reply to an agent waiting for one; *engine.Runner is one.
+// Replier hands the person's reply to an agent waiting for one; *engine.Engine is one.
 type Replier interface {
 	// Reply answers engine.ErrNotWaiting when the agent's latest run is not waiting for a reply, and an error wrapping
 	// sqlite.ErrNotFound for an unknown work item or agent. history, when not nil, is added to the work item's history.

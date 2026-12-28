@@ -95,13 +95,13 @@ func withSpawnedReview(t *testing.T, f fixture) string {
 }
 
 // spawnedReviewClaude makes the build agent spawn a review that runs review, then finish once collected.
-func spawnedReviewClaude(t *testing.T, runner *engine.Runner, review string) {
+func spawnedReviewClaude(t *testing.T, runner *engine.Engine, review string) {
 	t.Helper()
 	spawningClaude(t, runner, `if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`, review)
 }
 
 // mainLineReviewClaude makes the review agent run review, then finish_ok when resumed.
-func mainLineReviewClaude(t *testing.T, runner *engine.Runner, review string) {
+func mainLineReviewClaude(t *testing.T, runner *engine.Engine, review string) {
 	t.Helper()
 	scriptedClaude(t, runner, review, "finish_ok")
 }
@@ -118,7 +118,7 @@ func movedHeadReview(dir, headFile string) string {
 type reviewPath struct {
 	name  string
 	setUp func(t *testing.T, f fixture) (headFile string)
-	run   func(t *testing.T, runner *engine.Runner, review string)
+	run   func(t *testing.T, runner *engine.Engine, review string)
 }
 
 var reviewPaths = []reviewPath{

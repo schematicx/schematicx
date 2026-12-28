@@ -29,7 +29,7 @@ type AcceptedHead struct {
 // re-made commit with the same content. Any other work item answers a *NotAcceptedError naming the check that failed,
 // and an unknown one an error wrapping the store's not found. history, when not nil, is added to the work item's
 // history with the move, in one change, its Detail holding the old and new head.
-func (r *Runner) AcceptHead(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (
+func (r *Engine) AcceptHead(ctx context.Context, letter string, number int, history *factory.HistoryEntry) (
 	AcceptedHead, error,
 ) {
 	ref := factory.Ref(letter, number)

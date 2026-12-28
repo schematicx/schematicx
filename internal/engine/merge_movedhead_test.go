@@ -70,7 +70,7 @@ func withSpawnedReviewBeforeMerge(t *testing.T) (fixture, *mergeGitHub, string) 
 }
 
 // spawnedReviewThenMergeClaude makes build spawn a review running review, then finish, and the merge agent run merge.
-func spawnedReviewThenMergeClaude(t *testing.T, runner *engine.Runner, review, merge string) {
+func spawnedReviewThenMergeClaude(t *testing.T, runner *engine.Engine, review, merge string) {
 	t.Helper()
 	spawningClaude(t, runner, "case \"$prompt\" in\n'At station merge.'*)\n"+merge+"\n;;\n*)\n"+
 		`if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`+"\n;;\nesac", review)
@@ -138,12 +138,12 @@ func TestMergePR_MergesACommitPushedAfterTheReviewPassedPinnedToIt(t *testing.T)
 	paths := []struct {
 		name   string
 		setUp  func(t *testing.T) (fixture, *mergeGitHub, string)
-		claude func(t *testing.T, runner *engine.Runner, review, merge string)
+		claude func(t *testing.T, runner *engine.Engine, review, merge string)
 	}{
 		{name: "Spawned", setUp: withSpawnedReviewBeforeMerge, claude: spawnedReviewThenMergeClaude},
 		{
 			name: "MainLine", setUp: withMainLineReviewBeforeMerge,
-			claude: func(t *testing.T, runner *engine.Runner, review, merge string) {
+			claude: func(t *testing.T, runner *engine.Engine, review, merge string) {
 				scriptedClaude(t, runner, review, merge)
 			},
 		},

@@ -17,7 +17,7 @@ type pendingReview struct {
 }
 
 // moveToolSet is the tool set that judges the skips of a move of w by its run runID, as finish does for that run.
-func (r *Runner) moveToolSet(w factory.WorkItem, runID int64) ToolSet {
+func (r *Engine) moveToolSet(w factory.WorkItem, runID int64) ToolSet {
 	_, st, _ := r.findStation(w.Factory, w.Station)
 	return ToolSet{run: factory.StationRun{
 		RunningRun: factory.RunningRun{ID: runID, Letter: w.Letter, Number: w.Number, Repo: w.Repo},

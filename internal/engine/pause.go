@@ -27,7 +27,7 @@ type Pause struct {
 // memory, so a new Runner is not paused; its PauseEvent is stored first, and a store that fails leaves the runner as
 // it was. A paused runner answers ErrAlreadyPaused, keeps its pause and stores nothing.
 // Pause first waits for every Admit already admitting to return.
-func (r *Runner) Pause(ctx context.Context, at time.Time, connection, reason string) error {
+func (r *Engine) Pause(ctx context.Context, at time.Time, connection, reason string) error {
 	r.admit.Lock()
 	defer r.admit.Unlock()
 	r.mu.Lock()
@@ -46,7 +46,7 @@ func (r *Runner) Pause(ctx context.Context, at time.Time, connection, reason str
 // Resume ends the pause at at, for reason given by the connection named connection, returns the pause it ended, and
 // wakes the runner, so the held work starts at once. Its PauseEvent is stored first, and a store that fails keeps the
 // pause. A runner that is not paused answers ErrNotPaused and stores nothing.
-func (r *Runner) Resume(ctx context.Context, at time.Time, connection, reason string) (Pause, error) {
+func (r *Engine) Resume(ctx context.Context, at time.Time, connection, reason string) (Pause, error) {
 	ended, err := r.endPause(ctx, at, connection, reason)
 	if err != nil {
 		return Pause{}, err
@@ -55,7 +55,7 @@ func (r *Runner) Resume(ctx context.Context, at time.Time, connection, reason st
 	return ended, nil
 }
 
-func (r *Runner) endPause(ctx context.Context, at time.Time, connection, reason string) (Pause, error) {
+func (r *Engine) endPause(ctx context.Context, at time.Time, connection, reason string) (Pause, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pause == nil {
@@ -74,7 +74,7 @@ func (r *Runner) endPause(ctx context.Context, at time.Time, connection, reason 
 // whether it did. Pause waits for a start already called to return, so after Pause no admitted work is still being
 // written and none is admitted until Resume. start must not call Admit or Pause, nor wait on claude or git, and waits on
 // GitHub for at most one write, as Pause waits for it.
-func (r *Runner) Admit(start func() error) (bool, error) {
+func (r *Engine) Admit(start func() error) (bool, error) {
 	r.admit.RLock()
 	defer r.admit.RUnlock()
 	if _, paused := r.Paused(); paused {
@@ -85,7 +85,7 @@ func (r *Runner) Admit(start func() error) (bool, error) {
 
 // admitUnlessSpawned calls start through Admit for main-line work, and at once for a spawned run, whose spawner's
 // agent is still running and finishes during a pause.
-func (r *Runner) admitUnlessSpawned(spawn *factory.QueuedSpawn, start func() error) (bool, error) {
+func (r *Engine) admitUnlessSpawned(spawn *factory.QueuedSpawn, start func() error) (bool, error) {
 	if spawn != nil {
 		return true, start()
 	}
@@ -93,7 +93,7 @@ func (r *Runner) admitUnlessSpawned(spawn *factory.QueuedSpawn, start func() err
 }
 
 // Paused returns the runner's pause and true while it is paused.
-func (r *Runner) Paused() (Pause, bool) {
+func (r *Engine) Paused() (Pause, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.pause == nil {

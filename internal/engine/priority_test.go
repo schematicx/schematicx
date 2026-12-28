@@ -201,7 +201,7 @@ func newArrivingFixture(t *testing.T, p spawnPriorities) fixture {
 // spawnOrderClaude puts a claude first on PATH whose build agent spawns a review and finishes, whose review agent
 // finishes approved and whose other agents finish, each logging "start <agent>" and "end <agent>" around its turn, the
 // agent being the work item's ref or "review" for the spawned one. It returns the log's lines.
-func spawnOrderClaude(t *testing.T, runner *engine.Runner, beforeSpawn string) func() string {
+func spawnOrderClaude(t *testing.T, runner *engine.Engine, beforeSpawn string) func() string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "order")
 	fakeClaudeStream(t, runner, "success.jsonl", `case "$prompt" in

@@ -57,7 +57,7 @@ func (s spawnerStarts) waitAnswer(t *testing.T) toolAnswer {
 
 // waitingSpawner puts a claude first on PATH whose spawner, started fresh, spawns with each of spawnArgs and calls
 // wait, and resumed, records its --resume and prompt and finishes; a spawned agent runs review.
-func waitingSpawner(t *testing.T, runner *engine.Runner, review string, spawnArgs ...string) spawnerStarts {
+func waitingSpawner(t *testing.T, runner *engine.Engine, review string, spawnArgs ...string) spawnerStarts {
 	t.Helper()
 	dir := t.TempDir()
 	var spawns strings.Builder
