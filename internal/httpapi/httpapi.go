@@ -24,7 +24,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 	"github.com/schematicx/schematicx/web"
 )
@@ -36,7 +36,7 @@ const maxSignInBody = 4 << 10
 
 type api struct {
 	logger    *slog.Logger
-	store     *store.Store
+	store     *sqlite.Store
 	events    *run.Events
 	guard     *access.Guard
 	throttle  *access.Throttle
@@ -111,13 +111,13 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside
 // sessions, with its tools from mcpTools. The factory's own MCP endpoint is at /mcp, signed in to with OAuth under
 // /oauth/ and /.well-known/, with the factory tools of workItems.Definition and s.
-func New(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
+func New(logger *slog.Logger, s *sqlite.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 ) http.Handler {
 	return newHandler(logger, s, events, listen, idleDays, now, workItems, retrier, replier, mcpTools, defaultPingEvery)
 }
 
-func newHandler(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
+func newHandler(logger *slog.Logger, s *sqlite.Store, events *run.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools, pingEvery time.Duration,
 ) http.Handler {
 	client, err := fs.Sub(web.FS, "dist")
@@ -338,7 +338,7 @@ const needsInput = "needs-input"
 
 // toWorkItemWire shows item at the state of r, its latest run: running, also while r waits on its spawns, needs-input
 // while r waits for the person or item is held by wait, done or failed, with its pull request pr, nil for none.
-func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *store.PullRequest, now time.Time) workItemWire {
+func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *sqlite.PullRequest, now time.Time) workItemWire {
 	r = shownRun(item, r)
 	status := string(r.Status)
 	switch {
@@ -476,7 +476,7 @@ type prWire struct {
 	Merged bool   `json:"merged,omitempty"`
 }
 
-func toPRWire(pr *store.PullRequest) *prWire {
+func toPRWire(pr *sqlite.PullRequest) *prWire {
 	if pr == nil {
 		return nil
 	}
@@ -505,7 +505,7 @@ type pullRequestReviewWire struct {
 	At     *int64 `json:"at,omitempty"`
 }
 
-func toPullRequestsWire(pr *store.PullRequest) []pullRequestWire {
+func toPullRequestsWire(pr *sqlite.PullRequest) []pullRequestWire {
 	if pr == nil {
 		return nil
 	}
@@ -549,7 +549,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := a.store.WorkItemDetail(r.Context(), letter, number)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, sqlite.ErrNotFound) {
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
 		return
 	}
@@ -663,7 +663,7 @@ func (a *api) getAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agent, err := a.store.AgentRun(r.Context(), letter, number, r.PathValue("station"), agentNumber)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, sqlite.ErrNotFound) {
 		a.writeError(w, r, http.StatusNotFound, "no such agent")
 		return
 	}
@@ -694,7 +694,7 @@ func (a *api) retryWorkItem(w http.ResponseWriter, r *http.Request) {
 	}
 	err := a.retrier.Retry(r.Context(), letter, number, "", nil)
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
 	case errors.Is(err, run.ErrNotRetryable):
 		a.writeError(w, r, http.StatusConflict, "only a failed work item can be retried")
@@ -738,7 +738,7 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	err = a.replier.Reply(r.Context(), letter, number, r.PathValue("station"), agentNumber, text, nil)
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "no such agent")
 	case errors.Is(err, run.ErrNotWaiting):
 		a.writeError(w, r, http.StatusConflict, "not waiting for a reply")

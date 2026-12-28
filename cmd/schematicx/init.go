@@ -20,7 +20,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 type initOptions struct {
@@ -328,7 +328,7 @@ func writeConfig(paths homePaths, repo config.Repo, definitionDir string) error 
 // replaceToken migrates the database, stores the hash of a new access token and ends every session, returning the
 // token so the caller can print it; the token must never reach the logger or an error.
 func replaceToken(ctx context.Context, database string, logger *slog.Logger) (string, error) {
-	s, err := store.Open(ctx, database)
+	s, err := sqlite.Open(ctx, database)
 	if err != nil {
 		return "", err
 	}
@@ -348,7 +348,7 @@ func printToken(stdout io.Writer, token string) {
 	fmt.Fprintln(stdout, "This token isn't shown again; `schematicx token reset` makes a new one.")
 }
 
-func storeNewToken(ctx context.Context, s *store.Store) (string, error) {
+func storeNewToken(ctx context.Context, s *sqlite.Store) (string, error) {
 	token, err := access.NewToken()
 	if err != nil {
 		return "", err

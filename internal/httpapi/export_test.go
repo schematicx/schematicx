@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // NewWithPingEvery is New with GET /api/work-items/stream pinging after pingEvery of quiet.
-func NewWithPingEvery(logger *slog.Logger, s *store.Store, events *run.Events, listen string, idleDays int,
+func NewWithPingEvery(logger *slog.Logger, s *sqlite.Store, events *run.Events, listen string, idleDays int,
 	now func() time.Time, workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 	pingEvery time.Duration,
 ) http.Handler {

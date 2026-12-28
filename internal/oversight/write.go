@@ -11,7 +11,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // writeCall runs a write tool, handing history, with its Action and Detail filled in, to the action, which adds it to
@@ -96,7 +96,7 @@ func callRetry(ctx context.Context, o *Oversight, _ string, history *factory.His
 	}
 	err = o.runner.Retry(ctx, letter, number, note, history)
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
 	case errors.Is(err, run.ErrNotRetryable):
 		why, err := o.notRetryableWhy(ctx, letter, number)
@@ -145,7 +145,7 @@ func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *fact
 	}
 	changed, err := o.runner.RefreshIssue(ctx, letter, number, history)
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
 	case errors.Is(err, run.ErrNoIssue):
 		return toolError("%s has no GitHub issue to reread.", ref), nil
@@ -213,7 +213,7 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *factory.His
 	}
 	err = o.runner.Reply(ctx, letter, number, in.Station, in.Number, in.Text, history)
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
 	case errors.Is(err, run.ErrNotWaiting):
 		return toolError("Agent %s %d of %s is not waiting for a reply.", in.Station, in.Number, ref), nil
@@ -281,7 +281,7 @@ func (o *Oversight) runToStop(ctx context.Context, letter string, number int, st
 	var r factory.Run
 	if station != "" {
 		agent, err := o.workItems.AgentRun(ctx, letter, number, station, agentNumber)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, sqlite.ErrNotFound) {
 			return factory.Run{}, fmt.Sprintf("There is no agent %s %d of work item %s.", station, agentNumber, ref), nil
 		}
 		if err != nil {
@@ -290,7 +290,7 @@ func (o *Oversight) runToStop(ctx context.Context, letter string, number int, st
 		r = agent.Run
 	} else {
 		runs, err := o.workItems.Runs(ctx, letter, number)
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, sqlite.ErrNotFound) {
 			return factory.Run{}, fmt.Sprintf("There is no work item %s.", ref), nil
 		}
 		if err != nil {
@@ -346,7 +346,7 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	var notEndable *run.NotEndableError
 	var live *run.LiveRunError
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
 	case errors.As(err, &notEndable):
 		return toolError("%s cannot be ended: %s; only a work item whose PR is merged or whose issue is closed can be.",
@@ -407,7 +407,7 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *
 	station, err := o.runner.GrantReviewRound(ctx, letter, number, strings.TrimSpace(in.Station), history)
 	var notAtLimit *run.NotAtLimitError
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
 	case errors.As(err, &notAtLimit):
 		return toolError("%s is not at a review limit: %s; only a work item whose latest run failed because a "+
@@ -449,7 +449,7 @@ func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *factor
 	accepted, err := o.runner.AcceptHead(ctx, letter, number, history)
 	var notAccepted *run.NotAcceptedError
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
 	case errors.As(err, &notAccepted):
 		return toolError("%s's head cannot be accepted: %s; only a PR head whose tree equals the tree of the head its "+

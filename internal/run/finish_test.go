@@ -18,7 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 func TestMain(m *testing.M) {
@@ -33,7 +33,7 @@ func fakeClaudeHeader(t *testing.T) string {
 }
 
 // serveMCP serves runner's MCP endpoints with the real router and points runner's Listen at it.
-func serveMCP(t *testing.T, s *store.Store, runner *run.Runner) {
+func serveMCP(t *testing.T, s *sqlite.Store, runner *run.Runner) {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	runner.Listen = server.Listener.Addr().String()
@@ -66,7 +66,7 @@ func readToolAnswer(t *testing.T, path string) toolAnswer {
 	return answer.Result
 }
 
-func doneTexts(t *testing.T, d store.WorkItemDetail) []string {
+func doneTexts(t *testing.T, d sqlite.WorkItemDetail) []string {
 	t.Helper()
 	var texts []string
 	for _, e := range entriesOfKind(t, d, factory.KindDone) {

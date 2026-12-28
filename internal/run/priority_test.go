@@ -13,7 +13,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // newPriorityFixture is newFixture with max_working 1, a merge station of the given priority next to implement, and G-2
@@ -38,7 +38,7 @@ func insertWaiting(t *testing.T, f fixture, station string) {
 	}
 }
 
-func insertG2(ctx context.Context, s *store.Store, station string) error {
+func insertG2(ctx context.Context, s *sqlite.Store, station string) error {
 	_, err := s.InsertWorkItem(ctx, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{

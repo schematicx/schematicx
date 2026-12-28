@@ -8,7 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // reviewsWaitFixture is G-1 held at review, which waits for pr_merged, with its open PR #5 on the fake GitHub gh.
@@ -250,7 +250,7 @@ func requestedOnOpenPR(t *testing.T, f fixture) []factory.PullRequestReview {
 	return requested
 }
 
-func endG1(t *testing.T, s *store.Store) {
+func endG1(t *testing.T, s *sqlite.Store) {
 	t.Helper()
 	done, err := factory.NewEntry(factory.KindDone, factory.EndData{Text: "Ended."}, now)
 	if err != nil {
@@ -286,7 +286,7 @@ func TestCheckWaits_ReadsNothingFromGitHubForAnEndedWorkItemsOpenPR(t *testing.T
 
 // endsAfterListing is a store whose list of unwaited PRs is followed by end, as when a work item ends during a pass.
 type endsAfterListing struct {
-	*store.Store
+	*sqlite.Store
 	end func()
 }
 

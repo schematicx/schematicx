@@ -14,20 +14,20 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // Store reads the work items, their runs, history and the activity feed, and adds to a work item's history;
 // *store.Store is one.
 type Store interface {
 	// ListWorkItemsWithRuns lists every work item with its latest main-line run.
-	ListWorkItemsWithRuns(ctx context.Context) ([]store.WorkItemRun, error)
+	ListWorkItemsWithRuns(ctx context.Context) ([]sqlite.WorkItemRun, error)
 	// WorkItemDetail reads one work item; an unknown one answers store.ErrNotFound.
-	WorkItemDetail(ctx context.Context, letter string, number int) (store.WorkItemDetail, error)
+	WorkItemDetail(ctx context.Context, letter string, number int) (sqlite.WorkItemDetail, error)
 	// Runs lists every run of a work item; an unknown one answers store.ErrNotFound.
 	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
 	// AgentRun reads an agent's latest run; an unknown work item or agent answers store.ErrNotFound.
-	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (store.AgentRun, error)
+	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (sqlite.AgentRun, error)
 	// Activity answers the newest limit events at or after since, and whether older ones were cut.
 	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
 	// FactoryEvents answers the newest limit pauses and resumes at or after since, and whether older ones were cut.

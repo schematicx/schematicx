@@ -16,7 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/usage"
 )
 
@@ -68,7 +68,7 @@ var addXFiles = map[string]string{
 func sizeOf(t *testing.T, f fixture) (usage.PullRequestSize, bool) {
 	t.Helper()
 	size, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 7)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, sqlite.ErrNotFound) {
 		return usage.PullRequestSize{}, false
 	}
 	if err != nil {
@@ -259,7 +259,7 @@ func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T
 
 	// Then neither repo has a size for #7
 	for _, repo := range []string{"other/repo", "acme/widgets"} {
-		if size, err := f.store.PullRequestSize(t.Context(), repo, 7); !errors.Is(err, store.ErrNotFound) {
+		if size, err := f.store.PullRequestSize(t.Context(), repo, 7); !errors.Is(err, sqlite.ErrNotFound) {
 			t.Errorf("size of %s#7 = %+v, %v; want none", repo, size, err)
 		}
 	}
@@ -315,7 +315,7 @@ func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
 	checkWaits(t, f.runner)
 
 	// Then CheckWaits has returned with #12 not measured yet, and once the fetch is released #12 is measured
-	if _, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 12); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 12); !errors.Is(err, sqlite.ErrNotFound) {
 		t.Errorf("size of #12 before the fetch ended: err = %v, want not found", err)
 	}
 	release()

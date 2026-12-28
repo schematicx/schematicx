@@ -18,7 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
@@ -419,7 +419,7 @@ fi`)
 	parkG1(t, f)
 
 	// When the factory restarts, and the person replies and the new runner runs once
-	s, err := store.Open(t.Context(), f.dbPath)
+	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

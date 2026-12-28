@@ -21,7 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -211,7 +211,7 @@ func (f *fakeGitHub) requestedPaths() []string {
 
 type pollFixture struct {
 	poller *workitem.Poller
-	store  *store.Store
+	store  *sqlite.Store
 	logs   *bytes.Buffer
 	github *fakeGitHub
 	server *httptest.Server
@@ -235,7 +235,7 @@ func newPoller(t *testing.T, fake *fakeGitHub) pollFixture {
 	t.Helper()
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
-	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

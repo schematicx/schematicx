@@ -21,7 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	agentrun "github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 func TestTokenReset_StoresTheHashOfTheNewlyPrintedToken(t *testing.T) {
@@ -90,7 +90,7 @@ func sessionStatus(t *testing.T, base string, cookie *http.Cookie) int {
 // serveRouter serves the real router on the home's database through httptest and returns its base URL.
 func serveRouter(t *testing.T, home string) string {
 	t.Helper()
-	s, err := store.Open(t.Context(), filepath.Join(home, "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(home, "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
