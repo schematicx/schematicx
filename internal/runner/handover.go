@@ -66,7 +66,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		return HandedOver{}, fmt.Errorf("hand over %s: the run's checkout %s is not there", req.Ref, dir)
 	}
 	c, _ := f.config(req.Repo)
-	if err := pointOrigin(ctx, clone, c.URL); err != nil {
+	if err := refresh(ctx, clone, cloneSettings(ctx, c, clone)); err != nil {
 		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
 	}
 	ref := fmt.Sprintf("refs/runs/%d/%s", req.RunID, req.Branch)

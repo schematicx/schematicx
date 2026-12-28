@@ -41,7 +41,7 @@ func isFolderName(s string) bool {
 }
 
 // readyClone is the runner's clone of repo, made first with git clone from the repo's URL when it is not there, with
-// origin set to the URL.
+// origin set to the URL and the name and e-mail commits are made with set as the configured clone gives them now.
 func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 	c, ok := f.config(repo)
 	dir, hasPath := f.ClonePath(repo)
@@ -49,7 +49,7 @@ func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("%w %s", ErrNoClone, repo)
 	}
 	if isClone(dir) {
-		return dir, pointOrigin(ctx, dir, c.URL)
+		return dir, refresh(ctx, dir, cloneSettings(ctx, c, dir))
 	}
 	unlock, err := worktree.LockClone(ctx, dir)
 	if err != nil {
@@ -57,7 +57,7 @@ func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 	}
 	defer unlock()
 	if isClone(dir) {
-		return dir, setOrigin(ctx, dir, c.URL)
+		return dir, setAll(ctx, dir, stale(ctx, dir, cloneSettings(ctx, c, dir)))
 	}
 	if err := makeClone(ctx, c, dir); err != nil {
 		return "", fmt.Errorf("make the clone of %s: %w", c.Repo, err)
@@ -65,9 +65,19 @@ func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 	return dir, nil
 }
 
-// pointOrigin sets clone's origin to url when it names another, as the gateway's address changes with each start.
-func pointOrigin(ctx context.Context, clone, url string) error {
-	if url == "" || originURL(ctx, clone) == url {
+// cloneSettings are what each use of the runner's clone of c sets: origin, as the gateway's address changes with each
+// start, and the identity, which the person may set at c.Path after a run failed for want of one.
+func cloneSettings(ctx context.Context, c Clone, clone string) [][2]string {
+	settings := commitIdentity(ctx, c.Path, clone)
+	if c.URL != "" {
+		settings = append(settings, [2]string{"remote.origin.url", c.URL})
+	}
+	return settings
+}
+
+// refresh sets the settings clone's own config doesn't already hold, under the clone's lock.
+func refresh(ctx context.Context, clone string, settings [][2]string) error {
+	if len(stale(ctx, clone, settings)) == 0 {
 		return nil
 	}
 	unlock, err := worktree.LockClone(ctx, clone)
@@ -75,26 +85,27 @@ func pointOrigin(ctx context.Context, clone, url string) error {
 		return err
 	}
 	defer unlock()
-	return setOrigin(ctx, clone, url)
+	return setAll(ctx, clone, stale(ctx, clone, settings))
 }
 
-// setOrigin is pointOrigin for a caller that holds clone's lock.
-func setOrigin(ctx context.Context, clone, url string) error {
-	if url == "" || originURL(ctx, clone) == url {
-		return nil
+func stale(ctx context.Context, clone string, settings [][2]string) [][2]string {
+	var differ [][2]string
+	for _, setting := range settings {
+		out, err := worktree.Git(ctx, clone, "config", "--local", "--get", setting[0])
+		if err != nil || strings.TrimSpace(out) != setting[1] {
+			differ = append(differ, setting)
+		}
 	}
-	if out, err := worktree.Git(ctx, clone, "remote", "set-url", "origin", url); err != nil {
-		return fmt.Errorf("set the origin of %s: %s", clone, commandoutput.FirstLine(out, err))
+	return differ
+}
+
+func setAll(ctx context.Context, clone string, settings [][2]string) error {
+	for _, setting := range settings {
+		if out, err := worktree.Git(ctx, clone, "config", setting[0], setting[1]); err != nil {
+			return fmt.Errorf("set %s in %s: %s", setting[0], clone, commandoutput.FirstLine(out, err))
+		}
 	}
 	return nil
-}
-
-func originURL(ctx context.Context, clone string) string {
-	out, err := worktree.Git(ctx, clone, "config", "--get", "remote.origin.url")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(out)
 }
 
 func isClone(dir string) bool {
@@ -127,29 +138,38 @@ func makeClone(ctx context.Context, c Clone, dir string) error {
 	if hooks := repoHooksPath(ctx, c.Path); hooks != "" {
 		settings = append(settings, [2]string{"core.hooksPath", hooks})
 	}
-	for _, setting := range append(settings, commitIdentity(ctx, c.Path, into)...) {
-		if out, err := worktree.Git(ctx, into, "config", setting[0], setting[1]); err != nil {
-			return errors.New(commandoutput.FirstLine(out, err))
-		}
+	if err := setAll(ctx, into, append(settings, commitIdentity(ctx, c.Path, into)...)); err != nil {
+		return err
 	}
 	return os.Rename(into, dir)
 }
 
-// commitIdentity is the user.name and user.email the old clone's own settings give, which a person may have set there
-// alone; they are read from its config file, so also when git cannot read the clone.
-func commitIdentity(ctx context.Context, oldClone, newClone string) [][2]string {
+// commitIdentity is the user.name and user.email git commits with at the old clone, global includeIf sections that
+// match its folder included. Its own config file's values win, read with git in dir, a folder that is there, so they
+// also count when git refuses to read the old clone.
+func commitIdentity(ctx context.Context, oldClone, dir string) [][2]string {
 	if oldClone == "" {
 		return nil
 	}
 	var identity [][2]string
 	for _, key := range []string{"user.name", "user.email"} {
-		out, err := worktree.Git(ctx, newClone, "config", "--includes", "--file",
-			filepath.Join(oldClone, ".git", "config"), "--get", key)
-		if value := strings.TrimSpace(out); err == nil && value != "" {
+		value := configValue(ctx, dir, "--includes", "--file", filepath.Join(oldClone, ".git", "config"), "--get", key)
+		if value == "" {
+			value = configValue(ctx, oldClone, "--get", key)
+		}
+		if value != "" {
 			identity = append(identity, [2]string{key, value})
 		}
 	}
 	return identity
+}
+
+func configValue(ctx context.Context, dir string, args ...string) string {
+	out, err := worktree.Git(ctx, dir, append([]string{"config"}, args...)...)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // needIdentity fails, saying what to set, when git's settings name no user.name or user.email to commit with in dir,

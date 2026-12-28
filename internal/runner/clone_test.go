@@ -3,6 +3,7 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -839,6 +840,63 @@ func TestMergeSpawn_FailsNamingWhatToSetWhenGitHasNoNameToCommitWith(t *testing.
 	// Then it fails saying to set user.name and user.email, globally or in the old clone
 	if err == nil || !strings.Contains(err.Error(), "set user.name and user.email with git config --global, or in "+s.old) {
 		t.Errorf("merge error = %v, want one saying to set user.name and user.email globally or in %s", err, s.old)
+	}
+}
+
+func TestMergeSpawn_CommitsAsTheNameAndEmailSetInTheOldCloneAfterAFailedMerge(t *testing.T) {
+	// Given no global or system git settings, a merge that failed because the old clone named nobody to commit as,
+	// and the person then setting a name and e-mail in the old clone
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"config", "--unset", "user.name"}, []string{"config", "--unset", "user.email"})
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	branch, _ := s.pushedSpawnBranch(t)
+	req := runner.MergeRequest{Repo: "o/r", Ref: "G-5", SpawnRunID: 3, Branch: branch, Number: 12, Title: "Spawn"}
+	if _, err := s.f.MergeSpawn(t.Context(), req); err == nil {
+		t.Fatal("the first merge succeeded, want it to fail for want of a name")
+	}
+	gitIn(t, s.old, []string{"config", "user.name", "A Person"}, []string{"config", "user.email", "person@example.com"})
+
+	// When the merge is tried again
+	result, err := s.f.MergeSpawn(t.Context(), req)
+	// Then the merge commit is the person's
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	if got := gitIn(t, s.f.Path("G-5", 0), []string{"log", "-1", "--format=%cn <%ce>", result.Commit}); got !=
+		"A Person <person@example.com>" {
+		t.Errorf("committer = %q, want A Person <person@example.com>", got)
+	}
+}
+
+func TestPrepare_CommitsWithTheNameAndEmailAGlobalIncludeIfGivesTheOldClone(t *testing.T) {
+	// Given global settings with a default e-mail and an includeIf that gives the old clone's folder another, and an
+	// old clone that names nobody itself
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"config", "--unset", "user.name"}, []string{"config", "--unset", "user.email"})
+	settings := t.TempDir()
+	work := filepath.Join(settings, "work.gitconfig")
+	if err := os.WriteFile(work, []byte("[user]\n\tname = Work Person\n\temail = work@example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(settings, "global.gitconfig")
+	content := fmt.Sprintf("[user]\n\tname = Home Person\n\temail = home@example.com\n"+
+		"[includeIf \"gitdir:%s/\"]\n\tpath = %s\n", filepath.ToSlash(s.old), filepath.ToSlash(work))
+	if err := os.WriteFile(global, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	// When the work item's first run prepares its worktree, and a commit is made there
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	gitIn(t, s.f.Path("G-5", 0), []string{"commit", "--quiet", "--allow-empty", "-m", "work"})
+
+	// Then the commit has the e-mail the includeIf gives
+	if got := gitIn(t, s.f.Path("G-5", 0), []string{"log", "-1", "--format=%an <%ae>"}); got !=
+		"Work Person <work@example.com>" {
+		t.Errorf("author = %q, want Work Person <work@example.com>", got)
 	}
 }
 

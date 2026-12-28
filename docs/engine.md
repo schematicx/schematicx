@@ -248,8 +248,9 @@ that answers the engine's GitHub calls. `cmd/schematicx/start.go` makes it with 
 configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from the repo's `github` and never from the
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
-copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A runner reaches the copies with its
-run's key alone, never the gateway's. It serves the configured repos alone: a request for any other is answered 404, without
+copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
+and `git-upload-pack`, needs no key, so any process on the machine can read the configured repos through it; a push
+needs its run's key, and the gateway's own key opens neither. It serves the configured repos alone: a request for any other is answered 404, without
 reaching GitHub, also when a copy of it is there. The key is given to the gateway's git only through its environment, as
 a setting for the repo's place alone, so no other address gets it, a redirect's included; it is written into no copy's
 config. Each fetch of a copy also points its `HEAD` at the branch GitHub's `HEAD` points at, so a new default branch
@@ -259,8 +260,9 @@ The runner works in its own clone of each repo, `<home>/clones/<owner>/<repo>`, 
 the definition editor still pushes from, and its worktrees are under `<home>/checkouts`. The
 clone's origin is the gateway, `http://127.0.0.1:<port>/git/<owner>/<repo>.git`; the port changes with each start, so the
 runner sets origin to the current address before it uses the clone. The clone's fetches prune, so a branch deleted or
-renamed on GitHub is never taken for the work item's. It takes `user.name` and `user.email` from the configured
-clone's own settings when they are set there, so commits are made as the person's clone makes them; without them, git's
+renamed on GitHub is never taken for the work item's. Each time it is used it takes `user.name` and `user.email` as git gives them
+in the configured clone, its own settings first and then the global ones, an `includeIf` that matches that folder
+included, so commits are made as the person's clone makes them, also after they were set there for a retry; without them, git's
 global settings must name both, and a spawn's merge fails with a message that says so. `runner.Work`'s `Fetch` and `DefaultBranch`
 (`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin. A fetch from the
 gateway first brings its copy up to date from GitHub, making the copy when it is missing or was deleted, so a repo the

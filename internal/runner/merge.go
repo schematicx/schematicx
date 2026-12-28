@@ -46,6 +46,10 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 		return MergeResult{}, err
 	}
 	defer unlock()
+	c, _ := f.config(req.Repo)
+	if err := setAll(ctx, clone, stale(ctx, clone, cloneSettings(ctx, c, clone))); err != nil {
+		return MergeResult{}, err
+	}
 	if err := f.needIdentity(ctx, req.Repo, clone); err != nil {
 		return MergeResult{}, err
 	}

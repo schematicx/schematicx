@@ -299,7 +299,8 @@ func servedRepos(cfg config.Config) []string {
 	return served
 }
 
-// gatewayListen is the gateway's address: only this machine may reach it, and it answers only a holder of its key.
+// gatewayListen is the gateway's address: only this machine may reach it. Its API answers only a holder of its key, but
+// a git fetch under gateway.GitPrefix needs no key.
 const gatewayListen = "127.0.0.1:0"
 
 // gitHubGitURL gives the address of a repo on GitHub for git, <root>/<owner>/<repo>.git from its owner/repo and never

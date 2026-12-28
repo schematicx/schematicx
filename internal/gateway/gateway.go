@@ -192,7 +192,7 @@ func (s *Server) Client(baseURL string, httpClient *http.Client) *Client {
 }
 
 // GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
-// <GitPrefix><owner>/<repo>.git/. A runner reaches them with its run's key, never the gateway's.
+// <GitPrefix><owner>/<repo>.git/. A fetch there needs no key; a push needs its run's key, never the gateway's.
 const GitPrefix = "/git/"
 
 // Copies are s's copies of the repos.
