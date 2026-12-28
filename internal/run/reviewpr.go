@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 const reviewPRName = "review_pr"
@@ -204,7 +204,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	}
 	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
-		return refused("review_pr could not reach GitHub: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused("review_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	if pr.Merged {
 		return refused(fmt.Sprintf("review_pr: pull request #%d is merged.", number)), nil
@@ -258,7 +258,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if len(in.Comments) > 0 {
 		diff, err := s.runner.Pulls.CompareDiff(ctx, s.run.Repo, pr.BaseSHA, read)
 		if err != nil {
-			return refused("review_pr could not read the diff from GitHub: " + worktree.FirstLine(err.Error(), err)), nil
+			return refused("review_pr could not read the diff from GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 		}
 		if problems := outsideDiff(in.Comments, diff, read); len(problems) > 0 {
 			return refused("review_pr: " + strings.Join(problems, "; ") + ". Comments go on added or context " +
@@ -287,7 +287,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 				return ToolResult{}, err
 			}
 		}
-		return refused("review_pr could not reach GitHub: " + worktree.FirstLine(err.Error(), err)), nil
+		return refused("review_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	review.ReviewID, review.URL = created.ID, created.URL
 	if err := s.keepReview(ctx, number, ref, review, in.Text); err != nil {
@@ -304,7 +304,7 @@ func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, si
 ) {
 	reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
 	if err != nil {
-		return nil, "review_pr could not check whether your last review reached GitHub: " + worktree.FirstLine(err.Error(), err) +
+		return nil, "review_pr could not check whether your last review reached GitHub: " + commandoutput.FirstLine(err.Error(), err) +
 			"; call review_pr again."
 	}
 	for _, r := range reviews {

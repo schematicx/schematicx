@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -24,7 +25,7 @@ func (f *Folders) PrepareDesignFolder(ctx context.Context, ref string, spawnRunI
 	}
 	out, err := worktree.Git(ctx, dir, "rev-parse", "--git-path", "info/exclude")
 	if err != nil {
-		return fmt.Errorf("could not find info/exclude: %s", worktree.FirstLine(out, err))
+		return fmt.Errorf("could not find info/exclude: %s", commandoutput.FirstLine(out, err))
 	}
 	exclude := strings.TrimSpace(out)
 	if !filepath.IsAbs(exclude) {

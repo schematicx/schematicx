@@ -17,7 +17,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
-	"github.com/schematicx/schematicx/internal/worktree"
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
@@ -291,7 +290,9 @@ type Runner struct {
 	Labels Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
 	Pulls Pulls
-	// Remote pushes the work item's branch for open_pr and push_branch and fetches from origin; nil uses gitremote.Git.
+	// Remote pushes the work item's branch for open_pr and push_branch, fetches from origin and reads its default
+	// branch; with nil, open_pr and push_branch are refused and every fetch and default-branch read fails with
+	// ErrNoRemote.
 	Remote Remote
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
@@ -842,7 +843,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 // claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
 // checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !r.workFolders().OnBranchWithPrefix(ctx, ref, worktree.BranchPrefix(ref)) {
+	if !r.workFolders().OnBranchWithPrefix(ctx, ref, factory.BranchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
@@ -1252,8 +1253,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.Store.SetRunProvider(context.WithoutCancel(ctx), runID, provider, model); err != nil {
 		return "", nil, err
 	}
-	repo, ok := r.repo(w.Repo)
-	if !ok {
+	if _, ok := r.repo(w.Repo); !ok {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
 	if reason := r.turnAgents().Unavailable(provider); reason != "" {
@@ -1289,7 +1289,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return orStopped(runCtx, reason), nil, err
 		}
 	default:
-		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, repo.Path, limit, log); reason != "" ||
+		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, limit, log); reason != "" ||
 			err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
@@ -1432,17 +1432,17 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 }
 
-// addRunWorktree checks the work item w's branch out at its worktree in clone under runCtx, making the branch when no
-// earlier run did and recording it, and returns why it could not. Its error is only a failing store.
-func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, clone string,
-	limit time.Duration, log *slog.Logger,
+// addRunWorktree checks the work item w's branch out at its worktree in its repo's clone under runCtx, making the
+// branch when no earlier run did and recording it, and returns why it could not. Its error is only a failing store.
+func (r *Runner) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, limit time.Duration,
+	log *slog.Logger,
 ) (string, error) {
 	storeCtx := context.WithoutCancel(ctx)
 	branchMade, err := r.Store.BranchMade(storeCtx, runID)
 	if err != nil {
 		return "", err
 	}
-	branch, err := branchOf(runCtx, clone, w, branchMade)
+	branch, err := r.branchOf(runCtx, w, branchMade)
 	if err != nil {
 		log.Error("find branch", "err", err)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
@@ -1703,6 +1703,11 @@ type folders interface {
 	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
 	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)
+	FindBranch(ctx context.Context, repo, ref string) (string, error)
+	WithCloneLock(ctx context.Context, repo string, fn func() error) error
+	OriginHead(ctx context.Context, repo string) (string, error)
+	FirstParentLog(ctx context.Context, repo, ref string) (string, error)
+	CommitDiff(ctx context.Context, repo, commit string) (string, error)
 	MergeSpawn(ctx context.Context, req runner.MergeRequest) (runner.MergeResult, error)
 	PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error
 	SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error
@@ -1722,7 +1727,7 @@ func (r *Runner) newFolders() *runner.Folders {
 	}
 	return &runner.Folders{
 		Home: r.Home, Clones: clones, WorktreeRemoveLimit: r.worktreeRemoveLimit(), Logger: r.Logger,
-		RemoveTree: r.removeTmpTree, Fetch: r.fetchOrigin,
+		RemoveTree: r.removeTmpTree, Fetch: r.fetchOrigin, DefaultBranch: r.remote().DefaultBranch,
 	}
 }
 
@@ -1746,9 +1751,9 @@ func (r *Runner) worktreeRemoveLimit() time.Duration {
 
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
 // else a new name from w's title.
-func branchOf(ctx context.Context, clone string, w factory.WorkItem, branchMade bool) (string, error) {
+func (r *Runner) branchOf(ctx context.Context, w factory.WorkItem, branchMade bool) (string, error) {
 	if branchMade {
-		found, err := worktree.FindBranch(ctx, clone, w.Ref())
+		found, err := r.workFolders().FindBranch(ctx, w.Repo, w.Ref())
 		if err != nil {
 			return "", err
 		}
@@ -1756,7 +1761,7 @@ func branchOf(ctx context.Context, clone string, w factory.WorkItem, branchMade 
 			return found, nil
 		}
 	}
-	return worktree.BranchFor(w.Ref(), w.Title), nil
+	return factory.BranchFor(w.Ref(), w.Title), nil
 }
 
 func (r *Runner) now() time.Time {

@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates the list_issues half of RepoIssueTools of the old engine at 723c29a5.
@@ -88,7 +88,7 @@ func callListIssues(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		}, nil
 	}
 	if err != nil {
-		return ToolResult{Text: "list_issues could not read GitHub: " + worktree.FirstLine(err.Error(), err), IsError: true}, nil
+		return ToolResult{Text: "list_issues could not read GitHub: " + commandoutput.FirstLine(err.Error(), err), IsError: true}, nil
 	}
 	return ToolResult{Text: issueList(s.run.Repo, state, tickets)}, nil
 }

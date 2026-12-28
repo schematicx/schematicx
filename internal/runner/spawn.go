@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -40,7 +41,7 @@ func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequ
 		if !errors.Is(err, worktree.ErrCloneBusy) {
 			f.revertAdd(ctx, f.addition(clone, req, prepared), log)
 		}
-		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: worktree.FirstLine(out, err), Err: err}
+		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: commandoutput.FirstLine(out, err), Err: err}
 	}
 	return prepared, nil
 }
@@ -60,7 +61,7 @@ func spawnSource(ctx context.Context, clone, ref, sourceWorktree string) (string
 	if _, err := os.Stat(sourceWorktree); err == nil {
 		out, err := worktree.Git(ctx, sourceWorktree, "rev-parse", "HEAD")
 		if err != nil {
-			return "", errors.New(worktree.FirstLine(out, err))
+			return "", errors.New(commandoutput.FirstLine(out, err))
 		}
 		return strings.TrimSpace(out), nil
 	}
@@ -73,7 +74,7 @@ func spawnSource(ctx context.Context, clone, ref, sourceWorktree string) (string
 	}
 	out, err := worktree.Git(ctx, clone, "rev-parse", "refs/heads/"+branch)
 	if err != nil {
-		return "", errors.New(worktree.FirstLine(out, err))
+		return "", errors.New(commandoutput.FirstLine(out, err))
 	}
 	return strings.TrimSpace(out), nil
 }

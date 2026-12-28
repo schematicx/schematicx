@@ -19,6 +19,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -290,6 +291,7 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 func restartedRunner(t *testing.T, f fixture) *run.Runner {
 	t.Helper()
 	runner := &run.Runner{
+		Remote:        gitremote.Git{},
 		Store:         f.store,
 		Definition:    f.runner.Definition,
 		Repos:         f.runner.Repos,

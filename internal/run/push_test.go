@@ -1,11 +1,16 @@
 package run_test
 
 import (
+	"io"
+	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 func TestPushBranch_RefusesABranchThatIsNotTheWorkItemsOwnAndSendsNothingToOrigin(t *testing.T) {
@@ -81,5 +86,89 @@ func TestPushBranch_AnswersThePushedCommitWhenOnlyTheUpstreamCannotBeSet(t *test
 	}
 	if got := originBranch(t, f); got != commit {
 		t.Errorf("origin's branch = %s, want %s", got, commit)
+	}
+}
+
+func TestPushBranch_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with an open PR, whose first run made its branch and failed, a runner on the same database with no
+	// Remote, and a claude that commits and calls push_branch in the next run
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	out := filepath.Join(t.TempDir(), "answer")
+	scriptedClaude(t, f.runner, "exit 1", commitScript("/dev/null")+" && tool push_branch '{}' '"+out+"'", "exit 1")
+	runOnce(t, f.runner)
+	s, err := sqlite.Open(t.Context(), f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	bare := &run.Runner{
+		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
+		Pulls: f.runner.Pulls,
+	}
+	serveMCP(t, s, bare)
+	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
+
+	// When the runner with no Remote retries G-1 and runs once
+	if err := bare.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	runOnce(t, bare)
+
+	// Then push_branch is refused naming the missing remote, and origin's refs are unchanged
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "no remote is set up") {
+		t.Errorf("answer = %+v, want a refusal saying no remote is set up", answer)
+	}
+	if after := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)"); after != before {
+		t.Errorf("origin's refs = %q, want them unchanged at %q", after, before)
+	}
+}
+
+func TestOpenPR_ARunnerWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose first run made its branch and failed, a runner on the same database with no Remote, and a
+	// claude that commits and calls open_pr in the next run
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	out := filepath.Join(t.TempDir(), "answer")
+	scriptedClaude(t, f.runner, "exit 1", commitScript("/dev/null")+" && tool open_pr '{}' '"+out+"'", "exit 1")
+	runOnce(t, f.runner)
+	s, err := sqlite.Open(t.Context(), f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	bare := &run.Runner{
+		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
+		Pulls: f.runner.Pulls,
+	}
+	serveMCP(t, s, bare)
+	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
+
+	// When the runner with no Remote retries G-1 and runs once
+	if err := bare.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	runOnce(t, bare)
+
+	// Then open_pr is refused naming the missing remote, origin's refs are unchanged and no pull request is created
+	answer := readToolAnswer(t, out)
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "no remote is set up") {
+		t.Errorf("answer = %+v, want a refusal saying no remote is set up", answer)
+	}
+	if after := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)"); after != before {
+		t.Errorf("origin's refs = %q, want them unchanged at %q", after, before)
+	}
+	gh.mu.Lock()
+	defer gh.mu.Unlock()
+	for _, req := range gh.requests {
+		if req.Method == http.MethodPost {
+			t.Errorf("GitHub got %s %s, want no pull request created", req.Method, req.Path)
+		}
 	}
 }

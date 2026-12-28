@@ -13,7 +13,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // Recreates SpawnTools.spawn, SpawnTools.wait, AgentRuns.startSpawned, AgentRuns.parkOnSpawns, AgentRuns.collect,
@@ -106,7 +105,7 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 		s.runner.spawnBranch(ctx, s.run, box.title))
 	if _, target, _ := s.runner.findStation(s.run.Factory, station); writesCode(target) {
 		text = fmt.Sprintf("Spawned an agent at %s for %q on its own local branch %s, started at your HEAD",
-			stationTitle(station), title, worktree.SpawnBranchFor(ref, station, number))
+			stationTitle(station), title, factory.SpawnBranchFor(ref, station, number))
 	}
 	if queued {
 		text += "; it is queued until a working slot frees"
@@ -286,12 +285,10 @@ func spawnResultsPrompt(results []factory.SpawnResult) string {
 // none yet.
 func (r *Runner) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
 	ref := factory.Ref(sr.Letter, sr.Number)
-	if repo, ok := r.repo(sr.Repo); ok {
-		if found, err := worktree.FindBranch(ctx, repo.Path, ref); err == nil && found != "" {
-			return found
-		}
+	if found, err := r.workFolders().FindBranch(ctx, sr.Repo, ref); err == nil && found != "" {
+		return found
 	}
-	return worktree.BranchFor(ref, title)
+	return factory.BranchFor(ref, title)
 }
 
 // startSpawn moves the queued spawned run runID of the work item ref to running.
@@ -313,7 +310,7 @@ func (r *Runner) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w fa
 		req.SourceSpawnRunID = sp.SpawnedBy.RunID
 	}
 	if writes {
-		req.Branch = worktree.SpawnBranchFor(ref, sp.Station, sp.Number)
+		req.Branch = factory.SpawnBranchFor(ref, sp.Station, sp.Number)
 	}
 	_, err := r.workFolders().Prepare(runCtx, req)
 	if err == nil {

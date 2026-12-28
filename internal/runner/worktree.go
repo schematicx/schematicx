@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -71,6 +72,9 @@ var ErrNoClone = errors.New("no clone of the repo")
 // ErrNoFetch is the error of preparing a new branch with Folders that have no Fetch.
 var ErrNoFetch = errors.New("no fetch from origin is set")
 
+// ErrNoDefaultBranch is the error of preparing a new branch with Folders that have no DefaultBranch.
+var ErrNoDefaultBranch = errors.New("no read of origin's default branch is set")
+
 func (f *Folders) logger() *slog.Logger {
 	if f.Logger == nil {
 		return slog.New(slog.DiscardHandler)
@@ -86,6 +90,16 @@ func (f *Folders) fetch() Fetch {
 		return f.Fetch
 	}
 	return func(context.Context, string) (string, error) { return "", ErrNoFetch }
+}
+
+// DefaultBranch reads the name of the branch origin's HEAD points at for clone.
+type DefaultBranch func(ctx context.Context, clone string) (string, error)
+
+func (f *Folders) defaultBranch() DefaultBranch {
+	if f.DefaultBranch != nil {
+		return f.DefaultBranch
+	}
+	return func(context.Context, string) (string, error) { return "", ErrNoDefaultBranch }
 }
 
 func (f *Folders) runLog(req FolderRequest) *slog.Logger {
@@ -134,15 +148,15 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 	}
 	if err := clearWorktreePath(ctx, clone, worktreeDir, log); err != nil {
 		log.Error("clear worktree path", "err", err)
-		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: worktree.FirstLine("", err), Err: err}
+		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
 	prepared := Prepared{BranchExisted: branchExisted, WorktreeExisted: worktree.Occupied(worktreeDir)}
-	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, f.fetch()); err != nil {
+	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, f.fetch(), f.defaultBranch()); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
 		if !errors.Is(err, worktree.ErrCloneBusy) {
 			f.revertAdd(ctx, f.addition(clone, req, prepared), log)
 		}
-		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: worktree.FirstLine(out, err), Err: err}
+		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: commandoutput.FirstLine(out, err), Err: err}
 	}
 	return prepared, nil
 }

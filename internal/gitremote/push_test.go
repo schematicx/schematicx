@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gitremote"
 )
 
@@ -85,7 +86,7 @@ func TestPush_RefusesABranchThatIsNotTheWorkItemsOwnAndSendsNothing(t *testing.T
 			err := gitremote.Git{}.Push(t.Context(), clone, ref, tt.branch, head)
 
 			// Then the push is refused naming the branch and origin's refs are unchanged
-			var refused *gitremote.NotWorkItemBranchError
+			var refused *factory.NotWorkItemBranchError
 			if !errors.As(err, &refused) || refused.Branch != tt.branch {
 				t.Errorf("Push = %v, want a NotWorkItemBranchError naming %s", err, tt.branch)
 			}
@@ -110,7 +111,7 @@ func TestPush_RejectsANonFastForwardWithGitsMessageAndKeepsOriginsCommit(t *test
 	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, ours)
 
 	// Then the push is rejected with git's message and origin's branch keeps its commit
-	var rejected *gitremote.PushError
+	var rejected *factory.PushError
 	if !errors.As(err, &rejected) || !strings.Contains(rejected.Output, "[rejected]") {
 		t.Errorf("Push = %v, want a PushError with git's [rejected] message", err)
 	}
@@ -237,7 +238,7 @@ func TestPush_GivesAnUpstreamErrorWhenOriginTookTheCommitButTheUpstreamCannotBeS
 	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, head)
 
 	// Then the error is an UpstreamError, and origin's branch is at the commit
-	var upstream *gitremote.UpstreamError
+	var upstream *factory.UpstreamError
 	if !errors.As(err, &upstream) {
 		t.Fatalf("Push = %v, want an *UpstreamError", err)
 	}

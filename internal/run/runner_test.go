@@ -22,6 +22,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/sqlite"
@@ -136,6 +137,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 		runStore = wrap(s)
 	}
 	runner := &run.Runner{
+		Remote:     gitremote.Git{},
 		Store:      runStore,
 		Definition: definition.Fixed(def),
 		Repos:      []config.Repo{{Path: clone, GitHub: "Acme/Widgets"}},
