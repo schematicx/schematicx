@@ -807,6 +807,51 @@ func TestFinish_IsRefusedWhenAnUnpushedCommitIsHiddenByADetachedHead(t *testing.
 	}
 }
 
+func TestFinish_IsRefusedWhenALocalBranchNamedLikeTheRemoteHidesAnUnpushedCommit(t *testing.T) {
+	t.Parallel()
+
+	// Given a claude that commits and pushes, commits again, makes a local branch origin/<branch> at HEAD and finishes
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	pushed, finished := filepath.Join(dir, "push"), filepath.Join(dir, "finish")
+	ran := filepath.Join(dir, "ran")
+	fakeClaudeStream(t, f.runner, "success.jsonl", "if [ ! -e '"+ran+"' ]; then touch '"+ran+"'\n"+
+		commitScript(filepath.Join(dir, "head"))+"\n"+
+		"tool push_branch '{}' '"+pushed+"'\n"+
+		"echo more > more.txt && git add more.txt && git -c user.name=t -c user.email=t commit -q -m more && "+
+		"git branch \"origin/$(git symbolic-ref --short HEAD)\"\n"+
+		`finish '{"summary":"Pushed the fix.","short":"pushed"}' '`+finished+"'\nfi")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the finish is refused, since origin's branch lacks the second commit
+	if answer := readToolAnswer(t, pushed); answer.IsError {
+		t.Fatalf("push_branch answer = %+v, want it pushed", answer)
+	}
+	if answer := readToolAnswer(t, finished); !answer.IsError {
+		t.Errorf("finish answer = %+v, want a refusal", answer)
+	}
+}
+
+func TestPushBranch_PushesWhenALocalBranchNamedLikeTheBaseIsAtHead(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open and a claude that commits a file and makes a local branch origin/main at HEAD
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent calls push_branch
+	answer := pushBranchRun(t, f, commitScript(head)+" && git branch origin/main", "{}")
+
+	// Then origin's branch is at the new commit
+	if commit := readFileTrimmed(t, head); originBranch(t, f) != commit {
+		t.Errorf("origin's %s = %q, want the new commit %s; answer = %+v", branch, originBranch(t, f), commit, answer)
+	}
+}
+
 // watchChanges gives runner fresh Events and returns a func that ends the watch and answers the work items told as
 // changed outside their runs, in order.
 func watchChanges(runner *run.Runner) func() []string {

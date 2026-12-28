@@ -183,9 +183,9 @@ func (f *Folders) Remove(ctx context.Context, repo, ref string, spawnRunID int64
 	f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("work_item", ref))
 }
 
-// RemoveMerged removes the spawned run's worktree from the clone of repo after its branch was merged, for a caller
+// removeMerged removes the spawned run's worktree from the clone of repo after its branch was merged, for a caller
 // that already holds the clone's lock.
-func (f *Folders) RemoveMerged(ctx context.Context, repo, ref string, spawnRunID int64) {
+func (f *Folders) removeMerged(ctx context.Context, repo, ref string, spawnRunID int64) {
 	worktreeDir := f.Path(ref, spawnRunID)
 	clone, ok := f.clone(repo)
 	if !ok {
