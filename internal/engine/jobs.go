@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -88,16 +89,16 @@ func turnStopOf(cause error) *runner.TurnStop {
 	return &runner.TurnStop{Cause: runner.StopAbandoned}
 }
 
-// untaken reports whether a turn waits on a job no runner took, and gives the channel closed when the next job is
-// added.
-func (b *jobBoard) untaken() (bool, <-chan struct{}) {
+// untaken reports whether a turn of one of the runs runIDs waits on a job no runner took, and gives the channel closed
+// when the next job is added.
+func (b *jobBoard) untaken(runIDs []int64) (bool, <-chan struct{}) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.added == nil {
 		b.added = make(chan struct{})
 	}
 	for _, w := range b.waiting {
-		if !w.taken && !w.withdrawn {
+		if !w.taken && !w.withdrawn && slices.Contains(runIDs, w.t.runID) {
 			return true, b.added
 		}
 	}
@@ -246,17 +247,18 @@ func (r *Engine) extendWait() time.Duration {
 	return r.jobLease() / 3
 }
 
-// TakeJob gives holder the oldest job no runner took, waiting for one of a turn of this engine until ctx ends: the
-// job's id and its turn's request, or false when ctx ended first. The holder holds the job for the engine's JobLease
+// TakeJob gives holder the oldest job no runner took of a run holding a place on holder, waiting for one of a turn of
+// this engine until ctx ends: the job's id and its turn's request, or false when ctx ended first. The holder holds the job for the engine's JobLease
 // unless it extends it with ExtendJob. A job no turn waits on any more, as one left from before a restart, is ended
 // instead of given.
 func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.TurnRequest, bool, error) {
 	for {
-		waiting, added := r.jobs.untaken()
+		runIDs := r.runsOn(holder)
+		waiting, added := r.jobs.untaken(runIDs)
 		var job factory.Job
 		if waiting {
 			var err error
-			job, waiting, err = r.Store.TakeJob(context.WithoutCancel(ctx), holder, r.now().Add(r.jobLease()))
+			job, waiting, err = r.Store.TakeJob(context.WithoutCancel(ctx), holder, runIDs, r.now().Add(r.jobLease()))
 			if err != nil {
 				return 0, runner.TurnRequest{}, false, err
 			}

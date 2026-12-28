@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
@@ -114,7 +115,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 ) fixture {
 	t.Helper()
 	f := newFixtureWithoutRunner(t, stationModel, item, wrap)
-	f.stopJobs = runJobs(t, f.engine)
+	f.stopJobs = runJobs(t, f.engine, config.DefaultMaxWorking)
 	return f
 }
 
@@ -635,10 +636,10 @@ func waitFor(t *testing.T, what string, done func() bool) {
 	}
 }
 
-func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *testing.T) {
+func TestRun_RunsAtMostTheRunnersPlacesClaudesAtOnceAndStartsTheNextWhenOneEnds(t *testing.T) {
 	t.Parallel()
 
-	// Given three work items, max_working 2, no tick within the test, and a claude that counts the claudes running
+	// Given three work items, one runner of 2 places, no tick within the test, and a claude that counts the claudes running
 	// beside it on start and waits for a release file
 	f := newFixture(t, "")
 	for issue := 8; issue <= 9; issue++ {
@@ -654,7 +655,7 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 			t.Fatalf("insert work item: %v", err)
 		}
 	}
-	f.engine.MaxWorking = 2
+	f.setPlaces(t, 2)
 	f.engine.Interval = time.Hour
 	dir := t.TempDir()
 	running, counts, release := filepath.Join(dir, "running"), filepath.Join(dir, "counts"), filepath.Join(dir, "release")

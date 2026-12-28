@@ -387,7 +387,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	work := localWork(home, cfg, logger)
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
+		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client,
 		Remote: runner.RepoRemote{Work: work, Remote: gitremote.Git{}}, Trust: trust,
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
@@ -487,7 +487,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
-	local := &runner.Local{Jobs: engine, Work: work, Logger: logger}
+	local := &runner.Local{Jobs: engine, Work: work, Places: cfg.MaxWorking, Logger: logger}
 	tookJobs := make(chan struct{})
 	go func() {
 		defer close(tookJobs)

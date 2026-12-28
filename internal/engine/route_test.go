@@ -246,7 +246,7 @@ func TestRetry_QueuesTheSameAgentAsTheFailedVisit(t *testing.T) {
 func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 	t.Parallel()
 
-	// Given MaxWorking 1, G-1 at a of a factory a → b → end, G-2 admitted after it at a, and a claude that logs when
+	// Given a runner of 1 place, G-1 at a of a factory a → b → end, G-2 admitted after it at a, and a claude that logs when
 	// it starts and when it is about to exit
 	f := newFixture(t, "")
 	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
@@ -262,7 +262,7 @@ func TestRunOnce_ANextStationsRunWaitsForAWorkingSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert G-2: %v", err)
 	}
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	log := filepath.Join(t.TempDir(), "log")
 	logged := "echo start >> '" + log + "'\nfinish_ok\necho end >> '" + log + "'"
 	scriptedClaude(t, f.engine, logged, logged, logged, logged)

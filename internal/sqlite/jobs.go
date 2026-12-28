@@ -20,9 +20,17 @@ func (s *Store) CreateJob(ctx context.Context, runID int64, request []byte, at t
 	return id, nil
 }
 
-// TakeJob gives the oldest untaken job to holder until leaseUntil and returns it, or false when there is none.
-func (s *Store) TakeJob(ctx context.Context, holder string, leaseUntil time.Time) (factory.Job, bool, error) {
-	row, err := New(s.writer).TakeJob(ctx, TakeJobParams{Holder: holder, LeaseUntil: formatLease(leaseUntil)})
+// TakeJob gives the oldest untaken job of one of the runs runIDs to holder until leaseUntil and returns it, or false
+// when there is none.
+func (s *Store) TakeJob(ctx context.Context, holder string, runIDs []int64, leaseUntil time.Time) (factory.Job, bool,
+	error,
+) {
+	if len(runIDs) == 0 {
+		return factory.Job{}, false, nil
+	}
+	row, err := New(s.writer).TakeJob(ctx, TakeJobParams{
+		Holder: holder, LeaseUntil: formatLease(leaseUntil), RunIds: runIDs,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return factory.Job{}, false, nil
 	}
