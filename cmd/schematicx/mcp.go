@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -131,7 +130,7 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 // checkVariableNames refuses a --env or --token-env that is not the name of a set variable, never repeating it.
 func checkVariableNames(opts mcpAddOptions) error {
 	check := func(flagName, value string) error {
-		if _, set := os.LookupEnv(value); !variableName.MatchString(value) || !set {
+		if !variableName.MatchString(value) || !mcpclient.IsSet(value) {
 			return fmt.Errorf("%s is not the name of a set environment variable; give a variable's name there, "+
 				"not its value", flagName)
 		}
