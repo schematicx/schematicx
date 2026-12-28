@@ -16,23 +16,23 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
-type listed []store.WorkItemRun
+type listed []sqlite.WorkItemRun
 
-func (l listed) ListWorkItemsWithRuns(context.Context) ([]store.WorkItemRun, error) { return l, nil }
+func (l listed) ListWorkItemsWithRuns(context.Context) ([]sqlite.WorkItemRun, error) { return l, nil }
 
-func (listed) WorkItemDetail(context.Context, string, int) (store.WorkItemDetail, error) {
-	return store.WorkItemDetail{}, store.ErrNotFound
+func (listed) WorkItemDetail(context.Context, string, int) (sqlite.WorkItemDetail, error) {
+	return sqlite.WorkItemDetail{}, sqlite.ErrNotFound
 }
 
 func (listed) Runs(context.Context, string, int) ([]factory.Run, error) {
-	return nil, store.ErrNotFound
+	return nil, sqlite.ErrNotFound
 }
 
-func (listed) AgentRun(context.Context, string, int, string, int) (store.AgentRun, error) {
-	return store.AgentRun{}, store.ErrNotFound
+func (listed) AgentRun(context.Context, string, int, string, int) (sqlite.AgentRun, error) {
+	return sqlite.AgentRun{}, sqlite.ErrNotFound
 }
 
 func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool, error) {
@@ -49,11 +49,11 @@ func (listed) WorkItemHistory(context.Context, string, int) ([]factory.HistoryEn
 
 func (listed) RunningAgents(context.Context, []int64) (int, error) { return 0, nil }
 
-func item(letter, station string, r *factory.Run, waitFor string) store.WorkItemRun {
-	return store.WorkItemRun{Item: factory.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
+func item(letter, station string, r *factory.Run, waitFor string) sqlite.WorkItemRun {
+	return sqlite.WorkItemRun{Item: factory.WorkItem{Letter: letter, Station: station}, Run: r, WaitFor: waitFor}
 }
 
-func ended(w store.WorkItemRun) store.WorkItemRun {
+func ended(w sqlite.WorkItemRun) sqlite.WorkItemRun {
 	w.Item.Ended = true
 	return w
 }
@@ -102,7 +102,7 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 
 // buildWaitingOnTwoReviews stores G-1 of gizmo whose build waits on its two spawned reviews, both running, and
 // answers the store and the first review's run.
-func buildWaitingOnTwoReviews(t *testing.T) (*store.Store, int64) {
+func buildWaitingOnTwoReviews(t *testing.T) (*sqlite.Store, int64) {
 	t.Helper()
 	s, review, build := buildWithTwoReviews(t)
 	if _, err := s.ParkRunOnSpawns(t.Context(), build); err != nil {
@@ -113,9 +113,9 @@ func buildWaitingOnTwoReviews(t *testing.T) (*store.Store, int64) {
 
 // buildWithTwoReviews stores G-1 of gizmo whose build runs on beside its two spawned reviews, both running, and
 // answers the store, the first review's run and the build's run.
-func buildWithTwoReviews(t *testing.T) (*store.Store, int64, int64) {
+func buildWithTwoReviews(t *testing.T) (*sqlite.Store, int64, int64) {
 	t.Helper()
-	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -156,7 +156,7 @@ func newEntry(t *testing.T, kind string, data any) factory.Entry {
 	return e
 }
 
-func askThePerson(t *testing.T, s *store.Store, runID int64) {
+func askThePerson(t *testing.T, s *sqlite.Store, runID int64) {
 	t.Helper()
 	question := newEntry(t, factory.KindQuestion, factory.QuestionData{Text: "Which label?", At: "2026-12-16T09:00:00Z"})
 	if _, _, err := s.ParkRun(t.Context(), runID, question, "Which label?"); err != nil {
@@ -168,7 +168,7 @@ var gizmo = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 	{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 }})
 
-func callFactoryStatus(t *testing.T, s *store.Store) []oversight.FactoryStatus {
+func callFactoryStatus(t *testing.T, s *sqlite.Store) []oversight.FactoryStatus {
 	t.Helper()
 	tools := oversight.New(s, gizmo, nil, &run.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
@@ -283,7 +283,7 @@ func TestGetWorkItem_ShowsAWorkItemWhoseSpawnedAgentAsksThePersonAsWaiting(t *te
 	}
 }
 
-func getWorkItemState(t *testing.T, s *store.Store) string {
+func getWorkItemState(t *testing.T, s *sqlite.Store) string {
 	t.Helper()
 	tools := oversight.New(s, gizmo, nil, nil, time.Now).For("My laptop", []string{"get_work_item"})
 	result, err := tools.Call(t.Context(), "get_work_item", json.RawMessage(`{"ref":"G-1"}`))

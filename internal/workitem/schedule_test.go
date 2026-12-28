@@ -13,7 +13,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -25,7 +25,7 @@ func at(day, hour, minute int) time.Time {
 
 type scheduleFixture struct {
 	poller *workitem.Poller
-	store  *store.Store
+	store  *sqlite.Store
 	logs   *bytes.Buffer
 	clock  *time.Time
 }
@@ -34,7 +34,7 @@ type scheduleFixture struct {
 // "0 9 * * *" in UTC, limited to repos when any are given.
 func newSchedulePoller(t *testing.T, repos ...string) scheduleFixture {
 	t.Helper()
-	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func newSchedulePoller(t *testing.T, repos ...string) scheduleFixture {
 	return scheduleFixtureOn(s, repos...)
 }
 
-func scheduleFixtureOn(s *store.Store, repos ...string) scheduleFixture {
+func scheduleFixtureOn(s *sqlite.Store, repos ...string) scheduleFixture {
 	var logs bytes.Buffer
 	clock := new(time.Time)
 	def := factory.Definition{Factories: []factory.Factory{{

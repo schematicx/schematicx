@@ -12,7 +12,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // The session the recorded success stream names.
@@ -484,7 +484,7 @@ const (
 func newFixtureWithChangedBuildPrompt(t *testing.T) fixture {
 	t.Helper()
 	var f fixture
-	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
+	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *sqlite.Store) run.Store {
 		return reloadingStore{Store: s, reload: func() {
 			def := *f.runner.Definition.Current()
 			fac := def.Factories[0]

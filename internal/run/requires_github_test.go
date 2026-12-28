@@ -12,7 +12,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // aliceThread is a review threads answer with alice's unanswered thread on made.txt line 1.
@@ -205,7 +205,7 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForTheChecksAnExitRequires(t *testi
 	finishDoneOnce(t, f)
 
 	// When a new runner on a newly opened store of the same database recovers and checks the waits once
-	s, err := store.Open(t.Context(), f.dbPath)
+	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

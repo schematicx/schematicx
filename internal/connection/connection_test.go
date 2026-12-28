@@ -14,7 +14,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/connection"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 var start = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
@@ -58,7 +58,7 @@ func verifierChallenge() string {
 func newService(t *testing.T) fixture {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "schematicx.db")
-	s, err := store.Open(t.Context(), path)
+	s, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

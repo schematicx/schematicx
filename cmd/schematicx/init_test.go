@@ -19,7 +19,7 @@ import (
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 func TestInit_CreatesTheHomeWithConfigDefinitionAndDatabase(t *testing.T) {
@@ -301,7 +301,7 @@ func TestInit_PrintsTheAccessTokenWhoseHashIsStored(t *testing.T) {
 	if token == "" {
 		t.Fatalf("stdout %q holds no token line", stdout)
 	}
-	s, err := store.Open(t.Context(), filepath.Join(home, "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(home, "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -359,7 +359,7 @@ func TestInit_WritesTheAccessTokenNowhereButStdout(t *testing.T) {
 
 func storedTokenHash(t *testing.T, home string) string {
 	t.Helper()
-	s, err := store.Open(t.Context(), filepath.Join(home, "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(home, "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

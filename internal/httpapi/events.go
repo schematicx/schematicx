@@ -7,7 +7,7 @@ import (
 	"net/http"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // eventWire is WorkItemEventWire in web/src/types.ts.
@@ -42,7 +42,7 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 	live, unsubscribe := a.events.Subscribe(factory.Ref(letter, number))
 	defer unsubscribe()
 	d, err := a.store.WorkItemDetail(r.Context(), letter, number)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, sqlite.ErrNotFound) {
 		a.writeError(w, r, http.StatusNotFound, "no such work item")
 		return
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // refusesResume is a fake claude start that, given --resume, exits 1 as claude does for a session it no longer has,
@@ -156,7 +156,7 @@ sed -n 3p '`+stream+`'`))
 // reloadingStore is a run store that calls reload once an EarlierSession lookup finds a session, as a definition reload
 // landing between that lookup and the run's start would.
 type reloadingStore struct {
-	*store.Store
+	*sqlite.Store
 	reload func()
 }
 
@@ -186,7 +186,7 @@ func TestRunOnce_AReturnVisitWhoseStationIsReloadedToFreshStartsAFreshSessionWit
 	// Given G-1 at a context: resume build station whose review sends it back once, and a reload that makes build
 	// context: fresh just after the return visit found its earlier session
 	var f fixture
-	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
+	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *sqlite.Store) run.Store {
 		return reloadingStore{Store: s, reload: func() {
 			f.runner.Definition = definition.Fixed(withBuildContext(*f.runner.Definition.Current(), "fresh"))
 		}}

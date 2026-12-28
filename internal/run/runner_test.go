@@ -24,13 +24,13 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 var now = time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC)
 
 type fixture struct {
-	store  *store.Store
+	store  *sqlite.Store
 	runner *run.Runner
 	clone  string
 	home   string
@@ -80,7 +80,7 @@ func newFixtureWithBody(t *testing.T, stationModel, body string) fixture {
 // place before the MCP server starts, as the server reads the runner's store from its own goroutines.
 func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
 	t.Helper()
-	return newFixtureWithStore(t, "", "The save button has no label.", func(s *store.Store) run.Store {
+	return newFixtureWithStore(t, "", "The save button has no label.", func(s *sqlite.Store) run.Store {
 		fs := &faultStore{Store: s}
 		faults(fs)
 		return fs
@@ -88,7 +88,7 @@ func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
 }
 
 // newFixtureWithStore is newFixtureWithBody with the runner's store made by wrap from the real one; nil uses it as is.
-func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*store.Store) run.Store) fixture {
+func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*sqlite.Store) run.Store) fixture {
 	t.Helper()
 	return newFixtureForItem(t, stationModel, factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
@@ -102,7 +102,7 @@ func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*sto
 }
 
 // newFixtureForItem is newFixtureWithStore with item stored as G-1.
-func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem, wrap func(*store.Store) run.Store,
+func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem, wrap func(*sqlite.Store) run.Store,
 ) fixture {
 	t.Helper()
 	clone := cloneWithOrigin(t)
@@ -111,7 +111,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(t.TempDir(), "schematicx.db")
-	s, err := store.Open(t.Context(), dbPath)
+	s, err := sqlite.Open(t.Context(), dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -160,7 +160,7 @@ func fakeClaudeStream(t *testing.T, runner *run.Runner, name, script string) {
 	fakeClaudeScript(t, runner, script+"\ncat '"+testdataPath(t, name)+"'")
 }
 
-func detail(t *testing.T, s *store.Store) store.WorkItemDetail {
+func detail(t *testing.T, s *sqlite.Store) sqlite.WorkItemDetail {
 	t.Helper()
 	d, err := s.WorkItemDetail(t.Context(), "G", 1)
 	if err != nil {
@@ -424,7 +424,7 @@ func TestRunOnce_SkipsMalformedAndUnknownLinesAndEndsTheRunDone(t *testing.T) {
 	}
 }
 
-func entriesOfKind(t *testing.T, d store.WorkItemDetail, kind string) []map[string]string {
+func entriesOfKind(t *testing.T, d sqlite.WorkItemDetail, kind string) []map[string]string {
 	t.Helper()
 	var out []map[string]string
 	for _, e := range d.Entries {

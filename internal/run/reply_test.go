@@ -11,7 +11,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // resumableClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, then runs onResume
@@ -254,7 +254,7 @@ func TestReply_AnswersNotFoundForAnUnknownAgent(t *testing.T) {
 	err := f.runner.Reply(t.Context(), "G", 1, "implement", 2, "Blue.", nil)
 
 	// Then it answers the store's not-found error
-	if !errors.Is(err, store.ErrNotFound) {
+	if !errors.Is(err, sqlite.ErrNotFound) {
 		t.Errorf("Reply = %v, want ErrNotFound", err)
 	}
 }

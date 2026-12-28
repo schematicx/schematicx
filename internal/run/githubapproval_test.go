@@ -11,7 +11,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // coderabbitLogin is the GitHub login of the outside reviewer coderabbit.
@@ -80,7 +80,7 @@ func TestCheckWaits_ARestartedRunnerEndsAHoldForAnOutsideReviewersApproval(t *te
 	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
 
 	// When a new runner on a newly opened store of the same database recovers and checks the waits once
-	s, err := store.Open(t.Context(), f.dbPath)
+	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

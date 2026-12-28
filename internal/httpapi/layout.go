@@ -9,7 +9,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/layout"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // getLayout handles GET /api/factories/{key}/layout: the factory's stored overview-map layout, or the empty layout
@@ -20,7 +20,7 @@ func (a *api) getLayout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	doc, err := a.store.FactoryLayout(r.Context(), key)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, sqlite.ErrNotFound) {
 		doc = layout.Empty
 	} else if err != nil {
 		a.internalError(w, r, err)

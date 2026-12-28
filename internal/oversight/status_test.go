@@ -12,7 +12,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/oversight"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 type factoryStatusAnswer struct {
@@ -40,9 +40,9 @@ func factoryStatusOf(t *testing.T, s oversight.Store, runner oversight.Runner) f
 var statusAt = time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 
 // startedRuns stores one gizmo work item per started run and answers the store and the runs, in order.
-func startedRuns(t *testing.T, n int) (*store.Store, []int64) {
+func startedRuns(t *testing.T, n int) (*sqlite.Store, []int64) {
 	t.Helper()
-	s, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "schematicx.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestFactoryStatus_CountsASpawnerAndItsSpawnWhileANestedSpawnRuns(t *testing
 }
 
 // spawnerParkedOnAStartedSpawn is G-1 whose run waits on its one started review spawn, and that spawn's run ID.
-func spawnerParkedOnAStartedSpawn(t *testing.T) (*store.Store, int64) {
+func spawnerParkedOnAStartedSpawn(t *testing.T) (*sqlite.Store, int64) {
 	t.Helper()
 	s, runs := startedRuns(t, 1)
 	spawn, _, err := s.SpawnRun(t.Context(), runs[0], "review", "Review it", "Check it.", statusAt)

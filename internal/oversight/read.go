@@ -14,7 +14,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/run"
-	"github.com/schematicx/schematicx/internal/store"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 const listWorkItemsDescription = "List the work items on every floor (factory), newest first, each with its ref, " +
@@ -226,7 +226,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 		return toolError("get_work_item: %q is not a work item ref such as G-12.", in.Ref), nil
 	}
 	d, err := o.workItems.WorkItemDetail(ctx, letter, number)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, sqlite.ErrNotFound) {
 		return toolError("There is no work item %s.", factory.Ref(letter, number)), nil
 	}
 	if err != nil {
@@ -240,7 +240,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 	if err != nil {
 		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
 	}
-	item := store.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR, AskingStation: d.AskingStation}
+	item := sqlite.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR, AskingStation: d.AskingStation}
 	a := workItemAnswer{
 		Ref: d.Item.Ref(), Floor: d.Item.Factory, Repo: d.Item.Repo, Issue: github.IssueNumber(d.Item.Ticket), Title: d.Item.Title,
 		Station: d.Item.Station, State: stateNames[stateOf(item)], Runs: make([]runListed, 0, len(runs)),
@@ -272,7 +272,7 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 
 // pullRequestAndCI reads the PR and the checks on its head from GitHub, telling in the answer when GitHub cannot be
 // read rather than failing.
-func (o *Oversight) pullRequestAndCI(ctx context.Context, repo string, stored store.PullRequest) (*pullRequest,
+func (o *Oversight) pullRequestAndCI(ctx context.Context, repo string, stored sqlite.PullRequest) (*pullRequest,
 	*ciState,
 ) {
 	pr := &pullRequest{Number: stored.Number, URL: stored.URL}
@@ -366,7 +366,7 @@ func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (run.T
 		return toolError("read_run needs a station and an agent number of 1 or more."), nil
 	}
 	agent, err := o.workItems.AgentRun(ctx, letter, number, in.Station, in.Number)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, sqlite.ErrNotFound) {
 		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
 	}
 	if err != nil {
