@@ -329,6 +329,12 @@ a rule of `config.yaml`, `mcp_servers` is written in flow style (`{…}`), or th
 list its tools. `--env` and `--token-env` take names, never values: the value of a variable is never printed, also not
 when a value was given where a name belongs, and of a server that fails only the error is printed, not what it said.
 
+The variables are read where the server is used: `mcp add` and `mcp list` connect with the shell's environment, but
+a running engine's runs use the environment `start` was started with. A variable exported after `start`, such as a
+new token, is unknown to that engine, and a run naming the server fails until the engine is restarted with it set.
+After a successful add, `mcp add` says so on stderr, naming the server's variables. A variable that holds a GitHub
+token, the main one or an identity's, is refused before any variable is read, without saying whether it is set.
+
 `mcp list` prints each server in name order: how it is reached, its `url` or its program and arguments, never a
 variable's value; whether it answers, connecting as `mcp add` does, one server at a time, each within the same time
 limit; and the stations, as `<factory>/<station>`, whose `tools` name it.

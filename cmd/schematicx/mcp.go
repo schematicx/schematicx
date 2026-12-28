@@ -116,6 +116,10 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 	for _, tool := range tools {
 		fmt.Fprintln(stdout, tool)
 	}
+	if names := server.AccessEnv(); len(names) > 0 {
+		fmt.Fprintf(stderr, "a running engine reads %s from the environment it was started with; restart it if it "+
+			"was started without them\n", strings.Join(names, ", "))
+	}
 	return 0
 }
 

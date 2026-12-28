@@ -143,6 +143,24 @@ func TestMCPAdd_AddsAURLServerAndPrintsItsTools(t *testing.T) {
 	}
 }
 
+func TestMCPAdd_TellsThatTheRunningEngineReadsTheVariablesFromItsOwnEnvironment(t *testing.T) {
+	// Given a home, a fake MCP server reached by URL and its token in SENTRY_TOKEN
+	home, _ := mcpHome(t, mcpHomeConfig)
+	url := startFakeMCPServer(t)
+	t.Setenv("SENTRY_TOKEN", fakeToken)
+
+	// When adding it as sentry
+	code, _, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", url, "--token-env", "SENTRY_TOKEN")
+
+	// Then it exits 0, and stderr names SENTRY_TOKEN as read from the engine's environment, needing a restart when new
+	if code != 0 {
+		t.Fatalf("mcp add = %d, stderr %q; want 0", code, stderr)
+	}
+	if !strings.Contains(stderr, "SENTRY_TOKEN") || !strings.Contains(stderr, "restart") {
+		t.Errorf("stderr %q, want a note that a running engine needs SENTRY_TOKEN set when it started", stderr)
+	}
+}
+
 func TestMCPAdd_AddsAProgramServerWithItsEnv(t *testing.T) {
 	// Given a home and AWS_PROFILE set
 	home, configPath := mcpHome(t, mcpHomeConfig)
