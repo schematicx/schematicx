@@ -79,6 +79,26 @@ func TestMCPReloader_KeepsHidingTheVariableOfAServerRemovedSinceItWasRead(t *tes
 	}
 }
 
+func TestMCPReloader_GivesAServerAddedBetweenTheLoadAtStartAndTheReloadersStart(t *testing.T) {
+	// Given config.yaml naming aws, loaded at start, then rewritten to name aws and sentry before the reloader starts
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeText(t, path, awsOnly)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, path, awsAndSentry)
+	r := newMCPReloader(path, cfg.MCPServers, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+
+	// When its servers are read
+	servers := r.Servers()
+
+	// Then they hold sentry
+	if diff := cmp.Diff([]string{"aws", "sentry"}, mcpNames(servers)); diff != "" {
+		t.Errorf("servers (-want +got):\n%s", diff)
+	}
+}
+
 func TestMCPReloader_KeepsTheLastGoodServersAndLogsOnceWhenConfigYAMLDoesNotLoad(t *testing.T) {
 	// Given a reloader of a config.yaml naming aws, and config.yaml edited into something config.Load refuses
 	var logs bytes.Buffer

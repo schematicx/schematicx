@@ -27,12 +27,13 @@ type mcpReloader struct {
 	hidden map[string]bool
 }
 
-// newMCPReloader holds servers, the mcp_servers of the config.yaml at path as loaded at start.
+// newMCPReloader holds servers, the mcp_servers of the config.yaml at path as loaded at start. Its first read loads
+// the file again, as it may have changed since that load.
 func newMCPReloader(path string, servers map[string]config.MCPServer, logger *slog.Logger,
 	namesChanged ...func(names []string),
 ) *mcpReloader {
 	r := &mcpReloader{
-		path: path, logger: logger, namesChanged: namesChanged, stamp: fileStamp(path), servers: servers,
+		path: path, logger: logger, namesChanged: namesChanged, servers: servers,
 		hidden: map[string]bool{},
 	}
 	r.keepHidden()
