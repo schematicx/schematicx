@@ -18,14 +18,13 @@ import (
 )
 
 // remote is an MCP server reached at a URL over the streamable HTTP transport. Its token must never reach an error or
-// a log line, so neither ever carries the URL, a request's headers or an error answer's body.
+// a log line, so neither ever carries the URL, a header or anything else the server sent.
 type remote struct {
 	name   string
 	url    *url.URL
 	token  string
 	log    *slog.Logger
 	client *http.Client
-	redact redactor
 	// closed is closed by close, which cancels every request under way with ErrClosed.
 	closed chan struct{}
 	// renewing is held while a new session is started; a channel rather than a mutex, so waiting for it can end.
@@ -46,11 +45,8 @@ type session struct {
 func newRemote(log *slog.Logger, s Server) (*remote, error) {
 	u, err := url.Parse(s.URL)
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return nil, fmt.Errorf("server %q: the URL does not parse: %w", s.Name, err)
+		// Without the cause, which quotes the URL and so any password in it.
+		return nil, fmt.Errorf("server %q: the URL does not parse", s.Name)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("server %q: the URL is neither http nor https", s.Name)
@@ -65,8 +61,6 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 			return nil, fmt.Errorf("server %q: the variable %q holding its token is not set", s.Name, s.TokenEnv)
 		}
 	}
-	password, _ := u.User.Password()
-	r.redact = newRedactor(r.token, password)
 	return r, nil
 }
 
@@ -109,7 +103,7 @@ func (r *remote) exchange(ctx context.Context, s session, method string, params 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound && s.initialized && s.id != "" {
-		return nil, "", fmt.Errorf("server %q answered %s with %s: %w", r.name, method, r.status(resp), errSessionExpired)
+		return nil, "", fmt.Errorf("server %q answered %s with status %d: %w", r.name, method, resp.StatusCode, errSessionExpired)
 	}
 	if err := r.refused(method, resp); err != nil {
 		return nil, "", err
@@ -119,8 +113,7 @@ func (r *remote) exchange(ctx context.Context, s session, method string, params 
 		return nil, "", fmt.Errorf("read the answer to %s from server %q: %w", method, r.name, err)
 	}
 	if reply.Error != nil {
-		reply.Error.Message = r.redact.redact(reply.Error.Message)
-		return nil, "", fmt.Errorf("%s: %w", method, reply.Error)
+		return nil, "", fmt.Errorf("%s: %w", method, rpcFailure(reply.Error))
 	}
 	return reply.Result, resp.Header.Get("Mcp-Session-Id"), nil
 }
@@ -129,7 +122,7 @@ func (r *remote) initialize(ctx context.Context) error {
 	ctx, cancel := r.bind(ctx)
 	defer cancel()
 	h := &handshaking{remote: r}
-	if err := handshake(ctx, h, r.redact); err != nil {
+	if err := handshake(ctx, h); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -220,7 +213,7 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("server %q: %w", r.name, r.transportError(err))
+		return nil, fmt.Errorf("server %q: %w", r.name, malformed("the request could not be made", err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -235,60 +228,34 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("server %q: %w", r.name, r.transportError(err))
+		return nil, fmt.Errorf("server %q: %w", r.name, malformed("the request failed", err))
 	}
 	return resp, nil
 }
 
-// transportError is err without the *url.Error around it, whose message holds the URL and so any credentials in it,
-// and with the rest of its message redacted, as it may quote what the server sent, such as a redirect's Location.
-func (r *remote) transportError(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		err = urlErr.Err
-	}
-	return redactedError{msg: r.redact.redact(err.Error()), err: err}
-}
-
-// redactedError is err with a redacted message. It unwraps to err, so that errors.Is still sees a cancellation or a
-// time limit; its own message is the only one that reaches an error or a log line.
-type redactedError struct {
-	msg string
-	err error
-}
-
-func (e redactedError) Error() string { return e.msg }
-
-func (e redactedError) Unwrap() error { return e.err }
-
-// refused is an error for a non-2xx answer to method, which is redacted. The body is left out: a server or proxy may
-// echo the request's headers.
-func (r *remote) refused(method string, resp *http.Response) error {
+// refused is an error for a non-2xx answer to what, this client's own words for what it sent. It has the status code
+// only: a server or proxy chooses its reason phrase and may echo the request's headers in its body.
+func (r *remote) refused(what string, resp *http.Response) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}
-	method = r.redact.redact(method)
-	r.log.Warn("mcp server refused a request", "server", r.name, "method", method, "status", resp.StatusCode)
-	return fmt.Errorf("server %q answered %s with %s", r.name, method, r.status(resp))
-}
-
-// status is the answer's status line, redacted, as a server or proxy chooses its reason phrase.
-func (r *remote) status(resp *http.Response) string {
-	return r.redact.redact(resp.Status)
+	r.log.Warn("mcp server refused a request", "server", r.name, "request", what, "status", resp.StatusCode)
+	return fmt.Errorf("server %q answered %s with status %d", r.name, what, resp.StatusCode)
 }
 
 // readResponse reads the JSON-RPC response with id from a JSON body or from a text/event-stream body, answering the
 // server's requests on a stream in s.
 func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64, s session) (rpcMessage, error) {
-	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	contentType := resp.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		return rpcMessage{}, fmt.Errorf("content type: %w", err)
+		return rpcMessage{}, &ServerError{Detail: limitDetail(contentType), what: "the content type does not parse"}
 	}
 	switch mediaType {
 	case "application/json":
 		var msg rpcMessage
 		if err := json.NewDecoder(resp.Body).Decode(&msg); err != nil {
-			return rpcMessage{}, err
+			return rpcMessage{}, malformed("the answer is not JSON-RPC", err)
 		}
 		if got, ok := msg.responseID(); !ok || got != id {
 			return rpcMessage{}, fmt.Errorf("the answer is not the response to request %d", id)
@@ -297,8 +264,7 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 	case "text/event-stream":
 		return r.readEventStream(ctx, resp.Body, id, s)
 	default:
-		// The raw header, as mediaType is lower-cased and so would hide a token from the case-sensitive redactor.
-		return rpcMessage{}, fmt.Errorf("unexpected content type %q", r.redact.redact(resp.Header.Get("Content-Type")))
+		return rpcMessage{}, &ServerError{Detail: limitDetail(contentType), what: "unexpected content type"}
 	}
 }
 
@@ -315,7 +281,7 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 			if len(data) > 0 {
 				var msg rpcMessage
 				if err := json.Unmarshal([]byte(strings.Join(data, "\n")), &msg); err != nil {
-					return rpcMessage{}, err
+					return rpcMessage{}, malformed("an event is not JSON-RPC", err)
 				}
 				if got, ok := msg.responseID(); ok && got == id {
 					return msg, nil
@@ -335,7 +301,7 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 		}
 	}
 	if err := lines.Err(); err != nil {
-		return rpcMessage{}, err
+		return rpcMessage{}, malformed("the event stream could not be read", err)
 	}
 	return rpcMessage{}, fmt.Errorf("the stream ended without the response to request %d", id)
 }
@@ -345,11 +311,11 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 func (r *remote) answer(ctx context.Context, request rpcMessage, s session) {
 	resp, err := r.post(ctx, answer(request), s)
 	if err != nil {
-		r.log.Warn("mcp server: answer its request", "server", r.name, "method", r.redact.redact(request.Method), "error", err)
+		r.log.Warn("mcp server: answer its request", "server", r.name, "error", err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if r.refused(request.Method, resp) == nil {
+	if r.refused("the answer to its request", resp) == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
 	}
 }

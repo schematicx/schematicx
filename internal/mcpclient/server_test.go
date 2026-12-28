@@ -75,12 +75,13 @@ const (
 	modeLeakVersion = "leak-version"
 	// modeLeakMethod, at a tools/call, closes its stdin, sends a request whose method is the value of leakVar and exits.
 	modeLeakMethod = "leak-method"
-	// modeLeakUser writes the value of USER, which every program is given, to stderr on start.
-	modeLeakUser = "leak-user"
 )
 
 // leakVar is the variable whose value the leak mode writes out.
 const leakVar = "MCPCLIENT_TEST_MARKER"
+
+// exitLine is the stderr line the exit mode writes before it exits.
+const exitLine = "the exiting server gives up"
 
 // lastNoisyLine is the stderr line the noisy mode writes after all the others.
 const lastNoisyLine = "the noisy server is done"
@@ -119,9 +120,6 @@ func runTestServer(record, mode string) {
 	}
 	if mode == modeLeak {
 		fmt.Fprintln(os.Stderr, "starting with token", os.Getenv(leakVar))
-	}
-	if mode == modeLeakUser {
-		fmt.Fprintln(os.Stderr, "starting as", os.Getenv("USER"))
 	}
 
 	in := bufio.NewScanner(os.Stdin)
@@ -166,6 +164,7 @@ func runTestServer(record, mode string) {
 			case modeHang, modeChild:
 				continue
 			case modeExit:
+				fmt.Fprintln(os.Stderr, exitLine)
 				os.Exit(3)
 			case modeSlow:
 				time.Sleep(slowDelay)

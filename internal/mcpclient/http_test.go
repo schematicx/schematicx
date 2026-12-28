@@ -374,13 +374,17 @@ func TestConnect_RefusesAServerThatAnswersWithAnotherProtocolVersion(t *testing.
 	// When connecting to it
 	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
 
-	// Then connecting fails naming the server and the version
+	// Then connecting fails naming the server, with the server's version as the detail
 	if err == nil {
 		_ = client.Close()
 		t.Fatal("connect succeeded, want an error")
 	}
-	if !strings.Contains(err.Error(), `"remote"`) || !strings.Contains(err.Error(), "2024-11-05") {
-		t.Errorf("error = %v, want one naming server remote and version 2024-11-05", err)
+	if !strings.Contains(err.Error(), `"remote"`) {
+		t.Errorf("error = %v, want one naming server remote", err)
+	}
+	var serverErr *mcpclient.ServerError
+	if !errors.As(err, &serverErr) || serverErr.Detail != "2024-11-05" {
+		t.Errorf("error = %#v, want a ServerError with the detail 2024-11-05", err)
 	}
 }
 

@@ -345,26 +345,18 @@ func TestConnect_GivesAProgramNoVariableOfAParentWithoutAnyItNeedsToStart(t *tes
 	}
 }
 
-func TestConnect_LogsAProgramsStderrOnAfterALineLongerThanAnyBuffer(t *testing.T) {
+func TestCall_AProgramThatWritesMoreStderrThanAPipeHoldsIsAnswered(t *testing.T) {
 	// Given a program that, when called, writes a very long stderr line and then more than a pipe holds
-	var logged lockedBuffer
-	log := slog.New(slog.NewTextHandler(&logged, nil))
 	server, _ := modeServer(t, "noisy", modeNoisy, "echo")
 	server.CallTimeout = 5 * time.Second
-	client := connect(t, log, server)
+	client := connect(t, discard(), server)
 
-	// When calling echo on it and closing the client
-	_, err := echo(t, client, "noisy", "x")
-	if closeErr := client.Close(); closeErr != nil {
-		t.Fatalf("close: %v", closeErr)
-	}
+	// When calling echo on it
+	answer, err := echo(t, client, "noisy", "x")
 
-	// Then the call is answered, and the log has the program's last stderr line
-	if err != nil {
-		t.Errorf("call: %v", err)
-	}
-	if !strings.Contains(logged.String(), lastNoisyLine) {
-		t.Errorf("the log does not have the line %q", lastNoisyLine)
+	// Then the call is answered
+	if err != nil || answer != "x" {
+		t.Errorf("answer, error = %q, %v, want x", answer, err)
 	}
 }
 
@@ -386,7 +378,7 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-func TestConnect_SendsTheProgramsStderrToTheLogger(t *testing.T) {
+func TestConnect_KeepsTheProgramsStderrOutOfTheLog(t *testing.T) {
 	// Given a logger writing to a buffer
 	var logged lockedBuffer
 	log := slog.New(slog.NewTextHandler(&logged, nil))
@@ -401,9 +393,9 @@ func TestConnect_SendsTheProgramsStderrToTheLogger(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 
-	// Then the logger has the line, with the server's name
-	if got := logged.String(); !strings.Contains(got, "test server starting") || !strings.Contains(got, "server=test") {
-		t.Errorf("log = %q, want the server's stderr line with server=test", got)
+	// Then the log does not have the line
+	if got := logged.String(); strings.Contains(got, "test server starting") {
+		t.Errorf("log = %q, has the server's stderr line", got)
 	}
 }
 

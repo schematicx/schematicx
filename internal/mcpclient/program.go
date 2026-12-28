@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/process"
 )
@@ -28,8 +29,7 @@ type program struct {
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	stdin  io.WriteCloser
-	stderr sync.WaitGroup
-	redact redactor
+	stderr stderrTail
 	// reading is closed when reading stdout has ended.
 	reading chan struct{}
 	// writing is held while a line is written to stdin; a channel rather than a mutex, so waiting for it can end.
@@ -79,49 +79,60 @@ func startProgram(ctx context.Context, log *slog.Logger, s Server) (*program, er
 		cancel()
 		return nil, fmt.Errorf("start server %q: %w", s.Name, err)
 	}
-	var values []string
-	for _, entry := range cmd.Env {
-		_, value, _ := strings.Cut(entry, "=")
-		values = append(values, value)
-	}
 	p := &program{
-		name: s.Name, log: log, cmd: cmd, cancel: cancel, stdin: stdin, redact: newRedactor(values...),
+		name: s.Name, log: log, cmd: cmd, cancel: cancel, stdin: stdin,
+		stderr:  stderrTail{done: make(chan struct{})},
 		reading: make(chan struct{}), writing: make(chan struct{}, 1),
 		pending: map[int64]chan rpcMessage{}, done: make(chan struct{}),
 	}
-	p.stderr.Add(1)
-	go func() {
-		defer p.stderr.Done()
-		p.logStderr(stderr)
-	}()
+	go p.stderr.read(stderr)
 	go p.read(ctx, stdout)
 	return p, nil
 }
 
-// maxStderrLine bounds a logged line of stderr; the rest of a longer line is dropped.
-const maxStderrLine = 16 * 1024
+// stderrTail keeps the last maxDetail bytes of a program's stderr, for the error of a program that stopped. Stderr is
+// never logged: it is the server's own text and may hold anything.
+type stderrTail struct {
+	// done is closed when stderr has ended.
+	done chan struct{}
+	mu   sync.Mutex
+	tail []byte
+}
 
-// logStderr logs each line of stderr, redacted, and reads to its end, so the program never blocks writing to it.
-func (p *program) logStderr(stderr io.Reader) {
-	lines := bufio.NewReaderSize(stderr, maxStderrLine)
+// read reads stderr to its end, so that the program never blocks writing to it.
+func (t *stderrTail) read(stderr io.Reader) {
+	defer close(t.done)
+	buf := make([]byte, 32*1024)
 	for {
-		line, cut, err := lines.ReadLine()
+		n, err := stderr.Read(buf)
+		t.mu.Lock()
+		t.tail = append(t.tail, buf[:n]...)
+		if len(t.tail) > maxDetail {
+			t.tail = append(t.tail[:0], t.tail[len(t.tail)-maxDetail:]...)
+		}
+		t.mu.Unlock()
 		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
-				p.log.Warn("mcp server: read its stderr", "server", p.name, "error", err)
-			}
 			return
-		}
-		if !cut {
-			p.log.Info("mcp server stderr", "server", p.name, "line", p.redact.redact(string(line)))
-			continue
-		}
-		p.log.Info("mcp server stderr", "server", p.name, "line", p.redact.redactCut(string(line)), "cut", true)
-		for cut && err == nil {
-			_, cut, err = lines.ReadLine()
 		}
 	}
 }
+
+// lines is the tail's whole lines, without a first line that may be cut.
+func (t *stderrTail) lines() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tail := string(t.tail)
+	if len(t.tail) == maxDetail {
+		if _, rest, ok := strings.Cut(tail, "\n"); ok {
+			tail = rest
+		}
+	}
+	return strings.TrimRight(strings.ToValidUTF8(tail, ""), "\n")
+}
+
+// stderrGrace is how long a program that closed its stdout is given to end its stderr; a child it started may keep
+// stderr open long after.
+const stderrGrace = time.Second
 
 // read hands each response on stdout to the request waiting for it, until stdout ends. Answers to the program's own
 // requests are given up on when ctx ends.
@@ -134,7 +145,11 @@ func (p *program) read(ctx context.Context, stdout io.Reader) {
 			p.handle(ctx, line)
 		}
 		if err != nil {
-			p.stop(ErrServerStopped)
+			select {
+			case <-p.stderr.done:
+			case <-time.After(stderrGrace):
+			}
+			p.stop(&ServerError{Detail: p.stderr.lines(), what: ErrServerStopped.Error(), cause: ErrServerStopped})
 			return
 		}
 	}
@@ -150,7 +165,7 @@ func (p *program) handle(ctx context.Context, line []byte) {
 		// Answered aside, so that reading stdout goes on while the program is slow to read its stdin.
 		go func() {
 			if err := p.write(ctx, answer(msg)); err != nil {
-				p.log.Warn("mcp server: answer its request", "server", p.name, "method", p.redact.redact(msg.Method), "error", err)
+				p.log.Warn("mcp server: answer its request", "server", p.name, "error", err)
 			}
 		}()
 		return
@@ -158,9 +173,6 @@ func (p *program) handle(ctx context.Context, line []byte) {
 	id, ok := msg.responseID()
 	if !ok {
 		return
-	}
-	if msg.Error != nil {
-		msg.Error.Message = p.redact.redact(msg.Error.Message)
 	}
 	p.mu.Lock()
 	waiting, ok := p.pending[id]
@@ -227,7 +239,7 @@ func (p *program) failed(ctx context.Context, method string, err error) error {
 
 func result(method string, msg rpcMessage) (json.RawMessage, error) {
 	if msg.Error != nil {
-		return nil, fmt.Errorf("%s: %w", method, msg.Error)
+		return nil, fmt.Errorf("%s: %w", method, rpcFailure(msg.Error))
 	}
 	return msg.Result, nil
 }
@@ -242,7 +254,7 @@ func (p *program) end(method string) {
 }
 
 func (p *program) initialize(ctx context.Context) error {
-	return handshake(ctx, p, p.redact)
+	return handshake(ctx, p)
 }
 
 func (p *program) notify(ctx context.Context, method string) error {
@@ -304,7 +316,7 @@ func (p *program) close() error {
 	p.stop(ErrClosed)
 	killErr := process.KillGroup(p.cmd)
 	p.cancel()
-	p.stderr.Wait()
+	<-p.stderr.done
 	<-p.reading
 	err := p.cmd.Wait()
 	var exit *exec.ExitError

@@ -120,9 +120,8 @@ func (conn connection) connect(ctx context.Context) error {
 	return err
 }
 
-// handshake initializes an MCP session through m. The server's protocol version is redacted, as the server may put a
-// secret in it.
-func handshake(ctx context.Context, m messenger, redact redactor) error {
+// handshake initializes an MCP session through m.
+func handshake(ctx context.Context, m messenger) error {
 	params := map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    map[string]any{},
@@ -136,11 +135,13 @@ func handshake(ctx context.Context, m messenger, redact redactor) error {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return fmt.Errorf("initialize: %w", err)
+		return fmt.Errorf("initialize: %w", malformed("the answer is not an initialize result", err))
 	}
 	if result.ProtocolVersion != protocolVersion {
-		version := redact.redact(result.ProtocolVersion)
-		return fmt.Errorf("initialize: the server speaks MCP %q, this client only %q", version, protocolVersion)
+		return fmt.Errorf("initialize: %w", &ServerError{
+			Detail: limitDetail(result.ProtocolVersion),
+			what:   fmt.Sprintf("the server speaks another MCP version than %q", protocolVersion),
+		})
 	}
 	return m.notify(ctx, "notifications/initialized")
 }
@@ -198,7 +199,7 @@ func (conn connection) list(ctx context.Context) ([]Tool, error) {
 			NextCursor string `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw, &page); err != nil {
-			return nil, fmt.Errorf("list the tools of server %q: %w", conn.server.Name, err)
+			return nil, fmt.Errorf("list the tools of server %q: %w", conn.server.Name, malformed("the answer is not a tool list", err))
 		}
 		for _, t := range page.Tools {
 			tools = append(tools, Tool{Server: conn.server.Name, Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
@@ -235,7 +236,7 @@ func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMes
 	}
 	var result Result
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, err)
+		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, malformed("the answer is not a tool result", err))
 	}
 	return result, nil
 }

@@ -243,9 +243,47 @@ func TestConnect_AProgramThatNeverAnswersFailsWithinTheConnectLimit(t *testing.T
 	}
 }
 
+// envMarker is the value of leakVar in the tests that look for it: lines of a value that spans them, such as a key.
+const envMarker = "env-m4rker-first\r\nenv-m4rker-second"
+
+// markers are the parts of envMarker and testToken that no error or log line may hold.
+var markers = []string{"env-m4rker-first", "env-m4rker-second", testToken}
+
+// errorTree is err and every error under it, through Unwrap() error and Unwrap() []error.
+func errorTree(err error) []error {
+	if err == nil {
+		return nil
+	}
+	tree := []error{err}
+	switch e := err.(type) { //nolint:errorlint // walks the tree itself, as errors.Is and errors.As do
+	case interface{ Unwrap() error }:
+		tree = append(tree, errorTree(e.Unwrap())...)
+	case interface{ Unwrap() []error }:
+		for _, child := range e.Unwrap() {
+			tree = append(tree, errorTree(child)...)
+		}
+	}
+	return tree
+}
+
+// checkNoMarker fails t when the message of err or of any error under it, or the log, has a marker in any case.
+func checkNoMarker(t *testing.T, err error, logged string) {
+	t.Helper()
+	for _, marker := range markers {
+		marker = strings.ToLower(marker)
+		for _, e := range errorTree(err) {
+			if strings.Contains(strings.ToLower(e.Error()), marker) {
+				t.Errorf("error %q in the tree of %v has the marker %q", e.Error(), err, marker)
+			}
+		}
+		if strings.Contains(strings.ToLower(logged), marker) {
+			t.Errorf("log = %q, has the marker %q", logged, marker)
+		}
+	}
+}
+
 func TestFailures_NeitherAnErrorNorTheLogHasAnAllowedVariableOrTheToken(t *testing.T) {
-	// Given an allowed variable and a token set to marker values, servers that fail or echo them, and a logger to a buffer
-	const envMarker = "env-m4rker-value"
+	// Given an allowed variable spanning lines and a token, servers that fail or echo them, and a logger to a buffer
 	t.Setenv(leakVar, envMarker)
 	var logged lockedBuffer
 	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -278,53 +316,61 @@ func TestFailures_NeitherAnErrorNorTheLogHasAnAllowedVariableOrTheToken(t *testi
 		t.Fatalf("close: %v", err)
 	}
 
-	// Then every one failed, the echoed values are redacted, and no error or log line has either marker
-	if !strings.Contains(logged.String(), "starting with token [redacted]") {
-		t.Errorf("log = %q, want the leaking server's stderr line, redacted", logged.String())
-	}
+	// Then every one failed, and no error in any tree nor the log has a marker
 	for i, err := range errs {
 		if err == nil {
 			t.Errorf("failure %d: no error", i)
 			continue
 		}
-		for _, marker := range []string{envMarker, testToken} {
-			if strings.Contains(err.Error(), marker) {
-				t.Errorf("error = %v, has the marker %q", err, marker)
-			}
-		}
-	}
-	for _, marker := range []string{envMarker, testToken} {
-		if strings.Contains(logged.String(), marker) {
-			t.Errorf("log = %q, has the marker %q", logged.String(), marker)
-		}
+		checkNoMarker(t, err, logged.String())
 	}
 }
 
-func TestClose_TheLogHasNoValueOfAVariableEveryProgramIsGiven(t *testing.T) {
-	// Given a program given no variables of its own, which writes USER to stderr, and a logger to a buffer
-	const userMarker = "user-m4rker-value"
-	t.Setenv("USER", userMarker)
-	var logged lockedBuffer
-	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	server, _ := modeServer(t, "leaking", modeLeakUser, "echo")
-	client, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{server})
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
+func TestCall_AJSONRPCErrorGivesItsCodeInTheErrorAndItsMessageAsTheDetail(t *testing.T) {
+	// Given a program that answers a call with a JSON-RPC error whose message holds an allowed variable
+	t.Setenv(leakVar, envMarker)
+	leaking, _ := modeServer(t, "leaking", modeLeak, "echo")
+	leaking.Env = []string{leakVar}
+	client := connect(t, discard(), leaking)
 
-	// When the client is closed, after which every stderr line is logged
-	if err := client.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
+	// When calling echo on it
+	_, err := echo(t, client, "leaking", "x")
 
-	// Then the stderr line is logged with the value redacted
-	if !strings.Contains(logged.String(), "starting as [redacted]") || strings.Contains(logged.String(), userMarker) {
-		t.Errorf("log = %q, want the stderr line with USER redacted", logged.String())
+	// Then the error has the code, and its detail the server's message
+	var serverErr *mcpclient.ServerError
+	if !errors.As(err, &serverErr) {
+		t.Fatalf("error = %v, want a ServerError", err)
+	}
+	if !strings.Contains(err.Error(), "-32000") {
+		t.Errorf("error = %v, want one with the code -32000", err)
+	}
+	if want := "bad credentials " + envMarker; serverErr.Code != -32000 || serverErr.Detail != want {
+		t.Errorf("code, detail = %d, %q, want -32000, %q", serverErr.Code, serverErr.Detail, want)
+	}
+}
+
+func TestCall_AProgramThatExitsGivesItsLastStderrLineAsTheDetail(t *testing.T) {
+	// Given a program that writes a line to stderr and exits when it is called
+	exiting, _ := modeServer(t, "exiting", modeExit, "echo")
+	client := connect(t, discard(), exiting)
+
+	// When calling echo on it
+	_, err := echo(t, client, "exiting", "x")
+
+	// Then the error's detail ends with the stderr line, which its message does not have
+	var serverErr *mcpclient.ServerError
+	if !errors.As(err, &serverErr) {
+		t.Fatalf("error = %v, want a ServerError", err)
+	}
+	if !strings.HasSuffix(serverErr.Detail, exitLine) {
+		t.Errorf("detail = %q, want one ending with %q", serverErr.Detail, exitLine)
+	}
+	if strings.Contains(err.Error(), exitLine) {
+		t.Errorf("error = %v, has the stderr line", err)
 	}
 }
 
 func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitialize(t *testing.T) {
-	const envMarker = "env-m4rker-value"
 	leakingVersion, _ := modeServer(t, "leaking", modeLeakVersion, "echo")
 	leakingVersion.Env = []string{leakVar}
 	for _, tt := range []struct {
@@ -354,26 +400,17 @@ func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitializ
 			// When connecting to it
 			client, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{tt.server(t)})
 
-			// Then connecting fails with the value redacted, and no error or log line has either marker in any case
+			// Then connecting fails, and no error in its tree nor the log has a marker in any case
 			if err == nil {
 				_ = client.Close()
 				t.Fatal("connect succeeded, want an error")
 			}
-			if !strings.Contains(err.Error(), "[redacted]") {
-				t.Errorf("error = %v, want one with the value redacted", err)
-			}
-			for _, marker := range []string{envMarker, testToken} {
-				marker = strings.ToLower(marker)
-				if strings.Contains(strings.ToLower(err.Error()), marker) || strings.Contains(strings.ToLower(logged.String()), marker) {
-					t.Errorf("error = %v, log = %q, one has the marker %q in some case", err, logged.String(), marker)
-				}
-			}
+			checkNoMarker(t, err, logged.String())
 		})
 	}
 }
 
 func TestCall_TheLogHasNoSecretAsTheMethodOfARequestOfTheServerItCouldNotAnswer(t *testing.T) {
-	const envMarker = "env-m4rker-value"
 	for _, tt := range []struct {
 		name   string
 		server func(t *testing.T) mcpclient.Server
@@ -403,15 +440,11 @@ func TestCall_TheLogHasNoSecretAsTheMethodOfARequestOfTheServerItCouldNotAnswer(
 				time.Sleep(10 * time.Millisecond)
 			}
 
-			// Then the log line has the method redacted, and no log line has either marker
-			if !strings.Contains(logged.String(), "method=[redacted]") {
-				t.Errorf("log = %q, want a line with the method redacted", logged.String())
+			// Then the failed answer is logged, and the log has no marker
+			if !strings.Contains(logged.String(), "level=WARN") {
+				t.Errorf("log = %q, want a warning about the failed answer", logged.String())
 			}
-			for _, marker := range []string{envMarker, testToken} {
-				if strings.Contains(logged.String(), marker) {
-					t.Errorf("log = %q, has the marker %q", logged.String(), marker)
-				}
-			}
+			checkNoMarker(t, nil, logged.String())
 		})
 	}
 }

@@ -1,11 +1,11 @@
 package mcpclient
 
 import (
-	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"slices"
-	"strings"
+	"unicode/utf8"
 )
 
 // rpcMessage is a JSON-RPC message from a server: a response to one of this client's requests, or a request or
@@ -21,8 +21,6 @@ type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
-
-func (e *rpcError) Error() string { return fmt.Sprintf("JSON-RPC error %d: %s", e.Code, e.Message) }
 
 // responseID is the id of a response; this client numbers its requests, so any other id is no answer to one.
 func (m rpcMessage) responseID() (int64, bool) {
@@ -53,35 +51,54 @@ func answer(request rpcMessage) map[string]any {
 	return reply
 }
 
-const redacted = "[redacted]"
-
-// redactor replaces secret values, those of the variables a server is given and its token, in text a server wrote,
-// so that none reaches an error or a log line.
-type redactor struct {
-	replacer *strings.Replacer
-	longest  int
+// ServerError is a failure in what a server answered or did. Its Error() holds only this package's own words, so that
+// it may be logged; what the server said is kept apart in Detail.
+type ServerError struct {
+	// Code is the JSON-RPC error code the server answered with, or 0.
+	Code int
+	// Detail is the server's own text: a JSON-RPC error's message, the last lines of a stopped program's stderr, or what
+	// a failed request or a malformed answer said. It may hold anything, also a token or a variable's value the server
+	// was given, so check it before showing or logging it. It is at most maxDetail bytes.
+	Detail string
+	what   string
+	// cause is one that code checks for with errors.Is, such as ErrServerStopped or context.DeadlineExceeded, or nil.
+	cause error
 }
 
-func newRedactor(values ...string) redactor {
-	values = slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == "" })
-	// Longest first, so that a value holding another is replaced whole.
-	slices.SortFunc(values, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	var pairs []string
-	r := redactor{}
-	for _, v := range values {
-		pairs = append(pairs, v, redacted)
-		r.longest = max(r.longest, len(v))
+func (e *ServerError) Error() string { return e.what }
+
+func (e *ServerError) Unwrap() error { return e.cause }
+
+// maxDetail bounds a ServerError's Detail.
+const maxDetail = 4 * 1024
+
+func rpcFailure(e *rpcError) *ServerError {
+	return &ServerError{Code: e.Code, Detail: limitDetail(e.Message), what: fmt.Sprintf("JSON-RPC error %d", e.Code)}
+}
+
+// malformed is the error of an answer that could not be read, with what reading it said as the detail.
+func malformed(what string, err error) *ServerError {
+	return &ServerError{Detail: limitDetail(err.Error()), what: what, cause: checkedCause(err)}
+}
+
+// checkedCause is the cause of err that code checks for, or nil; any other is dropped, as its text may be the server's.
+func checkedCause(err error) error {
+	for _, cause := range []error{ErrClosed, errTimedOut, context.DeadlineExceeded, context.Canceled} {
+		if errors.Is(err, cause) {
+			return cause
+		}
 	}
-	r.replacer = strings.NewReplacer(pairs...)
-	return r
+	return nil
 }
 
-func (r redactor) redact(s string) string {
-	return r.replacer.Replace(s)
-}
-
-// redactCut redacts s, the start of a longer text, and drops its tail, where the start of a value cut in two may be.
-func (r redactor) redactCut(s string) string {
-	s = r.redact(s)
-	return s[:len(s)-min(len(s), max(r.longest-1, 0))]
+// limitDetail is at most the last maxDetail bytes of s, starting at a whole character.
+func limitDetail(s string) string {
+	if len(s) <= maxDetail {
+		return s
+	}
+	s = s[len(s)-maxDetail:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
 }
