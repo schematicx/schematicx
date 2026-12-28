@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
-	"github.com/schematicx/schematicx/internal/agentcli"
-	"github.com/schematicx/schematicx/internal/process"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -36,10 +33,11 @@ const maxPRDiffStatBytes = 4 << 10
 const prSummaryNoTools = "You have no tools: do not run commands or read files. Write the description only from the " +
 	"issue, the diff and the diff stat above; when the diff is cut off, use the stat for the files it does not show."
 
+// prSummaryInput's worktree is the main-line worktree of the work item ref.
 type prSummaryInput struct {
-	worktree, base, factory string
-	issue                   int
-	title, body             string
+	ref, worktree, base, factory string
+	issue                        int
+	title, body                  string
 }
 
 // prBodyWithSummary is the description of the PR from in.worktree: claude's summary of the change followed by a line
@@ -68,10 +66,6 @@ func (r *Runner) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 }
 
 func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
-	claude, err := agentcli.ClaudeProgram(r.ClaudeCommand)
-	if err != nil {
-		return "", fmt.Errorf("find claude: %w", err)
-	}
 	diff, err := worktree.Git(ctx, in.worktree, "diff", "origin/"+in.base+"...HEAD")
 	if err != nil {
 		log.Warn("pr summary without the diff", "err", err)
@@ -86,26 +80,13 @@ func (r *Runner) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	if limit == 0 {
 		limit = DefaultPRSummaryLimit
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, claude, "-p", r.prSummaryPrompt(in, diff, stat), "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
-		"--tools", "", "--strict-mcp-config")
-	cmd.Dir = in.worktree
-	cmd.Env = agentcli.WithoutEnv(os.Environ(), r.TokenEnvs...)
-	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = process.DrainDelay
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return "", fmt.Errorf("claude ran past %s: %w", limit, ctx.Err())
-	}
+	out, err := r.turnAgents().Summarize(ctx, runner.SummaryRequest{
+		Ref: in.ref, Prompt: r.prSummaryPrompt(in, diff, stat), TimeLimit: limit,
+	})
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("claude: %w: %s", err, worktree.FirstLine(string(exitErr.Stderr), err))
-		}
-		return "", fmt.Errorf("claude: %w", err)
+		return "", err
 	}
-	summary := strings.TrimSpace(string(out))
+	summary := strings.TrimSpace(out)
 	if summary == "" {
 		return "", errors.New("claude wrote no summary")
 	}

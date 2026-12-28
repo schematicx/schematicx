@@ -8,13 +8,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
-	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 func feedCodex(t *testing.T, lines []string) []parsedEntry {
 	t.Helper()
-	return feedParser(t, agentcli.NewCodexParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
+	return feedParser(t, runner.NewCodexParser(slog.New(slog.NewTextHandler(io.Discard, nil))), lines)
 }
 
 func mcpToolCallStarted(tool, arguments string) string {

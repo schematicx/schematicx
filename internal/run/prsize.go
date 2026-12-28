@@ -1,11 +1,9 @@
 package run
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,7 +11,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/process"
 
 	"github.com/schematicx/schematicx/internal/usage"
 	"github.com/schematicx/schematicx/internal/worktree"
@@ -162,7 +159,7 @@ func (r *Runner) measureRepo(ctx context.Context, repo string, numbers []int, fa
 		if !ok {
 			continue
 		}
-		diff, err := gitLimited(ctx, clone.Path, "-c", "core.quotePath=false", "diff", "-w", "-U0", "-M", "--no-color",
+		diff, err := worktree.GitStdout(ctx, clone.Path, gitMeasureLimit, "-c", "core.quotePath=false", "diff", "-w", "-U0", "-M", "--no-color",
 			"--no-ext-diff", "--no-textconv", squash.MergeCommit+"^", squash.MergeCommit)
 		if err != nil {
 			failed(number, fmt.Errorf("diff %s: %w", squash.MergeCommit, err))
@@ -185,11 +182,11 @@ func (r *Runner) squashCommits(ctx context.Context, repo, clone string) (map[int
 		return nil, err
 	}
 	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
-	if _, err := gitLimited(ctx, clone, "fetch", "--quiet", "origin", refspec); err != nil {
+	if _, err := worktree.GitStdout(ctx, clone, gitMeasureLimit, "fetch", "--quiet", "origin", refspec); err != nil {
 		r.Logger.Warn("fetch the default branch to measure pull requests; measuring with what the clone has",
 			"repo", repo, "branch", branch, "err", err)
 	}
-	history, err := gitLimited(ctx, clone, "log", "--first-parent", "--format=%H%x1f%cI%x1f%s",
+	history, err := worktree.GitStdout(ctx, clone, gitMeasureLimit, "log", "--first-parent", "--format=%H%x1f%cI%x1f%s",
 		"refs/remotes/origin/"+branch)
 	if err != nil {
 		return nil, err
@@ -222,28 +219,11 @@ func (r *Runner) squashCommits(ctx context.Context, repo, clone string) (map[int
 
 // measureBranch is the default branch origin/HEAD points at in clone, else the one GitHub names for repo.
 func (r *Runner) measureBranch(ctx context.Context, repo, clone string) (string, error) {
-	if out, err := gitLimited(ctx, clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
+	if out, err := worktree.GitStdout(ctx, clone, gitMeasureLimit, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		return strings.TrimPrefix(strings.TrimSpace(out), "origin/"), nil
 	}
 	if r.Pulls == nil {
 		return "", errors.New("origin/HEAD is not set and no GitHub client names the default branch")
 	}
 	return r.Pulls.DefaultBranch(ctx, repo)
-}
-
-// gitLimited runs git in dir within gitMeasureLimit and returns its standard output alone, so a warning on standard
-// error never reads as part of a diff or log.
-func gitLimited(ctx context.Context, dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitMeasureLimit)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
-	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = process.DrainDelay
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return string(out), nil
 }

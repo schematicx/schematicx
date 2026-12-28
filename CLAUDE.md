@@ -16,8 +16,8 @@ Conventions for this repo. Agents and people follow them in every change.
 cmd/schematicx/        main: flags, wiring, start
 internal/workitem/     finding new work items, scheduling them and setting their ticket state; the types are in internal/factory
 internal/run/          carrying out agent runs, turns and their end state; the run and entry types are in internal/factory
-internal/runner/       the working folders of agent runs: worktrees, temporary folders and ending what is left in them; knows no station, database or GitHub
-internal/agentcli/     starting the agents' programs (claude, codex) and reading their output
+internal/runner/       the working folders of agent runs (worktrees, temporary folders, ending what is left in them) and starting the agents' programs in them; knows no station, database or GitHub
+internal/agentcli/     the agents' programs' (claude, codex) arguments and output, used by internal/runner to start them
 internal/worktree/     git worktrees and branches of a clone
 internal/process/      process groups killed whole, and killing every process working in a folder
 internal/factory/      what a factory, a station, a work item and a run are; imports nothing from this repo
