@@ -1,0 +1,117 @@
+package runner_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/runner"
+)
+
+// fakeJobs hands out one job of turn req, then answers none, and stores its reports by the job rule: a number at or below the last stored
+// is confirmed, one past the next is refused with the next. Each number in lose is answered confirmed the first time
+// without being stored, as a report that never arrived.
+type fakeJobs struct {
+	req  runner.TurnRequest
+	lose map[int64]bool
+
+	mu      sync.Mutex
+	given   bool
+	last    int64
+	texts   []string
+	end     *runner.TurnEnd
+	refused []int64
+}
+
+func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.given {
+		return 0, runner.TurnRequest{}, false, nil
+	}
+	f.given = true
+	return 1, f.req, true, nil
+}
+
+func (f *fakeJobs) TurnStopped(int64) <-chan struct{} { return nil }
+
+func (f *fakeJobs) ReportJob(_ context.Context, _ string, _, number int64, outputs []runner.Output, _ string,
+	end *runner.TurnEnd,
+) (bool, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.lose[number]:
+		delete(f.lose, number)
+		return false, 0, nil
+	case number <= f.last:
+		return false, 0, nil
+	case number > f.last+1:
+		f.refused = append(f.refused, number)
+		return false, f.last + 1, nil
+	}
+	f.last = number
+	for _, o := range outputs {
+		if o.Kind == runner.Text {
+			f.texts = append(f.texts, o.Text)
+		}
+	}
+	if end != nil {
+		f.end = end
+	}
+	return true, 0, nil
+}
+
+// claudeSaying is the stream-json of a claude turn that says each of texts, one line each, and ends with a result.
+func claudeSaying(texts ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `{"type":"system","subtype":"init","session_id":"%s","tools":["Read"]}`+"\n", claudeSession)
+	for i, text := range texts {
+		fmt.Fprintf(&b, `{"type":"assistant","message":{"id":"msg_%d","content":[{"type":"text","text":"%s"}]},`+
+			`"session_id":"%s"}`+"\n", i, text, claudeSession)
+	}
+	fmt.Fprintf(&b, `{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"%s",`+
+		`"usage":{"input_tokens":1,"output_tokens":1}}`+"\n", claudeSession)
+	return b.String()
+}
+
+func TestLocal_SendsAgainFromTheNumberARefusalExpects(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says five things, and Jobs that lose report 3 the first time, so they
+	// refuse report 4 expecting 3
+	texts := []string{"one", "two", "three", "four", "five"}
+	program, _ := fakeProgram(t, claudeSaying(texts...))
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &fakeJobs{
+		req:  runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		lose: map[int64]bool{3: true},
+	}
+
+	// When the local runner runs until Jobs have no more jobs and its turn has ended
+	if err := (&runner.Local{Jobs: jobs, Work: work}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then report 4 was refused once, and every text is stored once in the order claude said it, with the turn's end
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]int64{4}, jobs.refused); diff != "" {
+		t.Errorf("refused (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(texts, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil || !jobs.end.SawResult || jobs.end.LastMessage != "five" {
+		t.Errorf("end = %+v, want a result with the last message five", jobs.end)
+	}
+}

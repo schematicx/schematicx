@@ -298,6 +298,7 @@ func restartedEngine(t *testing.T, f fixture) *engine.Engine {
 		Now:        f.engine.Now,
 	}
 	serveMCP(t, f.store, eng)
+	restartJobs(t, f, eng)
 	return eng
 }
 

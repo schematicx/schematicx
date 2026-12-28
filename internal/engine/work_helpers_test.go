@@ -1,9 +1,11 @@
 package engine_test
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +21,31 @@ func localWork(home string, logger *slog.Logger, now func() time.Time, clones ..
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
+}
+
+// runJobs runs the runner's Local on eng's Work as the binary does, taking eng's turns as jobs until the test ends or
+// the returned stop is called, which waits for its turns to end.
+func runJobs(t *testing.T, eng *engine.Engine) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	local := &runner.Local{Jobs: eng, Work: workOf(t, eng), Logger: eng.Logger}
+	done := make(chan error, 1)
+	go func() { done <- local.Run(ctx) }()
+	stop = sync.OnceFunc(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run jobs: %v", err)
+		}
+	})
+	t.Cleanup(stop)
+	return stop
+}
+
+// restartJobs stops the runner of f's engine, as a restart ends the process it ran in, and runs one for restarted.
+func restartJobs(t *testing.T, f fixture, restarted *engine.Engine) {
+	t.Helper()
+	f.stopJobs()
+	runJobs(t, restarted)
 }
 
 // localRemote is git reaching origin from the clones and worktrees of work.
