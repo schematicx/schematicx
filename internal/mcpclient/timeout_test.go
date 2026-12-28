@@ -299,3 +299,92 @@ func TestFailures_NeitherAnErrorNorTheLogHasAnAllowedVariableOrTheToken(t *testi
 		}
 	}
 }
+
+func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitialize(t *testing.T) {
+	const envMarker = "env-m4rker-value"
+	leakingVersion, _ := modeServer(t, "leaking", modeLeakVersion, "echo")
+	leakingVersion.Env = []string{leakVar}
+	for _, tt := range []struct {
+		name   string
+		server func(t *testing.T) mcpclient.Server
+	}{
+		{"ProgramVersion", func(*testing.T) mcpclient.Server { return leakingVersion }},
+		{"RemoteVersion", func(t *testing.T) mcpclient.Server {
+			return startHTTPServer(t, &httpServer{version: testToken}, "echo")
+		}},
+		{"RemoteReasonPhrase", func(t *testing.T) mcpclient.Server {
+			return startHTTPServer(t, &httpServer{reason: "bad " + testToken}, "echo")
+		}},
+		{"RemoteContentType", func(t *testing.T) mcpclient.Server {
+			return startHTTPServer(t, &httpServer{contentType: "text/" + testToken}, "echo")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a server that puts a variable's value or the token into its answer to initialize, and a logger to a buffer
+			t.Setenv(leakVar, envMarker)
+			var logged lockedBuffer
+			log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			// When connecting to it
+			client, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{tt.server(t)})
+
+			// Then connecting fails with the value redacted, and no error or log line has either marker
+			if err == nil {
+				_ = client.Close()
+				t.Fatal("connect succeeded, want an error")
+			}
+			if !strings.Contains(err.Error(), "[redacted]") {
+				t.Errorf("error = %v, want one with the value redacted", err)
+			}
+			for _, marker := range []string{envMarker, testToken} {
+				if strings.Contains(err.Error(), marker) || strings.Contains(logged.String(), marker) {
+					t.Errorf("error = %v, log = %q, one has the marker %q", err, logged.String(), marker)
+				}
+			}
+		})
+	}
+}
+
+func TestCall_TheLogHasNoSecretAsTheMethodOfARequestOfTheServerItCouldNotAnswer(t *testing.T) {
+	const envMarker = "env-m4rker-value"
+	for _, tt := range []struct {
+		name   string
+		server func(t *testing.T) mcpclient.Server
+	}{
+		{"Program", func(t *testing.T) mcpclient.Server {
+			s, _ := modeServer(t, "leaking", modeLeakMethod, "echo")
+			s.Env = []string{leakVar}
+			return s
+		}},
+		{"Remote", func(t *testing.T) mcpclient.Server {
+			return startHTTPServer(t, &httpServer{request: testToken}, "echo")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a server that, during a call, sends a request named after a variable's value or the token, whose
+			// answer fails
+			t.Setenv(leakVar, envMarker)
+			var logged lockedBuffer
+			log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			server := tt.server(t)
+			client := connect(t, log, server)
+
+			// When calling echo, and the failed answer is logged
+			_, _ = echo(t, client, server.Name, "x")
+			deadline := time.Now().Add(margin)
+			for !strings.Contains(logged.String(), "level=WARN") && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+
+			// Then the log line has the method redacted, and no log line has either marker
+			if !strings.Contains(logged.String(), "method=[redacted]") {
+				t.Errorf("log = %q, want a line with the method redacted", logged.String())
+			}
+			for _, marker := range []string{envMarker, testToken} {
+				if strings.Contains(logged.String(), marker) {
+					t.Errorf("log = %q, has the marker %q", logged.String(), marker)
+				}
+			}
+		})
+	}
+}

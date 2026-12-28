@@ -31,10 +31,15 @@ type remote struct {
 	// renewing is held while a new session is started; a channel rather than a mutex, so waiting for it can end.
 	renewing chan struct{}
 
-	mu        sync.Mutex
-	nextID    int64
-	sessionID string
-	// initialized is set once initialize has been answered; later requests carry the protocol version.
+	mu      sync.Mutex
+	nextID  int64
+	session session
+}
+
+// session is the state of an MCP session that requests are sent in.
+type session struct {
+	id string
+	// initialized is set once initialize has been answered; later requests carry the protocol version and the id.
 	initialized bool
 }
 
@@ -68,55 +73,88 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 // errSessionExpired is the cause of a 404 to a request carrying a session id: the server no longer knows the session.
 var errSessionExpired = errors.New("its session expired")
 
-// request sends method and reads its response. When the server no longer knows the session, a new one is started
-// and the request sent once more, as the streamable HTTP transport requires.
+func (r *remote) current() session {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.session
+}
+
+// request sends method in the current session and reads its response. When the server no longer knows the session, a
+// new one is started and the request sent once more, as the streamable HTTP transport requires.
 func (r *remote) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	ctx, cancel := r.bind(ctx)
 	defer cancel()
-	result, session, err := r.exchange(ctx, method, params)
+	s := r.current()
+	result, _, err := r.exchange(ctx, s, method, params)
 	if errors.Is(err, errSessionExpired) {
-		if err := r.renew(ctx, session); err != nil {
+		if err := r.renew(ctx, s.id); err != nil {
 			return nil, fmt.Errorf("%s: start a new session with server %q: %w", method, r.name, err)
 		}
-		result, _, err = r.exchange(ctx, method, params)
+		result, _, err = r.exchange(ctx, r.current(), method, params)
 	}
 	return result, err
 }
 
-// exchange sends method once and reads its response, returning the session id the request carried. The lock covers
-// only the session's state, so a request that hangs does not hold up others.
-func (r *remote) exchange(ctx context.Context, method string, params any) (json.RawMessage, string, error) {
+// exchange sends method once in s and reads its response, returning the session id the server answered with. The lock
+// covers only the remote's state, so a request that hangs does not hold up others.
+func (r *remote) exchange(ctx context.Context, s session, method string, params any) (json.RawMessage, string, error) {
 	r.mu.Lock()
 	r.nextID++
 	id := r.nextID
 	r.mu.Unlock()
 	msg := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
-	resp, session, err := r.post(ctx, msg, method != "initialize")
+	resp, err := r.post(ctx, msg, s)
 	if err != nil {
-		return nil, session, fmt.Errorf("%s: %w", method, err)
+		return nil, "", fmt.Errorf("%s: %w", method, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound && session != "" {
-		return nil, session, fmt.Errorf("server %q answered %s with %s: %w", r.name, method, resp.Status, errSessionExpired)
+	if resp.StatusCode == http.StatusNotFound && s.initialized && s.id != "" {
+		return nil, "", fmt.Errorf("server %q answered %s with %s: %w", r.name, method, r.status(resp), errSessionExpired)
 	}
 	if err := r.refused(method, resp); err != nil {
-		return nil, session, err
+		return nil, "", err
 	}
-	reply, err := r.readResponse(ctx, resp, id)
+	reply, err := r.readResponse(ctx, resp, id, s)
 	if err != nil {
-		return nil, session, fmt.Errorf("read the answer to %s from server %q: %w", method, r.name, err)
+		return nil, "", fmt.Errorf("read the answer to %s from server %q: %w", method, r.name, err)
 	}
 	if reply.Error != nil {
 		reply.Error.Message = r.redact.redact(reply.Error.Message)
-		return nil, session, fmt.Errorf("%s: %w", method, reply.Error)
+		return nil, "", fmt.Errorf("%s: %w", method, reply.Error)
 	}
-	if method == "initialize" {
-		r.mu.Lock()
-		r.sessionID = resp.Header.Get("Mcp-Session-Id")
-		r.initialized = true
-		r.mu.Unlock()
+	return reply.Result, resp.Header.Get("Mcp-Session-Id"), nil
+}
+
+func (r *remote) initialize(ctx context.Context) error {
+	ctx, cancel := r.bind(ctx)
+	defer cancel()
+	h := &handshaking{remote: r}
+	if err := handshake(ctx, h, r.redact); err != nil {
+		return err
 	}
-	return reply.Result, session, nil
+	r.mu.Lock()
+	r.session = h.session
+	r.mu.Unlock()
+	return nil
+}
+
+// handshaking is a session being started. Its messages carry its own state, which the remote takes on only once the
+// handshake is done, so that no other request is sent in a session that is not yet initialized.
+type handshaking struct {
+	remote  *remote
+	session session
+}
+
+func (h *handshaking) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	result, id, err := h.remote.exchange(ctx, h.session, method, params)
+	if err == nil && method == "initialize" {
+		h.session = session{id: id, initialized: true}
+	}
+	return result, err
+}
+
+func (h *handshaking) notify(ctx context.Context, method string) error {
+	return h.remote.send(ctx, h.session, method)
 }
 
 // renew starts a new session in place of stale, the one a request was refused for. When another request has already
@@ -129,20 +167,22 @@ func (r *remote) renew(ctx context.Context, stale string) error {
 		return ctx.Err()
 	}
 	defer func() { <-r.renewing }()
-	r.mu.Lock()
-	current := r.sessionID
-	r.mu.Unlock()
-	if current != stale {
+	if r.current().id != stale {
 		return nil
 	}
 	r.log.Info("mcp server: its session expired, starting a new one", "server", r.name)
-	return initialize(ctx, r)
+	return r.initialize(ctx)
 }
 
 func (r *remote) notify(ctx context.Context, method string) error {
 	ctx, cancel := r.bind(ctx)
 	defer cancel()
-	resp, _, err := r.post(ctx, map[string]any{"jsonrpc": "2.0", "method": method}, true)
+	return r.send(ctx, r.current(), method)
+}
+
+// send sends the notification method in s.
+func (r *remote) send(ctx context.Context, s session, method string) error {
+	resp, err := r.post(ctx, map[string]any{"jsonrpc": "2.0", "method": method}, s)
 	if err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -172,38 +212,32 @@ func (r *remote) bind(ctx context.Context) (context.Context, context.CancelFunc)
 	return ctx, func() { cancel(context.Canceled) }
 }
 
-// post sends msg, with the session's id and protocol version when inSession and the session is initialized, and
-// returns the session id it carried.
-func (r *remote) post(ctx context.Context, msg any, inSession bool) (*http.Response, string, error) {
+// post sends msg, with the session's id and protocol version once s is initialized.
+func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, error) {
 	body, err := json.Marshal(msg)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, "", fmt.Errorf("server %q: %w", r.name, unwrapURLError(err))
+		return nil, fmt.Errorf("server %q: %w", r.name, unwrapURLError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if r.token != "" {
 		req.Header.Set("Authorization", "Bearer "+r.token)
 	}
-	r.mu.Lock()
-	initialized, sessionID := r.initialized, r.sessionID
-	r.mu.Unlock()
-	if !initialized || !inSession {
-		sessionID = ""
-	} else {
+	if s.initialized {
 		req.Header.Set("MCP-Protocol-Version", protocolVersion)
-		if sessionID != "" {
-			req.Header.Set("Mcp-Session-Id", sessionID)
+		if s.id != "" {
+			req.Header.Set("Mcp-Session-Id", s.id)
 		}
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, sessionID, fmt.Errorf("server %q: %w", r.name, unwrapURLError(err))
+		return nil, fmt.Errorf("server %q: %w", r.name, unwrapURLError(err))
 	}
-	return resp, sessionID, nil
+	return resp, nil
 }
 
 // unwrapURLError drops the *url.Error around err, whose message holds the URL and so any credentials in it.
@@ -215,17 +249,25 @@ func unwrapURLError(err error) error {
 	return err
 }
 
-// refused is an error for a non-2xx answer. The body is left out: a server or proxy may echo the request's headers.
+// refused is an error for a non-2xx answer to method, which is redacted. The body is left out: a server or proxy may
+// echo the request's headers.
 func (r *remote) refused(method string, resp *http.Response) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
 	}
+	method = r.redact.redact(method)
 	r.log.Warn("mcp server refused a request", "server", r.name, "method", method, "status", resp.StatusCode)
-	return fmt.Errorf("server %q answered %s with %s", r.name, method, resp.Status)
+	return fmt.Errorf("server %q answered %s with %s", r.name, method, r.status(resp))
 }
 
-// readResponse reads the JSON-RPC response with id from a JSON body or from a text/event-stream body.
-func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64) (rpcMessage, error) {
+// status is the answer's status line, redacted, as a server or proxy chooses its reason phrase.
+func (r *remote) status(resp *http.Response) string {
+	return r.redact.redact(resp.Status)
+}
+
+// readResponse reads the JSON-RPC response with id from a JSON body or from a text/event-stream body, answering the
+// server's requests on a stream in s.
+func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64, s session) (rpcMessage, error) {
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil {
 		return rpcMessage{}, fmt.Errorf("content type: %w", err)
@@ -241,15 +283,15 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 		}
 		return msg, nil
 	case "text/event-stream":
-		return r.readEventStream(ctx, resp.Body, id)
+		return r.readEventStream(ctx, resp.Body, id, s)
 	default:
-		return rpcMessage{}, fmt.Errorf("unexpected content type %q", mediaType)
+		return rpcMessage{}, fmt.Errorf("unexpected content type %q", r.redact.redact(mediaType))
 	}
 }
 
 // readEventStream reads events until one carries the response with id. The server's requests on the stream are
 // answered as they come, as it may wait for the answer before it sends the response; its notifications are skipped.
-func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64) (rpcMessage, error) {
+func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, s session) (rpcMessage, error) {
 	lines := bufio.NewScanner(body)
 	lines.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	var data []string
@@ -266,7 +308,7 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64) 
 					return msg, nil
 				}
 				if msg.isRequest() {
-					r.answer(ctx, msg)
+					r.answer(ctx, msg, s)
 				}
 				data = nil
 			}
@@ -285,11 +327,12 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64) 
 	return rpcMessage{}, fmt.Errorf("the stream ended without the response to request %d", id)
 }
 
-// answer posts this client's answer to a server's request; a failure is logged, as the request it came with goes on.
-func (r *remote) answer(ctx context.Context, request rpcMessage) {
-	resp, _, err := r.post(ctx, answer(request), true)
+// answer posts this client's answer to a server's request in s; a failure is logged, as the request it came with goes
+// on.
+func (r *remote) answer(ctx context.Context, request rpcMessage, s session) {
+	resp, err := r.post(ctx, answer(request), s)
 	if err != nil {
-		r.log.Warn("mcp server: answer its request", "server", r.name, "method", request.Method, "error", err)
+		r.log.Warn("mcp server: answer its request", "server", r.name, "method", r.redact.redact(request.Method), "error", err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()

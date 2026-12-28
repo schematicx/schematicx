@@ -70,6 +70,10 @@ const (
 	// modePing pings the client with a string id and a numeric id before answering a tools/call, and answers it
 	// only once both pings are answered with an empty result.
 	modePing = "ping"
+	// modeLeakVersion answers initialize with the value of leakVar as its protocol version.
+	modeLeakVersion = "leak-version"
+	// modeLeakMethod, at a tools/call, closes its stdin, sends a request whose method is the value of leakVar and exits.
+	modeLeakMethod = "leak-method"
 )
 
 // leakVar is the variable whose value the leak mode writes out.
@@ -138,6 +142,14 @@ func runTestServer(record, mode string) {
 			}
 			continue
 		}
+		if msg.Method == "initialize" && mode == modeLeakVersion {
+			result, _ := answer(msg.Method, msg.Params)
+			if initialized, ok := result.(map[string]any); ok {
+				initialized["protocolVersion"] = os.Getenv(leakVar)
+			}
+			encode(out, reply(msg.ID, result, nil))
+			continue
+		}
 		if msg.Method == "tools/call" {
 			switch mode {
 			case modeHang, modeChild:
@@ -153,6 +165,10 @@ func runTestServer(record, mode string) {
 					"code": -32000, "message": "bad credentials " + os.Getenv(leakVar),
 				}})
 				continue
+			case modeLeakMethod:
+				_ = os.Stdin.Close()
+				encode(out, map[string]any{"jsonrpc": "2.0", "id": 1, "method": os.Getenv(leakVar)})
+				os.Exit(0)
 			case modePing:
 				heldCall = msg.ID
 				for _, id := range []string{pingStringID, pingNumberID} {

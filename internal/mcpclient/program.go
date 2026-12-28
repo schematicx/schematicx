@@ -148,7 +148,7 @@ func (p *program) handle(ctx context.Context, line []byte) {
 		// Answered aside, so that reading stdout goes on while the program is slow to read its stdin.
 		go func() {
 			if err := p.write(ctx, answer(msg)); err != nil {
-				p.log.Warn("mcp server: answer its request", "server", p.name, "method", msg.Method, "error", err)
+				p.log.Warn("mcp server: answer its request", "server", p.name, "method", p.redact.redact(msg.Method), "error", err)
 			}
 		}()
 		return
@@ -239,6 +239,10 @@ func (p *program) end(method string) {
 	}
 }
 
+func (p *program) initialize(ctx context.Context) error {
+	return handshake(ctx, p, p.redact)
+}
+
 func (p *program) notify(ctx context.Context, method string) error {
 	p.mu.Lock()
 	stopped := p.stopped
@@ -252,8 +256,9 @@ func (p *program) notify(ctx context.Context, method string) error {
 	return nil
 }
 
-// write writes msg as one line to stdin, giving up when ctx ends. A write given up on goes on until it is done or the
-// program is ended, and holds up later writes until then, so that lines never interleave.
+// write writes msg as one line to stdin, giving up when ctx ends or the program stops, with the reason it stopped. A
+// write given up on goes on until it is done or the program is ended, and holds up later writes until then, so that
+// lines never interleave.
 func (p *program) write(ctx context.Context, msg any) error {
 	line, err := json.Marshal(msg)
 	if err != nil {
@@ -263,6 +268,8 @@ func (p *program) write(ctx context.Context, msg any) error {
 	case p.writing <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-p.done:
+		return p.stopped
 	}
 	written := make(chan error, 1)
 	go func() {
@@ -272,12 +279,20 @@ func (p *program) write(ctx context.Context, msg any) error {
 	}()
 	select {
 	case err := <-written:
-		if err != nil {
+		if err == nil {
+			return nil
+		}
+		// A write fails when the program is ended, after the reason it stopped was set.
+		select {
+		case <-p.done:
+			return p.stopped
+		default:
 			return fmt.Errorf("%w: write to it: %w", ErrServerStopped, err)
 		}
-		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-p.done:
+		return p.stopped
 	}
 }
 
@@ -291,7 +306,8 @@ func (p *program) close() error {
 	<-p.reading
 	err := p.cmd.Wait()
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	// A program that exited by itself before it was killed makes Wait report the cancel.
+	if errors.As(err, &exit) || errors.Is(err, context.Canceled) {
 		err = nil
 	}
 	return errors.Join(killErr, err)

@@ -40,10 +40,17 @@ type connection struct {
 	transport transport
 }
 
-// transport carries JSON-RPC messages to one server, either a started program or a URL.
-type transport interface {
+// messenger carries JSON-RPC messages within one session with a server.
+type messenger interface {
 	request(ctx context.Context, method string, params any) (json.RawMessage, error)
 	notify(ctx context.Context, method string) error
+}
+
+// transport carries JSON-RPC messages to one server, either a started program or a URL.
+type transport interface {
+	messenger
+	// initialize starts the MCP session that later messages are sent in.
+	initialize(ctx context.Context) error
 	close() error
 }
 
@@ -106,20 +113,22 @@ func Connect(ctx context.Context, log *slog.Logger, servers []Server) (*Client, 
 func (conn connection) connect(ctx context.Context) error {
 	ctx, cancel := withLimit(ctx, conn.server.connectTimeout())
 	defer cancel()
-	if err := initialize(ctx, conn.transport); err != nil {
+	if err := conn.transport.initialize(ctx); err != nil {
 		return fmt.Errorf("initialize server %q: %w", conn.server.Name, err)
 	}
 	_, err := conn.list(ctx)
 	return err
 }
 
-func initialize(ctx context.Context, t transport) error {
+// handshake initializes an MCP session through m. The server's protocol version is redacted, as the server may put a
+// secret in it.
+func handshake(ctx context.Context, m messenger, redact redactor) error {
 	params := map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "schematicx", "version": "1"},
 	}
-	raw, err := t.request(ctx, "initialize", params)
+	raw, err := m.request(ctx, "initialize", params)
 	if err != nil {
 		return err
 	}
@@ -130,9 +139,10 @@ func initialize(ctx context.Context, t transport) error {
 		return fmt.Errorf("initialize: %w", err)
 	}
 	if result.ProtocolVersion != protocolVersion {
-		return fmt.Errorf("initialize: the server speaks MCP %q, this client only %q", result.ProtocolVersion, protocolVersion)
+		version := redact.redact(result.ProtocolVersion)
+		return fmt.Errorf("initialize: the server speaks MCP %q, this client only %q", version, protocolVersion)
 	}
-	return t.notify(ctx, "notifications/initialized")
+	return m.notify(ctx, "notifications/initialized")
 }
 
 // Tools returns the allowed tools of every server, in the servers' order, each server's listing within its call

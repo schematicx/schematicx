@@ -46,13 +46,24 @@ type httpServer struct {
 	version string
 	// called, when set, is sent to when a tools/call arrives.
 	called chan struct{}
+	// reason, when set, is the reason phrase of a 401 that answers every request.
+	reason string
+	// contentType, when set, is the content type of every answer to a request.
+	contentType string
+	// request, when set, is the method of a request sent on the event stream of a tools/call before its answer. The
+	// client's answers to it are refused.
+	request string
+	// refuseInitialized is the session whose initialized notification is refused with 503.
+	refuseInitialized string
 
 	mu       sync.Mutex
 	requests []httpRequest
 	// sessions counts the sessions started; the first is testSessionID.
 	sessions int
 	expired  map[string]bool
-	pongs    chan pong
+	// initialized holds the sessions whose initialized notification was accepted; a request in another is refused.
+	initialized map[string]bool
+	pongs       chan pong
 }
 
 type pong struct {
@@ -105,6 +116,10 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", http.StatusNotFound)
 		return
 	}
+	if s.reason != "" {
+		s.answerRaw(w, "HTTP/1.1 401 "+s.reason+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		return
+	}
 	if s.status != 0 {
 		// Echoes the request's headers, as a careless proxy might.
 		http.Error(w, fmt.Sprint(r.Header), s.status)
@@ -115,7 +130,15 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if msg.ID == nil {
-		w.WriteHeader(http.StatusAccepted)
+		s.notified(w, msg.Method, session)
+		return
+	}
+	if msg.Method != "" && msg.Method != "initialize" && session != "" && !s.isInitialized(session) {
+		http.Error(w, "the session is not initialized", http.StatusBadRequest)
+		return
+	}
+	if msg.Method == "" && s.request != "" {
+		http.Error(w, "answers are refused", http.StatusInternalServerError)
 		return
 	}
 	if msg.Method == "" {
@@ -155,6 +178,17 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Mcp-Session-Id", fmt.Sprintf("session-%d", s.sessions))
 		s.mu.Unlock()
 	}
+	if s.request != "" && msg.Method == "tools/call" {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":%q}\n\n", s.request)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", body)
+		return
+	}
+	if s.contentType != "" {
+		w.Header().Set("Content-Type", s.contentType)
+		_, _ = w.Write(body)
+		return
+	}
 	if !s.sse {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
@@ -164,6 +198,40 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprint(w, ": comment\n\n")
 	_, _ = fmt.Fprint(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n\n")
 	_, _ = fmt.Fprintf(w, "id: 1\ndata: %s\n\n", body)
+}
+
+// notified accepts a notification, unless it is the initialized notification of the session to refuse it for.
+func (s *httpServer) notified(w http.ResponseWriter, method, session string) {
+	if method == "notifications/initialized" {
+		if session == s.refuseInitialized {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		s.mu.Lock()
+		if s.initialized == nil {
+			s.initialized = map[string]bool{}
+		}
+		s.initialized[session] = true
+		s.mu.Unlock()
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *httpServer) isInitialized(session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.initialized[session]
+}
+
+// answerRaw writes response as it is on the connection, for an answer net/http would not write.
+func (s *httpServer) answerRaw(w http.ResponseWriter, response string) {
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = conn.Write([]byte(response))
 }
 
 // pingThenAnswer sends both pings on an event stream and answers the call once both pongs came, or the client gave up.
@@ -429,5 +497,30 @@ func TestHTTP_CloseDuringACallFailsTheCallSayingTheClientClosed(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the call did not return after close")
+	}
+}
+
+func TestHTTP_StartsAnotherSessionWhenTheRenewedOnesInitializedNotificationWasRefused(t *testing.T) {
+	// Given a server reached by URL that no longer knows the first session and refuses the second's initialized
+	// notification, and a call that failed for it
+	s := &httpServer{refuseInitialized: "session-2"}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	s.expire(testSessionID)
+	if _, err := echo(t, client, "remote", "first"); err == nil {
+		t.Fatal("the first call succeeded, want it to fail with its renewal")
+	}
+
+	// When calling echo again
+	got, err := echo(t, client, "remote", "hello")
+	// Then the call is answered, sent in a third session
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got != "hello" {
+		t.Errorf("echo = %q, want hello", got)
+	}
+	requests := s.record()
+	if last := requests[len(requests)-1]; last.Method != "tools/call" || last.SessionID != "session-3" {
+		t.Errorf("last request = %+v, want a tools/call in session-3", last)
 	}
 }

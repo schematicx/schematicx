@@ -164,3 +164,36 @@ func TestClose_ACallAfterCloseFailsSayingTheClientClosed(t *testing.T) {
 		t.Errorf("error = %v, want one that is ErrClosed", err)
 	}
 }
+
+func TestClose_DuringAWriteToAProgramThatStoppedReadingFailsTheCallSayingTheClientClosed(t *testing.T) {
+	// Given a call to a program that stops reading its input, with a text larger than a pipe holds
+	deaf, record := modeServer(t, "deaf", modeDeaf, "echo")
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{deaf})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	calls := make(chan error, 1)
+	go func() {
+		_, err := echo(t, client, "deaf", strings.Repeat("x", 1024*1024))
+		calls <- err
+	}()
+	waitFor(t, "the program to stop reading", func() bool {
+		raw, err := os.ReadFile(record)
+		return err == nil && bytes.Count(raw, []byte(`"cursor"`)) == 2
+	})
+
+	// When closing the client
+	if err := client.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+
+	// Then the call fails saying the client closed
+	select {
+	case err := <-calls:
+		if !errors.Is(err, mcpclient.ErrClosed) {
+			t.Errorf("call error = %v, want one that is ErrClosed", err)
+		}
+	case <-time.After(exitWait):
+		t.Fatalf("the call did not return within %v", exitWait)
+	}
+}
