@@ -32,15 +32,12 @@ func TestCodexArgs_ResumesTheThreadBeforeTheStdinPrompt(t *testing.T) {
 	}
 }
 
-func TestWithoutTokens_LeavesOutGitHubsTokenVariablesAndTheNamedOnes(t *testing.T) {
-	// Given an environment with GitHub's token variables, an identity's token and an unrelated variable
-	env := []string{
-		"GITHUB_TOKEN=a", "GH_TOKEN=b", "GITHUB_ENTERPRISE_TOKEN=c", "GH_ENTERPRISE_TOKEN=d", "ALTAIR_CREDENTIAL=e",
-		"LANG=C",
-	}
+func TestWithoutEnv_LeavesOutOnlyTheNamedVariables(t *testing.T) {
+	// Given an environment with GitHub's token variable, an identity's token and an unrelated variable
+	env := []string{"GITHUB_TOKEN=a", "ALTAIR_CREDENTIAL=e", "LANG=C"}
 
-	// When leaving out the tokens and ALTAIR_CREDENTIAL
-	got := agentcli.WithoutTokens(env, "ALTAIR_CREDENTIAL")
+	// When leaving out GITHUB_TOKEN and ALTAIR_CREDENTIAL
+	got := agentcli.WithoutEnv(env, "GITHUB_TOKEN", "ALTAIR_CREDENTIAL")
 
 	// Then only the unrelated variable is left
 	if diff := cmp.Diff([]string{"LANG=C"}, got); diff != "" {

@@ -186,7 +186,9 @@ The token never appears in a log, a history entry or an error, even when an answ
 
 An agent never gets an identity's token, as the engine posts for it: every identity's `token_env` variable is taken
 out of the environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not,
-and of the claude that writes a pull request's summary. The main token's variable, `GITHUB_TOKEN`, is not taken out.
+and of the claude that writes a pull request's summary. The variables GitHub's tools read the main token from,
+`GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `GH_ENTERPRISE_TOKEN`, are taken out of them too: the
+gateway names these variables to the runner, and pushes go through the gateway's git.
 
 A station with `posts_as: altair` posts its `comment_pr` comments and `review_pr` reviews with altair's token, and `answer_thread` replies in
 and resolves review threads with it too, telling its own earlier answer by altair's login. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"sync/atomic"
@@ -224,5 +225,44 @@ func TestGateway_AnswersAWriteThatNeverReachedGitHubAsUnreachableNotAsAnUnknownO
 	var unreachable *url.Error
 	if errors.As(err, &unknown) || !errors.As(err, &unreachable) {
 		t.Errorf("MergePullRequest = %v, want a *url.Error that is no *gateway.OutcomeUnknownError", err)
+	}
+}
+
+// sentBeforeWroteRequest is a transport that, like HTTP/2's, has GitHub get the whole request on a connection and then
+// loses the answer before it reports the write done.
+type sentBeforeWroteRequest struct {
+	github http.Handler
+}
+
+func (s sentBeforeWroteRequest) RoundTrip(req *http.Request) (*http.Response, error) {
+	if trace := httptrace.ContextClientTrace(req.Context()); trace != nil && trace.GotConn != nil {
+		trace.GotConn(httptrace.GotConnInfo{})
+	}
+	s.github.ServeHTTP(httptest.NewRecorder(), req)
+	return nil, errors.New("connection lost")
+}
+
+func TestGateway_AnswersAWriteGitHubGotBeforeItsWriteWasReportedAsAnUnknownOutcome(t *testing.T) {
+	// Given a gateway in front of a GitHub that merges, over a transport that loses the answer after a connection was had
+	// and before it reports the request written
+	var requests atomic.Int32
+	merges := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"sha":"merged"}`))
+	})
+	direct := &github.Client{
+		BaseURL: "http://github.invalid", HTTP: &http.Client{Transport: sentBeforeWroteRequest{github: merges}},
+		Tokens: envToken{token: "ghp_secret_token_1234"},
+	}
+	client := throughGateway(t, direct, io.Discard)
+
+	// When merging through the gateway
+	_, err := client.MergePullRequest(t.Context(), "acme/widgets", 5, "abc")
+
+	// Then the outcome is unknown, and GitHub got the merge once
+	var unknown *gateway.OutcomeUnknownError
+	if !errors.As(err, &unknown) || requests.Load() != 1 {
+		t.Errorf("MergePullRequest = %v after %d requests to GitHub, want *gateway.OutcomeUnknownError and 1 request",
+			err, requests.Load())
 	}
 }

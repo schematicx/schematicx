@@ -194,17 +194,6 @@ func (l *laterTrust) IsOwnComment(author, body string) bool {
 	return l.trust.Load().IsOwnComment(author, body)
 }
 
-// identityTokenEnvs are the token_env names of cfg's identities.
-func identityTokenEnvs(cfg config.Config) []string {
-	var names []string
-	for _, identity := range cfg.Identities {
-		if identity.TokenEnv != "" {
-			names = append(names, identity.TokenEnv)
-		}
-	}
-	return names
-}
-
 // identityClients are client as each identity the gateway holds a token for.
 func identityClients(client *gateway.Client, names []string) map[string]*gateway.Client {
 	clients := make(map[string]*gateway.Client, len(names))
@@ -594,14 +583,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 }
 
 // localWork is the runner's Work on this machine: the clones of cfg's repos, worktrees and temporary folders under
-// home, and origin reached by the gateway's git. No agent's program gets the identities' tokens.
+// home, and origin reached by the gateway's git. No agent's program gets the gateway's tokens.
 func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
 		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
 	}
 	return &runner.Work{
-		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand, HiddenEnvs: identityTokenEnvs(cfg),
+		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand, HiddenEnvs: gateway.TokenEnvs(cfg.Identities),
 		Logger: logger, Now: time.Now,
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,

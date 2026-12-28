@@ -136,3 +136,16 @@ func (s *Server) identityLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) keptIdentityLogin(w http.ResponseWriter, r *http.Request) {
 	s.answerValue(w, "kept identity login", loginWire{Login: s.githubOf(r).KeptIdentityLogin(r.Context())})
 }
+
+// TokenEnvs are the environment variables the gateway may read a token from, which no other program may get: those
+// GitHub's tools read the main token from, and identities' token_env, sorted.
+func TokenEnvs(identities map[string]config.Identity) []string {
+	envs := []string{"GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"}
+	for _, identity := range identities {
+		if identity.TokenEnv != "" && !slices.Contains(envs, identity.TokenEnv) {
+			envs = append(envs, identity.TokenEnv)
+		}
+	}
+	slices.Sort(envs)
+	return envs
+}

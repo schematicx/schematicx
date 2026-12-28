@@ -55,9 +55,9 @@ func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
 
 func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t *testing.T) {
 	// Given code reading GITHUB_TOKEN, GH_TOKEN under an aliased import, a variable not named as the program's own, one
-	// named at run time, the whole environment, the environment without only some token variables and a reader kept as
-	// a value, beside reads of the program's own variables, of the environment without the tokens and the hidden
-	// variables, inside the gateway, in the MCP client's reads of its servers' variables and in a test, and the MCP
+	// named at run time, the whole environment, the environment without other or part of the hidden variables and a
+	// reader kept as a value, beside reads of the program's own variables, of the environment without all the hidden
+	// variables, alone or with others, inside the gateway, in the MCP client's reads of its servers' variables and in a test, and the MCP
 	// client reading GITHUB_TOKEN or a variable named at run time elsewhere
 	root := t.TempDir()
 	writeSource(t, root, "internal/engine/token.go",
@@ -69,10 +69,12 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 	writeSource(t, root, "internal/runner/all.go",
 		"package runner\nimport \"syscall\"\nfunc f() []string { return syscall.Environ() }\n")
 	writeSource(t, root, "internal/runner/hidden.go",
-		"package runner\nimport \"os\"\nfunc f() []string { return agentcli.WithoutTokens(os.Environ(), a.HiddenEnvs...) }\n"+
+		"package runner\nimport \"os\"\nfunc f() []string { return agentcli.WithoutEnv(os.Environ(), a.HiddenEnvs...) }\n"+
 			"func g() []string { return os.Environ() }\n"+
-			"func h() []string { return agentcli.WithoutTokens(os.Environ(), \"TMPDIR\") }\n"+
-			"func i() []string { return agentcli.WithoutEnv(os.Environ(), \"GH_TOKEN\", a.HiddenEnvs...) }\n")
+			"func h() []string { return agentcli.WithoutEnv(os.Environ(), \"TMPDIR\") }\n"+
+			"func i() []string { return agentcli.WithoutEnv(os.Environ(), a.HiddenEnvs[:0]...) }\n"+
+			"func j() []string { return agentcli.WithoutEnv(os.Environ(), append([]string{\"TMPDIR\"}, a.HiddenEnvs...)...) }\n"+
+			"func k() []string { return agentcli.WithoutEnv(os.Environ(), append(a.HiddenEnvs[:0], \"TMPDIR\")...) }\n")
 	writeSource(t, root, "internal/engine/value.go",
 		"package engine\nimport \"os\"\nvar read = os.Getenv\n")
 	writeSource(t, root, "cmd/schematicx/home.go",
@@ -110,6 +112,7 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 		"internal/runner/hidden.go:4: os.Environ",
 		"internal/runner/hidden.go:5: os.Environ",
 		"internal/runner/hidden.go:6: os.Environ",
+		"internal/runner/hidden.go:8: os.Environ",
 	}
 	if diff := cmp.Diff(want, violations); diff != "" {
 		t.Errorf("violations (-want +got):\n%s", diff)
@@ -218,7 +221,7 @@ type envRead struct {
 }
 
 // envReadsOf are file's environment reads that may read a token: a token's variable, one named at run time, the whole
-// environment other than as the first argument of WithoutTokens given the variables hidden from agents, which leaves
+// environment other than as the first argument of WithoutEnv given the variables hidden from agents, which leaves
 // out the main token's and the identities' variables, or a reader kept as a value. A variable named at run time is allowed in the functions named allowed.
 func envReadsOf(file *ast.File, constants map[string]string, allowed []string) []envRead {
 	var allowedFuncs []*ast.FuncDecl
@@ -297,24 +300,31 @@ func envReadsOf(file *ast.File, constants map[string]string, allowed []string) [
 	return reads
 }
 
-// leavesOutTokens is whether call is WithoutTokens given HiddenEnvs, the identities' token variables, among its names.
+// leavesOutTokens is whether call is WithoutEnv given all of HiddenEnvs, which gateway.TokenEnvs fills, as its names:
+// expanded itself or appended in full to other names.
 func leavesOutTokens(call *ast.CallExpr) bool {
-	if nameOf(call.Fun) != "WithoutTokens" || len(call.Args) < 2 {
+	if nameOf(call.Fun) != "WithoutEnv" || len(call.Args) != 2 || !call.Ellipsis.IsValid() {
 		return false
 	}
-	hidden := false
-	for _, arg := range call.Args[1:] {
-		ast.Inspect(arg, func(n ast.Node) bool {
-			if expr, ok := n.(ast.Expr); ok && nameOf(expr) == "HiddenEnvs" {
-				hidden = true
-			}
-			return !hidden
-		})
+	names := ast.Unparen(call.Args[1])
+	if isHiddenEnvs(names) {
+		return true
 	}
-	return hidden
+	appended, ok := names.(*ast.CallExpr)
+	return ok && nameOf(appended.Fun) == "append" && appended.Ellipsis.IsValid() && len(appended.Args) >= 2 &&
+		isHiddenEnvs(appended.Args[len(appended.Args)-1])
 }
 
-// nameOf is the name expr ends in, such as WithoutTokens of agentcli.WithoutTokens, or "" when it is no name.
+// isHiddenEnvs is whether expr is a field or variable named HiddenEnvs itself, not a part of it.
+func isHiddenEnvs(expr ast.Expr) bool {
+	switch expr := ast.Unparen(expr).(type) {
+	case *ast.Ident, *ast.SelectorExpr:
+		return nameOf(expr) == "HiddenEnvs"
+	}
+	return false
+}
+
+// nameOf is the name expr ends in, such as WithoutEnv of agentcli.WithoutEnv, or "" when it is no name.
 func nameOf(expr ast.Expr) string {
 	switch expr := ast.Unparen(expr).(type) {
 	case *ast.Ident:

@@ -435,3 +435,20 @@ func TestGateway_AnswersAnIdentitysFailingTokenSourceNamingTheVariableOrTheProgr
 		})
 	}
 }
+
+func TestTokenEnvs_AreGitHubsTokenVariablesAndEachIdentitysTokenEnv(t *testing.T) {
+	// Given an identity reading its token from ALTAIR_CREDENTIAL and one running a token_command
+	identities := map[string]config.Identity{
+		"altair": {TokenEnv: "ALTAIR_CREDENTIAL"},
+		"vega":   {TokenCommand: []string{"vault", "read"}},
+	}
+
+	// When listing the variables a token may be read from
+	got := gateway.TokenEnvs(identities)
+
+	// Then they are GitHub's four token variables and ALTAIR_CREDENTIAL
+	want := []string{"ALTAIR_CREDENTIAL", "GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_TOKEN"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("TokenEnvs (-want +got):\n%s", diff)
+	}
+}

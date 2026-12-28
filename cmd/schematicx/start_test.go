@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1123,5 +1124,20 @@ func TestStartGateway_StopsWithoutWaitingOnAConnectionThatSentNothing(t *testing
 	// Then it stops in time
 	if stopErr != nil {
 		t.Errorf("stop = %v, want nil", stopErr)
+	}
+}
+
+func TestLocalWork_HidesGitHubsTokenVariablesAndTheIdentitiesTokenEnvFromAgents(t *testing.T) {
+	// Given a config with an identity reading its token from ALTAIR_CREDENTIAL
+	cfg := config.Config{Identities: map[string]config.Identity{"altair": {TokenEnv: "ALTAIR_CREDENTIAL"}}}
+
+	// When making the runner's work on this machine
+	work := localWork(t.TempDir(), cfg, slog.New(slog.DiscardHandler))
+
+	// Then no agent's program gets GITHUB_TOKEN, GH_TOKEN or ALTAIR_CREDENTIAL
+	for _, name := range []string{"GITHUB_TOKEN", "GH_TOKEN", "ALTAIR_CREDENTIAL"} {
+		if !slices.Contains(work.HiddenEnvs, name) {
+			t.Errorf("HiddenEnvs = %v, want it to hold %s", work.HiddenEnvs, name)
+		}
 	}
 }

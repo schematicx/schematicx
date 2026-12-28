@@ -371,9 +371,10 @@ func (c *Client) send(ctx context.Context, method, action string, body, into any
 		}
 		reqBody = bytes.NewReader(encoded)
 	}
-	var wrote atomic.Bool
+	// A transport may have sent the whole request before it reports the write done, so any connection had counts.
+	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) { wrote.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+action, reqBody)
 	if err != nil {
@@ -399,7 +400,7 @@ func (c *Client) send(ctx context.Context, method, action string, body, into any
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		if wrote.Load() {
+		if connected.Load() {
 			return &OutcomeUnknownError{Method: method, Path: action, Err: err}
 		}
 		return fmt.Errorf("reach the gateway: %w", err)

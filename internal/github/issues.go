@@ -410,9 +410,11 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if encoded != nil {
 		reqBody = bytes.NewReader(encoded)
 	}
-	var wrote atomic.Bool
+	// Once a connection is had, a transport may have sent the whole request before it reports the write done (HTTP/2
+	// flushes END_STREAM first), so only a failure before any connection is a request GitHub never got.
+	var connected atomic.Bool
 	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) { wrote.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
 	req, err := http.NewRequestWithContext(traced, method, reqURL, reqBody)
 	if err != nil {
@@ -431,7 +433,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		notSent = !wrote.Load()
+		notSent = !connected.Load()
 		return "", token, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -466,7 +468,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	return withoutToken(resp.Header.Get("Link"), token), token, nil
 }
 
-// NotSentError is a failure to reach GitHub before any of the request was written, so GitHub did nothing of it.
+// NotSentError is a failure to reach GitHub before any connection to it was had, so GitHub did nothing of it.
 type NotSentError struct {
 	Err error
 }
