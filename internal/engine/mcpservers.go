@@ -109,10 +109,13 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	}
 	secrets := secretForms(rs.hidden)
 	for _, t := range tools {
-		if hideValues(t.Name, secrets) != t.Name {
-			r.closeServers(client)
-			return fmt.Sprintf("The MCP server %s has a tool whose name holds the value of one of its access variables",
-				t.Server)
+		named := slices.ContainsFunc(servers, func(s mcpclient.Server) bool {
+			return s.Name == t.Server && slices.Contains(s.Tools, t.Name)
+		})
+		// A named tool's name is the definition's own, so only a name a server chose can give away a value.
+		if !named && hideValues(t.Name, secrets) != t.Name {
+			r.Logger.Warn("leave out an MCP tool whose name holds the value of an access variable", "server", t.Server)
+			continue
 		}
 		name := serverToolName(t)
 		// The name joins claude's comma-separated --allowedTools, and its API takes only these names.
@@ -123,12 +126,18 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 		}
 		t.Description = hideValues(t.Description, secrets)
 		if len(t.InputSchema) > 0 {
-			t.InputSchema = json.RawMessage(hideValues(string(t.InputSchema), secrets))
-			if !json.Valid(t.InputSchema) {
-				r.Logger.Warn("leave out an MCP tool whose input schema is no JSON with its access hidden",
+			hidden := json.RawMessage(hideValues(string(t.InputSchema), secrets))
+			if !sameContract(t.InputSchema, hidden) {
+				if named {
+					r.closeServers(client)
+					return fmt.Sprintf("The MCP server %s has the tool %s, whose input schema holds the value of one of its "+
+						"access variables outside a description or title", t.Server, t.Name)
+				}
+				r.Logger.Warn("leave out an MCP tool whose input schema holds the value of an access variable",
 					"server", t.Server)
 				continue
 			}
+			t.InputSchema = hidden
 		}
 		rs.tools[name] = t
 		rs.order = append(rs.order, name)
@@ -140,6 +149,49 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	r.servers[runID] = rs
 	r.mu.Unlock()
 	return ""
+}
+
+// sameContract is whether hidden is the schema JSON with values hidden only in description and title strings, so an
+// agent following it sends what the server takes. Any other change could rename an argument or alter a constraint.
+func sameContract(schema, hidden json.RawMessage) bool {
+	var a, b any
+	if json.Unmarshal(schema, &a) != nil || json.Unmarshal(hidden, &b) != nil {
+		return false
+	}
+	return sameExceptText(a, b, "")
+}
+
+func sameExceptText(a, b any, key string) bool {
+	switch a := a.(type) {
+	case map[string]any:
+		bm, ok := b.(map[string]any)
+		if !ok || len(a) != len(bm) {
+			return false
+		}
+		for k, v := range a {
+			w, ok := bm[k]
+			if !ok || !sameExceptText(v, w, k) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		bs, ok := b.([]any)
+		if !ok || len(a) != len(bs) {
+			return false
+		}
+		for i := range a {
+			if !sameExceptText(a[i], bs[i], "") {
+				return false
+			}
+		}
+		return true
+	case string:
+		bs, ok := b.(string)
+		return ok && (a == bs || key == "description" || key == "title")
+	default:
+		return a == b
+	}
 }
 
 // maxNameInReason is how much of a server's own tool name a failure reason quotes.
