@@ -580,9 +580,10 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	text := fmt.Sprintf("<subissue>\n#%d %s\n\n%s\n</subissue>\n\n"+
-		"Spawn the implement station with this sub-issue as its message (spawn). Once every free sub-issue of "+
-		"this round is spawned, call wait once, then merge_subissue with number %d and the spawn's branch.",
-		number, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Text)), number)
+		"Spawn the implement station with this sub-issue as its message and subissue %d (spawn). Once every free "+
+		"sub-issue of this round is spawned, call wait once, then merge_subissue with number %d and the branch of "+
+		"the result that names Sub-issue: #%d.",
+		number, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Text)), number, number, number)
 	switch {
 	case errors.Is(blockerErr, ticket.ErrUnsupported):
 		text += fmt.Sprintf("\n\nThe tracker cannot say what blocks a task, so start_subissue could not check the "+

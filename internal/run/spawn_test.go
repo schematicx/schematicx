@@ -722,3 +722,39 @@ func TestReply_PublishesTheReplyToASpawnedAgentForThatAgent(t *testing.T) {
 		t.Errorf("event = %+v, want the reply entry for review 1", e)
 	}
 }
+
+func TestSpawn_NamesTheSubissueUnderTheBranchInTheSpawnersResultsOnlyForASpawnGivenOne(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issue #8, and a build agent that spawns implement for #8 and implement without a
+	// sub-issue, waits, and keeps its resumed prompt
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	dir := t.TempDir()
+	spawningClaude(t, f.runner, `if [ -z "$resume" ]; then
+tool spawn '`+subissueSpawnArgs(8)+`'
+tool spawn '`+implementSpawnArgs+`'
+tool wait '{}'
+else
+printf '%s' "$prompt" > '`+dir+`/build-prompt'
+finish_ok
+fi`, "finish_ok")
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then #8's result has Sub-issue: #8 right after its Branch line, and the other result has no Sub-issue line
+	prompt := readNote(t, dir, "build-prompt")
+	withSubissue := "Title: Build #8\nOutcome: none\nBranch: " + implementBranch + "\nSub-issue: #8\nSummary: "
+	if !strings.Contains(prompt, withSubissue) {
+		t.Errorf("build's resumed prompt = %q, want %q", prompt, withSubissue)
+	}
+	without := "Title: Implement the label\nOutcome: none\nBranch: " + secondImplementBranch + "\nSummary: "
+	if !strings.Contains(prompt, without) {
+		t.Errorf("build's resumed prompt = %q, want %q", prompt, without)
+	}
+	if n := strings.Count(prompt, "Sub-issue:"); n != 1 {
+		t.Errorf("build's resumed prompt has %d Sub-issue lines, want 1", n)
+	}
+}

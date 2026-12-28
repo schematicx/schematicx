@@ -270,9 +270,11 @@ func spawnResultsPrompt(results []factory.SpawnResult) string {
 		if branch == "" {
 			branch = "none"
 		}
-		lines := []string{
-			"Station: " + res.Station, "Title: " + res.Title, "Outcome: " + outcome, "Branch: " + branch, last,
+		lines := []string{"Station: " + res.Station, "Title: " + res.Title, "Outcome: " + outcome, "Branch: " + branch}
+		if res.Subissue > 0 {
+			lines = append(lines, fmt.Sprintf("Sub-issue: #%d", res.Subissue))
 		}
+		lines = append(lines, last)
 		blocks = append(blocks, tagEscaper.Replace(strings.Join(lines, "\n")))
 	}
 	return "Every agent you spawned and waited for has ended. Their results are what those agents reported, or " +

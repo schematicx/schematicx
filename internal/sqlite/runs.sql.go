@@ -914,7 +914,7 @@ func (q *Queries) ListEarlierAgents(ctx context.Context, workItemID int64) ([]Li
 
 const listEndedUncollectedSpawns = `-- name: ListEndedUncollectedSpawns :many
 SELECT s.id, s.station, s.agent_number, s.spawn_title, s.status, s.failure_reason, s.finish_summary, s.finish_outcome,
-    s.spawn_branch
+    s.spawn_branch, s.spawn_subissue
 FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
     AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
@@ -932,6 +932,7 @@ type ListEndedUncollectedSpawnsRow struct {
 	FinishSummary string
 	FinishOutcome string
 	SpawnBranch   string
+	SpawnSubissue int64
 }
 
 func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID int64) ([]ListEndedUncollectedSpawnsRow, error) {
@@ -953,6 +954,7 @@ func (q *Queries) ListEndedUncollectedSpawns(ctx context.Context, parentRunID in
 			&i.FinishSummary,
 			&i.FinishOutcome,
 			&i.SpawnBranch,
+			&i.SpawnSubissue,
 		); err != nil {
 			return nil, err
 		}
