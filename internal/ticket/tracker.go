@@ -29,6 +29,9 @@ type Tracker interface {
 	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (factory.Ticket, error)
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
 	SubTasks(ctx context.Context, parentKey string) ([]factory.Ticket, error)
+	// Blockers returns the tickets the ticket with key is marked blocked by, open and closed, each with its Key and
+	// State. A tracker that cannot read blockers answers an error wrapping ErrUnsupported.
+	Blockers(ctx context.Context, key string) ([]factory.Ticket, error)
 	// AddLabel puts label on the ticket with key; a ticket carrying it already keeps it once. A tracker without labels
 	// answers an error wrapping ErrUnsupported.
 	AddLabel(ctx context.Context, key, label string) error

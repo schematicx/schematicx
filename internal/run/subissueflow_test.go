@@ -35,7 +35,7 @@ finish '{"summary":"Planned.","short":"planned"}'
 if [ -z "$resume" ]; then
 tool list_subissues '{}' 'DIR/list'
 finish '{"summary":"Built.","short":"built"}' 'DIR/early-finish'
-for n in $(grep -o '#[0-9]* \[todo\]' 'DIR/list' | sed 's/#\([0-9]*\).*/\1/'); do
+for n in $(grep -o '#[0-9]* \[todo' 'DIR/list' | sed 's/#\([0-9]*\).*/\1/'); do
 tool start_subissue '{"number":'"$n"'}' "DIR/start-$n"
 tool spawn '{"station":"implement","title":"Implement #'"$n"'","message":"Build sub-issue #'"$n"'."}'
 done

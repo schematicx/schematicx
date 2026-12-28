@@ -41,6 +41,12 @@ type subIssuesGitHub struct {
 	link string
 	// refuseLink, when set, is the status and indented JSON message GitHub answers a POST to #7's sub_issues with.
 	refuseLink *githubRefusal
+	// blockedBy are the ids of the issues each issue, by its path, is marked blocked by; others are issues by id that
+	// are not sub-issues of #7, which a blocker may be.
+	blockedBy map[string][]string
+	others    map[string]map[string]any
+	// failBlockers answers each GET of an issue's blocked_by with a 500.
+	failBlockers bool
 }
 
 type githubRefusal struct {
@@ -49,7 +55,10 @@ type githubRefusal struct {
 }
 
 func newSubIssuesGitHub(existing ...string) *subIssuesGitHub {
-	g := &subIssuesGitHub{created: map[int64]map[string]any{}, next: 20}
+	g := &subIssuesGitHub{
+		created: map[int64]map[string]any{}, next: 20,
+		blockedBy: map[string][]string{}, others: map[string]map[string]any{},
+	}
 	for i, title := range existing {
 		g.subs = append(g.subs, map[string]any{"number": 8 + i, "id": 1008 + i, "title": title, "state": "open"})
 	}
@@ -90,8 +99,20 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by"):
+		issue := strings.TrimSuffix(r.URL.Path, "/dependencies/blocked_by")
+		g.blockedBy[issue] = append(g.blockedBy[issue], fmt.Sprint(in["issue_id"]))
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by") && g.failBlockers:
+		http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by"):
+		blockers := []map[string]any{}
+		for _, id := range g.blockedBy[strings.TrimSuffix(r.URL.Path, "/dependencies/blocked_by")] {
+			if issue := g.issueWithID(id); issue != nil {
+				blockers = append(blockers, issue)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(blockers)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
@@ -115,6 +136,42 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// block marks acme/widgets#n blocked by the issues with ids, as a POST to its blocked_by does.
+func (g *subIssuesGitHub) block(n int, ids ...int) {
+	issue := "/repos/acme/widgets/issues/" + strconv.Itoa(n)
+	for _, id := range ids {
+		g.blockedBy[issue] = append(g.blockedBy[issue], strconv.Itoa(id))
+	}
+}
+
+// issueWithID is the sub-issue, created issue or other issue with id as it is now, nil when there is none.
+func (g *subIssuesGitHub) issueWithID(id string) map[string]any {
+	for _, sub := range g.subs {
+		if fmt.Sprint(sub["id"]) == id {
+			return sub
+		}
+	}
+	for _, issue := range g.created {
+		if fmt.Sprint(issue["id"]) == id {
+			return issue
+		}
+	}
+	return g.others[id]
+}
+
+// blockerReads is the number of GETs of an issue's blocked_by.
+func (g *subIssuesGitHub) blockerReads() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for _, r := range g.requests {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.Path, "/dependencies/blocked_by") {
+			n++
+		}
+	}
+	return n
 }
 
 // addLabel puts label on sub-issue n, which the sub-issues list then shows; a label on any other issue is not kept.
