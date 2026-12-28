@@ -17,8 +17,15 @@ type Client struct {
 }
 
 type connection struct {
-	server  Server
-	program *program
+	server    Server
+	transport transport
+}
+
+// transport carries JSON-RPC messages to one server, either a started program or a URL.
+type transport interface {
+	request(ctx context.Context, method string, params any) (json.RawMessage, error)
+	notify(ctx context.Context, method string) error
+	close() error
 }
 
 // Tool is an allowed tool of a server.
@@ -35,39 +42,53 @@ type Result struct {
 	IsError bool            `json:"isError"`
 }
 
-// Connect starts each server's program and initializes an MCP session with it. Every server is checked before any
-// is started; on an error the programs started so far are closed.
+// Connect starts each server's program or reaches it at its URL, and initializes an MCP session with it. Every
+// server, and the token of each reached by URL, is checked before any is started; on an error the programs started
+// so far are closed.
 func Connect(ctx context.Context, log *slog.Logger, servers []Server) (*Client, error) {
 	if err := validate(servers); err != nil {
 		return nil, err
 	}
-	c := &Client{}
+	remotes := map[string]*remote{}
 	for _, s := range servers {
 		if s.URL != "" {
-			return nil, errors.Join(fmt.Errorf("server %q: servers reached by URL are not supported yet", s.Name), c.Close())
+			r, err := newRemote(log, s)
+			if err != nil {
+				return nil, err
+			}
+			remotes[s.Name] = r
 		}
-		p, err := startProgram(ctx, log, s)
-		if err != nil {
-			return nil, errors.Join(err, c.Close())
+	}
+	c := &Client{}
+	for _, s := range servers {
+		var t transport
+		if r, ok := remotes[s.Name]; ok {
+			t = r
+		} else {
+			p, err := startProgram(ctx, log, s)
+			if err != nil {
+				return nil, errors.Join(err, c.Close())
+			}
+			t = p
 		}
-		c.servers = append(c.servers, connection{server: s, program: p})
-		if err := initialize(ctx, p); err != nil {
+		c.servers = append(c.servers, connection{server: s, transport: t})
+		if err := initialize(ctx, t); err != nil {
 			return nil, errors.Join(fmt.Errorf("initialize server %q: %w", s.Name, err), c.Close())
 		}
 	}
 	return c, nil
 }
 
-func initialize(ctx context.Context, p *program) error {
+func initialize(ctx context.Context, t transport) error {
 	params := map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "schematicx", "version": "1"},
 	}
-	if _, err := p.request(ctx, "initialize", params); err != nil {
+	if _, err := t.request(ctx, "initialize", params); err != nil {
 		return err
 	}
-	return p.notify("notifications/initialized")
+	return t.notify(ctx, "notifications/initialized")
 }
 
 // Tools returns the allowed tools of every server, in the servers' order. An allowed exact name a server does not
@@ -104,7 +125,7 @@ func (conn connection) list(ctx context.Context) ([]Tool, error) {
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		raw, err := conn.program.request(ctx, "tools/list", params)
+		raw, err := conn.transport.request(ctx, "tools/list", params)
 		if err != nil {
 			return nil, fmt.Errorf("list the tools of server %q: %w", conn.server.Name, err)
 		}
@@ -145,7 +166,7 @@ func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMes
 	if !hasTool(tools, tool) {
 		return Result{}, fmt.Errorf("server %q has no tool %q", server, tool)
 	}
-	raw, err := conn.program.request(ctx, "tools/call", map[string]any{"name": tool, "arguments": args})
+	raw, err := conn.transport.request(ctx, "tools/call", map[string]any{"name": tool, "arguments": args})
 	if err != nil {
 		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, err)
 	}
@@ -174,11 +195,11 @@ func (c *Client) connection(server string) (connection, bool) {
 	return connection{}, false
 }
 
-// Close kills each started program's process group and waits for it.
+// Close kills each started program's process group and waits for it, and lets go of the URLs' connections.
 func (c *Client) Close() error {
 	var errs []error
 	for _, conn := range c.servers {
-		if err := conn.program.close(); err != nil {
+		if err := conn.transport.close(); err != nil {
 			errs = append(errs, fmt.Errorf("close server %q: %w", conn.server.Name, err))
 		}
 	}

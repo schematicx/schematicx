@@ -128,7 +128,7 @@ func (p *program) request(_ context.Context, method string, params any) (json.Ra
 	}
 }
 
-func (p *program) notify(method string) error {
+func (p *program) notify(_ context.Context, method string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.write(map[string]any{"jsonrpc": "2.0", "method": method})
