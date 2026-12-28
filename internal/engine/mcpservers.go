@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
@@ -104,13 +104,13 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 		if !safeToolName.MatchString(mcpToolPrefix + name) {
 			r.closeServers(client)
 			return fmt.Sprintf("The MCP server %s has the tool %q, whose name the agent cannot be given: only letters, "+
-				"digits, _ and -, at most 64 with its prefix %s", t.Server, t.Name, mcpToolPrefix+t.Server+"__")
+				"digits, _ and -, at most 64 with its prefix %s", t.Server, cutName(t.Name), mcpToolPrefix+t.Server+"__")
 		}
 		rs.tools[name] = t
 		rs.order = append(rs.order, name)
 	}
 	for _, s := range servers {
-		rs.hidden = append(rs.hidden, serverEnvs(r.MCPServers[s.Name])...)
+		rs.hidden = append(rs.hidden, r.MCPServers[s.Name].AccessEnv()...)
 	}
 	r.mu.Lock()
 	if r.servers == nil {
@@ -119,6 +119,17 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	r.servers[runID] = rs
 	r.mu.Unlock()
 	return ""
+}
+
+// maxNameInReason is how much of a server's own tool name a failure reason quotes.
+const maxNameInReason = 40
+
+// cutName is name cut to maxNameInReason characters, with … when it was longer.
+func cutName(name string) string {
+	if r := []rune(name); len(r) > maxNameInReason {
+		return string(r[:maxNameInReason]) + "…"
+	}
+	return name
 }
 
 // releaseServers forgets run runID's servers and closes them, which ends the programs it started.
@@ -158,20 +169,11 @@ func (r *Engine) serverTools(runID int64) []mcpclient.Tool {
 	return tools
 }
 
-// serverEnvs are the variables holding a server's access: its env and its token_env.
-func serverEnvs(s config.MCPServer) []string {
-	envs := slices.Clone(s.Env)
-	if s.TokenEnv != "" {
-		envs = append(envs, s.TokenEnv)
-	}
-	return envs
-}
-
 // hiddenEnvs are the variables no agent's program gets: the identities' tokens and every MCP server's access.
 func (r *Engine) hiddenEnvs() []string {
 	envs := slices.Clone(r.TokenEnvs)
 	for _, s := range r.MCPServers {
-		envs = append(envs, serverEnvs(s)...)
+		envs = append(envs, s.AccessEnv()...)
 	}
 	return envs
 }
@@ -193,36 +195,88 @@ func (r *Engine) callServerTool(ctx context.Context, runID int64, name string, a
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
+	secrets := secretValues(rs.hidden)
 	result, err := rs.client.Call(ctx, tool.Server, tool.Name, args)
 	if err != nil {
 		text := err.Error()
 		if serverErr, ok := errors.AsType[*mcpclient.ServerError](err); ok && serverErr.Detail != "" {
-			text += ": " + hideValues(serverErr.Detail, rs.hidden)
+			text += ": " + hideValues(serverErr.Detail, secrets)
 		}
 		return ToolResult{Text: text, IsError: true}, true
 	}
-	text := resultText(result.Content)
+	text := resultText(result.Content, secrets)
 	if text == "" && len(result.StructuredContent) > 0 {
-		text = string(result.StructuredContent)
+		text = hideInJSON(result.StructuredContent, secrets)
 	}
-	return ToolResult{Text: hideValues(text, rs.hidden), IsError: result.IsError}, true
+	return ToolResult{Text: hideValues(text, secrets), IsError: result.IsError}, true
 }
 
-// hideValues replaces the set values of the variables envs in text with hiddenValue.
-func hideValues(text string, envs []string) string {
+// secretValues are the set values of the variables envs, longest first, so a shorter value that is part of a longer
+// one cannot leave the rest of it showing.
+func secretValues(envs []string) []string {
+	var values []string
 	for _, name := range envs {
 		if value := os.Getenv(name); value != "" {
-			text = strings.ReplaceAll(text, value, hiddenValue)
+			values = append(values, value)
 		}
+	}
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	return values
+}
+
+// hideValues replaces each of secrets in text with hiddenValue.
+func hideValues(text string, secrets []string) string {
+	for _, s := range secrets {
+		text = strings.ReplaceAll(text, s, hiddenValue)
 	}
 	return text
 }
 
-// resultText is a tool result's content as one text: each text block's text, and each other block as its JSON.
-func resultText(content json.RawMessage) string {
+// hideInJSON is data as JSON with secrets hidden in its decoded strings and keys, which an encoder may have escaped
+// out of reach of a plain replace; data that is no JSON is hidden as text.
+func hideInJSON(data json.RawMessage, secrets []string) string {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return hideValues(string(data), secrets)
+	}
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(hideInValue(v, secrets)); err != nil {
+		return hideValues(string(data), secrets)
+	}
+	return hideValues(strings.TrimSuffix(out.String(), "\n"), secrets)
+}
+
+func hideInValue(v any, secrets []string) any {
+	switch v := v.(type) {
+	case string:
+		return hideValues(v, secrets)
+	case []any:
+		out := make([]any, len(v))
+		for i, e := range v {
+			out[i] = hideInValue(e, secrets)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			out[hideValues(k, secrets)] = hideInValue(e, secrets)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// resultText is a tool result's content as one text with secrets hidden: each text block's text, and each other
+// block as its JSON.
+func resultText(content json.RawMessage, secrets []string) string {
 	var blocks []json.RawMessage
 	if err := json.Unmarshal(content, &blocks); err != nil {
-		return string(content)
+		return hideInJSON(content, secrets)
 	}
 	parts := make([]string, 0, len(blocks))
 	for _, b := range blocks {
@@ -234,7 +288,7 @@ func resultText(content json.RawMessage) string {
 			parts = append(parts, block.Text)
 			continue
 		}
-		parts = append(parts, string(b))
+		parts = append(parts, hideInJSON(b, secrets))
 	}
 	return strings.Join(parts, "\n")
 }

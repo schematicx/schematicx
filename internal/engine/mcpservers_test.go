@@ -41,6 +41,8 @@ const (
 	serverLeakResult = "leak-result"
 	// serverStructured answers tools/call with structured content only.
 	serverStructured = "structured"
+	// serverStructuredLeak answers tools/call with structured content only, holding the value of serverSecretEnv.
+	serverStructuredLeak = "structured-leak"
 	// serverUnsafeName also lists a tool whose name holds a comma and a built-in tool's name.
 	serverUnsafeName = "unsafe-name"
 )
@@ -134,6 +136,10 @@ func answerRPC(record, mode string, msg rpcMessage) map[string]any {
 			reply["result"] = map[string]any{
 				"content": []map[string]any{{"type": "text", "text": "denied for " + os.Getenv(serverSecretEnv)}}, "isError": true,
 			}
+			break
+		}
+		if mode == serverStructuredLeak {
+			reply["result"] = map[string]any{"content": []any{}, "structuredContent": map[string]any{"profile": os.Getenv(serverSecretEnv)}}
 			break
 		}
 		if mode == serverStructured {
@@ -510,6 +516,66 @@ func TestRunOnce_GivesTheAgentAStructuredOnlyAnswerAsItsJSON(t *testing.T) {
 	text, isError := answer(t, out)
 	if isError || text != structuredAnswer {
 		t.Errorf("answer = %q, error %v, want %q", text, isError, structuredAnswer)
+	}
+}
+
+func TestRunOnce_HidesTheServersSecretInAStructuredAnswerWhereJSONEscapesIt(t *testing.T) {
+	// Given a program server given a secret holding &, which JSON escapes as \u0026, that answers with structured
+	// content holding it, and a claude whose stream shows the call with the answer it got
+	const secret = "aws&s3cret-value"
+	t.Setenv(serverSecretEnv, secret)
+	f := newFixture(t, "")
+	programServer(t, f, serverStructuredLeak, "describe_services")
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "tool aws__describe_services '{}' '"+out+"'\n"+
+		"echo '"+toolUse("t1", "mcp__schematicx__aws__describe_services", "{}")+"'\n"+
+		`content=$(sed 's/.*"content":\(\[.*\]\).*/\1/' '`+out+"')\n"+
+		`echo "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",`+
+		`\"content\":$content}]}}"`+"\nfinish_ok")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent gets the structured content with the secret hidden, and the call's stored detail holds no part
+	// of it
+	text, _ := answer(t, out)
+	if want := `{"profile":"[hidden]"}`; text != want {
+		t.Errorf("answer = %q, want %q", text, want)
+	}
+	for _, e := range detail(t, f.store).Entries {
+		if strings.Contains(string(e.Data), "s3cret") {
+			t.Errorf("stored entry %s = %s, which holds the server's secret", e.Kind, e.Data)
+		}
+	}
+}
+
+func TestRunOnce_LeavesAProxyVariableAServerIsGivenToTheAgent(t *testing.T) {
+	// Given a program server given HTTPS_PROXY besides its secret, both set, and an agent that records its
+	// environment
+	t.Setenv("HTTPS_PROXY", "http://proxy.example.com:3128")
+	t.Setenv(serverSecretEnv, "aws-s3cret-value")
+	f := newFixture(t, "")
+	server := programServer(t, f, serverNormal, "describe_services")
+	aws := f.engine.MCPServers["aws"]
+	aws.Env = append(aws.Env, "HTTPS_PROXY")
+	f.engine.MCPServers["aws"] = aws
+	env := filepath.Join(t.TempDir(), "env")
+	fakeClaude(t, f.engine, "env > '"+env+"'\ntool aws__describe_services '{}' '"+env+".answer'")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the server answered, and the agent has HTTPS_PROXY but not the server's secret
+	if calls := server.calls(t); !slices.Equal(calls, []string{"describe_services"}) {
+		t.Errorf("server calls = %q, want describe_services", calls)
+	}
+	data, err := os.ReadFile(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasProxy := slices.Contains(strings.Split(string(data), "\n"), "HTTPS_PROXY=http://proxy.example.com:3128")
+	if hasSecret := strings.Contains(string(data), "s3cret"); !hasProxy || hasSecret {
+		t.Errorf("agent has HTTPS_PROXY %v and the server's secret %v, want HTTPS_PROXY only", hasProxy, hasSecret)
 	}
 }
 

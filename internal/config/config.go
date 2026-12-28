@@ -89,6 +89,24 @@ type MCPServer struct {
 	TokenEnv string `yaml:"token_env,omitempty"`
 }
 
+// SharedEnv are the proxy and certificate variables a server's program may need besides mcpclient.StartEnv. They are
+// not a server's access: a server naming one in env gets it, and agents keep it, so it is never hidden from them.
+var SharedEnv = []string{
+	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE",
+}
+
+// AccessEnv names the variables holding the server's access: its env and token_env, without SharedEnv.
+func (s MCPServer) AccessEnv() []string {
+	var envs []string
+	for _, v := range append(slices.Clone(s.Env), s.TokenEnv) {
+		if v != "" && !slices.Contains(SharedEnv, v) {
+			envs = append(envs, v)
+		}
+	}
+	return envs
+}
+
 // ScheduleLocation is the zone named by ScheduleZone, UTC when it is empty or names no zone.
 func (c Config) ScheduleLocation() *time.Location {
 	if c.ScheduleZone == "" {
