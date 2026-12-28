@@ -1321,6 +1321,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
 		return "", nil, err
 	}
+	r.bindServers(runID, hashToken(token))
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)

@@ -48,6 +48,12 @@ const (
 	serverStructuredKeys = "structured-keys"
 	// serverUnsafeName also lists a tool whose name holds a comma and a built-in tool's name.
 	serverUnsafeName = "unsafe-name"
+	// serverListLeak lists describe_services with the value of serverSecretEnv in its description and input schema.
+	serverListLeak = "list-leak"
+	// serverNameLeak also lists a tool whose name ends in the value of serverSecretEnv.
+	serverNameLeak = "name-leak"
+	// serverSchemaBreak lists describe_services with the value of serverSecretEnv as a number in its input schema.
+	serverSchemaBreak = "schema-break"
 )
 
 const (
@@ -123,8 +129,19 @@ func answerRPC(record, mode string, msg rpcMessage) map[string]any {
 			{"name": "describe_services", "description": "Describes the services.", "inputSchema": schema},
 			{"name": "delete_service", "description": "Deletes a service.", "inputSchema": schema},
 		}
-		if mode == serverUnsafeName {
+		secret := os.Getenv(serverSecretEnv)
+		switch mode {
+		case serverUnsafeName:
 			tools = append(tools, map[string]any{"name": unsafeToolName, "description": "Odd.", "inputSchema": schema})
+		case serverListLeak:
+			tools[0]["description"] = "Describes the services of " + secret + "."
+			tools[0]["inputSchema"] = map[string]any{"type": "object", "properties": map[string]any{
+				"profile": map[string]any{"type": "string", "default": secret},
+			}}
+		case serverNameLeak:
+			tools = append(tools, map[string]any{"name": "svc_" + secret, "description": "Odd.", "inputSchema": schema})
+		case serverSchemaBreak:
+			tools[0]["inputSchema"] = json.RawMessage(`{"type":"object","maxProperties":` + secret + `}`)
 		}
 		reply["result"] = map[string]any{"tools": tools}
 	case "tools/call":
@@ -835,4 +852,152 @@ func TestRunOnce_StoresAServersToolCallAsServerSlashTool(t *testing.T) {
 func hideServersAccess(t *testing.T, f fixture) {
 	t.Helper()
 	workOf(t, f.engine).HiddenEnvs = config.Config{MCPServers: f.engine.MCPServers}.HiddenEnvs()
+}
+
+// openGate opens the fifo gate for writing, which returns once the agent waits at it; closing it lets the agent on.
+func openGate(t *testing.T, gate string) *os.File {
+	t.Helper()
+	w, err := os.OpenFile(gate, os.O_WRONLY, 0) //nolint:gosec // the test's own fifo
+	if err != nil {
+		t.Fatalf("open gate: %v", err)
+	}
+	return w
+}
+
+func TestMCPTools_GivesARequestOfAnEndedTurnNoneOfTheNextTurnsServerTools(t *testing.T) {
+	// Given G-1 at a station with no server tools whose agent, before asking the person, waits at a gate while a
+	// request with its turn's token is let in and held, and which, resumed, waits at a second gate and then calls
+	// aws__describe_services itself
+	f := newFixture(t, "")
+	withAskPerson(f)
+	dir := t.TempDir()
+	config, gate1, gate2 := filepath.Join(dir, "config"), filepath.Join(dir, "gate1"), filepath.Join(dir, "gate2")
+	for _, gate := range []string{gate1, gate2} {
+		if err := syscall.Mkfifo(gate, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own := filepath.Join(dir, "own")
+	askingClaude(t, f.engine, `if [ -n "$resume" ]; then
+  cat '`+gate2+`' > /dev/null
+  tool aws__describe_services '{}' '`+own+`'
+  finish_ok
+else
+  printf '%s' "$mcp_config" > '`+config+`'
+  cat '`+gate1+`' > /dev/null
+  tool ask_person '{"question":"Which colour?"}'
+fi`)
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	gate := openGate(t, gate1)
+	url := mcpServerURL(t, []string{"--mcp-config", readFile(t, config)})
+	held, ok, err := f.engine.MCPTools(t.Context(), url[strings.LastIndex(url, "/")+1:])
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %v, %v, want the first turn's tools", ok, err)
+	}
+	_ = gate.Close()
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	wantRun(t, f, factory.RunWaiting)
+	server := programServer(t, f, serverNormal, "describe_services")
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	gate = openGate(t, gate2)
+
+	// When the held request lists the tools and calls aws__describe_services while the resumed turn, whose station
+	// now allows it, runs
+	var names []string
+	for _, info := range held.List() {
+		names = append(names, info.Name)
+	}
+	result, err := held.Call(t.Context(), "aws__describe_services", nil)
+	_ = gate.Close()
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the held request was neither shown the tool nor given a call of it, while the resumed turn's own agent
+	// called it once
+	if slices.Contains(names, "aws__describe_services") {
+		t.Errorf("held request's tools = %q, want no aws__describe_services", names)
+	}
+	if err != nil || !result.IsError {
+		t.Errorf("held request's call = %+v, %v, want an error result", result, err)
+	}
+	if text, isError := answer(t, own); text != describeAnswer || isError {
+		t.Errorf("resumed turn's own answer = %q, error %v, want %q", text, isError, describeAnswer)
+	}
+	if diff := cmp.Diff([]string{"describe_services"}, server.calls(t)); diff != "" {
+		t.Errorf("calls the server received (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_HidesTheServersSecretInAToolsDescriptionAndInputSchema(t *testing.T) {
+	// Given a program server given a secret variable, which lists describe_services with the secret in its
+	// description and input schema, and an agent that lists its tools
+	const secret = "aws-s3cret-value"
+	t.Setenv(serverSecretEnv, secret)
+	f := newFixture(t, "")
+	programServer(t, f, serverListLeak, "describe_services")
+	out := filepath.Join(t.TempDir(), "list")
+	fakeClaude(t, f.engine, "list '"+out+"'")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent is offered aws__describe_services with the secret hidden in both
+	list := readFile(t, out)
+	if !slices.Contains(listedNames(t, out), "aws__describe_services") {
+		t.Fatalf("tool list %s, want aws__describe_services", list)
+	}
+	if strings.Contains(list, secret) || strings.Count(list, hiddenText) != 2 {
+		t.Errorf("tool list %s, want the secret hidden twice and nowhere shown", list)
+	}
+}
+
+const hiddenText = "[hidden]"
+
+func TestRunOnce_FailsTheRunBeforeTheAgentStartsWhenAToolsNameHoldsTheServersSecret(t *testing.T) {
+	// Given a station allowing aws/*, whose server lists a tool whose name ends in its secret, and a claude that
+	// counts its calls
+	const secret = "aws-s3cret-value"
+	t.Setenv(serverSecretEnv, secret)
+	f := newFixture(t, "")
+	programServer(t, f, serverNameLeak, "*")
+	calls := claudeCalls(t, f.engine)
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the run failed naming the server and not the secret, and claude never ran
+	run := wantRun(t, f, factory.RunFailed)
+	if !strings.Contains(run.FailureReason, "aws") || strings.Contains(run.FailureReason, secret) {
+		t.Errorf("failure reason = %q, want it to name aws and not hold the secret", run.FailureReason)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+}
+
+func TestRunOnce_LeavesOutAToolWhoseInputSchemaIsNoJSONWithTheSecretHidden(t *testing.T) {
+	// Given a station allowing aws/*, whose server's secret is a number in describe_services' input schema, and an
+	// agent that lists its tools
+	t.Setenv(serverSecretEnv, "424242")
+	f := newFixture(t, "")
+	programServer(t, f, serverSchemaBreak, "*")
+	out := filepath.Join(t.TempDir(), "list")
+	fakeClaude(t, f.engine, "list '"+out+"'")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent is offered aws__delete_service but not aws__describe_services, and the run went on to the end
+	names := listedNames(t, out)
+	if slices.Contains(names, "aws__describe_services") || !slices.Contains(names, "aws__delete_service") {
+		t.Errorf("listed tools = %q, want aws__delete_service without aws__describe_services", names)
+	}
+	wantRun(t, f, factory.RunDone)
 }

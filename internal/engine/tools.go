@@ -156,6 +156,8 @@ type ToolSet struct {
 	visiting string
 	// continuing is the station of a held visit a settled hold goes on with, which its max_visits never bars.
 	continuing string
+	// servers are the MCP servers of the turn whose token let the request in; nil for none.
+	servers *runServers
 }
 
 // spawnRunID is the run's number when it is spawned and works in its own checkout, else 0.
@@ -189,13 +191,13 @@ func (r *Engine) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 	if rr.Spawner != nil {
 		station = spawnedStation(station)
 	}
-	return ToolSet{run: rr, station: station, engine: r}, true, nil
+	return ToolSet{run: rr, station: station, engine: r, servers: r.turnServers(rr.ID, hashToken(token))}, true, nil
 }
 
 // List returns the offered tools: the engine's, then the allowed tools of the run's MCP servers as <server>__<tool>.
 func (s ToolSet) List() []ToolInfo {
 	tools := offeredAt(s.station)
-	serverTools := s.engine.serverTools(s.run.ID)
+	serverTools := s.servers.list()
 	infos := make([]ToolInfo, 0, len(tools)+len(serverTools))
 	for _, t := range tools {
 		infos = append(infos, t.info(s.station))
@@ -226,7 +228,7 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 			return t.call(ctx, s, args)
 		}
 	}
-	if result, ok := s.engine.callServerTool(ctx, s.run.ID, name, args); ok {
+	if result, ok := callServerTool(ctx, s.servers, name, args); ok {
 		return result, nil
 	}
 	return ToolResult{Text: fmt.Sprintf("The tool %s is not offered at station %s.", name, s.run.Station), IsError: true}, nil

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/mcpclient"
@@ -35,13 +36,18 @@ var safeToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // hiddenValue replaces the value of a server's env or token_env variable in what a server said.
 const hiddenValue = "[hidden]"
 
-// runServers are the MCP servers one run is connected to and their allowed tools, by the name the agent knows them by.
+// runServers are the MCP servers one turn of a run is connected to and their allowed tools, by the name the agent
+// knows them by.
 type runServers struct {
 	client ToolClient
 	tools  map[string]mcpclient.Tool
 	order  []string
 	// hidden names the variables whose values never reach the agent through what a server said.
 	hidden []string
+	// tokenHash is the hash of the MCP token of the turn they serve, empty until it is made; guarded by Engine.mu.
+	tokenHash string
+	// ended is set when the turn is over: a request it let in then gets neither its tools nor the next turn's.
+	ended atomic.Bool
 }
 
 // serverToolName is the name the agent knows a server's tool by: <server>__<tool>, as a server's name holds no _.
@@ -103,12 +109,26 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	}
 	secrets := secretForms(rs.hidden)
 	for _, t := range tools {
+		if hideValues(t.Name, secrets) != t.Name {
+			r.closeServers(client)
+			return fmt.Sprintf("The MCP server %s has a tool whose name holds the value of one of its access variables",
+				t.Server)
+		}
 		name := serverToolName(t)
 		// The name joins claude's comma-separated --allowedTools, and its API takes only these names.
 		if !safeToolName.MatchString(mcpToolPrefix + name) {
 			r.closeServers(client)
 			return fmt.Sprintf("The MCP server %s has the tool %q, whose name the agent cannot be given: only letters, "+
 				"digits, _ and -, at most 64 with its prefix %s", t.Server, cutName(hideValues(t.Name, secrets)), mcpToolPrefix+t.Server+"__")
+		}
+		t.Description = hideValues(t.Description, secrets)
+		if len(t.InputSchema) > 0 {
+			t.InputSchema = json.RawMessage(hideValues(string(t.InputSchema), secrets))
+			if !json.Valid(t.InputSchema) {
+				r.Logger.Warn("leave out an MCP tool whose input schema is no JSON with its access hidden",
+					"server", t.Server)
+				continue
+			}
 		}
 		rs.tools[name] = t
 		rs.order = append(rs.order, name)
@@ -133,13 +153,24 @@ func cutName(name string) string {
 	return name
 }
 
-// releaseServers forgets run runID's servers and closes them, which ends the programs it started.
+// bindServers ties run runID's servers to the turn whose MCP token hashes to tokenHash.
+func (r *Engine) bindServers(runID int64, tokenHash string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if rs, ok := r.servers[runID]; ok {
+		rs.tokenHash = tokenHash
+	}
+}
+
+// releaseServers ends the turn of run runID's servers, forgets them and closes them, which ends the programs it
+// started.
 func (r *Engine) releaseServers(runID int64) {
 	r.mu.Lock()
 	rs, ok := r.servers[runID]
 	delete(r.servers, runID)
 	r.mu.Unlock()
 	if ok {
+		rs.ended.Store(true)
 		r.closeServers(rs.client)
 	}
 }
@@ -150,17 +181,27 @@ func (r *Engine) closeServers(client ToolClient) {
 	}
 }
 
-func (r *Engine) runServers(runID int64) (*runServers, bool) {
+// turnServers are run runID's servers when they serve the turn whose MCP token hashes to tokenHash, else nil.
+func (r *Engine) turnServers(runID int64, tokenHash string) *runServers {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rs, ok := r.servers[runID]
-	return rs, ok
+	if rs, ok := r.servers[runID]; ok && rs.tokenHash == tokenHash {
+		return rs
+	}
+	return nil
 }
 
 // serverTools are run runID's allowed server tools in the servers' order, nil when it is connected to none.
 func (r *Engine) serverTools(runID int64) []mcpclient.Tool {
-	rs, ok := r.runServers(runID)
-	if !ok {
+	r.mu.Lock()
+	rs := r.servers[runID]
+	r.mu.Unlock()
+	return rs.list()
+}
+
+// list is rs's allowed tools in the servers' order, nil for no servers or once their turn is over.
+func (rs *runServers) list() []mcpclient.Tool {
+	if rs == nil || rs.ended.Load() {
 		return nil
 	}
 	tools := make([]mcpclient.Tool, 0, len(rs.order))
@@ -170,19 +211,19 @@ func (r *Engine) serverTools(runID int64) []mcpclient.Tool {
 	return tools
 }
 
-// callServerTool calls the run's server tool the agent knows as name, and false when the run has no such tool. A
-// failed call is an error result holding the error and what the server said. The server's secrets are hidden in any
-// answer, and a structured-only answer is given as its JSON.
-func (r *Engine) callServerTool(ctx context.Context, runID int64, name string, args json.RawMessage) (ToolResult,
-	bool,
-) {
-	rs, ok := r.runServers(runID)
-	if !ok {
+// callServerTool calls rs's tool the agent knows as name, and false when rs has no such tool. A call once their turn is
+// over answers turnEnded. A failed call is an error result holding the error and what the server said. The server's
+// secrets are hidden in any answer, and a structured-only answer is given as its JSON.
+func callServerTool(ctx context.Context, rs *runServers, name string, args json.RawMessage) (ToolResult, bool) {
+	if rs == nil {
 		return ToolResult{}, false
 	}
 	tool, ok := rs.tools[name]
 	if !ok {
 		return ToolResult{}, false
+	}
+	if rs.ended.Load() {
+		return turnEnded, true
 	}
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
@@ -202,6 +243,8 @@ func (r *Engine) callServerTool(ctx context.Context, runID int64, name string, a
 	}
 	return ToolResult{Text: hideValues(text, secrets), IsError: result.IsError}, true
 }
+
+var turnEnded = ToolResult{Text: "the turn this call came in has ended; end your turn", IsError: true}
 
 // secretForms are the set values of the variables envs, each as it is and as it is written inside a JSON string,
 // longest first, so a shorter value that is part of a longer one cannot leave the rest of it showing. Other forms,
