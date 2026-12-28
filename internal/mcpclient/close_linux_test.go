@@ -168,10 +168,7 @@ func TestClose_ACallAfterCloseFailsSayingTheClientClosed(t *testing.T) {
 func TestClose_DuringAWriteToAProgramThatStoppedReadingFailsTheCallSayingTheClientClosed(t *testing.T) {
 	// Given a call to a program that stops reading its input, with a text larger than a pipe holds
 	deaf, record := modeServer(t, "deaf", modeDeaf, "echo")
-	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{deaf})
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
+	client := connect(t, discard(), deaf)
 	calls := make(chan error, 1)
 	go func() {
 		_, err := echo(t, client, "deaf", strings.Repeat("x", 1024*1024))

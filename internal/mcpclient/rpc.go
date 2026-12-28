@@ -69,6 +69,9 @@ func (e *ServerError) Error() string { return e.what }
 
 func (e *ServerError) Unwrap() error { return e.cause }
 
+// maxMessage bounds a message from a server, so that a server cannot fill this process's memory.
+const maxMessage = 16 * 1024 * 1024
+
 // maxDetail bounds a ServerError's Detail.
 const maxDetail = 4 * 1024
 

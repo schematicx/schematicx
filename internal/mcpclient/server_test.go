@@ -80,10 +80,19 @@ const (
 	modeExitLong = "exit-long-"
 	// modeToolError answers a tools/call with toolErrorResult.
 	modeToolError = "tool-error"
-	// modeClosesStdin, at its last answer to the client's second listing of the tools, before a call, closes its
-	// stdin before answering, then keeps stdout open and never writes to it again.
+	// modeClosesStdin closes stdin before the final list reply so the next write fails while stdout stays open.
 	modeClosesStdin = "closes-stdin"
+	// modeFlood, at a tools/call, writes floodSize bytes without a newline and never answers.
+	modeFlood = "flood"
+	// modePingFlood, at a tools/call, stops reading stdin, sends pingFloodCount pings and never answers.
+	modePingFlood = "ping-flood"
 )
+
+// floodSize is more than the client takes in one message.
+const floodSize = 17 * 1024 * 1024
+
+// pingFloodCount is far more pings than the client keeps unanswered, or than a pipe holds the answers of.
+const pingFloodCount = 10000
 
 // toolErrorResult is a tool result marked as an error, with every field MCP gives a result.
 const toolErrorResult = `{"content":[{"type":"text","text":"no such city"}],"structuredContent":{"code":"E_CITY"},` +
@@ -185,6 +194,14 @@ func runTestServer(record, mode string) {
 				os.Exit(3)
 			case modeSlow:
 				time.Sleep(slowDelay)
+			case modeFlood:
+				_, _ = os.Stdout.Write(bytes.Repeat([]byte("x"), floodSize))
+				time.Sleep(time.Hour)
+			case modePingFlood:
+				for i := range pingFloodCount {
+					encode(out, map[string]any{"jsonrpc": "2.0", "id": 1000 + i, "method": "ping"})
+				}
+				time.Sleep(time.Hour)
 			case modeToolError:
 				encode(out, reply(msg.ID, json.RawMessage(toolErrorResult), nil))
 				continue

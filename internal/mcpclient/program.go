@@ -34,6 +34,8 @@ type program struct {
 	reading chan struct{}
 	// writing is held while a line is written to stdin; a channel rather than a mutex, so waiting for it can end.
 	writing chan struct{}
+	// requests holds the program's requests until they are answered, one at a time.
+	requests chan rpcMessage
 
 	mu      sync.Mutex
 	nextID  int64
@@ -82,11 +84,12 @@ func startProgram(ctx context.Context, log *slog.Logger, s Server) (*program, er
 	p := &program{
 		name: s.Name, log: log, cmd: cmd, cancel: cancel, stdin: stdin,
 		stderr:  stderrTail{done: make(chan struct{})},
-		reading: make(chan struct{}), writing: make(chan struct{}, 1),
+		reading: make(chan struct{}), writing: make(chan struct{}, 1), requests: make(chan rpcMessage, maxUnanswered),
 		pending: map[int64]chan rpcMessage{}, done: make(chan struct{}),
 	}
 	go p.stderr.read(stderr)
-	go p.read(ctx, stdout)
+	go p.read(stdout)
+	go p.answerRequests(ctx)
 	return p, nil
 }
 
@@ -128,15 +131,25 @@ func (t *stderrTail) lines() string {
 // stderr open long after.
 const stderrGrace = time.Second
 
-// read hands each response on stdout to the request waiting for it, until stdout ends. Answers to the program's own
-// requests are given up on when ctx ends.
-func (p *program) read(ctx context.Context, stdout io.Reader) {
+// maxUnanswered is how many of a program's requests may wait for their answer; a program that sends more without
+// reading the answers is ended, so that they do not fill this process's memory.
+const maxUnanswered = 64
+
+// errTooLarge is the error of a line on stdout longer than maxMessage.
+var errTooLarge = fmt.Errorf("a message is larger than %d bytes", maxMessage)
+
+// read hands each response on stdout to the request waiting for it, until stdout ends.
+func (p *program) read(stdout io.Reader) {
 	defer close(p.reading)
 	lines := bufio.NewReader(stdout)
 	for {
-		line, err := lines.ReadBytes('\n')
+		line, err := readLine(lines)
+		if errors.Is(err, errTooLarge) {
+			p.kill(fmt.Errorf("%w: %w", ErrServerStopped, err), "mcp server ended: it wrote a message that is too large")
+			return
+		}
 		if len(line) > 0 {
-			p.handle(ctx, line)
+			p.handle(line)
 		}
 		if err != nil {
 			select {
@@ -149,7 +162,22 @@ func (p *program) read(ctx context.Context, stdout io.Reader) {
 	}
 }
 
-func (p *program) handle(ctx context.Context, line []byte) {
+// readLine reads up to and including the next newline, or errTooLarge once that is more than maxMessage bytes.
+func readLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(line)+len(chunk) > maxMessage {
+			return nil, errTooLarge
+		}
+		line = append(line, chunk...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
+}
+
+func (p *program) handle(line []byte) {
 	var msg rpcMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
 		p.log.Warn("mcp server wrote a line that is not JSON-RPC", "server", p.name)
@@ -157,11 +185,12 @@ func (p *program) handle(ctx context.Context, line []byte) {
 	}
 	if msg.isRequest() {
 		// Answered aside, so that reading stdout goes on while the program is slow to read its stdin.
-		go func() {
-			if err := p.write(ctx, answer(msg)); err != nil {
-				p.log.Warn("mcp server: answer its request", "server", p.name, "error", err)
-			}
-		}()
+		select {
+		case p.requests <- msg:
+		default:
+			p.kill(fmt.Errorf("%w: it sent more than %d requests without reading their answers", ErrServerStopped,
+				maxUnanswered), "mcp server ended: it sent too many requests without reading their answers")
+		}
 		return
 	}
 	id, ok := msg.responseID()
@@ -174,6 +203,20 @@ func (p *program) handle(ctx context.Context, line []byte) {
 	p.mu.Unlock()
 	if ok {
 		waiting <- msg
+	}
+}
+
+// answerRequests answers the program's requests in turn until it stops; an answer is given up on when ctx ends.
+func (p *program) answerRequests(ctx context.Context) {
+	for {
+		select {
+		case msg := <-p.requests:
+			if err := p.write(ctx, answer(msg)); err != nil {
+				p.log.Warn("mcp server: answer its request", "server", p.name, "error", err)
+			}
+		case <-p.done:
+			return
+		}
 	}
 }
 
@@ -240,8 +283,14 @@ func result(method string, msg rpcMessage) (json.RawMessage, error) {
 
 // end kills the program's process group after a request to it ran out of time.
 func (p *program) end(method string) {
-	p.stop(fmt.Errorf("%w: ended when %s ran out of time", ErrServerStopped, method))
-	p.log.Warn("mcp server ended: a request ran out of time", "server", p.name, "method", method)
+	p.kill(fmt.Errorf("%w: ended when %s ran out of time", ErrServerStopped, method),
+		"mcp server ended: a request ran out of time", "method", method)
+}
+
+// kill stops the program for reason, logs why with msg and args and kills its process group.
+func (p *program) kill(reason error, msg string, args ...any) {
+	p.stop(reason)
+	p.log.Warn(msg, append([]any{"server", p.name}, args...)...)
 	if err := process.KillGroup(p.cmd); err != nil {
 		p.log.Warn("mcp server: kill its process group", "server", p.name, "error", err)
 	}

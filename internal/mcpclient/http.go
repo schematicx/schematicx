@@ -52,7 +52,7 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 		return nil, fmt.Errorf("server %q: the URL is neither http nor https", s.Name)
 	}
 	r := &remote{
-		name: s.Name, url: u, log: log, client: &http.Client{},
+		name: s.Name, url: u, log: log, client: &http.Client{CheckRedirect: refuseRedirect},
 		closed: make(chan struct{}), renewing: make(chan struct{}, 1),
 	}
 	if s.TokenEnv != "" {
@@ -62,6 +62,12 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 		}
 	}
 	return r, nil
+}
+
+// refuseRedirect makes a redirect the answer: following it would send the token, the session id and the tool's
+// arguments to an address the operator did not choose, maybe over plain HTTP. It is then refused by its status.
+func refuseRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // errSessionExpired is the cause of a 404 to a request carrying a session id: the server no longer knows the session.
@@ -254,7 +260,7 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 	switch mediaType {
 	case "application/json":
 		var msg rpcMessage
-		if err := json.NewDecoder(resp.Body).Decode(&msg); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxMessage)).Decode(&msg); err != nil {
 			return rpcMessage{}, malformed("the answer is not JSON-RPC", err)
 		}
 		if got, ok := msg.responseID(); !ok || got != id {
@@ -272,10 +278,17 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 // answered as they come, as it may wait for the answer before it sends the response; its notifications are skipped.
 func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, s session) (rpcMessage, error) {
 	lines := bufio.NewScanner(body)
-	lines.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	lines.Buffer(make([]byte, 0, 64*1024), maxMessage)
+	lines.Split(scanEventLines)
 	var data []string
+	size := 0
 	for {
 		more := lines.Scan()
+		if !more {
+			if err := lines.Err(); err != nil {
+				return rpcMessage{}, malformed("the event stream could not be read", err)
+			}
+		}
 		line := lines.Text()
 		if !more || line == "" {
 			if len(data) > 0 {
@@ -289,7 +302,7 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 				if msg.isRequest() {
 					r.answer(ctx, msg, s)
 				}
-				data = nil
+				data, size = nil, 0
 			}
 			if !more {
 				break
@@ -297,13 +310,39 @@ func (r *remote) readEventStream(ctx context.Context, body io.Reader, id int64, 
 			continue
 		}
 		if value, ok := strings.CutPrefix(line, "data:"); ok {
-			data = append(data, strings.TrimPrefix(value, " "))
+			value = strings.TrimPrefix(value, " ")
+			size += len(value) + 1
+			if size > maxMessage {
+				return rpcMessage{}, fmt.Errorf("an event is larger than %d bytes", maxMessage)
+			}
+			data = append(data, value)
 		}
 	}
-	if err := lines.Err(); err != nil {
-		return rpcMessage{}, malformed("the event stream could not be read", err)
-	}
 	return rpcMessage{}, fmt.Errorf("the stream ended without the response to request %d", id)
+}
+
+// scanEventLines splits an event stream into lines ended by CRLF, LF or CR, as the SSE standard allows. A CR at the end
+// of what was read so far is held until the next byte shows whether an LF follows it.
+func scanEventLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if i := bytes.IndexAny(data, "\r\n"); i >= 0 {
+		if data[i] == '\n' {
+			return i + 1, data[:i], nil
+		}
+		if i+1 < len(data) {
+			if data[i+1] == '\n' {
+				return i + 2, data[:i], nil
+			}
+			return i + 1, data[:i], nil
+		}
+		if atEOF {
+			return i + 1, data[:i], nil
+		}
+		return 0, nil, nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
 }
 
 // answer posts this client's answer to a server's request in s; a failure is logged, as the request it came with goes

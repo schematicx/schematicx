@@ -33,7 +33,9 @@ type httpRequest struct {
 
 // httpServer is a streamable-HTTP MCP server that checks the bearer token and answers with JSON or an event stream.
 type httpServer struct {
-	sse    bool
+	sse bool
+	// eol ends the lines of an event stream; "\n" when empty.
+	eol    string
 	status int
 	// hang makes tools/call never answer, until the client gives up on the request.
 	hang bool
@@ -55,6 +57,11 @@ type httpServer struct {
 	// request, when set, is the method of a request sent on the event stream of a tools/call before its answer. The
 	// client's answers to it are refused.
 	request string
+	// cut, when set, makes tools/call send a ping and the first line of an event that never ends, and sends to cut
+	// once the ping is answered.
+	cut chan struct{}
+	// flood makes tools/call send an event of more than floodSize bytes in short data lines, then keep the stream open.
+	flood bool
 	// refuseInitialized is the session whose initialized notification is refused with 503.
 	refuseInitialized string
 
@@ -163,6 +170,19 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 		return
 	}
+	if s.cut != nil && msg.Method == "tools/call" {
+		s.pingThenCut(w, r, pongs)
+		return
+	}
+	if s.flood && msg.Method == "tools/call" {
+		w.Header().Set("Content-Type", "text/event-stream")
+		line := "data: " + strings.Repeat("x", 1024) + "\n"
+		for range floodSize / len(line) {
+			_, _ = fmt.Fprint(w, line)
+		}
+		<-r.Context().Done()
+		return
+	}
 	if s.ping && msg.Method == "tools/call" {
 		s.pingThenAnswer(w, r, msg.ID, pongs)
 		return
@@ -201,10 +221,31 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(body)
 		return
 	}
+	eol := s.eol
+	if eol == "" {
+		eol = "\n"
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	_, _ = fmt.Fprint(w, ": comment\n\n")
-	_, _ = fmt.Fprint(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n\n")
-	_, _ = fmt.Fprintf(w, "id: 1\ndata: %s\n\n", body)
+	_, _ = fmt.Fprint(w, ": comment"+eol+eol)
+	_, _ = fmt.Fprint(w, "event: message"+eol+`data: {"jsonrpc":"2.0","method":"notifications/message","params":{}}`+eol+eol)
+	_, _ = fmt.Fprint(w, "id: 1"+eol+"data: "+string(body)+eol+eol)
+}
+
+// pingThenCut sends a ping and the first line of an event in one write, then waits for the pong and for the client to
+// give up.
+func (s *httpServer) pingThenCut(w http.ResponseWriter, r *http.Request, pongs chan pong) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"id\":\"ping-1\",\"method\":\"ping\"}\n\ndata: {\n")
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+	select {
+	case <-pongs:
+		s.cut <- struct{}{}
+	case <-r.Context().Done():
+		return
+	}
+	<-r.Context().Done()
 }
 
 // notified accepts a notification, unless it is the initialized notification of the session to refuse it for.
@@ -280,10 +321,16 @@ func TestHTTP_ListsAndCallsTheAllowedTools(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		sse  bool
-	}{{"JSON", false}, {"EventStream", true}} {
+		eol  string
+	}{
+		{"JSON", false, ""},
+		{"EventStream", true, "\n"},
+		{"EventStreamWithCRLineEnds", true, "\r"},
+		{"EventStreamWithCRLFLineEnds", true, "\r\n"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a server reached by URL answering this way, with echo and add allowed
-			server := startHTTPServer(t, &httpServer{sse: tt.sse}, "echo", "add")
+			server := startHTTPServer(t, &httpServer{sse: tt.sse, eol: tt.eol}, "echo", "add")
 			client := connect(t, discard(), server)
 
 			// When listing the tools and calling echo
