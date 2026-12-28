@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -16,18 +18,42 @@ import (
 // when the key is missing, and refuses a flow-style mcp_servers. The result must load with Load's rules and read the
 // same as before besides the new server, or nothing is written.
 func AddMCPServer(path, name string, server MCPServer) error {
-	data, err := os.ReadFile(path) //nolint:gosec // the config path comes from the operator's home or flags
+	err := editFile(path, func(data []byte) ([]byte, error) { return spliceMCPServer(data, name, server) })
 	if err != nil {
-		return fmt.Errorf("add mcp server %s to %s: %w", name, path, err)
-	}
-	updated, err := spliceMCPServer(data, name, server)
-	if err != nil {
-		return fmt.Errorf("add mcp server %s to %s: %w", name, path, err)
-	}
-	if err := writeAtomically(path, updated); err != nil {
 		return fmt.Errorf("add mcp server %s to %s: %w", name, path, err)
 	}
 	return nil
+}
+
+// editFile replaces the file at path, or the file a link at path leads to, with edit's result, keeping its
+// permissions. Edits hold a lock on a file beside it from the read to the rename, so two at once never lose one.
+func editFile(path string, edit func(data []byte) ([]byte, error)) error {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	lockPath := filepath.Join(filepath.Dir(resolved), "."+filepath.Base(resolved)+".lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // beside the operator's config
+	if err != nil {
+		return fmt.Errorf("open lock %s: %w", lockPath, err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("lock %s: %w", lockPath, err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(resolved) //nolint:gosec // the config path comes from the operator's home or flags
+	if err != nil {
+		return err
+	}
+	updated, err := edit(data)
+	if err != nil {
+		return err
+	}
+	return writeAtomically(resolved, updated, info.Mode().Perm())
 }
 
 func spliceMCPServer(data []byte, name string, server MCPServer) ([]byte, error) {
@@ -94,8 +120,9 @@ func insertEntry(data []byte, root *yaml.Node, name string, server MCPServer) ([
 		if i+2 < len(root.Content) {
 			end = root.Content[i+2].Line - 1
 		}
-		// Blank and comment lines before the next key belong to that key or the file's end, not to the last server.
-		for end > key.Line && isBlankOrComment(lines[end-1]) {
+		// Blank lines and comments at the servers' indentation or less before the next key belong to that key or the
+		// file's end; a deeper comment belongs to the last server.
+		for end > key.Line && isBlankOrComment(lines[end-1]) && !isDeeperComment(lines[end-1], indent) {
 			end--
 		}
 		return insertAfterLine(lines, end, entry), nil
@@ -159,6 +186,12 @@ func insertAfterLine(lines []string, n int, text string) []byte {
 	return []byte(out.String())
 }
 
+// isDeeperComment is whether line is a comment indented more than indent spaces.
+func isDeeperComment(line string, indent int) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	return strings.HasPrefix(trimmed, "#") && len(line)-len(trimmed) > indent
+}
+
 func isBlankOrComment(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	return trimmed == "" || strings.HasPrefix(trimmed, "#")
@@ -184,19 +217,11 @@ func checkOnlyAdded(before Config, updated []byte, name string, server MCPServer
 }
 
 // RemoveMCPServer takes server name out of mcp_servers in the config at path, leaving every byte outside the entry as
-// it was. The entry is its lines and the comment lines right above it at its indentation; removing the last server leaves mcp_servers
-// empty. It refuses a flow-style mcp_servers. The result must load with Load's rules and read the same as before
+// it was. The entry is its key's line and the lines under it; the comments above it stay, as only the person knows
+// whether one is about it. Removing the last server leaves mcp_servers empty. It refuses a flow-style mcp_servers. The result must load with Load's rules and read the same as before
 // besides the server, or nothing is written.
 func RemoveMCPServer(path, name string) error {
-	data, err := os.ReadFile(path) //nolint:gosec // the config path comes from the operator's home or flags
-	if err != nil {
-		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
-	}
-	updated, err := spliceOutMCPServer(data, name)
-	if err != nil {
-		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
-	}
-	if err := writeAtomically(path, updated); err != nil {
+	if err := editFile(path, func(data []byte) ([]byte, error) { return spliceOutMCPServer(data, name) }); err != nil {
 		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
 	}
 	return nil
@@ -240,8 +265,8 @@ func spliceOutMCPServer(data []byte, name string) ([]byte, error) {
 	return updated, nil
 }
 
-// entryLines gives the 0-based lines [start, end) of server name in root's mcp_servers, with the comment lines right
-// above its key at its indentation. Blank and comment lines after it belong to what follows.
+// entryLines gives the 0-based lines [start, end) of server name in root's mcp_servers, from its key's line. Blank and
+// comment lines after it belong to what follows.
 func entryLines(lines []string, root *yaml.Node, name string) (start, end int, err error) {
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, value := root.Content[i], root.Content[i+1]
@@ -279,10 +304,5 @@ func serverLines(lines []string, root *yaml.Node, i int, servers *yaml.Node, j i
 	for end > key.Line && isBlankOrComment(lines[end-1]) {
 		end--
 	}
-	start = key.Line - 1
-	indent := strings.Repeat(" ", key.Column-1)
-	for start > 0 && strings.HasPrefix(lines[start-1], indent+"#") {
-		start--
-	}
-	return start, end
+	return key.Line - 1, end
 }

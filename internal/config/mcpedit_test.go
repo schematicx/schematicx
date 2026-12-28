@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,24 @@ max_working: 3
 	}
 }
 
+func TestAddMCPServer_LeavesADeeperCommentAtTheEndOfTheLastServerWithIt(t *testing.T) {
+	// Given a config.yaml whose last server ends with a comment indented as its settings, then a blank line and a key
+	head := "mcp_servers:\n  aws:\n    command: [aws-mcp]\n    # env: [OLD_PROFILE]\n"
+	tail := "\nmax_working: 2\n"
+	path := writeConfigFile(t, head+tail)
+
+	// When adding sentry
+	if err := AddMCPServer(path, "sentry", MCPServer{URL: "https://mcp.example.com"}); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+
+	// Then sentry comes after that comment
+	want := head + "  sentry:\n    url: https://mcp.example.com\n" + tail
+	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
 func TestAddMCPServer_AddsAnMCPServersBlockAtTheEndWhenTheKeyIsMissing(t *testing.T) {
 	// Given a config.yaml with a comment and no mcp_servers, its last line without a line end
 	original := "# settings\nrepos: []\nmax_working: 2"
@@ -144,8 +163,8 @@ func TestAddMCPServer_RefusesAServerTheRulesOfLoadRefuseAndLeavesTheFile(t *test
 func TestRemoveMCPServer_TakesOutOnlyTheEntryAndKeepsCommentsAndOtherSettings(t *testing.T) {
 	// Given a config.yaml with three servers, the middle one aws with a comment above it, and settings after them
 	head := "# The factory's home config.\nrepos: []\nmcp_servers:\n  # error tracking\n  sentry:\n" +
-		"    url: https://mcp.example.com/sentry  # hosted\n    token_env: SENTRY_TOKEN\n\n"
-	entry := "  # cloud\n  aws:\n    command: [aws-mcp, --region, eu-north-1]\n    env:\n      - AWS_PROFILE\n"
+		"    url: https://mcp.example.com/sentry  # hosted\n    token_env: SENTRY_TOKEN\n\n  # cloud\n"
+	entry := "  aws:\n    command: [aws-mcp, --region, eu-north-1]\n    env:\n      - AWS_PROFILE\n"
 	tail := "  # paging\n  pager:\n    url: https://mcp.example.com/pager\n\n# Agents at once.\nmax_working: 3\n"
 	path := writeConfigFile(t, head+entry+tail)
 
@@ -154,7 +173,7 @@ func TestRemoveMCPServer_TakesOutOnlyTheEntryAndKeepsCommentsAndOtherSettings(t 
 		t.Fatalf("remove: %v", err)
 	}
 
-	// Then the file is the original without aws's lines, and Load reads the other two servers
+	// Then the file is the original without aws's lines, its comment kept, and Load reads the other two servers
 	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
 		t.Errorf("config.yaml (-want +got):\n%s", diff)
 	}
@@ -183,6 +202,23 @@ func TestRemoveMCPServer_KeepsAFileCommentAboveTheServerAtAnotherIndentation(t *
 
 	// Then the file comment stays
 	if diff := cmp.Diff(head, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
+func TestRemoveMCPServer_KeepsTheCommentsBetweenMCPServersAndItsFirstServer(t *testing.T) {
+	// Given a config.yaml whose mcp_servers opens with a comment and a commented-out server above its first server aws
+	head := "mcp_servers:\n  # keep sorted\n  # old:\n  #   url: https://mcp.example.com/old\n"
+	tail := "  sentry:\n    url: https://mcp.example.com/sentry\n"
+	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then both comments stay
+	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
 		t.Errorf("config.yaml (-want +got):\n%s", diff)
 	}
 }
@@ -242,5 +278,65 @@ func TestRemoveMCPServer_RefusesAFlowStyleMCPServersAndLeavesTheFile(t *testing.
 	}
 	if diff := cmp.Diff(original, readFile(t, path)); diff != "" {
 		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestAddMCPServer_KeepsEveryServerOfAddsRunAtOnce(t *testing.T) {
+	// Given a config.yaml without servers
+	path := writeConfigFile(t, "max_working: 2\n")
+
+	// When twenty servers are added at once
+	const n = 20
+	errs := make(chan error, n)
+	for i := range n {
+		go func() {
+			errs <- AddMCPServer(path, fmt.Sprintf("s%d", i), MCPServer{URL: "https://mcp.example.com"})
+		}()
+	}
+	for range n {
+		if err := <-errs; err != nil {
+			t.Errorf("add: %v", err)
+		}
+	}
+
+	// Then the file holds all twenty
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.MCPServers) != n {
+		t.Errorf("servers = %d, want %d", len(cfg.MCPServers), n)
+	}
+}
+
+func TestAddMCPServer_WritesThroughALinkAndKeepsTheFilesPermissions(t *testing.T) {
+	// Given config.yaml as a link to a file others may read
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real.yaml")
+	if err := os.WriteFile(target, []byte("max_working: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o644); err != nil { //nolint:gosec // the permission under test
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "config.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	// When a server is added through the link
+	if err := AddMCPServer(link, "sentry", MCPServer{URL: "https://mcp.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the link still leads to the file, which holds the server and keeps its permissions
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("config.yaml is no longer a link: %v", err)
+	}
+	if !strings.Contains(readFile(t, target), "sentry:") {
+		t.Errorf("the link's target %q lacks sentry", readFile(t, target))
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("target mode = %v (%v), want 0644", info.Mode().Perm(), err)
 	}
 }

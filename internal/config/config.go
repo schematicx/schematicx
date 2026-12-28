@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,16 +150,20 @@ func Write(path string, c Config) error {
 	if err != nil {
 		return fmt.Errorf("encode config %s: %w", path, err)
 	}
-	if err := writeAtomically(path, data); err != nil {
+	if err := writeAtomically(path, data, 0o600); err != nil {
 		return fmt.Errorf("write config %s: %w", path, err)
 	}
 	return nil
 }
 
-func writeAtomically(path string, data []byte) error {
+// writeAtomically puts data at path with the permissions perm by renaming a temporary file beside it into place.
+func writeAtomically(path string, data []byte, perm fs.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		return errors.Join(err, tmp.Close(), os.Remove(tmp.Name()))
 	}
 	if err := writeAndClose(tmp, data); err != nil {
 		return errors.Join(err, os.Remove(tmp.Name()))

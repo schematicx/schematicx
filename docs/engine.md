@@ -352,8 +352,8 @@ read`, and the reason goes to stderr.
 schematicx mcp remove sentry
 ```
 
-Only the entry's lines go, with the comment lines right above it; when it was the last server, `mcp_servers:` stays,
-empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
+Only the entry's own lines go, its key and what is under it; every comment stays, also one right above it, so a
+comment about the server is left for you to delete. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
 known.
 
