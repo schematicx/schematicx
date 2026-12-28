@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/schematicx/schematicx/internal/process"
@@ -79,8 +80,9 @@ func startProgram(ctx context.Context, log *slog.Logger, s Server) (*program, er
 		return nil, fmt.Errorf("start server %q: %w", s.Name, err)
 	}
 	var values []string
-	for _, name := range s.Env {
-		values = append(values, os.Getenv(name))
+	for _, entry := range cmd.Env {
+		_, value, _ := strings.Cut(entry, "=")
+		values = append(values, value)
 	}
 	p := &program{
 		name: s.Name, log: log, cmd: cmd, cancel: cancel, stdin: stdin, redact: newRedactor(values...),

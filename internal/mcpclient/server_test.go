@@ -65,7 +65,8 @@ const (
 	modeNoisy = "noisy"
 	// modeLeak writes the value of leakVar to stderr on start, and answers tools/call with an error holding it.
 	modeLeak = "leak"
-	// modeDeaf stops reading stdin once the client has listed the tools twice, at connect and before a call.
+	// modeDeaf, once the client has listed the tools twice, at connect and before a call, reads one byte of the next
+	// message, creates callStarted(record) and stops reading stdin.
 	modeDeaf = "deaf"
 	// modePing pings the client with a string id and a numeric id before answering a tools/call, and answers it
 	// only once both pings are answered with an empty result.
@@ -74,6 +75,8 @@ const (
 	modeLeakVersion = "leak-version"
 	// modeLeakMethod, at a tools/call, closes its stdin, sends a request whose method is the value of leakVar and exits.
 	modeLeakMethod = "leak-method"
+	// modeLeakUser writes the value of USER, which every program is given, to stderr on start.
+	modeLeakUser = "leak-user"
 )
 
 // leakVar is the variable whose value the leak mode writes out.
@@ -91,6 +94,11 @@ const (
 // pidsFile is where the child mode writes "<server pid> <child pid>".
 func pidsFile(record string) string {
 	return record + ".pids"
+}
+
+// callStarted is the file the deaf mode creates once the call's first byte arrived.
+func callStarted(record string) string {
+	return record + ".call"
 }
 
 // slowDelay is how long the slow mode waits before answering a tools/call.
@@ -111,6 +119,9 @@ func runTestServer(record, mode string) {
 	}
 	if mode == modeLeak {
 		fmt.Fprintln(os.Stderr, "starting with token", os.Getenv(leakVar))
+	}
+	if mode == modeLeakUser {
+		fmt.Fprintln(os.Stderr, "starting as", os.Getenv("USER"))
 	}
 
 	in := bufio.NewScanner(os.Stdin)
@@ -183,6 +194,10 @@ func runTestServer(record, mode string) {
 			pagedLists++
 		}
 		if mode == modeDeaf && pagedLists == 2 {
+			// Straight from stdin: nothing is buffered, as the client sends the call only after this answer.
+			if _, err := os.Stdin.Read(make([]byte, 1)); err == nil {
+				_ = os.WriteFile(callStarted(record), nil, 0o600) //nolint:gosec // record is a path in the test's own temporary folder
+			}
 			time.Sleep(time.Hour)
 		}
 	}

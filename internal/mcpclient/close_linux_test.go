@@ -177,9 +177,9 @@ func TestClose_DuringAWriteToAProgramThatStoppedReadingFailsTheCallSayingTheClie
 		_, err := echo(t, client, "deaf", strings.Repeat("x", 1024*1024))
 		calls <- err
 	}()
-	waitFor(t, "the program to stop reading", func() bool {
-		raw, err := os.ReadFile(record)
-		return err == nil && bytes.Count(raw, []byte(`"cursor"`)) == 2
+	waitFor(t, "the call to start and the program to stop reading", func() bool {
+		_, err := os.Stat(callStarted(record))
+		return err == nil
 	})
 
 	// When closing the client

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	testToken     = "tok-s3cr3t-value"
+	testToken     = "tok-S3cr3t-Value"
 	testSessionID = "session-1"
 	testTokenEnv  = "MCPCLIENT_TEST_TOKEN"
 )
@@ -50,6 +50,8 @@ type httpServer struct {
 	reason string
 	// contentType, when set, is the content type of every answer to a request.
 	contentType string
+	// redirect, when set, is the Location of a 302 that answers every request.
+	redirect string
 	// request, when set, is the method of a request sent on the event stream of a tools/call before its answer. The
 	// client's answers to it are refused.
 	request string
@@ -118,6 +120,11 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.reason != "" {
 		s.answerRaw(w, "HTTP/1.1 401 "+s.reason+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		return
+	}
+	if s.redirect != "" {
+		w.Header().Set("Location", s.redirect)
+		w.WriteHeader(http.StatusFound)
 		return
 	}
 	if s.status != 0 {

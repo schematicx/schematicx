@@ -220,7 +220,7 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url.String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("server %q: %w", r.name, unwrapURLError(err))
+		return nil, fmt.Errorf("server %q: %w", r.name, r.transportError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -235,19 +235,31 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("server %q: %w", r.name, unwrapURLError(err))
+		return nil, fmt.Errorf("server %q: %w", r.name, r.transportError(err))
 	}
 	return resp, nil
 }
 
-// unwrapURLError drops the *url.Error around err, whose message holds the URL and so any credentials in it.
-func unwrapURLError(err error) error {
+// transportError is err without the *url.Error around it, whose message holds the URL and so any credentials in it,
+// and with the rest of its message redacted, as it may quote what the server sent, such as a redirect's Location.
+func (r *remote) transportError(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
-		return urlErr.Err
+		err = urlErr.Err
 	}
-	return err
+	return redactedError{msg: r.redact.redact(err.Error()), err: err}
 }
+
+// redactedError is err with a redacted message. It unwraps to err, so that errors.Is still sees a cancellation or a
+// time limit; its own message is the only one that reaches an error or a log line.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e redactedError) Error() string { return e.msg }
+
+func (e redactedError) Unwrap() error { return e.err }
 
 // refused is an error for a non-2xx answer to method, which is redacted. The body is left out: a server or proxy may
 // echo the request's headers.
@@ -285,7 +297,8 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 	case "text/event-stream":
 		return r.readEventStream(ctx, resp.Body, id, s)
 	default:
-		return rpcMessage{}, fmt.Errorf("unexpected content type %q", r.redact.redact(mediaType))
+		// The raw header, as mediaType is lower-cased and so would hide a token from the case-sensitive redactor.
+		return rpcMessage{}, fmt.Errorf("unexpected content type %q", r.redact.redact(resp.Header.Get("Content-Type")))
 	}
 }
 

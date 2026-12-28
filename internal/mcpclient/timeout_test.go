@@ -300,6 +300,29 @@ func TestFailures_NeitherAnErrorNorTheLogHasAnAllowedVariableOrTheToken(t *testi
 	}
 }
 
+func TestClose_TheLogHasNoValueOfAVariableEveryProgramIsGiven(t *testing.T) {
+	// Given a program given no variables of its own, which writes USER to stderr, and a logger to a buffer
+	const userMarker = "user-m4rker-value"
+	t.Setenv("USER", userMarker)
+	var logged lockedBuffer
+	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	server, _ := modeServer(t, "leaking", modeLeakUser, "echo")
+	client, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{server})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	// When the client is closed, after which every stderr line is logged
+	if err := client.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// Then the stderr line is logged with the value redacted
+	if !strings.Contains(logged.String(), "starting as [redacted]") || strings.Contains(logged.String(), userMarker) {
+		t.Errorf("log = %q, want the stderr line with USER redacted", logged.String())
+	}
+}
+
 func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitialize(t *testing.T) {
 	const envMarker = "env-m4rker-value"
 	leakingVersion, _ := modeServer(t, "leaking", modeLeakVersion, "echo")
@@ -318,6 +341,9 @@ func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitializ
 		{"RemoteContentType", func(t *testing.T) mcpclient.Server {
 			return startHTTPServer(t, &httpServer{contentType: "text/" + testToken}, "echo")
 		}},
+		{"RemoteMalformedRedirect", func(t *testing.T) mcpclient.Server {
+			return startHTTPServer(t, &httpServer{redirect: "/" + testToken + "%zz"}, "echo")
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a server that puts a variable's value or the token into its answer to initialize, and a logger to a buffer
@@ -328,7 +354,7 @@ func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitializ
 			// When connecting to it
 			client, err := mcpclient.Connect(t.Context(), log, []mcpclient.Server{tt.server(t)})
 
-			// Then connecting fails with the value redacted, and no error or log line has either marker
+			// Then connecting fails with the value redacted, and no error or log line has either marker in any case
 			if err == nil {
 				_ = client.Close()
 				t.Fatal("connect succeeded, want an error")
@@ -337,8 +363,9 @@ func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitializ
 				t.Errorf("error = %v, want one with the value redacted", err)
 			}
 			for _, marker := range []string{envMarker, testToken} {
-				if strings.Contains(err.Error(), marker) || strings.Contains(logged.String(), marker) {
-					t.Errorf("error = %v, log = %q, one has the marker %q", err, logged.String(), marker)
+				marker = strings.ToLower(marker)
+				if strings.Contains(strings.ToLower(err.Error()), marker) || strings.Contains(strings.ToLower(logged.String()), marker) {
+					t.Errorf("error = %v, log = %q, one has the marker %q in some case", err, logged.String(), marker)
 				}
 			}
 		})
