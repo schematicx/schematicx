@@ -282,8 +282,9 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}
 	owner, _, _ := strings.Cut(s.run.Repo, "/")
+	// The push still runs git in the folder itself; part 4 moves it into internal/runner and drops this path.
 	return prTarget{
-		ref: ref, worktree: s.runner.worktreePath(ref, 0), branch: branch, base: base, owner: owner,
+		ref: ref, worktree: s.runner.newFolders().Path(ref, 0), branch: branch, base: base, owner: owner,
 	}, ""
 }
 

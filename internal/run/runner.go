@@ -845,11 +845,6 @@ func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error
 	return r.Store.MarkBranchMade(ctx, runID)
 }
 
-// worktreePath is where a run of the work item ref works; see runner.Folders.Path.
-func (r *Runner) worktreePath(ref string, spawnRunID int64) string {
-	return r.workFolders().Path(ref, spawnRunID)
-}
-
 func (r *Runner) maxWorking() int {
 	if r.MaxWorking <= 0 {
 		return config.DefaultMaxWorking
@@ -1691,7 +1686,6 @@ type folders interface {
 	PrepareTmp(runID int64) (string, error)
 	ReleaseTmp(ref string, runID int64)
 	RemoveLeftovers()
-	Path(ref string, spawnRunID int64) string
 	Exists(ref string, spawnRunID int64) bool
 	Prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error)
 	Discard(ctx context.Context, req runner.FolderRequest, prepared runner.Prepared)
@@ -1708,6 +1702,8 @@ type folders interface {
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
 	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)
 	MergeSpawn(ctx context.Context, req runner.MergeRequest) (runner.MergeResult, error)
+	PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error
+	SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error
 }
 
 func (r *Runner) workFolders() folders {

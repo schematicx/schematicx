@@ -157,11 +157,6 @@ type ToolSet struct {
 	continuing string
 }
 
-// worktree is where the run works: its work item's worktree on the main line, its own checkout when spawned.
-func (s ToolSet) worktree() string {
-	return s.runner.worktreePath(factory.Ref(s.run.Letter, s.run.Number), s.spawnRunID())
-}
-
 // spawnRunID is the run's number when it is spawned and works in its own checkout, else 0.
 func (s ToolSet) spawnRunID() int64 {
 	if s.run.Spawner != nil {
