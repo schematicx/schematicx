@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,34 +84,47 @@ func TestSummarize_KillsClaudeThatRunsPastTheLimit(t *testing.T) {
 	}
 	agents.ClaudeCommand = program
 
-	// When summarizing within 200 ms
+	// When summarizing within 1 s
+	start := time.Now()
 	_, err := agents.Summarize(context.Background(), runner.SummaryRequest{
-		Ref: "G-1", Prompt: "Describe.", TimeLimit: 200 * time.Millisecond,
+		Ref: "G-1", Prompt: "Describe.", TimeLimit: time.Second,
 	})
+	elapsed := time.Since(start)
 
-	// Then it fails as having run past the limit, and claude's child is no longer running
-	if err == nil || !strings.HasPrefix(err.Error(), "claude ran past 200ms: ") {
-		t.Fatalf("err = %v, want claude ran past 200ms", err)
+	// Then it fails as having run past the limit well before the child's minute, and claude's child is no longer running
+	if err == nil || !strings.HasPrefix(err.Error(), "claude ran past 1s: ") {
+		t.Fatalf("err = %v, want claude ran past 1s", err)
 	}
-	pid, readErr := os.ReadFile(pidFile)
+	if elapsed > 30*time.Second {
+		t.Errorf("Summarize took %s, want the limit to stop claude", elapsed)
+	}
+	pidText, readErr := os.ReadFile(pidFile)
 	if readErr != nil {
 		t.Fatalf("claude did not start its child: %v", readErr)
 	}
+	pid, convErr := strconv.Atoi(strings.TrimSpace(string(pidText)))
+	if convErr != nil || pid <= 0 {
+		t.Fatalf("child pid = %q, want a positive number", pidText)
+	}
 	deadline := time.Now().Add(2 * time.Second)
-	for alive(t, strings.TrimSpace(string(pid))) {
+	for alive(t, pid) {
 		if time.Now().After(deadline) {
-			t.Fatalf("child sleep %s is still alive", strings.TrimSpace(string(pid)))
+			t.Fatalf("child sleep %d is still alive", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
 // alive reports whether pid is a process that has not exited; a zombie counts as exited.
-func alive(t *testing.T, pid string) bool {
+func alive(t *testing.T, pid int) bool {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", pid).Output()
-	if err != nil {
+	out, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && len(out) == 0 {
 		return false
+	}
+	if err != nil {
+		t.Fatalf("ps -p %d: %v", pid, err)
 	}
 	state := strings.TrimSpace(string(out))
 	return state != "" && !strings.HasPrefix(state, "Z")
