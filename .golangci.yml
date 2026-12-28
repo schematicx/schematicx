@@ -140,6 +140,18 @@ linters:
             - testing$
             - github.com/google/go-cmp/cmp$
             - github.com/schematicx/schematicx/internal/runner$
+        # internal/mcpclient will run in the gateway, a separate program, so it uses no package of this repo but
+        # internal/process. Its tests import the package itself.
+        mcpclient:
+          files:
+            - "**/internal/mcpclient/*.go"
+          list-mode: lax
+          deny:
+            - pkg: github.com/schematicx/schematicx
+              desc: internal/mcpclient runs in the gateway, a separate program; it may use internal/process only.
+          allow:
+            - github.com/schematicx/schematicx/internal/process$
+            - github.com/schematicx/schematicx/internal/mcpclient$
     forbidigo:
       analyze-types: true
       forbid:
