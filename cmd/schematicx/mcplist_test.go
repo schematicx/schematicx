@@ -122,11 +122,11 @@ func TestMCPRemove_RemovesAServerNoStationUsesAndKeepsTheRest(t *testing.T) {
 	// When removing aws
 	code, _, stderr := runCommand("mcp", "remove", "aws", "--home", home)
 
-	// Then it exits 0, the file is the original without aws's lines, and Load reads only sentry
+	// Then it exits 0, the file is the original without aws's lines, its comment kept, and Load reads only sentry
 	if code != 0 {
 		t.Fatalf("mcp remove = %d, stderr %q; want 0", code, stderr)
 	}
-	want := head + "mcp_servers:\n  sentry:\n    url: https://mcp.example.com/sentry\n" + tail
+	want := head + "mcp_servers:\n  # cloud\n  sentry:\n    url: https://mcp.example.com/sentry\n" + tail
 	if diff := cmp.Diff(want, readBytes(t, configPath)); diff != "" {
 		t.Errorf("config.yaml (-want +got):\n%s", diff)
 	}
