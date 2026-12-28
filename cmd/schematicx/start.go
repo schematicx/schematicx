@@ -24,6 +24,7 @@ import (
 	agentrun "github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
@@ -324,6 +325,51 @@ func servedRepos(cfg config.Config) []string {
 	return served
 }
 
+// gatewayListen is the gateway's address: only this machine may reach it, and it answers only a holder of its key.
+const gatewayListen = "127.0.0.1:0"
+
+// startGateway serves a gateway calling GitHub with client on a listener of its own until stop, and answers a client
+// of it that holds its key.
+func startGateway(ctx context.Context, client *github.Client, logger *slog.Logger) (*gateway.Client,
+	func(context.Context) error, error,
+) {
+	gw, err := gateway.NewServer(client, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", gatewayListen)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen for the gateway on %s: %w", gatewayListen, err)
+	}
+	server := &http.Server{
+		Handler:           gw,
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	stop := func(ctx context.Context) error {
+		if err := server.Shutdown(ctx); err != nil {
+			return fmt.Errorf("shut the gateway down: %w", err)
+		}
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("serve the gateway on %s: %w", listener.Addr(), err)
+		}
+		return nil
+	}
+	return gw.Client("http://"+listener.Addr().String(), nil), stop, nil
+}
+
+// readThroughGateway sets workItems' pull request and checks reads, and its definition editor's pull requests, to
+// call GitHub through reads.
+func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, reads *gateway.Client) {
+	workItems.Pulls = reads
+	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg), "",
+		reads)
+}
+
 // serveHome serves until ctx is done, then shuts the server down and returns 0; listen opens the config's address.
 func serveHome(ctx context.Context, opts startOptions, listen func(addr string) (net.Listener, error),
 	stdout, stderr io.Writer, logger *slog.Logger,
@@ -409,10 +455,21 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("check waits", "err", err)
 		}
 	}
+	reads, stopGateway, err := startGateway(ctx, client, logger)
+	if err != nil {
+		_ = listener.Close()
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		if err := stopGateway(stopCtx); err != nil {
+			logger.Error("stop the gateway", "err", err)
+		}
+	}()
 	workItems := workItemsSettings(cfg, def)
-	workItems.Pulls = client
-	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg), "",
-		client)
+	readThroughGateway(&workItems, cfg, reads)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,

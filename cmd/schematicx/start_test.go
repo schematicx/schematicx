@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -26,7 +27,9 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/httpapi"
 )
 
 type startResult struct {
@@ -943,5 +946,117 @@ func TestCheckIdentityLogins_CountsAnIdentityWhoseNewTokenIsAnotherLoginAsChecke
 	// Then every login is known by its first read, with no repeat
 	if !checked || err != nil {
 		t.Errorf("checkIdentityLogins = %v, %v; want true, nil", checked, err)
+	}
+}
+
+// gatewayReads answers the reads of startGateway's client set by readThroughGateway for a config of the definition
+// folder dir serving acme/widgets and acme/gadgets, against a fake GitHub that has PR 12 at abc with a failed check
+// and the open edit pull request #3 of the factory full, and a function that stops the gateway.
+func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"number":12,"state":"open","head":{"sha":"abc"}}`)
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/commits/abc/check-runs", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"check_runs":[{"name":"test","status":"completed","conclusion":"failure"}]}`)
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/commits/abc/status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"statuses":[]}`)
+	})
+	mux.HandleFunc("GET /repos/acme/factory/pulls", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[{"number":3,"html_url":"https://github.com/acme/factory/pull/3",`+
+			`"head":{"ref":"factory-edit/full-1"}}]`)
+	})
+	fakeGitHub := httptest.NewServer(mux)
+	t.Cleanup(fakeGitHub.Close)
+	client := newGitHubClientWith(startOptions{githubURL: fakeGitHub.URL}, staticToken("t"))
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	reads, stop, err := startGateway(t.Context(), client, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopOnce := sync.OnceFunc(func() {
+		if err := stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(stopOnce)
+	cfg := config.Config{Definition: dir, Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
+	def, err := definition.NewHolder(dir, servedRepos(cfg), nil, nil, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workItems := workItemsSettings(cfg, def)
+	readThroughGateway(&workItems, cfg, reads)
+	return workItems, stopOnce
+}
+
+// definitionCloneOfAcmeFactory is a git work tree with origin acme/factory on GitHub holding examples/full in the
+// folder it answers.
+func definitionCloneOfAcmeFactory(t *testing.T) string {
+	t.Helper()
+	parent := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(parent))
+	for _, args := range [][]string{
+		{"init", "--quiet", parent},
+		{"-C", parent, "remote", "add", "origin", "https://github.com/acme/factory.git"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	dir := filepath.Join(parent, "definition")
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "examples", "full"))); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestStart_ReadsTheOversightsPullRequestAndChecksThroughTheGateway(t *testing.T) {
+	// Given the work items' reads set by start, and a fake GitHub with PR 12 of acme/widgets at abc, whose test failed
+	workItems, stopGateway := gatewayReads(t, definitionCloneOfAcmeFactory(t))
+
+	// When reading PR 12 and its checks while the gateway serves, and PR 12 again once it is stopped
+	pr, prErr := workItems.Pulls.PullRequest(t.Context(), "acme/widgets", 12)
+	checks, checksErr := workItems.Pulls.Checks(t.Context(), "acme/widgets", "abc")
+	stopGateway()
+	_, stoppedErr := workItems.Pulls.PullRequest(t.Context(), "acme/widgets", 12)
+
+	// Then the reads answer GitHub's while the gateway serves, and fail once it is stopped though GitHub still answers
+	if prErr != nil || pr.HeadSHA != "abc" {
+		t.Errorf("PullRequest = %+v, %v; want PR 12 at abc", pr, prErr)
+	}
+	if diff := cmp.Diff([]github.Check{{Name: "test", Failed: true}}, checks); checksErr != nil || diff != "" {
+		t.Errorf("Checks = %v (-want +got):\n%s", checksErr, diff)
+	}
+	if stoppedErr == nil {
+		t.Error("PullRequest with the gateway stopped = nil, want it to fail")
+	}
+}
+
+func TestStart_ReadsTheDefinitionEditorsPullRequestsThroughTheGateway(t *testing.T) {
+	// Given the definition editor set by start on a clone of acme/factory, whose edit pull request #3 of full is open
+	dir := definitionCloneOfAcmeFactory(t)
+	workItems, stopGateway := gatewayReads(t, dir)
+	const review = "factories/full/stations/review.md"
+	live, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(review)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := factoryedit.Edit{Changes: []factoryedit.FileChange{{Path: review, Content: string(live) + "\nAlso read the tests.\n"}}}
+
+	// When saving an edit of full by pull request while the gateway serves, and again once it is stopped
+	_, _, servedErr := workItems.Editor.SavePullRequest(t.Context(), "full", edit)
+	stopGateway()
+	_, _, stoppedErr := workItems.Editor.SavePullRequest(t.Context(), "full", edit)
+
+	// Then the save is refused for the open #3 GitHub listed, and fails without that answer once the gateway is stopped
+	var open *factoryedit.OpenEditError
+	if !errors.As(servedErr, &open) || open.Number != 3 {
+		t.Errorf("SavePullRequest = %v, want *factoryedit.OpenEditError for #3", servedErr)
+	}
+	if stoppedErr == nil || errors.As(stoppedErr, &open) {
+		t.Errorf("SavePullRequest with the gateway stopped = %v, want another error", stoppedErr)
 	}
 }
