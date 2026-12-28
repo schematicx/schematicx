@@ -266,7 +266,7 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
-	c.MCPServers, err = mcpServers(f.MCPServers)
+	c.MCPServers, err = mcpServers(f.MCPServers, c.Identities)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %s: %w", path, err)
 	}
@@ -343,8 +343,8 @@ func identities(file map[string]fileIdentity) (map[string]Identity, error) {
 }
 
 // mcpServers checks that each MCP server has a valid name and is either a command with env or a url with token_env,
-// giving nil when there are none.
-func mcpServers(file map[string]fileMCPServer) (map[string]MCPServer, error) {
+// naming no identity's token_env, giving nil when there are none.
+func mcpServers(file map[string]fileMCPServer, ids map[string]Identity) (map[string]MCPServer, error) {
 	if len(file) == 0 {
 		return nil, nil
 	}
@@ -385,6 +385,12 @@ func mcpServers(file map[string]fileMCPServer) (map[string]MCPServer, error) {
 			if slices.Contains(mcpclient.StartEnv, v) {
 				return nil, fmt.Errorf("mcp server %s names %s, which every program gets already (%s); leave it out",
 					name, v, strings.Join(mcpclient.StartEnv, ", "))
+			}
+			for _, id := range slices.Sorted(maps.Keys(ids)) {
+				if v != "" && ids[id].TokenEnv == v {
+					return nil, fmt.Errorf("mcp server %s names %s, which holds identity %s's GitHub token that only "+
+						"the gateway reads; leave it out", name, v, id)
+				}
 			}
 		}
 		out[name] = MCPServer{Command: command, Env: env, URL: f.URL, TokenEnv: f.TokenEnv}

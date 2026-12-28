@@ -751,6 +751,32 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 	}
 }
 
+func TestLoad_RejectsAnMCPServerNamingAnIdentitysTokenVariable(t *testing.T) {
+	cases := []struct{ name, server string }{
+		{"in env", "x:\n    command: [prog]\n    env: [ALTAIR_GITHUB_TOKEN]"},
+		{"as token_env", "x:\n    url: https://mcp.example.com\n    token_env: ALTAIR_GITHUB_TOKEN"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a config file whose MCP server names the variable holding an identity's GitHub token
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			content := "identities:\n  altair: {token_env: ALTAIR_GITHUB_TOKEN}\nmcp_servers:\n  " + c.server + "\n"
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			// When loading it
+			_, err := Load(path)
+
+			// Then it fails naming the server, the variable and the identity
+			if err == nil || !strings.Contains(err.Error(), "mcp server x") ||
+				!strings.Contains(err.Error(), "ALTAIR_GITHUB_TOKEN") || !strings.Contains(err.Error(), "altair") {
+				t.Errorf("load error = %v, want one naming mcp server x, ALTAIR_GITHUB_TOKEN and identity altair", err)
+			}
+		})
+	}
+}
+
 func TestLoad_KeepsAPasswordInARefusedURLOutOfTheError(t *testing.T) {
 	cases := []struct{ name, url, tokenEnv string }{
 		{"a scheme that is not http", "htp://u:pw-4f9c2@aws.example.com/mcp", ""},

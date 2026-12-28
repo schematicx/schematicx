@@ -28,8 +28,7 @@ var envReaders = map[string][]string{
 // internal/gateway and the token sources of internal/github it starts.
 var keyHolders = []string{"internal/gateway", "internal/github"}
 
-// namedAtRunTime are the functions, by package, that may read a variable named at run time: internal/mcpclient's
-// reads of the variables named for an MCP server, its access values for hiding included, which its Connect refuses to be one of GitHub's token variables.
+// namedAtRunTime are functions that read an MCP server's variables, which Connect and config keep off GitHub's tokens.
 var namedAtRunTime = map[string][]string{"internal/mcpclient": {"newRemote", "environment", "AccessValues"}}
 
 // namedReaders are the envReaders whose first argument names the one variable they read.

@@ -58,7 +58,7 @@ func environment(allowed []string) []string {
 }
 
 // AccessValues are the values of the set variables of names, for hiding a server's access in its answers. It never
-// reads one of GitHub's token variables, as Connect refuses a server naming one.
+// reads one of GitHub's main token variables; the caller passes no identity's token_env, which Connect refuses.
 func AccessValues(names []string) []string {
 	var values []string
 	for _, name := range names {

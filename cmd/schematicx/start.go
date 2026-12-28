@@ -288,11 +288,13 @@ func identityNames(cfg config.Config) []string {
 // toolServers connects the engine's runs to MCP servers with mcpclient, on the gateway's side of the engine.
 type toolServers struct {
 	log *slog.Logger
+	// hidden are the variables holding GitHub tokens, which Connect refuses a server naming.
+	hidden []string
 }
 
 // Connect connects to servers with mcpclient.Connect.
 func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (agentrun.ToolClient, error) {
-	client, err := mcpclient.Connect(ctx, t.log, servers)
+	client, err := mcpclient.Connect(ctx, t.log, servers, t.hidden...)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +478,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
-		MCPServers: cfg.MCPServers, ToolServers: toolServers{log: logger},
+		MCPServers: cfg.MCPServers, ToolServers: toolServers{log: logger, hidden: gateway.TokenEnvs(cfg.Identities)},
 	}
 	if err := engine.Recover(ctx); err != nil {
 		_ = listener.Close()
