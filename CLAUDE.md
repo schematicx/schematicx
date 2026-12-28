@@ -32,7 +32,7 @@ web/                   the React client, built into the binary with `embed`
 
 **Engine, runner and gateway:** the code is split along three future programs, and a new feature belongs to one of them.
 
-- The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, the runner's `Folders` and `Agents` for folders and agents.
+- The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, `engine.Work` for folders, turns and the git work between them.
 - The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
 - The gateway (`internal/gitremote`, `internal/github`) holds the keys: it is the only place git or HTTP reaches GitHub.
 
