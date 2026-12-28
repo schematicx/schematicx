@@ -16,7 +16,7 @@ func TestStart_MeasuresAnEndedWorkItemsUnmeasuredPullRequestOffTheStartPath(t *t
 	// Given a home whose M-1 ended done with PR #12 before origin's main had its squash commit "Add a widget (#12)",
 	// which it has now, and a git whose fetch waits for a release file
 	dir := t.TempDir()
-	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

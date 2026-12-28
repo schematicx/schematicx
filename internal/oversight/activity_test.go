@@ -9,17 +9,17 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/oversight"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // storedRunner is a runner over a freshly migrated store, so its pauses and resumes are stored.
-func storedRunner(t *testing.T) *run.Runner {
+func storedRunner(t *testing.T) *engine.Runner {
 	t.Helper()
 	s := sqlitetest.Open(t)
-	return &run.Runner{Store: s}
+	return &engine.Runner{Store: s}
 }
 
 type activityAnswer struct {
@@ -38,7 +38,7 @@ type activityAnswerEvent struct {
 func hoursAfterStatusAt(h int) time.Time { return statusAt.Add(time.Duration(h) * time.Hour) }
 
 // callAt calls tool as the connection ops with the clock at.
-func callAt(t *testing.T, s *sqlite.Store, runner *run.Runner, at time.Time, tool, args string) string {
+func callAt(t *testing.T, s *sqlite.Store, runner *engine.Runner, at time.Time, tool, args string) string {
 	t.Helper()
 	tools := oversight.New(s, gizmo, nil, runner, func() time.Time { return at }).
 		For("ops", []string{"pause", "resume", "activity"})
@@ -59,10 +59,10 @@ func failRun(t *testing.T, s *sqlite.Store, runID int64, at time.Time) {
 
 // pausedBetweenFailures is G-1 failing an hour after statusAt, ops pausing for updating at two hours, G-2 failing at
 // three and ops resuming for updated at four, through the tools.
-func pausedBetweenFailures(t *testing.T) (*sqlite.Store, *run.Runner) {
+func pausedBetweenFailures(t *testing.T) (*sqlite.Store, *engine.Runner) {
 	t.Helper()
 	s, runs := startedRuns(t, 2)
-	runner := &run.Runner{Store: s}
+	runner := &engine.Runner{Store: s}
 	failRun(t, s, runs[0], hoursAfterStatusAt(1))
 	callAt(t, s, runner, hoursAfterStatusAt(2), "pause", `{"reason":"updating"}`)
 	failRun(t, s, runs[1], hoursAfterStatusAt(3))
@@ -70,7 +70,7 @@ func pausedBetweenFailures(t *testing.T) (*sqlite.Store, *run.Runner) {
 	return s, runner
 }
 
-func activityOf(t *testing.T, s *sqlite.Store, runner *run.Runner, args string) activityAnswer {
+func activityOf(t *testing.T, s *sqlite.Store, runner *engine.Runner, args string) activityAnswer {
 	t.Helper()
 	var got activityAnswer
 	text := callAt(t, s, runner, hoursAfterStatusAt(5), "activity", args)

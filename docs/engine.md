@@ -219,22 +219,22 @@ is in [Exits and conditions](#exits-and-conditions).
 
 ## Calls that need a GitHub key
 
-Every call that reaches GitHub needs a key. The engine (`internal/run`) makes them only through these interfaces,
+Every call that reaches GitHub needs a key. The engine (`internal/engine`) makes them only through these interfaces,
 which `cmd/schematicx` fills in:
 
-- `Pulls` (`internal/run/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
+- `Pulls` (`internal/engine/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
   token. `*github.Client` (`internal/github/pulls.go`, `checks.go`, `repos.go`) is one.
-- `Poster` and `Identity` (`internal/run/pr.go`): comments, replies and reviews posted as an identity, and its login.
+- `Poster` and `Identity` (`internal/engine/pr.go`): comments, replies and reviews posted as an identity, and its login.
   `*github.Client` (`internal/github/pulls.go`, `login.go`) is one.
-- `TicketTracker` (`internal/run/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
+- `TicketTracker` (`internal/engine/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
-- `Remote` (`internal/run/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
+- `Remote` (`internal/engine/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
   hooks see the agent's code, as the work item's branch, refusing any other branch; `git fetch` from origin; and the
   branch origin's HEAD points at, with `git ls-remote`. `gitremote.Git` (`internal/gitremote`) is the one that runs git.
 
-`internal/run` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
-requests (`internal/run/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets
+`internal/engine` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
+requests (`internal/engine/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets
 the fetch it runs before making a work item's new branch as a function in `Folders.Fetch`, set from `Remote`, and
 passes it to `worktree.Add`; it knows no GitHub, and without a `Fetch` it makes no new branch. Nothing clones.
 

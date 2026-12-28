@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/activity"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -62,8 +62,8 @@ var stateNames = map[state]string{
 	stateStalled: "stalled",
 }
 
-func toolError(format string, a ...any) run.ToolResult {
-	return run.ToolResult{Text: fmt.Sprintf(format, a...), IsError: true}
+func toolError(format string, a ...any) engine.ToolResult {
+	return engine.ToolResult{Text: fmt.Sprintf(format, a...), IsError: true}
 }
 
 // decodeArgs reads args into into, refusing unknown fields; missing args read as none.
@@ -76,12 +76,12 @@ func decodeArgs(args json.RawMessage, into any) error {
 	return dec.Decode(into)
 }
 
-func answer(name string, v any) (run.ToolResult, error) {
+func answer(name string, v any) (engine.ToolResult, error) {
 	text, err := json.Marshal(v)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("%s: %w", name, err)
+		return engine.ToolResult{}, fmt.Errorf("%s: %w", name, err)
 	}
-	return run.ToolResult{Text: string(text)}, nil
+	return engine.ToolResult{Text: string(text)}, nil
 }
 
 func parseRef(ref string) (letter string, number int, ok bool) {
@@ -113,7 +113,7 @@ type listedWorkItem struct {
 	PRNumber int    `json:"prNumber,omitempty"`
 }
 
-func callListWorkItems(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, error) {
+func callListWorkItems(ctx context.Context, o *Oversight, args json.RawMessage) (engine.ToolResult, error) {
 	var filter struct {
 		Floor   string `json:"floor"`
 		State   string `json:"state"`
@@ -128,7 +128,7 @@ func callListWorkItems(ctx context.Context, o *Oversight, args json.RawMessage) 
 	}
 	items, err := o.workItems.ListWorkItemsWithRuns(ctx)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("list work items: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("list work items: %w", err)
 	}
 	listed := make([]listedWorkItem, 0, len(items))
 	for _, item := range items {
@@ -214,7 +214,7 @@ type reviewOutcome struct {
 	EndedAt      string `json:"endedAt"`
 }
 
-func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, error) {
+func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (engine.ToolResult, error) {
 	var in struct {
 		Ref string `json:"ref"`
 	}
@@ -230,15 +230,15 @@ func callGetWorkItem(ctx context.Context, o *Oversight, args json.RawMessage) (r
 		return toolError("There is no work item %s.", factory.Ref(letter, number)), nil
 	}
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("get work item: %w", err)
 	}
 	runs, err := o.workItems.Runs(ctx, letter, number)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("get work item: %w", err)
 	}
 	history, err := o.workItems.WorkItemHistory(ctx, letter, number)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("get work item: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("get work item: %w", err)
 	}
 	item := sqlite.WorkItemRun{Item: d.Item, Run: d.Run, WaitFor: d.WaitFor, PR: d.PR, AskingStation: d.AskingStation}
 	a := workItemAnswer{
@@ -326,7 +326,7 @@ func (o *Oversight) isReview(factoryKey string) func(r factory.Run) bool {
 			}
 			for _, st := range f.Stations {
 				if st.Name == r.Station {
-					return run.IsReview(st, r)
+					return engine.IsReview(st, r)
 				}
 			}
 		}
@@ -348,7 +348,7 @@ type runAnswer struct {
 	Question      string `json:"question,omitempty"`
 }
 
-func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, error) {
+func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (engine.ToolResult, error) {
 	var in struct {
 		Ref     string `json:"ref"`
 		Station string `json:"station"`
@@ -370,7 +370,7 @@ func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (run.T
 		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
 	}
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("read run: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("read run: %w", err)
 	}
 	r := agent.Run
 	a := runAnswer{
@@ -393,7 +393,7 @@ type activityEvent struct {
 	Text  string `json:"text"`
 }
 
-func callActivity(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, error) {
+func callActivity(ctx context.Context, o *Oversight, args json.RawMessage) (engine.ToolResult, error) {
 	var in struct {
 		Since *string `json:"since"`
 		Limit *int    `json:"limit"`
@@ -418,11 +418,11 @@ func callActivity(ctx context.Context, o *Oversight, args json.RawMessage) (run.
 	}
 	events, moreEvents, err := o.workItems.Activity(ctx, since, limit)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("activity: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("activity: %w", err)
 	}
 	factoryEvents, moreFactory, err := o.workItems.FactoryEvents(ctx, since, limit)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("activity: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("activity: %w", err)
 	}
 	listed := make([]activityEvent, 0, len(events)+len(factoryEvents))
 	for len(events) > 0 || len(factoryEvents) > 0 {

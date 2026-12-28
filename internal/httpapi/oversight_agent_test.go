@@ -13,13 +13,13 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 )
 
 // installClaude makes runner's claude a fake that runs script after fakeclaude's header.
-func installClaude(t *testing.T, runner *run.Runner, script string) {
+func installClaude(t *testing.T, runner *engine.Runner, script string) {
 	t.Helper()
 	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
 	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, "#!/bin/sh\n"+fakeclaude.Header(t)+script+"\n")
@@ -27,7 +27,7 @@ func installClaude(t *testing.T, runner *run.Runner, script string) {
 
 // newOversightRunServer serves gizmo's G-1 at implement, whose agent may ask the person, through a runner set up to
 // run it, and returns a client holding the owner's session.
-func newOversightRunServer(t *testing.T) (c oauthClient, runner *run.Runner) {
+func newOversightRunServer(t *testing.T) (c oauthClient, runner *engine.Runner) {
 	t.Helper()
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
@@ -41,7 +41,7 @@ func newOversightRunServer(t *testing.T) (c oauthClient, runner *run.Runner) {
 	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner
 }
 
-func runOnce(t *testing.T, runner *run.Runner) {
+func runOnce(t *testing.T, runner *engine.Runner) {
 	t.Helper()
 	if err := runner.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
@@ -72,7 +72,7 @@ func TestReplyTool_ResumesTheWaitingAgentWithTheTextAndRecordsIt(t *testing.T) {
 	// Given G-1 whose agent implement 1 asked the person, a claude that records the prompt it resumes with, and a
 	// connection named "My laptop" given reply
 	c, runner := newOversightRunServer(t)
-	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -21,19 +21,19 @@ type FactoryStatus struct {
 	Stalled         int    `json:"stalled"`
 }
 
-func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) (run.ToolResult, error) {
+func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) (engine.ToolResult, error) {
 	if !noArgs(args) {
-		return run.ToolResult{Text: "factory_status takes no arguments.", IsError: true}, nil
+		return engine.ToolResult{Text: "factory_status takes no arguments.", IsError: true}, nil
 	}
 	statuses, err := o.FactoryStatus(ctx)
 	if err != nil {
-		return run.ToolResult{}, err
+		return engine.ToolResult{}, err
 	}
 	// Read before the count: Pause waits for every admission, so a paused answer counts each agent admitted before it.
 	p, paused := o.runner.Paused()
 	agents, err := o.runningAgents(ctx)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("factory status: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("factory status: %w", err)
 	}
 	answer := map[string]any{"factories": statuses, "runningAgents": agents, "paused": false}
 	if paused {
@@ -44,9 +44,9 @@ func callFactoryStatus(ctx context.Context, o *Oversight, args json.RawMessage) 
 	}
 	text, err := json.Marshal(answer)
 	if err != nil {
-		return run.ToolResult{}, fmt.Errorf("factory status: %w", err)
+		return engine.ToolResult{}, fmt.Errorf("factory status: %w", err)
 	}
-	return run.ToolResult{Text: string(text)}, nil
+	return engine.ToolResult{Text: string(text)}, nil
 }
 
 // runningAgents recounts with the latest turns until they stay the same across a count, as turns start and exit.
