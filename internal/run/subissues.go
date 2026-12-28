@@ -696,12 +696,12 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err != nil {
 		return refused(mergeSubissueName + " could not read the work item's branch: " + worktree.FirstLine(err.Error(), err)), nil
 	}
-	spawn, problem, err := s.ownEndedSpawn(ctx, in.Branch)
+	spawn, problem, err := s.ownSpawn(ctx, in.Branch)
 	if err != nil {
 		return refused(problem), err
 	}
-	if problem == "" && spawn.Subissue != 0 && spawn.Subissue != number {
-		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", spawn.Branch,
+	if spawn.Subissue != 0 && spawn.Subissue != number {
+		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", in.Branch,
 			spawn.Subissue, number, spawn.Subissue)), nil
 	}
 	doneLabel := s.subissueDoneLabel()
@@ -751,9 +751,10 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
 }
 
-// ownEndedSpawn is the latest spawn of the run's agent on branch, or why it is refused: no spawn of the agent works on
-// branch, or that spawn has not ended. A spawn not started yet counts as on the branch it will get.
-func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (factory.Spawn, string, error) {
+// ownSpawn is the latest spawn of the run's agent on branch, and why it is refused: no spawn of the agent works on
+// branch, or that spawn has not ended, which still answers the spawn. A spawn not started yet counts as on the branch
+// it will get.
+func (s ToolSet) ownSpawn(ctx context.Context, branch string) (factory.Spawn, string, error) {
 	spawns, err := s.runner.Store.ListSpawns(ctx, s.run.ID)
 	if err != nil {
 		return factory.Spawn{}, "", err
@@ -771,7 +772,7 @@ func (s ToolSet) ownEndedSpawn(ctx context.Context, branch string) (factory.Spaw
 	}
 	spawn := spawns[len(spawns)-1]
 	if !spawn.Ended {
-		return factory.Spawn{}, fmt.Sprintf("The spawn on %s is still running or queued; call wait for its result "+
+		return spawn, fmt.Sprintf("The spawn on %s is still running or queued; call wait for its result "+
 			"before merging it.", branch), nil
 	}
 	return spawn, "", nil

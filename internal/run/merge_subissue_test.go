@@ -43,17 +43,22 @@ func mergeArgs(n int, branch string) string {
 // finishes.
 func mergeClaude(t *testing.T, runner *run.Runner, dir, implement string, args ...string) {
 	t.Helper()
-	var merges []string
-	for i, a := range args {
-		merges = append(merges, "tool merge_subissue '"+a+"' '"+filepath.Join(dir, "merge-"+strconv.Itoa(i))+"'")
-	}
 	spawningClaude(t, runner, `if [ -z "$resume" ]; then
 tool spawn '`+implementSpawnArgs+`'
 tool wait '{}'
 else
-`+strings.Join(merges, "\n")+`
+`+mergeCommands(dir, args)+`
 finish_ok
 fi`, implement+"\nfinish_ok")
+}
+
+// mergeCommands is one merge_subissue call per args, answer i in dir/merge-i, a line each.
+func mergeCommands(dir string, args []string) string {
+	merges := make([]string, len(args))
+	for i, a := range args {
+		merges[i] = "tool merge_subissue '" + a + "' '" + filepath.Join(dir, "merge-"+strconv.Itoa(i)) + "'"
+	}
+	return strings.Join(merges, "\n")
 }
 
 // labelsOf is the label calls labels recorded for sub-issue n of acme/widgets.
@@ -395,16 +400,12 @@ func subissueSpawnArgs(n int) string {
 // built-<n>.txt for the sub-issue its message names, so the two branches never conflict, and finishes.
 func twoSpawnsClaude(t *testing.T, runner *run.Runner, dir string, args ...string) {
 	t.Helper()
-	var merges []string
-	for i, a := range args {
-		merges = append(merges, "tool merge_subissue '"+a+"' '"+filepath.Join(dir, "merge-"+strconv.Itoa(i))+"'")
-	}
 	spawningClaude(t, runner, `if [ -z "$resume" ]; then
 tool spawn '`+subissueSpawnArgs(8)+`'
 tool spawn '`+subissueSpawnArgs(9)+`'
 tool wait '{}'
 else
-`+strings.Join(merges, "\n")+`
+`+mergeCommands(dir, args)+`
 finish_ok
 fi`, implementBySubissue)
 }
@@ -464,6 +465,55 @@ func TestMergeSubissue_RefusesASpawnsBranchUnderAnotherSubIssuesNumberThatIsAlre
 	// Then the second merge is refused naming #8, and #9 got only the done label of its own merge
 	answer := readToolAnswer(t, filepath.Join(dir, "merge-1"))
 	want := implementBranch + " was built for #8, not #9; merge it with number 8."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	wantLabels := []string{"add factory:subissue-done to acme/widgets#9"}
+	if diff := cmp.Diff(wantLabels, append(labelsOf(labels, 8), labelsOf(labels, 9)...)); diff != "" {
+		t.Errorf("labels of #8 and #9 (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergeSubissue_RefusesARunningSpawnsBranchUnderAnotherSubIssuesNumberThatIsAlreadyMergedWithoutLabelling(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issues #8 and #9 that carries no done label, and a build agent that spawns implement
+	// for #9 and merges its branch as #9, then spawns implement for #8 and merges that branch as #9 while it still runs
+	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
+	dir := t.TempDir()
+	proceed := filepath.Join(dir, "proceed")
+	if out, err := exec.CommandContext(t.Context(), "mkfifo", proceed).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v\n%s", err, out)
+	}
+	second := filepath.Join(dir, "second")
+	spawningClaude(t, f.runner, `if [ -z "$resume" ]; then
+tool spawn '`+subissueSpawnArgs(9)+`'
+tool wait '{}'
+elif [ ! -e '`+second+`' ]; then
+touch '`+second+`'
+tool merge_subissue '`+mergeArgs(9, implementBranch)+`' '`+filepath.Join(dir, "merge-0")+`'
+tool spawn '`+subissueSpawnArgs(8)+`'
+tool merge_subissue '`+mergeArgs(9, secondImplementBranch)+`' '`+filepath.Join(dir, "merge-1")+`'
+echo go > '`+proceed+`'
+tool wait '{}'
+else
+finish_ok
+fi`, `case "$prompt" in
+*'Build #8.'*) cat '`+proceed+`' > /dev/null; echo 8 > built-8.txt ;;
+*) echo 9 > built-9.txt ;;
+esac
+finish_ok`)
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the second merge is refused naming #8, and #9 got only the done label of its own merge
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-1"))
+	want := secondImplementBranch + " was built for #8, not #9; merge it with number 8."
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}
