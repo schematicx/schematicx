@@ -239,8 +239,11 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 			t.Errorf("created (-want +got):\n%s", diff)
 		}
 
-		// And the second's blockers name the first, to do
+		// And the second's blockers name the first, to do, unless the tracker cannot read blockers
 		blockers, err := h.Tracker.Blockers(t.Context(), second.Key)
+		if errors.Is(err, ticket.ErrUnsupported) {
+			return
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -185,6 +185,20 @@ func TestListSubIssues_FailsWhenThereIsANextPage(t *testing.T) {
 	}
 }
 
+func TestListBlockedBy_FailsWhenThereIsANextPage(t *testing.T) {
+	// Given a fake GitHub whose answer links a next page
+	fake := &subIssueGitHub{answer: `[]`, link: `<https://api.github.com/x?page=2>; rel="next"`}
+	client := newSubIssueClient(t, fake)
+
+	// When listing #9's blockers
+	_, err := client.ListBlockedBy(t.Context(), "acme/widgets", 9)
+
+	// Then it fails with ErrTooManyBlockers
+	if !errors.Is(err, github.ErrTooManyBlockers) {
+		t.Errorf("ListBlockedBy = %v, want ErrTooManyBlockers", err)
+	}
+}
+
 func TestCreateComment_PostsTheBodyToTheIssuesComments(t *testing.T) {
 	// Given a fake GitHub
 	fake := &subIssueGitHub{answer: `{"id":1}`}

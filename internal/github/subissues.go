@@ -15,6 +15,9 @@ const maxSubIssues = 100
 // ErrTooManySubIssues is ListSubIssues' answer for an issue with more sub-issues than one page holds.
 var ErrTooManySubIssues = errors.New("more than 100 sub-issues")
 
+// ErrTooManyBlockers is ListBlockedBy's answer for an issue with more blockers than one page holds.
+var ErrTooManyBlockers = errors.New("more than 100 blockers")
+
 // CreatedIssue is an issue just created: its number in the repo and its id, which sub-issue and dependency calls take.
 type CreatedIssue struct {
 	Number int
@@ -104,13 +107,17 @@ func (c *Client) ListSubIssues(ctx context.Context, repo string, parent int) ([]
 	return subIssues(wire, repo), nil
 }
 
-// ListBlockedBy returns the issues that issue number of repo (owner/repo) is marked blocked by, open and closed, up to
-// 100 of them.
+// ListBlockedBy returns the issues that issue number of repo (owner/repo) is marked blocked by, open and closed. More
+// than 100 answers an error wrapping ErrTooManyBlockers rather than a cut list.
 func (c *Client) ListBlockedBy(ctx context.Context, repo string, number int) ([]SubIssue, error) {
 	var wire []subIssueWire
 	url := c.issueURL(repo, number) + "/dependencies/blocked_by?per_page=" + strconv.Itoa(maxSubIssues)
-	if _, err := c.get(ctx, url, &wire); err != nil {
+	link, err := c.get(ctx, url, &wire)
+	if err != nil {
 		return nil, fmt.Errorf("list the blockers of %s#%d: %w", repo, number, err)
+	}
+	if nextLink(link) != "" {
+		return nil, fmt.Errorf("list the blockers of %s#%d: %w", repo, number, ErrTooManyBlockers)
 	}
 	return subIssues(wire, repo), nil
 }
