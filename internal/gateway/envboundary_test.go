@@ -15,8 +15,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// Only internal/gateway, with the token sources of internal/github it starts, reads a GitHub token from the
-// environment. Elsewhere an environment read names a constant variable that is not a token's, so neither GITHUB_TOKEN
+// Only the keyHolders read a token from the environment. Elsewhere an environment read names a constant variable that is not a token's, so neither GITHUB_TOKEN
 // nor an identity's token_env, which config.yaml names, can be read.
 
 // envReaders are the functions of os and syscall that read the environment, by package path.
@@ -25,13 +24,18 @@ var envReaders = map[string][]string{
 	"syscall": {"Getenv", "Environ"},
 }
 
+// keyHolders are the packages on the side that holds the keys, which read tokens from the environment as their job:
+// internal/gateway and the token sources of internal/github it starts, and internal/mcpclient, which reads the variables
+// config.yaml names for an MCP server.
+var keyHolders = []string{"internal/gateway", "internal/github", "internal/mcpclient"}
+
 // namedReaders are the envReaders whose first argument names the one variable they read.
 var namedReaders = []string{"Getenv", "LookupEnv"}
 
 func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
 	// Given the repo's Go code under internal/ and cmd/
 
-	// When looking for environment reads outside internal/gateway and internal/github
+	// When looking for environment reads outside the keyHolders
 	violations, err := envReadViolations(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +50,7 @@ func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
 func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t *testing.T) {
 	// Given code reading GITHUB_TOKEN, GH_TOKEN under an aliased import, a variable named at run time, the whole
 	// environment and a reader kept as a value, beside reads of other constant variables, of the environment without
-	// the hidden variables, inside the gateway and in a test
+	// the hidden variables, inside the gateway, inside the MCP client and in a test
 	root := t.TempDir()
 	writeSource(t, root, "internal/engine/token.go",
 		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
@@ -66,10 +70,12 @@ func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t
 			"func h() string { return os.Getenv(envHome) + os.Getenv(\"HOME\") }\n")
 	writeSource(t, root, "internal/gateway/main.go",
 		"package gateway\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
+	writeSource(t, root, "internal/mcpclient/http.go",
+		"package mcpclient\nimport \"os\"\nfunc f(name string) string { return os.Getenv(name) }\n")
 	writeSource(t, root, "internal/engine/token_test.go",
 		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")
 
-	// When looking for environment reads outside internal/gateway and internal/github
+	// When looking for environment reads outside the keyHolders
 	violations, err := envReadViolations(root)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +107,7 @@ func writeSource(t *testing.T, root, rel, src string) {
 }
 
 // envReadViolations lists, as path:line and what it reads, every environment read in the non-test Go files under
-// root's internal/ and cmd/, outside internal/gateway and internal/github, that may read a token.
+// root's internal/ and cmd/, outside the keyHolders, that may read a token.
 func envReadViolations(root string) ([]string, error) {
 	fset := token.NewFileSet()
 	files := map[string][]*ast.File{}
@@ -116,7 +122,7 @@ func envReadViolations(root string) ([]string, error) {
 			}
 			rel = filepath.ToSlash(rel)
 			if d.IsDir() {
-				if rel == "internal/gateway" || rel == "internal/github" {
+				if slices.Contains(keyHolders, rel) {
 					return filepath.SkipDir
 				}
 				return nil

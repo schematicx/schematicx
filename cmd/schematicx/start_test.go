@@ -1083,7 +1083,9 @@ func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := stop(t.Context()); err != nil {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), shutdownTimeout)
+		defer cancel()
+		if err := stop(stopCtx); err != nil {
 			t.Error(err)
 		}
 	})
@@ -1095,5 +1097,30 @@ func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
 	// Then GitHub gets the comment and the post succeeds
 	if err != nil || posted.Load() != 1 {
 		t.Errorf("CreateComment = %v after %d posts, want nil after 1", err, posted.Load())
+	}
+}
+
+func TestStartGateway_StopsWithoutWaitingOnAConnectionThatSentNothing(t *testing.T) {
+	// Given a started gateway with a connection open to it on which nothing was sent
+	client, _, stop, err := startGateway(t.Context(),
+		gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp", strings.TrimPrefix(client.BaseURL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	// When stopping the gateway with a second to do it in, well under the 5 seconds net/http lets a new connection be
+	stopCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err = stop(stopCtx)
+
+	// Then it stops in time
+	if err != nil {
+		t.Errorf("stop = %v, want nil", err)
 	}
 }

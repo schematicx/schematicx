@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -322,13 +323,17 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("listen for the gateway on %s: %w", gatewayListen, err)
 	}
+	unused := newConns{conns: map[net.Conn]struct{}{}}
 	server := &http.Server{
 		Handler:           gw,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Shutdown stops the gateway last and bounds its wait, so a write the engine sends at shutdown runs to its end.
 		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+		ConnState:   unused.track,
 	}
+	// Shutdown waits up to 5 seconds on a connection that has sent nothing yet; such a connection carries no request.
+	server.RegisterOnShutdown(unused.closeAll)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	stop := func(ctx context.Context) error {
@@ -342,6 +347,30 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 	}
 	client := gw.Client("http://"+listener.Addr().String(), nil)
 	return client, identityClients(client, gw.Identities()), stop, nil
+}
+
+// newConns are a server's connections that have sent nothing yet.
+type newConns struct {
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
+}
+
+func (n *newConns) track(conn net.Conn, state http.ConnState) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if state == http.StateNew {
+		n.conns[conn] = struct{}{}
+	} else {
+		delete(n.conns, conn)
+	}
+}
+
+func (n *newConns) closeAll() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for conn := range n.conns {
+		_ = conn.Close()
+	}
 }
 
 // readThroughGateway sets workItems' pull request and checks reads, and its definition editor's pull requests, to
