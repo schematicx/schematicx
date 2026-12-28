@@ -1,0 +1,167 @@
+package gateway_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/github"
+)
+
+type write struct {
+	name string
+	// path is the path at GitHub the write goes to.
+	path string
+	call func(ctx context.Context, c *gateway.Client) error
+}
+
+var writes = []write{
+	{
+		name: "a merge",
+		path: "/repos/acme/widgets/pulls/5/merge",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			_, err := c.MergePullRequest(ctx, "acme/widgets", 5, "abc")
+			return err
+		},
+	},
+	{
+		name: "a comment",
+		path: "/repos/acme/widgets/issues/5/comments",
+		call: func(ctx context.Context, c *gateway.Client) error {
+			return c.CreateComment(ctx, "acme/widgets", 5, "Looks good")
+		},
+	},
+}
+
+// cuttingStandIn is a GitHub that takes every request in and breaks its connection without an answer, counting them.
+func cuttingStandIn(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(server.Close)
+	return server, &requests
+}
+
+// countingStandIn is standIn counting the requests to path.
+func countingStandIn(t *testing.T, path string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	inner, _ := standIn(t, "ghp_echoed_token_5678")
+	target, err := url.Parse(inner.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == path {
+			requests.Add(1)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server, &requests
+}
+
+// cuttingProxy stands between a client and the gateway at target: it carries every request to the gateway, reads its
+// answer whole and breaks the client's connection instead of passing it on.
+func cuttingProxy(t *testing.T, target string) *httptest.Server {
+	t.Helper()
+	to, err := url.Parse(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errCut := errors.New("answer cut off")
+	proxy := httputil.NewSingleHostReverseProxy(to)
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return errCut
+	}
+	proxy.ErrorHandler = func(http.ResponseWriter, *http.Request, error) { panic(http.ErrAbortHandler) }
+	server := httptest.NewServer(proxy)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestGateway_AnswersAWriteWhoseAnswerFromGitHubIsLostAsAnUnknownOutcomeSentOnce(t *testing.T) {
+	for _, tc := range writes {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a gateway in front of a GitHub that takes the write in and breaks the connection unanswered
+			standin, requests := cuttingStandIn(t)
+			client := throughGateway(t, githubClient(standin), io.Discard)
+
+			// When sending the write through the gateway
+			err := tc.call(t.Context(), client)
+
+			// Then it is an unknown outcome, and GitHub got it once
+			var unknown *gateway.OutcomeUnknownError
+			if !errors.As(err, &unknown) || requests.Load() != 1 {
+				t.Errorf("%s = %v after %d requests to GitHub, want *gateway.OutcomeUnknownError after 1", tc.name, err,
+					requests.Load())
+			}
+		})
+	}
+}
+
+func TestClient_AnswersAWriteWhoseAnswerFromTheGatewayIsLostAsAnUnknownOutcomeSentOnce(t *testing.T) {
+	for _, tc := range writes {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a gateway in front of a GitHub that carries the write out, reached through a proxy that cuts off
+			// every answer of the gateway
+			standin, requests := countingStandIn(t, tc.path)
+			gw, err := gateway.NewServer(githubClient(standin), slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			served := httptest.NewServer(gw)
+			t.Cleanup(served.Close)
+			proxy := cuttingProxy(t, served.URL)
+			client := gw.Client(proxy.URL, proxy.Client())
+
+			// When sending the write through the proxy
+			err = tc.call(t.Context(), client)
+
+			// Then it is an unknown outcome, and GitHub got it once
+			var unknown *gateway.OutcomeUnknownError
+			if !errors.As(err, &unknown) || requests.Load() != 1 {
+				t.Errorf("%s = %v after %d requests to GitHub, want *gateway.OutcomeUnknownError after 1", tc.name, err,
+					requests.Load())
+			}
+		})
+	}
+}
+
+func TestGateway_AnswersAWriteGitHubDoesNotAnswerWithinTheExchangeTimeoutAsAnUnknownDeadline(t *testing.T) {
+	// Given a gateway in front of a GitHub that takes a merge in and never answers it
+	var requests atomic.Int32
+	stalling := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		// The server notices the closed connection only once the body is read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(stalling.Close)
+	client := throughGateway(t, githubClient(stalling), io.Discard)
+
+	// When merging through the gateway under an exchange timeout
+	ctx := github.WithExchangeTimeout(t.Context(), 50*time.Millisecond)
+	_, err := client.MergePullRequest(ctx, "acme/widgets", 5, "abc")
+
+	// Then it is an unknown outcome that is also a deadline exceeded, and GitHub got it once
+	var unknown *gateway.OutcomeUnknownError
+	if !errors.As(err, &unknown) || !errors.Is(err, context.DeadlineExceeded) || requests.Load() != 1 {
+		t.Errorf("MergePullRequest = %v after %d requests to GitHub, want *gateway.OutcomeUnknownError and "+
+			"context.DeadlineExceeded after 1", err, requests.Load())
+	}
+}

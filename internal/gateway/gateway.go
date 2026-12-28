@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/github"
 )
@@ -37,7 +38,46 @@ type defaultBranchWire struct {
 	DefaultBranch string `json:"defaultBranch"`
 }
 
-// maxRequestBody bounds an action's request body; a pull request's body is far smaller.
+type fileWire struct {
+	Content string `json:"content"`
+	Found   bool   `json:"found"`
+}
+
+type diffWire struct {
+	Diff string `json:"diff"`
+}
+
+type treeWire struct {
+	Tree string `json:"tree"`
+}
+
+type mergeWire struct {
+	SHA string `json:"sha"`
+}
+
+type updateBranchWire struct {
+	ExpectedHeadSHA string `json:"expectedHeadSHA"`
+}
+
+type textWire struct {
+	Body string `json:"body"`
+}
+
+type createReviewWire struct {
+	CommitID string                     `json:"commitID"`
+	Event    string                     `json:"event"`
+	Body     string                     `json:"body"`
+	Comments []github.ReviewLineComment `json:"comments"`
+}
+
+// doneWire is the answer to a write that answers nothing but that it was done.
+type doneWire struct{}
+
+// exchangeTimeoutHeader carries the github.WithExchangeTimeout of the client's context, in milliseconds, to the
+// gateway's calls to GitHub.
+const exchangeTimeoutHeader = "X-Gateway-Exchange-Timeout-Ms"
+
+// maxRequestBody bounds an action's request body; a review with its comments is far smaller.
 const maxRequestBody = 1 << 20
 
 // NewServer returns a gateway calling GitHub with gh, under a new random key that only Client hands out.
@@ -52,6 +92,20 @@ func NewServer(gh *github.Client, logger *slog.Logger) (*Server, error) {
 	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/pulls", s.openPullRequest)
 	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/checks", s.checks)
 	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/default-branch", s.defaultBranch)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/branch-pull", s.findPullRequest)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/file", s.fileAt)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/compare", s.compareDiff)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/tree", s.commitTree)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/review-threads", s.reviewThreads)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.reviews)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.createReview)
+	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/files", s.pullRequestFiles)
+	s.mux.HandleFunc("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/merge", s.mergePullRequest)
+	s.mux.HandleFunc("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/update-branch", s.updatePullRequestBranch)
+	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
+	s.mux.HandleFunc("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
+	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
+	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
 	return s, nil
 }
 
@@ -73,15 +127,46 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, errorWire{Kind: kindKeyRefused, Message: "the gateway's key is missing or wrong"})
 		return
 	}
+	if given := r.Header.Get(exchangeTimeoutHeader); given != "" {
+		millis, err := strconv.ParseInt(given, 10, 64)
+		if err != nil || millis <= 0 {
+			s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the exchange timeout is not a positive number"})
+			return
+		}
+		r = r.WithContext(github.WithExchangeTimeout(r.Context(), time.Duration(millis)*time.Millisecond))
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
-func repoOf(r *http.Request) string { return r.PathValue("owner") + "/" + r.PathValue("repo") }
+func repoOf(r *http.Request) string {
+	if r.PathValue("owner") == "" {
+		return ""
+	}
+	return r.PathValue("owner") + "/" + r.PathValue("repo")
+}
 
-func (s *Server) pullRequest(w http.ResponseWriter, r *http.Request) {
+// numberOf is the path's number, or false after answering that it is not one.
+func (s *Server) numberOf(w http.ResponseWriter, r *http.Request) (int, bool) {
 	number, err := strconv.Atoi(r.PathValue("number"))
 	if err != nil {
-		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the pull request's number is not a number"})
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the number is not a number"})
+		return 0, false
+	}
+	return number, true
+}
+
+// decode reads the request's body into into, or answers false after answering that it is not the action's.
+func (s *Server) decode(w http.ResponseWriter, r *http.Request, action string, into any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(into); err != nil {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the body is not a " + action + " action"})
+		return false
+	}
+	return true
+}
+
+func (s *Server) pullRequest(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
 		return
 	}
 	pr, err := s.github.PullRequest(r.Context(), repoOf(r), number)
@@ -95,8 +180,7 @@ func (s *Server) listOpenPullRequests(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) openPullRequest(w http.ResponseWriter, r *http.Request) {
 	var body openPullRequestWire
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&body); err != nil {
-		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the body is not an OpenPullRequest action"})
+	if !s.decode(w, r, "OpenPullRequest", &body) {
 		return
 	}
 	pr, err := s.github.OpenPullRequest(r.Context(), repoOf(r), body.Title, body.Head, body.Base, body.Body)
@@ -113,15 +197,140 @@ func (s *Server) defaultBranch(w http.ResponseWriter, r *http.Request) {
 	s.answer(w, r, "default branch", defaultBranchWire{DefaultBranch: branch}, err)
 }
 
+func (s *Server) findPullRequest(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	pr, err := s.github.FindPullRequest(r.Context(), repoOf(r), query.Get("owner"), query.Get("branch"))
+	s.answer(w, r, "find pull request", pr, err)
+}
+
+func (s *Server) fileAt(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	content, found, err := s.github.FileAt(r.Context(), repoOf(r), query.Get("path"), query.Get("ref"))
+	s.answer(w, r, "file at", fileWire{Content: content, Found: found}, err)
+}
+
+func (s *Server) compareDiff(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	diff, err := s.github.CompareDiff(r.Context(), repoOf(r), query.Get("base"), query.Get("head"))
+	s.answer(w, r, "compare diff", diffWire{Diff: diff}, err)
+}
+
+func (s *Server) commitTree(w http.ResponseWriter, r *http.Request) {
+	tree, err := s.github.CommitTree(r.Context(), repoOf(r), r.PathValue("sha"))
+	s.answer(w, r, "commit tree", treeWire{Tree: tree}, err)
+}
+
+func (s *Server) reviewThreads(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	threads, err := s.github.ReviewThreads(r.Context(), repoOf(r), number)
+	s.answer(w, r, "review threads", threads, err)
+}
+
+func (s *Server) reviewThreadComments(w http.ResponseWriter, r *http.Request) {
+	comments, err := s.github.ReviewThreadComments(r.Context(), r.PathValue("thread"))
+	s.answer(w, r, "review thread comments", comments, err)
+}
+
+func (s *Server) reviews(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	reviews, err := s.github.Reviews(r.Context(), repoOf(r), number)
+	s.answer(w, r, "reviews", reviews, err)
+}
+
+func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	files, err := s.github.PullRequestFiles(r.Context(), repoOf(r), number)
+	s.answer(w, r, "pull request files", files, err)
+}
+
+func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body mergeWire
+	if !ok || !s.decode(w, r, "MergePullRequest", &body) {
+		return
+	}
+	merged, err := s.github.MergePullRequest(r.Context(), repoOf(r), number, body.SHA)
+	s.answerWrite(w, r, "merge pull request", merged, err)
+}
+
+func (s *Server) updatePullRequestBranch(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body updateBranchWire
+	if !ok || !s.decode(w, r, "UpdatePullRequestBranch", &body) {
+		return
+	}
+	updated, err := s.github.UpdatePullRequestBranch(r.Context(), repoOf(r), number, body.ExpectedHeadSHA)
+	s.answerWrite(w, r, "update pull request branch", updated, err)
+}
+
+func (s *Server) createComment(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body textWire
+	if !ok || !s.decode(w, r, "CreateComment", &body) {
+		return
+	}
+	err := s.github.CreateComment(r.Context(), repoOf(r), number, body.Body)
+	s.answerWrite(w, r, "create comment", doneWire{}, err)
+}
+
+func (s *Server) replyToReviewThread(w http.ResponseWriter, r *http.Request) {
+	var body textWire
+	if !s.decode(w, r, "ReplyToReviewThread", &body) {
+		return
+	}
+	err := s.github.ReplyToReviewThread(r.Context(), r.PathValue("thread"), body.Body)
+	s.answerWrite(w, r, "reply to review thread", doneWire{}, err)
+}
+
+func (s *Server) resolveReviewThread(w http.ResponseWriter, r *http.Request) {
+	err := s.github.ResolveReviewThread(r.Context(), r.PathValue("thread"))
+	s.answerWrite(w, r, "resolve review thread", doneWire{}, err)
+}
+
+func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body createReviewWire
+	if !ok || !s.decode(w, r, "CreateReview", &body) {
+		return
+	}
+	created, err := s.github.CreateReview(r.Context(), repoOf(r), number, body.CommitID, body.Event, body.Body,
+		body.Comments)
+	s.answerWrite(w, r, "create review", created, err)
+}
+
 // answer writes value as JSON, or err as its kind; GitHub's text in err is neither answered nor logged.
 func (s *Server) answer(w http.ResponseWriter, r *http.Request, action string, value any, err error) {
 	if err != nil {
-		wire := wireOf(err)
-		s.logger.Warn("gateway action failed", "action", action, "repo", repoOf(r), "kind", wire.Kind,
-			"code", wire.Code)
-		s.writeError(w, wire)
+		s.fail(w, r, action, wireOf(err))
 		return
 	}
+	s.answerValue(w, action, value)
+}
+
+// answerWrite is answer for a write, whose lost answer from GitHub is an unknown outcome.
+func (s *Server) answerWrite(w http.ResponseWriter, r *http.Request, action string, value any, err error) {
+	if err != nil {
+		s.fail(w, r, action, writeWireOf(err))
+		return
+	}
+	s.answerValue(w, action, value)
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, action string, wire errorWire) {
+	s.logger.Warn("gateway action failed", "action", action, "repo", repoOf(r), "kind", wire.Kind, "code", wire.Code)
+	s.writeError(w, wire)
+}
+
+func (s *Server) answerValue(w http.ResponseWriter, action string, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(value); err != nil {
 		s.logger.Warn("gateway answer not written", "action", action, "err", err)

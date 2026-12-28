@@ -329,6 +329,12 @@ func WithExchangeTimeout(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, exchangeTimeoutKey{}, d)
 }
 
+// ExchangeTimeout returns the d of WithExchangeTimeout under ctx, and false when ctx has none.
+func ExchangeTimeout(ctx context.Context) (time.Duration, bool) {
+	d, ok := ctx.Value(exchangeTimeoutKey{}).(time.Duration)
+	return d, ok
+}
+
 // request sends once more with a new token after a 401, forgetting each refused token; login reads share that retry.
 func (c *Client) request(ctx context.Context, method, reqURL, accept string, body any,
 	read func(r io.Reader, path string) error,

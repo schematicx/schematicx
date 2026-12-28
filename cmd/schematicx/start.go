@@ -428,11 +428,24 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// Set once every identity's login is read and none repeats the main login or another's; until then nothing is
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
+	throughGateway, stopGateway, err := startGateway(ctx, client, logger)
+	if err != nil {
+		_ = listener.Close()
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+		defer cancel()
+		if err := stopGateway(stopCtx); err != nil {
+			logger.Error("stop the gateway", "err", err)
+		}
+	}()
 	tracker := github.IssueTracker{Client: client}
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: client, Remote: gitremote.Git{}, Trust: trust,
+		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway, Remote: gitremote.Git{}, Trust: trust,
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
@@ -455,21 +468,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("check waits", "err", err)
 		}
 	}
-	reads, stopGateway, err := startGateway(ctx, client, logger)
-	if err != nil {
-		_ = listener.Close()
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		defer cancel()
-		if err := stopGateway(stopCtx); err != nil {
-			logger.Error("stop the gateway", "err", err)
-		}
-	}()
 	workItems := workItemsSettings(cfg, def)
-	readThroughGateway(&workItems, cfg, reads)
+	readThroughGateway(&workItems, cfg, throughGateway)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
