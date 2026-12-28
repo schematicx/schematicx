@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -368,6 +369,70 @@ func TestCall_AProgramThatExitsGivesItsLastStderrLineAsTheDetail(t *testing.T) {
 	if strings.Contains(err.Error(), exitLine) {
 		t.Errorf("error = %v, has the stderr line", err)
 	}
+}
+
+func TestCall_PassesOnAToolResultMarkedAsAnErrorWithAllItsFields(t *testing.T) {
+	// Given a program whose tool answers with an error result that has structured content and _meta
+	failing, _ := modeServer(t, "failing", modeToolError, "echo")
+	client := connect(t, discard(), failing)
+
+	// When calling the tool
+	result, err := client.Call(t.Context(), "failing", "echo", json.RawMessage(`{"text":"x"}`))
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+
+	// Then the result holds every field the server sent, unchanged
+	got, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var gotFields, wantFields map[string]any
+	if err := json.Unmarshal(got, &gotFields); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if err := json.Unmarshal([]byte(toolErrorResult), &wantFields); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if diff := cmp.Diff(wantFields, gotFields); diff != "" {
+		t.Errorf("result (-want +got):\n%s", diff)
+	}
+}
+
+func TestCall_AProgramThatExitsAfterALongStderrLineKeepsItsEndAsTheDetail(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		length int
+	}{
+		{"FillingTheDetail", 4*1024 - 1},
+		{"LongerThanTheDetail", 8 * 1024},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a program that writes one long stderr line ending in exitLine and exits when it is called
+			var logged lockedBuffer
+			exiting, _ := modeServer(t, "exiting", modeExitLong+strconv.Itoa(tt.length), "echo")
+			client := connect(t, slog.New(slog.NewTextHandler(&logged, nil)), exiting)
+
+			// When calling echo on it
+			_, err := echo(t, client, "exiting", "x")
+
+			// Then the error's detail ends with exitLine, which neither its message nor the log has
+			var serverErr *mcpclient.ServerError
+			if !errors.As(err, &serverErr) {
+				t.Fatalf("error = %v, want a ServerError", err)
+			}
+			if !strings.HasSuffix(serverErr.Detail, exitLine) {
+				t.Errorf("detail ends with %q, want %q", tail(serverErr.Detail), exitLine)
+			}
+			if strings.Contains(err.Error(), exitLine) || strings.Contains(logged.String(), exitLine) {
+				t.Errorf("error = %v, log = %q, one has the stderr line", err, logged.String())
+			}
+		})
+	}
+}
+
+func tail(s string) string {
+	return s[max(0, len(s)-40):]
 }
 
 func TestConnect_NeitherTheErrorNorTheLogHasASecretInTheServersAnswerToInitialize(t *testing.T) {

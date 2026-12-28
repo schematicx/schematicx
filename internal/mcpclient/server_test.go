@@ -75,7 +75,16 @@ const (
 	modeLeakVersion = "leak-version"
 	// modeLeakMethod, at a tools/call, closes its stdin, sends a request whose method is the value of leakVar and exits.
 	modeLeakMethod = "leak-method"
+	// modeExitLong, followed by a length, at a tools/call writes a stderr line of that many bytes ending in exitLine,
+	// then exits.
+	modeExitLong = "exit-long-"
+	// modeToolError answers a tools/call with toolErrorResult.
+	modeToolError = "tool-error"
 )
+
+// toolErrorResult is a tool result marked as an error, with every field MCP gives a result.
+const toolErrorResult = `{"content":[{"type":"text","text":"no such city"}],"structuredContent":{"code":"E_CITY"},` +
+	`"isError":true,"_meta":{"trace":"t-1"}}`
 
 // leakVar is the variable whose value the leak mode writes out.
 const leakVar = "MCPCLIENT_TEST_MARKER"
@@ -160,6 +169,11 @@ func runTestServer(record, mode string) {
 			continue
 		}
 		if msg.Method == "tools/call" {
+			if length, ok := strings.CutPrefix(mode, modeExitLong); ok {
+				n, _ := strconv.Atoi(length)
+				fmt.Fprintln(os.Stderr, strings.Repeat("z", n-len(exitLine))+exitLine)
+				os.Exit(3)
+			}
 			switch mode {
 			case modeHang, modeChild:
 				continue
@@ -168,6 +182,9 @@ func runTestServer(record, mode string) {
 				os.Exit(3)
 			case modeSlow:
 				time.Sleep(slowDelay)
+			case modeToolError:
+				encode(out, reply(msg.ID, json.RawMessage(toolErrorResult), nil))
+				continue
 			case modeNoisy:
 				writeNoise()
 			case modeLeak:

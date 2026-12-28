@@ -117,17 +117,11 @@ func (t *stderrTail) read(stderr io.Reader) {
 	}
 }
 
-// lines is the tail's whole lines, without a first line that may be cut.
+// lines is the tail as valid UTF-8; its first line may be cut.
 func (t *stderrTail) lines() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	tail := string(t.tail)
-	if len(t.tail) == maxDetail {
-		if _, rest, ok := strings.Cut(tail, "\n"); ok {
-			tail = rest
-		}
-	}
-	return strings.TrimRight(strings.ToValidUTF8(tail, ""), "\n")
+	return strings.TrimRight(strings.ToValidUTF8(string(t.tail), ""), "\n")
 }
 
 // stderrGrace is how long a program that closed its stdout is given to end its stderr; a child it started may keep
@@ -296,11 +290,11 @@ func (p *program) write(ctx context.Context, msg any) error {
 		if err == nil {
 			return nil
 		}
-		// A write fails when the program is ended, after the reason it stopped was set.
+		// A program whose stdout ended is stopped, with its stderr, only after up to stderrGrace.
 		select {
 		case <-p.done:
 			return p.stopped
-		default:
+		case <-time.After(2 * stderrGrace):
 			return fmt.Errorf("%w: write to it: %w", ErrServerStopped, err)
 		}
 	case <-ctx.Done():

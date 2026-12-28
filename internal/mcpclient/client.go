@@ -62,10 +62,13 @@ type Tool struct {
 	InputSchema json.RawMessage
 }
 
-// Result is what a tool call answered: its content blocks as MCP sends them, and whether the tool reported an error.
+// Result is what a tool call answered, as MCP sends it: its content blocks, its structured content and _meta when the
+// server sent them, and whether the tool reported an error.
 type Result struct {
-	Content json.RawMessage `json:"content"`
-	IsError bool            `json:"isError"`
+	Content           json.RawMessage `json:"content"`
+	StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
+	IsError           bool            `json:"isError"`
+	Meta              json.RawMessage `json:"_meta,omitempty"`
 }
 
 // Connect starts each server's program or reaches it at its URL, initializes an MCP session with it and lists its

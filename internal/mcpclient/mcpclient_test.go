@@ -360,7 +360,7 @@ func TestCall_AProgramThatWritesMoreStderrThanAPipeHoldsIsAnswered(t *testing.T)
 	}
 }
 
-// lockedBuffer is written by the client's stderr reader while the test reads it.
+// lockedBuffer is written by the client's logger from its goroutines while the test reads it.
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
