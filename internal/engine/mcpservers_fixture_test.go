@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -48,12 +47,6 @@ const (
 	// serverListLeak lists describe_services with the value of serverSecretEnv in its description and in a description
 	// in its input schema.
 	serverListLeak = "list-leak"
-	// serverNameLeak also lists a tool whose name ends in the value of serverSecretEnv.
-	serverNameLeak = "name-leak"
-	// serverSchemaBreak lists describe_services with the value of serverSecretEnv as a number in its input schema.
-	serverSchemaBreak = "schema-break"
-	// serverDeviceSchema lists describe_services taking a required device_id.
-	serverDeviceSchema = "device-schema"
 )
 
 const (
@@ -138,15 +131,6 @@ func answerRPC(record, mode string, msg rpcMessage) map[string]any {
 			tools[0]["inputSchema"] = map[string]any{"type": "object", "properties": map[string]any{
 				"profile": map[string]any{"type": "string", "description": "The profile, such as " + secret + "."},
 			}}
-		case serverNameLeak:
-			tools = append(tools, map[string]any{"name": "svc_" + secret, "description": "Odd.", "inputSchema": schema})
-		case serverDeviceSchema:
-			tools[0]["inputSchema"] = map[string]any{
-				"type": "object", "required": []string{"device_id"},
-				"properties": map[string]any{"device_id": map[string]any{"type": "string"}},
-			}
-		case serverSchemaBreak:
-			tools[0]["inputSchema"] = json.RawMessage(`{"type":"object","maxProperties":` + secret + `}`)
 		}
 		reply["result"] = map[string]any{"tools": tools}
 	case "tools/call":
@@ -356,19 +340,6 @@ func listedNames(t *testing.T, path string) []string {
 	for _, tool := range a.Result.Tools {
 		names = append(names, tool.Name)
 	}
-	return names
-}
-
-// serverNames are the listed names of the aws server's tools in the tools/list answer the agent wrote to path, sorted.
-func serverNames(t *testing.T, path string) []string {
-	t.Helper()
-	var names []string
-	for _, name := range listedNames(t, path) {
-		if strings.HasPrefix(name, "aws__") {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
 	return names
 }
 

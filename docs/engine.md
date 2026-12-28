@@ -288,15 +288,11 @@ servers' access.
   out of time.
 - **Answers.** The agent gets a server's answer as text: its text blocks, each other block as its JSON, or its
   structured content as JSON as the server wrote it when there is no block. In that text, the values of the server's
-  access variables (its `env` and `token_env`, without the proxy and certificate variables) are replaced by `[hidden]`,
-  each as it is and as it is written inside a JSON string, the longest first, so neither the agent nor the run's
-  entries get them. Any other form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden.
-- **Tool lists.** The same values are hidden in each allowed tool's description and input schema before the agent is
-  offered it. Hiding may change an input schema only inside a `description` or `title` string: any other change, such
-  as a short value that is part of an argument's name, would offer the agent arguments the server doesn't take. Such a
-  tool, when the station names it, fails the run at its start, naming the server and the tool; found through
-  `<server>/*`, it is left out and its server logged. A tool found through `<server>/*` whose name holds such a value
-  is left out too; a named tool's name is the definition's own and is kept.
+  access variables (its `env` and `token_env`, without the proxy and certificate variables) of 8 characters or more
+  are replaced by `[hidden]`, each as it is and as it is written inside a JSON string, the longest first, so neither the
+  agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers
+  and are left as they are. Only answers to calls are changed: a tool list reaches the agent as the server sends it,
+  and any other form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden either.
 - **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
   is over, it lists none of them and a call answers an error, also when a reply has resumed the run with new tools.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes

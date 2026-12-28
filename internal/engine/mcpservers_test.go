@@ -209,6 +209,23 @@ func TestRunOnce_GivesTheAgentAStructuredOnlyAnswerAsItsJSON(t *testing.T) {
 	}
 }
 
+func TestRunOnce_LeavesAValueShorterThanEightCharactersInTheAnswer(t *testing.T) {
+	// Given a program server given the profile default, which answers every call with an error result holding it
+	t.Setenv(serverSecretEnv, "default")
+	f := newFixture(t, "")
+	programServer(t, f, serverLeakResult, "describe_services")
+	out := filepath.Join(t.TempDir(), "answer")
+	fakeClaude(t, f.engine, "tool aws__describe_services '{}' '"+out+"'")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent gets the answer with default left as it is
+	if text, _ := answer(t, out); text != "denied for default" {
+		t.Errorf("answer = %q, want %q", text, "denied for default")
+	}
+}
+
 func TestRunOnce_HidesTheServersSecretInAStructuredAnswerWhereJSONEscapesIt(t *testing.T) {
 	// Given a program server given a secret holding a quote, which JSON escapes as \", that answers with structured
 	// content holding it, and a claude whose stream shows the call with the answer it got
@@ -590,7 +607,7 @@ fi`)
 	}
 }
 
-func TestRunOnce_HidesTheServersSecretInAToolsDescriptionAndInputSchema(t *testing.T) {
+func TestRunOnce_GivesTheAgentAToolsDescriptionAndInputSchemaAsTheServerSendsThem(t *testing.T) {
 	// Given a program server given a secret variable, which lists describe_services with the secret in its
 	// description and input schema, and an agent that lists its tools
 	const secret = "aws-s3cret-value"
@@ -603,116 +620,12 @@ func TestRunOnce_HidesTheServersSecretInAToolsDescriptionAndInputSchema(t *testi
 	// When the engine runs once
 	runOnce(t, f.engine)
 
-	// Then the agent is offered aws__describe_services with the secret hidden in both
+	// Then the agent is offered aws__describe_services with its description and input schema unchanged
 	list := readFile(t, out)
 	if !slices.Contains(listedNames(t, out), "aws__describe_services") {
 		t.Fatalf("tool list %s, want aws__describe_services", list)
 	}
-	if strings.Contains(list, secret) || strings.Count(list, hiddenText) != 2 {
-		t.Errorf("tool list %s, want the secret hidden twice and nowhere shown", list)
+	if strings.Count(list, secret) != 2 || strings.Contains(list, "[hidden]") {
+		t.Errorf("tool list %s, want the description and input schema as the server sent them", list)
 	}
-}
-
-const hiddenText = "[hidden]"
-
-func TestRunOnce_LeavesOutAWildcardToolWhoseNameHoldsTheServersSecret(t *testing.T) {
-	// Given a station allowing aws/*, whose server lists a tool whose name ends in its secret, and an agent that lists
-	// its tools
-	const secret = "aws-s3cret-value"
-	t.Setenv(serverSecretEnv, secret)
-	f := newFixture(t, "")
-	programServer(t, f, serverNameLeak, "*")
-	out := filepath.Join(t.TempDir(), "list")
-	fakeClaude(t, f.engine, "list '"+out+"'")
-
-	// When the engine runs once
-	runOnce(t, f.engine)
-
-	// Then the agent is offered the server's other tools without the secret, and the run went on to the end
-	if diff := cmp.Diff([]string{"aws__delete_service", "aws__describe_services"}, serverNames(t, out)); diff != "" {
-		t.Errorf("listed server tools (-want +got):\n%s", diff)
-	}
-	if list := readFile(t, out); strings.Contains(list, secret) {
-		t.Errorf("tool list %s, want the secret nowhere shown", list)
-	}
-	wantRun(t, f, factory.RunDone)
-}
-
-func TestRunOnce_OffersANamedToolWhoseNameHoldsTheServersSecret(t *testing.T) {
-	// Given a server whose secret is services, a station naming aws/describe_services, and an agent that lists its
-	// tools
-	t.Setenv(serverSecretEnv, "services")
-	f := newFixture(t, "")
-	programServer(t, f, serverNormal, "describe_services")
-	out := filepath.Join(t.TempDir(), "list")
-	fakeClaude(t, f.engine, "list '"+out+"'")
-
-	// When the engine runs once
-	runOnce(t, f.engine)
-
-	// Then the agent is offered aws__describe_services and the run went on to the end
-	if diff := cmp.Diff([]string{"aws__describe_services"}, serverNames(t, out)); diff != "" {
-		t.Errorf("listed server tools (-want +got):\n%s", diff)
-	}
-	wantRun(t, f, factory.RunDone)
-}
-
-func TestRunOnce_FailsTheRunBeforeTheAgentStartsWhenHidingTheSecretWouldRenameANamedToolsArgument(t *testing.T) {
-	// Given a server whose secret is dev, a station naming aws/describe_services, which takes a required device_id,
-	// and a claude that counts its calls
-	t.Setenv(serverSecretEnv, "dev")
-	f := newFixture(t, "")
-	programServer(t, f, serverDeviceSchema, "describe_services")
-	calls := claudeCalls(t, f.engine)
-
-	// When the engine runs once
-	runOnce(t, f.engine)
-
-	// Then the run failed naming the server and the tool, and claude never ran
-	run := wantRun(t, f, factory.RunFailed)
-	if !strings.Contains(run.FailureReason, "aws") || !strings.Contains(run.FailureReason, "describe_services") {
-		t.Errorf("failure reason = %q, want it to name aws and describe_services", run.FailureReason)
-	}
-	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("claude calls file: %v, want claude never run", err)
-	}
-}
-
-func TestRunOnce_LeavesOutAWildcardToolWhoseArgumentHidingTheSecretWouldRename(t *testing.T) {
-	// Given a server whose secret is dev, a station allowing aws/*, whose describe_services takes a required
-	// device_id, and an agent that lists its tools
-	t.Setenv(serverSecretEnv, "dev")
-	f := newFixture(t, "")
-	programServer(t, f, serverDeviceSchema, "*")
-	out := filepath.Join(t.TempDir(), "list")
-	fakeClaude(t, f.engine, "list '"+out+"'")
-
-	// When the engine runs once
-	runOnce(t, f.engine)
-
-	// Then the agent is offered aws__delete_service only, and the run went on to the end
-	if diff := cmp.Diff([]string{"aws__delete_service"}, serverNames(t, out)); diff != "" {
-		t.Errorf("listed server tools (-want +got):\n%s", diff)
-	}
-	wantRun(t, f, factory.RunDone)
-}
-
-func TestRunOnce_LeavesOutAToolWhoseInputSchemaIsNoJSONWithTheSecretHidden(t *testing.T) {
-	// Given a station allowing aws/*, whose server's secret is a number in describe_services' input schema, and an
-	// agent that lists its tools
-	t.Setenv(serverSecretEnv, "424242")
-	f := newFixture(t, "")
-	programServer(t, f, serverSchemaBreak, "*")
-	out := filepath.Join(t.TempDir(), "list")
-	fakeClaude(t, f.engine, "list '"+out+"'")
-
-	// When the engine runs once
-	runOnce(t, f.engine)
-
-	// Then the agent is offered aws__delete_service but not aws__describe_services, and the run went on to the end
-	names := listedNames(t, out)
-	if slices.Contains(names, "aws__describe_services") || !slices.Contains(names, "aws__delete_service") {
-		t.Errorf("listed tools = %q, want aws__delete_service without aws__describe_services", names)
-	}
-	wantRun(t, f, factory.RunDone)
 }
