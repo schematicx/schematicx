@@ -46,6 +46,9 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 		return MergeResult{}, err
 	}
 	defer unlock()
+	if err := f.needIdentity(ctx, req.Repo, clone); err != nil {
+		return MergeResult{}, err
+	}
 	trailer := fmt.Sprintf("Subtask: #%d", req.Number)
 	if _, err := os.Stat(spawnWorktree); err == nil {
 		changed, err := f.HasChanges(ctx, req.Ref, req.SpawnRunID)

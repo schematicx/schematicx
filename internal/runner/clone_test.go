@@ -54,7 +54,8 @@ func newOldSetup(t *testing.T, files map[string]string) oldSetup {
 		}
 	}
 	gitIn(t, seed, []string{"add", "-A"}, append(commitArgs, "init"), []string{"push", "--quiet", origin, "main"})
-	gitIn(t, old, []string{"clone", "--quiet", origin, "."})
+	gitIn(t, old, []string{"clone", "--quiet", origin, "."}, []string{"config", "user.name", "test"},
+		[]string{"config", "user.email", "test@example.com"})
 	fetch := func(ctx context.Context, clone string, _ time.Duration, refspecs ...string) (string, error) {
 		return worktree.Git(ctx, clone, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
 	}
@@ -770,5 +771,97 @@ func TestHooksLeftBehind_NamesAPrePushHookInAnUntrackedHooksPathInsideTheRepo(t 
 	// Then the hook is named
 	if diff := cmp.Diff([]string{resolved(t, hook)}, resolvedAll(t, got)); diff != "" {
 		t.Errorf("hooks left behind (-want +got):\n%s", diff)
+	}
+}
+
+func TestPrepare_ChecksOutTheRenamedBranchOnGitHubAndNotTheOneDeletedThere(t *testing.T) {
+	t.Parallel()
+
+	// Given the runner's clone, made by another work item while G-5's branch was schematicx/G-5-alpha, and that branch
+	// renamed on origin since to schematicx/G-5-beta with a new commit on top
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"push", "--quiet", "origin", "main:schematicx/G-5-alpha"})
+	s.prepare(t, "G-6", 1, "schematicx/G-6-other", false)
+	writeFile(t, filepath.Join(s.old, "b.txt"), "b\n")
+	gitIn(t, s.old, []string{"add", "b.txt"}, append(commitArgs, "beta's work"),
+		[]string{"push", "--quiet", "origin", "HEAD:schematicx/G-5-beta", ":schematicx/G-5-alpha"})
+	want := gitIn(t, s.old, []string{"rev-parse", "HEAD"})
+
+	// When G-5's branch is looked up and its worktree is prepared on it
+	branch, err := s.f.FindBranch(t.Context(), "o/r", "G-5")
+	if err != nil {
+		t.Fatalf("find the branch: %v", err)
+	}
+	s.prepare(t, "G-5", 2, branch, true)
+
+	// Then the worktree is on schematicx/G-5-beta at its new commit
+	if branch != "schematicx/G-5-beta" {
+		t.Errorf("branch = %q, want schematicx/G-5-beta", branch)
+	}
+	if got := gitIn(t, s.f.Path("G-5", 0), []string{"rev-parse", "HEAD"}); got != want {
+		t.Errorf("HEAD = %s, want %s", got, want)
+	}
+}
+
+func TestPrepare_CommitsWithTheNameAndEmailSetOnlyInTheOldClone(t *testing.T) {
+	t.Parallel()
+
+	// Given an old clone whose own settings name who commits
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"config", "user.name", "A Person"}, []string{"config", "user.email", "person@example.com"})
+
+	// When the work item's first run prepares its worktree, and a commit is made there
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	gitIn(t, s.f.Path("G-5", 0), []string{"commit", "--quiet", "--allow-empty", "-m", "work"})
+
+	// Then the commit is the person's
+	if got := gitIn(t, s.f.Path("G-5", 0), []string{"log", "-1", "--format=%an <%ae> %cn <%ce>"}); got !=
+		"A Person <person@example.com> A Person <person@example.com>" {
+		t.Errorf("author and committer = %q, want A Person <person@example.com> for both", got)
+	}
+}
+
+func TestMergeSpawn_FailsNamingWhatToSetWhenGitHasNoNameToCommitWith(t *testing.T) {
+	// Given no global or system git settings, an old clone that names nobody to commit as, the work item's worktree
+	// and a spawn's branch on origin
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"config", "--unset", "user.name"}, []string{"config", "--unset", "user.email"})
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	branch, _ := s.pushedSpawnBranch(t)
+
+	// When the spawn's branch is merged into the work item's worktree
+	_, err := s.f.MergeSpawn(t.Context(), runner.MergeRequest{
+		Repo: "o/r", Ref: "G-5", SpawnRunID: 3, Branch: branch, Number: 12, Title: "Spawn",
+	})
+
+	// Then it fails saying to set user.name and user.email, globally or in the old clone
+	if err == nil || !strings.Contains(err.Error(), "set user.name and user.email with git config --global, or in "+s.old) {
+		t.Errorf("merge error = %v, want one saying to set user.name and user.email globally or in %s", err, s.old)
+	}
+}
+
+func TestMergeSpawn_MergesASpawnBranchTheClonesOriginRefsAlreadyHold(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree, and a spawn's branch pushed to origin by hand that the runner's clone has fetched
+	// with no local branch of it
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	branch, _ := s.pushedSpawnBranch(t)
+	gitIn(t, s.clonePath(t), []string{"fetch", "--quiet", "origin"})
+
+	// When the spawn's branch is merged into the work item's worktree
+	got, err := s.f.MergeSpawn(t.Context(), runner.MergeRequest{
+		Repo: "o/r", Ref: "G-5", SpawnRunID: 3, Branch: branch, Number: 12, Title: "Spawn",
+	})
+
+	// Then it is merged with the spawn's file
+	if err != nil || got.Commit == "" {
+		t.Fatalf("merge = %+v, %v, want a merge commit", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.f.Path("G-5", 0), "spawn.txt")); err != nil {
+		t.Errorf("spawn.txt after the merge: %v", err)
 	}
 }

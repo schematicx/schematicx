@@ -103,7 +103,9 @@ func isClone(dir string) bool {
 }
 
 // makeClone clones c.URL at dir, with origin the URL, by way of a folder beside it, so a clone that failed halfway is
-// never taken for one. Of the old clone's settings only a core.hooksPath inside the repo is carried over.
+// never taken for one. Its fetches prune, so a branch deleted or renamed on GitHub is never taken for the work item's.
+// Of the old clone's settings only a core.hooksPath inside the repo and the name and e-mail commits are made with are
+// carried over.
 func makeClone(ctx context.Context, c Clone, dir string) error {
 	if c.URL == "" {
 		return errors.New("no URL to clone from is set")
@@ -121,12 +123,49 @@ func makeClone(ctx context.Context, c Clone, dir string) error {
 	if out, err := worktree.Git(ctx, tmp, "clone", "--quiet", "--", c.URL, into); err != nil {
 		return errors.New(commandoutput.FirstLine(out, err))
 	}
+	settings := [][2]string{{"remote.origin.prune", "true"}}
 	if hooks := repoHooksPath(ctx, c.Path); hooks != "" {
-		if out, err := worktree.Git(ctx, into, "config", "core.hooksPath", hooks); err != nil {
+		settings = append(settings, [2]string{"core.hooksPath", hooks})
+	}
+	for _, setting := range append(settings, commitIdentity(ctx, c.Path, into)...) {
+		if out, err := worktree.Git(ctx, into, "config", setting[0], setting[1]); err != nil {
 			return errors.New(commandoutput.FirstLine(out, err))
 		}
 	}
 	return os.Rename(into, dir)
+}
+
+// commitIdentity is the user.name and user.email the old clone's own settings give, which a person may have set there
+// alone; they are read from its config file, so also when git cannot read the clone.
+func commitIdentity(ctx context.Context, oldClone, newClone string) [][2]string {
+	if oldClone == "" {
+		return nil
+	}
+	var identity [][2]string
+	for _, key := range []string{"user.name", "user.email"} {
+		out, err := worktree.Git(ctx, newClone, "config", "--includes", "--file",
+			filepath.Join(oldClone, ".git", "config"), "--get", key)
+		if value := strings.TrimSpace(out); err == nil && value != "" {
+			identity = append(identity, [2]string{key, value})
+		}
+	}
+	return identity
+}
+
+// needIdentity fails, saying what to set, when git's settings name no user.name or user.email to commit with in dir,
+// a folder of repo. git may guess them from the machine instead, but only on some machines.
+func (f *Folders) needIdentity(ctx context.Context, repo, dir string) error {
+	name, nameErr := worktree.Git(ctx, dir, "config", "--get", "user.name")
+	email, emailErr := worktree.Git(ctx, dir, "config", "--get", "user.email")
+	if nameErr == nil && emailErr == nil && strings.TrimSpace(name) != "" && strings.TrimSpace(email) != "" {
+		return nil
+	}
+	where := ""
+	if c, ok := f.config(repo); ok && c.Path != "" {
+		where = ", or in " + c.Path
+	}
+	return fmt.Errorf("git has no name and e-mail to commit with: set user.name and user.email with git config "+
+		"--global%s", where)
 }
 
 // repoHooksPath is the old clone's own core.hooksPath as a path inside the repo, or "" when it has none or it names a

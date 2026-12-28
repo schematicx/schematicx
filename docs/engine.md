@@ -258,7 +258,10 @@ reaches the runners. A push's command list is read into memory up to 1 MiB; a lo
 The runner works in its own clone of each repo, `<home>/clones/<owner>/<repo>`, never in the configured `path`, which
 the definition editor still pushes from, and its worktrees are under `<home>/checkouts`. The
 clone's origin is the gateway, `http://127.0.0.1:<port>/git/<owner>/<repo>.git`; the port changes with each start, so the
-runner sets origin to the current address before it uses the clone. `runner.Work`'s `Fetch` and `DefaultBranch`
+runner sets origin to the current address before it uses the clone. The clone's fetches prune, so a branch deleted or
+renamed on GitHub is never taken for the work item's. It takes `user.name` and `user.email` from the configured
+clone's own settings when they are set there, so commits are made as the person's clone makes them; without them, git's
+global settings must name both, and a spawn's merge fails with a message that says so. `runner.Work`'s `Fetch` and `DefaultBranch`
 (`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin. A fetch from the
 gateway first brings its copy up to date from GitHub, making the copy when it is missing or was deleted, so a repo the
 gateway has no copy of works on its first ticket. When GitHub refuses the key, the fetch fails with the gateway's
@@ -274,7 +277,8 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    configured clone sets, which the runner's clone takes over when it is made. A hook only in the configured clone's
    `.git/hooks`, in a `core.hooksPath` of its own outside the repo, or in a folder inside the repo that git does not
    track (such as husky's generated `.husky/_`, which a fresh checkout lacks) does not run: `start` warns about each
-   such `pre-push` hook. A hook named by the person's global git settings runs, as those apply to the
+   such `pre-push` hook. husky v9 writes a `pre-push` stub into `.husky/_` for every repo, so the warning shows for
+   such a clone also when the repo has no `.husky/pre-push`. A hook named by the person's global git settings runs, as those apply to the
    runner's clone too. A failing hook's output, or the gateway's refusal, is the tool's answer, and nothing
    reaches GitHub. The gateway takes a push only to refs under the run's own `refs/runs/<run id>/`, and never a
    deletion.
