@@ -445,3 +445,36 @@ func TestConnect_RefusesAnInvalidServerNamingIt(t *testing.T) {
 		})
 	}
 }
+
+func TestConnect_RefusesAServerNamingAVariableThatHoldsAGitHubToken(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		server mcpclient.Server
+		hidden []string
+	}{
+		{"GITHUB_TOKEN as a URL's token", mcpclient.Server{
+			Name: "remote", Tools: []string{"echo"}, URL: "http://127.0.0.1:1/mcp", TokenEnv: "GITHUB_TOKEN",
+		}, nil},
+		{"GH_TOKEN given to a program", mcpclient.Server{
+			Name: "program", Tools: []string{"echo"}, Command: []string{"true"}, Env: []string{"GH_TOKEN"},
+		}, nil},
+		{"an identity's token_env as a URL's token", mcpclient.Server{
+			Name: "remote", Tools: []string{"echo"}, URL: "http://127.0.0.1:1/mcp", TokenEnv: "ALTAIR_TOKEN",
+		}, []string{"ALTAIR_TOKEN"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a server naming that variable
+
+			// When connecting to it
+			client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{tc.server}, tc.hidden...)
+
+			// Then it is refused before anything is started or reached
+			if err == nil {
+				_ = client.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "only the gateway reads") {
+				t.Errorf("Connect = %v, want a refusal naming the gateway", err)
+			}
+		})
+	}
+}

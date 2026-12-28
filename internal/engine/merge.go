@@ -315,6 +315,9 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			return s.mergeUnanswered(ctx, number, fmt.Sprintf("GitHub gave no answer to the merge within %s",
 				s.githubTimeout()))
 		}
+		if outcomeUnknown(err) {
+			return s.mergeUnanswered(ctx, number, "GitHub's answer to the merge was lost")
+		}
 		if err != nil {
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",
 				number, commandoutput.FirstLine(err.Error(), err))), nil
@@ -729,6 +732,12 @@ func (s ToolSet) githubCtx(ctx context.Context) context.Context {
 // timedOut reports whether err is a GitHub request's own timeout, not the end of the run's ctx.
 func (s ToolSet) timedOut(ctx context.Context, err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+}
+
+// outcomeUnknown reports whether err is a write whose answer was lost after it went out, so GitHub may have done it.
+func outcomeUnknown(err error) bool {
+	var unknown interface{ OutcomeUnknown() bool }
+	return errors.As(err, &unknown) && unknown.OutcomeUnknown()
 }
 
 // noAnswer is the refusal for a read of what that got no answer before its timeout; no merge was asked yet.

@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -650,7 +649,7 @@ type MergeAnswer struct {
 
 // MergePullRequest squash-merges pull request number of repo (owner/repo) only if its head is still sha. GitHub's
 // refusal, such as 405 not mergeable or base branch modified and 409 head moved, is an answer, not an error; the
-// error is a request that got no answer.
+// error is a request that got no answer, or GitHub's rate limit as a *RateLimitError.
 func (c *Client) MergePullRequest(ctx context.Context, repo string, number int, sha string) (MergeAnswer, error) {
 	request := struct {
 		MergeMethod string `json:"merge_method"`
@@ -662,24 +661,16 @@ func (c *Client) MergePullRequest(ctx context.Context, repo string, number int, 
 	}
 	_, err := c.send(ctx, http.MethodPut, c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number)+"/merge", request,
 		&wire)
+	if limited := (*RateLimitError)(nil); errors.As(err, &limited) {
+		return MergeAnswer{}, fmt.Errorf("merge PR #%d in %s: %w", number, repo, err)
+	}
 	if status := (*StatusError)(nil); errors.As(err, &status) {
-		return MergeAnswer{Status: status.Code, Message: statusMessage(status.Detail)}, nil
+		return MergeAnswer{Status: status.Code, Message: refusalMessage(status)}, nil
 	}
 	if err != nil {
 		return MergeAnswer{}, fmt.Errorf("merge PR #%d in %s: %w", number, repo, err)
 	}
 	return MergeAnswer{Merged: wire.Merged, Status: http.StatusOK, Message: wire.Message}, nil
-}
-
-// statusMessage is the message of GitHub's JSON error body detail, or detail itself when it has none.
-func statusMessage(detail string) string {
-	var body struct {
-		Message string `json:"message"`
-	}
-	if json.Unmarshal([]byte(detail), &body) == nil && body.Message != "" {
-		return body.Message
-	}
-	return detail
 }
 
 // UpdateAnswer is how GitHub answered an update of a PR's branch: 202 Accepted when it took it on, else the HTTP status
@@ -692,7 +683,7 @@ type UpdateAnswer struct {
 // UpdatePullRequestBranch asks GitHub to merge the base of pull request number of repo (owner/repo) into its head
 // branch, only if its head is still expectedHeadSHA. GitHub does the update in the background after answering 202.
 // GitHub's refusal, such as 422 for a head that moved, is an answer, not an error; the error is a request that got no
-// answer.
+// answer, or GitHub's rate limit as a *RateLimitError.
 func (c *Client) UpdatePullRequestBranch(ctx context.Context, repo string, number int, expectedHeadSHA string,
 ) (UpdateAnswer, error) {
 	request := struct {
@@ -700,9 +691,12 @@ func (c *Client) UpdatePullRequestBranch(ctx context.Context, repo string, numbe
 	}{ExpectedHeadSHA: expectedHeadSHA}
 	_, err := c.send(ctx, http.MethodPut,
 		c.base()+"/repos/"+repo+"/pulls/"+strconv.Itoa(number)+"/update-branch", request, nil)
+	if limited := (*RateLimitError)(nil); errors.As(err, &limited) {
+		return UpdateAnswer{}, fmt.Errorf("update the branch of PR #%d in %s: %w", number, repo, err)
+	}
 	// send counts only 200, 201 and 204 as success, so GitHub's 202 arrives as a StatusError.
 	if status := (*StatusError)(nil); errors.As(err, &status) {
-		return UpdateAnswer{Status: status.Code, Message: statusMessage(status.Detail)}, nil
+		return UpdateAnswer{Status: status.Code, Message: refusalMessage(status)}, nil
 	}
 	if err != nil {
 		return UpdateAnswer{}, fmt.Errorf("update the branch of PR #%d in %s: %w", number, repo, err)
