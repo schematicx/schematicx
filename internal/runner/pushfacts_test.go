@@ -172,7 +172,7 @@ func TestDiff_FailsWithGitsMessageForABaseOriginLacks(t *testing.T) {
 func pushFactsCheckout(t *testing.T) (*runner.Folders, string, runner.PushRequest) {
 	t.Helper()
 	f, dir := checkoutWithOrigin(t, "G-30")
-	f.Clones = []runner.Clone{{Repo: "acme/widgets", Path: dir}}
+	f.Clones = []runner.Clone{{Repo: "acme/widgets"}}
 	gitIn(t, dir, []string{"checkout", "--quiet", "-b", "feature"}, []string{"push", "--quiet", "origin", "feature"})
 	return f, dir, runner.PushRequest{Repo: "acme/widgets", Ref: "G-30", Branch: "feature", Base: "main"}
 }

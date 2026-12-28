@@ -1,0 +1,332 @@
+package runner_test
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/schematicx/schematicx/internal/runner"
+	"github.com/schematicx/schematicx/internal/worktree"
+)
+
+// runnerClonePath is the folder of the runner's own clone of repo under home, made empty for a test to make the
+// clone in.
+func runnerClonePath(t *testing.T, home, repo string) string {
+	t.Helper()
+	dir, ok := (&runner.Folders{Home: home, Clones: []runner.Clone{{Repo: repo}}}).ClonePath(repo)
+	if !ok {
+		t.Fatalf("no clone path for %s", repo)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// oldSetup is a bare origin, the person's old clone of it and Folders whose only repo o/r has origin as its URL and
+// the old clone as its Path, fetching from origin and naming main as its default branch.
+type oldSetup struct {
+	origin, old string
+	f           *runner.Folders
+}
+
+// newOldSetup makes an oldSetup whose origin's main holds files, each name with its content, executable when its name
+// ends in a hook's name.
+func newOldSetup(t *testing.T, files map[string]string) oldSetup {
+	t.Helper()
+	origin, seed, old := t.TempDir(), t.TempDir(), t.TempDir()
+	gitIn(t, origin, []string{"init", "--quiet", "--bare", "--initial-branch=main"})
+	gitIn(t, seed, []string{"init", "--quiet", "--initial-branch=main"})
+	for name, content := range files {
+		path := filepath.Join(seed, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, seed, []string{"add", "-A"}, append(commitArgs, "init"), []string{"push", "--quiet", origin, "main"})
+	gitIn(t, old, []string{"clone", "--quiet", origin, "."})
+	fetch := func(ctx context.Context, clone string, _ time.Duration, refspecs ...string) (string, error) {
+		return worktree.Git(ctx, clone, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
+	}
+	f := &runner.Folders{
+		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", URL: origin, Path: old}},
+		WorktreeRemoveLimit: 5 * time.Second, Fetch: fetch,
+		DefaultBranch: func(context.Context, string) (string, error) { return "main", nil },
+	}
+	return oldSetup{origin: origin, old: old, f: f}
+}
+
+func (s oldSetup) clonePath(t *testing.T) string {
+	t.Helper()
+	clone, ok := s.f.ClonePath("o/r")
+	if !ok {
+		t.Fatal("no clone path for o/r")
+	}
+	return clone
+}
+
+// prepare prepares the work item ref's own worktree on branch for run runID and fails the test when it cannot.
+func (s oldSetup) prepare(t *testing.T, ref string, runID int64, branch string, branchMade bool) runner.FolderRequest {
+	t.Helper()
+	req := runner.FolderRequest{Repo: "o/r", Ref: ref, RunID: runID, Branch: branch, BranchMade: branchMade}
+	if _, err := s.f.Prepare(t.Context(), req); err != nil {
+		t.Fatalf("prepare %s: %v", ref, err)
+	}
+	return req
+}
+
+// state is what git shows of a clone: its refs, its worktrees and its settings.
+func state(t *testing.T, clone string) string {
+	t.Helper()
+	return gitIn(t, clone, []string{"for-each-ref"}) + "\n" +
+		gitIn(t, clone, []string{"worktree", "list", "--porcelain"}) + "\n" +
+		gitIn(t, clone, []string{"config", "--list"})
+}
+
+func TestPrepare_MakesTheRunnersCloneOfTheURLOnFirstUse(t *testing.T) {
+	t.Parallel()
+
+	// Given o/r with origin as its URL and no clone of the runner's yet
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	clone := s.clonePath(t)
+
+	// When the work item's first run prepares its worktree on a new branch
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+
+	// Then the runner's clone is there with origin as its origin, and holds the worktree
+	if got := gitIn(t, clone, []string{"remote", "get-url", "origin"}); got != s.origin {
+		t.Errorf("origin = %s, want %s", got, s.origin)
+	}
+	common := gitIn(t, s.f.Path("G-5", 0), []string{"rev-parse", "--path-format=absolute", "--git-common-dir"})
+	if resolved(t, common) != resolved(t, filepath.Join(clone, ".git")) {
+		t.Errorf("worktree's clone = %s, want the runner's %s", common, clone)
+	}
+}
+
+func resolved(t *testing.T, path string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestPrepare_MakesTheRunnersCloneAgainAfterItWasDeleted(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner's clone that a run made and that was deleted after the run removed its worktree
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	req := s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	s.f.Release(t.Context(), req, false)
+	if err := os.RemoveAll(s.clonePath(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	// When another work item's run prepares its worktree
+	s.prepare(t, "G-6", 2, "schematicx/G-6-work", false)
+
+	// Then the worktree is checked out at origin's main in a new clone
+	want := gitIn(t, s.origin, []string{"rev-parse", "main"})
+	if got := gitIn(t, s.f.Path("G-6", 0), []string{"rev-parse", "HEAD"}); got != want {
+		t.Errorf("HEAD = %s, want origin's main %s", got, want)
+	}
+}
+
+func TestPrepare_BringsOverABranchOnlyTheOldCloneHas(t *testing.T) {
+	t.Parallel()
+
+	// Given a work item branch an earlier version made with a commit in the old clone, which origin lacks
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	branch := "schematicx/G-5-work"
+	commit := gitIn(t, s.old, []string{"branch", branch}, []string{"checkout", "--quiet", branch},
+		append(commitArgs, "only in the old clone"), []string{"rev-parse", "HEAD"})
+
+	// When the work item's next run prepares its worktree on the branch it made
+	s.prepare(t, "G-5", 2, branch, true)
+
+	// Then the worktree holds the old clone's commit
+	if got := gitIn(t, s.f.Path("G-5", 0), []string{"rev-parse", "HEAD"}); got != commit {
+		t.Errorf("HEAD = %s, want the old clone's %s", got, commit)
+	}
+}
+
+func TestPrepare_ChecksAWorktreeOfTheOldCloneOutAgainInTheRunnersCloneWithItsCommits(t *testing.T) {
+	t.Parallel()
+
+	// Given the worktree of a waiting run that an earlier version kept in the old clone, with a commit on its branch
+	// beyond the one pushed to origin
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	branch := "schematicx/G-5-work"
+	dir := s.f.Path("G-5", 0)
+	gitIn(t, s.old, []string{"worktree", "add", "--quiet", "-b", branch, dir})
+	commit := gitIn(t, dir, append(commitArgs, "pushed"), []string{"push", "--quiet", "origin", branch},
+		append(commitArgs, "in the old worktree"), []string{"rev-parse", "HEAD"})
+	if s.f.Exists("G-5", 0) {
+		t.Fatal("the old clone's worktree counts as the run's, want it checked out again first")
+	}
+
+	// When the run's next turn prepares its worktree on the branch it made
+	s.prepare(t, "G-5", 2, branch, true)
+
+	// Then the worktree is the runner's clone's and holds the commit
+	if !s.f.Exists("G-5", 0) {
+		t.Error("the worktree is not the run's after prepare")
+	}
+	common := gitIn(t, dir, []string{"rev-parse", "--path-format=absolute", "--git-common-dir"})
+	if resolved(t, common) != resolved(t, filepath.Join(s.clonePath(t), ".git")) {
+		t.Errorf("worktree's clone = %s, want the runner's", common)
+	}
+	if got := gitIn(t, dir, []string{"rev-parse", "HEAD"}); got != commit {
+		t.Errorf("HEAD = %s, want the old worktree's %s", got, commit)
+	}
+}
+
+func TestRun_LeavesTheOldCloneAsItWas(t *testing.T) {
+	t.Parallel()
+
+	// Given an old clone with a branch of the work item only it has, and its git state
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	branch := "schematicx/G-5-work"
+	gitIn(t, s.old, []string{"branch", branch})
+	before := state(t, s.old)
+
+	// When a run prepares its worktree on the branch, commits, hands the commit over and releases the worktree
+	req := s.prepare(t, "G-5", 3, branch, true)
+	commit := gitIn(t, s.f.Path("G-5", 0), append(commitArgs, "the run's"), []string{"rev-parse", "HEAD"})
+	handed, err := s.f.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 3, Branch: branch, Commit: commit, Authorization: "Bearer k",
+	})
+	if err != nil || handed.Refused {
+		t.Fatalf("hand over = %+v, %v", handed, err)
+	}
+	s.f.Release(t.Context(), req, false)
+
+	// Then the old clone's refs, worktrees and settings are as they were
+	if diff := cmp.Diff(before, state(t, s.old)); diff != "" {
+		t.Errorf("old clone (-before +after):\n%s", diff)
+	}
+}
+
+func TestPrepare_CarriesNoHooksPathOutsideTheRepoOverFromTheOldClone(t *testing.T) {
+	t.Parallel()
+
+	// Given an old clone whose hooks are a folder outside the repo
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"config", "core.hooksPath", t.TempDir()})
+
+	// When a run makes the runner's clone
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+
+	// Then the runner's clone names no hooks folder
+	if out, err := worktree.Git(t.Context(), s.clonePath(t), "config", "--local", "--get", "core.hooksPath"); err == nil {
+		t.Errorf("core.hooksPath = %q, want none", strings.TrimSpace(out))
+	}
+}
+
+// hookSetup is an oldSetup whose repo holds .githooks/pre-push with hook, named by the old clone's core.hooksPath,
+// and the work item G-5's worktree prepared with one commit beyond main, which it gives.
+func hookSetup(t *testing.T, hook string) (oldSetup, string) {
+	t.Helper()
+	s := newOldSetup(t, map[string]string{".githooks/pre-push": "#!/bin/sh\n" + hook + "\n"})
+	gitIn(t, s.old, []string{"config", "core.hooksPath", ".githooks"})
+	s.prepare(t, "G-5", 7, "schematicx/G-5-work", false)
+	commit := gitIn(t, s.f.Path("G-5", 0), append(commitArgs, "the run's"), []string{"rev-parse", "HEAD"})
+	return s, commit
+}
+
+func TestHandOver_AnswersAFailingHooksOutputAndHandsNothingOver(t *testing.T) {
+	t.Parallel()
+
+	// Given the repo's pre-push hook, which prints blocked and fails
+	s, commit := hookSetup(t, "echo blocked\nexit 1")
+
+	// When the run's commit is handed over
+	handed, err := s.f.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: commit, Authorization: "Bearer k",
+	})
+	// Then the answer is refused with the hook's output, and origin has no ref of the run
+	if err != nil {
+		t.Fatalf("hand over: %v", err)
+	}
+	if !handed.Refused || !strings.Contains(handed.Output, "blocked") || handed.Ref != "" {
+		t.Errorf("handed over = %+v, want refused with blocked", handed)
+	}
+	if refs := gitIn(t, s.origin, []string{"for-each-ref", "refs/runs/"}); refs != "" {
+		t.Errorf("origin's run refs = %q, want none", refs)
+	}
+}
+
+func TestHandOver_RunsAPassingHookOnceAndPutsTheCommitAtTheRunsRef(t *testing.T) {
+	t.Parallel()
+
+	// Given the repo's pre-push hook, which adds a line to a counter file and passes
+	counter := filepath.Join(t.TempDir(), "counter")
+	s, commit := hookSetup(t, "echo pushed >> '"+counter+"'")
+
+	// When the run's commit is handed over
+	handed, err := s.f.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: commit, Authorization: "Bearer k",
+	})
+	// Then the hook ran once and origin's refs/runs/7/<branch> is the commit
+	if err != nil || handed.Refused {
+		t.Fatalf("hand over = %+v, %v", handed, err)
+	}
+	data, err := os.ReadFile(counter)
+	if err != nil {
+		t.Fatalf("read counter: %v", err)
+	}
+	if got := string(data); got != "pushed\n" {
+		t.Errorf("counter = %q, want one line", got)
+	}
+	ref := "refs/runs/7/schematicx/G-5-work"
+	if handed.Ref != ref {
+		t.Errorf("ref = %q, want %q", handed.Ref, ref)
+	}
+	if got := gitIn(t, s.origin, []string{"rev-parse", ref}); got != commit {
+		t.Errorf("origin's %s = %s, want %s", ref, got, commit)
+	}
+}
+
+func TestHandOver_WritesTheKeyInNoFileOfTheClonesOrWorktrees(t *testing.T) {
+	t.Parallel()
+
+	// Given a run's commit and a key for origin
+	s, commit := hookSetup(t, "exit 0")
+	key := "Bearer run-key-5f3a9c"
+
+	// When the commit is handed over with the key
+	handed, err := s.f.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: commit, Authorization: key,
+	})
+	// Then no file under the runner's clones or worktrees holds the key
+	if err != nil || handed.Refused {
+		t.Fatalf("hand over = %+v, %v", handed, err)
+	}
+	for _, root := range []string{filepath.Join(s.f.Home, "clones"), filepath.Join(s.f.Home, "worktrees")} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(data), "run-key-5f3a9c") {
+				t.Errorf("%s holds the key", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", root, err)
+		}
+	}
+}

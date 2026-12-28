@@ -40,6 +40,8 @@ type startOptions struct {
 	githubTokens github.TokenSource
 	// pollInterval is the time between GitHub polls; zero means workitem.DefaultPollInterval.
 	pollInterval time.Duration
+	// repoURL is the URL the runner's clone of repo is made from and hands commits to; nil means its GitHub URL.
+	repoURL func(repo config.Repo) string
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -384,7 +386,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	tracker := github.IssueTracker{Client: client}
-	work := localWork(home, cfg, logger)
+	work := localWork(home, cfg, opts.repoURL, logger)
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
@@ -520,12 +522,16 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	return code
 }
 
-// localWork is the runner's Work on this machine: the clones of cfg's repos, worktrees and temporary folders under
+// localWork is the runner's Work on this machine: its own clones of cfg's repos, made from GitHub until the gateway is
+// their origin, with the configured clones only to bring branches over from, worktrees and temporary folders under
 // home, and origin reached by the gateway's git. No agent's program gets the identities' tokens.
-func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work {
+func localWork(home string, cfg config.Config, repoURL func(config.Repo) string, logger *slog.Logger) *runner.Work {
+	if repoURL == nil {
+		repoURL = githubURL
+	}
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
-		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
+		clones = append(clones, runner.Clone{Repo: repo.GitHub, URL: repoURL(repo), Path: repo.Path})
 	}
 	return &runner.Work{
 		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand, HiddenEnvs: identityTokenEnvs(cfg),
@@ -534,3 +540,6 @@ func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
 }
+
+// githubURL is the URL git clones repo from on GitHub.
+func githubURL(repo config.Repo) string { return "https://github.com/" + repo.GitHub + ".git" }

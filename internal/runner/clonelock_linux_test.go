@@ -15,12 +15,12 @@ import (
 )
 
 // heldCloneWithSleep makes a clone with the worktree of G-4 under home, whose lock the test holds, and a sleep working
-// inside the worktree. It returns the clone, the lock's release and a channel closed when the sleep has exited, after
+// inside the worktree. It returns the lock's release and a channel closed when the sleep has exited, after
 // which status holds how it ended.
-func heldCloneWithSleep(t *testing.T, home string) (clone string, release func(), exited <-chan struct{}, status *syscall.WaitStatus) {
+func heldCloneWithSleep(t *testing.T, home string) (release func(), exited <-chan struct{}, status *syscall.WaitStatus) {
 	t.Helper()
 	ctx := t.Context()
-	clone = t.TempDir()
+	clone := runnerClonePath(t, home, "o/r")
 	worktreeDir := filepath.Join(home, "worktrees", "G-4")
 	for _, args := range [][]string{
 		{"init", "--quiet"},
@@ -61,7 +61,7 @@ func heldCloneWithSleep(t *testing.T, home string) (clone string, release func()
 		_ = sleep.Process.Kill()
 		<-done
 	})
-	return clone, release, done, status
+	return release, done, status
 }
 
 // assertKilledOnlyAfterRelease fails when cleanup ends or the sleep exits while the clone's lock is held, then releases
@@ -99,8 +99,8 @@ func TestKillRunProcesses_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 
 	// Given a sleep in a run's kept worktree, in a clone whose git calls a spawn holds
 	home := t.TempDir()
-	clone, release, exited, status := heldCloneWithSleep(t, home)
-	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: time.Minute}
+	release, exited, status := heldCloneWithSleep(t, home)
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r"}}, WorktreeRemoveLimit: time.Minute}
 
 	// When the run's processes are killed
 	done := make(chan struct{})
@@ -118,8 +118,8 @@ func TestRemoveRunWorktree_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 
 	// Given a sleep in a run's worktree, in a clone whose git calls a spawn holds
 	home := t.TempDir()
-	clone, release, exited, status := heldCloneWithSleep(t, home)
-	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: time.Minute}
+	release, exited, status := heldCloneWithSleep(t, home)
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r"}}, WorktreeRemoveLimit: time.Minute}
 
 	// When the run's worktree is removed
 	done := make(chan struct{})

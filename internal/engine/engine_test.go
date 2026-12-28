@@ -48,15 +48,35 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 }
 
 // cloneWithOrigin makes a clone with one commit on main, which a bare origin in t.TempDir() also has as its main.
-func cloneWithOrigin(t *testing.T) string {
+func cloneWithOrigin(t *testing.T) (clone, origin string) {
 	t.Helper()
-	origin := t.TempDir()
+	origin = t.TempDir()
 	gitIn(t, origin, "init", "--quiet", "--bare", "--initial-branch=main")
-	clone := t.TempDir()
+	clone = t.TempDir()
 	gitIn(t, clone, "init", "--quiet", "--initial-branch=main")
 	gitIn(t, clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init")
 	gitIn(t, clone, "remote", "add", "origin", origin)
 	gitIn(t, clone, "push", "--quiet", "-u", "origin", "main")
+	return clone, origin
+}
+
+// runnerClone makes the runner's own clone of repo in work, a git clone of its URL, and gives its folder.
+func runnerClone(t *testing.T, work *runner.Work, repo string) string {
+	t.Helper()
+	clone, ok := work.ClonePath(repo)
+	if !ok {
+		t.Fatalf("no clone path for %s", repo)
+	}
+	var url string
+	for _, c := range work.Clones {
+		if strings.EqualFold(c.Repo, repo) {
+			url = c.URL
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(clone), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, filepath.Dir(clone), "clone", "--quiet", url, clone)
 	return clone
 }
 
@@ -106,7 +126,7 @@ func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*sql
 func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem, wrap func(*sqlite.Store) engine.Store,
 ) fixture {
 	t.Helper()
-	clone := cloneWithOrigin(t)
+	old, origin := cloneWithOrigin(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +157,8 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := func() time.Time { return now }
-	work := localWork(home, logger, clock, runner.Clone{Repo: "Acme/Widgets", Path: clone})
+	work := localWork(home, logger, clock, runner.Clone{Repo: "Acme/Widgets", URL: origin, Path: old})
+	clone := runnerClone(t, work, "Acme/Widgets")
 	eng := &engine.Engine{
 		Remote:     localRemote(work),
 		Work:       work,

@@ -41,11 +41,11 @@ func openTmpRoot(home string) (*os.Root, error) {
 }
 
 // Folders makes and removes the working folders of runs: their temporary folders under <Home>/tmp and their
-// worktrees under <Home>/worktrees.
+// worktrees under <Home>/worktrees, of the runner's own clones under <Home>/clones.
 type Folders struct {
 	// Home is the engine's home folder; a run's temporary folder is <Home>/tmp/<run number>.
 	Home string
-	// Clones are the repos' clones, in the config's order; the first whose Repo matches is used.
+	// Clones are the repos, in the config's order; the first whose Repo matches is used.
 	Clones []Clone
 	// WorktreeRemoveLimit bounds each git step of removing a worktree and the wait for its clone's lock; it must be
 	// positive.
@@ -62,11 +62,13 @@ type Folders struct {
 	DefaultBranch DefaultBranch
 }
 
-// Clone is the clone of one repo.
+// Clone is one repo the runner works in. Its own clone is <Home>/clones/<owner>/<repo>, made from URL on first use.
 type Clone struct {
 	// Repo is the repo's owner/repo, matched case-insensitively.
 	Repo string
-	// Path is the clone's folder.
+	// URL is the remote the runner's clone fetches from and hands commits over to, its origin.
+	URL string
+	// Path is the old clone, an earlier version's, which branches are brought over from; it is only read. "" is none.
 	Path string
 }
 

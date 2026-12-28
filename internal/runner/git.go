@@ -44,8 +44,8 @@ func (f *Folders) OnBranchWithPrefix(ctx context.Context, ref, prefix string) bo
 func (f *Folders) MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error) {
 	dir := f.Path(ref, spawnRunID)
 	if _, err := os.Stat(dir); err != nil {
-		clone, ok := f.clone(repo)
-		if !ok {
+		clone, ok := f.ClonePath(repo)
+		if !ok || !isClone(clone) {
 			return nil, nil
 		}
 		dir = clone
@@ -149,7 +149,7 @@ type PushFacts struct {
 
 // PushFacts reads req's work item's own worktree under its clone's lock, so no other run moves a ref in between.
 func (f *Folders) PushFacts(ctx context.Context, req PushRequest) (PushFacts, error) {
-	clone, ok := f.clone(req.Repo)
+	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
 		return PushFacts{}, fmt.Errorf("read push facts of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
 	}

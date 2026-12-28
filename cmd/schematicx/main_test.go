@@ -665,7 +665,7 @@ func startWithIdentitiesUntil(t *testing.T, identities, env, logins map[string]s
 	defer cancel()
 	opts := startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("main-token"),
-		pollInterval: 10 * time.Millisecond,
+		pollInterval: 10 * time.Millisecond, repoURL: localOrigin,
 	}
 	var out, errOut bytes.Buffer
 	done := make(chan int, 1)

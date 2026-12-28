@@ -10,23 +10,22 @@ import (
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
-// cloneOfOrigin makes a bare origin with one commit on main and a clone of it, and returns both paths.
-func cloneOfOrigin(t *testing.T) (clone, origin string) {
+// originWithMain makes a bare origin with one commit on main and returns its path.
+func originWithMain(t *testing.T) string {
 	t.Helper()
-	origin, seed, clone := t.TempDir(), t.TempDir(), t.TempDir()
+	origin, seed := t.TempDir(), t.TempDir()
 	gitIn(t, origin, []string{"init", "--quiet", "--bare", "--initial-branch=main"})
 	gitIn(t, seed, []string{"init", "--quiet", "--initial-branch=main"}, append(commitArgs, "init"),
 		[]string{"push", "--quiet", origin, "main"})
-	gitIn(t, clone, []string{"clone", "--quiet", origin, "."})
-	return clone, origin
+	return origin
 }
 
 func TestPrepare_MakesAFirstVisitsBranchFromTheInjectedDefaultBranchTheInjectedFetchBrought(t *testing.T) {
 	t.Parallel()
 
-	// Given a clone of origin, a mirror whose main is one commit ahead, a fetch that brings the mirror's main in as
+	// Given origin, a mirror whose main is one commit ahead, a fetch that brings the mirror's main in as
 	// origin/trunk, and a default-branch read that names trunk
-	clone, origin := cloneOfOrigin(t)
+	origin := originWithMain(t)
 	mirror, ahead := t.TempDir(), t.TempDir()
 	gitIn(t, mirror, []string{"clone", "--quiet", "--bare", origin, "."})
 	fetched := gitIn(t, ahead, []string{"clone", "--quiet", mirror, "."}, append(commitArgs, "only in the mirror"),
@@ -36,7 +35,7 @@ func TestPrepare_MakesAFirstVisitsBranchFromTheInjectedDefaultBranchTheInjectedF
 	}
 	defaultBranch := func(context.Context, string) (string, error) { return "trunk", nil }
 	f := &runner.Folders{
-		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", Path: clone}},
+		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", URL: origin}},
 		WorktreeRemoveLimit: 5 * time.Second, Fetch: fetch, DefaultBranch: defaultBranch,
 	}
 
@@ -54,11 +53,11 @@ func TestPrepare_MakesAFirstVisitsBranchFromTheInjectedDefaultBranchTheInjectedF
 func TestPrepare_FailsWhenNoDefaultBranchReadIsSet(t *testing.T) {
 	t.Parallel()
 
-	// Given a clone of origin and Folders with a fetch but no default-branch read
-	clone, _ := cloneOfOrigin(t)
+	// Given origin and Folders with a fetch but no default-branch read
+	origin := originWithMain(t)
 	fetch := func(context.Context, string, time.Duration, ...string) (string, error) { return "", nil }
 	f := &runner.Folders{
-		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", Path: clone}},
+		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", URL: origin}},
 		WorktreeRemoveLimit: 5 * time.Second, Fetch: fetch,
 	}
 
@@ -78,13 +77,13 @@ func TestPrepare_FailsWhenNoDefaultBranchReadIsSet(t *testing.T) {
 func TestPrepare_FailsWithGitsOutputWhenTheFetchFails(t *testing.T) {
 	t.Parallel()
 
-	// Given a clone of origin and a fetch that fails with git's message
-	clone, _ := cloneOfOrigin(t)
+	// Given origin and a fetch that fails with git's message
+	origin := originWithMain(t)
 	fetch := func(context.Context, string, time.Duration, ...string) (string, error) {
 		return "fatal: could not read from remote repository\n", errors.New("git fetch: exit status 128")
 	}
 	f := &runner.Folders{
-		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", Path: clone}},
+		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", URL: origin}},
 		WorktreeRemoveLimit: 5 * time.Second, Fetch: fetch,
 	}
 
