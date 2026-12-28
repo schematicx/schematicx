@@ -132,7 +132,7 @@ func buildWithTwoReviews(t *testing.T) (*sqlite.Store, int64, int64) {
 	}
 	var reviews []int64
 	for _, title := range []string{"Review the API", "Review the UI"} {
-		id, _, err := s.SpawnRun(t.Context(), build, "review", title, "Check it.", at)
+		id, _, err := s.SpawnRun(t.Context(), build, "review", title, "Check it.", 0, at)
 		if err != nil {
 			t.Fatalf("spawn %s: %v", title, err)
 		}

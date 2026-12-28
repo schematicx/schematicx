@@ -209,6 +209,46 @@ func TestSpawn_RefusesBadArgumentsAndStoresNoRun(t *testing.T) {
 	}
 }
 
+func TestSpawn_RefusesASubissueThatIsNotASubIssueOfTheTicketAndStoresNoRun(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name, subissue, want string
+	}{{
+		name: "a number of no sub-issue", subissue: "12", want: "#12 is not a sub-issue of #7.",
+	}, {
+		name: "a negative number", subissue: "-8", want: "subissue must be the number of a sub-issue",
+	}, {
+		name: "a fraction", subissue: "8.5", want: "subissue must be the number of a sub-issue",
+	}, {
+		name: "a string", subissue: `"8"`, want: "subissue must be the number of a sub-issue",
+	}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given issue #7 with open sub-issue #8 and a build agent that spawns implement with the subissue
+			f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+			out := filepath.Join(t.TempDir(), "spawn")
+			args := `{"station":"implement","title":"Build it","message":"Build it.","subissue":` + tc.subissue + `}`
+			spawningClaude(t, f.runner, "tool spawn '"+args+"' '"+out+"'\nfinish_ok", "finish_ok")
+
+			// When the runner runs once
+			if err := f.runner.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then spawn answers the refusal as an error and G-1 has only its build run
+			if answer := readToolAnswer(t, out); !answer.IsError || !strings.Contains(answer.Content[0].Text, tc.want) {
+				t.Errorf("answer = %+v, want an error with %q", answer, tc.want)
+			}
+			if runs := runsOfG1(t, f); len(runs) != 1 || runs[0].Station != "build" {
+				t.Errorf("runs = %+v, want only the build run", runs)
+			}
+		})
+	}
+}
+
 func TestSpawn_QueuesTheSpawnUntilAWorkingSlotFrees(t *testing.T) {
 	t.Parallel()
 

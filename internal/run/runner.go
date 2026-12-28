@@ -209,9 +209,10 @@ type Store interface {
 	// run's MCP token, and returns the seq after the change.
 	ResumeRun(ctx context.Context, runID int64) (int64, error)
 	// SpawnRun stores a queued run at station spawned by run parentRunID on its work item, with the next agent number
-	// there, title and message, one level deeper than its spawner, and returns its id and number.
-	SpawnRun(ctx context.Context, parentRunID int64, station, title, message string, at time.Time) (runID int64,
-		number int, err error)
+	// there, title, message and the number of the sub-issue it builds, 0 for none, one level deeper than its spawner,
+	// and returns its id and number.
+	SpawnRun(ctx context.Context, parentRunID int64, station, title, message string, subissue int, at time.Time) (
+		runID int64, number int, err error)
 	// ListQueuedSpawns returns the queued spawned runs, oldest first; StartQueuedSpawn moves one of them to running.
 	ListQueuedSpawns(ctx context.Context) ([]factory.QueuedSpawn, error)
 	StartQueuedSpawn(ctx context.Context, runID int64, at time.Time) error

@@ -28,13 +28,15 @@ type SpawnTally struct {
 }
 
 // Spawn is a spawned run of an agent: its station and number, the local branch it works on, "" for a read-only spawn
-// or one not started yet, and whether it has ended, done or failed.
+// or one not started yet, whether it has ended, done or failed, and the number of the sub-issue its spawner gave it to
+// build, 0 when it gave none.
 type Spawn struct {
-	RunID   int64
-	Station string
-	Number  int
-	Branch  string
-	Ended   bool
+	RunID    int64
+	Station  string
+	Number   int
+	Branch   string
+	Ended    bool
+	Subissue int
 }
 
 // WaitingSpawner is a run that waits on its spawns, every one of which it has not collected having ended: its work

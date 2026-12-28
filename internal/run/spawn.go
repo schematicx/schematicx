@@ -41,6 +41,10 @@ var spawnTool = mcpTool{
 				"message": map[string]any{
 					"type": "string", "description": "What the helper agent should do; it reads this as guidance.",
 				},
+				"subissue": map[string]any{
+					"type": "integer", "minimum": 1,
+					"description": "The number of the sub-issue this spawn builds, as start_subissue names it.",
+				},
 			},
 			"required":             []string{"station", "title", "message"},
 			"additionalProperties": false,
@@ -76,6 +80,10 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	case message == "":
 		return refused("message must tell the spawned agent what to do."), nil
 	}
+	subissue, subissueRefusal, ok := s.spawnSubissue(ctx, in["subissue"])
+	if !ok {
+		return subissueRefusal, nil
+	}
 	title = truncateRunes(title, spawnTitleLimit)
 	message = truncateRunes(message, spawnMessageLimit)
 	queued := s.runner.workingCount() >= s.runner.maxWorking()
@@ -84,7 +92,7 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	refusal, err := s.runner.spawnLimit(ctx, s.run, station)
 	var number int
 	if err == nil && refusal == "" {
-		_, number, err = s.runner.Store.SpawnRun(ctx, s.run.ID, station, title, message, s.runner.now())
+		_, number, err = s.runner.Store.SpawnRun(ctx, s.run.ID, station, title, message, subissue, s.runner.now())
 	}
 	unlock()
 	if err != nil {
@@ -104,6 +112,27 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 		text += "; it is queued until a working slot frees"
 	}
 	return ToolResult{Text: text + ". Go on with your own work; call wait when you need its result."}, nil
+}
+
+// spawnSubissue is the number of the sub-issue of the work item's ticket that spawn's subissue argument raw names, 0
+// when it names none, or the refusal of a number that is not a positive integer or not such a sub-issue.
+func (s ToolSet) spawnSubissue(ctx context.Context, raw json.RawMessage) (int, ToolResult, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0, ToolResult{}, true
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil || n <= 0 {
+		return 0, refused("subissue must be the number of a sub-issue, as start_subissue names it."), false
+	}
+	_, subs, refusal, ok := s.subTasks(ctx, "spawn")
+	if !ok {
+		return 0, refusal, false
+	}
+	sub, refusal, ok := s.subTask("spawn", subs, n)
+	if !ok {
+		return 0, refusal, false
+	}
+	return keyNumber(sub.Key), ToolResult{}, true
 }
 
 const (

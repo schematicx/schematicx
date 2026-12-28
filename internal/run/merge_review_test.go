@@ -242,7 +242,7 @@ func TestMergePR_RefusesWhenASpawnedReviewAtAMergingStationAskedForChangesAfterT
 	if err != nil {
 		t.Fatalf("start run: %v", err)
 	}
-	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "recheck", "Review round 2", "Review the PR.", now)
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "recheck", "Review round 2", "Review the PR.", 0, now)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

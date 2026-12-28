@@ -710,6 +710,10 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err != nil || problem != "" {
 		return refused(problem), err
 	}
+	if spawn.Subissue != 0 && spawn.Subissue != number {
+		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", spawn.Branch,
+			spawn.Subissue, number, spawn.Subissue)), nil
+	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if !s.runner.workFolders().Exists(ref, s.spawnRunID()) {
 		return refused(mergeSubissueName + " needs the work item's worktree, which is not there."), nil

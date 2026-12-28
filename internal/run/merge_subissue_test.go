@@ -382,3 +382,178 @@ func TestMergeSubissue_KeepsTheSpawnsUncommittedWorkWhenGitCannotReadItsCheckout
 		t.Errorf("label.txt in the spawn's checkout = %q, %v; want Save kept", content, err)
 	}
 }
+
+const secondImplementBranch = "schematicx/G-1-spawn-implement-2"
+
+// subissueSpawnArgs is spawn's arguments for an implement agent that builds sub-issue n.
+func subissueSpawnArgs(n int) string {
+	return fmt.Sprintf(`{"station":"implement","title":"Build #%d","message":"Build #%d.","subissue":%d}`, n, n, n)
+}
+
+// twoSpawnsClaude puts a claude first on PATH. Build, started fresh, spawns implement for #8, then for #9, and waits;
+// resumed, it calls merge_subissue once per args, answer i in dir/merge-i, and finishes. Implement writes
+// built-<n>.txt for the sub-issue its message names, so the two branches never conflict, and finishes.
+func twoSpawnsClaude(t *testing.T, runner *run.Runner, dir string, args ...string) {
+	t.Helper()
+	var merges []string
+	for i, a := range args {
+		merges = append(merges, "tool merge_subissue '"+a+"' '"+filepath.Join(dir, "merge-"+strconv.Itoa(i))+"'")
+	}
+	spawningClaude(t, runner, `if [ -z "$resume" ]; then
+tool spawn '`+subissueSpawnArgs(8)+`'
+tool spawn '`+subissueSpawnArgs(9)+`'
+tool wait '{}'
+else
+`+strings.Join(merges, "\n")+`
+finish_ok
+fi`, implementBySubissue)
+}
+
+const implementBySubissue = `case "$prompt" in
+*'Build #8.'*) echo 8 > built-8.txt ;;
+*) echo 9 > built-9.txt ;;
+esac
+finish_ok`
+
+func TestMergeSubissue_RefusesASpawnsBranchUnderAnotherSubIssuesNumberLeavingAllAsItWas(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issues #8 and #9, and a build agent that spawns implement for each and merges #8's
+	// branch as #9
+	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
+	dir := t.TempDir()
+	twoSpawnsClaude(t, f.runner, dir, mergeArgs(9, implementBranch))
+	start := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the merge is refused naming #8, and G-1's branch, the labels and the subissue entries are as they were
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	want := implementBranch + " was built for #8, not #9; merge it with number 8."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if head := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "refs/heads/"+branch)); head != start {
+		t.Errorf("head of %s = %s, want %s as it started", branch, head, start)
+	}
+	if got := append(labelsOf(labels, 8), labelsOf(labels, 9)...); len(got) != 0 {
+		t.Errorf("labels of #8 and #9 = %v, want none", got)
+	}
+	if got := subissueEntries(t, f); len(got) != 0 {
+		t.Errorf("subissue entries = %+v, want none", got)
+	}
+}
+
+func TestMergeSubissue_MergesEachSpawnByItsOwnNumberAfterARefusedMismatch(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issues #8 and #9, and a build agent that spawns implement for each, merges #8's
+	// branch as #9, then #8's as #8 and #9's as #9
+	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
+	dir := t.TempDir()
+	twoSpawnsClaude(t, f.runner, dir,
+		mergeArgs(9, implementBranch), mergeArgs(8, implementBranch), mergeArgs(9, secondImplementBranch))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the mismatch is refused, both right merges succeed, and each sub-issue got one done label and one entry
+	if answer := readToolAnswer(t, filepath.Join(dir, "merge-0")); !answer.IsError {
+		t.Errorf("first answer = %+v, want a refusal", answer)
+	}
+	for i, n := range []int{8, 9} {
+		answer := readToolAnswer(t, filepath.Join(dir, "merge-"+strconv.Itoa(i+1)))
+		if answer.IsError || !strings.Contains(answer.Content[0].Text, fmt.Sprintf("#%d", n)+" ") {
+			t.Errorf("answer for #%d = %+v, want that it is done", n, answer)
+		}
+		want := []string{fmt.Sprintf("add factory:subissue-done to acme/widgets#%d", n)}
+		if diff := cmp.Diff(want, labelsOf(labels, n)); diff != "" {
+			t.Errorf("labels of #%d (-want +got):\n%s", n, diff)
+		}
+	}
+	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
+	want := []factory.SubissueData{
+		{Action: "merged", Number: 8, Title: "Add the label", At: at},
+		{Action: "merged", Number: 9, Title: "Style the button", At: at},
+	}
+	if diff := cmp.Diff(want, subissueEntries(t, f)); diff != "" {
+		t.Errorf("subissue entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergeSubissue_HonoursTheSubIssueASpawnWasMadeForAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issues #8 and #9, a build agent that spawned implement for each, waited and then
+	// asked the person, and a restarted runner; resumed by the reply, the agent merges #8's branch as #9, then as #8
+	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
+	withAskPerson(f)
+	dir := t.TempDir()
+	spawningClaude(t, f.runner, `case "$prompt" in
+*'Merge them.'*)
+tool merge_subissue '`+mergeArgs(9, implementBranch)+`' '`+filepath.Join(dir, "merge-0")+`'
+tool merge_subissue '`+mergeArgs(8, implementBranch)+`' '`+filepath.Join(dir, "merge-1")+`'
+finish_ok ;;
+*'Every agent you spawned'*) tool ask_person '{"question":"Merge now?"}' ;;
+*)
+tool spawn '`+subissueSpawnArgs(8)+`'
+tool spawn '`+subissueSpawnArgs(9)+`'
+tool wait '{}' ;;
+esac`, implementBySubissue)
+	parkG1(t, f)
+	restarted := restartedRunner(t, f)
+	restarted.Tickets, restarted.Labels = f.runner.Tickets, f.runner.Labels
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// When the person replies through the restarted runner and it runs once
+	if err := restarted.Reply(t.Context(), "G", 1, "build", 1, "Merge them.", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	if err := restarted.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then merging as #9 is refused naming #8, and merging as #8 succeeds with only #8 labelled
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "was built for #8, not #9") {
+		t.Errorf("first answer = %+v, want a refusal naming #8", answer)
+	}
+	if answer := readToolAnswer(t, filepath.Join(dir, "merge-1")); answer.IsError {
+		t.Errorf("second answer = %+v, want #8 merged", answer)
+	}
+	want := []string{"add factory:subissue-done to acme/widgets#8"}
+	if diff := cmp.Diff(want, append(labelsOf(labels, 8), labelsOf(labels, 9)...)); diff != "" {
+		t.Errorf("labels of #8 and #9 (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergeSubissue_MergesASpawnMadeWithoutASubissueUnderTheNumberGiven(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issues #8 and #9, and a build agent that spawns implement without a subissue and
+	// merges its branch for #9
+	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
+	dir := t.TempDir()
+	mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(9, implementBranch))
+
+	// When the runner runs once
+	if err := f.runner.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then #9 is merged and labelled done
+	if answer := readToolAnswer(t, filepath.Join(dir, "merge-0")); answer.IsError {
+		t.Errorf("answer = %+v, want #9 merged", answer)
+	}
+	want := []string{"add factory:subissue-done to acme/widgets#9"}
+	if diff := cmp.Diff(want, labelsOf(labels, 9)); diff != "" {
+		t.Errorf("labels of #9 (-want +got):\n%s", diff)
+	}
+}

@@ -11,15 +11,15 @@ import (
 )
 
 // SpawnRun stores a queued run at station spawned by the run parentRunID on its work item, numbered one above the
-// highest number of the work item's runs at that station, with title and message, one level deeper than its spawner
-// and without a session, and bumps the work item's seq, in one transaction. It returns the run's id and number. An
-// unknown spawner answers ErrNotFound.
-func (s *Store) SpawnRun(ctx context.Context, parentRunID int64, station, title, message string, at time.Time) (
-	runID int64, number int, err error,
-) {
+// highest number of the work item's runs at that station, with title and message and the number of the sub-issue it
+// builds, 0 for none, one level deeper than its spawner and without a session, and bumps the work item's seq, in one
+// transaction. It returns the run's id and number. An unknown spawner answers ErrNotFound.
+func (s *Store) SpawnRun(ctx context.Context, parentRunID int64, station, title, message string, subissue int,
+	at time.Time,
+) (runID int64, number int, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		runID, number, err = spawnRun(ctx, New(tx), parentRunID, station, title, message, at)
+		runID, number, err = spawnRun(ctx, New(tx), parentRunID, station, title, message, subissue, at)
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {
@@ -29,9 +29,9 @@ func (s *Store) SpawnRun(ctx context.Context, parentRunID int64, station, title,
 	return 0, 0, fmt.Errorf("spawn a run at %s from run %d: %w", station, parentRunID, err)
 }
 
-func spawnRun(ctx context.Context, q *Queries, parentRunID int64, station, title, message string, at time.Time) (
-	int64, int, error,
-) {
+func spawnRun(ctx context.Context, q *Queries, parentRunID int64, station, title, message string, subissue int,
+	at time.Time,
+) (int64, int, error) {
 	workItemID, err := q.WorkItemIDOfRun(ctx, parentRunID)
 	if err != nil {
 		return 0, 0, notFound(err)
@@ -42,7 +42,7 @@ func spawnRun(ctx context.Context, q *Queries, parentRunID int64, station, title
 	}
 	runID, err := q.InsertSpawnedRun(ctx, InsertSpawnedRunParams{
 		StartedAt: formatTime(at), Station: station, AgentNumber: number, SpawnTitle: title, SpawnMessage: message,
-		ParentRunID: parentRunID,
+		SpawnSubissue: int64(subissue), ParentRunID: parentRunID,
 	})
 	if err != nil {
 		return 0, 0, notFound(err)
@@ -109,8 +109,8 @@ func (s *Store) SetSpawnBranch(ctx context.Context, runID int64, branch string) 
 	return nil
 }
 
-// ListSpawns returns the spawns of the agent of run runID, made in any of its runs, with their branches and whether
-// each has ended, oldest first.
+// ListSpawns returns the spawns of the agent of run runID, made in any of its runs, with their branches, the sub-issues
+// they build and whether each has ended, oldest first.
 func (s *Store) ListSpawns(ctx context.Context, runID int64) ([]factory.Spawn, error) {
 	rows, err := New(s.reader).ListSpawns(ctx, runID)
 	if err != nil {
@@ -120,7 +120,7 @@ func (s *Store) ListSpawns(ctx context.Context, runID int64) ([]factory.Spawn, e
 	for _, row := range rows {
 		spawns = append(spawns, factory.Spawn{
 			RunID: row.ID, Station: row.Station, Number: int(row.AgentNumber), Branch: row.SpawnBranch,
-			Ended: row.Ended == 1,
+			Ended: row.Ended == 1, Subissue: int(row.SpawnSubissue),
 		})
 	}
 	return spawns, nil

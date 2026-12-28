@@ -357,7 +357,7 @@ func TestReviewPR_IsOfferedToASpawnedAgentWhichReviewsTheCommitItRead(t *testing
 	gh := &reviewPRGitHub{head: "aaa111"}
 	f := reviewPRFixture(t, gh, "")
 	parentID, _ := startReviewRun(t, f)
-	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Review it", "Review the PR.", now)
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Review it", "Review the PR.", 0, now)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -624,7 +624,7 @@ func TestReviewPR_IsNotBlockedByAnotherRunsReviewOfTheSameCommit(t *testing.T) {
 	parentID, parentTools := startReviewRun(t, f)
 	readPR(t, parentTools)
 	call(t, parentTools, "review_pr", requestChangesArgs)
-	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Review it", "Review the PR.", now)
+	spawnID, _, err := f.store.SpawnRun(t.Context(), parentID, "implement", "Review it", "Review the PR.", 0, now)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
