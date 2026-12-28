@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -78,9 +80,9 @@ func (f *Folders) CheckedOutRef(ctx context.Context, ref string, spawnRunID int6
 // CommitCount is the number of commits in revRange, such as origin/main..HEAD, read in the run's worktree; its error
 // is git's first line, as when a side of the range is unknown.
 func (f *Folders) CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error) {
-	out, err := worktree.Git(ctx, f.Path(ref, spawnRunID), "rev-list", "--count", revRange)
+	out, err := gitStdout(ctx, f.Path(ref, spawnRunID), "rev-list", "--count", revRange)
 	if err != nil {
-		return 0, errors.New(worktree.FirstLine(out, err))
+		return 0, err
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(out))
 	if err != nil {
@@ -106,4 +108,19 @@ func (f *Folders) diff(ctx context.Context, ref string, spawnRunID int64, args .
 		return "", errors.New(worktree.FirstLine(out, err))
 	}
 	return out, nil
+}
+
+// gitStdout runs git in dir and gives its standard output alone, so a warning such as an ambiguous ref's is no part of
+// it; its error is git's first line.
+func gitStdout(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
+	process.KillGroupOnCancel(cmd)
+	cmd.WaitDelay = process.DrainDelay
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.New(worktree.FirstLine(stderr.String()+string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)))
+	}
+	return string(out), nil
 }

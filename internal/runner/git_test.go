@@ -133,9 +133,9 @@ func subtaskCommits(t *testing.T) string {
 func TestMergedSubtasks_ReadsTheTrailersOfTheBranchInTheWorktree(t *testing.T) {
 	t.Parallel()
 
-	// Given the work item's worktree of a clone whose branch names sub-issues 2 and 5
+	// Given the work item's worktree of a clone whose branch names sub-issues 2 and 5, and no clone in the config
 	clone, home := subtaskCommits(t), t.TempDir()
-	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}}
+	f := &runner.Folders{Home: home}
 	gitIn(t, clone, []string{"worktree", "add", "--quiet", "--detach", f.Path("G-7", 0)})
 
 	// When reading the merged sub-issues

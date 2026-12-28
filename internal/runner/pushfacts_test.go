@@ -87,6 +87,24 @@ func TestCommitCount_CountsTheCommitsInTheRange(t *testing.T) {
 	}
 }
 
+func TestCommitCount_CountsTheCommitsWhenGitWarnsOfAnAmbiguousRef(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree one commit beyond origin/main, with a local branch origin/main at the same base
+	f, dir := checkoutWithOrigin(t, "G-26")
+	gitIn(t, dir, []string{"branch", "origin/main", "refs/remotes/origin/main"}, append(commitArgs, "one"))
+
+	// When counting the commits beyond origin/main
+	got, err := f.CommitCount(t.Context(), "G-26", 0, "origin/main..HEAD")
+	// Then there is one
+	if err != nil {
+		t.Fatalf("commit count: %v", err)
+	}
+	if got != 1 {
+		t.Errorf("commit count = %d, want 1", got)
+	}
+}
+
 func TestCommitCount_FailsWithGitsMessageForAnUnknownRevision(t *testing.T) {
 	t.Parallel()
 

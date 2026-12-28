@@ -1691,7 +1691,6 @@ type folders interface {
 	Discard(ctx context.Context, req runner.FolderRequest, prepared runner.Prepared)
 	Release(ctx context.Context, req runner.FolderRequest, keepWork bool)
 	Remove(ctx context.Context, repo, ref string, spawnRunID int64)
-	RemoveMerged(ctx context.Context, repo, ref string, spawnRunID int64)
 	Prune(ctx context.Context)
 	HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error)
 	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)

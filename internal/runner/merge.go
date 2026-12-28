@@ -60,7 +60,7 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 				return MergeResult{}, errors.New(worktree.FirstLine(out, err))
 			}
 		}
-		f.RemoveMerged(ctx, req.Repo, req.Ref, req.SpawnRunID)
+		f.removeMerged(ctx, req.Repo, req.Ref, req.SpawnRunID)
 	}
 	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.
 	if _, err := worktree.Git(ctx, worktreeDir, "merge-base", "--is-ancestor", "refs/heads/"+req.Branch, "HEAD"); err == nil {
