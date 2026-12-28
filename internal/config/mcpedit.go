@@ -182,3 +182,106 @@ func checkOnlyAdded(before Config, updated []byte, name string, server MCPServer
 	}
 	return nil
 }
+
+// RemoveMCPServer takes server name out of mcp_servers in the config at path, leaving every byte outside the entry as
+// it was. The entry is its lines and the comment lines right above it; removing the last server leaves mcp_servers
+// empty. It refuses a flow-style mcp_servers. The result must load with Load's rules and read the same as before
+// besides the server, or nothing is written.
+func RemoveMCPServer(path, name string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // the config path comes from the operator's home or flags
+	if err != nil {
+		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
+	}
+	updated, err := spliceOutMCPServer(data, name)
+	if err != nil {
+		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
+	}
+	if err := writeAtomically(path, updated); err != nil {
+		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
+	}
+	return nil
+}
+
+func spliceOutMCPServer(data []byte, name string) ([]byte, error) {
+	before, err := parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := before.MCPServers[name]; !ok {
+		return nil, fmt.Errorf("mcp_servers has no %s", name)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errors.New("the file is not a mapping of settings")
+	}
+	lines := splitLines(data)
+	start, end, err := entryLines(lines, doc.Content[0], name)
+	if err != nil {
+		return nil, err
+	}
+	updated := []byte(strings.Join(lines[:start], "") + strings.Join(lines[end:], ""))
+	after, err := parse(updated)
+	if err != nil {
+		return nil, fmt.Errorf("the file with the server removed does not read: %w", err)
+	}
+	delete(before.MCPServers, name)
+	if len(before.MCPServers) == 0 {
+		before.MCPServers = nil
+	}
+	if len(after.MCPServers) == 0 {
+		after.MCPServers = nil
+	}
+	if !reflect.DeepEqual(before, after) {
+		return nil, errors.New("the file with the server removed reads other settings than before")
+	}
+	return updated, nil
+}
+
+// entryLines gives the 0-based lines [start, end) of server name in root's mcp_servers, with the comment lines right
+// above its key. Blank and comment lines after it belong to what follows.
+func entryLines(lines []string, root *yaml.Node, name string) (start, end int, err error) {
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		if key.Value != "mcp_servers" {
+			continue
+		}
+		if value.Kind != yaml.MappingNode {
+			return 0, 0, errors.New("mcp_servers is not a mapping of servers")
+		}
+		if value.Style&yaml.FlowStyle != 0 {
+			return 0, 0, errors.New("mcp_servers is written in flow style ({…}); write it as a block mapping, one " +
+				"server per line, and remove again")
+		}
+		for j := 0; j+1 < len(value.Content); j += 2 {
+			server := value.Content[j]
+			if server.Value != name {
+				continue
+			}
+			start, end = serverLines(lines, root, i, value, j)
+			return start, end, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("mcp_servers has no %s", name)
+}
+
+func serverLines(lines []string, root *yaml.Node, i int, servers *yaml.Node, j int) (start, end int) {
+	key := servers.Content[j]
+	end = len(lines)
+	switch {
+	case j+2 < len(servers.Content):
+		end = servers.Content[j+2].Line - 1
+	case i+2 < len(root.Content):
+		end = root.Content[i+2].Line - 1
+	}
+	for end > key.Line && isBlankOrComment(lines[end-1]) {
+		end--
+	}
+	start = key.Line - 1
+	for start > 0 && strings.HasPrefix(strings.TrimSpace(lines[start-1]), "#") {
+		start--
+	}
+	return start, end
+}
