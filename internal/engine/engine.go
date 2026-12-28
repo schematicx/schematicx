@@ -42,9 +42,6 @@ const DefaultFinishGrace = 10 * time.Second
 
 var errFinished = errors.New("the agent called finish")
 
-// DefaultWorktreeRemoveLimit is how long removing a run's worktree may take before git is stopped.
-const DefaultWorktreeRemoveLimit = time.Minute
-
 // Store keeps runs and their entries.
 type Store interface {
 	// WorkItem returns the work item letter-number.
@@ -260,9 +257,9 @@ const RestartReason = "stopped by a restart"
 type Engine struct {
 	Store      Store
 	Definition *definition.Holder
-	Repos      []config.Repo
-	// Home is the schematicx home; worktrees go under its worktrees folder.
-	Home string
+	// Work prepares the runs' folders, acts in them and runs the agents' turns there; its Repos are the repos runs
+	// may work on.
+	Work Work
 	// Interval is the time between looks for work; zero means DefaultInterval.
 	Interval time.Duration
 	// MaxWorking is how many runs may go at once; zero means config.DefaultMaxWorking.
@@ -275,8 +272,6 @@ type Engine struct {
 	Listen string
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
-	// WorktreeRemoveLimit is how long removing a run's worktree may take; zero means DefaultWorktreeRemoveLimit.
-	WorktreeRemoveLimit time.Duration
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
 	DesignHosts  []string
 	DesignClient *http.Client
@@ -302,9 +297,6 @@ type Engine struct {
 	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
 	// login may still turn out to repeat the main login or another identity's, which refuses the start.
 	PostersChecked func() bool
-	// TokenEnvs are the environment variables holding the identities' tokens; no agent's process gets them, as the
-	// engine posts for it.
-	TokenEnvs []string
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
 	Trust Trust
 	// OutsideReviewers are the GitHub logins of the reviewers outside the factory an exit's approved may name, by name.
@@ -323,10 +315,6 @@ type Engine struct {
 	GitHubRequestTimeout time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
-	// ClaudeCommand is the claude program a claude station and a PR summary run; empty means claude on PATH.
-	ClaudeCommand string
-	// CodexCommand is the codex program a codex station runs; empty means codex on PATH.
-	CodexCommand string
 
 	wakeOnce sync.Once
 	wake     chan struct{}
@@ -345,10 +333,6 @@ type Engine struct {
 	// admit is held for writing by Pause and for reading by each admission of main-line work, so no admission that
 	// read "not paused" is still writing once Pause returns. Take it before mu, and never twice in one goroutine.
 	admit sync.RWMutex
-	// folders makes and removes the runs' working folders; nil means a runner.Folders on Home and Repos.
-	folders folders
-	// removeTmpTree is the default folders' RemoveTree.
-	removeTmpTree func(home, dir string) error
 
 	measures background
 }
@@ -816,7 +800,7 @@ func (r *Engine) Recover(ctx context.Context) error {
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
 		if rr.ParentRunID != 0 {
-			r.workFolders().Remove(ctx, rr.Repo, ref, rr.ID)
+			r.Work.Remove(ctx, rr.Repo, ref, rr.ID)
 			// Nothing subscribes before the engine starts, so the ended run's agent need not be named.
 			if err := r.endSpawned(ctx, rr.ID, ref, nil, RestartReason, nil); err != nil {
 				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
@@ -826,24 +810,24 @@ func (r *Engine) Recover(ctx context.Context) error {
 		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
-		r.workFolders().Remove(ctx, rr.Repo, ref, 0)
+		r.Work.Remove(ctx, rr.Repo, ref, 0)
 		w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
 		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 	}
-	r.workFolders().RemoveLeftovers()
+	r.Work.RemoveLeftovers()
 	if len(running) == 0 {
 		return nil
 	}
-	r.workFolders().Prune(ctx)
+	r.Work.Prune(ctx)
 	return nil
 }
 
 // claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
 // checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !r.workFolders().OnBranchWithPrefix(ctx, ref, factory.BranchPrefix(ref)) {
+	if !r.Work.OnBranchWithPrefix(ctx, ref, factory.BranchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
@@ -1256,7 +1240,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if _, ok := r.repo(w.Repo); !ok {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
-	if reason := r.turnAgents().Unavailable(provider); reason != "" {
+	if reason := r.Work.Unavailable(provider); reason != "" {
 		return reason, nil, nil
 	}
 	ref := w.Ref()
@@ -1282,7 +1266,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	switch {
-	case start.resume != nil && start.resume.inPlace && r.workFolders().Exists(ref, spawnRunID):
+	case start.resume != nil && start.resume.inPlace && r.Work.Exists(ref, spawnRunID):
 	case start.spawn != nil:
 		if reason, err := r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station),
 			limit); reason != "" || err != nil {
@@ -1294,20 +1278,19 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
-	folders := r.workFolders()
 	defer func() {
 		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
 		keepsWork := false
 		if start.spawn != nil && writesCode(station) {
-			changed, err := folders.HasChanges(storeCtx, ref, spawnRunID)
+			changed, err := r.Work.HasChanges(storeCtx, ref, spawnRunID)
 			keepsWork = changed || err != nil
 		}
-		folders.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
+		r.Work.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
 			box.hasAsked() || keepsWork)
-		folders.ReleaseTmp(ref, runID)
+		r.Work.ReleaseTmp(ref, runID)
 	}()
-	if _, err := folders.PrepareTmp(runID); err != nil {
+	if err := r.Work.PrepareTmp(runID); err != nil {
 		return orStopped(runCtx, fmt.Sprintf("Could not make the run's temporary folder: %v", err)), nil, nil
 	}
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
@@ -1450,23 +1433,21 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 		}
 		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
 	}
-	folders := r.workFolders()
 	req := runner.FolderRequest{Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade}
-	prepared, err := folders.Prepare(runCtx, req)
-	if err != nil {
+	prepared, err := r.Work.Prepare(runCtx, req)
+	if err != nil || prepared.Failure != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil
 		}
-		var prepErr *runner.PrepareError
-		if !errors.As(err, &prepErr) {
+		if err != nil {
 			return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
 		}
-		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), prepErr.FirstLine), nil
+		return fmt.Sprintf("Could not add a git worktree for %s: %s", w.Ref(), prepared.Failure.FirstLine), nil
 	}
 	if !branchMade {
 		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
 			// An unrecorded branch would refuse every retry, so it goes with its worktree.
-			folders.Discard(ctx, req, prepared)
+			r.Work.Discard(ctx, req, prepared)
 			return "", err
 		}
 	}
@@ -1479,7 +1460,7 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 func (r *Engine) storeCheckoutHead(ctx context.Context, runID int64, ref string, spawnRunID int64,
 	log *slog.Logger,
 ) error {
-	head, gitErr := r.workFolders().Head(ctx, ref, spawnRunID)
+	head, gitErr := r.Work.Head(ctx, ref, spawnRunID)
 	if gitErr == nil {
 		return r.Store.SetReadHead(ctx, runID, head)
 	}
@@ -1515,7 +1496,7 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 	storeCtx := context.WithoutCancel(ctx)
 	turnCtx, stopTurn := context.WithCancelCause(procCtx)
 	defer stopTurn(nil)
-	started := r.turnAgents().Start(turnCtx, req)
+	started := r.Work.Start(turnCtx, req)
 	var storeErr error
 	for e := range started.Events() {
 		if storeErr != nil {
@@ -1673,87 +1654,11 @@ func (r *Engine) findStation(factoryKey, station string) (factory.Factory, facto
 	return factory.Factory{}, factory.Station{}, false
 }
 
-// GitHub treats owner/repo case-insensitively.
-func (r *Engine) repo(github string) (config.Repo, bool) {
-	for _, repo := range r.Repos {
-		if strings.EqualFold(repo.GitHub, github) {
-			return repo, true
-		}
-	}
-	return config.Repo{}, false
-}
-
-// folders holds the runs' working folders: temporary folders named by the run's number, and worktrees named by the
-// work item's ref and the spawned run's number.
-type folders interface {
-	PrepareTmp(runID int64) (string, error)
-	ReleaseTmp(ref string, runID int64)
-	RemoveLeftovers()
-	Exists(ref string, spawnRunID int64) bool
-	Prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error)
-	Discard(ctx context.Context, req runner.FolderRequest, prepared runner.Prepared)
-	Release(ctx context.Context, req runner.FolderRequest, keepWork bool)
-	Remove(ctx context.Context, repo, ref string, spawnRunID int64)
-	Prune(ctx context.Context)
-	HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error)
-	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)
-	CheckedOutRef(ctx context.Context, ref string, spawnRunID int64) (string, error)
-	CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error)
-	Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
-	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
-	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
-	MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error)
-	FindBranch(ctx context.Context, repo, ref string) (string, error)
-	WithCloneLock(ctx context.Context, repo string, fn func() error) error
-	OriginHead(ctx context.Context, repo string) (string, error)
-	FirstParentLog(ctx context.Context, repo, ref string) (string, error)
-	CommitDiff(ctx context.Context, repo, commit string) (string, error)
-	MergeSpawn(ctx context.Context, req runner.MergeRequest) (runner.MergeResult, error)
-	PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error
-	SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error
-}
-
-func (r *Engine) workFolders() folders {
-	if r.folders != nil {
-		return r.folders
-	}
-	return r.newFolders()
-}
-
-func (r *Engine) newFolders() *runner.Folders {
-	clones := make([]runner.Clone, 0, len(r.Repos))
-	for _, repo := range r.Repos {
-		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
-	}
-	return &runner.Folders{
-		Home: r.Home, Clones: clones, WorktreeRemoveLimit: r.worktreeRemoveLimit(), Logger: r.Logger,
-		RemoveTree: r.removeTmpTree, Fetch: r.fetchOrigin, DefaultBranch: r.remote().DefaultBranch,
-	}
-}
-
-func (r *Engine) fetchOrigin(ctx context.Context, clone string) (string, error) {
-	return r.remote().Fetch(ctx, clone, 0)
-}
-
-func (r *Engine) turnAgents() *runner.Agents {
-	return &runner.Agents{
-		ClaudeCommand: r.ClaudeCommand, CodexCommand: r.CodexCommand, HiddenEnvs: r.TokenEnvs, Folders: r.newFolders(),
-		Logger: r.Logger, Now: r.now,
-	}
-}
-
-func (r *Engine) worktreeRemoveLimit() time.Duration {
-	if r.WorktreeRemoveLimit <= 0 {
-		return DefaultWorktreeRemoveLimit
-	}
-	return r.WorktreeRemoveLimit
-}
-
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
 // else a new name from w's title.
 func (r *Engine) branchOf(ctx context.Context, w factory.WorkItem, branchMade bool) (string, error) {
 	if branchMade {
-		found, err := r.workFolders().FindBranch(ctx, w.Repo, w.Ref())
+		found, err := r.Work.FindBranch(ctx, w.Repo, w.Ref())
 		if err != nil {
 			return "", err
 		}

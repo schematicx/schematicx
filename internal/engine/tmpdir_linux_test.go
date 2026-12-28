@@ -28,7 +28,7 @@ func TestRecover_StopsAProcessLeftWorkingInALeftoverTmpFolder(t *testing.T) {
 	})
 	// Nothing reaps the sleep before Recover returns, so a killed sleep shows as a zombie at the hook.
 	stateAtRemoval := ""
-	f.engine.BeforeTmpRemovalOf("7", func() {
+	beforeTmpRemovalOf(t, f.engine, "7", func() {
 		stateAtRemoval = processState(t, sleep.Process.Pid)
 	})
 
@@ -81,7 +81,7 @@ func TestRecover_LeavesAProcessOutsideHomeWhenHomesTmpIsSwappedForALinkBetweenEn
 		_ = sleep.Process.Kill()
 		<-exited
 	})
-	f.engine.BeforeTmpRemovalOf("1", func() {
+	beforeTmpRemovalOf(t, f.engine, "1", func() {
 		if err := os.Rename(tmp, tmp+".old"); err != nil {
 			t.Error(err)
 		}

@@ -53,27 +53,28 @@ linters:
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the engine.
             - pkg: github.com/schematicx/schematicx/internal/workitem
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the engine.
-        # In the engine, git, processes and the agents' programs are internal/runner's. Tests are left out:
-        # they build git fixtures and fake binaries with os/exec, and set gitremote.Git as engine.Remote for local origins.
+        # In the engine, git, processes and the agents' programs are internal/runner's, reached through engine.Work,
+        # which runner.Work implements. Tests are left out: they build git fixtures and fake binaries with os/exec, and
+        # set runner.RepoRemote on gitremote.Git as engine.Remote for local origins.
         engine:
           files:
             - "**/internal/engine/*.go"
             - "!$test"
           deny:
             - pkg: github.com/schematicx/schematicx/internal/agentcli
-              desc: internal/runner starts the agents' programs; internal/engine asks it through runner.Agents.
+              desc: internal/runner starts the agents' programs; internal/engine asks it through engine.Work.
             - pkg: github.com/schematicx/schematicx/internal/process
-              desc: internal/runner owns processes; internal/engine asks it through runner.Folders and runner.Agents.
+              desc: internal/runner owns processes; internal/engine asks it through engine.Work.
             - pkg: github.com/schematicx/schematicx/internal/worktree
-              desc: internal/runner runs git in clones and worktrees; internal/engine asks it through runner.Folders.
+              desc: internal/runner runs git in clones and worktrees; internal/engine asks it through engine.Work.
             - pkg: os/exec
-              desc: internal/runner starts every program; internal/engine asks it through runner.Folders and runner.Agents.
+              desc: internal/runner starts every program; internal/engine asks it through engine.Work.
             - pkg: github.com/schematicx/schematicx/internal/gitremote
               desc: internal/engine reaches origin only through engine.Remote, which cmd/schematicx sets to the gateway.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
         # standard library below, internal/factory's plain data, internal/commandoutput, internal/worktree,
-        # internal/process and internal/agentcli only. It starts the agents' programs, so it may use os/exec. The strict
-        # list already refuses the packages denied below; the denies say why.
+        # internal/process, internal/agentcli and internal/usage's pure line count only. It starts the agents' programs,
+        # so it may use os/exec. The strict list already refuses the packages denied below; the denies say why.
         runner:
           files:
             - "**/internal/runner/*.go"
@@ -109,6 +110,7 @@ linters:
             - github.com/schematicx/schematicx/internal/worktree$
             - github.com/schematicx/schematicx/internal/process$
             - github.com/schematicx/schematicx/internal/agentcli$
+            - github.com/schematicx/schematicx/internal/usage$
             - encoding/json$
         runner-tests:
           files:

@@ -47,8 +47,8 @@ func failFirstClaude(t *testing.T, eng *engine.Engine) {
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "echo call >> '" + calls + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
 		"finish_ok\ncat '" + stream + "'\n"
-	eng.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, eng.ClaudeCommand, script)
+	workOf(t, eng).ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, workOf(t, eng).ClaudeCommand, script)
 }
 
 func detailOf(t *testing.T, f fixture) workItemDetailResponse {

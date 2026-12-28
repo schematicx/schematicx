@@ -5,14 +5,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // serveOther adds acme/other to the repos f's factory serves.
 func serveOther(t *testing.T, f fixture) {
 	t.Helper()
-	f.engine.Repos = append(f.engine.Repos, config.Repo{Path: t.TempDir(), GitHub: "acme/other"})
+	work := workOf(t, f.engine)
+	work.Clones = append(work.Clones, runner.Clone{Path: t.TempDir(), Repo: "acme/other"})
 }
 
 // inOther moves gh's first sub-issue, #8, to acme/other.

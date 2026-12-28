@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/gitremote"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
@@ -96,7 +97,15 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	events := &engine.Events{}
-	eng := &engine.Engine{Store: s, Remote: gitremote.Git{}, Logger: logger, Now: c.now, Events: events, Listen: listen}
+	work := &runner.Work{
+		Home: t.TempDir(), Logger: logger, Now: c.now,
+		Fetch:         gitremote.Git{}.Fetch,
+		DefaultBranch: gitremote.Git{}.DefaultBranch,
+	}
+	eng := &engine.Engine{
+		Store: s, Work: work, Remote: runner.RepoRemote{Work: work, Remote: gitremote.Git{}}, Logger: logger, Now: c.now,
+		Events: events, Listen: listen,
+	}
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng)
 	if pingEvery != 0 {
 		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng, pingEvery)
@@ -1067,4 +1076,14 @@ func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("factory by id (-want +got):\n%s", diff)
 	}
+}
+
+// workOf is eng's Work, which newRouterPinging sets to a *runner.Work.
+func workOf(t *testing.T, eng *engine.Engine) *runner.Work {
+	t.Helper()
+	w, ok := eng.Work.(*runner.Work)
+	if !ok {
+		t.Fatalf("engine's Work is %T, want a *runner.Work", eng.Work)
+	}
+	return w
 }

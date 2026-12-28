@@ -15,12 +15,12 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // streamEvent mirrors WorkItemEventWire in web/src/types.ts, with the entry left as a JSON object.
@@ -147,13 +147,12 @@ func newStreamEngineOf(t *testing.T, f fixture, stations ...factory.Station) (en
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "while [ ! -e '" + gate + "' ]; do sleep 0.01; done\nfinish_ok\n" +
 		"while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done < '" + stream + "'\n"
 	eng = f.engine
-	eng.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, eng.ClaudeCommand, script)
+	workOf(t, eng).ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, workOf(t, eng).ClaudeCommand, script)
 	eng.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
 	}}})
-	eng.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}
-	eng.Home = t.TempDir()
+	workOf(t, eng).Clones = []runner.Clone{{Path: clone, Repo: "acme/widgets"}}
 	eng.Now = time.Now
 	return eng, gate
 }

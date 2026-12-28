@@ -18,7 +18,6 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
@@ -426,9 +425,9 @@ fi`)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home, Tickets: tracker,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand,
-		Remote: gitremote.Git{},
+		Store: s, Definition: f.engine.Definition, Work: f.engine.Work, Tickets: tracker,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now,
+		Remote: f.engine.Remote,
 	}
 	serveMCP(t, s, restarted)
 	if err := restarted.Recover(t.Context()); err != nil {

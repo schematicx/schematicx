@@ -18,13 +18,12 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/gitremote"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 )
@@ -136,14 +135,16 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	if wrap != nil {
 		runStore = wrap(s)
 	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	clock := func() time.Time { return now }
+	work := localWork(home, logger, clock, runner.Clone{Repo: "Acme/Widgets", Path: clone})
 	eng := &engine.Engine{
-		Remote:     gitremote.Git{},
+		Remote:     localRemote(work),
+		Work:       work,
 		Store:      runStore,
 		Definition: definition.Fixed(def),
-		Repos:      []config.Repo{{Path: clone, GitHub: "Acme/Widgets"}},
-		Home:       home,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Now:        func() time.Time { return now },
+		Logger:     logger,
+		Now:        clock,
 	}
 	serveMCP(t, s, eng)
 	t.Cleanup(eng.WaitMeasures)
@@ -902,7 +903,7 @@ func TestRetry_RefusesAWorkItemWhoseLatestRunIsDoneAndStartsNothing(t *testing.T
 // as fakeClaudeHeader says.
 func fakeClaudeScript(t *testing.T, eng *engine.Engine, script string) {
 	t.Helper()
-	eng.ClaudeCommand = writeFakeClaude(t, script)
+	workOf(t, eng).ClaudeCommand = writeFakeClaude(t, script)
 }
 
 // writeFakeClaude writes a fake claude running script into a new directory and returns its path.
