@@ -18,6 +18,9 @@ type IssueTracker struct {
 	Client IssueClient
 }
 
+// NewIssueTracker is the IssueTracker reading and changing issues with client.
+func NewIssueTracker(client IssueClient) IssueTracker { return IssueTracker{Client: client} }
+
 // IssueClient is the calls on GitHub's issues that IssueTracker makes, as *Client answers them.
 type IssueClient interface {
 	ListOpenIssues(ctx context.Context, repo, label string) ([]Issue, error)

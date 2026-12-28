@@ -35,7 +35,7 @@ web/                   the React client, built into the binary with `embed`
 
 - The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, the runner's `Folders` and `Agents` for folders and agents.
 - The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
-- The gateway (`internal/gitremote`, `internal/github`, `internal/gateway`) holds the keys: it is the only place git or HTTP reaches GitHub.
+- The gateway (`internal/gitremote`, `internal/github`, `internal/gateway`) holds the keys: it is the only place git or HTTP reaches GitHub. `internal/gateway` is the only place that reads GitHub tokens, the main one and each identity's; the engine reaches GitHub through its client and names an identity (`gateway.Client.As`), never sending a token. A forbidigo rule in `.golangci.yml` fails on a token source or `github.Client` in any other non-test file.
 
 `.golangci.yml`'s depguard rules enforce the line; a change that needs to cross it adds to an interface, not an import.
 

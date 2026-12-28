@@ -75,7 +75,7 @@ type Poster interface {
 		comments []github.ReviewLineComment) (github.CreatedReview, error)
 }
 
-// Identity is a config.yaml identity a station's posts_as may name: it posts with its own token; *github.Client is one.
+// Identity is a config.yaml identity a station's posts_as may name, posting with its own token, as *gateway.Client.
 type Identity interface {
 	Poster
 	// IdentityLogin returns the identity's login, which stays the same while the factory runs; "" while it is unknown.
