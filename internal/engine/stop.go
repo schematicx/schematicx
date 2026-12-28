@@ -8,7 +8,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// ErrNotRunning is StopRun's answer for a run whose agent is not running in this runner, or is already being stopped.
+// ErrNotRunning is StopRun's answer for a run whose agent is not running in this engine, or is already being stopped.
 var ErrNotRunning = errors.New("the run is not running")
 
 // ErrEndedFirst is StopRun's answer for a run that ended some other way, such as its agent's finish, before the stop
@@ -70,7 +70,7 @@ func (r *Engine) StopRun(ctx context.Context, runID int64, reason string, histor
 	}
 }
 
-// ActiveRuns answers the runs whose agent this runner has started and not yet seen end, including a run its agent
+// ActiveRuns answers the runs whose agent this engine has started and not yet seen end, including a run its agent
 // parked with ask_person or ended with finish while its claude has not exited. It leaves out a run kept stoppable
 // only so a failed end can still be stored, as its agent's turn is over; the store still counts it as running.
 func (r *Engine) ActiveRuns() []int64 {

@@ -24,9 +24,9 @@ type factoryStatusAnswer struct {
 	RunningAgents int     `json:"runningAgents"`
 }
 
-func factoryStatusOf(t *testing.T, s oversight.Store, runner oversight.Runner) factoryStatusAnswer {
+func factoryStatusOf(t *testing.T, s oversight.Store, eng oversight.Engine) factoryStatusAnswer {
 	t.Helper()
-	tools := oversight.New(s, gizmo, nil, runner, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(s, gizmo, nil, eng, time.Now).For("My laptop", []string{"factory_status"})
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
 	if err != nil || result.IsError {
 		t.Fatalf("factory_status = %+v, %v", result, err)
@@ -65,11 +65,11 @@ func startedRuns(t *testing.T, n int) (*sqlite.Store, []int64) {
 }
 
 func TestFactoryStatus_AnswersNotPausedWithoutPauseFields(t *testing.T) {
-	// Given a runner that is not paused
-	runner := &engine.Engine{}
+	// Given an engine that is not paused
+	eng := &engine.Engine{}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, listed{}, runner)
+	got := factoryStatusOf(t, listed{}, eng)
 
 	// Then it answers paused false and no pause fields
 	if diff := cmp.Diff(factoryStatusAnswer{}, got); diff != "" {
@@ -78,14 +78,14 @@ func TestFactoryStatus_AnswersNotPausedWithoutPauseFields(t *testing.T) {
 }
 
 func TestFactoryStatus_AnswersThePausesSinceConnectionAndReason(t *testing.T) {
-	// Given a runner paused by ops for an update
-	runner := storedRunner(t)
-	if err := runner.Pause(t.Context(), statusAt, "ops", "updating"); err != nil {
+	// Given an engine paused by ops for an update
+	eng := storedEngine(t)
+	if err := eng.Pause(t.Context(), statusAt, "ops", "updating"); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, listed{}, runner)
+	got := factoryStatusOf(t, listed{}, eng)
 
 	// Then it answers paused since then, by ops, for the update
 	since, by, reason := "2026-12-24T09:00:00Z", "ops", "updating"
@@ -297,22 +297,22 @@ func TestFactoryStatus_CountsARetriedSpawnerThatWaitsOnTheFailedRunsRunningSpawn
 	}
 }
 
-// turnsRunner is a runner whose agents' turns for the runs in active have not exited.
-type turnsRunner struct {
+// turnsEngine is an engine whose agents' turns for the runs in active have not exited.
+type turnsEngine struct {
 	*engine.Engine
 	active []int64
 }
 
-func (r turnsRunner) ActiveRuns() []int64 { return r.active }
+func (r turnsEngine) ActiveRuns() []int64 { return r.active }
 
 func TestFactoryStatus_CountsARunParkedOnAQuestionWhileItsTurnHasNotExited(t *testing.T) {
 	// Given G-1 whose run asks the person, and whose agent's turn has not exited yet
 	s, runs := startedRuns(t, 1)
 	askThePerson(t, s, runs[0])
-	runner := turnsRunner{Engine: &engine.Engine{}, active: runs}
+	eng := turnsEngine{Engine: &engine.Engine{}, active: runs}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then its agent still runs
 	if got.RunningAgents != 1 {
@@ -323,10 +323,10 @@ func TestFactoryStatus_CountsARunParkedOnAQuestionWhileItsTurnHasNotExited(t *te
 func TestFactoryStatus_CountsARunningRunWithAnActiveTurnOnce(t *testing.T) {
 	// Given G-1 with a running run whose agent's turn is active
 	s, runs := startedRuns(t, 1)
-	runner := turnsRunner{Engine: &engine.Engine{}, active: runs}
+	eng := turnsEngine{Engine: &engine.Engine{}, active: runs}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then one agent runs
 	if got.RunningAgents != 1 {
@@ -334,14 +334,14 @@ func TestFactoryStatus_CountsARunningRunWithAnActiveTurnOnce(t *testing.T) {
 	}
 }
 
-// laterTurnsRunner answers each ActiveRuns call with the next of turns, then with the last one.
-type laterTurnsRunner struct {
+// laterTurnsEngine answers each ActiveRuns call with the next of turns, then with the last one.
+type laterTurnsEngine struct {
 	*engine.Engine
 	turns [][]int64
 	calls *int
 }
 
-func (r laterTurnsRunner) ActiveRuns() []int64 {
+func (r laterTurnsEngine) ActiveRuns() []int64 {
 	i := min(*r.calls, len(r.turns)-1)
 	*r.calls++
 	return r.turns[i]
@@ -361,10 +361,10 @@ func TestFactoryStatus_CountsASpawnWhoseTurnStartsAndParksWhileTheCountIsRead(t 
 		t.Fatalf("start spawn: %v", err)
 	}
 	askThePerson(t, s, spawn)
-	runner := laterTurnsRunner{Engine: &engine.Engine{}, turns: [][]int64{{}, {spawn}}, calls: new(int)}
+	eng := laterTurnsEngine{Engine: &engine.Engine{}, turns: [][]int64{{}, {spawn}}, calls: new(int)}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then the spawn's agent still runs
 	if got.RunningAgents != 1 {
@@ -379,10 +379,10 @@ func TestFactoryStatus_DoesNotCountATurnThatExitedWhileTheCountWasRead(t *testin
 		t.Fatalf("end run: %v", err)
 	}
 	turns := [][]int64{{runs[0]}, {runs[1]}, {runs[1]}}
-	runner := laterTurnsRunner{Engine: &engine.Engine{}, turns: turns, calls: new(int)}
+	eng := laterTurnsEngine{Engine: &engine.Engine{}, turns: turns, calls: new(int)}
 
 	// When calling factory_status
-	got := factoryStatusOf(t, s, runner)
+	got := factoryStatusOf(t, s, eng)
 
 	// Then only G-2's agent runs
 	if got.RunningAgents != 1 {

@@ -52,7 +52,7 @@ func finishRunAndHold(ctx context.Context, q *Queries, runID int64, last factory
 }
 
 // ListGitHubWaits returns every work item held at its station by FinishRunAndHold and not settled yet, oldest
-// admission first, for the runner to check against GitHub, each with when its hold began and the review comments
+// admission first, for the engine to check against GitHub, each with when its hold began and the review comments
 // ResumeHeldRun already answered for its work item.
 func (s *Store) ListGitHubWaits(ctx context.Context) ([]factory.Wait, error) {
 	q := New(s.reader)

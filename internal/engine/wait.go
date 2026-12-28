@@ -20,7 +20,7 @@ import (
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
 // the next pass, logged. The PRs of work items without a wait are read too, for their reviewers. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
-// failing store. While the runner is paused it does nothing, so a wait that is over stays held until resume; a pause
+// failing store. While the engine is paused it does nothing, so a wait that is over stays held until resume; a pause
 // that comes during the GitHub reads holds it too, as each settling goes through Admit, and no review request is
 // posted after it. A review request that came due during the pause is posted by the first pass after resume.
 func (r *Engine) CheckWaits(ctx context.Context) error {
@@ -71,7 +71,7 @@ func (r *Engine) waitStationExitAllows(ctx context.Context, w factory.Wait) bool
 		RunningRun: factory.RunningRun{ID: w.RunID, Letter: w.Item.Letter, Number: w.Item.Number, Repo: w.Item.Repo},
 		Factory:    w.Item.Factory, Station: w.Item.Station, RunStation: w.Item.Station, Issue: github.IssueNumber(w.Item.Ticket),
 		TicketKey: ticketKey(w.Item.Ticket),
-	}, station: st, runner: r}
+	}, station: st, engine: r}
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	pr, err := s.workItemPR(ctx, requires)
 	var unmet []string

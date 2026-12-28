@@ -115,7 +115,7 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude, and a stream open on it
 	f := newServer(t)
-	runner, gate := newStreamRunnerOf(t, f,
+	eng, gate := newStreamEngineOf(t, f,
 		factory.Station{
 			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
@@ -134,7 +134,7 @@ func TestWorkItemsStream_SendsANewSnapshotWithinASecondOfAMoveToTheNextStation(t
 		}
 	}()
 	ran := make(chan error, 1)
-	go func() { ran <- runner.RunOnce(t.Context()) }()
+	go func() { ran <- eng.RunOnce(t.Context()) }()
 	ranErr := sync.OnceValue(func() error { return <-ran })
 	t.Cleanup(func() {
 		openGate(t, gate)

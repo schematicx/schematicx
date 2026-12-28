@@ -104,19 +104,19 @@ func streamContext(t *testing.T) (context.Context, context.CancelFunc) {
 	return context.WithDeadline(t.Context(), deadline.Add(-margin))
 }
 
-// newStreamRunner stores G-1 at station implement of factory gizmo, whose implement leads to end, and returns f's
-// runner, set up for it on a fresh clone, with a claude that waits for the file gate, calls finish and then prints the
+// newStreamEngine stores G-1 at station implement of factory gizmo, whose implement leads to end, and returns f's
+// engine, set up for it on a fresh clone, with a claude that waits for the file gate, calls finish and then prints the
 // recorded successful stream one line every 50ms.
-func newStreamRunner(t *testing.T, f fixture) (runner *engine.Engine, gate string) {
+func newStreamEngine(t *testing.T, f fixture) (eng *engine.Engine, gate string) {
 	t.Helper()
-	return newStreamRunnerOf(t, f, factory.Station{
+	return newStreamEngineOf(t, f, factory.Station{
 		Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: factory.End},
 		Prompt: "Build it.",
 	})
 }
 
-// newStreamRunnerOf is newStreamRunner with stations as gizmo's stations, the first being implement.
-func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (runner *engine.Engine, gate string) {
+// newStreamEngineOf is newStreamEngine with stations as gizmo's stations, the first being implement.
+func newStreamEngineOf(t *testing.T, f fixture, stations ...factory.Station) (eng *engine.Engine, gate string) {
 	t.Helper()
 	clone, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{
@@ -146,16 +146,16 @@ func newStreamRunnerOf(t *testing.T, f fixture, stations ...factory.Station) (ru
 	gate = filepath.Join(t.TempDir(), "gate")
 	script := "#!/bin/sh\n" + fakeclaude.Header(t) + "while [ ! -e '" + gate + "' ]; do sleep 0.01; done\nfinish_ok\n" +
 		"while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done < '" + stream + "'\n"
-	runner = f.runner
-	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
-	runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+	eng = f.engine
+	eng.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, eng.ClaudeCommand, script)
+	eng.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
 	}}})
-	runner.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}
-	runner.Home = t.TempDir()
-	runner.Now = time.Now
-	return runner, gate
+	eng.Repos = []config.Repo{{Path: clone, GitHub: "acme/widgets"}}
+	eng.Home = t.TempDir()
+	eng.Now = time.Now
+	return eng, gate
 }
 
 func openGate(t *testing.T, gate string) {
@@ -204,9 +204,9 @@ func TestWorkItemEvents_StreamsTheRunsEntriesThenItsDoneStatusAndEnds(t *testing
 
 	// Given G-1 whose run is going, held by its claude before printing anything
 	f := newServer(t)
-	runner, gate := newStreamRunner(t, f)
+	eng, gate := newStreamEngine(t, f)
 	ran := make(chan error, 1)
-	go func() { ran <- runner.RunOnce(t.Context()) }()
+	go func() { ran <- eng.RunOnce(t.Context()) }()
 	ranErr := sync.OnceValue(func() error { return <-ran })
 	t.Cleanup(func() {
 		openGate(t, gate)
@@ -241,7 +241,7 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 
 	// Given G-1 at implement of a factory implement → review → end, its run held by its claude before printing
 	f := newServer(t)
-	runner, gate := newStreamRunnerOf(t, f,
+	eng, gate := newStreamEngineOf(t, f,
 		factory.Station{
 			Name: "implement", StartsOn: factory.StartsOn{Label: "ready"}, Next: factory.Next{Station: "review"},
 			Prompt: "Build it.",
@@ -249,7 +249,7 @@ func TestWorkItemEvents_StreamsAMoveBetweenTheDoneEntryAndTheNextStationsRunAndE
 		factory.Station{Name: "review", Next: factory.Next{Station: factory.End}, Prompt: "Review it."},
 	)
 	ran := make(chan error, 1)
-	go func() { ran <- runner.RunOnce(t.Context()) }()
+	go func() { ran <- eng.RunOnce(t.Context()) }()
 	ranErr := sync.OnceValue(func() error { return <-ran })
 	t.Cleanup(func() {
 		openGate(t, gate)
@@ -292,9 +292,9 @@ func TestWorkItemEvents_ReplaysAnEndedRunsEntriesAndStatusThenEnds(t *testing.T)
 
 	// Given G-1 whose run has ended done
 	f := newServer(t)
-	runner, gate := newStreamRunner(t, f)
+	eng, gate := newStreamEngine(t, f)
 	openGate(t, gate)
-	if err := runner.RunOnce(t.Context()); err != nil {
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -359,7 +359,7 @@ func TestWorkItemEvents_AnswersUnauthorizedWithoutASession(t *testing.T) {
 	}
 }
 
-// publishEntry stores e on run runID and publishes it to G-1's stream, as the runner does.
+// publishEntry stores e on run runID and publishes it to G-1's stream, as the engine does.
 func publishEntry(t *testing.T, f fixture, runID int64, e factory.Entry) {
 	t.Helper()
 	seq, err := f.store.AddRunEntry(t.Context(), runID, e)
@@ -497,7 +497,7 @@ func TestWorkItemEvents_StreamsAMoveIntoAWaitStationWithNumberZeroThenWaiting(t 
 		t.Fatalf("first event = %+v, %v, want the issue entry", first, ok)
 	}
 
-	// When the runner publishes a move into the wait station merge, with no agent, then the waiting status
+	// When the engine publishes a move into the wait station merge, with no agent, then the waiting status
 	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: 10, Moved: &factory.Move{Station: "merge"}})
 	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: 11, Status: factory.RunWaiting})
 	moved, _ := stream.next()

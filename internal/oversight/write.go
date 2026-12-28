@@ -94,7 +94,7 @@ func callRetry(ctx context.Context, o *Oversight, _ string, history *factory.His
 	if err != nil {
 		return engine.ToolResult{}, err
 	}
-	err = o.runner.Retry(ctx, letter, number, note, history)
+	err = o.engine.Retry(ctx, letter, number, note, history)
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
@@ -143,7 +143,7 @@ func callRefreshIssue(ctx context.Context, o *Oversight, _ string, history *fact
 	if err != nil {
 		return engine.ToolResult{}, err
 	}
-	changed, err := o.runner.RefreshIssue(ctx, letter, number, history)
+	changed, err := o.engine.RefreshIssue(ctx, letter, number, history)
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no work item %s.", ref), nil
@@ -211,7 +211,7 @@ func callReply(ctx context.Context, o *Oversight, _ string, history *factory.His
 	if err != nil {
 		return engine.ToolResult{}, err
 	}
-	err = o.runner.Reply(ctx, letter, number, in.Station, in.Number, in.Text, history)
+	err = o.engine.Reply(ctx, letter, number, in.Station, in.Number, in.Text, history)
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
 		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
@@ -257,7 +257,7 @@ func callStopRun(ctx context.Context, o *Oversight, connection string, history *
 	if err != nil {
 		return engine.ToolResult{}, err
 	}
-	err = o.runner.StopRun(ctx, r.ID, reason, history)
+	err = o.engine.StopRun(ctx, r.ID, reason, history)
 	switch {
 	case errors.Is(err, engine.ErrNotRunning):
 		return toolError("%s's run of %s %d is not running.", ref, r.Station, r.Number), nil
@@ -342,7 +342,7 @@ func callEndWorkItem(ctx context.Context, o *Oversight, connection string, histo
 	if err != nil {
 		return engine.ToolResult{}, err
 	}
-	grounds, err := o.runner.EndWorkItem(ctx, letter, number, summary, history)
+	grounds, err := o.engine.EndWorkItem(ctx, letter, number, summary, history)
 	var notEndable *engine.NotEndableError
 	var live *engine.LiveRunError
 	switch {
@@ -404,7 +404,7 @@ func callGrantReviewRound(ctx context.Context, o *Oversight, _ string, history *
 	if err != nil {
 		return engine.ToolResult{}, err
 	}
-	station, err := o.runner.GrantReviewRound(ctx, letter, number, strings.TrimSpace(in.Station), history)
+	station, err := o.engine.GrantReviewRound(ctx, letter, number, strings.TrimSpace(in.Station), history)
 	var notAtLimit *engine.NotAtLimitError
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):
@@ -446,7 +446,7 @@ func callAcceptHead(ctx context.Context, o *Oversight, _ string, history *factor
 	if err != nil {
 		return engine.ToolResult{}, err
 	}
-	accepted, err := o.runner.AcceptHead(ctx, letter, number, history)
+	accepted, err := o.engine.AcceptHead(ctx, letter, number, history)
 	var notAccepted *engine.NotAcceptedError
 	switch {
 	case errors.Is(err, sqlite.ErrNotFound):

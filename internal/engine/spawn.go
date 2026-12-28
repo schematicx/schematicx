@@ -60,7 +60,7 @@ var spawnTool = mcpTool{
 }
 
 func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok {
 		return runEnded, nil
 	}
@@ -85,13 +85,13 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	}
 	title = truncateRunes(title, spawnTitleLimit)
 	message = truncateRunes(message, spawnMessageLimit)
-	queued := s.runner.workingCount() >= s.runner.maxWorking()
+	queued := s.engine.workingCount() >= s.engine.maxWorking()
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	unlock := s.runner.lockRef(ref)
-	refusal, err := s.runner.spawnLimit(ctx, s.run, station)
+	unlock := s.engine.lockRef(ref)
+	refusal, err := s.engine.spawnLimit(ctx, s.run, station)
 	var number int
 	if err == nil && refusal == "" {
-		_, number, err = s.runner.Store.SpawnRun(ctx, s.run.ID, station, title, message, subissue, s.runner.now())
+		_, number, err = s.engine.Store.SpawnRun(ctx, s.run.ID, station, title, message, subissue, s.engine.now())
 	}
 	unlock()
 	if err != nil {
@@ -100,10 +100,10 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	if refusal != "" {
 		return refused(refusal), nil
 	}
-	s.runner.Wake()
+	s.engine.Wake()
 	text := fmt.Sprintf("Spawned an agent at %s for %q on branch %s", stationTitle(station), title,
-		s.runner.spawnBranch(ctx, s.run, box.title))
-	if _, target, _ := s.runner.findStation(s.run.Factory, station); writesCode(target) {
+		s.engine.spawnBranch(ctx, s.run, box.title))
+	if _, target, _ := s.engine.findStation(s.run.Factory, station); writesCode(target) {
 		text = fmt.Sprintf("Spawned an agent at %s for %q on its own local branch %s, started at your HEAD",
 			stationTitle(station), title, factory.SpawnBranchFor(ref, station, number))
 	}
@@ -210,11 +210,11 @@ var waitTool = mcpTool{
 }
 
 func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, error) {
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok {
 		return runEnded, nil
 	}
-	uncollected, err := s.runner.Store.CountUncollectedSpawns(ctx, s.run.ID)
+	uncollected, err := s.engine.Store.CountUncollectedSpawns(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -227,14 +227,14 @@ func callWait(ctx context.Context, s ToolSet, _ json.RawMessage) (ToolResult, er
 	parked := false
 	defer func() { box.endAsking(parked) }()
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	unlock := s.runner.lockRef(ref)
+	unlock := s.engine.lockRef(ref)
 	defer unlock()
-	seq, err := s.runner.Store.ParkRunOnSpawns(ctx, s.run.ID)
+	seq, err := s.engine.Store.ParkRunOnSpawns(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	parked = true
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: factory.RunWaiting, Agent: stationRunAgent(s.run)})
+	s.engine.Events.Publish(Event{WorkItem: ref, Seq: seq, Status: factory.RunWaiting, Agent: stationRunAgent(s.run)})
 	return ToolResult{Text: waitingOnSpawns}, nil
 }
 

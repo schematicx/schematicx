@@ -68,8 +68,8 @@ type fixture struct {
 	store   *sqlite.Store
 	clock   *clock
 	events  *engine.Events
-	// runner serves the router's retries; a test that runs work items fills in its definition, repos and home.
-	runner *engine.Engine
+	// engine serves the router's retries; a test that runs work items fills in its definition, repos and home.
+	engine *engine.Engine
 }
 
 // newRouter builds the real router for listen on a migrated database whose access token is accessToken, with 90 idle
@@ -96,12 +96,12 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	events := &engine.Events{}
-	runner := &engine.Engine{Store: s, Remote: gitremote.Git{}, Logger: logger, Now: c.now, Events: events, Listen: listen}
-	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner)
+	eng := &engine.Engine{Store: s, Remote: gitremote.Git{}, Logger: logger, Now: c.now, Events: events, Listen: listen}
+	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng)
 	if pingEvery != 0 {
-		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner, pingEvery)
+		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng, pingEvery)
 	}
-	return fixture{handler: h, listen: listen, store: s, clock: c, events: events, runner: runner}
+	return fixture{handler: h, listen: listen, store: s, clock: c, events: events, engine: eng}
 }
 
 // newServer serves the real router, built for the server's own address, through newRouter.

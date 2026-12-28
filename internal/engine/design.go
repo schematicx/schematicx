@@ -193,17 +193,17 @@ func callFetchDesign(ctx context.Context, s ToolSet, args json.RawMessage) (Tool
 	if !noArguments(args) {
 		return ToolResult{Text: "fetch_design takes no arguments.", IsError: true}, nil
 	}
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok {
 		return runEnded, nil
 	}
-	client := s.runner.DesignClient
+	client := s.engine.DesignClient
 	if client == nil {
 		client = &http.Client{}
 	}
 	fetcher := designFetcher{
-		client: client, hosts: s.runner.DesignHosts,
-		folders: s.runner.workFolders(), ref: factory.Ref(s.run.Letter, s.run.Number), spawnRunID: s.spawnRunID(),
+		client: client, hosts: s.engine.DesignHosts,
+		folders: s.engine.workFolders(), ref: factory.Ref(s.run.Letter, s.run.Number), spawnRunID: s.spawnRunID(),
 	}
 	return designResult(fetcher.fetchAll(ctx, box.body)), nil
 }

@@ -185,7 +185,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 		return refused(refusal), nil
 	}
 	event := reviewEvents[in.Verdict]
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return refused("review_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
 	poster, ok := s.poster()
@@ -195,14 +195,14 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if s.identityUnchecked() {
 		return refused(fmt.Sprintf("review_pr cannot post as %s yet: %s", s.station.PostsAs, uncheckedIdentities)), nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if number == 0 {
 		return refused("review_pr: the work item has no pull request yet."), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	pr, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("review_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -223,7 +223,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if unread != "" {
 		return refused("review_pr: " + unread + ", then review_pr again."), nil
 	}
-	unlock := s.runner.lockRef(fmt.Sprintf("review_pr %d", s.run.ID))
+	unlock := s.engine.lockRef(fmt.Sprintf("review_pr %d", s.run.ID))
 	defer unlock()
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	marker, err := github.CommentMarker("review", ref)
@@ -233,7 +233,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	// The run's line tells its own review apart on GitHub from another run's on the same commit by the same login.
 	signature := fmt.Sprintf("<!-- schematicx run=%d -->\n%s", s.run.ID, marker)
 	login := s.posterLogin(ctx)
-	first, stored, err := s.runner.Store.RunReview(ctx, s.run.ID, read)
+	first, stored, err := s.engine.Store.RunReview(ctx, s.run.ID, read)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -256,7 +256,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 			first.Verdict, first.URL)}, nil
 	}
 	if len(in.Comments) > 0 {
-		diff, err := s.runner.Pulls.CompareDiff(ctx, s.run.Repo, pr.BaseSHA, read)
+		diff, err := s.engine.Pulls.CompareDiff(ctx, s.run.Repo, pr.BaseSHA, read)
 		if err != nil {
 			return refused("review_pr could not read the diff from GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 		}
@@ -272,10 +272,10 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	// A review GitHub may already hold must reach the store even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
 	review := factory.PostedReview{
-		Identity: s.station.PostsAs, Login: login, Verdict: in.Verdict, Commit: read, At: s.runner.now(),
+		Identity: s.station.PostsAs, Login: login, Verdict: in.Verdict, Commit: read, At: s.engine.now(),
 	}
 	// Stored before posting, so that a review GitHub created but whose answer was lost is found on the next call.
-	if err := s.runner.Store.SaveRunReview(ctx, s.run.ID, review); err != nil {
+	if err := s.engine.Store.SaveRunReview(ctx, s.run.ID, review); err != nil {
 		return ToolResult{}, err
 	}
 	created, err := poster.CreateReview(ctx, s.run.Repo, number, read, event, in.Text+"\n\n"+signature, comments)
@@ -283,7 +283,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 		// A 4xx means GitHub created nothing; after any other failure the review may exist, and the next call looks.
 		var status *github.StatusError
 		if errors.As(err, &status) && status.Code < 500 {
-			if err := s.runner.Store.DeleteRunReview(ctx, s.run.ID, read); err != nil {
+			if err := s.engine.Store.DeleteRunReview(ctx, s.run.ID, read); err != nil {
 				return ToolResult{}, err
 			}
 		}
@@ -302,7 +302,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, signature string) (*github.Review,
 	string,
 ) {
-	reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
+	reviews, err := s.engine.Pulls.Reviews(ctx, s.run.Repo, number)
 	if err != nil {
 		return nil, "review_pr could not check whether your last review reached GitHub: " + commandoutput.FirstLine(err.Error(), err) +
 			"; call review_pr again."
@@ -323,27 +323,27 @@ func (s ToolSet) keepReview(ctx context.Context, number int, ref string, review 
 		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	// One change, so that a failure leaves the review unrecorded and the next call finds it on GitHub and records it.
-	unlock := s.runner.lockRef(ref)
+	unlock := s.engine.lockRef(ref)
 	defer unlock()
-	seq, err := s.runner.Store.KeepRunReview(ctx, s.run.ID, review, entry)
+	seq, err := s.engine.Store.KeepRunReview(ctx, s.run.ID, review, entry)
 	if err != nil {
 		return fmt.Errorf("record review of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	entry.Seq = seq
-	s.runner.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &entry, Agent: stationRunAgent(s.run)})
+	s.engine.Events.Publish(Event{WorkItem: ref, Seq: seq, Entry: &entry, Agent: stationRunAgent(s.run)})
 	return nil
 }
 
 // posterLogin is the login the run posts as: the posts_as identity's, else the token's; "" while it is unknown.
 func (s ToolSet) posterLogin(ctx context.Context) string {
 	if s.station.PostsAs != "" {
-		if identity, ok := s.runner.Posters[s.station.PostsAs]; ok {
+		if identity, ok := s.engine.Posters[s.station.PostsAs]; ok {
 			return identity.IdentityLogin(ctx)
 		}
 		return ""
 	}
-	if s.runner.Trust == nil {
+	if s.engine.Trust == nil {
 		return ""
 	}
-	return s.runner.Trust.TokenLogin()
+	return s.engine.Trust.TokenLogin()
 }

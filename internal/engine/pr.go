@@ -85,9 +85,9 @@ type Identity interface {
 // poster is who posts the run's comments: the identity its station's posts_as names, else Pulls with the main token.
 func (s ToolSet) poster() (Poster, bool) {
 	if s.station.PostsAs == "" {
-		return s.runner.Pulls, true
+		return s.engine.Pulls, true
 	}
-	poster, ok := s.runner.Posters[s.station.PostsAs]
+	poster, ok := s.engine.Posters[s.station.PostsAs]
 	return poster, ok
 }
 
@@ -126,21 +126,21 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if !noArguments(args) {
 		return refused("open_pr takes no arguments."), nil
 	}
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok {
 		return runEnded, nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return refused("open_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
-	if s.runner.Remote == nil {
+	if s.engine.Remote == nil {
 		return refused("open_pr cannot push: no remote is set up to reach origin."), nil
 	}
 	target, refusal := s.prTarget(ctx)
 	if refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}
-	existing, err := s.runner.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
+	existing, err := s.engine.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
 	if err != nil {
 		return refused("open_pr could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -152,29 +152,29 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
 	}
-	if _, refusal := push(ctx, s.runner.workFolders(), s.runner.remote(), target); refusal != "" {
+	if _, refusal := push(ctx, s.engine.workFolders(), s.engine.remote(), target); refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}
 	if existing == nil {
-		body := s.runner.prBodyWithSummary(ctx, prSummaryInput{
+		body := s.engine.prBodyWithSummary(ctx, prSummaryInput{
 			ref: target.ref, base: target.base, factory: s.run.Factory,
 			issue: box.issue, title: box.title, body: box.body,
 		})
-		opened, err := s.runner.Pulls.OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base, body)
+		opened, err := s.engine.Pulls.OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base, body)
 		if err != nil {
 			return refused(fmt.Sprintf("open_pr pushed %s but could not open the PR: %s", target.branch,
 				commandoutput.FirstLine(err.Error(), err))), nil
 		}
 		existing = &opened
 	}
-	if err := s.runner.Store.SetPullRequest(ctx, s.run.ID, existing.Number, existing.URL); err != nil {
+	if err := s.engine.Store.SetPullRequest(ctx, s.run.ID, existing.Number, existing.URL); err != nil {
 		return ToolResult{}, err
 	}
-	if err := s.runner.Store.SetPullRequestDetails(ctx, s.run.ID, existing.Title, existing.Additions,
+	if err := s.engine.Store.SetPullRequestDetails(ctx, s.run.ID, existing.Title, existing.Additions,
 		existing.Deletions); err != nil {
 		return ToolResult{}, err
 	}
-	s.runner.Events.Changed(factory.Ref(s.run.Letter, s.run.Number))
+	s.engine.Events.Changed(factory.Ref(s.run.Letter, s.run.Number))
 	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
 }
 
@@ -199,23 +199,23 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if !noArguments(args) {
 		return refused("push_branch takes no arguments."), nil
 	}
-	if _, ok := s.runner.finishBox(s.run.ID); !ok {
+	if _, ok := s.engine.finishBox(s.run.ID); !ok {
 		return runEnded, nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return refused("push_branch cannot reach GitHub: no GitHub client is set up."), nil
 	}
-	if s.runner.Remote == nil {
+	if s.engine.Remote == nil {
 		return refused("push_branch cannot push: no remote is set up to reach origin."), nil
 	}
 	target, refusal := s.prTarget(ctx)
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
-	if refusal := pushChecks(ctx, s.runner.workFolders(), target.ref, target.branch, target.base); refusal != "" {
+	if refusal := pushChecks(ctx, s.engine.workFolders(), target.ref, target.branch, target.base); refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
-	pr, err := s.runner.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
+	pr, err := s.engine.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
 	if err != nil {
 		return refused("push_branch could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -223,7 +223,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return refused(fmt.Sprintf("push_branch: %s has no open PR to push onto: call open_pr to open one",
 			target.branch)), nil
 	}
-	head, refusal := push(ctx, s.runner.workFolders(), s.runner.remote(), target)
+	head, refusal := push(ctx, s.engine.workFolders(), s.engine.remote(), target)
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
@@ -242,7 +242,7 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	if problem != "" {
 		return refusal + "; " + problem
 	}
-	f := s.runner.workFolders()
+	f := s.engine.workFolders()
 	changed, err := f.HasChanges(ctx, target.ref, 0)
 	if err != nil {
 		return refusal + "; could not read the worktree's status: " + err.Error()
@@ -268,25 +268,25 @@ type prTarget struct {
 
 // prTarget is where the run's PR comes from and goes to, or why that cannot be told.
 func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
-	clone, ok := s.runner.repo(s.run.Repo)
+	clone, ok := s.engine.repo(s.run.Repo)
 	if !ok {
 		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	branch, err := s.runner.workFolders().FindBranch(ctx, s.run.Repo, ref)
+	branch, err := s.engine.workFolders().FindBranch(ctx, s.run.Repo, ref)
 	if err != nil {
 		return prTarget{}, err.Error()
 	}
 	if branch == "" {
 		return prTarget{}, "the clone has no branch of " + ref
 	}
-	base, err := s.runner.remote().DefaultBranch(ctx, clone.Path)
+	base, err := s.engine.remote().DefaultBranch(ctx, clone.Path)
 	if err != nil {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}
 	owner, _, _ := strings.Cut(s.run.Repo, "/")
 	return prTarget{
-		ref: ref, worktree: s.runner.newFolders().Path(ref, 0), branch: branch, base: base, owner: owner,
+		ref: ref, worktree: s.engine.newFolders().Path(ref, 0), branch: branch, base: base, owner: owner,
 	}, ""
 }
 
@@ -297,21 +297,21 @@ func (s ToolSet) needsOpenPR(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	const refusal = "this station needs an open PR before finish: call open_pr"
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return "", err
 	}
 	if number == 0 {
 		return refusal, nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return refusal + "; no GitHub client is set up to check PR #" + fmt.Sprint(number), nil
 	}
 	target, problem := s.prTarget(ctx)
 	if problem != "" {
 		return refusal + "; " + problem, nil
 	}
-	pr, err := s.runner.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
+	pr, err := s.engine.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
 	if err != nil {
 		return refusal + "; could not read GitHub: " + commandoutput.FirstLine(err.Error(), err), nil
 	}
@@ -327,7 +327,7 @@ func (s ToolSet) needsPRForWait(ctx context.Context, next string) (string, error
 	if s.station.WaitsFor == "" || next == s.station.Name {
 		return "", nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil || number != 0 {
 		return "", err
 	}
@@ -359,17 +359,17 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if !noArguments(args) {
 		return refused("read_pr takes no arguments."), nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return refused("read_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if number == 0 {
 		return refused("read_pr: the work item has no pull request yet."), nil
 	}
-	before, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	before, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -378,11 +378,11 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 			"again.", number)), nil
 	}
 	// Pinned to the SHAs, the diff is the one of the head stored below even if the branch moves and returns meanwhile.
-	diff, err := s.runner.Pulls.CompareDiff(ctx, s.run.Repo, before.BaseSHA, before.HeadSHA)
+	diff, err := s.engine.Pulls.CompareDiff(ctx, s.run.Repo, before.BaseSHA, before.HeadSHA)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
-	after, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	after, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -390,28 +390,28 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("read_pr: pull request #%d's head moved from %s to %s while reading it; call "+
 			"read_pr again.", number, before.HeadSHA, after.HeadSHA)), nil
 	}
-	threads, err := s.runner.Pulls.ReviewThreads(ctx, s.run.Repo, number)
+	threads, err := s.engine.Pulls.ReviewThreads(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
-	reviews, err := s.runner.Pulls.Reviews(ctx, s.run.Repo, number)
+	reviews, err := s.engine.Pulls.Reviews(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("read_pr could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	ownLogin := s.currentLogin(ctx)
-	shown, leftReviews := latestReviews(reviews, ownLogin, s.runner.trusted)
+	shown, leftReviews := latestReviews(reviews, ownLogin, s.engine.trusted)
 	// While the token's login is unknown its own review could be shown, if it is listed, or else counted as untrusted.
 	if ownLogin == "" && (len(shown) > 0 || leftReviews > 0) {
 		return refused("read_pr could not read the token's GitHub login, so it cannot leave out the factory's own " +
 			"reviews; call read_pr again."), nil
 	}
 	// A canceled call stores no head: its agent never gets this diff, so a pass must not be for its head.
-	if err := s.runner.Store.SetReadHead(ctx, s.run.ID, before.HeadSHA); err != nil {
+	if err := s.engine.Store.SetReadHead(ctx, s.run.ID, before.HeadSHA); err != nil {
 		return ToolResult{}, err
 	}
 	reading := prReading(diff, threads, reviewsReading{
 		shown: shown, left: leftReviews, head: before.HeadSHA,
-	}, s.runner.trusted)
+	}, s.engine.trusted)
 	return ToolResult{Text: "Head commit: " + before.HeadSHA + "\n" + reading}, nil
 }
 
@@ -448,7 +448,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		return refused(fmt.Sprintf("comment_pr: the text is %d characters long, more than %d.", n,
 			commentPRMaxRunes)), nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return refused("comment_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
 	poster, ok := s.poster()
@@ -458,14 +458,14 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if s.identityUnchecked() {
 		return refused(fmt.Sprintf("comment_pr cannot post as %s yet: %s", s.station.PostsAs, uncheckedIdentities)), nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if number == 0 {
 		return refused("comment_pr: the work item has no pull request yet."), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	pr, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -480,13 +480,13 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
 		return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
-	at := s.runner.now()
+	at := s.engine.now()
 	entry, err := factory.NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	if err := s.runner.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
+	if err := s.engine.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}, nil
@@ -531,17 +531,17 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refused(fmt.Sprintf("answer_thread: the text is %d characters long, more than %d.", n,
 			commentPRMaxRunes)), nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return refused("answer_thread cannot reach GitHub: no GitHub client is set up."), nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if number == 0 {
 		return refused("answer_thread: the work item has no pull request yet."), nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(ctx, s.run.Repo, number)
+	pr, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("answer_thread could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -553,9 +553,9 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	// Held from the read of the thread to the recorded answer, so an overlapping retry cannot post it twice; the key is
 	// apart from the work item's own lock, which addRunEntry takes.
-	unlock := s.runner.lockRef("answer_thread " + in.Thread)
+	unlock := s.engine.lockRef("answer_thread " + in.Thread)
 	defer unlock()
-	threads, err := s.runner.Pulls.ReviewThreads(ctx, s.run.Repo, number)
+	threads, err := s.engine.Pulls.ReviewThreads(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("answer_thread could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -588,7 +588,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	answered, last, known := alreadyAnswered(thread, body, login)
 	// A long thread is read whole before posting: an earlier answer may lie among the comments its read skipped.
 	if thread.Skipped > 0 && !answered {
-		comments, err := s.runner.Pulls.ReviewThreadComments(ctx, thread.ID)
+		comments, err := s.engine.Pulls.ReviewThreadComments(ctx, thread.ID)
 		if err != nil {
 			return refused(fmt.Sprintf("answer_thread could not read every comment of the review thread on %s, so it "+
 				"cannot tell whether it already holds this answer; nothing was posted: %s", threadPlace(thread),
@@ -628,7 +628,7 @@ func callAnswerThread(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{Text: fmt.Sprintf("Answered the review thread on %s of pull request #%d.",
 			threadPlace(thread), number)}, nil
 	}
-	again, err := s.runner.Pulls.ReviewThreads(ctx, s.run.Repo, number)
+	again, err := s.engine.Pulls.ReviewThreads(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused(fmt.Sprintf("answer_thread posted the answer in the review thread on %s, but could not read "+
 			"it again to resolve it: %s", threadPlace(thread), commandoutput.FirstLine(err.Error(), err))), nil
@@ -691,7 +691,7 @@ func answerThreadArgs(args json.RawMessage) (answerThreadInput, error) {
 // for the same text in the same thread: a retry then records an answer whose posting the earlier call lost.
 func (s ToolSet) recordAnswer(ctx context.Context, data factory.CommentData, posted bool) error {
 	if !posted {
-		entries, err := s.runner.Store.RunEntries(ctx, s.run.ID)
+		entries, err := s.engine.Store.RunEntries(ctx, s.run.ID)
 		if err != nil {
 			return err
 		}
@@ -703,13 +703,13 @@ func (s ToolSet) recordAnswer(ctx context.Context, data factory.CommentData, pos
 			}
 		}
 	}
-	at := s.runner.now()
+	at := s.engine.now()
 	data.At = formatTime(at)
 	entry, err := factory.NewEntry(factory.KindComment, data, at)
 	if err != nil {
 		return err
 	}
-	return s.runner.addRunEntry(ctx, s.run.ID, factory.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
+	return s.engine.addRunEntry(ctx, s.run.ID, factory.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
 }
 
 const uncheckedIdentities = "the identities' GitHub logins are not yet checked to differ from the main login and " +
@@ -717,7 +717,7 @@ const uncheckedIdentities = "the identities' GitHub logins are not yet checked t
 
 // identityUnchecked reports whether the station posts as an identity while the identities' logins are not yet checked.
 func (s ToolSet) identityUnchecked() bool {
-	return s.station.PostsAs != "" && s.runner.PostersChecked != nil && !s.runner.PostersChecked()
+	return s.station.PostsAs != "" && s.engine.PostersChecked != nil && !s.engine.PostersChecked()
 }
 
 // answerer is who answers review threads, its login and how a refusal names that login: the identity its station's
@@ -725,9 +725,9 @@ func (s ToolSet) identityUnchecked() bool {
 // not set up.
 func (s ToolSet) answerer(ctx context.Context) (poster Poster, login, whose string, ok bool) {
 	if s.station.PostsAs == "" {
-		return s.runner.Pulls, s.currentLogin(ctx), "the token's", true
+		return s.engine.Pulls, s.currentLogin(ctx), "the token's", true
 	}
-	identity, ok := s.runner.Posters[s.station.PostsAs]
+	identity, ok := s.engine.Posters[s.station.PostsAs]
 	if !ok {
 		return nil, "", "", false
 	}
@@ -736,10 +736,10 @@ func (s ToolSet) answerer(ctx context.Context) (poster Poster, login, whose stri
 
 // currentLogin is the token's login read from GitHub again, "" while it stays unknown or without a trust.
 func (s ToolSet) currentLogin(ctx context.Context) string {
-	if s.runner.Trust == nil {
+	if s.engine.Trust == nil {
 		return ""
 	}
-	return s.runner.Trust.CurrentLogin(ctx)
+	return s.engine.Trust.CurrentLogin(ctx)
 }
 
 // alreadyAnswered reports whether a comment of thread is body by login, so a retry posts it only once, and whether the

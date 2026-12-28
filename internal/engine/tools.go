@@ -148,7 +148,7 @@ func writesCode(station factory.Station) bool {
 type ToolSet struct {
 	run     factory.StationRun
 	station factory.Station
-	runner  *Engine
+	engine  *Engine
 	// pending is a review handed in but not stored yet, which counts as the latest of its station; nil for none.
 	pending *pendingReview
 	// visiting is the station of a visit still running, which counts toward its max_visits; empty for none.
@@ -188,7 +188,7 @@ func (r *Engine) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 	if rr.Spawner != nil {
 		station = spawnedStation(station)
 	}
-	return ToolSet{run: rr, station: station, runner: r}, true, nil
+	return ToolSet{run: rr, station: station, engine: r}, true, nil
 }
 
 // List returns the offered tools.
@@ -204,7 +204,7 @@ func (s ToolSet) List() []ToolInfo {
 // Call runs the tool name with args. A tool that is not offered, arguments it refuses, or any call once the run has
 // finished answer an error result; the error is only a failing store.
 func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (ToolResult, error) {
-	if box, ok := s.runner.finishBox(s.run.ID); ok && box.finished() {
+	if box, ok := s.engine.finishBox(s.run.ID); ok && box.finished() {
 		return runEnded, nil
 	} else if ok && box.hasAsked() {
 		if name == askPersonName {

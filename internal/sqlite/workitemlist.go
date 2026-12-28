@@ -17,7 +17,7 @@ type WorkItemRun struct {
 	WaitPR  int
 	// PR is the work item's pull request, nil when it has none.
 	PR *PullRequest
-	// Replied is whether Run waits with a reply of the person the runner has not resumed it on yet.
+	// Replied is whether Run waits with a reply of the person the engine has not resumed it on yet.
 	Replied bool
 	// AskingStation is the station of a spawned run that waits for the person's reply and has none yet, "" when none does.
 	AskingStation string

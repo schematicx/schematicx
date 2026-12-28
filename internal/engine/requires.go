@@ -95,14 +95,14 @@ func (s ToolSet) prMerged(ctx context.Context, pr prOnGitHub) (merged bool, unre
 	}
 	number := pr.number
 	if number == 0 {
-		if number, _, err = s.runner.Store.PullRequest(ctx, s.run.ID); err != nil {
+		if number, _, err = s.engine.Store.PullRequest(ctx, s.run.ID); err != nil {
 			return false, "", err
 		}
 	}
-	if number == 0 || s.runner.Pulls == nil {
+	if number == 0 || s.engine.Pulls == nil {
 		return false, "", nil
 	}
-	got, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	got, err := s.engine.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
 	if err != nil {
 		unread, err := s.unreadOnGitHub(ctx, err, fmt.Sprintf("pull request #%d", number))
 		return false, unread, err
@@ -145,11 +145,11 @@ func (s ToolSet) unreadLine(ctx context.Context, err error) (string, error) {
 
 // workItemPR is the work item's PR as finish judges requires on it, its head read only when requires needs it.
 func (s ToolSet) workItemPR(ctx context.Context, requires *factory.Requires) (prOnGitHub, error) {
-	names := s.runner.githubApprovers(requires.Approved)
+	names := s.engine.githubApprovers(requires.Approved)
 	if !requires.ThreadsAnswered && !requires.ChecksPassed && len(names) == 0 {
 		return prOnGitHub{}, nil
 	}
-	number, _, err := s.runner.Store.PullRequest(ctx, s.run.ID)
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
 	if err != nil {
 		return prOnGitHub{}, err
 	}
@@ -157,14 +157,14 @@ func (s ToolSet) workItemPR(ctx context.Context, requires *factory.Requires) (pr
 		return prOnGitHub{unread: "- the work item has no pull request, so its review threads, checks and approvals " +
 			"on GitHub cannot be read"}, nil
 	}
-	if s.runner.Pulls == nil {
+	if s.engine.Pulls == nil {
 		return prOnGitHub{unread: fmt.Sprintf("- pull request #%d cannot be read, as no GitHub client is set up",
 			number)}, nil
 	}
 	if !requires.ChecksPassed && len(names) == 0 {
 		return prOnGitHub{number: number}, nil
 	}
-	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	pr, err := s.engine.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
 	if err != nil {
 		return prOnGitHub{}, &githubUnreadError{what: fmt.Sprintf("pull request #%d", number), err: err}
 	}
@@ -187,7 +187,7 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *factory.Requires, pr 
 		return nil, exitHold{}, err
 	}
 	unmet = append(unmet, unpassed...)
-	names := s.runner.githubApprovers(requires.Approved)
+	names := s.engine.githubApprovers(requires.Approved)
 	if !requires.ThreadsAnswered && !requires.ChecksPassed && len(names) == 0 {
 		return unmet, exitHold{}, nil
 	}
@@ -245,14 +245,14 @@ func (s ToolSet) requiresOn(ctx context.Context, requires *factory.Requires, pr 
 // when there are none.
 func (s ToolSet) unansweredThreads(ctx context.Context, number int) (string, error) {
 	var trust *github.Trust
-	if s.runner.Trust != nil {
-		trust = s.runner.Trust.Resolved(s.githubCtx(ctx))
+	if s.engine.Trust != nil {
+		trust = s.engine.Trust.Resolved(s.githubCtx(ctx))
 	}
 	// An unknown login counts nobody as the factory itself, so its own answers would count as a reviewer's threads.
 	if trust.TokenLogin() == "" {
 		return "", &unknownTokenLoginError{what: "a reviewer's thread cannot be told apart from the factory's own answers"}
 	}
-	threads, err := s.runner.Pulls.ReviewThreads(s.githubCtx(ctx), s.run.Repo, number)
+	threads, err := s.engine.Pulls.ReviewThreads(s.githubCtx(ctx), s.run.Repo, number)
 	if err != nil {
 		return "", &githubUnreadError{what: fmt.Sprintf("the review threads of pull request #%d", number), err: err}
 	}
@@ -266,7 +266,7 @@ func (s ToolSet) unansweredThreads(ctx context.Context, number int) (string, err
 // unpassedChecks is a line naming the first failed check on pr's head, "" when none failed, and running naming those
 // still running.
 func (s ToolSet) unpassedChecks(ctx context.Context, pr prOnGitHub) (line, running string, err error) {
-	checks, err := s.runner.Pulls.Checks(s.githubCtx(ctx), s.run.Repo, pr.head)
+	checks, err := s.engine.Pulls.Checks(s.githubCtx(ctx), s.run.Repo, pr.head)
 	if err != nil {
 		return "", "", &githubUnreadError{what: fmt.Sprintf("the checks on pull request #%d", pr.number), err: err}
 	}
@@ -306,7 +306,7 @@ func (s ToolSet) holdForRequires(ctx context.Context, hold exitHold, outcome str
 	if s.run.Spawner != nil {
 		return refused(hold.why + sep + "A spawned run is not held: call finish again once " + until)
 	}
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok {
 		return runEnded
 	}
@@ -328,13 +328,13 @@ func (s ToolSet) unmetApprovals(ctx context.Context, approved []string) ([]strin
 	if len(approved) == 0 {
 		return nil, nil
 	}
-	verdicts, err := s.runner.Store.ReviewVerdicts(ctx, s.run.ID)
+	verdicts, err := s.engine.Store.ReviewVerdicts(ctx, s.run.ID)
 	if err != nil {
 		return nil, err
 	}
 	var unmet []string
 	for _, name := range approved {
-		if slices.Contains(s.runner.githubApprovers(approved), name) {
+		if slices.Contains(s.engine.githubApprovers(approved), name) {
 			continue
 		}
 		switch verdicts[name] {
@@ -354,7 +354,7 @@ func (s ToolSet) unmetPasses(ctx context.Context, passed []string) ([]string, er
 	if len(passed) == 0 {
 		return nil, nil
 	}
-	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
+	runs, err := s.engine.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +370,7 @@ func (s ToolSet) unmetPasses(ctx context.Context, passed []string) ([]string, er
 			if r.Station != name {
 				return false
 			}
-			_, st, ok := s.runner.findStation(s.run.Factory, r.Station)
+			_, st, ok := s.engine.findStation(s.run.Factory, r.Station)
 			return ok && IsReview(st, r)
 		})
 		switch {
