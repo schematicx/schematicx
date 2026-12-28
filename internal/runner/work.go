@@ -146,14 +146,9 @@ func (w *Work) Head(ctx context.Context, ref string, spawnRunID int64) (string, 
 	return w.folders().Head(ctx, ref, spawnRunID)
 }
 
-// CheckedOutRef is the ref HEAD points at in the run's worktree, as Folders.CheckedOutRef says.
-func (w *Work) CheckedOutRef(ctx context.Context, ref string, spawnRunID int64) (string, error) {
-	return w.folders().CheckedOutRef(ctx, ref, spawnRunID)
-}
-
-// CommitCount counts the commits of revRange in the run's worktree.
-func (w *Work) CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error) {
-	return w.folders().CommitCount(ctx, ref, spawnRunID, revRange)
+// PushFacts reads the work item's own worktree for a push under its clone's lock, as Folders.PushFacts does.
+func (w *Work) PushFacts(ctx context.Context, req PushRequest) (PushFacts, error) {
+	return w.folders().PushFacts(ctx, req)
 }
 
 // Diff is the run's worktree's diff against base, as Folders.Diff says.

@@ -35,8 +35,8 @@ type Work interface {
 
 	HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error)
 	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)
-	CheckedOutRef(ctx context.Context, ref string, spawnRunID int64) (string, error)
-	CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error)
+	// PushFacts reads the work item's own worktree for a push of req's branch, under its clone's lock.
+	PushFacts(ctx context.Context, req runner.PushRequest) (runner.PushFacts, error)
 	Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool

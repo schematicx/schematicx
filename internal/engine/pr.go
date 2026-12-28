@@ -212,7 +212,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
-	if refusal := pushChecks(ctx, s.engine.Work, target.ref, target.branch, target.base); refusal != "" {
+	if _, refusal := pushChecks(ctx, s.engine.Work, target); refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
 	pr, err := s.engine.Pulls.FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
@@ -242,20 +242,20 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	if problem != "" {
 		return refusal + "; " + problem
 	}
-	f := s.engine.Work
-	changed, err := f.HasChanges(ctx, target.ref, 0)
+	facts, err := s.engine.Work.PushFacts(ctx, target.pushRequest())
 	if err != nil {
 		return refusal + "; could not read the worktree's status: " + err.Error()
 	}
-	if changed {
+	if facts.ChangesError != "" {
+		return refusal + "; could not read the worktree's status: " + facts.ChangesError
+	}
+	if facts.Changed {
 		return "the worktree has uncommitted changes: commit them and call push_branch"
 	}
-	head, err := f.CheckedOutRef(ctx, target.ref, 0)
-	if err != nil || head != "refs/heads/"+target.branch {
+	if facts.CheckedOutRefError != "" || facts.CheckedOutRef != "refs/heads/"+target.branch {
 		return "the worktree is not on the work item's branch " + target.branch + ": check it out and call push_branch"
 	}
-	count, err := f.CommitCount(ctx, target.ref, 0, "refs/remotes/origin/"+target.branch+"..refs/heads/"+target.branch)
-	if err != nil || count != 0 {
+	if facts.UnpushedError != "" || facts.Unpushed != 0 {
 		return refusal
 	}
 	return ""

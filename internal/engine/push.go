@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // Remote reaches a repo's origin, which needs a key, by the repo's owner/repo; runner.RepoRemote on gitremote.Git is
@@ -48,45 +49,48 @@ func (r *Engine) remote() Remote {
 
 // Recreates BuildService.push and target of the old engine at 723c29a5.
 
-// pushChecks is why the work item ref's main-line worktree's branch cannot be pushed for a PR into base, or "" when it
-// can: HEAD must be on branch, the tree clean, and branch ahead of origin/<base>.
-func pushChecks(ctx context.Context, f Work, ref, branch, base string) string {
-	head, err := f.CheckedOutRef(ctx, ref, 0)
+// pushChecks is why the target's main-line worktree's branch cannot be pushed for a PR into its base, or "" when it
+// can: HEAD must be on the branch, the tree clean, and the branch ahead of origin/<base>. It answers what it read.
+func pushChecks(ctx context.Context, f Work, target prTarget) (runner.PushFacts, string) {
+	facts, err := f.PushFacts(ctx, target.pushRequest())
 	if err != nil {
-		return "the worktree's HEAD is not on a branch: check out " + branch + " again"
+		return facts, "could not read the worktree's status: " + err.Error()
 	}
-	if head != "refs/heads/"+branch {
-		return fmt.Sprintf("the worktree is on %s, not on the work item's branch %s: check out %s again",
-			strings.TrimPrefix(head, "refs/heads/"), branch, branch)
+	branch, base := target.branch, target.base
+	if facts.CheckedOutRefError != "" {
+		return facts, "the worktree's HEAD is not on a branch: check out " + branch + " again"
 	}
-	changed, err := f.HasChanges(ctx, ref, 0)
-	if err != nil {
-		return "could not read the worktree's status: " + err.Error()
+	if facts.CheckedOutRef != "refs/heads/"+branch {
+		return facts, fmt.Sprintf("the worktree is on %s, not on the work item's branch %s: check out %s again",
+			strings.TrimPrefix(facts.CheckedOutRef, "refs/heads/"), branch, branch)
 	}
-	if changed {
-		return "the worktree has uncommitted changes: commit or remove them first"
+	if facts.ChangesError != "" {
+		return facts, "could not read the worktree's status: " + facts.ChangesError
 	}
-	count, err := f.CommitCount(ctx, ref, 0, "refs/remotes/origin/"+base+"..HEAD")
-	if err != nil {
-		return "could not count the commits beyond origin/" + base + ": " + err.Error()
+	if facts.Changed {
+		return facts, "the worktree has uncommitted changes: commit or remove them first"
 	}
-	if count == 0 {
-		return fmt.Sprintf("%s has no commits beyond origin/%s: commit your work first", branch, base)
+	if facts.AheadOfBaseError != "" {
+		return facts, "could not count the commits beyond origin/" + base + ": " + facts.AheadOfBaseError
 	}
-	return ""
+	if facts.AheadOfBase == 0 {
+		return facts, fmt.Sprintf("%s has no commits beyond origin/%s: commit your work first", branch, base)
+	}
+	return facts, ""
 }
 
 // push pushes the target's branch from its worktree to origin after pushChecks, never forcing, and answers the commit
 // it pushed, or why it did not.
 func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, refusal string) {
-	if refusal := pushChecks(ctx, f, target.ref, target.branch, target.base); refusal != "" {
+	facts, refusal := pushChecks(ctx, f, target)
+	if refusal != "" {
 		return "", refusal
 	}
-	commit, err := f.Head(ctx, target.ref, 0)
-	if err != nil {
-		return "", "could not read the worktree's HEAD: " + err.Error()
+	if facts.HeadError != "" {
+		return "", "could not read the worktree's HEAD: " + facts.HeadError
 	}
-	err = remote.Push(ctx, target.repo, target.ref, target.branch, commit)
+	commit = facts.Head
+	err := remote.Push(ctx, target.repo, target.ref, target.branch, commit)
 	var rejected *factory.PushError
 	var notOwn *factory.NotWorkItemBranchError
 	var upstream *factory.UpstreamError
@@ -102,4 +106,8 @@ func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, 
 	default:
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}
+}
+
+func (t prTarget) pushRequest() runner.PushRequest {
+	return runner.PushRequest{Repo: t.repo, Ref: t.ref, Branch: t.branch, Base: t.base}
 }
