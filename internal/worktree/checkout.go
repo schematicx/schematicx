@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/process"
 )
 
@@ -152,7 +153,7 @@ func ClearLeftoverFolder(ctx context.Context, clone, worktreeDir string) (bool, 
 	}
 	out, err := Git(ctx, clone, "worktree", "list", "--porcelain")
 	if err != nil {
-		return false, fmt.Errorf("list worktrees: %s", FirstLine(out, err))
+		return false, fmt.Errorf("list worktrees: %s", commandoutput.FirstLine(out, err))
 	}
 	want := resolvedPath(worktreeDir)
 	for line := range strings.Lines(out) {

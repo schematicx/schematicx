@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // exitHold is what finish holds the work item for instead of refusing it: why and the waits_for value; none when why
@@ -286,7 +286,7 @@ func (s ToolSet) unreadOnGitHub(ctx context.Context, err error, what string) (st
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	why := worktree.FirstLine(err.Error(), err)
+	why := commandoutput.FirstLine(err.Error(), err)
 	if s.timedOut(ctx, err) {
 		why = fmt.Sprintf("no answer within %s", s.githubTimeout())
 	}

@@ -841,7 +841,7 @@ func (r *Runner) Recover(ctx context.Context) error {
 // claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
 // checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
 func (r *Runner) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !r.workFolders().OnBranchWithPrefix(ctx, ref, worktree.BranchPrefix(ref)) {
+	if !r.workFolders().OnBranchWithPrefix(ctx, ref, factory.BranchPrefix(ref)) {
 		return nil
 	}
 	return r.Store.MarkBranchMade(ctx, runID)
@@ -1755,7 +1755,7 @@ func branchOf(ctx context.Context, clone string, w factory.WorkItem, branchMade 
 			return found, nil
 		}
 	}
-	return worktree.BranchFor(w.Ref(), w.Title), nil
+	return factory.BranchFor(w.Ref(), w.Title), nil
 }
 
 func (r *Runner) now() time.Time {

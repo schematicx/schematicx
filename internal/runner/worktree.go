@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -134,7 +135,7 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 	}
 	if err := clearWorktreePath(ctx, clone, worktreeDir, log); err != nil {
 		log.Error("clear worktree path", "err", err)
-		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: worktree.FirstLine("", err), Err: err}
+		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
 	prepared := Prepared{BranchExisted: branchExisted, WorktreeExisted: worktree.Occupied(worktreeDir)}
 	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, f.fetch()); err != nil {
@@ -142,7 +143,7 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		if !errors.Is(err, worktree.ErrCloneBusy) {
 			f.revertAdd(ctx, f.addition(clone, req, prepared), log)
 		}
-		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: worktree.FirstLine(out, err), Err: err}
+		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: commandoutput.FirstLine(out, err), Err: err}
 	}
 	return prepared, nil
 }

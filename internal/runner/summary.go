@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/process"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // SummaryRequest is a one-off claude call in the main-line worktree of the work item Ref: Prompt, answered as text
@@ -43,7 +43,7 @@ func (a *Agents) Summarize(ctx context.Context, req SummaryRequest) (string, err
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", fmt.Errorf("claude: %w: %s", err, worktree.FirstLine(string(exitErr.Stderr), err))
+			return "", fmt.Errorf("claude: %w: %s", err, commandoutput.FirstLine(string(exitErr.Stderr), err))
 		}
 		return "", fmt.Errorf("claude: %w", err)
 	}

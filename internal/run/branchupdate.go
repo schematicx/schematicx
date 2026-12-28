@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // branchUpdateHoldShort is the finish short of a run held after merge_pr updated a behind PR's branch, which tells
@@ -61,7 +61,7 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 	case err != nil:
 		return mergeRefused(fmt.Sprintf("pull request #%d was not updated: merge_pr could not ask GitHub to update "+
 			"its branch: %s; nothing was merged. Call merge_pr again, which reads the PR first", number,
-			worktree.FirstLine(err.Error(), err))), nil
+			commandoutput.FirstLine(err.Error(), err))), nil
 	case updateRaced(answer):
 		return s.holdForPushedHead(ctx, number), nil
 	case updateConflicts(answer):
