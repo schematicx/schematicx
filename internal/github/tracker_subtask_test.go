@@ -61,3 +61,32 @@ func TestIssueTrackerCreateSubTask_ABlockerGitHubRefusesAnswersTheSubTaskWithABl
 		t.Errorf("SubTasks = %v, want #101 and %s", subs, second.Key)
 	}
 }
+
+func TestIssueTrackerBlockers_NamesTheSubTaskEachSubTaskWasCreatedBlockedBy(t *testing.T) {
+	// Given acme/widgets#7 with sub-issue #101 and #102, created blocked by #101
+	tracker, fake := newIssueTracker(t)
+	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
+	first, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", ticket.NewSubTask{Title: "Add", Text: "Add it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7",
+		ticket.NewSubTask{Title: "Test", Text: "Test it.", BlockedBy: []string{first.Key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When reading #102's blockers
+	blockers, err := tracker.Blockers(t.Context(), second.Key)
+	// Then they are #101 alone
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, b := range blockers {
+		keys = append(keys, b.Key)
+	}
+	if diff := cmp.Diff([]string{first.Key}, keys); diff != "" {
+		t.Errorf("blockers (-want +got):\n%s", diff)
+	}
+}

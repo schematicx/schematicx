@@ -5,12 +5,13 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/connection"
@@ -57,7 +58,7 @@ func verifierChallenge() string {
 // for redirect.
 func newService(t *testing.T) fixture {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "schematicx.db")
+	path := sqlitetest.Path(t)
 	s, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("open store: %v", err)

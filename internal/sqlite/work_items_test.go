@@ -40,7 +40,7 @@ func countWorkItems(t *testing.T, s *Store) int {
 
 func TestInsertWorkItem_NumbersEachFactoryFromOne(t *testing.T) {
 	// Given a freshly migrated database
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 
 	// When inserting two work items for factory g and one for factory h
 	var got []int
@@ -60,7 +60,7 @@ func TestInsertWorkItem_NumbersEachFactoryFromOne(t *testing.T) {
 
 func TestInsertWorkItem_RefusesTheSameRepoAndIssueTwice(t *testing.T) {
 	// Given a stored work item for acme/widgets#7
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
 		t.Fatalf("first insert: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestInsertWorkItem_RefusesTheSameRepoAndIssueTwice(t *testing.T) {
 
 func TestInsertWorkItem_NeverReusesANumberAfterItsRowIsGone(t *testing.T) {
 	// Given factory g's work item 1, deleted
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 1, admitted)); err != nil {
 		t.Fatalf("first insert: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestInsertWorkItem_NeverReusesANumberAfterItsRowIsGone(t *testing.T) {
 
 func TestInsertWorkItem_GoesOnCountingALetterThatMovesToAnotherFactory(t *testing.T) {
 	// Given work item G-1 of factory gizmo, whose letter G then goes to factory gauge
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	gizmo := newWorkItem("gizmo", "acme/widgets", 1, admitted)
 	gizmo.Letter = "G"
 	if _, err := s.InsertWorkItem(t.Context(), gizmo); err != nil {
@@ -131,7 +131,7 @@ func TestInsertWorkItem_GoesOnCountingALetterThatMovesToAnotherFactory(t *testin
 
 func TestHasWorkItem_FindsTheRepoSpelledInAnotherCase(t *testing.T) {
 	// Given a stored work item for acme/widgets#7
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestHasWorkItem_FindsTheRepoSpelledInAnotherCase(t *testing.T) {
 
 func TestHasWorkItem_FindsOnlyTheStoredRepoAndIssue(t *testing.T) {
 	// Given a stored work item for acme/widgets#7
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestHasWorkItem_FindsOnlyTheStoredRepoAndIssue(t *testing.T) {
 
 func TestListWorkItems_ReturnsEveryFieldNewestFirst(t *testing.T) {
 	// Given a work item admitted at 10:00 and one admitted at 11:00
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	older := newWorkItem("g", "acme/widgets", 1, admitted)
 	newer := newWorkItem("h", "acme/gadgets", 2, admitted.Add(time.Hour))
 	for _, w := range []factory.WorkItem{older, newer} {
@@ -194,7 +194,7 @@ func TestListWorkItems_ReturnsEveryFieldNewestFirst(t *testing.T) {
 
 func TestListWorkItems_OrdersTheSameAdmissionTimeByInsertion(t *testing.T) {
 	// Given two work items admitted at the same second
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	for issue := 1; issue <= 2; issue++ {
 		if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", issue, admitted)); err != nil {
 			t.Fatalf("insert: %v", err)
@@ -268,7 +268,7 @@ func failRun(t *testing.T, s *Store, runID int64) {
 
 func TestInsertWorkItem_StoresTwoScheduledItemsOnOneRepo(t *testing.T) {
 	// Given a stored item sweep scheduled on acme/widgets
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	insertScheduled(t, s, "sweep", "acme/widgets")
 
 	// When inserting a second one on the same repo
@@ -284,7 +284,7 @@ func TestInsertWorkItem_StoresTwoScheduledItemsOnOneRepo(t *testing.T) {
 
 func TestInsertWorkItem_StillRefusesTheSameIssueInTheRepoSpelledInAnotherCase(t *testing.T) {
 	// Given a stored work item for acme/widgets#7
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
 		t.Fatalf("first insert: %v", err)
 	}
@@ -303,7 +303,7 @@ func TestInsertWorkItem_StillRefusesTheSameIssueInTheRepoSpelledInAnotherCase(t 
 
 func TestListWorkItems_ReadsAScheduledItemBackWithNoIssue(t *testing.T) {
 	// Given an item sweep scheduled on acme/widgets
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	insertScheduled(t, s, "sweep", "acme/widgets")
 
 	// When listing work items
@@ -377,7 +377,7 @@ func TestHasOpenScheduled_IsOpenUntilTheLatestItemReachesEnd(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			// Given the item sweep scheduled on acme/widgets in the case's state
-			s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+			s := openMigrated(t)
 			c.given(t, s)
 
 			// When asking whether sweep has an open item on acme/widgets
@@ -393,7 +393,7 @@ func TestHasOpenScheduled_IsOpenUntilTheLatestItemReachesEnd(t *testing.T) {
 
 func TestHasOpenScheduled_LeavesOtherStationsRepoAndIssueItemsOut(t *testing.T) {
 	// Given open items sweep scheduled on acme/gadgets and tidy scheduled on acme/widgets, and an open issue item
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	insertScheduled(t, s, "sweep", "acme/gadgets")
 	insertScheduled(t, s, "tidy", "acme/widgets")
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
@@ -411,7 +411,7 @@ func TestHasOpenScheduled_LeavesOtherStationsRepoAndIssueItemsOut(t *testing.T) 
 
 func TestLastTick_ReadsBackTheLatestTickOfEachStationAndRepo(t *testing.T) {
 	// Given sweep ticked on acme/widgets at 10:00 and then 11:00, and tidy at 12:00
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	paris := time.FixedZone("Paris", 3600)
 	for _, tick := range []struct {
 		station string
@@ -436,7 +436,7 @@ func TestLastTick_ReadsBackTheLatestTickOfEachStationAndRepo(t *testing.T) {
 
 func TestLastTick_AnswersFalseForAStationThatNeverTicked(t *testing.T) {
 	// Given sweep ticked on acme/widgets
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	if err := s.SetLastTick(t.Context(), "g", "sweep", "acme/widgets", admitted); err != nil {
 		t.Fatalf("set last tick: %v", err)
 	}
@@ -489,7 +489,7 @@ func TestScheduledMigration_KeepsEveryWorkItemRowAndColumnAndWhatReferencesIt(t 
 	if err := s.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	s, _ = openFS(t, path, migrationFiles)
+	s = reopen(t, path)
 
 	// Then the row is unchanged by 0021, not scheduled, its run and answered comment still reference it, and the repo
 	// and issue stay unique
@@ -546,7 +546,7 @@ func readWorkItemRows(t *testing.T, s *Store, query string) [][]any {
 
 func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T) {
 	// Given G-1 filed by gizmo's triage station and G-2 with no origin
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	filed := newWorkItem("g", "acme/widgets", 1, admitted)
 	filed.Origin = &factory.Origin{Factory: "gizmo", Station: "triage"}
 	if _, err := s.InsertWorkItem(t.Context(), filed); err != nil {
@@ -577,7 +577,7 @@ func TestWorkItem_ReadsBackTheOriginStationOrNoneWhenNoAgentFiledIt(t *testing.T
 
 func TestWorkItem_ReadsBackItsStartStation(t *testing.T) {
 	// Given G-1 admitted at gizmo's build station
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	started := newWorkItem("g", "acme/widgets", 1, admitted)
 	started.StartStation = "build"
 	if _, err := s.InsertWorkItem(t.Context(), started); err != nil {
@@ -609,7 +609,7 @@ func TestStartStationMigration_LeavesAnEarlierWorkItemWithNoStartStation(t *test
 	}
 
 	// When opening it with every migration and reading G-1 back
-	s, _ = openFS(t, path, migrationFiles)
+	s = reopen(t, path)
 	got, err := s.WorkItem(t.Context(), "G", 1)
 	if err != nil {
 		t.Fatalf("read G-1: %v", err)
@@ -623,7 +623,7 @@ func TestStartStationMigration_LeavesAnEarlierWorkItemWithNoStartStation(t *test
 
 func TestEndWorkItem_MarksItsTicketDone(t *testing.T) {
 	// Given G-1 for acme/widgets#7, its ticket in progress
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
 		t.Fatalf("insert: %v", err)
 	}

@@ -42,7 +42,7 @@ Packages are named after what they're about, not after a layer: no `utils`, `com
 **Tests:**
 - The standard `testing` package, with `github.com/google/go-cmp` for comparing values. No assertion library.
 - Each test is Given / When / Then, written as three comment lines, and named after the behaviour: `TestStartRun_RefusesWhenTheStationIsBusy`.
-- Tests that touch the database use a real SQLite file in `t.TempDir()`, migrated by the real migrations. No mocked database.
+- Tests that touch the database use a real SQLite file in `t.TempDir()`, migrated by the real migrations. No mocked database. They get it from `internal/sqlite/sqlitetest` (`Path` or `Open`): a copy of one file migrated once per test program. `internal/sqlite`'s own tests use its in-package `openMigrated`. Only tests about opening or migrating a database run the migrations themselves.
 - HTTP handlers are tested through `httptest` against the real router.
 - `claude -p` is replaced in tests by a script that prints a recorded result, set through `Runner.ClaudeCommand`, which the binary leaves empty to find `claude` on `PATH`.
 - Table tests where cases share one shape; separate tests where they don't.

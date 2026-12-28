@@ -14,10 +14,18 @@ import (
 )
 
 // subissueFlowClaude is the fake claude of the whole flow. Plan files three sub-issues, the third blocked by the first,
-// and finishes. Build, started fresh, lists the sub-issues, tries to finish, then starts each todo one, spawns implement
-// for it and waits; resumed, it merges each spawn's branch its results name, then finishes. Implement writes a file
-// named after its sub-issue and finishes without committing. Tool answers land in DIR.
-const subissueFlowClaude = `case "$prompt" in
+// and finishes. Build, started fresh, lists the sub-issues, tries to finish, then starts each free todo one, spawns
+// implement for it and waits; resumed, it merges each spawn's branch its results name, lists again and starts a round of
+// the todo ones now free, or finishes when none is left. Implement writes a file named after its sub-issue and finishes
+// without committing. Tool answers land in DIR.
+const subissueFlowClaude = `start_round() {
+for n in $(grep -o '#[0-9]* \[todo\]' "$1" | sed 's/#\([0-9]*\).*/\1/'); do
+tool start_subissue '{"number":'"$n"'}' "DIR/start-$n"
+tool spawn '{"station":"implement","title":"Implement #'"$n"'","message":"Build sub-issue #'"$n"'."}'
+done
+tool wait '{}'
+}
+case "$prompt" in
 *'<spawn_message>'*)
 n=$(printf '%s\n' "$prompt" | sed -n 's/.*Build sub-issue #\([0-9][0-9]*\)\..*/\1/p' | head -n 1)
 echo "work for #$n" > "sub-$n.txt"
@@ -35,17 +43,18 @@ finish '{"summary":"Planned.","short":"planned"}'
 if [ -z "$resume" ]; then
 tool list_subissues '{}' 'DIR/list'
 finish '{"summary":"Built.","short":"built"}' 'DIR/early-finish'
-for n in $(grep -o '#[0-9]* \[todo\]' 'DIR/list' | sed 's/#\([0-9]*\).*/\1/'); do
-tool start_subissue '{"number":'"$n"'}' "DIR/start-$n"
-tool spawn '{"station":"implement","title":"Implement #'"$n"'","message":"Build sub-issue #'"$n"'."}'
-done
-tool wait '{}'
+start_round 'DIR/list'
 else
 printf '%s\n' "$prompt" | awk '/^Title: Implement #/ { n = substr($3, 2) } /^Branch: / { print n, $2 }' > 'DIR/merges'
 while read -r n b <&3; do
 tool merge_subissue '{"number":'"$n"',"branch":"'"$b"'"}' "DIR/merge-$n"
 done 3< 'DIR/merges'
+tool list_subissues '{}' 'DIR/relist'
+if grep -q '\[todo\]' 'DIR/relist'; then
+start_round 'DIR/relist'
+else
 finish '{"summary":"Built.","short":"built"}' 'DIR/finish'
+fi
 fi
 ;;
 esac`
@@ -79,8 +88,8 @@ func TestSubissueFlow_PlanFilesSubIssuesAndBuildMergesEachThroughASpawnedImpleme
 	t.Parallel()
 
 	// Given G-1 at plan on issue #7, which has no sub-issue, a plan agent that files three sub-issues, the third blocked
-	// by the first, a build agent that spawns implement for each todo sub-issue and merges the branches, and implement
-	// agents that each leave one file uncommitted
+	// by the first, a build agent that spawns implement for each free todo sub-issue in rounds and merges the branches,
+	// and implement agents that each leave one file uncommitted
 	gh := newSubIssuesGitHub()
 	f := subissueFlowFixture(t, gh)
 	dir := t.TempDir()
@@ -96,12 +105,20 @@ func TestSubissueFlow_PlanFilesSubIssuesAndBuildMergesEachThroughASpawnedImpleme
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then Build's first finish was refused naming a todo sub-issue and its last accepted, G-1's branch holds a merge
+	// Then Build's first finish was refused naming a todo sub-issue and its last accepted, #22 was listed as blocked by
+	// #20 and started once #20 was merged, G-1's branch holds a merge
 	// for each sub-issue with its own Subtask trailer and file, each sub-issue carries the done label, and one
 	// blocked_by dependency, #22 on #20, was posted
 	early := readToolAnswer(t, filepath.Join(dir, "early-finish"))
 	if !early.IsError || !strings.Contains(early.Content[0].Text, "Sub-issues still to build: #20") {
 		t.Errorf("first finish = %+v, want it refused naming #20", early)
+	}
+	if list := readToolAnswer(t, filepath.Join(dir, "list")); !strings.Contains(list.Content[0].Text,
+		"#22 [todo, blocked by #20]") {
+		t.Errorf("first list = %+v, want #22 blocked by #20", list)
+	}
+	if start := readToolAnswer(t, filepath.Join(dir, "start-22")); start.IsError {
+		t.Errorf("start of #22 = %+v, want it started", start)
 	}
 	if last := readToolAnswer(t, filepath.Join(dir, "finish")); last.IsError {
 		t.Errorf("last finish = %+v, want it accepted", last)

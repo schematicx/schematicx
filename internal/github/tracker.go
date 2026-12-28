@@ -165,13 +165,31 @@ func (tr IssueTracker) SubTasks(ctx context.Context, parentKey string) ([]factor
 	if err != nil {
 		return nil, err
 	}
+	return subIssueTickets(subs), nil
+}
+
+// Blockers returns the issues the issue with key (owner/repo#12) is marked blocked by, open and closed.
+func (tr IssueTracker) Blockers(ctx context.Context, key string) ([]factory.Ticket, error) {
+	repo, number, err := splitKey(key)
+	if err != nil {
+		return nil, err
+	}
+	blockers, err := tr.Client.ListBlockedBy(ctx, repo, number)
+	if err != nil {
+		return nil, err
+	}
+	return subIssueTickets(blockers), nil
+}
+
+// subIssueTickets is subs as tickets, each keyed in its own repo.
+func subIssueTickets(subs []SubIssue) []factory.Ticket {
 	tickets := make([]factory.Ticket, 0, len(subs))
 	for _, sub := range subs {
 		tickets = append(tickets, issueTicket(sub.Repo, Issue{
 			ID: sub.ID, Number: sub.Number, Title: sub.Title, Body: sub.Body, State: sub.State, Labels: sub.Labels,
 		}))
 	}
-	return tickets, nil
+	return tickets
 }
 
 // AddLabel adds label to the issue with key (owner/repo#12).

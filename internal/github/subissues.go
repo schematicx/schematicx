@@ -15,6 +15,9 @@ const maxSubIssues = 100
 // ErrTooManySubIssues is ListSubIssues' answer for an issue with more sub-issues than one page holds.
 var ErrTooManySubIssues = errors.New("more than 100 sub-issues")
 
+// ErrTooManyBlockers is ListBlockedBy's answer for an issue with more blockers than one page holds.
+var ErrTooManyBlockers = errors.New("more than 100 blockers")
+
 // CreatedIssue is an issue just created: its number in the repo and its id, which sub-issue and dependency calls take.
 type CreatedIssue struct {
 	Number int
@@ -101,6 +104,26 @@ func (c *Client) ListSubIssues(ctx context.Context, repo string, parent int) ([]
 	if nextLink(link) != "" {
 		return nil, fmt.Errorf("list sub-issues of %s#%d: %w", repo, parent, ErrTooManySubIssues)
 	}
+	return subIssues(wire, repo), nil
+}
+
+// ListBlockedBy returns the issues that issue number of repo (owner/repo) is marked blocked by, open and closed. More
+// than 100 answers an error wrapping ErrTooManyBlockers rather than a cut list.
+func (c *Client) ListBlockedBy(ctx context.Context, repo string, number int) ([]SubIssue, error) {
+	var wire []subIssueWire
+	url := c.issueURL(repo, number) + "/dependencies/blocked_by?per_page=" + strconv.Itoa(maxSubIssues)
+	link, err := c.get(ctx, url, &wire)
+	if err != nil {
+		return nil, fmt.Errorf("list the blockers of %s#%d: %w", repo, number, err)
+	}
+	if nextLink(link) != "" {
+		return nil, fmt.Errorf("list the blockers of %s#%d: %w", repo, number, ErrTooManyBlockers)
+	}
+	return subIssues(wire, repo), nil
+}
+
+// subIssues is wire as SubIssues, each in the repo of its repository_url or else in repo.
+func subIssues(wire []subIssueWire, repo string) []SubIssue {
 	subs := make([]SubIssue, 0, len(wire))
 	for _, w := range wire {
 		labels := make([]string, 0, len(w.Labels))
@@ -112,7 +135,7 @@ func (c *Client) ListSubIssues(ctx context.Context, repo string, parent int) ([]
 			Labels: labels,
 		})
 	}
-	return subs, nil
+	return subs
 }
 
 // repoOf is the owner/repo at the end of GitHub's repository_url, or fallback when there is none.
