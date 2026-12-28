@@ -1,4 +1,4 @@
-package run
+package runner
 
 import (
 	"errors"
@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/schematicx/schematicx/internal/process"
 )
@@ -38,10 +39,18 @@ func openTmpRoot(home string) (*os.Root, error) {
 	return root, nil
 }
 
-// removeRunTmpDir removes dir, which must be a direct child of <home>/tmp, with all it holds, read-only folders
+// Folders makes and removes the temporary folders of runs under <Home>/tmp.
+type Folders struct {
+	// Home is the engine's home folder; a run's temporary folder is <Home>/tmp/<run number>.
+	Home string
+	// RemoveTree removes a folder directly under <home>/tmp; nil means RemoveTmpDir.
+	RemoveTree func(home, dir string) error
+}
+
+// RemoveTmpDir removes dir, which must be a direct child of <home>/tmp, with all it holds, read-only folders
 // included. Every step goes through an os.Root on <home>/tmp, so no symbolic link the agent left, nor dir itself being
 // one, can make it touch anything outside that folder; a link is removed, never what it points at.
-func removeRunTmpDir(home, dir string) error {
+func RemoveTmpDir(home, dir string) error {
 	tmpRoot := filepath.Join(home, "tmp")
 	name := filepath.Base(dir)
 	if name == "." || name == ".." || name == string(filepath.Separator) ||
@@ -101,21 +110,21 @@ func makeFoldersWritable(root *os.Root, name string) error {
 	})
 }
 
-// removeRunTmp removes dir, a folder directly under <home>/tmp, with r's removal.
-func (r *Runner) removeRunTmp(dir string) error {
-	if r.removeTree != nil {
-		return r.removeTree(r.Home, dir)
+// removeRunTmp removes dir, a folder directly under <home>/tmp, with f's removal.
+func (f *Folders) removeRunTmp(dir string) error {
+	if f.RemoveTree != nil {
+		return f.RemoveTree(f.Home, dir)
 	}
-	return removeRunTmpDir(r.Home, dir)
+	return RemoveTmpDir(f.Home, dir)
 }
 
-// removeLeftoverTmpDirs kills the processes working in each entry of <home>/tmp, then removes it, logging each that
-// will not go; a missing folder is fine.
-func (r *Runner) removeLeftoverTmpDirs() {
-	tmpRoot := filepath.Join(r.Home, "tmp")
-	root, err := openTmpRoot(r.Home)
+// RemoveLeftovers kills the processes working in each entry of <home>/tmp, then removes it, logging each that will
+// not go; a missing folder is fine.
+func (f *Folders) RemoveLeftovers(log *slog.Logger) {
+	tmpRoot := filepath.Join(f.Home, "tmp")
+	root, err := openTmpRoot(f.Home)
 	if err != nil {
-		r.Logger.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
+		log.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
 		return
 	}
 	if root == nil {
@@ -124,15 +133,64 @@ func (r *Runner) removeLeftoverTmpDirs() {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	_ = root.Close()
 	if err != nil {
-		r.Logger.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
+		log.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
 		return
 	}
 	for _, e := range entries {
 		dir := filepath.Join(tmpRoot, e.Name())
-		killTmpProcesses(r.Home, e.Name(), r.Logger)
-		if err := r.removeRunTmp(dir); err != nil {
-			r.Logger.Error("remove leftover temporary folder", "path", dir, "err", err)
+		killTmpProcesses(f.Home, e.Name(), log)
+		if err := f.removeRunTmp(dir); err != nil {
+			log.Error("remove leftover temporary folder", "path", dir, "err", err)
 		}
+	}
+}
+
+// tmpPath is the run runID's TMPDIR. It stays short: a socket path under it, such as Chromium's SingletonSocket, has
+// a limit of about 100 characters.
+func (f *Folders) tmpPath(runID int64) string {
+	return filepath.Join(f.Home, "tmp", strconv.FormatInt(runID, 10))
+}
+
+// PrepareTmp makes the run runID's temporary folder empty, readable by the engine's user only, and gives its path, the
+// run's TMPDIR; a folder an earlier turn left there is removed first.
+func (f *Folders) PrepareTmp(runID int64) (string, error) {
+	dir := f.tmpPath(runID)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return "", err
+	}
+	if err := f.removeRunTmp(dir); err != nil {
+		return "", err
+	}
+	root, err := openTmpRoot(f.Home)
+	if err != nil {
+		return "", err
+	}
+	if root == nil {
+		return "", fmt.Errorf("%s is missing", filepath.Dir(dir))
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir(filepath.Base(dir), 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// ReleaseTmp kills the processes working inside the run runID's temporary folder, then removes it, logging a failure.
+// A <home>/tmp that is a link or no folder is refused before any process is killed.
+func (f *Folders) ReleaseTmp(runID int64, log *slog.Logger) {
+	dir := f.tmpPath(runID)
+	root, err := openTmpRoot(f.Home)
+	if err != nil {
+		log.Error("remove run temporary folder", "path", dir, "err", err)
+		return
+	}
+	if root == nil {
+		return
+	}
+	_ = root.Close()
+	killTmpProcesses(f.Home, filepath.Base(dir), log)
+	if err := f.removeRunTmp(dir); err != nil {
+		log.Error("remove run temporary folder", "path", dir, "err", err)
 	}
 }
 
