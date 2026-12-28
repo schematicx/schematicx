@@ -322,7 +322,7 @@ func TestFactoryMap_CountsTheRunningAndQueuedSpawnedAgentsAtEachStation(t *testi
 	}
 	spawns := make([]int64, 3)
 	for i := range spawns {
-		if spawns[i], _, err = f.store.SpawnRun(t.Context(), build, "implement", "Implement a part", "Do it.", admitted); err != nil {
+		if spawns[i], _, err = f.store.SpawnRun(t.Context(), build, "implement", "Implement a part", "Do it.", 0, admitted); err != nil {
 			t.Fatalf("spawn implement %d: %v", i+1, err)
 		}
 	}

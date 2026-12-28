@@ -313,9 +313,10 @@ WHERE id = (
 
 -- name: InsertSpawnedRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number, parent_run_id, parent_station, parent_number,
-    spawn_title, spawn_message, depth)
+    spawn_title, spawn_message, depth, spawn_subissue)
 SELECT parent.work_item_id, 'queued', sqlc.arg(started_at), sqlc.arg(station), sqlc.arg(agent_number), parent.id,
-    parent.station, parent.agent_number, sqlc.arg(spawn_title), sqlc.arg(spawn_message), parent.depth + 1
+    parent.station, parent.agent_number, sqlc.arg(spawn_title), sqlc.arg(spawn_message), parent.depth + 1,
+    sqlc.arg(spawn_subissue)
 FROM runs parent WHERE parent.id = sqlc.arg(parent_run_id)
 RETURNING id;
 
@@ -378,7 +379,8 @@ ORDER BY s.id;
 UPDATE runs SET spawn_branch = ? WHERE id = ? AND parent_run_id IS NOT NULL;
 
 -- name: ListSpawns :many
-SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended
+SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended,
+    s.spawn_subissue
 FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
     AND s.parent_station = agent.station AND s.parent_number = agent.agent_number
