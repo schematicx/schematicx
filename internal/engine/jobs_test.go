@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -197,12 +199,12 @@ func TestRunOnce_FailsTheRunWhenItsRunnerDoesNotExtendTheJobInTime(t *testing.T)
 
 	// And a later report and extension from remote-1 are refused and add no entry
 	jobID := <-taken
-	stored, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
+	stored, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
 		[]runner.Output{{Kind: runner.Text, Text: "Too late."}}, "", nil)
 	if stored || !errors.Is(err, factory.ErrJobRefused) {
 		t.Errorf("report = %t, %v; want refused with ErrJobRefused", stored, err)
 	}
-	if _, ok, err := f.engine.ExtendJob(t.Context(), "remote-1", jobID); ok || err != nil {
+	if _, ok, _, err := f.engine.ExtendJob(t.Context(), "remote-1", jobID); ok || err != nil {
 		t.Errorf("extend = %t, %v; want refused", ok, err)
 	}
 	if after := detail(t, f.store); len(after.Entries) != len(d.Entries) {
@@ -229,5 +231,74 @@ func TestRunOnce_EndsATurnLongerThanTheJobLeaseNormallyWhenItsRunnerExtendsIt(t 
 	// Then the run is done
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+// stopRecorder is the engine's jobs, recording each stop an answer to an extension carried.
+type stopRecorder struct {
+	runner.Jobs
+
+	mu       sync.Mutex
+	extended []runner.TurnStop
+}
+
+func (s *stopRecorder) ExtendJob(ctx context.Context, holder string, jobID int64) (time.Time, bool,
+	*runner.TurnStop, error,
+) {
+	until, ok, stop, err := s.Jobs.ExtendJob(ctx, holder, jobID)
+	if stop != nil {
+		s.mu.Lock()
+		s.extended = append(s.extended, *stop)
+		s.mu.Unlock()
+	}
+	return until, ok, stop, err
+}
+
+func (s *stopRecorder) extensionStops() []runner.TurnStop {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.extended)
+}
+
+func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnswer(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a station with a time limit of 300ms, a claude that hangs saying nothing, and the local runner
+	// taking its job through jobs that record the stops the extensions' answers carry
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 300 * time.Millisecond
+	fakeClaudeScript(t, f.engine, "exec sleep 30")
+	jobs := &stopRecorder{Jobs: f.engine}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	local := &runner.Local{Jobs: jobs, Work: workOf(t, f.engine), Logger: f.engine.Logger}
+	ran := make(chan error, 1)
+	go func() { ran <- local.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-ran; err != nil {
+			t.Errorf("run jobs: %v", err)
+		}
+	})
+
+	// When the engine runs once
+	done := make(chan error, 1)
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run is still running 10s after a time limit of 300ms")
+	}
+
+	// Then the run is failed at the time limit, which an extension's answer carried to the runner
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 300ms"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+	if diff := cmp.Diff([]runner.TurnStop{{Cause: runner.StopTimeLimit}}, jobs.extensionStops()); diff != "" {
+		t.Errorf("stops in the extensions' answers (-want +got):\n%s", diff)
 	}
 }

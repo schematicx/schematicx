@@ -217,3 +217,37 @@ func TestActiveRuns_LeavesOutARunWhoseAgentExitedWhileTheStoreFailedToEndIt(t *t
 		t.Errorf("active runs = %v, want none", active)
 	}
 }
+
+func TestStopRun_KillsTheRunningAgentAtOnceAndFailsTheRunWithTheStopsReason(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose claude is running and hangs, with the default job lease, so the runner extends every 10 s
+	f := newFixture(t, "")
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ran := startHangingRun(t, f, "echo $$ > '"+pidFile+"'")
+	runID := detail(t, f.store).Run.ID
+	pid, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When the run is stopped
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopErr := f.engine.StopRun(ctx, runID, "It loops", stopHistoryEntry("It loops"))
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then StopRun answers within 5 s, well before the runner's next extension, claude is gone, and the run is failed
+	// with the stop's reason
+	if stopErr != nil {
+		t.Fatalf("StopRun = %v, want nil within 5 s", stopErr)
+	}
+	if alive(t, strings.TrimSpace(string(pid))) {
+		t.Errorf("claude %s is still alive", pid)
+	}
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != "It loops" {
+		t.Errorf("run = %s %q, want failed %q", d.Run.Status, d.Run.FailureReason, "It loops")
+	}
+}

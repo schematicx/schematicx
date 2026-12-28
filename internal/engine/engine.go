@@ -1510,7 +1510,7 @@ type sessionStore struct {
 }
 
 // runTurn hands the agent's turn req to a runner as a job under procCtx and waits for the job's last report, whose
-// entries ReportJob stores, then adds its result's tokens to total, storing the sum. The result's own done entry is
+// entries ReportJob stores; once procCtx ends, its cause reaches the runner as the job's stop, then adds its result's tokens to total, storing the sum. The result's own done entry is
 // not stored: a run's done entry holds the summary finish handed in. Its error is only a failing store, which stops
 // the program.
 func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
@@ -1518,7 +1518,7 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 	storeCtx := context.WithoutCancel(ctx)
 	turnCtx, stopTurn := context.WithCancelCause(procCtx)
 	defer stopTurn(nil)
-	job, err := r.addJob(storeCtx, turnCtx, t, req)
+	job, err := r.addJob(storeCtx, t, req)
 	if err != nil {
 		return runner.TurnEnd{}, err
 	}
