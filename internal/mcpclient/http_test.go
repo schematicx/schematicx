@@ -2,13 +2,16 @@ package mcpclient_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -259,5 +262,38 @@ func TestHTTP_AnUnsetTokenVariableGivesAnErrorNamingTheServerAndTheVariable(t *t
 	}
 	if !strings.Contains(err.Error(), `"remote"`) || !strings.Contains(err.Error(), testTokenEnv) {
 		t.Errorf("error = %v, want one naming server remote and %s", err, testTokenEnv)
+	}
+}
+
+func TestHTTP_CloseDuringACallFailsTheCallSayingTheClientClosed(t *testing.T) {
+	// Given a call to a server by URL that never answers it
+	s := &httpServer{hang: true}
+	client := connect(t, discard(), startHTTPServer(t, s, "echo"))
+	calls := make(chan error, 1)
+	go func() {
+		_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`))
+		calls <- err
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !slices.ContainsFunc(s.record(), func(r httpRequest) bool { return r.Method == "tools/call" }) {
+		if time.Now().After(deadline) {
+			t.Fatal("the server did not receive the call")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// When closing the client
+	if err := client.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+
+	// Then the call fails saying the client closed
+	select {
+	case err := <-calls:
+		if !errors.Is(err, mcpclient.ErrClosed) {
+			t.Errorf("call error = %v, want one that is ErrClosed", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call did not return after close")
 	}
 }

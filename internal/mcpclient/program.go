@@ -234,8 +234,10 @@ func (p *program) write(msg any) error {
 	return nil
 }
 
-// close kills the program's process group and waits for it; being killed is how it is meant to end.
+// close kills the program's process group and waits for it; being killed is how it is meant to end. It is called
+// once; requests under way fail with ErrClosed unless the program had already stopped.
 func (p *program) close() error {
+	p.stop(ErrClosed)
 	killErr := process.KillGroup(p.cmd)
 	p.cancel()
 	p.stderr.Wait()
