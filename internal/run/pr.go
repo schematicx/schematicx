@@ -154,7 +154,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	}
 	if existing == nil {
 		body := s.runner.prBodyWithSummary(ctx, prSummaryInput{
-			worktree: target.worktree, base: target.base, factory: s.run.Factory,
+			ref: factory.Ref(s.run.Letter, s.run.Number), worktree: target.worktree, base: target.base, factory: s.run.Factory,
 			issue: box.issue, title: box.title, body: box.body,
 		})
 		opened, err := s.runner.Pulls.OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base, body)
