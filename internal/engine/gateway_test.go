@@ -105,7 +105,7 @@ func TestPushBranch_TheKeyIsNowhereWhereTheAgentWorksAndGitHubGetsTheAgentsCommi
 	if got := readFileTrimmed(t, found); got != "" {
 		t.Errorf("files holding the key while the agent worked:\n%s", got)
 	}
-	for _, folder := range []string{clones, filepath.Join(f.home, "worktrees")} {
+	for _, folder := range []string{clones, filepath.Join(f.home, "checkouts")} {
 		out, err := exec.CommandContext(t.Context(), "grep", "-rlF", "-e", testGitHubKey, "-e", basic, folder).Output()
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {

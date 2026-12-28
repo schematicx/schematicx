@@ -46,8 +46,10 @@ const (
 	StepSource PrepareStep = "source"
 	// StepClone is making the runner's clone of the repo.
 	StepClone PrepareStep = "clone"
-	// StepBringOver is bringing a branch an earlier run made into the runner's clone.
-	StepBringOver PrepareStep = "bring over"
+	// StepOldWork is finding work an earlier version left in an old worktree or the old clone, as an *OldWorkError.
+	StepOldWork PrepareStep = "old work"
+	// StepOrigin is making a branch an earlier run made from origin's, in a clone that does not have it.
+	StepOrigin PrepareStep = "origin"
 )
 
 // PrepareError is why Prepare could not check the branch out.
@@ -112,23 +114,23 @@ func (f *Folders) runLog(req FolderRequest) *slog.Logger {
 }
 
 // Path is where a run of the work item ref works: the work item's own worktree on its main line, or, for the spawned
-// run spawnRunID, a checkout of the spawned run's own.
+// run spawnRunID, a checkout of the spawned run's own. It is under <Home>/checkouts, so the worktrees an earlier version
+// made in the old clone, under <Home>/worktrees, are never in the way and never touched.
 func (f *Folders) Path(ref string, spawnRunID int64) string {
 	if spawnRunID == 0 {
-		return filepath.Join(f.Home, "worktrees", ref)
+		return filepath.Join(f.Home, "checkouts", ref)
 	}
-	return filepath.Join(f.Home, "worktrees", fmt.Sprintf("%s-spawn-%d", ref, spawnRunID))
+	return filepath.Join(f.Home, "checkouts", fmt.Sprintf("%s-spawn-%d", ref, spawnRunID))
 }
 
-// Exists reports whether the run's worktree is there, not empty and the runner's clone's, so a resumed turn can go on
-// in it; one the old clone holds is checked out again by Prepare.
+// Exists reports whether the run's worktree is there and not empty.
 func (f *Folders) Exists(ref string, spawnRunID int64) bool {
-	dir := f.Path(ref, spawnRunID)
-	return worktree.Occupied(dir) && !f.foreignWorktree(dir)
+	return worktree.Occupied(f.Path(ref, spawnRunID))
 }
 
 // Prepare checks req.Branch out at the run's worktree under ctx, clearing a leftover folder at its path first, and
-// gives what was there before, to pass to Discard. A spawn's checkout is prepared as prepareSpawn says. A failed add is undone
+// gives what was there before, to pass to Discard. A spawn's checkout is prepared as prepareSpawn says. Work of the work
+// item an earlier version left outside the runner's clone fails it first, as checkOldWork says. A failed add is undone
 // unless the clone was busy. Its error is a *PrepareError, or ErrNoClone.
 func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, error) {
 	clone, err := f.readyClone(ctx, req.Repo)
@@ -139,15 +141,19 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		return Prepared{}, &PrepareError{Step: StepClone, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
 	log := f.runLog(req)
+	c, _ := f.config(req.Repo)
+	if err := f.checkOldWork(ctx, clone, c, req.Ref); err != nil {
+		log.Error("find old work", "err", err)
+		return Prepared{}, &PrepareError{Step: StepOldWork, FirstLine: err.Error(), Err: err}
+	}
 	if req.SpawnRunID != 0 {
 		return f.prepareSpawn(ctx, clone, req, log)
 	}
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
 	if req.BranchMade {
-		c, _ := f.config(req.Repo)
-		if out, err := f.bringOverBranch(ctx, clone, c, req.Branch, worktreeDir); err != nil {
-			log.Error("bring the branch over", "err", err, "output", out)
-			return Prepared{}, &PrepareError{Step: StepBringOver, FirstLine: commandoutput.FirstLine(out, err), Err: err}
+		if out, err := f.branchFromOrigin(ctx, clone, req.Branch); err != nil {
+			log.Error("make the branch from origin's", "err", err, "output", out)
+			return Prepared{}, &PrepareError{Step: StepOrigin, FirstLine: commandoutput.FirstLine(out, err), Err: err}
 		}
 	}
 	branchExisted, err := worktree.HasBranch(ctx, clone, req.Branch)
@@ -269,13 +275,8 @@ func (f *Folders) underCloneLock(ctx context.Context, clone string, log *slog.Lo
 }
 
 // gitRemoveWorktree kills the processes working inside worktreeDir, then force-removes it from clone within the
-// removal limit, even after ctx is done, logging a failure. A worktree the old clone holds is removed as a folder.
+// removal limit, even after ctx is done, logging a failure.
 func (f *Folders) gitRemoveWorktree(ctx context.Context, clone, worktreeDir string, log *slog.Logger) {
-	if f.foreignWorktree(worktreeDir) {
-		process.KillProcessesIn(worktreeDir, log)
-		logCleanup(log, f.removeForeignWorktree(worktreeDir))
-		return
-	}
 	logCleanup(log, worktree.Remove(ctx, clone, worktreeDir, f.WorktreeRemoveLimit, log))
 }
 

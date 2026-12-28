@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -17,14 +16,4 @@ func originGitHub(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("read origin of %s: %w", repo, err)
 	}
 	return github.ParseURL(strings.TrimSpace(string(out)))
-}
-
-// originURL is the URL of the origin of repo's configured clone, read and never changed, as the place on GitHub the
-// gateway reaches for repo; with none readable it is repo's GitHub URL.
-func originURL(ctx context.Context, repo config.Repo) string {
-	out, err := exec.CommandContext(ctx, "git", "-C", repo.Path, "remote", "get-url", "origin").Output() //nolint:gosec // git with the operator's repo path as one argument, no shell
-	if url := strings.TrimSpace(string(out)); err == nil && url != "" {
-		return url
-	}
-	return "https://github.com/" + repo.GitHub + ".git"
 }

@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"encoding/base64"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,5 +170,65 @@ func TestHandler_FetchIsAnsweredWithARetryableErrorWhenGitHubIsGone(t *testing.T
 	}
 	if fetchErr == nil || !strings.Contains(out, "503") {
 		t.Errorf("ls-remote = %v\n%s, want it answered 503", fetchErr, out)
+	}
+}
+
+func TestHandler_AnswersNotFoundForARepoItDoesNotServe(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway serving only acme/widget, and a repo GitHub also has, with a copy of it already there
+	gh, work := newGitHub(t)
+	other := "acme/private"
+	if err := os.MkdirAll(gh.path(other), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, gh.path(other), "init", "--quiet", "--bare", "--initial-branch=main")
+	gitIn(t, work, "push", "--quiet", gh.path(other), "main")
+	_, copies, url := localGateway(t, gh, gateway.Config{})
+	gitIn(t, copies, "clone", "--quiet", "--bare", gh.path(other), filepath.Join(copies, other+".git"))
+	otherURL := strings.TrimSuffix(url, repo+".git") + other + ".git"
+
+	// When a runner fetches the other repo, and asks for a pack of it
+	_, lsErr := gitTry(t, t.TempDir(), "ls-remote", otherURL)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, otherURL+"/git-upload-pack", strings.NewReader("0000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	// Then both are refused, the pack with 404
+	if lsErr == nil {
+		t.Error("ls-remote of the other repo succeeded, want it refused")
+	}
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("upload-pack status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestUpdate_PointsTheCopysHEADAtGitHubsNewDefaultBranch(t *testing.T) {
+	t.Parallel()
+
+	// Given a copy made while GitHub's HEAD was main, after which GitHub's default branch became trunk and main went
+	gh, work := newGitHub(t)
+	g, copies, _ := localGateway(t, gh, gateway.Config{})
+	if err := g.Update(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, work, "push", "--quiet", "origin", "main:trunk")
+	gitIn(t, gh.path(repo), "symbolic-ref", "HEAD", "refs/heads/trunk")
+	gitIn(t, work, "push", "--quiet", "origin", ":main")
+
+	// When the copy is brought up to date
+	err := g.Update(t.Context(), repo)
+	// Then its HEAD points at trunk
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(gitIn(t, copyOf(copies), "symbolic-ref", "HEAD")); got != "refs/heads/trunk" {
+		t.Errorf("copy's HEAD = %s, want refs/heads/trunk", got)
 	}
 }

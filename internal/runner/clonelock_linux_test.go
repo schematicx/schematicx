@@ -21,7 +21,7 @@ func heldCloneWithSleep(t *testing.T, home string) (release func(), exited <-cha
 	t.Helper()
 	ctx := t.Context()
 	clone := runnerClonePath(t, home, "o/r")
-	worktreeDir := filepath.Join(home, "worktrees", "G-4")
+	worktreeDir := filepath.Join(home, "checkouts", "G-4")
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"},

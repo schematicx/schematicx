@@ -60,6 +60,8 @@ type Folders struct {
 	// DefaultBranch names origin's default branch, which a new branch is made from; with nil, preparing a new branch
 	// fails with ErrNoDefaultBranch.
 	DefaultBranch DefaultBranch
+	// HiddenEnvs are the environment variables the git of a hand-over, and the pre-push hook it runs, do not get.
+	HiddenEnvs []string
 }
 
 // Clone is one repo the runner works in. Its own clone is <Home>/clones/<owner>/<repo>, made from URL on first use.
@@ -68,7 +70,7 @@ type Clone struct {
 	Repo string
 	// URL is the remote the runner's clone fetches from and hands commits over to, its origin.
 	URL string
-	// Path is the old clone, an earlier version's, which branches are brought over from; it is only read. "" is none.
+	// Path is the configured clone, an earlier version's, only read: for its in-repo core.hooksPath and its unpushed work.
 	Path string
 }
 

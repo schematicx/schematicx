@@ -114,12 +114,17 @@ func newGateway(t *testing.T, c gateway.Config) *gateway.Gateway {
 	return g
 }
 
-// localGateway is a gateway whose GitHub is gh's folder, reached without a key, served over HTTP.
+// localGateway is a gateway serving repo alone, whose GitHub is gh's folder, reached without a key, served over HTTP.
 func localGateway(t *testing.T, gh gitHub, c gateway.Config) (g *gateway.Gateway, copies, url string) {
 	t.Helper()
 	copies = t.TempDir()
 	c.Dir = copies
-	c.URL = gh.path
+	c.URL = func(name string) string {
+		if name != repo {
+			return ""
+		}
+		return gh.path(name)
+	}
 	g = newGateway(t, c)
 	return g, copies, newServer(t, g) + "/" + repo + ".git"
 }

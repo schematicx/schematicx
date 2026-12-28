@@ -273,7 +273,7 @@ func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
 	}
 
 	// Then the worktree folder is gone and the clone has the branch the branch
-	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(f.home, "checkouts", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat worktree: %v, want it gone", err)
 	}
 	gitIn(t, f.clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
@@ -339,7 +339,7 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 
 	// Then claude ran in the worktree, streaming verbose JSON, with the station's tools, model and prompt
 	call := called()
-	if want := filepath.Join(f.home, "worktrees", "G-1"); call.dir != want {
+	if want := filepath.Join(f.home, "checkouts", "G-1"); call.dir != want {
 		t.Errorf("claude ran in %q, want %q", call.dir, want)
 	}
 	if got := flagValue(t, call.args, "--output-format"); got != "stream-json" {
@@ -491,7 +491,7 @@ func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *
 	if diff := cmp.Diff(wantEntries, entriesOfKind(t, d, factory.KindFailed)); diff != "" {
 		t.Errorf("failed entries (-want +got):\n%s", diff)
 	}
-	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(f.home, "checkouts", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat worktree: %v, want it gone", err)
 	}
 }

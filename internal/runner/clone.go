@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,79 +153,25 @@ func repoHooksPath(ctx context.Context, oldClone string) string {
 	return filepath.ToSlash(hooks)
 }
 
-// foreignWorktree reports whether dir is a linked worktree of a clone outside <Home>/clones, as an earlier version
-// made in the old clone.
-func (f *Folders) foreignWorktree(dir string) bool {
-	data, err := os.ReadFile(filepath.Join(dir, ".git")) //nolint:gosec // a worktree's .git file, under the engine's home
-	if err != nil {
-		return false
-	}
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
-	if !ok {
-		return false
-	}
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(dir, gitdir)
-	}
-	rel, err := filepath.Rel(resolvedPath(filepath.Join(f.Home, "clones")), resolvedPath(gitdir))
-	return err != nil || !filepath.IsLocal(rel)
-}
-
-func resolvedPath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
-	}
-	return filepath.Clean(path)
-}
-
-// bringOverBranch gives the runner's clone a branch an earlier run made, before it is checked out, under the clone's
-// lock: from a worktree the old clone holds at worktreeDir, else from origin, else from the old clone. The old clone
-// is only read.
-func (f *Folders) bringOverBranch(ctx context.Context, clone string, c Clone, branch, worktreeDir string) (string, error) {
+// branchFromOrigin gives the runner's clone a local branch an earlier run made from origin's, when it has none, under
+// the clone's lock, so a work item open before the runner had its own clone goes on from its branch on GitHub.
+func (f *Folders) branchFromOrigin(ctx context.Context, clone, branch string) (string, error) {
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	head := "refs/heads/" + branch
-	if f.foreignWorktree(worktreeDir) {
-		return worktree.Git(ctx, clone, "fetch", "--quiet", worktreeDir, head+":"+head)
-	}
 	if has, err := worktree.HasBranch(ctx, clone, branch); err != nil || has {
 		return "", err
 	}
-	if out, err := f.fetch()(ctx, clone, 0); err != nil {
-		return out, err
+	remote := "refs/remotes/origin/" + branch
+	if _, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", remote); err != nil {
+		if out, err := f.fetch()(ctx, clone, 0); err != nil {
+			return out, err
+		}
 	}
-	if _, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); err == nil {
-		return worktree.Git(ctx, clone, "branch", "--no-track", branch, "refs/remotes/origin/"+branch)
-	}
-	if c.Path == "" {
+	if _, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", remote); err != nil {
 		return "", nil
 	}
-	if has, err := worktree.HasBranch(ctx, c.Path, branch); err == nil && has {
-		return worktree.Git(ctx, clone, "fetch", "--quiet", c.Path, head+":"+head)
-	}
-	return "", nil
-}
-
-// fetchForeignHead brings the commits of a worktree the old clone holds at dir into the runner's clone, so its HEAD
-// can be checked out there; a dir that is no such worktree is left alone.
-func (f *Folders) fetchForeignHead(ctx context.Context, clone, dir string) error {
-	if !f.foreignWorktree(dir) {
-		return nil
-	}
-	if out, err := worktree.Git(ctx, clone, "fetch", "--quiet", dir, "HEAD"); err != nil {
-		return errors.New(commandoutput.FirstLine(out, err))
-	}
-	return nil
-}
-
-// removeForeignWorktree removes a worktree the old clone holds at dir as a folder, leaving the old clone's record of
-// it for git there to prune.
-func (f *Folders) removeForeignWorktree(dir string) error {
-	if err := os.RemoveAll(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove the old clone's worktree %s: %w", dir, err)
-	}
-	return nil
+	return worktree.Git(ctx, clone, "branch", "--no-track", branch, remote)
 }

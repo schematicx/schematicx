@@ -1,8 +1,12 @@
 package gateway_test
 
 import (
+	"fmt"
+	"io"
 	"io/fs"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,5 +269,47 @@ func TestHandler_RefusesAPackAboveTheLimit(t *testing.T) {
 	}
 	if after := refsOf(t, copyOf(copies)); after != before {
 		t.Errorf("the copy's refs changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// countingReader counts the bytes read from r.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func TestHandler_RefusesACommandListAboveTheLimitBeforeReadingItAll(t *testing.T) {
+	t.Parallel()
+
+	// Given a copy of the repo, and a push request of 8 MiB of commands for the run's place and no flush
+	gh, _ := newGitHub(t)
+	g, _, _ := localGateway(t, gh, gateway.Config{})
+	if err := g.Update(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	zero, one := strings.Repeat("0", 40), strings.Repeat("1", 40)
+	payload := zero + " " + one + " refs/runs/1/work\n"
+	command := fmt.Sprintf("%04x", len(payload)+4) + payload
+	body := &countingReader{r: strings.NewReader(strings.Repeat(command, (8<<20)/len(command)))}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/"+repo+".git/git-receive-pack", body)
+	req.Header.Set(gateway.RunHeader, "1")
+	req.Header.Set(gateway.RunKeyHeader, g.RunKey(1))
+	rec := httptest.NewRecorder()
+
+	// When the gateway takes the request
+	g.Handler().ServeHTTP(rec, req)
+
+	// Then it is refused as too large, with no more than about 1 MiB of it read
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("status = %d, want 413", rec.Code)
+	}
+	if body.n > 1<<20+64<<10 {
+		t.Errorf("read %d bytes of the request, want about 1 MiB at most", body.n)
 	}
 }

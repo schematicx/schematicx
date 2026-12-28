@@ -14,13 +14,22 @@ import (
 
 // FindBranch returns the clone's branch with the work item ref's prefix that is not a spawn's, or "" when it has none.
 func FindBranch(ctx context.Context, clone, ref string) (string, error) {
+	return findBranchUnder(ctx, clone, ref, "refs/heads/")
+}
+
+// FindOriginBranch is FindBranch among the clone's copies of origin's branches.
+func FindOriginBranch(ctx context.Context, clone, ref string) (string, error) {
+	return findBranchUnder(ctx, clone, ref, "refs/remotes/origin/")
+}
+
+func findBranchUnder(ctx context.Context, clone, ref, namespace string) (string, error) {
 	// Not refname:short: git prints heads/<branch> for it when a tag shares the branch's name.
-	out, err := Git(ctx, clone, "for-each-ref", "--format=%(refname)", "refs/heads/"+factory.BranchPrefix(ref)+"*")
+	out, err := Git(ctx, clone, "for-each-ref", "--format=%(refname)", namespace+factory.BranchPrefix(ref)+"*")
 	if err != nil {
 		return "", fmt.Errorf("find branch of %s: %s", ref, commandoutput.FirstLine(out, err))
 	}
 	for line := range strings.SplitSeq(out, "\n") {
-		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "refs/heads/"); ok &&
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), namespace); ok &&
 			strings.HasPrefix(name, factory.BranchPrefix(ref)) && !factory.IsSpawnSlug(strings.TrimPrefix(name, factory.BranchPrefix(ref))) {
 			return name, nil
 		}

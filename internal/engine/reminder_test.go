@@ -138,9 +138,9 @@ func TestRunOnce_FailsWithTheAgentsMessageWithoutAReminderWhenItStartsWithIStopp
 func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing.T) {
 	t.Parallel()
 
-	// Given a station with a time limit of 200ms and a claude that hangs on its first start
+	// Given a station with a time limit of 2s and a claude that hangs on its first start
 	f := newFixture(t, "")
-	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 200 * time.Millisecond
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Second
 	starts := countingClaude(t, f.engine, "exec sleep 30", "finish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
 	// When the engine runs once
@@ -153,7 +153,7 @@ func TestRunOnce_GivesNoReminderToAFirstTurnThatHangsPastTheTimeLimit(t *testing
 		t.Errorf("claude was started %d times, want 1", n)
 	}
 	d := detail(t, f.store)
-	want := "stopped at the time limit of 200ms"
+	want := "stopped at the time limit of 2s"
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}

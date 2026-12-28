@@ -24,7 +24,7 @@ func TestHasChanges_ReportsWhetherTheWorktreeHoldsChanges(t *testing.T) {
 
 			// Given the work item's worktree, clean or with an untracked file
 			home := t.TempDir()
-			dir := filepath.Join(home, "worktrees", "G-1")
+			dir := filepath.Join(home, "checkouts", "G-1")
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}

@@ -19,7 +19,7 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 	ctx := t.Context()
 	home := t.TempDir()
 	clone := runnerClonePath(t, home, "o/r")
-	worktreeDir := filepath.Join(home, "worktrees", "G-3")
+	worktreeDir := filepath.Join(home, "checkouts", "G-3")
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init"},

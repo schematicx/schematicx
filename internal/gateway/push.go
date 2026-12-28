@@ -22,6 +22,10 @@ func (g *Gateway) Push(ctx context.Context, repo string, runID int64, ref, branc
 	if err != nil {
 		return err
 	}
+	place, err := g.place(repo)
+	if err != nil {
+		return err
+	}
 	unlock, err := g.lock(ctx, repo)
 	if err != nil {
 		return err
@@ -30,7 +34,7 @@ func (g *Gateway) Push(ctx context.Context, repo string, runID int64, ref, branc
 	if _, err := os.Stat(path); err != nil {
 		return &NotRunCommitError{RunID: runID, Commit: commit}
 	}
-	out, err := g.git(ctx, path, false, "for-each-ref", "--format=%(objectname)", RunPlace(runID))
+	out, err := g.git(ctx, path, "", "for-each-ref", "--format=%(objectname)", RunPlace(runID))
 	if err != nil {
 		return fmt.Errorf("push %s: read run %d's refs: %s", branch, runID, commandoutput.FirstLine(out, err))
 	}
@@ -38,11 +42,11 @@ func (g *Gateway) Push(ctx context.Context, repo string, runID int64, ref, branc
 		return &NotRunCommitError{RunID: runID, Commit: commit}
 	}
 	head := "refs/heads/" + branch
-	out, err = g.git(ctx, path, true, "push", "--no-verify", g.url(repo), commit+":"+head)
+	out, err = g.git(ctx, path, place, "push", "--no-verify", place, commit+":"+head)
 	if err != nil {
 		return pushError(ctx, repo, branch, out, err)
 	}
-	if out, err := g.git(ctx, path, false, "update-ref", head, commit); err != nil {
+	if out, err := g.git(ctx, path, "", "update-ref", head, commit); err != nil {
 		return fmt.Errorf("push %s: move the copy's branch: %s", branch, commandoutput.FirstLine(out, err))
 	}
 	return nil

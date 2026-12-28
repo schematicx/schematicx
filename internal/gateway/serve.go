@@ -3,7 +3,6 @@ package gateway
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,10 +20,11 @@ const (
 	RunKeyHeader = "Schematicx-Run-Key"
 )
 
-// requestSlack is what a push's request may hold beyond the pack: the command list.
+// requestSlack is what a push's request may hold beyond the pack: the command list, read into memory, up to this size.
 const requestSlack = 1 << 20
 
-// Handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/. A fetch first brings the copy
+// Handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/ of the repos Config.URL names a
+// place for, answering 404 for any other without reaching GitHub. A fetch first brings the copy
 // up to date from GitHub and is answered 503 when GitHub cannot be reached. A push may only create or move refs under
 // refs/runs/<run id>/, with the run's id in RunHeader and its RunKey in RunKeyHeader, or RunAuthorization in the
 // Authorization header; anything else is answered 403.
@@ -34,7 +34,7 @@ func (g *Gateway) Handler() http.Handler {
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	repo, rest, ok := splitPath(r.URL.Path)
-	if !ok {
+	if !ok || g.url(repo) == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -54,9 +54,11 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if !g.spool(w, r, r.Body, g.maxPushSize) {
+		spooled, ok := g.spool(w, r, r.Body, g.maxPushSize)
+		if !ok {
 			return
 		}
+		defer func() { _ = spooled.Close() }()
 	case rest == "info/refs" && r.Method == http.MethodGet && r.URL.Query().Get("service") == "git-receive-pack":
 		if _, ok := g.pushingRun(r); !ok {
 			http.Error(w, "a push needs the run's id and key", http.StatusForbidden)
@@ -81,13 +83,19 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body, err := checkCommands(r.Body, RunPlace(runID))
+		if errors.Is(err, errCommandsTooLarge) {
+			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		if !g.spool(w, r, body, g.maxPushSize+requestSlack) {
+		spooled, ok := g.spool(w, r, body, g.maxPushSize+requestSlack)
+		if !ok {
 			return
 		}
+		defer func() { _ = spooled.Close() }()
 	default:
 		http.NotFound(w, r)
 		return
@@ -99,31 +107,33 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // spool keeps up to limit bytes of body in a file that becomes r's body, with its length set, since net/http/cgi
-// refuses the chunked bodies git sends for large requests. When it fails it has answered the request.
-func (g *Gateway) spool(w http.ResponseWriter, r *http.Request, body io.Reader, limit int64) bool {
+// refuses the chunked bodies git sends for large requests. The caller closes the file once the request is served; when
+// spool fails it has closed it and answered the request.
+func (g *Gateway) spool(w http.ResponseWriter, r *http.Request, body io.Reader, limit int64) (*os.File, bool) {
 	f, err := os.CreateTemp(g.making, "request-*")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return false
+		return nil, false
 	}
 	_ = os.Remove(f.Name())
-	context.AfterFunc(r.Context(), func() { _ = f.Close() })
 	n, err := io.Copy(f, io.LimitReader(body, limit+1))
 	if err == nil && n > limit {
+		_ = f.Close()
 		http.Error(w, fmt.Sprintf("the request is larger than %d bytes", limit), http.StatusRequestEntityTooLarge)
-		return false
+		return nil, false
 	}
 	if err == nil {
 		_, err = f.Seek(0, io.SeekStart)
 	}
 	if err != nil {
+		_ = f.Close()
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return false
+		return nil, false
 	}
 	r.Body = f
 	r.ContentLength = n
 	r.TransferEncoding = nil
-	return true
+	return f, true
 }
 
 func (g *Gateway) backend() *cgi.Handler {
@@ -183,14 +193,20 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// checkCommands reads a receive-pack request's command list and refuses it unless every command creates or moves a
-// ref under place. It returns the whole request, the part it read included.
+var errCommandsTooLarge = fmt.Errorf("the push's command list is larger than %d bytes", requestSlack)
+
+// checkCommands reads a receive-pack request's command list, up to requestSlack bytes of body, and refuses it unless
+// every command creates or moves a ref under place. It returns the whole request, the part it read included.
 func checkCommands(body io.Reader, place string) (io.Reader, error) {
 	var read bytes.Buffer
-	in := bufio.NewReader(io.TeeReader(body, &read))
+	limited := &io.LimitedReader{R: body, N: requestSlack}
+	in := bufio.NewReader(io.TeeReader(limited, &read))
 	commands := 0
 	for {
 		line, flush, err := readPacket(in)
+		if err != nil && limited.N <= 0 {
+			return nil, errCommandsTooLarge
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read the push's commands: %w", err)
 		}

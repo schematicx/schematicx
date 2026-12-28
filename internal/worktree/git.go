@@ -5,16 +5,44 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/process"
 )
 
+type hiddenEnvKey struct{}
+
+// WithoutEnv is ctx under which Git and GitStdout start git, and so every hook git runs, without the environment
+// variables names, as well as any ctx already hides.
+func WithoutEnv(ctx context.Context, names ...string) context.Context {
+	hidden, _ := ctx.Value(hiddenEnvKey{}).([]string)
+	return context.WithValue(ctx, hiddenEnvKey{}, append(slices.Clip(hidden), names...))
+}
+
+// env is git's environment under ctx: nil, the program's own, unless WithoutEnv hides some of it.
+func env(ctx context.Context) []string {
+	hidden, _ := ctx.Value(hiddenEnvKey{}).([]string)
+	if len(hidden) == 0 {
+		return nil
+	}
+	kept := []string{}
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(hidden, name) {
+			kept = append(kept, kv)
+		}
+	}
+	return kept
+}
+
 // Git runs git in dir in its own process group, killed whole when ctx ends, so a hanging hook and its children go too.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
+	cmd.Env = env(ctx)
 	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = process.DrainDelay
 	out, err := cmd.CombinedOutput()
@@ -30,6 +58,7 @@ func GitStdout(ctx context.Context, dir string, limit time.Duration, args ...str
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
+	cmd.Env = env(ctx)
 	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = process.DrainDelay
 	var stderr bytes.Buffer

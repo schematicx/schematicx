@@ -16,13 +16,17 @@ import (
 // runs also wait on, for long.
 const GitMeasureLimit = 60 * time.Second
 
-// FindBranch is repo's clone's branch of the work item ref that is not a spawn's, or "" when it has none.
+// FindBranch is repo's clone's branch of the work item ref that is not a spawn's, else origin's as the clone last
+// fetched it, so a work item open before the runner had its own clone keeps its branch after a title edit; "" is none.
 func (f *Folders) FindBranch(ctx context.Context, repo, ref string) (string, error) {
 	clone, err := f.readyClone(ctx, repo)
 	if err != nil {
 		return "", err
 	}
-	return worktree.FindBranch(ctx, clone, ref)
+	if branch, err := worktree.FindBranch(ctx, clone, ref); err != nil || branch != "" {
+		return branch, err
+	}
+	return worktree.FindOriginBranch(ctx, clone, ref)
 }
 
 // MeasureRequest asks for the squash commits of a repo's merged PRs.

@@ -41,6 +41,9 @@ type startOptions struct {
 	githubTokens github.TokenSource
 	// pollInterval is the time between GitHub polls; zero means workitem.DefaultPollInterval.
 	pollInterval time.Duration
+	// gitHubGitURL is the address the gateway reaches a configured repo at with git; nil means gitHubGitURL's, with
+	// SCHEMATICX_GITHUB_GIT_ROOT as its root.
+	gitHubGitURL func(repo config.Repo) string
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -389,7 +392,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	tracker := github.IssueTracker{Client: client}
-	gw, gatewayURL, stopGateway, err := startGateway(ctx, home, cfg, mainTokens(opts), stderr, logger)
+	gw, gatewayURL, stopGateway, err := startGateway(ctx, home, cfg, opts, stderr, logger)
 	if err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
@@ -397,6 +400,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	defer stopGateway()
 	work := localWork(home, cfg, gatewayURL, logger)
+	for _, hook := range work.HooksLeftBehind(ctx) {
+		fmt.Fprintf(stderr, "warning: %s does not run before pushes; only a pre-push hook under a core.hooksPath inside "+
+			"the repo does\n", hook)
+	}
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
@@ -532,28 +539,38 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	return code
 }
 
-// startGateway makes the gateway, with its copies under <home>/gateway, each configured repo's place on GitHub and the
-// main token as its key, and serves it on its own loopback listener until stop. It answers the listener's URL.
-func startGateway(ctx context.Context, home string, cfg config.Config, tokens github.TokenSource, stderr io.Writer,
+// gitHubGitURL gives the address of a repo on GitHub for git, <root>/<owner>/<repo>.git from its owner/repo and never
+// from its clone's origin, so the key goes to GitHub alone. root "" is https://github.com; another stands in for it,
+// as the end-to-end tests' folder of bare repos does.
+func gitHubGitURL(root string) func(repo config.Repo) string {
+	if root == "" {
+		root = "https://github.com"
+	}
+	return func(repo config.Repo) string { return strings.TrimSuffix(root, "/") + "/" + repo.GitHub + ".git" }
+}
+
+// startGateway makes the gateway, with its copies under <home>/gateway, the configured repos' places on GitHub as the
+// only repos it serves and the main token as its key, and serves it on its own loopback listener until stop. It
+// answers the listener's URL.
+func startGateway(ctx context.Context, home string, cfg config.Config, opts startOptions, stderr io.Writer,
 	logger *slog.Logger,
 ) (gw *gateway.Gateway, url string, stop func(), err error) {
+	placeOf := opts.gitHubGitURL
+	if placeOf == nil {
+		placeOf = gitHubGitURL(os.Getenv("SCHEMATICX_GITHUB_GIT_ROOT"))
+	}
 	places := make(map[string]string, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
-		places[strings.ToLower(repo.GitHub)] = originURL(ctx, repo)
+		places[strings.ToLower(repo.GitHub)] = placeOf(repo)
 	}
-	key, err := tokens.Token(ctx)
+	key, err := mainTokens(opts).Token(ctx)
 	if err != nil {
 		logger.Info("read the main GitHub token for the gateway", "err", err)
 		fmt.Fprintln(stderr, "warning: could not read the GitHub token; the gateway reaches GitHub without a key")
 	}
 	gw, err = gateway.New(gateway.Config{
 		Dir: filepath.Join(home, "gateway"),
-		URL: func(repo string) string {
-			if place, ok := places[strings.ToLower(repo)]; ok {
-				return place
-			}
-			return "https://github.com/" + repo + ".git"
-		},
+		URL: func(repo string) string { return places[strings.ToLower(repo)] },
 		Key: key,
 	})
 	if err != nil {
@@ -589,8 +606,8 @@ func startGateway(ctx context.Context, home string, cfg config.Config, tokens gi
 }
 
 // localWork is the runner's Work on this machine: its own clones of cfg's repos, whose origin is the gateway at
-// gatewayURL, with the configured clones only to bring branches over from, worktrees and temporary folders under
-// home. No agent's program gets the identities' tokens.
+// gatewayURL, with the configured clones only read for work an earlier version left, and worktrees and temporary
+// folders under home. No agent's program, git or hook gets the GitHub tokens.
 func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {

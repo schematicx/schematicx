@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
@@ -43,7 +44,7 @@ func isCommitName(s string) bool {
 
 // HandOver pushes req's commit, never forced, from the run's checkout to its clone's origin as
 // refs/runs/<RunID>/<Branch>, so the repo's pre-push hook the clone's settings name runs there once. The key is given
-// to that git alone, through its environment, and is written nowhere. Its error is that of a request that could not
+// to that git alone, through its environment, and is written nowhere; neither it nor the hook gets HiddenEnvs. Its error is that of a request that could not
 // be tried.
 func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver, error) {
 	clone, ok := f.ClonePath(req.Repo)
@@ -73,7 +74,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		return HandedOver{}, fmt.Errorf("hand over %s: %q is no ref name: %s", req.Ref, ref, strings.TrimSpace(out))
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "push", "origin", req.Commit+":"+ref) //nolint:gosec // git with arguments the program builds, no shell
-	cmd.Env = keyEnv(os.Environ(), req.Authorization)
+	cmd.Env = keyEnv(agentcli.WithoutEnv(os.Environ(), f.HiddenEnvs...), req.Authorization)
 	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = process.DrainDelay
 	out, err := cmd.CombinedOutput()

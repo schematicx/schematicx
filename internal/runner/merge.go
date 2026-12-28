@@ -61,12 +61,6 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
 			}
 		}
-		if f.foreignWorktree(spawnWorktree) {
-			head := "refs/heads/" + req.Branch
-			if out, err := worktree.Git(ctx, clone, "fetch", "--quiet", spawnWorktree, head+":"+head); err != nil {
-				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
-			}
-		}
 		f.removeMerged(ctx, req.Repo, req.Ref, req.SpawnRunID)
 	}
 	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.

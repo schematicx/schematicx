@@ -32,7 +32,8 @@ const DefaultMaxPushSize = 256 << 20
 type Config struct {
 	// Dir is the home of the copies, each at <Dir>/<owner>/<repo>.git.
 	Dir string
-	// URL names a repo's ("owner/repo") place on GitHub; tests point it at a local stand-in.
+	// URL names a repo's ("owner/repo") place on GitHub, the only address the key is sent to, or "" for a repo the
+	// gateway does not serve; tests point it at a local stand-in.
 	URL func(repo string) string
 	// Key is the key sent to GitHub; empty sends none.
 	Key string
@@ -122,6 +123,21 @@ type UnreachableError = factory.UnreachableError
 // run's place.
 type NotRunCommitError = factory.NotRunCommitError
 
+// UnknownRepoError is a repo the gateway does not serve, as Config.URL names no place on GitHub for it.
+type UnknownRepoError struct{ Repo string }
+
+func (e *UnknownRepoError) Error() string {
+	return fmt.Sprintf("the gateway does not serve %s", e.Repo)
+}
+
+// place is repo's place on GitHub, or an *UnknownRepoError.
+func (g *Gateway) place(repo string) (string, error) {
+	if url := g.url(repo); url != "" {
+		return url, nil
+	}
+	return "", &UnknownRepoError{Repo: repo}
+}
+
 // InvalidRepoError is a repo name that is not "owner/repo".
 type InvalidRepoError struct{ Repo string }
 
@@ -176,8 +192,9 @@ func (g *Gateway) hardening() []string {
 }
 
 // env is the git programs' environment: no setting from the system's or a user's git config, no prompt, and the
-// key, when asked for, as a setting in the environment so it is never written to a copy's config.
-func (g *Gateway) env(withKey bool) []string {
+// key, when keyFor names a place on GitHub, as a setting for that address alone in the environment, so it is never
+// written to a copy's config nor sent to any other address, a redirect's included.
+func (g *Gateway) env(keyFor string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {
@@ -185,20 +202,21 @@ func (g *Gateway) env(withKey bool) []string {
 		}
 	}
 	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
-	if withKey && g.key != "" {
+	if keyFor != "" && g.key != "" {
 		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + g.key))
-		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader",
+		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+keyFor+".extraHeader",
 			"GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
 	}
 	return env
 }
 
-func (g *Gateway) git(ctx context.Context, dir string, withKey bool, args ...string) (string, error) {
+// git runs git in dir with the key for the place keyFor, "" for none.
+func (g *Gateway) git(ctx context.Context, dir, keyFor string, args ...string) (string, error) {
 	full := append(append([]string{"-C", dir}, g.hardening()...), args...)
 	cmd := exec.CommandContext(ctx, g.gitPath, full...) //nolint:gosec // git with arguments the gateway builds, no shell
 	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = process.DrainDelay
-	cmd.Env = g.env(withKey)
+	cmd.Env = g.env(keyFor)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w", args[0], err)
@@ -267,6 +285,9 @@ func (g *Gateway) sync(ctx context.Context, repo string, fetch bool) error {
 	if err != nil {
 		return err
 	}
+	if _, err := g.place(repo); err != nil {
+		return err
+	}
 	unlock, err := g.lock(ctx, repo)
 	if err != nil {
 		return err
@@ -283,10 +304,37 @@ func (g *Gateway) sync(ctx context.Context, repo string, fetch bool) error {
 	return g.makeCopy(ctx, repo, path)
 }
 
+// fetch brings GitHub's branches into the copy at path, and points its HEAD at the branch GitHub's HEAD points at, so a
+// change of the default branch on GitHub reaches the runners.
 func (g *Gateway) fetch(ctx context.Context, repo, path string) error {
-	out, err := g.git(ctx, path, true, "fetch", "--quiet", "--prune", "--no-tags", g.url(repo), "+refs/heads/*:refs/heads/*")
+	place, err := g.place(repo)
+	if err != nil {
+		return err
+	}
+	type head struct {
+		branch string
+		err    error
+	}
+	// Read alongside the fetch, so a fetch, which every runner's fetch and clone waits on, takes no longer.
+	heads := make(chan head, 1)
+	go func() {
+		branch, err := g.remoteHead(ctx, repo, path)
+		heads <- head{branch, err}
+	}()
+	out, err := g.git(ctx, path, place, "fetch", "--quiet", "--prune", "--no-tags", place, "+refs/heads/*:refs/heads/*")
+	h := <-heads
 	if err != nil {
 		return reachError(ctx, repo, out, err)
+	}
+	if h.err != nil {
+		return h.err
+	}
+	want := "ref: refs/heads/" + h.branch + "\n"
+	if data, err := os.ReadFile(filepath.Join(path, "HEAD")); err == nil && string(data) == want { //nolint:gosec // path is a copy under the home folder, or one being made there
+		return nil
+	}
+	if out, err := g.git(ctx, path, "", "symbolic-ref", "HEAD", "refs/heads/"+h.branch); err != nil {
+		return fmt.Errorf("point the copy of %s at %s: %s", repo, h.branch, commandoutput.FirstLine(out, err))
 	}
 	return nil
 }
@@ -299,18 +347,11 @@ func (g *Gateway) makeCopy(ctx context.Context, repo, path string) error {
 		return fmt.Errorf("make the copy of %s: %w", repo, err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	if out, err := g.git(ctx, tmp, false, "init", "--quiet", "--bare"); err != nil {
+	if out, err := g.git(ctx, tmp, "", "init", "--quiet", "--bare"); err != nil {
 		return fmt.Errorf("make the copy of %s: %s", repo, commandoutput.FirstLine(out, err))
 	}
 	if err := g.fetch(ctx, repo, tmp); err != nil {
 		return err
-	}
-	branch, err := g.remoteHead(ctx, repo, tmp)
-	if err != nil {
-		return err
-	}
-	if out, err := g.git(ctx, tmp, false, "symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
-		return fmt.Errorf("make the copy of %s: set HEAD: %s", repo, commandoutput.FirstLine(out, err))
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // copyPath checked the owner and repo names, so path stays under the home folder
 		return fmt.Errorf("make the copy of %s: %w", repo, err)
@@ -322,7 +363,11 @@ func (g *Gateway) makeCopy(ctx context.Context, repo, path string) error {
 }
 
 func (g *Gateway) remoteHead(ctx context.Context, repo, path string) (string, error) {
-	out, err := g.git(ctx, path, true, "ls-remote", "--symref", g.url(repo), "HEAD")
+	place, err := g.place(repo)
+	if err != nil {
+		return "", err
+	}
+	out, err := g.git(ctx, path, place, "ls-remote", "--symref", place, "HEAD")
 	if err != nil {
 		return "", reachError(ctx, repo, out, err)
 	}

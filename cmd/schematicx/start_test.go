@@ -46,7 +46,9 @@ func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 		_, _ = io.WriteString(w, "[]")
 	}))
 	t.Cleanup(noIssues.Close)
-	return startWithOptions(t, startOptions{home: home, githubURL: noIssues.URL, githubTokens: staticToken("t")})
+	return startWithOptions(t, startOptions{
+		home: home, githubURL: noIssues.URL, githubTokens: staticToken("t"), gitHubGitURL: cloneOrigin,
+	})
 }
 
 type staticToken string
@@ -516,7 +518,8 @@ func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
 
 	// When starting with a short poll interval and getting the work items until one shows
 	base, _ := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		gitHubGitURL: cloneOrigin,
+		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
 	})
 	cookie := signInCookie(t, base, token)
 	var body string
@@ -553,7 +556,8 @@ func TestStart_WarnsOnceWhenTheTokensLoginCannotBeLearned(t *testing.T) {
 
 	// When starting with a short poll interval, waiting for two polls and stopping
 	_, stop := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		gitHubGitURL: cloneOrigin,
+		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
 	})
 	for range 2 {
 		select {
@@ -642,7 +646,8 @@ func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
 	}))
 	defer fakeGitHub.Close()
 	base, stop := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		gitHubGitURL: cloneOrigin,
+		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
 	})
 	cookie := signInCookie(t, base, token)
 	deadline := time.Now().Add(10 * time.Second)
@@ -729,7 +734,8 @@ func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	}))
 	t.Cleanup(fakeGitHub.Close)
 	return home, clone, token, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		gitHubGitURL: cloneOrigin,
+		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
 	}
 }
 
@@ -787,7 +793,7 @@ func TestStart_RefusesASecondServerOnTheSameHomeAndLeavesTheLiveRunAlone(t *test
 	if d := getDetail(t, base, signInCookie(t, base, token)); d.Status != "running" {
 		t.Errorf("M-1 after the second start = %+v, want running", d)
 	}
-	if _, err := os.Stat(filepath.Join(home, "worktrees", "M-1")); err != nil {
+	if _, err := os.Stat(filepath.Join(home, "checkouts", "M-1")); err != nil {
 		t.Errorf("M-1's worktree after the second start: %v", err)
 	}
 }
@@ -838,7 +844,7 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 		last.Kind != "failed" || last.Text != "stopped by a restart" {
 		t.Errorf("M-1 after the restart = %+v, want failed by the restart with a failed entry", recovered)
 	}
-	worktree := filepath.Join(home, "worktrees", "M-1")
+	worktree := filepath.Join(home, "checkouts", "M-1")
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", clone, "worktree", "list").CombinedOutput(); err != nil ||
 		strings.Contains(string(out), worktree) {
 		t.Errorf("worktree list = %q, %v; want no %s", out, err, worktree)
@@ -902,7 +908,8 @@ func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.
 
 	// When starting, so that issue 7's run calls list_issues and gets the 401
 	base, _ := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		gitHubGitURL: cloneOrigin,
+		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
 	})
 
 	// Then issue 8, labelled by the token's new login, is admitted as M-2
@@ -943,5 +950,33 @@ func TestCheckIdentityLogins_CountsAnIdentityWhoseNewTokenIsAnotherLoginAsChecke
 	// Then every login is known by its first read, with no repeat
 	if !checked || err != nil {
 		t.Errorf("checkIdentityLogins = %v, %v; want true, nil", checked, err)
+	}
+}
+
+// cloneOrigin is the origin of repo's configured clone, the stand-in for GitHub that the tests' gateways reach.
+func cloneOrigin(repo config.Repo) string {
+	out, err := exec.CommandContext(context.Background(), "git", "-C", repo.Path, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestGitHubGitURL_IsGitHubsAddressOfTheRepoWhateverItsClonesOrigin(t *testing.T) {
+	// Given a configured repo whose clone's origin is a mirror
+	clone := t.TempDir()
+	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", "https://mirror.example.com/acme/widgets.git"}} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	repo := config.Repo{GitHub: "acme/widgets", Path: clone}
+
+	// When the gateway's address for the repo is read
+	got := gitHubGitURL("")(repo)
+
+	// Then it is GitHub's, and not the mirror's
+	if want := "https://github.com/acme/widgets.git"; got != want {
+		t.Errorf("address = %q, want %q", got, want)
 	}
 }
