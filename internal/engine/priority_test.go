@@ -21,8 +21,8 @@ import (
 func newPriorityFixture(t *testing.T, mergePriority int) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	f.runner.MaxWorking = 1
-	fac := &f.runner.Definition.Current().Factories[0]
+	f.engine.MaxWorking = 1
+	fac := &f.engine.Definition.Current().Factories[0]
 	merge := fac.Stations[0]
 	merge.Name, merge.StartsOn, merge.Priority = "merge", factory.StartsOn{}, mergePriority
 	fac.Stations = append(fac.Stations, merge)
@@ -55,10 +55,10 @@ func TestRunOnce_StartsTheVisitOfTheHigherPriorityStationFirst(t *testing.T) {
 
 	// Given max_working 1, G-1 waiting at implement without a priority, and newer G-2 waiting at merge with priority 10
 	f := newPriorityFixture(t, 10)
-	order := orderLoggingClaude(t, f.runner)
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -73,10 +73,10 @@ func TestRunOnce_StartsTheOldestWorkItemFirstWithoutPriorities(t *testing.T) {
 
 	// Given max_working 1, G-1 waiting at implement and newer G-2 waiting at merge, neither station with a priority
 	f := newPriorityFixture(t, 0)
-	order := orderLoggingClaude(t, f.runner)
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -92,11 +92,11 @@ func TestRunOnce_KeepsAStationsPriorityAfterItsFactoryChangesLetter(t *testing.T
 	// Given max_working 1, G-1 at implement and newer G-2 at merge with priority 10, after which the factory's letter
 	// changes to H in the held definition
 	f := newPriorityFixture(t, 10)
-	f.runner.Definition.Current().Factories[0].Letter = "H"
-	order := orderLoggingClaude(t, f.runner)
+	f.engine.Definition.Current().Factories[0].Letter = "H"
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -112,22 +112,22 @@ func TestRunOnce_FollowsAPriorityChangedWhileTheVisitsWait(t *testing.T) {
 	// Given max_working 1, G-1 at implement with priority 10 and newer G-2 at merge without one, both kept waiting by a
 	// pass while paused, after which the priorities change in the held definition to merge 10 and implement none
 	f := newPriorityFixture(t, 0)
-	stations := f.runner.Definition.Current().Factories[0].Stations
+	stations := f.engine.Definition.Current().Factories[0].Stations
 	stations[0].Priority = 10
-	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+	if err := f.engine.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("paused RunOnce: %v", err)
 	}
-	if _, err := f.runner.Resume(t.Context(), now, "ops", "updated"); err != nil {
+	if _, err := f.engine.Resume(t.Context(), now, "ops", "updated"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 	stations[0].Priority, stations[1].Priority = 0, 10
-	order := orderLoggingClaude(t, f.runner)
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the same runner runs once more
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the same engine runs once more
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -142,13 +142,13 @@ func TestRunOnce_AVisitAtARemovedStationDoesNotStopTheOthers(t *testing.T) {
 
 	// Given max_working 1, G-1 waiting at a station no longer in the definition, and newer G-2 waiting at implement
 	f := newFixture(t, "")
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	setStation(t, f, "removed")
 	insertWaiting(t, f, "implement")
-	order := orderLoggingClaude(t, f.runner)
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -187,7 +187,7 @@ func newArrivingFixture(t *testing.T, p spawnPriorities) fixture {
 			return items, err
 		}
 	})
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	withStations(t, f,
 		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}, Priority: p.build},
 		factory.Station{Name: "review", Priority: p.review, Next: factory.Next{
@@ -201,10 +201,10 @@ func newArrivingFixture(t *testing.T, p spawnPriorities) fixture {
 // spawnOrderClaude puts a claude first on PATH whose build agent spawns a review and finishes, whose review agent
 // finishes approved and whose other agents finish, each logging "start <agent>" and "end <agent>" around its turn, the
 // agent being the work item's ref or "review" for the spawned one. It returns the log's lines.
-func spawnOrderClaude(t *testing.T, runner *engine.Runner, beforeSpawn string) func() string {
+func spawnOrderClaude(t *testing.T, eng *engine.Engine, beforeSpawn string) func() string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "order")
-	fakeClaudeStream(t, runner, "success.jsonl", `case "$prompt" in
+	fakeClaudeStream(t, eng, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*) agent=review ;;
 *) agent=$(basename "$PWD") ;;
 esac
@@ -252,10 +252,10 @@ func TestRunOnce_OrdersAWaitingSpawnAndAVisitByTheirStationsPriority(t *testing.
 			// Given max_working 1, G-1's build agent spawning a review and finishing, and G-2 arriving at merge while
 			// build runs, with the stations' priorities of the case
 			f := newArrivingFixture(t, tt.priorities)
-			order := spawnOrderClaude(t, f.runner, "")
+			order := spawnOrderClaude(t, f.engine, "")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -292,7 +292,7 @@ func TestRunOnce_OrdersACollectingSpawnerAndAVisitByTheirStationsPriority(t *tes
 			// for it, and G-2 arriving at a priority 5 merge while build runs
 			f := newArrivingFixture(t, spawnPriorities{build: tt.buildPriority, review: 20, merge: 5})
 			log := filepath.Join(t.TempDir(), "order")
-			fakeClaudeStream(t, f.runner, "success.jsonl", `case "$prompt" in
+			fakeClaudeStream(t, f.engine, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*) agent=review ;;
 *) agent=$(basename "$PWD") ;;
 esac
@@ -304,8 +304,8 @@ case "$prompt" in
 esac
 echo "end $agent" >> '`+log+`'`)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -323,10 +323,10 @@ func TestRunOnce_NeverStopsARunningAgentForAHigherPriority(t *testing.T) {
 	// Given max_working 1, G-1's build agent without a priority spawning a review and finishing, and G-2 arriving
 	// at a merge station with priority 10 while build runs
 	f := newArrivingFixture(t, spawnPriorities{merge: 10})
-	spawnOrderClaude(t, f.runner, "")
+	spawnOrderClaude(t, f.engine, "")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -364,23 +364,23 @@ func TestRunOnce_OrdersARepliedAgentAndAVisitByTheirStationsPriority(t *testing.
 
 			// Given max_working 1, G-1's agent at implement replied to, and G-2 waiting at merge, with the case's priorities
 			f := newFixture(t, "")
-			f.runner.MaxWorking = 1
+			f.engine.MaxWorking = 1
 			withAskPerson(f)
-			fac := &f.runner.Definition.Current().Factories[0]
+			fac := &f.engine.Definition.Current().Factories[0]
 			merge := fac.Stations[0]
 			merge.Name, merge.StartsOn, merge.Priority = "merge", factory.StartsOn{}, tt.mergePriority
 			fac.Stations[0].Priority = tt.implementPriority
 			fac.Stations = append(fac.Stations, merge)
-			resumableClaude(t, f.runner, "finish_ok")
+			resumableClaude(t, f.engine, "finish_ok")
 			parkG1(t, f)
-			if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+			if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 				t.Fatalf("Reply: %v", err)
 			}
 			insertWaiting(t, f, "merge")
-			order := orderLoggingClaude(t, f.runner)
+			order := orderLoggingClaude(t, f.engine)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -395,13 +395,13 @@ func TestRunOnce_OrdersARepliedAgentAndAVisitByTheirStationsPriority(t *testing.
 func TestRunOnce_WhilePausedHoldsAHighPriorityVisitAndStartsALowerPrioritySpawn(t *testing.T) {
 	t.Parallel()
 
-	// Given max_working 1, G-1's build agent spawning a review once the runner is paused and finishing, and G-2
+	// Given max_working 1, G-1's build agent spawning a review once the engine is paused and finishing, and G-2
 	// arriving at a merge station with priority 10 while build runs
 	f := newArrivingFixture(t, spawnPriorities{merge: 10})
 	gate := newPauseGate(t)
-	order := spawnOrderClaude(t, f.runner, gate.script())
+	order := spawnOrderClaude(t, f.engine, gate.script())
 
-	// When the runner is paused while the build agent runs
+	// When the engine is paused while the build agent runs
 	if err := runOncePausedMidway(t, f, gate); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
@@ -425,19 +425,19 @@ func TestRunOnce_ARepliedRunAtARemovedStationDoesNotStopTheOthers(t *testing.T) 
 	// Given max_working 1, G-1's agent replied to and then its station gone from the definition, and G-2 waiting at
 	// implement
 	f := newFixture(t, "")
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	withAskPerson(f)
-	resumableClaude(t, f.runner, "finish_ok")
+	resumableClaude(t, f.engine, "finish_ok")
 	parkG1(t, f)
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 	setStation(t, f, "removed")
 	insertWaiting(t, f, "implement")
-	orderLoggingClaude(t, f.runner)
+	orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -478,10 +478,10 @@ func TestRunOnce_AFailedStartOfAHigherPriorityVisitDoesNotStopTheOthers(t *testi
 	// whose start fails as its earlier run's event cannot be read
 	f := newPriorityFixture(t, 10)
 	breakG2sHandoff(t, f)
-	order := orderLoggingClaude(t, f.runner)
+	order := orderLoggingClaude(t, f.engine)
 
-	// When the runner runs once
-	err := f.runner.RunOnce(t.Context())
+	// When the engine runs once
+	err := f.engine.RunOnce(t.Context())
 
 	// Then RunOnce reports G-2's failed start, and G-1 still ran to done
 	if err == nil {

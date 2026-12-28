@@ -24,9 +24,9 @@ import (
 // request goes to the next due hold. Each repo's file is read from its default branch once per call. The request is recorded before it
 // is posted, so a crash between the two loses one request rather than posting it twice. A hold that got its tries is
 // watched for the PR's head and the reviewer's verdict on it instead, both recorded once seen, so a verdict on the head
-// ends the wait for a person and a new head without one brings it back. Once the runner is paused it posts
+// ends the wait for a person and a new head without one brings it back. Once the engine is paused it posts
 // nothing more.
-func (r *Runner) askReviewersAgain(ctx context.Context, waits []factory.Wait) {
+func (r *Engine) askReviewersAgain(ctx context.Context, waits []factory.Wait) {
 	if r.Pulls == nil {
 		return
 	}
@@ -93,7 +93,7 @@ func runIDs(waits []factory.Wait) []int64 {
 
 // watchSilentReviewer records the head of w's open PR when it differs from asking's, and the reviewer's verdict on it
 // once given.
-func (r *Runner) watchSilentReviewer(ctx context.Context, w factory.Wait, asking factory.ReviewAsking) {
+func (r *Engine) watchSilentReviewer(ctx context.Context, w factory.Wait, asking factory.ReviewAsking) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", asking.Reviewer)
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
 	if err != nil {
@@ -166,7 +166,7 @@ func byLastAsked(held []askedHold) []askedHold {
 
 // reviewRequestOf is the review_request of repo's .factory/repo.yaml on its default branch, nil when the file is
 // missing, names none, or cannot be read or parsed, which is logged.
-func (r *Runner) reviewRequestOf(ctx context.Context, repo string) *repoyaml.ReviewRequest {
+func (r *Engine) reviewRequestOf(ctx context.Context, repo string) *repoyaml.ReviewRequest {
 	log := r.Logger.With("repo", repo)
 	base, err := r.Pulls.DefaultBranch(ctx, repo)
 	if err != nil {
@@ -192,7 +192,7 @@ func (r *Runner) reviewRequestOf(ctx context.Context, repo string) *repoyaml.Rev
 // askReviewerAgain posts request's comment on w's PR when it is open, has no conflict with its base (unknown
 // mergeability is none), and the reviewer has given no verdict on its head, and reports whether it recorded a request, posted or only tried. The request is recorded and posted inside Admit, so
 // none is posted once Pause has returned.
-func (r *Runner) askReviewerAgain(ctx context.Context, w factory.Wait, request repoyaml.ReviewRequest) bool {
+func (r *Engine) askReviewerAgain(ctx context.Context, w factory.Wait, request repoyaml.ReviewRequest) bool {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR, "reviewer", request.Reviewer)
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
 	if err != nil {
@@ -244,7 +244,7 @@ func (r *Runner) askReviewerAgain(ctx context.Context, w factory.Wait, request r
 }
 
 // reviewedHead reports whether reviewer approved or requested changes on head of w's PR.
-func (r *Runner) reviewedHead(ctx context.Context, w factory.Wait, reviewer, head string) (bool, error) {
+func (r *Engine) reviewedHead(ctx context.Context, w factory.Wait, reviewer, head string) (bool, error) {
 	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		return false, err

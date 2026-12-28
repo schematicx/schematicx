@@ -19,7 +19,7 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
   `reviewerSilent`, the reviewer's login as `.factory/repo.yaml` names it; the key is left out otherwise. A work item whose latest run
   waits on the agents it spawned is `running`, not `needs-input`: the work goes on in its spawns. While one of its
   spawned agents waits for a reply the person has not given yet, `GET /api/work-items` names that agent's station in
-  `askingStation`; the key is left out otherwise. A work item whose latest run waits with a reply the runner has not
+  `askingStation`; the key is left out otherwise. A work item whose latest run waits with a reply the engine has not
   resumed it on yet is still `needs-input` and has `replied: true` in `GET /api/work-items`; the key is left out
   otherwise.
 - An agent in `agents` is `running`, `waiting`, `done` or `failed`, and a spawned agent not started yet is `queued`.

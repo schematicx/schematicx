@@ -13,12 +13,12 @@ import (
 var ErrNotWaiting = errors.New("the agent is not waiting for a reply")
 
 // Reply stores text as the person's reply to agent agentNumber at station of the work item letter-number, publishes
-// the reply entry and wakes the runner, which resumes the agent's claude session with it once a working slot is free.
+// the reply entry and wakes the engine, which resumes the agent's claude session with it once a working slot is free.
 // An agent whose latest run is not waiting, or already has a reply pending, answers ErrNotWaiting; an unknown work
 // item or agent answers the store's not-found error.
 //
 // history, when not nil, is added to the work item's history with the reply, in one change.
-func (r *Runner) Reply(ctx context.Context, letter string, number int, station string, agentNumber int,
+func (r *Engine) Reply(ctx context.Context, letter string, number int, station string, agentNumber int,
 	text string, history *factory.HistoryEntry,
 ) error {
 	ref := factory.Ref(letter, number)
@@ -34,7 +34,7 @@ func (r *Runner) Reply(ctx context.Context, letter string, number int, station s
 	return nil
 }
 
-func (r *Runner) storeReply(ctx context.Context, letter string, number int, station string, agentNumber int,
+func (r *Engine) storeReply(ctx context.Context, letter string, number int, station string, agentNumber int,
 	entry factory.Entry, text string, history *factory.HistoryEntry,
 ) error {
 	ref := factory.Ref(letter, number)

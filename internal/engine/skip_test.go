@@ -50,10 +50,10 @@ func TestFinish_SkipsAStationWhoseSkipConditionsAreMet(t *testing.T) {
 	f := newFixture(t, "")
 	skippingReviews(t, f, 0)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	starts := scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -95,10 +95,10 @@ func TestFinish_RunsASkippableStationWhenItsConditionsAreNotMet(t *testing.T) {
 			f := newFixture(t, "")
 			skippingReviews(t, f, 0)
 			keepReviewsAt(t, f, "build", tt.reviews...)
-			scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+			scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -126,12 +126,12 @@ func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHo
 	// agent at review-polaris then failed, and altair's later request_changes kept
 	f := newFixture(t, "")
 	skippingReviews(t, f, 1)
-	f.runner.Definition.Current().Factories[0].Stations[2].Next = factory.Next{
+	f.engine.Definition.Current().Factories[0].Stations[2].Next = factory.Next{
 		Outcomes: map[string]string{"pass": factory.End, "changes": "build"},
 	}
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	scriptedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", "finish_ok", finishWith("pass"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, "finish_ok", "exit 1", finishWith("changes"), "finish_ok", "finish_ok", finishWith("pass"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	runs := runsOfG1(t, f)
@@ -144,10 +144,10 @@ func TestFinish_EntersASkippedStationUpToItsMaxVisitsOnceItsConditionsNoLongerHo
 	}
 
 	// When retrying review-polaris, whose agent sends G-1 back to build, which finishes into review-altair again
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -172,15 +172,15 @@ func TestSpawn_StartsAnAgentAtASkippableStationWhileItsConditionsHold(t *testing
 	// altair's approve kept, a build agent that spawns at review-altair and finishes, and a spawned agent that finishes
 	f := newFixture(t, "")
 	skippingReviews(t, f, 0)
-	f.runner.Definition.Current().Factories[0].Stations[0].Spawns = []string{"review-altair"}
+	f.engine.Definition.Current().Factories[0].Stations[0].Spawns = []string{"review-altair"}
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	spawningClaude(t, f.runner,
+	spawningClaude(t, f.engine,
 		`if [ -n "$resume" ]; then finish_ok; else tool spawn '{"station":"review-altair","title":"Review",`+
 			`"message":"Review it."}'; tool wait '{}'; fi`,
 		"finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -209,7 +209,7 @@ func twoReviewers(t *testing.T, f fixture) {
 	merge := station("merge", to(factory.End))
 	merge.WaitsFor = factory.WaitPRMerged
 	withStations(t, f, station("build", to("review-altair")), altair, polaris, merge)
-	f.runner.Definition.Current().Factories[0].Stations[3].Prompt = ""
+	f.engine.Definition.Current().Factories[0].Stations[3].Prompt = ""
 }
 
 func TestFinish_FollowsSkipsThroughBothReviewStationsToMerge(t *testing.T) {
@@ -220,10 +220,10 @@ func TestFinish_FollowsSkipsThroughBothReviewStationsToMerge(t *testing.T) {
 	f := newFixture(t, "")
 	twoReviewers(t, f)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"}, keptReview{"polaris", "approve", "aaa"})
-	starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+	starts := scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -253,10 +253,10 @@ func TestFinish_StopsTheSkipChainAtTheFirstStationWhoseConditionsAreNotMet(t *te
 	f := newFixture(t, "")
 	twoReviewers(t, f)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+	starts := scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -290,10 +290,10 @@ func TestFinish_EndsASkipChainThatLeadsInACircleAtAStationOfTheChain(t *testing.
 	polaris.Skip = &factory.Skip{When: when, To: "review-altair"}
 	withStations(t, f, station("build", to("review-altair")), altair, polaris)
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -318,11 +318,11 @@ func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t
 	// then failed, and altair's approve kept since
 	f := newFixture(t, "")
 	skippingReviews(t, f, 1)
-	f.runner.Definition.Current().Factories[0].Stations[2].Next = factory.Next{
+	f.engine.Definition.Current().Factories[0].Stations[2].Next = factory.Next{
 		Outcomes: map[string]string{"pass": factory.End, "changes": "build"},
 	}
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	runs := runsOfG1(t, f)
@@ -335,10 +335,10 @@ func TestFinish_SkipsAStationThatHasReachedItsMaxVisitsWhenItsConditionsAreMet(t
 	}
 
 	// When retrying review-polaris, whose agent sends G-1 back to build, which finishes into review-altair again
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -363,11 +363,11 @@ func TestFinish_RunsASkippableStationWhoseSkipLeadsToAStationThatHasReachedItsMa
 	// whose agent then failed, and altair's approve kept since
 	f := newFixture(t, "")
 	skippingReviews(t, f, 0)
-	polaris := &f.runner.Definition.Current().Factories[0].Stations[2]
+	polaris := &f.engine.Definition.Current().Factories[0].Stations[2]
 	polaris.MaxVisits = 1
 	polaris.Next = factory.Next{Outcomes: map[string]string{"pass": factory.End, "changes": "build"}}
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", finishWith("changes"), "exit 1", "finish_ok", "finish_ok")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok", finishWith("changes"), "exit 1", "finish_ok", "finish_ok")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	runs := runsOfG1(t, f)
@@ -380,10 +380,10 @@ func TestFinish_RunsASkippableStationWhoseSkipLeadsToAStationThatHasReachedItsMa
 	}
 
 	// When retrying build, which finishes into review-altair again
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -416,10 +416,10 @@ func TestFinish_CountsTheFinishingReviewTowardASkipThatRequiresItsPass(t *testin
 	f := newFixture(t, "")
 	skippedCheck(t, f)
 	setStation(t, f, "review")
-	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
+	scriptedClaude(t, f.engine, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -442,11 +442,11 @@ func TestFinish_RunsAStationWhoseSkipRequiresAPassWhenTheFinishingReviewFindsCha
 	f := newFixture(t, "")
 	skippedCheck(t, f)
 	setStation(t, f, "review")
-	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("back"), finishWith("changes"),
+	scriptedClaude(t, f.engine, "tool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("back"), finishWith("changes"),
 		"finish_ok", finishWith("done"))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -477,10 +477,10 @@ func TestFinish_FollowsTheSkipOfAStationThatHasReachedItsMaxVisits(t *testing.T)
 	withStations(t, f, station("build", to("review-altair")), altair, polaris, station("ship", to(factory.End)))
 	setStation(t, f, "review-polaris")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"}, keptReview{"polaris", "approve", "aaa"})
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -506,13 +506,13 @@ func TestFinish_RefusesAnOutcomeIntoAFullStationWhileAnotherOutcomeToItIsSkipped
 	// would enter check a second time, and passes after the refusal
 	f := newFixture(t, "")
 	skippedCheck(t, f)
-	f.runner.Definition.Current().Factories[0].Stations[0].MaxVisits = 1
+	f.engine.Definition.Current().Factories[0].Stations[0].MaxVisits = 1
 	setStation(t, f, "review")
-	scriptedClaude(t, f.runner, finishWith("changes"), "finish_ok", finishWith("back"),
+	scriptedClaude(t, f.engine, finishWith("changes"), "finish_ok", finishWith("back"),
 		finishWith("changes")+"\ntool read_pr '{}'\nfinish '"+passArgs+"'", finishWith("done"))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -546,11 +546,11 @@ func TestFinish_HoldsAtAWaitingStationWhoseOnlyExitIsFullButSkippedPast(t *testi
 	setPR(t, f, 12)
 	gh := &prGitHub{}
 	gh.set("open", false, 0)
-	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, f.runner, "finish_ok")
+	f.engine.Pulls = githubClient(t, gh)
+	scriptedClaude(t, f.engine, "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -577,10 +577,10 @@ func TestFinish_StopsAtTheSkippedStationWhenItsSkipLeadsBackToTheFinishingStatio
 	withStations(t, f, build, altair, station("ship", to(factory.End)))
 	setStation(t, f, "ship")
 	keepReviewsAt(t, f, "build", keptReview{"altair", "approve", "aaa"})
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

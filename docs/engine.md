@@ -63,7 +63,7 @@ Agents and station texts should write temporary files under `$TMPDIR`, not `/tmp
 
 ## Reloading the definition
 
-`start` reads the definition folder once and keeps it as the current definition, which the runner, the poller and the
+`start` reads the definition folder once and keeps it as the current definition, which the engine, the poller and the
 API all read. Every poll pass first checks the folder's fingerprint, the path, size and modification time of every
 file outside `.git`, and reads the folder again when it changed, so a saved edit or a `git pull` in the definition
 checkout is taken up within one poll interval, without a restart.
@@ -786,8 +786,8 @@ another answers 409.
 
 ## Pausing
 
-The factory MCP's `pause` and `resume` (see [factory-mcp.md](factory-mcp.md#pause)) hold and release the runner's
-work. The pause lives only in the runner's memory, beside the `paused` and `resumed` entries it stores for `activity`:
+The factory MCP's `pause` and `resume` (see [factory-mcp.md](factory-mcp.md#pause)) hold and release the engine's
+work. The pause lives only in the engine's memory, beside the `paused` and `resumed` entries it stores for `activity`:
 a restarted server is never paused, whatever it was before.
 
 While paused, each time the engine looks for work it still starts the work of agents already running: replied spawned
@@ -807,13 +807,13 @@ when two holds in one repo came due, the other gets its request at a later pass,
 
 `pause` returns only once no work it holds is still being started. Each start of held work, a queued run or a
 replied main-line run, an issue's admission, a schedule's tick and the settling of a hold, makes its store change
-inside the runner's `Admit`, which reads the pause and makes the change under one lock that `pause` waits for. A
+inside the engine's `Admit`, which reads the pause and makes the change under one lock that `pause` waits for. A
 `review_request` is recorded and its comment posted inside `Admit` too. A pass that read GitHub, or listed work, before
 the pause therefore starts and posts nothing after it; GitHub is read outside the lock.
 
 A spawned agent's question is answered and resumed as ever while paused: the reply queues the spawn, and the spawn
 starts again in its own worktree as soon as a working slot is free, so a spawner waiting on it can still end. Its
-spawner, when resumed with the results, may spawn again; those spawns start too. `resume` wakes the runner, so the
+spawner, when resumed with the results, may spawn again; those spawns start too. `resume` wakes the engine, so the
 held queued runs start at once.
 
 ## Restarting without losing work
@@ -941,8 +941,8 @@ them folded into the input. A retry, a resumed agent and a spawned agent are run
 
 `pull_request_sizes` holds `repo`, `number`, `merge_commit`, `title` (the squash subject without ` (#n)`),
 `merged_at` (the commit's committer date, UTC) and `changed_lines` per merged PR of a work item. When a work item
-moves to `end`, its PR is measured in the background (`Runner.MeasurePullRequest`), and at start, after the restart
-sweep, every work item PR of a configured repo without a size is (`Runner.MeasureUnmeasured`), so a failed or early
+moves to `end`, its PR is measured in the background (`Engine.MeasurePullRequest`), and at start, after the restart
+sweep, every work item PR of a configured repo without a size is (`Engine.MeasureUnmeasured`), so a failed or early
 measure is tried again at the next start. Measuring fetches the default branch (`refs/remotes/origin/HEAD`, else the
 one GitHub names) into the factory's clone under the clone's lock (a failed fetch measures with what the clone has),
 finds the squash commit by a subject ending ` (#<n>)` on `git log --first-parent`, and runs `git diff -w -U0 -M

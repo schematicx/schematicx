@@ -26,10 +26,10 @@ func noteHead(seen string) string {
 
 // claudeNotingHead puts a claude on PATH that notes its HEAD with noteHead and finishes, and returns a reader of the
 // lines noted.
-func claudeNotingHead(t *testing.T, runner *engine.Runner) func() []string {
+func claudeNotingHead(t *testing.T, eng *engine.Engine) func() []string {
 	t.Helper()
 	seen := filepath.Join(t.TempDir(), "seen")
-	fakeClaude(t, runner, noteHead(seen))
+	fakeClaude(t, eng, noteHead(seen))
 	return readLines(t, seen)
 }
 
@@ -57,10 +57,10 @@ func TestRunOnce_BranchesTheFirstVisitFromOriginsDefaultBranchNotTheClonesHead(t
 	gitIn(t, other, "push", "--quiet", "origin", "main")
 	pushed := strings.TrimSpace(gitIn(t, other, "rev-parse", "HEAD"))
 	gitIn(t, f.clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "local")
-	seen := claudeNotingHead(t, f.runner)
+	seen := claudeNotingHead(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -78,8 +78,8 @@ func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
 	// branch
 	f := newFixture(t, "")
 	seenPath := filepath.Join(t.TempDir(), "seen")
-	fakeClaudeScript(t, f.runner, noteHead(seenPath)+"\nexit 1")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeScript(t, f.engine, noteHead(seenPath)+"\nexit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	db, err := sql.Open("sqlite", f.dbPath)
@@ -90,14 +90,14 @@ func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET title = 'Rename the menu' WHERE number = 1"); err != nil {
 		t.Fatalf("edit the title of G-1: %v", err)
 	}
-	fakeClaude(t, f.runner, noteHead(seenPath))
+	fakeClaude(t, f.engine, noteHead(seenPath))
 	seen := readLines(t, seenPath)
 
-	// When G-1 is retried and the runner runs once more
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	// When G-1 is retried and the engine runs once more
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 
@@ -120,10 +120,10 @@ func TestRunOnce_FailsTheFirstVisitWithGitsReasonAndLeavesNoBranchWhenOriginIsGo
 	if err := os.RemoveAll(originOf(t, f.clone)); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

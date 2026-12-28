@@ -12,7 +12,7 @@ import (
 
 // requiresNothing makes the exit to end of f's implement station require no conditions.
 func requiresNothing(f fixture) {
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{"": {}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{"": {}}
 }
 
 func TestMergePR_MergesAPRNoReviewLookedAtWhenItsExitRequiresNothingAndTheRepoNeedsNoReview(t *testing.T) {
@@ -64,7 +64,7 @@ func movedHeadMerge(t *testing.T) (fixture, *mergeGitHub) {
 	t.Helper()
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false), files: map[string]string{"main": mergesWithoutReview}}
 	f := mergePRFixture(t, gh, "acme/widgets")
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
 	reviewedAt(t, f, "old1")
 	return f, gh
 }

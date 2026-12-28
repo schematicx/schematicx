@@ -22,7 +22,7 @@ func newScheduledFixture(t *testing.T) fixture {
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets", Title: "Sweep stale branches", ScheduledBy: "implement",
 		Station: "implement", CreatedAt: now.Add(-time.Minute),
 	}, nil)
-	f.runner.Definition.Current().Factories[0].Stations[0].StartsOn = factory.StartsOn{
+	f.engine.Definition.Current().Factories[0].Stations[0].StartsOn = factory.StartsOn{
 		Schedule: "@daily", Repos: []string{"acme/widgets"},
 	}
 	return f
@@ -34,12 +34,12 @@ func TestRunOnce_EndsAScheduledItemDoneAtEndWithNoIssueCall(t *testing.T) {
 	// Given a scheduled G-1 at a station with create_subissue, a labeler, a GitHub, and a claude that calls
 	// create_subissue and then finish
 	f := newScheduledFixture(t)
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "create_subissue"}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "create_subissue"}}
 	labels := &fakeLabeler{}
 	gh := newSubIssuesGitHub()
 	labelWith(t, f, labels, gh)
 
-	// When the runner runs it
+	// When the engine runs it
 	answers := createSubissueRun(t, f, subissueArgs("Add the label"))
 
 	// Then its run ended done to end, it is no longer open, create_subissue was refused, and nothing reached GitHub
@@ -67,10 +67,10 @@ func TestRunOnce_KeepsAScheduledItemsStationAndNoIssueOnceItEnds(t *testing.T) {
 
 	// Given a scheduled G-1 and a claude that calls finish
 	f := newScheduledFixture(t)
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs it
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs it
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -89,11 +89,11 @@ func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelO
 
 	// Given a scheduled G-1 in a factory and at a station without a model, and a claude that records how it was run
 	f := newScheduledFixture(t)
-	f.runner.Definition.Current().Factories[0].Model = ""
-	called := recordClaude(t, f.runner)
+	f.engine.Definition.Current().Factories[0].Model = ""
+	called := recordClaude(t, f.engine)
 
-	// When the runner runs it
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs it
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -118,10 +118,10 @@ func TestRunOnce_StoresAScheduledItemsIssueEntryWithItsTitleAndNoLabel(t *testin
 
 	// Given a scheduled G-1 and a claude that calls finish
 	f := newScheduledFixture(t)
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs it
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs it
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -139,10 +139,10 @@ func TestFinish_RefusesAScheduledItemsFinishWithoutASummary(t *testing.T) {
 	// Given a scheduled G-1 and a claude that calls finish without a summary, then finishes properly
 	f := newScheduledFixture(t)
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaudeStream(t, f.runner, "success.jsonl", `finish '{"short":"swept"}' '`+out+"'\nfinish_ok")
+	fakeClaudeStream(t, f.engine, "success.jsonl", `finish '{"short":"swept"}' '`+out+"'\nfinish_ok")
 
-	// When the runner runs it
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs it
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -177,10 +177,10 @@ func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a scheduled G-1 and a claude that runs the case's script, then prints its stream
 			f := newScheduledFixture(t)
-			f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.limit
-			fakeClaudeStream(t, f.runner, tt.stream, tt.script)
+			f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.limit
+			fakeClaudeStream(t, f.engine, tt.stream, tt.script)
 
-			// When the runner runs it
+			// When the engine runs it
 			runOnceWithin(t, f, 5*time.Second)
 
 			// Then the run is failed with the case's reason

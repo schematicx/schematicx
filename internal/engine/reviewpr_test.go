@@ -141,14 +141,14 @@ func reviewPRFixture(t *testing.T, gh *reviewPRGitHub, postsAs string) fixture {
 func withReviewPR(t *testing.T, f fixture, gh *reviewPRGitHub, postsAs string) fixture {
 	t.Helper()
 	t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "read_pr"}, factory.Tool{Name: "review_pr"})
 	station.PostsAs = postsAs
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("main-token")}
-	f.runner.Trust = github.NewTrust("schematicx-bot", nil)
-	f.runner.Posters = map[string]engine.Identity{"altair": &github.Client{
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("main-token")}
+	f.engine.Trust = github.NewTrust("schematicx-bot", nil)
+	f.engine.Posters = map[string]engine.Identity{"altair": &github.Client{
 		BaseURL: server.URL, HTTP: server.Client(),
 		Tokens: github.EnvToken{Name: "ALTAIR_GITHUB_TOKEN", LookupEnv: os.LookupEnv},
 	}}
@@ -163,7 +163,7 @@ func runTools(t *testing.T, f fixture, runID int64) engine.ToolSet {
 	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
-	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	tools, ok, err := f.engine.MCPTools(t.Context(), token)
 	if err != nil || !ok {
 		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
 	}
@@ -387,7 +387,7 @@ func TestReviewPR_IsNotOfferedAtAStationThatDoesNotListIt(t *testing.T) {
 	// Given a run of G-1 at a station listing read_pr but not review_pr
 	gh := &reviewPRGitHub{head: "aaa111"}
 	f := reviewPRFixture(t, gh, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = slices.DeleteFunc(station.Tools, func(tool factory.Tool) bool { return tool.Name == "review_pr" })
 	_, tools := startReviewRun(t, f)
 
@@ -715,15 +715,15 @@ func TestReviewPR_LinksALostReviewByTheLoginItWasPostedAsAfterPostsAsChanged(t *
 	runID, tools := startReviewRun(t, f)
 	readPR(t, tools)
 	call(t, tools, "review_pr", requestChangesArgs)
-	altair, ok := f.runner.Posters["altair"].(*github.Client)
+	altair, ok := f.engine.Posters["altair"].(*github.Client)
 	if !ok {
 		t.Fatal("altair is not a *github.Client")
 	}
-	f.runner.Posters["vega"] = &github.Client{
+	f.engine.Posters["vega"] = &github.Client{
 		BaseURL: altair.BaseURL, HTTP: altair.HTTP,
 		Tokens: github.EnvToken{Name: "VEGA_GITHUB_TOKEN", LookupEnv: os.LookupEnv},
 	}
-	f.runner.Definition.Current().Factories[0].Stations[0].PostsAs = "vega"
+	f.engine.Definition.Current().Factories[0].Stations[0].PostsAs = "vega"
 
 	// When the run, with its tools looked up again, calls review_pr again
 	again := call(t, runTools(t, f, runID), "review_pr", requestChangesArgs)

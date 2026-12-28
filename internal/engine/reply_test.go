@@ -16,19 +16,19 @@ import (
 
 // resumableClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, then runs onResume
 // when called with --resume and asks the person "Which colour?" otherwise, and prints that stream's result line.
-func resumableClaude(t *testing.T, runner *engine.Runner, onResume string) {
+func resumableClaude(t *testing.T, eng *engine.Engine, onResume string) {
 	t.Helper()
-	askingClaude(t, runner, `if [ -n "$resume" ]; then
+	askingClaude(t, eng, `if [ -n "$resume" ]; then
 `+onResume+`
 else
   tool ask_person '{"question":"Which colour?"}'
 fi`)
 }
 
-// parkG1 runs the runner once, so G-1's agent asks the person and its run waits.
+// parkG1 runs the engine once, so G-1's agent asks the person and its run waits.
 func parkG1(t *testing.T, f fixture) {
 	t.Helper()
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
@@ -52,7 +52,7 @@ func TestReply_ResumesTheSessionWithTheEscapedReplyAndItsFinishMovesTheWorkItemO
 	// claude that records its --resume and prompt and calls finish when the prompt holds the person's reply
 	f := newFixture(t, "")
 	withAskPerson(f)
-	stations := &f.runner.Definition.Current().Factories[0].Stations
+	stations := &f.engine.Definition.Current().Factories[0].Stations
 	(*stations)[0].Next = factory.Next{Station: "review"}
 	*stations = append(*stations, factory.Station{
 		Name: "review", Tools: []factory.Tool{{Name: "ask_person"}}, Next: factory.Next{Station: factory.End},
@@ -60,16 +60,16 @@ func TestReply_ResumesTheSessionWithTheEscapedReplyAndItsFinishMovesTheWorkItemO
 	})
 	dir := t.TempDir()
 	resumeFile, promptFile := filepath.Join(dir, "resume"), filepath.Join(dir, "prompt")
-	resumableClaude(t, f.runner, `printf '%s' "$resume" > '`+resumeFile+`'
+	resumableClaude(t, f.engine, `printf '%s' "$resume" > '`+resumeFile+`'
 printf '%s' "$prompt" > '`+promptFile+`'
 case "$prompt" in *"<person_reply>"*) finish_ok ;; esac`)
 	parkG1(t, f)
 
-	// When the person replies to agent implement 1 and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Use <b>blue</b> & bold", nil); err != nil {
+	// When the person replies to agent implement 1 and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Use <b>blue</b> & bold", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -102,11 +102,11 @@ func TestReply_StoresTheReplyButWaitsForAFreeSlotBeforeResuming(t *testing.T) {
 	// Given max_working 1, G-1 waiting for a reply, and G-2 whose claude holds the one slot until released
 	f := newFixture(t, "")
 	withAskPerson(f)
-	f.runner.MaxWorking = 1
+	f.engine.MaxWorking = 1
 	dir := t.TempDir()
 	started, release := filepath.Join(dir, "g2-started"), filepath.Join(dir, "release")
 	resumedAfterRelease := filepath.Join(dir, "resumed-after-release")
-	askingClaude(t, f.runner, `if [ -n "$resume" ]; then
+	askingClaude(t, f.engine, `if [ -n "$resume" ]; then
   [ -e '`+release+`' ] && touch '`+resumedAfterRelease+`'
   finish_ok
 else
@@ -131,13 +131,13 @@ fi`)
 		t.Fatalf("insert work item: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- f.runner.RunOnce(t.Context()) }()
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
 	if err := waitForFile(started); err != nil {
 		t.Fatal(err)
 	}
 
 	// When the person replies to G-1's agent while G-2 holds the slot
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 
@@ -166,14 +166,14 @@ func TestReply_AResumedRunThatAsksAgainWaitsWithTheSecondQuestion(t *testing.T) 
 	// Given G-1 waiting for a reply, and a claude that asks a second question when resumed
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, f.runner, `tool ask_person '{"question":"Which shade of blue?"}'`)
+	resumableClaude(t, f.engine, `tool ask_person '{"question":"Which shade of blue?"}'`)
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -192,7 +192,7 @@ func TestReply_RefusesTheParkedTurnsMCPTokenAfterTheResumeAndAcceptsTheNewOne(t 
 	withAskPerson(f)
 	dir := t.TempDir()
 	oldConfig, oldExit := filepath.Join(dir, "old-config"), filepath.Join(dir, "old-exit")
-	askingClaude(t, f.runner, `if [ -n "$resume" ]; then
+	askingClaude(t, f.engine, `if [ -n "$resume" ]; then
   (mcp_config=$(cat '`+oldConfig+`'); finish_ok)
   echo $? > '`+oldExit+`'
   finish_ok
@@ -202,11 +202,11 @@ else
 fi`)
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -224,13 +224,13 @@ func TestReply_AnswersErrNotWaitingForARunThatIsNotWaiting(t *testing.T) {
 
 	// Given G-1 whose run ended done
 	f := newFixture(t, "")
-	fakeClaude(t, f.runner, "")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, "")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
 	// When the person replies to its agent
-	err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil)
+	err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil)
 
 	// Then it answers ErrNotWaiting and stores no reply entry
 	if !errors.Is(err, engine.ErrNotWaiting) {
@@ -247,11 +247,11 @@ func TestReply_AnswersNotFoundForAnUnknownAgent(t *testing.T) {
 	// Given G-1 waiting for a reply
 	f := newFixture(t, "")
 	withAskPerson(f)
-	resumableClaude(t, f.runner, "finish_ok")
+	resumableClaude(t, f.engine, "finish_ok")
 	parkG1(t, f)
 
 	// When the person replies to agent implement 2, which G-1 has not had
-	err := f.runner.Reply(t.Context(), "G", 1, "implement", 2, "Blue.", nil)
+	err := f.engine.Reply(t.Context(), "G", 1, "implement", 2, "Blue.", nil)
 
 	// Then it answers the store's not-found error
 	if !errors.Is(err, sqlite.ErrNotFound) {

@@ -73,7 +73,7 @@ func reviewGitHub(t *testing.T, f fixture, failures int) string {
 	}
 	gh := &failingGitHub{failures: failures}
 	gh.state, gh.threads, gh.headFile = "open", reviewThreadsAnswer(), headFile
-	f.runner.Pulls = githubClient(t, gh)
+	f.engine.Pulls = githubClient(t, gh)
 	return headFile
 }
 
@@ -95,15 +95,15 @@ func withSpawnedReview(t *testing.T, f fixture) string {
 }
 
 // spawnedReviewClaude makes the build agent spawn a review that runs review, then finish once collected.
-func spawnedReviewClaude(t *testing.T, runner *engine.Runner, review string) {
+func spawnedReviewClaude(t *testing.T, eng *engine.Engine, review string) {
 	t.Helper()
-	spawningClaude(t, runner, `if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`, review)
+	spawningClaude(t, eng, `if [ -n "$resume" ]; then finish_ok; else tool spawn '`+spawnArgs+`'; tool wait '{}'; fi`, review)
 }
 
 // mainLineReviewClaude makes the review agent run review, then finish_ok when resumed.
-func mainLineReviewClaude(t *testing.T, runner *engine.Runner, review string) {
+func mainLineReviewClaude(t *testing.T, eng *engine.Engine, review string) {
 	t.Helper()
-	scriptedClaude(t, runner, review, "finish_ok")
+	scriptedClaude(t, eng, review, "finish_ok")
 }
 
 // movedHeadReview reads the PR, moves its head to def456 and passes, then reads and passes again.
@@ -118,7 +118,7 @@ func movedHeadReview(dir, headFile string) string {
 type reviewPath struct {
 	name  string
 	setUp func(t *testing.T, f fixture) (headFile string)
-	run   func(t *testing.T, runner *engine.Runner, review string)
+	run   func(t *testing.T, eng *engine.Engine, review string)
 }
 
 var reviewPaths = []reviewPath{
@@ -166,10 +166,10 @@ func TestSpawnedReview_StoresThePRHeadWhenItPassesAndNoneOnChanges(t *testing.T)
 			// read_pr while PR #12's head is the review's checkout commit
 			f := newFixture(t, "")
 			withSpawnedReview(t, f)
-			spawnedReviewClaude(t, f.runner, "finish '"+tt.args+"'")
+			spawnedReviewClaude(t, f.engine, "finish '"+tt.args+"'")
 
-			// When the runner runs once
-			runOnce(t, f.runner)
+			// When the engine runs once
+			runOnce(t, f.engine)
 
 			// Then the review's run row holds the case's reviewed head
 			want := tt.want
@@ -200,10 +200,10 @@ func TestMainLineReview_StoresThePRHeadOnAnExitToTheMergeStationAndNoneBackToBui
 			// head is the review's checkout commit
 			f := newFixture(t, "")
 			withMainLineReview(t, f, 0)
-			scriptedClaude(t, f.runner, "finish '"+tt.args+"'", "finish_ok")
+			scriptedClaude(t, f.engine, "finish '"+tt.args+"'", "finish_ok")
 
-			// When the runner runs once
-			runOnce(t, f.runner)
+			// When the engine runs once
+			runOnce(t, f.engine)
 
 			// Then the review's run row holds the case's reviewed head
 			want := tt.want
@@ -230,10 +230,10 @@ func TestMainLineReview_RefusesFinishWhileThePRHeadCannotBeReadAndAcceptsItOnceG
 	}
 	dir := t.TempDir()
 	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
-	scriptedClaude(t, f.runner, "finish '"+passArgs+"' '"+first+"'\nfinish '"+passArgs+"' '"+second+"'", "finish_ok")
+	scriptedClaude(t, f.engine, "finish '"+passArgs+"' '"+first+"'\nfinish '"+passArgs+"' '"+second+"'", "finish_ok")
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the first finish is refused with GitHub's error, the run stayed running for the second, which is accepted,
 	// and the review run stores the head
@@ -255,10 +255,10 @@ func TestReview_StoresTheReadHeadWhenItPassesWithThePRUnchanged(t *testing.T) {
 			path.setUp(t, f)
 			dir := t.TempDir()
 			read, finished := filepath.Join(dir, "read"), filepath.Join(dir, "finish")
-			path.run(t, f.runner, "tool read_pr '{}' '"+read+"'\nfinish '"+passArgs+"' '"+finished+"'")
+			path.run(t, f.engine, "tool read_pr '{}' '"+read+"'\nfinish '"+passArgs+"' '"+finished+"'")
 
-			// When the runner runs once
-			runOnce(t, f.runner)
+			// When the engine runs once
+			runOnce(t, f.engine)
 
 			// Then read_pr names the head, the pass is accepted and the review stores it as its reviewed head
 			head := checkoutCommit(t, f)
@@ -284,10 +284,10 @@ func TestReview_RefusesAPassAfterThePRHeadMovedAndAcceptsItAfterANewReadPR(t *te
 			f := newFixture(t, "")
 			headFile := path.setUp(t, f)
 			dir := t.TempDir()
-			path.run(t, f.runner, movedHeadReview(dir, headFile))
+			path.run(t, f.engine, movedHeadReview(dir, headFile))
 
-			// When the runner runs once
-			runOnce(t, f.runner)
+			// When the engine runs once
+			runOnce(t, f.engine)
 
 			// Then the first pass is refused naming both commits, the second is accepted and stores def456
 			wantAnswer(t, "first finish", filepath.Join(dir, "first"), "cannot pass the review: you read "+
@@ -310,10 +310,10 @@ func TestReview_FinishesWithChangesAfterThePRHeadMovedAndStoresNoReviewedHead(t 
 			f := newFixture(t, "")
 			headFile := path.setUp(t, f)
 			finished := filepath.Join(t.TempDir(), "finish")
-			path.run(t, f.runner, "tool read_pr '{}'\necho def456 > '"+headFile+"'\nfinish '"+changesArgs+"' '"+finished+"'")
+			path.run(t, f.engine, "tool read_pr '{}'\necho def456 > '"+headFile+"'\nfinish '"+changesArgs+"' '"+finished+"'")
 
-			// When the runner runs once
-			runOnce(t, f.runner)
+			// When the engine runs once
+			runOnce(t, f.engine)
 
 			// Then the finish is accepted and the review stores no reviewed head
 			wantAnswer(t, "finish", finished, "")
@@ -343,10 +343,10 @@ func TestReview_RefusesAPassWithoutReadPRAfterThePRHeadMovedPastTheCheckout(t *t
 				f := newFixture(t, "")
 				headFile := path.setUp(t, f)
 				first := filepath.Join(t.TempDir(), "first")
-				path.run(t, f.runner, "echo def456 > '"+headFile+"'\nfinish '"+passArgs+"' '"+first+"'\n"+tt.then)
+				path.run(t, f.engine, "echo def456 > '"+headFile+"'\nfinish '"+passArgs+"' '"+first+"'\n"+tt.then)
 
-				// When the runner runs once
-				runOnce(t, f.runner)
+				// When the engine runs once
+				runOnce(t, f.engine)
 
 				// Then the pass is refused naming both commits, and the review stores only the case's reviewed head
 				wantAnswer(t, "first finish", first, "cannot pass the review: you read "+checkoutCommit(t, f)+
@@ -371,10 +371,10 @@ func TestReview_RefusesAPassWithNeitherACheckoutCommitNorAReadPR(t *testing.T) {
 			})
 			path.setUp(t, f)
 			first := filepath.Join(t.TempDir(), "first")
-			path.run(t, f.runner, "finish '"+passArgs+"' '"+first+"'\nfinish '"+changesArgs+"'")
+			path.run(t, f.engine, "finish '"+passArgs+"' '"+first+"'\nfinish '"+changesArgs+"'")
 
-			// When the runner runs once
-			runOnce(t, f.runner)
+			// When the engine runs once
+			runOnce(t, f.engine)
 
 			// Then the pass is refused asking for read_pr, and the review stores no reviewed head
 			wantAnswer(t, "first finish", first, "cannot pass the review: no commit of pull request #12 is known to "+
@@ -396,26 +396,26 @@ func TestReview_HoldsACodexReviewResumedWithoutAThreadToItsCheckoutCommit(t *tes
 		factory.Station{Name: "merge_pr", Next: to(factory.End), Tools: []factory.Tool{{Name: "merge_pr"}}},
 		station("build", to(factory.End)),
 	)
-	f.runner.Definition.Current().Factories[0].Model = ""
+	f.engine.Definition.Current().Factories[0].Model = ""
 	setPR(t, f, 12)
 	headFile := filepath.Join(t.TempDir(), "head")
 	if err := os.WriteFile(headFile, []byte(checkoutCommit(t, f)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gh := &approvalGitHub{state: "open", threads: reviewThreadsAnswer(), headFile: headFile}
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
 	second := filepath.Join(t.TempDir(), "second")
 	countingCodex(t, `if [ "$n" -eq 1 ]; then finish '`+passArgs+`'; else finish '`+passArgs+`' '`+second+`'; fi
 sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 	gh.mu.Lock()
 	gh.threads = reviewThreadsAnswer(ghComment("alice", "Check the label too."))
 	gh.mu.Unlock()
 
-	// When the waits are checked and the runner runs once
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	// When the waits are checked and the engine runs once
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then the resumed review's pass is accepted for the checkout commit
 	if out := readFile(t, second); strings.Contains(out, "cannot pass") {
@@ -434,7 +434,7 @@ func TestReview_HoldsACodexReviewRepliedToWithoutAThreadToItsCheckoutCommitNotIt
 	f := newFixture(t, "")
 	headFile := withMainLineReview(t, f, 0)
 	codexStation(f, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "read_pr"}, {Name: "ask_person"},
 	}
 	second := filepath.Join(t.TempDir(), "second")
@@ -443,11 +443,11 @@ tool ask_person '{"question":"Which label?"}'; else finish '`+passArgs+`' '`+sec
 sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "review", 1, "Blue", nil); err != nil {
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "review", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then the fresh exec's pass is refused for its checkout commit, which is not the PR's head
 	wantAnswer(t, "second finish", second, "cannot pass the review: you read "+checkoutCommit(t, f)+
@@ -460,14 +460,14 @@ func TestReview_HoldsACodexReviewRemindedWithoutAThreadToItsCheckoutCommitNotIts
 	f := newFixture(t, "")
 	headFile := withMainLineReview(t, f, 0)
 	codexStation(f, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "read_pr"}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "read_pr"}}
 	second := filepath.Join(t.TempDir(), "second")
 	countingCodex(t, `if [ "$n" -eq 1 ]; then echo def456 > '`+headFile+`'; tool read_pr '{}'
 else finish '`+passArgs+`' '`+second+`'; fi
 sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'`)
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the fresh exec's pass is refused for its checkout commit, which is not the PR's head
 	wantAnswer(t, "second finish", second, "cannot pass the review: you read "+checkoutCommit(t, f)+
@@ -485,10 +485,10 @@ func TestReview_AcceptsAPassFromTheCheckoutAloneOnAResumedReturnVisit(t *testing
 	withStations(t, f, review, station("build", to("review")))
 	reviewGitHub(t, f, 0)
 	passed := filepath.Join(t.TempDir(), "pass")
-	starts := recordedClaude(t, f.runner, finishWith("changes"), "finish_ok", "finish '"+passArgs+"' '"+passed+"'")
+	starts := recordedClaude(t, f.engine, finishWith("changes"), "finish_ok", "finish '"+passArgs+"' '"+passed+"'")
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second review resumed its session and its pass is accepted on the commit it checked out
 	if got := starts(); len(got) < 3 || got[2].resume != recordedSession {

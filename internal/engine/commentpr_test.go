@@ -67,11 +67,11 @@ func (g *commentPRGitHub) posted() []string {
 func commentPRFixture(t *testing.T, gh *commentPRGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "comment_pr"})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
 	return f
 }
 
@@ -79,8 +79,8 @@ func commentPRFixture(t *testing.T, gh *commentPRGitHub) fixture {
 func commentPRRun(t *testing.T, f fixture, args string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "answer")
-	fakeClaude(t, f.runner, "tool comment_pr '"+args+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, "tool comment_pr '"+args+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -277,7 +277,7 @@ func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt
 	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
-	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	tools, ok, err := f.engine.MCPTools(t.Context(), token)
 	if err != nil || !ok {
 		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
 	}

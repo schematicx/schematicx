@@ -31,9 +31,9 @@ func (fakeTickets) SetState(context.Context, string, ticket.StateChange) error {
 	return ticket.ErrUnsupported
 }
 
-// failFirstClaudeRecording sets the runner's claude to one that fails its first call and finishes every later one, and returns
+// failFirstClaudeRecording sets the engine's claude to one that fails its first call and finishes every later one, and returns
 // the file each call writes its prompt to.
-func failFirstClaudeRecording(t *testing.T, runner *engine.Runner) (promptFile string) {
+func failFirstClaudeRecording(t *testing.T, eng *engine.Engine) (promptFile string) {
 	t.Helper()
 	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {
@@ -45,25 +45,25 @@ func failFirstClaudeRecording(t *testing.T, runner *engine.Runner) (promptFile s
 		"printf '%s' \"$prompt\" > '" + promptFile + "'\n" +
 		"if [ \"$(wc -l < '" + calls + "')\" -eq 1 ]; then echo 'first call fails' >&2; exit 1; fi\n" +
 		"finish_ok\ncat '" + stream + "'\n"
-	runner.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
-	fakeclaude.WriteExecutable(t, runner.ClaudeCommand, script)
+	eng.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	fakeclaude.WriteExecutable(t, eng.ClaudeCommand, script)
 	return promptFile
 }
 
-// newFailedRunServer serves gizmo's G-1, whose first run has failed, through a runner whose claude records its prompt.
-func newFailedRunServer(t *testing.T) (c oauthClient, runner *engine.Runner, promptFile string) {
+// newFailedRunServer serves gizmo's G-1, whose first run has failed, through an engine whose claude records its prompt.
+func newFailedRunServer(t *testing.T) (c oauthClient, eng *engine.Engine, promptFile string) {
 	t.Helper()
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 		{Key: "gizmo", Name: "Gizmo", Letter: "G"},
 	}})
 	f := newServerWith(t, workItems)
-	runner, _ = newStreamRunner(t, f)
-	promptFile = failFirstClaudeRecording(t, runner)
-	if err := runner.RunOnce(t.Context()); err != nil {
+	eng, _ = newStreamEngine(t, f)
+	promptFile = failFirstClaudeRecording(t, eng)
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
-	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, runner, promptFile
+	return oauthClient{t: t, f: f, session: sessionCookie(t, f.server)}, eng, promptFile
 }
 
 func historyOfG1(t *testing.T, f fixture) []factory.HistoryEntry {
@@ -115,16 +115,16 @@ func TestRetryTool_GivesTheNoteToTheNextRunsAgent(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 whose run failed, and a connection given retry
-	c, runner, promptFile := newFailedRunServer(t)
+	c, eng, promptFile := newFailedRunServer(t)
 	token := c.connectWith([]string{"retry"})
 
-	// When it retries G-1 with a note and the runner starts the new run
+	// When it retries G-1 with a note and the engine starts the new run
 	result := c.callWith(token, "retry",
 		`{"ref":"G-1","note":"Rebase onto main first.","reason":"PR #307 is merged"}`)
 	if result.IsError {
 		t.Fatalf("retry = error %q", result.Content[0].Text)
 	}
-	if err := runner.RunOnce(t.Context()); err != nil {
+	if err := eng.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second RunOnce: %v", err)
 	}
 
@@ -171,7 +171,7 @@ func TestWriteTools_RefuseACallWithoutAReasonAndRecordNothing(t *testing.T) {
 			// Given G-1 whose run failed, its issue edited on GitHub, and a connection given retry and refresh_issue
 			c := newOAuthServer(t)
 			failActivityRun(t, c.f, "G", start)
-			c.f.runner.Tickets = fakeTickets{tk: factory.Ticket{Title: "Label the save button", Text: "Use Save."}}
+			c.f.engine.Tickets = fakeTickets{tk: factory.Ticket{Title: "Label the save button", Text: "Use Save."}}
 			token := c.connectWith([]string{"retry", "refresh_issue"})
 			tool, _, _ := strings.Cut(name, " ")
 
@@ -201,7 +201,7 @@ func TestRefreshIssueTool_StoresTheEditedIssueTextAndRecordsIt(t *testing.T) {
 
 	// Given G-1 whose issue was edited on GitHub, and a connection named "My laptop" given refresh_issue
 	c := newOAuthServer(t)
-	c.f.runner.Tickets = fakeTickets{tk: factory.Ticket{Title: "Label the save button", Text: "Use Save."}}
+	c.f.engine.Tickets = fakeTickets{tk: factory.Ticket{Title: "Label the save button", Text: "Use Save."}}
 	token := c.connectWith([]string{"refresh_issue"})
 
 	// When it refreshes G-1's issue
@@ -238,7 +238,7 @@ func TestRefreshIssueTool_AnswersAToolErrorWhenGitHubFailsAndRecordsNothing(t *t
 
 	// Given G-1 and a GitHub that fails, and a connection given refresh_issue
 	c := newOAuthServer(t)
-	c.f.runner.Tickets = fakeTickets{err: errors.New("GitHub answered 502")}
+	c.f.engine.Tickets = fakeTickets{err: errors.New("GitHub answered 502")}
 	token := c.connectWith([]string{"refresh_issue"})
 
 	// When it refreshes G-1's issue

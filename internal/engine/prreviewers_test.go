@@ -230,11 +230,11 @@ type loginOnly struct {
 
 func (l loginOnly) IdentityLogin(context.Context) string { return l.login }
 
-func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *testing.T) {
+func TestEngineReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *testing.T) {
 	t.Parallel()
 
-	// Given a runner whose identity vega's login cannot be found yet, and altair's can, written vega first
-	runner := &engine.Runner{
+	// Given an engine whose identity vega's login cannot be found yet, and altair's can, written vega first
+	eng := &engine.Engine{
 		Remote: gitremote.Git{},
 		Posters: map[string]engine.Identity{
 			"vega": loginOnly{}, "altair": loginOnly{login: "schematicx-altair[bot]"},
@@ -245,8 +245,8 @@ func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *t
 		{Login: "bob"}, {Login: "schematicx-vega[bot]", IsBot: true}, {Login: "schematicx-altair[bot]", IsBot: true},
 	}}
 
-	// When the runner works out the PR's reviewers
-	got := runner.ReviewersOf(context.Background(), pr, nil)
+	// When the engine works out the PR's reviewers
+	got := eng.ReviewersOf(context.Background(), pr, nil)
 
 	// Then altair is an agent, vega's login an app by its login, and bob still a person
 	want := []factory.PullRequestReview{
@@ -259,11 +259,11 @@ func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *t
 	}
 }
 
-func TestRunnerReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
+func TestEngineReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
 	t.Parallel()
 
-	// Given a runner whose identities and outside reviewers are written against alphabetical order
-	runner := &engine.Runner{
+	// Given an engine whose identities and outside reviewers are written against alphabetical order
+	eng := &engine.Engine{
 		Remote: gitremote.Git{},
 		Posters: map[string]engine.Identity{
 			"vega": loginOnly{login: "schematicx-vega[bot]"}, "altair": loginOnly{login: "schematicx-altair[bot]"},
@@ -279,8 +279,8 @@ func TestRunnerReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
 		{Login: "schematicx-vega[bot]", IsBot: true},
 	}}
 
-	// When the runner works out the PR's reviewers
-	got := runner.ReviewersOf(context.Background(), pr, nil)
+	// When the engine works out the PR's reviewers
+	got := eng.ReviewersOf(context.Background(), pr, nil)
 
 	// Then they are in the written order
 	var names []string

@@ -19,9 +19,9 @@ func skippingOnGitHub(t *testing.T, f fixture, when factory.Requires, gh *mergeG
 	if withPR {
 		setPR(t, f, 5)
 	}
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
-	f.runner.Trust = github.NewTrust("factory-bot", []string{coderabbitLogin})
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{coderabbitLogin})
 }
 
 // ranReview is G-1's runs when review ran after build.
@@ -74,11 +74,11 @@ func TestFinish_RunsAStationSkippedOnGitHubConditionsWhenGitHubCannotSayTheyHold
 			// does not show to hold, and agents that finish
 			f := newFixture(t, "")
 			skippingOnGitHub(t, f, tt.when, tt.gh, tt.withPR)
-			f.runner.Trust = github.NewTrust(tt.login, []string{coderabbitLogin})
-			starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+			f.engine.Trust = github.NewTrust(tt.login, []string{coderabbitLogin})
+			starts := scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -118,10 +118,10 @@ func TestFinish_SkipsAStationOnGitHubConditionsThatHold(t *testing.T) {
 			// on GitHub, and agents that finish
 			f := newFixture(t, "")
 			skippingOnGitHub(t, f, tt.when, tt.gh, true)
-			starts := scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+			starts := scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -159,11 +159,11 @@ func TestFinish_SkipsAStationOnAPersonsApprovalOnlyWhenItIsOfTheHead(t *testing.
 				pull: mergePull(branch, "open", false), reviews: []map[string]any{ghReview("alice", "APPROVED", tt.commit)},
 			}
 			skippingOnGitHub(t, f, factory.Requires{Approved: []string{factory.PersonApprover}}, gh, true)
-			f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
-			scriptedClaude(t, f.runner, "finish_ok", "finish_ok", "finish_ok")
+			f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
+			scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 

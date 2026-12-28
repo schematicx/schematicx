@@ -65,8 +65,8 @@ func TestRunOnce_ResumesACodexThreadWithTheFinishReminderAndEndsDoneWhenItCallsF
 	starts := countingCodex(t, `[ "$n" -gt 1 ] && finish_ok
 `+codexStream(t))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -95,8 +95,8 @@ func TestRunOnce_StoresTheSumOfBothCodexTurnsUsageWhenTheAgentGetsAReminder(t *t
 	countingCodex(t, `[ "$n" -gt 1 ] && finish_ok
 `+codexStream(t))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -118,8 +118,8 @@ func TestRunOnce_FailsACodexRunWhoseReminderTurnAlsoSkipsFinish(t *testing.T) {
 	codexStation(f, "")
 	starts := countingCodex(t, codexStream(t))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -145,11 +145,11 @@ if [ "$n" -eq 1 ]; then tool ask_person '{"question":"Which colour?"}'; else fin
 sed -n '$p' '`+stream+`'`)
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -180,11 +180,11 @@ func TestReply_RunsAFreshCodexExecWithTheReplyWhenTheRunHasNoThread(t *testing.T
 sed -n '$p' '`+stream+`'`)
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -210,13 +210,13 @@ func TestSpawn_RunsASpawnAtACodexStationOnCodex(t *testing.T) {
 	// spawns a review and finishes, and a codex that finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.Definition.Current().Factories[0].Model = ""
-	f.runner.Definition.Current().Factories[0].Stations[1].Provider = factory.ProviderCodex
-	fakeClaudeStream(t, f.runner, "success.jsonl", "tool spawn '"+spawnArgs+"'\nfinish_ok")
+	f.engine.Definition.Current().Factories[0].Model = ""
+	f.engine.Definition.Current().Factories[0].Stations[1].Provider = factory.ProviderCodex
+	fakeClaudeStream(t, f.engine, "success.jsonl", "tool spawn '"+spawnArgs+"'\nfinish_ok")
 	starts := countingCodex(t, "finish '"+approvedArgs+"'\n"+codexStream(t))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -243,9 +243,9 @@ func TestWait_ResumesACodexSpawnersThreadWithTheSpawnResults(t *testing.T) {
 	// and waits, then finishes when resumed, and a review agent that finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.Definition.Current().Factories[0].Model = ""
-	for i := range f.runner.Definition.Current().Factories[0].Stations {
-		f.runner.Definition.Current().Factories[0].Stations[i].Provider = factory.ProviderCodex
+	f.engine.Definition.Current().Factories[0].Model = ""
+	for i := range f.engine.Definition.Current().Factories[0].Stations {
+		f.engine.Definition.Current().Factories[0].Stations[i].Provider = factory.ProviderCodex
 	}
 	starts := countingCodex(t, `case "$prompt" in
 *'<spawn_message>'*) finish '`+approvedArgs+`' ;;
@@ -253,8 +253,8 @@ func TestWait_ResumesACodexSpawnersThreadWithTheSpawnResults(t *testing.T) {
 esac
 `+codexStream(t))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -288,11 +288,11 @@ if [ "$n" -eq 1 ]; then tool ask_person '{"question":"Which colour?"}'; else fin
 sed -n '$p' '`+stream+`'`)
 	parkG1(t, f)
 
-	// When the person replies and the runner runs once
-	if err := f.runner.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -307,9 +307,9 @@ func TestWait_AddsTheWokenCodexSpawnersCacheReadToItsEarlierTurns(t *testing.T) 
 	// reading 24448 cached input tokens
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.runner.Definition.Current().Factories[0].Model = ""
-	for i := range f.runner.Definition.Current().Factories[0].Stations {
-		f.runner.Definition.Current().Factories[0].Stations[i].Provider = factory.ProviderCodex
+	f.engine.Definition.Current().Factories[0].Model = ""
+	for i := range f.engine.Definition.Current().Factories[0].Stations {
+		f.engine.Definition.Current().Factories[0].Stations[i].Provider = factory.ProviderCodex
 	}
 	countingCodex(t, `case "$prompt" in
 *'<spawn_message>'*) finish '`+approvedArgs+`' ;;
@@ -317,8 +317,8 @@ func TestWait_AddsTheWokenCodexSpawnersCacheReadToItsEarlierTurns(t *testing.T) 
 esac
 `+codexStream(t))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -337,8 +337,8 @@ func TestRunOnce_RunsAFreshCodexExecWithThePromptAndTheReminderWhenTheTurnNamedN
 	starts := countingCodex(t, `[ "$n" -gt 1 ] && finish_ok
 sed -n '$p' '`+stream+`'`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -366,18 +366,18 @@ func TestRetry_ResumesTheFailedCodexRunsThreadWithTheNormalPrompt(t *testing.T) 
 	codexStation(f, "")
 	starts := countingCodex(t, `[ "$n" -gt 2 ] && finish_ok
 `+codexStream(t))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunFailed {
 		t.Fatalf("run = %+v, want failed", r)
 	}
 
-	// When the person retries the work item and the runner runs once
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	// When the person retries the work item and the engine runs once
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -408,15 +408,15 @@ func TestRetry_ResumesTheCarriedThreadWithTheReminderWhenTheRetrysTurnNamesNone(
 3) sed -n '$p' '`+stream+`' ;;
 *) finish_ok; cat '`+stream+`' ;;
 esac`)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// When the person retries the work item and the runner runs once
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	// When the person retries the work item and the engine runs once
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

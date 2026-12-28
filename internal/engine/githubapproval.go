@@ -37,7 +37,7 @@ type missingApproval struct {
 
 // githubApprovers are the names of approved that approve on GitHub rather than through review_pr: the outside
 // reviewers config.yaml names, and person.
-func (r *Runner) githubApprovers(approved []string) []string {
+func (r *Engine) githubApprovers(approved []string) []string {
 	var names []string
 	for _, name := range approved {
 		if _, outside := r.OutsideReviewers[name]; outside || name == factory.PersonApprover {
@@ -49,11 +49,11 @@ func (r *Runner) githubApprovers(approved []string) []string {
 
 // personApproves reports whether a review by login is a person's: a login trust lets start work, which is no
 // identity's, that is no outside reviewer's either. The token's own login is the caller's to leave out.
-func (r *Runner) personApproves(trust *github.Trust) func(login string) bool {
+func (r *Engine) personApproves(trust *github.Trust) func(login string) bool {
 	return func(login string) bool { return trust.MayStart(login) && !r.isOutsideReviewer(login) }
 }
 
-func (r *Runner) isOutsideReviewer(login string) bool {
+func (r *Engine) isOutsideReviewer(login string) bool {
 	for _, l := range r.OutsideReviewers {
 		if strings.EqualFold(l, login) {
 			return true
@@ -66,7 +66,7 @@ func (r *Runner) isOutsideReviewer(login string) bool {
 // latest verdict, on any commit, and person by the latest verdicts of the logins trust lets start work but the token's
 // own and the outside reviewers', where only an approval of the head counts. It returns the names that have not
 // approved, with what their reviews say instead, and those that requested changes on the head, each in names' order.
-func (r *Runner) judgeApprovals(reviews []github.Review, headSHA string, names []string, trust *github.Trust) (
+func (r *Engine) judgeApprovals(reviews []github.Review, headSHA string, names []string, trust *github.Trust) (
 	missing []missingApproval, changed []string,
 ) {
 	for _, name := range names {
@@ -144,18 +144,18 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 	}
 	var trust *github.Trust
 	if slices.Contains(names, factory.PersonApprover) {
-		if s.runner.Trust != nil {
-			trust = s.runner.Trust.Resolved(s.githubCtx(ctx))
+		if s.engine.Trust != nil {
+			trust = s.engine.Trust.Resolved(s.githubCtx(ctx))
 		}
 		if trust.TokenLogin() == "" {
 			return nil, nil, &unknownTokenLoginError{what: "a person's approval cannot be told apart from the factory's own"}
 		}
 	}
-	reviews, err := s.runner.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, pr.number)
+	reviews, err := s.engine.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, pr.number)
 	if err != nil {
 		return nil, nil, &githubUnreadError{what: fmt.Sprintf("the reviews of pull request #%d", pr.number), err: err}
 	}
-	missingNames, changedNames := s.runner.judgeApprovals(reviews, pr.head, names, trust)
+	missingNames, changedNames := s.engine.judgeApprovals(reviews, pr.head, names, trust)
 	for _, name := range changedNames {
 		changed = append(changed, fmt.Sprintf("- %s requested changes on pull request #%d's head %s", approverName(name),
 			pr.number, pr.head))
@@ -178,7 +178,7 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 // base, which no approval, failed read or unknown login hides, every one of them is in, or one requested changes on
 // pr's head. An exit that no longer requires any ends it too, so its agent decides again. Unknown mergeability and a
 // failed read are not over.
-func (r *Runner) approvalsOver(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
+func (r *Engine) approvalsOver(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
 	// GitHub will not merge a conflicting PR, so no approval can help the hold.
 	if hasConflicts(pr) {
 		return r.event(factory.EventConflict, w), true

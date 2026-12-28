@@ -27,7 +27,7 @@ const asksCodeRabbitAgain = mergesAfterApproval +
 
 const codeRabbitBot = "coderabbitai[bot]"
 
-// testClock is a clock a test sets, read by the runner as its Now.
+// testClock is a clock a test sets, read by the engine as its Now.
 type testClock struct {
 	mu sync.Mutex
 	at time.Time
@@ -46,19 +46,19 @@ func (c *testClock) set(at time.Time) {
 }
 
 // heldForReview is G-1 held at implement for a person's approval of PR #5 since now, in a repo whose repo.yaml is
-// repoYAML, with the runner reading clock.
+// repoYAML, with the engine reading clock.
 func heldForReview(t *testing.T, repoYAML string) (fixture, *mergeGitHub, *testClock) {
 	t.Helper()
 	f, gh := mergeApprovalFixture(t, repoYAML, nil, "")
 	clock := &testClock{at: now}
-	f.runner.Now = clock.now
+	f.engine.Now = clock.now
 	if answer := mergeRunOnce(t, f); answer.Content[0].Text != approvalHold {
 		t.Fatalf("merge_pr answered %+v, want the hold for approval", answer)
 	}
 	return f, gh, clock
 }
 
-func checkWaitsAt(t *testing.T, r *engine.Runner, clock *testClock, at time.Time) {
+func checkWaitsAt(t *testing.T, r *engine.Engine, clock *testClock, at time.Time) {
 	t.Helper()
 	clock.set(at)
 	checkWaits(t, r)
@@ -71,10 +71,10 @@ func TestCheckWaits_PostsTheReviewRequestOnceTheIntervalHasPassedSinceTheHoldBeg
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
 
 	// When the waits are checked a second before the hour is up, then at the hour, then at the hour again
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour-time.Second))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour-time.Second))
 	before := gh.commentsPosted()
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// Then nothing was posted before the hour, and the request was posted verbatim once at it
 	if len(before) != 0 {
@@ -90,12 +90,12 @@ func TestCheckWaits_PostsTheReviewRequestAgainOnlyAfterAnotherInterval(t *testin
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, asked once at the hour
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// When the waits are checked a second before another hour is up, then at it
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour-time.Second))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour-time.Second))
 	before := len(gh.commentsPosted())
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 
 	// Then the second request came only at the second hour
 	if before != 1 {
@@ -117,7 +117,7 @@ func TestCheckWaits_PostsNoReviewRequestOnceTheHoldGotItsTries(t *testing.T) {
 
 	// When the waits are checked at the first, second and third hour
 	for hour := 1; hour <= 3; hour++ {
-		checkWaitsAt(t, f.runner, clock, now.Add(time.Duration(hour)*time.Hour))
+		checkWaitsAt(t, f.engine, clock, now.Add(time.Duration(hour)*time.Hour))
 	}
 
 	// Then exactly two requests were posted
@@ -142,8 +142,8 @@ func TestCheckWaits_AsksAgainOnALaterHoldOfTheSameRunOnlyAnIntervalAfterItBegan(
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, then its wait
 	// settled at two and a half hours into another station held for a person's approval
 	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 	moved := now.Add(2*time.Hour + 30*time.Minute)
 	event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: moved.Format(time.RFC3339)},
 		moved)
@@ -156,9 +156,9 @@ func TestCheckWaits_AsksAgainOnALaterHoldOfTheSameRunOnlyAnIntervalAfterItBegan(
 	}
 
 	// When the waits are checked a second before an hour after the move, then at it
-	checkWaitsAt(t, f.runner, clock, moved.Add(time.Hour-time.Second))
+	checkWaitsAt(t, f.engine, clock, moved.Add(time.Hour-time.Second))
 	before := len(gh.commentsPosted())
-	checkWaitsAt(t, f.runner, clock, moved.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, moved.Add(time.Hour))
 
 	// Then the later hold got its first request only an hour after it began
 	if before != 2 {
@@ -175,12 +175,12 @@ func TestCheckWaits_RecordsTheVerdictOnTheHeadOnceTheHoldGotItsTries(t *testing.
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, and then
 	// CodeRabbit's approval of head abc
 	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 	gh.setReviews(ghReview(codeRabbitBot, "APPROVED", "abc"))
 
 	// When the waits are checked another hour later
-	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(3*time.Hour))
 
 	// Then the hold is recorded as reviewed, so its reviewer is not silent
 	runID := heldRunID(t, f)
@@ -199,12 +199,12 @@ func TestCheckWaits_LeavesTheReviewerSilentWithoutAVerdictOnTheHead(t *testing.T
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, and CodeRabbit's
 	// approval of an older commit
 	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 	gh.setReviews(ghReview(codeRabbitBot, "APPROVED", "old1"))
 
 	// When the waits are checked another hour later
-	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(3*time.Hour))
 
 	// Then CodeRabbit, as repo.yaml names it, is silent on the hold
 	runID := heldRunID(t, f)
@@ -223,16 +223,16 @@ func TestCheckWaits_MakesTheReviewerSilentAgainOnANewHeadAfterAVerdictOnTheOldOn
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, CodeRabbit's
 	// approval of head abc seen, and then a push of head def
 	f, gh, clock := heldForReview(t, asksCodeRabbitTwice)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 	gh.setReviews(ghReview(codeRabbitBot, "APPROVED", "abc"))
-	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(3*time.Hour))
 	pull := mergePull(branch, "open", false)
 	pull["head"] = map[string]any{"sha": "def", "ref": branch}
 	gh.setPull(pull)
 
 	// When the waits are checked another hour later
-	checkWaitsAt(t, f.runner, clock, now.Add(4*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(4*time.Hour))
 
 	// Then CodeRabbit is silent on the hold again, and no request is posted past the two tries
 	runID := heldRunID(t, f)
@@ -260,12 +260,12 @@ func TestCheckWaits_MakesTheReviewerSilentOnceTriesAreLoweredToTheRequestsPosted
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, six tries, posted at the first and second
 	// hour, and then repo.yaml lowered to two tries
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 	gh.setRepoYAML(asksCodeRabbitTwice)
 
 	// When the waits are checked another hour later
-	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(3*time.Hour))
 
 	// Then no third request is posted and CodeRabbit is silent on the hold
 	if got := len(gh.commentsPosted()); got != 2 {
@@ -287,9 +287,9 @@ func TestCheckWaits_AsksAgainOnAnApprovedHoldWhoseWayOnIsAtItsMaxVisits(t *testi
 	// Given G-1 held since now at implement for a person's approval, leading to review, which has reached its
 	// max_visits, in a repo asking CodeRabbit again every hour, and alice's approval of head abc
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
-	for i, st := range f.runner.Definition.Current().Factories[0].Stations {
+	for i, st := range f.engine.Definition.Current().Factories[0].Stations {
 		if st.Name == "review" {
-			f.runner.Definition.Current().Factories[0].Stations[i].MaxVisits = 1
+			f.engine.Definition.Current().Factories[0].Stations[i].MaxVisits = 1
 		}
 	}
 	event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventApproved, PR: 5, At: now.Format(time.RFC3339)},
@@ -304,7 +304,7 @@ func TestCheckWaits_AsksAgainOnAnApprovedHoldWhoseWayOnIsAtItsMaxVisits(t *testi
 	gh.setReviews(ghReview("alice", "APPROVED", "abc"))
 
 	// When the waits are checked an hour later
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// Then G-1 is still held at implement and CodeRabbit was asked again
 	if d := detail(t, f.store); d.Item.Station != "implement" || d.WaitFor != factory.WaitPersonApproval {
@@ -325,7 +325,7 @@ func TestCheckWaits_PostsNoReviewRequestOnceTheReviewerGaveAVerdictOnTheHead(t *
 			gh.setReviews(ghReview(codeRabbitBot, "COMMENTED", "old1"), ghReview(codeRabbitBot, state, "abc"))
 
 			// When the waits are checked once the hour is up
-			checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+			checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 			// Then no request is posted
 			if got := gh.commentsPosted(); len(got) != 0 {
@@ -343,7 +343,7 @@ func TestCheckWaits_PostsTheReviewRequestWhenTheReviewersVerdictIsOnAnOlderCommi
 	gh.setReviews(ghReview(codeRabbitBot, "APPROVED", "old1"))
 
 	// When the waits are checked once the hour is up
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// Then the request is posted
 	if diff := cmp.Diff([]string{"@coderabbitai review"}, gh.commentsPosted()); diff != "" {
@@ -358,7 +358,7 @@ func TestCheckWaits_PostsNoReviewRequestWhenRepoYAMLNamesNone(t *testing.T) {
 	f, gh, clock := heldForReview(t, mergesAfterApproval)
 
 	// When the waits are checked once a day is up
-	checkWaitsAt(t, f.runner, clock, now.Add(24*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(24*time.Hour))
 
 	// Then no comment is posted
 	if got := gh.commentsPosted(); len(got) != 0 {
@@ -376,7 +376,7 @@ func TestCheckWaits_PostsNoReviewRequestWhenRepoYAMLIsMissing(t *testing.T) {
 	gh.mu.Unlock()
 
 	// When the waits are checked once a day is up
-	checkWaitsAt(t, f.runner, clock, now.Add(24*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(24*time.Hour))
 
 	// Then no comment is posted
 	if got := gh.commentsPosted(); len(got) != 0 {
@@ -384,18 +384,18 @@ func TestCheckWaits_PostsNoReviewRequestWhenRepoYAMLIsMissing(t *testing.T) {
 	}
 }
 
-// restartedOnNewStore is a new runner on a newly opened store of f's database, as a restart makes, reading clock.
-func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *engine.Runner {
+// restartedOnNewStore is a new engine on a newly opened store of f's database, as a restart makes, reading clock.
+func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *engine.Engine {
 	t.Helper()
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	r := &engine.Runner{
-		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: clock.now, Pulls: f.runner.Pulls,
-		Trust: f.runner.Trust, MayMerge: f.runner.MayMerge,
+	r := &engine.Engine{
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: clock.now, Pulls: f.engine.Pulls,
+		Trust: f.engine.Trust, MayMerge: f.engine.MayMerge,
 		Remote: gitremote.Git{},
 	}
 	if err := r.Recover(t.Context()); err != nil {
@@ -404,14 +404,14 @@ func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *engine.Runn
 	return r
 }
 
-func TestCheckWaits_ARestartedRunnerPostsNoReviewRequestBeforeTheIntervalSinceTheHoldBegan(t *testing.T) {
+func TestCheckWaits_ARestartedEnginePostsNoReviewRequestBeforeTheIntervalSinceTheHoldBegan(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, and the server restarted
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
 	restarted := restartedOnNewStore(t, f, clock)
 
-	// When the restarted runner checks the waits a second before the hour is up
+	// When the restarted engine checks the waits a second before the hour is up
 	checkWaitsAt(t, restarted, clock, now.Add(time.Hour-time.Second))
 
 	// Then no comment is posted
@@ -420,15 +420,15 @@ func TestCheckWaits_ARestartedRunnerPostsNoReviewRequestBeforeTheIntervalSinceTh
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainBeforeTheIntervalSinceTheRecordedOne(t *testing.T) {
+func TestCheckWaits_ARestartedEngineDoesNotPostAReviewRequestAgainBeforeTheIntervalSinceTheRecordedOne(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, asked at the hour, then a restart
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 	restarted := restartedOnNewStore(t, f, clock)
 
-	// When the restarted runner checks the waits a second before another hour is up
+	// When the restarted engine checks the waits a second before another hour is up
 	checkWaitsAt(t, restarted, clock, now.Add(2*time.Hour-time.Second))
 
 	// Then only the request from before the restart was posted
@@ -437,16 +437,16 @@ func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainBeforeTheInter
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerDoesNotPostAReviewRequestAgainAFractionOfASecondBeforeTheInterval(t *testing.T) {
+func TestCheckWaits_ARestartedEngineDoesNotPostAReviewRequestAgainAFractionOfASecondBeforeTheInterval(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, asked at 900ms past the hour, then a
 	// restart
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour+900*time.Millisecond))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour+900*time.Millisecond))
 	restarted := restartedOnNewStore(t, f, clock)
 
-	// When the restarted runner checks the waits at 100ms past the next hour, 800ms short of the interval
+	// When the restarted engine checks the waits at 100ms past the next hour, 800ms short of the interval
 	checkWaitsAt(t, restarted, clock, now.Add(2*time.Hour+100*time.Millisecond))
 
 	// Then only the request from before the restart was posted
@@ -504,8 +504,9 @@ type heldItem struct {
 	heldAt time.Time
 }
 
-// heldInRepos is a runner reading clock, set at now, over a store holding a work item for a person's approval per item,
-// G-1 for the first and G-2, G-3… for the next, with GitHub as reviewPulls. It returns the held runs' ids in order.
+// heldInRepos is an engine reading clock, set at now, over a store holding a work item for a person's approval
+// per item, G-1 for the first and G-2, G-3… for the next, with GitHub as reviewPulls. It returns the held runs' ids
+// in order.
 func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testClock, []int64) {
 	t.Helper()
 	first := items[0]
@@ -519,7 +520,7 @@ func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testC
 	}, nil)
 	pulls := &reviewPulls{}
 	clock := &testClock{at: now}
-	f.runner.Pulls, f.runner.Now, f.runner.Trust = pulls, clock.now, nil
+	f.engine.Pulls, f.engine.Now, f.engine.Trust = pulls, clock.now, nil
 	runIDs := make([]int64, len(items))
 	for i, item := range items {
 		number := 1
@@ -584,11 +585,11 @@ func TestCheckWaits_PostsTheRequestsOfOneRepoOneIntervalApartOldestHoldFirst(t *
 	)
 
 	// When the waits are checked at two hours, a second before three, and at three
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 	first := pulls.posted()
-	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour-time.Second))
+	checkWaitsAt(t, f.engine, clock, now.Add(3*time.Hour-time.Second))
 	before := pulls.posted()
-	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(3*time.Hour))
 
 	// Then the older hold G-2 was asked for first, alone, and G-1 only an hour later
 	if diff := cmp.Diff([]string{"acme/widgets#6"}, first); diff != "" {
@@ -614,7 +615,7 @@ func TestCheckWaits_PostsNoReviewRequestOnAPRThatConflictsWithItsBase(t *testing
 	}
 
 	// When the waits are checked once the hour has passed
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// Then no comment was posted and no request recorded
 	if got := pulls.posted(); len(got) != 0 {
@@ -642,7 +643,7 @@ func TestCheckWaits_GivesThePassesRequestToTheNextHoldWhenTheOlderOnesPRConflict
 	pulls.prs = map[int]github.PullRequest{5: {Number: 5, State: "open", HeadSHA: "abc", Mergeable: &conflicting}}
 
 	// When the waits are checked once at two hours
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 
 	// Then the request was posted on G-2's PR
 	if diff := cmp.Diff([]string{"acme/widgets#6"}, pulls.posted()); diff != "" {
@@ -658,7 +659,7 @@ func TestCheckWaits_PostsTheReviewRequestOnAPROfUnknownMergeability(t *testing.T
 	pulls.prs = map[int]github.PullRequest{5: {Number: 5, State: "open", HeadSHA: "abc", MergeableState: "unknown"}}
 
 	// When the waits are checked once the hour has passed
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// Then the request was posted on its PR
 	if diff := cmp.Diff([]string{"acme/widgets#5"}, pulls.posted()); diff != "" {
@@ -676,7 +677,7 @@ func TestCheckWaits_BreaksATieInHoldTimeByTheWorkItem(t *testing.T) {
 	)
 
 	// When the waits are checked at the hour
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// Then only G-1 is asked for
 	if diff := cmp.Diff([]string{"acme/widgets#5"}, pulls.posted()); diff != "" {
@@ -694,7 +695,7 @@ func TestCheckWaits_PostsTheRequestsOfTwoReposInOnePass(t *testing.T) {
 	)
 
 	// When the waits are checked at the hour
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 
 	// Then both are asked for
 	if diff := cmp.Diff([]string{"acme/gadgets#6", "acme/widgets#5"}, pulls.posted()); diff != "" {
@@ -710,7 +711,7 @@ func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *t
 		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
 		heldItem{repo: "acme/widgets", pr: 6, heldAt: now.Add(time.Minute)},
 	)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 	settled, err := factory.NewEntry(factory.KindEvent, factory.EventData{
 		Event: factory.EventApproved, PR: 5,
 		At: now.Add(90 * time.Minute).Format(time.RFC3339),
@@ -724,9 +725,9 @@ func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *t
 	}
 
 	// When the waits are checked a second before two hours, then at two hours
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour-time.Second))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour-time.Second))
 	before := pulls.posted()
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 
 	// Then G-2 was asked for only an hour after G-1's request
 	if diff := cmp.Diff([]string{"acme/widgets#5"}, before); diff != "" {
@@ -737,7 +738,7 @@ func TestCheckWaits_ARequestOnAnEndedHoldStillDelaysTheNextRequestInTheRepo(t *t
 	}
 }
 
-func TestCheckWaits_ARestartedRunnerKeepsTheRepoSpacing(t *testing.T) {
+func TestCheckWaits_ARestartedEngineKeepsTheRepoSpacing(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 and G-2 held since now in one repo asking again every hour, G-1 asked for at the hour, then a restart
@@ -745,10 +746,10 @@ func TestCheckWaits_ARestartedRunnerKeepsTheRepoSpacing(t *testing.T) {
 		heldItem{repo: "acme/widgets", pr: 5, heldAt: now},
 		heldItem{repo: "acme/widgets", pr: 6, heldAt: now.Add(time.Minute)},
 	)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
 	restarted := restartedOnNewStore(t, f, clock)
 
-	// When the restarted runner checks the waits a second before two hours
+	// When the restarted engine checks the waits a second before two hours
 	checkWaitsAt(t, restarted, clock, now.Add(2*time.Hour-time.Second))
 
 	// Then only G-1's request from before the restart was posted
@@ -776,15 +777,15 @@ func TestCheckWaits_TellsTheListWhenAnIntervalHasPassedSinceTheLastTry(t *testin
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, two tries, both posted, a pass half an
 	// hour after the second, and a subscriber to the list
 	f, _, clock := heldForReview(t, asksCodeRabbitTwice)
-	checkWaitsAt(t, f.runner, clock, now.Add(time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour+30*time.Minute))
-	f.runner.Events = &engine.Events{}
-	ch, unsubscribe := f.runner.Events.SubscribeAll()
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour+30*time.Minute))
+	f.engine.Events = &engine.Events{}
+	ch, unsubscribe := f.engine.Events.SubscribeAll()
 	defer unsubscribe()
 
 	// When the waits are checked an hour after the second try
-	checkWaitsAt(t, f.runner, clock, now.Add(3*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(3*time.Hour))
 
 	// Then the list is told that G-1 changed, as it now waits for a person
 	if diff := cmp.Diff([]string{"G-1"}, listChanges(ch)); diff != "" {
@@ -797,17 +798,17 @@ func TestCheckWaits_PostsNoReviewRequestWhilePausedAndPostsTheOneDueAfterResume(
 
 	// Given G-1 held since now, in a repo asking CodeRabbit again every hour, and the factory paused
 	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
-	if err := f.runner.Pause(t.Context(), now, "ops", "updating"); err != nil {
+	if err := f.engine.Pause(t.Context(), now, "ops", "updating"); err != nil {
 		t.Fatal(err)
 	}
 
 	// When the waits are checked at two hours while paused, then the factory resumes and they are checked again
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 	whilePaused := gh.commentsPosted()
-	if _, err := f.runner.Resume(t.Context(), now.Add(2*time.Hour), "ops", "updated"); err != nil {
+	if _, err := f.engine.Resume(t.Context(), now.Add(2*time.Hour), "ops", "updated"); err != nil {
 		t.Fatal(err)
 	}
-	checkWaitsAt(t, f.runner, clock, now.Add(2*time.Hour))
+	checkWaitsAt(t, f.engine, clock, now.Add(2*time.Hour))
 
 	// Then nothing was posted during the pause, and the request that came due was posted once after resume
 	if len(whilePaused) != 0 {
@@ -828,11 +829,11 @@ func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesDuringThePass(t *testin
 	// When the factory is paused while the pass reads the held PR
 	pulls.onPullRequest = func() {
 		pulls.onPullRequest = nil
-		if err := f.runner.Pause(t.Context(), now.Add(2*time.Hour), "ops", "updating"); err != nil {
+		if err := f.engine.Pause(t.Context(), now.Add(2*time.Hour), "ops", "updating"); err != nil {
 			t.Error(err)
 		}
 	}
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then no request was posted
 	if got := pulls.posted(); len(got) != 0 {
@@ -854,11 +855,11 @@ func TestCheckWaits_PostsNoReviewRequestWhenThePauseComesWhileTheRequestReadsThe
 		if reads != 2 {
 			return
 		}
-		if err := f.runner.Pause(t.Context(), now.Add(2*time.Hour), "ops", "updating"); err != nil {
+		if err := f.engine.Pause(t.Context(), now.Add(2*time.Hour), "ops", "updating"); err != nil {
 			t.Error(err)
 		}
 	}
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then no request was posted
 	if got := pulls.posted(); len(got) != 0 {

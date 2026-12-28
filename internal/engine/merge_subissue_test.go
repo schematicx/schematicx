@@ -41,9 +41,9 @@ func mergeArgs(n int, branch string) string {
 // mergeClaude puts a claude first on PATH. Build, started fresh, spawns an implement agent and waits; resumed, it calls
 // merge_subissue once per args, answer i in dir/merge-i, and finishes. Implement runs implement in its worktree and
 // finishes.
-func mergeClaude(t *testing.T, runner *engine.Runner, dir, implement string, args ...string) {
+func mergeClaude(t *testing.T, eng *engine.Engine, dir, implement string, args ...string) {
 	t.Helper()
-	spawningClaude(t, runner, `if [ -z "$resume" ]; then
+	spawningClaude(t, eng, `if [ -z "$resume" ]; then
 tool spawn '`+implementSpawnArgs+`'
 tool wait '{}'
 else
@@ -85,10 +85,10 @@ func TestMergeSubissue_CommitsTheSpawnsLeftoverWorkAndMergesItsBranchWithoutFast
 	// and an implement agent that ends leaving label.txt uncommitted
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label"))
 	dir := t.TempDir()
-	mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -132,8 +132,8 @@ func TestMergeSubissue_RefusesABranchNoSpawnOfTheAgentHas(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "merge")
 
 	// When the build agent merges that branch for #8
-	fakeClaude(t, f.runner, "tool merge_subissue '"+mergeArgs(8, other)+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, "tool merge_subissue '"+mergeArgs(8, other)+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -165,7 +165,7 @@ func TestMergeSubissue_RefusesTheBranchOfASpawnStillRunning(t *testing.T) {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
 	out := filepath.Join(dir, "merge")
-	spawningClaude(t, f.runner, `if [ -z "$resume" ]; then
+	spawningClaude(t, f.engine, `if [ -z "$resume" ]; then
 tool spawn '`+implementSpawnArgs+`'
 tool merge_subissue '`+mergeArgs(8, implementBranch)+`' '`+out+`'
 echo go > '`+proceed+`'
@@ -174,8 +174,8 @@ else
 finish_ok
 fi`, "cat '"+proceed+"' > /dev/null\necho Save > label.txt\nfinish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -201,10 +201,10 @@ func TestMergeSubissue_AnswersAMergedSubIssueMergedAgainAsMergedWithoutASecondCo
 	// Given issue #7 with open sub-issue #8, a build agent that merges its implement spawn's branch for #8 twice
 	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
 	dir := t.TempDir()
-	mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(8, implementBranch), mergeArgs(8, implementBranch))
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch), mergeArgs(8, implementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -233,7 +233,7 @@ func TestMergeSubissue_AbortsAConflictingMergeLeavingTheWorktreeAsItWas(t *testi
 	}
 	resumed := "echo Store > label.txt\ngit add label.txt\ngit commit --quiet -m store\necho note > notes.txt\n" +
 		state("before")
-	spawningClaude(t, f.runner, `if [ -z "$resume" ]; then
+	spawningClaude(t, f.engine, `if [ -z "$resume" ]; then
 tool spawn '`+implementSpawnArgs+`'
 tool wait '{}'
 else
@@ -243,8 +243,8 @@ tool merge_subissue '`+mergeArgs(8, implementBranch)+`' '`+filepath.Join(dir, "m
 finish_ok
 fi`, "echo Save > label.txt\nfinish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -283,8 +283,8 @@ func TestMergeSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "merge")
 
 	// When the agent merges #8
-	fakeClaude(t, f.runner, "tool merge_subissue '"+mergeArgs(8, implementBranch)+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, "tool merge_subissue '"+mergeArgs(8, implementBranch)+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -304,10 +304,10 @@ func TestMergeSubissue_RefusesASkippedSubIssueWithoutMergingOrLabelling(t *testi
 	gh.subs[0]["state"] = "closed"
 	f, labels := mergeFixture(t, gh)
 	dir := t.TempDir()
-	mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -331,10 +331,10 @@ func TestMergeSubissue_RefusesABranchAlreadyMergedForAnotherSubIssue(t *testing.
 	// #8, then the same branch for #9
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
 	dir := t.TempDir()
-	mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(8, implementBranch), mergeArgs(9, implementBranch))
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch), mergeArgs(9, implementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -363,11 +363,11 @@ func TestMergeSubissue_KeepsTheSpawnsUncommittedWorkWhenGitCannotReadItsCheckout
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label"))
 	dir := t.TempDir()
 	checkout := filepath.Join(dir, "checkout")
-	mergeClaude(t, f.runner, dir, "echo Save > label.txt\npwd > '"+checkout+"'\necho broken > \"$(git rev-parse --git-dir)/index\"",
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt\npwd > '"+checkout+"'\necho broken > \"$(git rev-parse --git-dir)/index\"",
 		mergeArgs(8, implementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -398,9 +398,9 @@ func subissueSpawnArgs(n int) string {
 // twoSpawnsClaude puts a claude first on PATH. Build, started fresh, spawns implement for #8, then for #9, and waits;
 // resumed, it calls merge_subissue once per args, answer i in dir/merge-i, and finishes. Implement writes
 // built-<n>.txt for the sub-issue its message names, so the two branches never conflict, and finishes.
-func twoSpawnsClaude(t *testing.T, runner *engine.Runner, dir string, args ...string) {
+func twoSpawnsClaude(t *testing.T, eng *engine.Engine, dir string, args ...string) {
 	t.Helper()
-	spawningClaude(t, runner, `if [ -z "$resume" ]; then
+	spawningClaude(t, eng, `if [ -z "$resume" ]; then
 tool spawn '`+subissueSpawnArgs(8)+`'
 tool spawn '`+subissueSpawnArgs(9)+`'
 tool wait '{}'
@@ -423,11 +423,11 @@ func TestMergeSubissue_RefusesASpawnsBranchUnderAnotherSubIssuesNumberLeavingAll
 	// branch as #9
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
 	dir := t.TempDir()
-	twoSpawnsClaude(t, f.runner, dir, mergeArgs(9, implementBranch))
+	twoSpawnsClaude(t, f.engine, dir, mergeArgs(9, implementBranch))
 	start := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "HEAD"))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -455,10 +455,10 @@ func TestMergeSubissue_RefusesASpawnsBranchUnderAnotherSubIssuesNumberThatIsAlre
 	// for each, merges #9's branch as #9, then #8's branch as #9
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
 	dir := t.TempDir()
-	twoSpawnsClaude(t, f.runner, dir, mergeArgs(9, secondImplementBranch), mergeArgs(9, implementBranch))
+	twoSpawnsClaude(t, f.engine, dir, mergeArgs(9, secondImplementBranch), mergeArgs(9, implementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -488,7 +488,7 @@ func TestMergeSubissue_RefusesARunningSpawnsBranchUnderAnotherSubIssuesNumberTha
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
 	second := filepath.Join(dir, "second")
-	spawningClaude(t, f.runner, `if [ -z "$resume" ]; then
+	spawningClaude(t, f.engine, `if [ -z "$resume" ]; then
 tool spawn '`+subissueSpawnArgs(9)+`'
 tool wait '{}'
 elif [ ! -e '`+second+`' ]; then
@@ -506,8 +506,8 @@ fi`, `case "$prompt" in
 esac
 finish_ok`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -530,11 +530,11 @@ func TestMergeSubissue_MergesEachSpawnByItsOwnNumberAfterARefusedMismatch(t *tes
 	// branch as #9, then #8's as #8 and #9's as #9
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
 	dir := t.TempDir()
-	twoSpawnsClaude(t, f.runner, dir,
+	twoSpawnsClaude(t, f.engine, dir,
 		mergeArgs(9, implementBranch), mergeArgs(8, implementBranch), mergeArgs(9, secondImplementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -566,11 +566,11 @@ func TestMergeSubissue_HonoursTheSubIssueASpawnWasMadeForAfterARestart(t *testin
 	t.Parallel()
 
 	// Given issue #7 with open sub-issues #8 and #9, a build agent that spawned implement for each, waited and then
-	// asked the person, and a restarted runner; resumed by the reply, the agent merges #8's branch as #9, then as #8
+	// asked the person, and a restarted engine; resumed by the reply, the agent merges #8's branch as #9, then as #8
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
 	withAskPerson(f)
 	dir := t.TempDir()
-	spawningClaude(t, f.runner, `case "$prompt" in
+	spawningClaude(t, f.engine, `case "$prompt" in
 *'Merge them.'*)
 tool merge_subissue '`+mergeArgs(9, implementBranch)+`' '`+filepath.Join(dir, "merge-0")+`'
 tool merge_subissue '`+mergeArgs(8, implementBranch)+`' '`+filepath.Join(dir, "merge-1")+`'
@@ -582,13 +582,13 @@ tool spawn '`+subissueSpawnArgs(9)+`'
 tool wait '{}' ;;
 esac`, implementBySubissue)
 	parkG1(t, f)
-	restarted := restartedRunner(t, f)
-	restarted.Tickets, restarted.Labels = f.runner.Tickets, f.runner.Labels
+	restarted := restartedEngine(t, f)
+	restarted.Tickets, restarted.Labels = f.engine.Tickets, f.engine.Labels
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	// When the person replies through the restarted runner and it runs once
+	// When the person replies through the restarted engine and it runs once
 	if err := restarted.Reply(t.Context(), "G", 1, "build", 1, "Merge them.", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
@@ -617,10 +617,10 @@ func TestMergeSubissue_MergesASpawnMadeWithoutASubissueUnderTheNumberGiven(t *te
 	// merges its branch for #9
 	f, labels := mergeFixture(t, newSubIssuesGitHub("Add the label", "Style the button"))
 	dir := t.TempDir()
-	mergeClaude(t, f.runner, dir, "echo Save > label.txt", mergeArgs(9, implementBranch))
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(9, implementBranch))
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

@@ -18,7 +18,7 @@ import (
 )
 
 // liveDefinition is a definition folder on disk whose factory gizmo has implement and review, read by one holder that
-// f's runner and a poller share. The holder logs into logs.
+// f's engine and a poller share. The holder logs into logs.
 type liveDefinition struct {
 	dir    string
 	logs   *bytes.Buffer
@@ -46,7 +46,7 @@ func newLiveDefinition(t *testing.T, f fixture, implementNext string) liveDefini
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
-	f.runner.Definition = holder
+	f.engine.Definition = holder
 	live.poller = &workitem.Poller{
 		Tracker: noIssues{}, Store: f.store, Definition: holder, Repos: []string{"acme/widgets"},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now },
@@ -76,11 +76,11 @@ func TestRunOnce_KeepsThePreviousDefinitionWhenTheChangedOneHasProblems(t *testi
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, factory.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: missing\n---\nAt station implement.\n")
-	scriptedClaude(t, f.runner, "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok")
 
-	// When a poll pass runs and then the runner runs once
+	// When a poll pass runs and then the engine runs once
 	live.pollOnce(t)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -103,11 +103,11 @@ func TestRunOnce_MovesOnTheRouteChangedOnDiskAfterOnePollPass(t *testing.T) {
 	f := newFixture(t, "")
 	live := newLiveDefinition(t, f, factory.End)
 	live.write(t, "stations/implement.md", "---\nstarts_on: { label: ready }\nnext: review\n---\nAt station implement.\n")
-	scriptedClaude(t, f.runner, "finish_ok", "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-	// When a poll pass runs and then the same runner runs once
+	// When a poll pass runs and then the same engine runs once
 	live.pollOnce(t)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -132,11 +132,11 @@ func TestRunOnce_FailsAWorkItemAtAStationRemovedFromTheDefinition(t *testing.T) 
 	if err := os.Remove(filepath.Join(live.dir, "factories", "gizmo", "stations", "review.md")); err != nil {
 		t.Fatal(err)
 	}
-	scriptedClaude(t, f.runner, "finish_ok")
+	scriptedClaude(t, f.engine, "finish_ok")
 
-	// When a poll pass runs and then the runner runs once
+	// When a poll pass runs and then the engine runs once
 	live.pollOnce(t)
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

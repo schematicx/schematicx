@@ -11,7 +11,7 @@ import (
 
 // onProvider makes station name of f's factory run on provider, read-only.
 func onProvider(f fixture, name, provider string) {
-	fac := &f.runner.Definition.Current().Factories[0]
+	fac := &f.engine.Definition.Current().Factories[0]
 	fac.Model = ""
 	for i := range fac.Stations {
 		if fac.Stations[i].Name == name {
@@ -50,8 +50,8 @@ func TestRunOnce_AReturnVisitToACodexResumeStationResumesItsThreadWithTheHandoff
 	onProvider(f, "review", factory.ProviderCodex)
 	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build resumes the first build's thread with the handoff and finish section on stdin, without
 	// build's prompt
@@ -83,8 +83,8 @@ func TestRunOnce_AReturnVisitWhoseCodexThreadIsGoneRunsAFreshExecWithTheFullProm
 	starts := countingCodex(t, codexScripts(t, "finish_ok", finishWith("changes"), refusesThread("finish_ok"),
 		refusesThread("finish_ok"), finishWith("pass")))
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build ends done after a fresh exec with the full prompt, and its history holds the fallback event
 	calls := starts()
@@ -117,16 +117,16 @@ func TestRunOnce_AReturnVisitToAStationNowOnCodexStartsAFreshExecWhenItsEarlierV
 	// build then moved to codex before the review was retried and sent G-1 back
 	f := newFixture(t, "")
 	buildAndReview(t, f, "resume")
-	recordedClaude(t, f.runner, "finish_ok", "exit 1", finishWith("changes"), finishWith("pass"))
+	recordedClaude(t, f.engine, "finish_ok", "exit 1", finishWith("changes"), finishWith("pass"))
 	starts := countingCodex(t, "finish_ok\n"+codexStream(t))
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 	onProvider(f, "build", factory.ProviderCodex)
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
-	// When the runner runs once more
-	runOnce(t, f.runner)
+	// When the engine runs once more
+	runOnce(t, f.engine)
 
 	// Then the second build ran a fresh codex exec with the full prompt
 	calls := starts()
@@ -150,15 +150,15 @@ func TestRunOnce_AReturnVisitToAStationNowOnClaudeStartsFreshWhenItsEarlierVisit
 	buildAndReview(t, f, "resume")
 	onProvider(f, "build", factory.ProviderCodex)
 	countingCodex(t, "finish_ok\n"+codexStream(t))
-	starts := recordedClaude(t, f.runner, "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
-	runOnce(t, f.runner)
+	starts := recordedClaude(t, f.engine, "exit 1", finishWith("changes"), "finish_ok", finishWith("pass"))
+	runOnce(t, f.engine)
 	onProvider(f, "build", factory.ProviderClaude)
-	if err := f.runner.Retry(t.Context(), "G", 1, "", nil); err != nil {
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
 		t.Fatalf("Retry: %v", err)
 	}
 
-	// When the runner runs once more
-	runOnce(t, f.runner)
+	// When the engine runs once more
+	runOnce(t, f.engine)
 
 	// Then the second build's claude got no --resume and the full prompt
 	got := starts()
@@ -185,8 +185,8 @@ func TestRunOnce_AReturnVisitToACodexResumeStationGetsTheStationsCurrentPromptOn
 	onProvider(f, "review", factory.ProviderCodex)
 	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build resumes the thread with the current prompt on stdin, saying it replaces the earlier one
 	calls := starts()
@@ -212,8 +212,8 @@ func TestRunOnce_AReturnVisitToACodexResumeStationLeavesTheStationPromptOutWhenI
 	onProvider(f, "review", factory.ProviderCodex)
 	starts := countingCodex(t, codexScripts(t, sentBackOnce()...))
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build resumes the thread without the station's prompt on stdin
 	calls := starts()
@@ -243,12 +243,12 @@ sed -n '$p' '`+testdataPath(t, "codex/success.jsonl")+`'
 exit 0`,
 		"finish_ok", finishWith("changes"), "finish_ok", finishWith("pass")))
 	parkG1(t, f)
-	if err := f.runner.Reply(t.Context(), "G", 1, "build", 1, "Blue", nil); err != nil {
+	if err := f.engine.Reply(t.Context(), "G", 1, "build", 1, "Blue", nil); err != nil {
 		t.Fatalf("Reply: %v", err)
 	}
 
-	// When the runner runs once
-	runOnce(t, f.runner)
+	// When the engine runs once
+	runOnce(t, f.engine)
 
 	// Then the second build resumes the thread the reply's exec began, with the station's prompt on stdin
 	calls := starts()

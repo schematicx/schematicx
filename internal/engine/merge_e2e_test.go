@@ -22,9 +22,9 @@ func mergeLineFixture(t *testing.T, reviewHead string) (fixture, *mergeGitHub, *
 		checkRuns: [][]map[string]any{{checkRun("build", "completed", "success")}},
 	}
 	f := newFixture(t, "")
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice"})
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.MayMerge = []string{"acme/widgets"}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice"})
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.MayMerge = []string{"acme/widgets"}
 	withStations(t, f,
 		reviewStation("merge", "review"),
 		factory.Station{
@@ -40,10 +40,10 @@ func mergeLineFixture(t *testing.T, reviewHead string) (fixture, *mergeGitHub, *
 // reviewThenMerge runs G-1's review, which reads PR #5 and passes, then its merge agent, which calls merge_pr.
 func reviewThenMerge(t *testing.T, f fixture, gh *mergeGitHub) {
 	t.Helper()
-	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok")
-	runOnce(t, f.runner)
+	scriptedClaude(t, f.engine, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok")
+	runOnce(t, f.engine)
 	gh.setPull(mergePull(branch, "open", false))
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 }
 
 func TestMergeStation_MergesTheReviewedHeadAndClosesOutTheWorkItem(t *testing.T) {
@@ -75,16 +75,16 @@ func TestMergeStation_MergesAHeadPushedAfterTheReviewOnceAPersonApprovesIt(t *te
 
 	// Given G-1 at review with PR #5 at an earlier head old, and a person's approval and green checks at abc
 	f, gh, subs, labels := mergeLineFixture(t, "old")
-	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok",
+	scriptedClaude(t, f.engine, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'\nfinish_ok",
 		"tool merge_pr '{}'\nfinish_ok")
 
 	// When the review agent passes old, merge is held for an approval at old, and the PR's head then moves to abc
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 	gh.setPull(mergePull(branch, "open", false))
-	if err := f.runner.CheckWaits(t.Context()); err != nil {
+	if err := f.engine.CheckWaits(t.Context()); err != nil {
 		t.Fatalf("CheckWaits: %v", err)
 	}
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
 
 	// Then PR #5 was squash-merged pinned to abc, G-1 is done at end, and #7 and #8 are closed
 	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
@@ -108,9 +108,9 @@ func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *tes
 		},
 	}
 	f := newFixture(t, "")
-	f.runner.Pulls = githubClient(t, gh)
-	f.runner.MayMerge = []string{"acme/widgets"}
-	f.runner.Trust = github.NewTrust("factory-bot", nil)
+	f.engine.Pulls = githubClient(t, gh)
+	f.engine.MayMerge = []string{"acme/widgets"}
+	f.engine.Trust = github.NewTrust("factory-bot", nil)
 	withStations(t, f,
 		reviewStation("merge", "build"),
 		factory.Station{
@@ -123,15 +123,15 @@ func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *tes
 		factory.Station{Name: "build", Next: to("review")},
 	)
 	setPR(t, f, 5)
-	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'",
+	scriptedClaude(t, f.engine, "tool read_pr '{}'\nfinish '"+passArgs+"'", "tool merge_pr '{}'",
 		"tool merge_pr '{}'\n"+finishWith("check_failed"))
 
-	// When the review agent passes, the merge agent's merge_pr finds the check running, the runner checks the waits
+	// When the review agent passes, the merge agent's merge_pr finds the check running, the engine checks the waits
 	// once it failed, and the next merge agent's merge_pr is refused for it and finishes with check_failed
-	runOnce(t, f.runner)
-	runOnce(t, f.runner)
-	checkWaits(t, f.runner)
-	runOnce(t, f.runner)
+	runOnce(t, f.engine)
+	runOnce(t, f.engine)
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
 
 	// Then G-1 was held at merge with no agent, came back to merge under a second agent, and went on to build with
 	// nothing merged

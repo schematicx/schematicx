@@ -26,7 +26,7 @@ const (
 	rpcInvalidParams  = -32602
 )
 
-// MCPTools finds the MCP tools of a running run by its token; *engine.Runner is one.
+// MCPTools finds the MCP tools of a running run by its token; *engine.Engine is one.
 type MCPTools interface {
 	// MCPTools answers false when no running run has token.
 	MCPTools(ctx context.Context, token string) (engine.ToolSet, bool, error)

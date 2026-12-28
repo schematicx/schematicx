@@ -77,7 +77,7 @@ func TestFactoryStatus_CountsEachFactorysWorkItemsByState(t *testing.T) {
 		item("w", "implement", &factory.Run{Status: factory.RunFailed}, ""),
 		item("X", "implement", &factory.Run{Status: factory.RunFailed}, ""),
 	}
-	tools := oversight.New(items, def, nil, &engine.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(items, def, nil, &engine.Engine{}, time.Now).For("My laptop", []string{"factory_status"})
 
 	// When calling factory_status
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
@@ -167,7 +167,7 @@ var gizmo = definition.Fixed(factory.Definition{Factories: []factory.Factory{
 
 func callFactoryStatus(t *testing.T, s *sqlite.Store) []oversight.FactoryStatus {
 	t.Helper()
-	tools := oversight.New(s, gizmo, nil, &engine.Runner{}, time.Now).For("My laptop", []string{"factory_status"})
+	tools := oversight.New(s, gizmo, nil, &engine.Engine{}, time.Now).For("My laptop", []string{"factory_status"})
 	result, err := tools.Call(t.Context(), "factory_status", json.RawMessage(`{}`))
 	if err != nil || result.IsError {
 		t.Fatalf("factory_status = %+v, %v", result, err)

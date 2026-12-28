@@ -348,14 +348,14 @@ func mergeConditions() map[string]*factory.Requires {
 // with mayMerge as the server's may_merge.
 func withMergePR(t *testing.T, f fixture, gh *mergeGitHub, mayMerge ...string) fixture {
 	t.Helper()
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "merge_pr"})
 	station.Next.Requires = mergeConditions()
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.MayMerge = mayMerge
-	f.runner.Trust = github.NewTrust("factory-bot", nil)
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	f.engine.MayMerge = mayMerge
+	f.engine.Trust = github.NewTrust("factory-bot", nil)
 	return f
 }
 
@@ -381,7 +381,7 @@ func callMergePR(t *testing.T, f fixture, prNumber int, args string) engine.Tool
 	if err := f.store.SetRunMCPTokenHash(t.Context(), runID, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
-	tools, ok, err := f.runner.MCPTools(t.Context(), token)
+	tools, ok, err := f.engine.MCPTools(t.Context(), token)
 	if err != nil || !ok {
 		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
 	}
@@ -591,8 +591,8 @@ func mergeRunOnce(t *testing.T, f fixture) toolAnswer {
 	t.Helper()
 	setPR(t, f, 5)
 	out := filepath.Join(t.TempDir(), "answer.json")
-	scriptedClaude(t, f.runner, "tool merge_pr '{}' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	scriptedClaude(t, f.engine, "tool merge_pr '{}' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -651,8 +651,8 @@ func TestCheckWaits_MovesAPRHeldForRepoYAMLToEndOnceAPersonMergesIt(t *testing.T
 	mergeRunOnce(t, f)
 	gh.setPull(mergePull(branch, "closed", true))
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 waits no longer, its run is done and its last entry is the merged event
 	d := detail(t, f.store)
@@ -716,7 +716,7 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 				changed: []map[string]string{{"filename": ".factory/repo.yaml"}},
 			}
 			f := mergePRFixture(t, gh, "acme/widgets")
-			fac := &f.runner.Definition.Current().Factories[0]
+			fac := &f.engine.Definition.Current().Factories[0]
 			fac.Stations[0].Next = factory.Next{Outcomes: tt.outcomes}
 			fac.Stations = append(fac.Stations,
 				factory.Station{Name: "verify", Prompt: "Verify.", Next: to(factory.End)},
@@ -727,7 +727,7 @@ func TestMergePR_HoldsAPRThatChangesRepoYAMLAtAStationWhoseOneOutcomeLeadsElsewh
 			answer := mergeRunOnce(t, f)
 			d := detail(t, f.store)
 			gh.setPull(mergePull(branch, "closed", true))
-			checkWaits(t, f.runner)
+			checkWaits(t, f.engine)
 
 			// Then the run was held for pr_merged toward the expected station, and the merge moved G-1 there
 			if !answer.IsError || answer.Content[0].Text != repoYAMLHold {
@@ -817,7 +817,7 @@ func TestMergePR_TellsTheSubscribersOfEveryWorkItemThatTheWorkItemChanged(t *tes
 
 	// Given the work item's PR #5, already merged, and a watch on every work item
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "closed", true)}, "acme/widgets")
-	changes := watchChanges(f.runner)
+	changes := watchChanges(f.engine)
 
 	// When the agent calls merge_pr, which records the PR's title and size
 	callMergePR(t, f, 5, "{}")
@@ -838,10 +838,10 @@ func TestCheckWaits_TellsTheSubscribersOfEveryWorkItemThatAHeldWorkItemsPRChange
 	}
 	f := mergePRFixture(t, gh, "acme/widgets")
 	mergeRunOnce(t, f)
-	changes := watchChanges(f.runner)
+	changes := watchChanges(f.engine)
 
-	// When the runner checks the waits, reading PR #5 still open
-	checkWaits(t, f.runner)
+	// When the engine checks the waits, reading PR #5 still open
+	checkWaits(t, f.engine)
 
 	// Then G-1 was told as changed once, for its PR's title and size
 	if diff := cmp.Diff([]string{"G-1"}, changes()); diff != "" {

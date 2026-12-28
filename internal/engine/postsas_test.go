@@ -76,13 +76,13 @@ func postsAsFixture(t *testing.T, gh *authGitHub, postsAs string) fixture {
 	t.Helper()
 	t.Setenv("ALTAIR_GITHUB_TOKEN", "altair-token")
 	f := newFixture(t, "")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "comment_pr"})
 	station.PostsAs = postsAs
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("main-token")}
-	f.runner.Posters = map[string]engine.Identity{"altair": &github.Client{
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("main-token")}
+	f.engine.Posters = map[string]engine.Identity{"altair": &github.Client{
 		BaseURL: server.URL, HTTP: server.Client(),
 		Tokens: github.EnvToken{Name: "ALTAIR_GITHUB_TOKEN", LookupEnv: os.LookupEnv},
 	}}
@@ -93,16 +93,16 @@ func TestCommentPR_PostsWithTheTokenOfTheIdentityTheStationPostsAs(t *testing.T)
 	// Given a station posting as altair whose claude commits, opens the PR and then comments on it
 	gh := &authGitHub{}
 	f := postsAsFixture(t, gh, "altair")
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "open_pr"})
 	dir := t.TempDir()
 	head, prOut, commentOut := filepath.Join(dir, "head"), filepath.Join(dir, "pr"), filepath.Join(dir, "comment")
-	fakeClaudeStream(t, f.runner, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
+	fakeClaudeStream(t, f.engine, "success.jsonl", commitScript(head)+"\ntool open_pr '{}' '"+prOut+"'\n"+
 		"tool comment_pr '"+textArgs(t, "@coderabbitai review")+"' '"+commentOut+"'\n"+
 		"finish '{\"summary\":\"Opened the PR.\",\"short\":\"pr opened\"}' '"+filepath.Join(dir, "finish")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -161,7 +161,7 @@ func TestCommentPR_RefusesWhenTheIdentityTheStationPostsAsIsNotSetUp(t *testing.
 
 func TestCommentPR_KeepsATokenCommandsTokensOutOfTheHistoryAndLog(t *testing.T) {
 	// Given a station posting as altair, whose token_command prints a new token at each run, a GitHub that refuses the
-	// first comment, and a runner logging at debug level
+	// first comment, and an engine logging at debug level
 	gh := &authGitHub{refuseComments: 1}
 	f := postsAsFixture(t, gh, "altair")
 	dir := t.TempDir()
@@ -170,11 +170,11 @@ func TestCommentPR_KeepsATokenCommandsTokensOutOfTheHistoryAndLog(t *testing.T) 
 	fakeclaude.WriteExecutable(t, script, body)
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	f.runner.Posters["altair"] = &github.Client{
+	f.engine.Posters["altair"] = &github.Client{
 		BaseURL: server.URL, HTTP: server.Client(), Tokens: &github.CommandToken{Argv: []string{script}},
 	}
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	setPR(t, f, 12)
 
 	// When the agent calls comment_pr
@@ -205,7 +205,7 @@ func TestCommentPR_RefusesToPostAsAnIdentityBeforeTheIdentitiesLoginsAreChecked(
 	// Given a station posting as altair whose PR #12 is open, while the identities' logins are not yet checked
 	gh := &authGitHub{}
 	f := postsAsFixture(t, gh, "altair")
-	f.runner.PostersChecked = func() bool { return false }
+	f.engine.PostersChecked = func() bool { return false }
 	setPR(t, f, 12)
 
 	// When the agent calls comment_pr

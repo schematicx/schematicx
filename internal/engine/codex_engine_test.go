@@ -28,11 +28,11 @@ type codexCall struct {
 
 // codexStation makes the fixture's one station a read-only codex station with model, "" for none.
 func codexStation(f fixture, model string) {
-	station := &f.runner.Definition.Current().Factories[0].Stations[0]
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Provider = factory.ProviderCodex
 	station.Tools = []factory.Tool{{Name: "Read"}}
 	station.Model = model
-	f.runner.Definition.Current().Factories[0].Model = ""
+	f.engine.Definition.Current().Factories[0].Model = ""
 }
 
 // fakeCodex puts a codex first on PATH that records how it was run, then runs script; it returns the recording.
@@ -61,10 +61,10 @@ func fakeCodex(t *testing.T, script string) func() codexCall {
 }
 
 // claudeCalls puts a claude first on PATH that only counts its calls in the returned file.
-func claudeCalls(t *testing.T, runner *engine.Runner) string {
+func claudeCalls(t *testing.T, eng *engine.Engine) string {
 	t.Helper()
 	calls := filepath.Join(t.TempDir(), "calls")
-	fakeClaudeScript(t, runner, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	fakeClaudeScript(t, eng, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
 	return calls
 }
 
@@ -100,8 +100,8 @@ func TestRunOnce_RunsACodexStationReadOnlyWithItsMCPURLModelAndPromptOnStdinAndE
 	codexStation(f, "gpt-5-codex")
 	called := fakeCodex(t, "finish_ok\ncat '"+testdataPath(t, "codex/success.jsonl")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -113,7 +113,7 @@ func TestRunOnce_RunsACodexStationReadOnlyWithItsMCPURLModelAndPromptOnStdinAndE
 	}
 	call := called()
 	url := codexMCPURL(t, call.args)
-	token, ok := strings.CutPrefix(url, "http://"+f.runner.Listen+"/mcp/")
+	token, ok := strings.CutPrefix(url, "http://"+f.engine.Listen+"/mcp/")
 	if !ok || len(token) < 43 || strings.Contains(token, "/") {
 		t.Errorf("MCP URL = %q, want a long token under the listen address", url)
 	}
@@ -133,8 +133,8 @@ func TestRunOnce_StoresACodexRunsThreadUsageProviderAndModel(t *testing.T) {
 	codexStation(f, "gpt-5-codex")
 	fakeCodex(t, "finish_ok\ncat '"+testdataPath(t, "codex/success.jsonl")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -157,8 +157,8 @@ func TestRunOnce_GivesACodexStationWithoutAModelNoModelFlag(t *testing.T) {
 	codexStation(f, "")
 	called := fakeCodex(t, "finish_ok\ncat '"+testdataPath(t, "codex/success.jsonl")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -175,8 +175,8 @@ func TestRunOnce_StoresNoUsageForACodexStreamWithoutACompletedTurn(t *testing.T)
 	codexStation(f, "")
 	fakeCodex(t, "finish_ok\ncat '"+testdataPath(t, "codex/no_turn_completed.jsonl")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -200,10 +200,10 @@ func TestRunOnce_FailsACodexStationWithoutCodexAndStartsNoClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", tools)
-	calls := claudeCalls(t, f.runner)
+	calls := claudeCalls(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -233,8 +233,8 @@ func TestRunOnce_FailsACodexRunThatExitsNonZeroWithTheEndOfItsStderr(t *testing.
 			codexStation(f, "")
 			fakeCodex(t, tt.script)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -254,8 +254,8 @@ func TestRunOnce_GivesCodexNoOpenAIAPIKey(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 	called := fakeCodex(t, "finish_ok\ncat '"+testdataPath(t, "codex/success.jsonl")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -271,10 +271,10 @@ func TestRunOnce_PassesAnthropicAPIKeyToClaude(t *testing.T) {
 	f := newFixture(t, "")
 	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-test")
 	keyFile := filepath.Join(t.TempDir(), "key")
-	fakeClaude(t, f.runner, "printf '%s' \"${ANTHROPIC_API_KEY-<unset>}\" > '"+keyFile+"'")
+	fakeClaude(t, f.engine, "printf '%s' \"${ANTHROPIC_API_KEY-<unset>}\" > '"+keyFile+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -291,7 +291,7 @@ func TestRunOnce_PassesAnthropicAPIKeyToClaude(t *testing.T) {
 func TestRunOnce_RunsTheConfiguredCodexCommand(t *testing.T) {
 	t.Parallel()
 
-	// Given a codex station, no codex on PATH and the runner's CodexCommand naming a codex elsewhere
+	// Given a codex station, no codex on PATH and the engine's CodexCommand naming a codex elsewhere
 	f := newFixture(t, "")
 	codexStation(f, "")
 	record := t.TempDir()
@@ -299,10 +299,10 @@ func TestRunOnce_RunsTheConfiguredCodexCommand(t *testing.T) {
 	body := "#!/bin/sh\n" + fakeclaude.CodexHeader(t, record) + "finish_ok\ncat '" +
 		testdataPath(t, "codex/success.jsonl") + "'\n"
 	fakeclaude.WriteExecutable(t, command, body)
-	f.runner.CodexCommand = command
+	f.engine.CodexCommand = command
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

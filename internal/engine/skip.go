@@ -17,13 +17,13 @@ type pendingReview struct {
 }
 
 // moveToolSet is the tool set that judges the skips of a move of w by its run runID, as finish does for that run.
-func (r *Runner) moveToolSet(w factory.WorkItem, runID int64) ToolSet {
+func (r *Engine) moveToolSet(w factory.WorkItem, runID int64) ToolSet {
 	_, st, _ := r.findStation(w.Factory, w.Station)
 	return ToolSet{run: factory.StationRun{
 		RunningRun: factory.RunningRun{ID: runID, Letter: w.Letter, Number: w.Number, Repo: w.Repo},
 		Factory:    w.Factory, Station: w.Station, RunStation: w.Station, Issue: github.IssueNumber(w.Ticket),
 		TicketKey: ticketKey(w.Ticket),
-	}, station: st, runner: r}
+	}, station: st, engine: r}
 }
 
 // finishArrival is where a finish with outcome toward next takes the work item, its own review counted as the latest
@@ -52,7 +52,7 @@ func (s ToolSet) arrival(ctx context.Context, station string) (to factory.Arriva
 		if !ok {
 			break
 		}
-		at := s.runner.now()
+		at := s.engine.now()
 		entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSkipped, At: formatTime(at), Station: station}, at)
 		if err != nil {
 			return factory.Arrival{}, false, fmt.Errorf("skip %s for %s: %w", station, factory.Ref(s.run.Letter, s.run.Number), err)
@@ -75,20 +75,20 @@ func (s ToolSet) arrival(ctx context.Context, station string) (to factory.Arriva
 		stop = len(chain) - 1
 	}
 	station = chain[stop]
-	return factory.Arrival{Station: station, Wait: s.runner.waitStation(s.run.Factory, station), Skipped: skipped[:stop]}, full,
+	return factory.Arrival{Station: station, Wait: s.engine.waitStation(s.run.Factory, station), Skipped: skipped[:stop]}, full,
 		nil
 }
 
 // skipTo is the station station's skip leads to, when its conditions all hold for s's run now. A condition that fails
 // to be judged, does not hold or still waits on GitHub lets the station run.
 func (s ToolSet) skipTo(ctx context.Context, station string) (string, bool) {
-	_, st, found := s.runner.findStation(s.run.Factory, station)
+	_, st, found := s.engine.findStation(s.run.Factory, station)
 	if !found || st.Skip == nil || st.Skip.When == nil {
 		return "", false
 	}
 	judge := s
 	judge.run.Station, judge.run.RunStation, judge.station = station, station, st
-	log := s.runner.Logger.With("work_item", factory.Ref(s.run.Letter, s.run.Number), "station", station)
+	log := s.engine.Logger.With("work_item", factory.Ref(s.run.Letter, s.run.Number), "station", station)
 	pr, err := judge.workItemPR(ctx, st.Skip.When)
 	var unmet []string
 	var hold exitHold

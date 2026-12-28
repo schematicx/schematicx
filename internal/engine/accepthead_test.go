@@ -74,9 +74,9 @@ func acceptFixtureOn(t *testing.T, reviewArgs, head string) (fixture, *headGitHu
 	f := newFixture(t, "")
 	withMainLineReview(t, f, 0)
 	gh := &headGitHub{head: "abc123", trees: map[string]string{"abc123": "t1", "def456": "t1", "fff999": "t2"}}
-	f.runner.Pulls = githubClient(t, gh)
-	scriptedClaude(t, f.runner, "tool read_pr '{}'\nfinish '"+reviewArgs+"'", "finish_ok")
-	runOnce(t, f.runner)
+	f.engine.Pulls = githubClient(t, gh)
+	scriptedClaude(t, f.engine, "tool read_pr '{}'\nfinish '"+reviewArgs+"'", "finish_ok")
+	runOnce(t, f.engine)
 	gh.moveHead(head)
 	return f, gh
 }
@@ -104,7 +104,7 @@ func TestAcceptHead_MovesThePassingReviewToANewHeadWithTheSameTree(t *testing.T)
 	f := acceptFixture(t, passArgs, "def456")
 
 	// When accepting G-1's head
-	accepted, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
+	accepted, err := f.engine.AcceptHead(t.Context(), "G", 1, nil)
 	if err != nil {
 		t.Fatalf("AcceptHead: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestAcceptHead_RefusesANewHeadWithAnotherTreeNamingBothHeadsAndTrees(t *tes
 	f := acceptFixture(t, passArgs, "fff999")
 
 	// When accepting G-1's head
-	_, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
+	_, err := f.engine.AcceptHead(t.Context(), "G", 1, nil)
 
 	// Then it is refused naming both heads and both trees, and the reviewed head stays abc123
 	var refused *engine.NotAcceptedError
@@ -149,7 +149,7 @@ func TestAcceptHead_RefusesAWorkItemWhoseLatestReviewDidNotPass(t *testing.T) {
 	f := acceptFixture(t, changesArgs, "def456")
 
 	// When accepting G-1's head
-	_, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
+	_, err := f.engine.AcceptHead(t.Context(), "G", 1, nil)
 
 	// Then it is refused saying no review passed, and the latest review still has no reviewed head
 	var refused *engine.NotAcceptedError
@@ -168,7 +168,7 @@ func TestAcceptHead_RefusesAHeadThatHasNotChanged(t *testing.T) {
 	f := acceptFixture(t, passArgs, "abc123")
 
 	// When accepting G-1's head
-	_, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
+	_, err := f.engine.AcceptHead(t.Context(), "G", 1, nil)
 
 	// Then it is refused saying the head is still the reviewed one, and the reviewed head stays abc123
 	var refused *engine.NotAcceptedError
@@ -190,7 +190,7 @@ func TestAcceptHead_RefusesWhenANewerReviewFinishesWhileAccepting(t *testing.T) 
 	gh.onCommitTree = func() { finishNewerReview(t, f) }
 
 	// When accepting G-1's head
-	_, err := f.runner.AcceptHead(t.Context(), "G", 1, nil)
+	_, err := f.engine.AcceptHead(t.Context(), "G", 1, nil)
 
 	// Then it is refused naming the newer review, and the older review's reviewed head stays abc123
 	var refused *engine.NotAcceptedError

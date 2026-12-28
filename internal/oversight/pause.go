@@ -28,9 +28,9 @@ func callPause(ctx context.Context, o *Oversight, _ string, history *factory.His
 	if err := decodeArgs(args, &in); err != nil {
 		return toolError("pause takes reason as a string: %v", err), nil
 	}
-	err := o.runner.Pause(ctx, history.At, history.Connection, history.Reason)
+	err := o.engine.Pause(ctx, history.At, history.Connection, history.Reason)
 	if errors.Is(err, engine.ErrAlreadyPaused) {
-		if p, ok := o.runner.Paused(); ok {
+		if p, ok := o.engine.Paused(); ok {
 			return toolError("The factory is already paused since %s by %s: %s.", p.Since.UTC().Format(time.RFC3339),
 				p.Connection, p.Reason), nil
 		}
@@ -53,7 +53,7 @@ func callResume(ctx context.Context, o *Oversight, _ string, history *factory.Hi
 	if err := decodeArgs(args, &in); err != nil {
 		return toolError("resume takes reason as a string: %v", err), nil
 	}
-	p, err := o.runner.Resume(ctx, history.At, history.Connection, history.Reason)
+	p, err := o.engine.Resume(ctx, history.At, history.Connection, history.Reason)
 	if errors.Is(err, engine.ErrNotPaused) {
 		return toolError("The factory is not paused."), nil
 	}

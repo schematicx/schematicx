@@ -32,8 +32,8 @@ func TestCheckWaits_BringsAPRHeldForApprovalBackToTheMergeStationWhenItConflicts
 			mergeRunOnce(t, f)
 			gh.setPull(pull)
 
-			// When the runner checks the waits and runs G-1's next agent, which calls merge_pr
-			checkWaits(t, f.runner)
+			// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+			checkWaits(t, f.engine)
 			data := heldEvent(t, f)
 			answer := mergeRunOnce(t, f)
 
@@ -77,7 +77,7 @@ func TestCheckWaits_SettlesAConflictingPRHeldForApprovalAsConflictWhateverElseIt
 			gh.mu.Unlock()
 		},
 		"the token's login unknown": func(f fixture, gh *mergeGitHub) {
-			f.runner.Trust = github.NewTrust("", []string{"alice"})
+			f.engine.Trust = github.NewTrust("", []string{"alice"})
 			gh.setReviews(ghReview("alice", "APPROVED", "abc"))
 		},
 	}
@@ -89,8 +89,8 @@ func TestCheckWaits_SettlesAConflictingPRHeldForApprovalAsConflictWhateverElseIt
 			gh.setPull(conflictingPull(false, "dirty"))
 			arrange(f, gh)
 
-			// When the runner checks the waits
-			checkWaits(t, f.runner)
+			// When the engine checks the waits
+			checkWaits(t, f.engine)
 
 			// Then the held run ended with the conflict event of PR #5
 			want := map[string]any{"event": "conflict", "pr": 5.0, "at": now.UTC().Format(time.RFC3339)}
@@ -110,15 +110,15 @@ func TestCheckWaits_KeepsAPRHeldWhileItsMergeabilityIsUnknownAndSettlesAsConflic
 	before := visitsOf(t, f, 1)
 	gh.setPull(conflictingPull(nil, "unknown"))
 
-	// When the runner checks the waits, then again once GitHub reports the PR as not mergeable
-	checkWaits(t, f.runner)
+	// When the engine checks the waits, then again once GitHub reports the PR as not mergeable
+	checkWaits(t, f.engine)
 	held, err := f.store.AgentRun(t.Context(), "G", 1, "implement", 1)
 	if err != nil {
 		t.Fatalf("read the held run: %v", err)
 	}
 	visitsWhileUnknown := visitsOf(t, f, 1)
 	gh.setPull(conflictingPull(false, "dirty"))
-	checkWaits(t, f.runner)
+	checkWaits(t, f.engine)
 
 	// Then the first pass left G-1 held with no event entry and no new visit, and the second ended the hold as conflict
 	if n := len(held.Entries); n > 0 && held.Entries[n-1].Kind == factory.KindEvent {

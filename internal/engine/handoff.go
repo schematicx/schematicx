@@ -42,7 +42,7 @@ func handoffSource(earlier []factory.Agent) (factory.Agent, bool) {
 
 // heldConflict is the PR whose conflict with its base ended the hold of the run the handoff from earlier is written
 // from, 0 when that run is at a station other than w's or its last event is no conflict.
-func (r *Runner) heldConflict(ctx context.Context, w factory.WorkItem, earlier []factory.Agent) (int, error) {
+func (r *Engine) heldConflict(ctx context.Context, w factory.WorkItem, earlier []factory.Agent) (int, error) {
 	prev, ok := handoffSource(earlier)
 	if !ok || prev.Station != w.Station {
 		return 0, nil

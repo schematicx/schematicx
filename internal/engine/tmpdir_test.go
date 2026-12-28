@@ -63,18 +63,18 @@ func TestRun_GivesTwoRunsAtOnceTheirOwnTmpdirUnderHomeReadableByTheEngineOnly(t 
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	f.runner.MaxWorking = 2
-	f.runner.Interval = time.Hour
+	f.engine.MaxWorking = 2
+	f.engine.Interval = time.Hour
 	tmpdirs := recordTmpdirs(t)
 	release := filepath.Join(t.TempDir(), "release")
-	fakeClaude(t, f.runner, "while [ ! -e '"+release+"' ]; do sleep 0.01; done")
+	fakeClaude(t, f.engine, "while [ ! -e '"+release+"' ]; do sleep 0.01; done")
 
-	// When the runner runs both work items at once
+	// When the engine runs both work items at once
 	ctx, cancel := context.WithCancel(t.Context())
 	ran := make(chan struct{})
 	go func() {
 		defer close(ran)
-		f.runner.Run(ctx)
+		f.engine.Run(ctx)
 	}()
 	defer func() {
 		cancel()
@@ -125,10 +125,10 @@ func TestRunOnce_AGoCommandOfTheAgentWritesItsWorkFolderUnderTheAgentsTmpdir(t *
 	tmpdirs := recordTmpdirs(t)
 	t.Setenv(fakeclaude.EnvRun, "cd '"+module+"' && GOTOOLCHAIN=local GOWORK=off GOFLAGS= go build -work -o /dev/null . 2> '"+
 		work+"'")
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -160,8 +160,8 @@ func TestRunOnce_GivesCodexTheRunsTmpdirExactlyOnce(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	called := fakeCodex(t, "finish_ok\ncat '"+testdataPath(t, "codex/success.jsonl")+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -197,12 +197,12 @@ func TestRunOnce_RemovesTheTmpdirWhenTheRunEnds(t *testing.T) {
 			// Given a claude that writes a file into its TMPDIR, then runs the case's script
 			f := newFixture(t, "")
 			if tt.timeLimit > 0 {
-				f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.timeLimit
+				f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.timeLimit
 			}
-			fakeClaude(t, f.runner, tt.script)
+			fakeClaude(t, f.engine, tt.script)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -219,11 +219,11 @@ func TestRunOnce_RemovesATmpdirHoldingAReadOnlyTreeTheAgentMade(t *testing.T) {
 	// Given a claude that makes a tree like Go's module cache in its TMPDIR: a file 0444 inside folders 0555
 	f := newFixture(t, "")
 	writableOnCleanup(t, f.home)
-	fakeClaude(t, f.runner, `mkdir -p "$TMPDIR/gomodcache/mod@v1"; echo module > "$TMPDIR/gomodcache/mod@v1/go.mod"
+	fakeClaude(t, f.engine, `mkdir -p "$TMPDIR/gomodcache/mod@v1"; echo module > "$TMPDIR/gomodcache/mod@v1/go.mod"
 chmod 444 "$TMPDIR/gomodcache/mod@v1/go.mod"; chmod 555 "$TMPDIR/gomodcache/mod@v1" "$TMPDIR/gomodcache"`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -242,7 +242,7 @@ func TestStopRun_RemovesTheRunsTmpdir(t *testing.T) {
 	tmpdir := runTmpdir(t, f)
 
 	// When the run is stopped
-	if err := f.runner.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops")); err != nil {
+	if err := f.engine.StopRun(t.Context(), runID, "It loops", stopHistoryEntry("It loops")); err != nil {
 		t.Fatalf("StopRun: %v", err)
 	}
 	if err := <-ran; err != nil {
@@ -260,10 +260,10 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 	// Given a station listing ask_person and a claude that writes a file into its TMPDIR and asks the person
 	f := newFixture(t, "")
 	withAskPerson(f)
-	askingClaude(t, f.runner, `touch "$TMPDIR/scratch"`+"\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
+	askingClaude(t, f.engine, `touch "$TMPDIR/scratch"`+"\ntool ask_person '"+`{"question":"Which colour?"}`+"'")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -278,16 +278,16 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 }
 
 func TestRunOnce_LogsATmpdirItCannotRemoveAndEndsTheRunDoneAsWithout(t *testing.T) {
-	// Given a claude that writes a file into its TMPDIR, a filesystem refusing to remove it, and a runner logging to a
+	// Given a claude that writes a file into its TMPDIR, a filesystem refusing to remove it, and an engine logging to a
 	// buffer
 	f := newFixture(t, "")
 	var logs bytes.Buffer
-	f.runner.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	f.runner.FailEveryTmpRemoval(errors.New("device busy"))
-	fakeClaude(t, f.runner, `touch "$TMPDIR/scratch"`)
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.FailEveryTmpRemoval(errors.New("device busy"))
+	fakeClaude(t, f.engine, `touch "$TMPDIR/scratch"`)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -313,10 +313,10 @@ func TestRunOnce_NodeStartedByTheAgentUsesTheAgentsTmpdir(t *testing.T) {
 	tmpdirs := recordTmpdirs(t)
 	printed := filepath.Join(t.TempDir(), "printed")
 	t.Setenv(fakeclaude.EnvRun, `node -e 'console.log(require("os").tmpdir())' > '`+printed+`'`)
-	fakeClaude(t, f.runner, "")
+	fakeClaude(t, f.engine, "")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -335,10 +335,10 @@ func TestRunOnce_FailsTheRunAndLeavesTheTargetWhenHomesTmpIsALink(t *testing.T) 
 	if err := os.Symlink(outside, filepath.Join(f.home, "tmp")); err != nil {
 		t.Fatal(err)
 	}
-	fakeClaude(t, f.runner, "finish_ok")
+	fakeClaude(t, f.engine, "finish_ok")
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 

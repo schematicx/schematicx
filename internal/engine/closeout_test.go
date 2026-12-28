@@ -22,9 +22,9 @@ const notMergedRefusal = "cannot leave Implement yet: pull request #5 is not mer
 func runMergeStation(t *testing.T, f fixture, scripts ...string) {
 	t.Helper()
 	setPR(t, f, 5)
-	scriptedClaude(t, f.runner, scripts...)
+	scriptedClaude(t, f.engine, scripts...)
 	for range scripts {
-		if err := f.runner.RunOnce(t.Context()); err != nil {
+		if err := f.engine.RunOnce(t.Context()); err != nil {
 			t.Fatalf("RunOnce: %v", err)
 		}
 	}
@@ -35,7 +35,7 @@ func finishInto(out string) string {
 	return "finish '" + fakeclaude.OKFinishArgs + "' '" + out + "'"
 }
 
-// withCloseOut gives f's runner a fake GitHub for G-1's issue #7 with an open sub-issue #8 and a closed one #9, and a
+// withCloseOut gives f's engine a fake GitHub for G-1's issue #7 with an open sub-issue #8 and a closed one #9, and a
 // labeler.
 func withCloseOut(t *testing.T, f fixture) (*subIssuesGitHub, *fakeLabeler) {
 	t.Helper()
@@ -141,7 +141,7 @@ func TestFinish_LeavesAStationThatIsNotTheMergeStationForEndWithThePROpen(t *tes
 
 	// Given G-1 at docs, which leads to end, in a factory whose merge station is implement, with its PR #5 open
 	f := mergePRFixture(t, &mergeGitHub{pull: mergePull(branch, "open", false)}, "acme/widgets")
-	withStations(t, f, f.runner.Definition.Current().Factories[0].Stations[0],
+	withStations(t, f, f.engine.Definition.Current().Factories[0].Stations[0],
 		factory.Station{Name: "docs", Prompt: "Write the docs.", Next: to(factory.End)})
 	setStation(t, f, "docs")
 	out := filepath.Join(t.TempDir(), "finish.json")
@@ -186,8 +186,8 @@ func TestCheckWaits_ClosesOutAWorkItemHeldForRepoYAMLOnceAPersonMergesIt(t *test
 	gh, labels := withCloseOut(t, f)
 	pulls.setPull(mergePull(branch, "closed", true))
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 reached end and #7 and #8 were closed as completed, #9 left alone, with factory:done on #7
 	assertDoneAtEnd(t, f)
@@ -204,8 +204,8 @@ func TestCheckWaits_ClosesOutAWorkItemHeldForApprovalOnceAPersonMergesItAndTheSt
 	gh, labels := withCloseOut(t, f)
 	pulls.setPull(mergePull(branch, "closed", true))
 
-	// When the runner checks the waits and G-1's next agent at implement calls merge_pr, then finish
-	checkWaits(t, f.runner)
+	// When the engine checks the waits and G-1's next agent at implement calls merge_pr, then finish
+	checkWaits(t, f.engine)
 	runMergeStation(t, f, "tool merge_pr '{}'\nfinish_ok")
 
 	// Then G-1 reached end and #7 and #8 were closed as completed, #9 left alone, with factory:done on #7
@@ -221,10 +221,10 @@ func TestFinish_RefusesLeavingTheMergeStationForEndWithoutAPR(t *testing.T) {
 	withoutExitConditions(f)
 	gh, _ := withCloseOut(t, f)
 	out := filepath.Join(t.TempDir(), "finish.json")
-	scriptedClaude(t, f.runner, finishInto(out))
+	scriptedClaude(t, f.engine, finishInto(out))
 
 	// When the agent calls finish
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -270,7 +270,7 @@ func TestRunOnce_ClosesOutAWorkItemThatReachesEndThroughAStationAfterTheMerge(t 
 	// Given G-1 at implement, the merge station, which leads to verify and verify to end, with its reviewed open PR #5
 	// in a repo the factory merges without approval, and issue #7 with an open sub-issue #8 and a closed one #9
 	f, _ := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	fac := &f.runner.Definition.Current().Factories[0]
+	fac := &f.engine.Definition.Current().Factories[0]
 	fac.Stations[0].Next = factory.Next{
 		Station: "verify", Requires: map[string]*factory.Requires{"": {}},
 	}
@@ -309,5 +309,5 @@ func TestRunOnce_DoesNotCloseOutAWorkItemThatReachesEndWithItsPROpen(t *testing.
 
 // withoutExitConditions drops the conditions on the exit of f's implement station, so finish judges only the merge.
 func withoutExitConditions(f fixture) {
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = nil
+	f.engine.Definition.Current().Factories[0].Stations[0].Next.Requires = nil
 }

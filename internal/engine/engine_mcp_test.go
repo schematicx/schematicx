@@ -39,18 +39,18 @@ func mcpServerURL(t *testing.T, args []string) string {
 func TestRunOnce_PointsClaudeAtTheRunsOwnMCPEndpointOnly(t *testing.T) {
 	t.Parallel()
 
-	// Given a runner whose server listens at its Listen address, and a claude that records how it was run
+	// Given an engine whose server listens at its Listen address, and a claude that records how it was run
 	f := newFixture(t, "")
-	called := recordClaude(t, f.runner)
+	called := recordClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
 	// Then claude gets one MCP server at the listen address with a long token in its path, and no other servers
 	args := called().args
-	base := "http://" + f.runner.Listen + "/mcp/"
+	base := "http://" + f.engine.Listen + "/mcp/"
 	token, ok := strings.CutPrefix(mcpServerURL(t, args), base)
 	if !ok || len(token) < 43 || strings.Contains(token, "/") {
 		t.Errorf("MCP URL token = %q, want a long token under %s", token, base)
@@ -65,15 +65,15 @@ func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
 
 	// Given a claude that records how it was run
 	f := newFixture(t, "")
-	called := recordClaude(t, f.runner)
+	called := recordClaude(t, f.engine)
 
-	// When the runner runs once
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
 	// Then the runs table holds the SHA-256 hex of the token claude got, and not the token
-	token := strings.TrimPrefix(mcpServerURL(t, called().args), "http://"+f.runner.Listen+"/mcp/")
+	token := strings.TrimPrefix(mcpServerURL(t, called().args), "http://"+f.engine.Listen+"/mcp/")
 	db, err := sql.Open("sqlite", f.dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -104,11 +104,11 @@ func TestRunOnce_GivesClaudeTheTimeLimitAsItsMCPToolTimeout(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given a station with the time limit and a claude that records how it was run
 			f := newFixture(t, "")
-			f.runner.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.limit
-			called := recordClaude(t, f.runner)
+			f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = tt.limit
+			called := recordClaude(t, f.engine)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -127,13 +127,13 @@ func TestRunOnce_FailsAStationWithADeferredToolWithoutStartingClaude(t *testing.
 		t.Run(tool, func(t *testing.T) {
 			// Given a station that lists the deferred tool, and a claude that counts its calls
 			f := newFixture(t, "")
-			station := &f.runner.Definition.Current().Factories[0].Stations[0]
+			station := &f.engine.Definition.Current().Factories[0].Stations[0]
 			station.Tools = append(station.Tools, factory.Tool{Name: tool})
 			calls := filepath.Join(t.TempDir(), "calls")
-			fakeClaudeScript(t, f.runner, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
+			fakeClaudeScript(t, f.engine, "echo call >> '"+calls+"'\ncat '"+testdataPath(t, "success.jsonl")+"'")
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 
@@ -155,13 +155,13 @@ func TestRunOnce_PointsClaudeAtLoopbackWhenTheServerListensOnEveryAddress(t *tes
 
 	for _, listen := range []string{"0.0.0.0:4620", "[::]:4620", ":4620"} {
 		t.Run(listen, func(t *testing.T) {
-			// Given a runner whose server listens on a wildcard address, and a claude that records how it was run
+			// Given an engine whose server listens on a wildcard address, and a claude that records how it was run
 			f := newFixture(t, "")
-			f.runner.Listen = listen
-			called := recordClaude(t, f.runner)
+			f.engine.Listen = listen
+			called := recordClaude(t, f.engine)
 
-			// When the runner runs once
-			if err := f.runner.RunOnce(t.Context()); err != nil {
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
 				t.Fatalf("RunOnce: %v", err)
 			}
 

@@ -18,7 +18,7 @@ import (
 func startFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := buildFixture(t, gh, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "Edit"}, {Name: "Bash"}, {Name: "list_subissues"}, {Name: "start_subissue"},
 	}
 	return f
@@ -32,8 +32,8 @@ func startSubissueRun(t *testing.T, f fixture, numbers ...int) []toolAnswer {
 	for i, n := range numbers {
 		script = append(script, fmt.Sprintf("tool start_subissue '{\"number\":%d}' '%s'", n, filepath.Join(dir, strconv.Itoa(i))))
 	}
-	fakeClaude(t, f.runner, strings.Join(script, "\n"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, strings.Join(script, "\n"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	answers := make([]toolAnswer, 0, len(numbers))
@@ -353,7 +353,7 @@ func TestStartSubissue_StartsATaskWhenTheTrackerCannotReadBlockers(t *testing.T)
 
 	// Given G-1's ticket acme/widgets#7 with todo sub-task #8 in a tracker that keeps no blockers
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "start_subissue"}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "start_subissue"}}
 	tracker := &trackertest.Memory{}
 	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
@@ -362,7 +362,7 @@ func TestStartSubissue_StartsATaskWhenTheTrackerCannotReadBlockers(t *testing.T)
 	if err := tracker.PutSubTask("acme/widgets#7", sub); err != nil {
 		t.Fatal(err)
 	}
-	f.runner.Tickets = tracker
+	f.engine.Tickets = tracker
 
 	// When the agent starts #8
 	answer := startSubissueRun(t, f, 8)[0]

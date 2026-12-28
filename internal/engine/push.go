@@ -25,10 +25,10 @@ type Remote interface {
 	DefaultBranch(ctx context.Context, clone string) (string, error)
 }
 
-// ErrNoRemote is the error of every call to origin by a Runner with no Remote.
+// ErrNoRemote is the error of every call to origin by an Engine with no Remote.
 var ErrNoRemote = errors.New("no remote is set, so origin cannot be reached")
 
-// noRemote is the Remote of a Runner that has none: it reaches nothing and answers ErrNoRemote.
+// noRemote is the Remote of an Engine that has none: it reaches nothing and answers ErrNoRemote.
 type noRemote struct{}
 
 func (noRemote) Push(context.Context, string, string, string, string) error { return ErrNoRemote }
@@ -39,7 +39,7 @@ func (noRemote) Fetch(context.Context, string, time.Duration, ...string) (string
 
 func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 
-func (r *Runner) remote() Remote {
+func (r *Engine) remote() Remote {
 	if r.Remote != nil {
 		return r.Remote
 	}

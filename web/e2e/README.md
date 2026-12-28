@@ -19,7 +19,7 @@ client's unit tests, the design compare or the Go tests.
   connections, so it checks that hidden tabs hold none of them and a front tab's pages still load.
 - **No GitHub, no agents.** The engine runs with `GITHUB_TOKEN=not-a-real-token`, a closed local port as
   `HTTPS_PROXY`/`HTTP_PROXY`, and a fake `claude` first on `PATH` that leaves a marker file; the run fails when the
-  marker exists. Seed only work items the runner never picks up: ended, failed waiting for Retry, or waiting for a
+  marker exists. Seed only work items the engine never picks up: ended, failed waiting for Retry, or waiting for a
   person.
 - **A title names its page.** Each title starts with the page (`Floor: Given …`), so a failure on CI names the page
   and, from the failed `expect`, what was expected on it.

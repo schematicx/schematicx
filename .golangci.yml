@@ -25,7 +25,7 @@ linters:
     depguard:
       rules:
         # internal/factory is the domain of factories and stations: it imports nothing from this repo, no I/O and no
-        # context, so the store, the runner and the HTTP layer can depend on it and never the other way round.
+        # context, so the store, the engine and the HTTP layer can depend on it and never the other way round.
         factory:
           files:
             - "**/internal/factory/*.go"
@@ -50,9 +50,9 @@ linters:
             - "**/internal/sqlite/*.go"
           deny:
             - pkg: github.com/schematicx/schematicx/internal/engine
-              desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the runner.
+              desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the engine.
             - pkg: github.com/schematicx/schematicx/internal/workitem
-              desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the runner.
+              desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the engine.
         # In the engine, git, processes and the agents' programs are internal/runner's. Tests are left out:
         # they build git fixtures and fake binaries with os/exec, and set gitremote.Git as engine.Remote for local origins.
         engine:

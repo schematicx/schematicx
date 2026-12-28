@@ -35,11 +35,11 @@ func (g acceptGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // newAcceptServer serves G-1 at review, a review station, whose run passed approving head abc123 of PR #12, through a
-// runner reading gh as GitHub.
+// engine reading gh as GitHub.
 func newAcceptServer(t *testing.T, gh acceptGitHub) oauthClient {
 	t.Helper()
 	c := newOAuthServer(t)
-	c.f.runner.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+	c.f.engine.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Name: "Gizmo", Letter: "G",
 		Stations: []factory.Station{{
 			Name: "implement", Tools: []factory.Tool{{Name: "read_pr"}}, Next: factory.Next{Station: factory.End},
@@ -47,7 +47,7 @@ func newAcceptServer(t *testing.T, gh acceptGitHub) oauthClient {
 	}}})
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
-	c.f.runner.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
+	c.f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: factoryToken("t1")}
 	runID := startActivityRun(t, c.f, "G", start)
 	if err := c.f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatal(err)

@@ -26,11 +26,11 @@ import (
 func planFixture(t *testing.T, gh *subIssuesGitHub) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "create_subissue"}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "create_subissue"}}
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	f.runner.Tickets = newSubTaskTracker(client)
+	f.engine.Tickets = newSubTaskTracker(client)
 	return f
 }
 
@@ -56,8 +56,8 @@ func createSubissueRun(t *testing.T, f fixture, args ...string) []toolAnswer {
 	for i, a := range args {
 		script = append(script, "tool create_subissue '"+a+"' '"+filepath.Join(dir, strconv.Itoa(i))+"'")
 	}
-	fakeClaude(t, f.runner, strings.Join(script, "\n"))
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaude(t, f.engine, strings.Join(script, "\n"))
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	answers := make([]toolAnswer, 0, len(args))
@@ -285,8 +285,8 @@ func TestCreateSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) 
 func planFinishRun(t *testing.T, f fixture, script string) toolAnswer {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "finish")
-	fakeClaudeStream(t, f.runner, "success.jsonl", script+"\nfinish '"+`{"summary":"Planned.","short":"planned"}`+"' '"+out+"'")
-	if err := f.runner.RunOnce(t.Context()); err != nil {
+	fakeClaudeStream(t, f.engine, "success.jsonl", script+"\nfinish '"+`{"summary":"Planned.","short":"planned"}`+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 	return readToolAnswer(t, out)
@@ -362,14 +362,14 @@ func TestFinish_MovesThePlanOnWithoutASubIssueWhenTheTrackerCannotCreateSubTasks
 
 	// Given a plan station whose work item's ticket acme/widgets#7 is in a tracker that cannot create sub-tasks
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "create_subissue"}, {Name: "list_subissues"},
 	}
 	tracker := &trackertest.Memory{}
 	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
-	f.runner.Tickets = tracker
+	f.engine.Tickets = tracker
 	dir := t.TempDir()
 
 	// When the agent creates a sub-issue, lists the sub-issues, then calls finish
@@ -402,16 +402,16 @@ func TestFinish_MovesThePlanOnAfterARestartAndAReplyWhenTheTrackerAnsweredBefore
 	// Given a plan station whose ticket acme/widgets#7 is in a tracker that cannot create sub-tasks, and an agent that
 	// creates a sub-issue and asks the person, then calls finish once resumed with the reply
 	f := newFixture(t, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{
 		{Name: "create_subissue"}, {Name: "ask_person"},
 	}
 	tracker := &trackertest.Memory{}
 	if err := tracker.Put(factory.Ticket{Key: "acme/widgets#7", Title: "Label the button", State: factory.ToDo}, nil); err != nil {
 		t.Fatal(err)
 	}
-	f.runner.Tickets = tracker
+	f.engine.Tickets = tracker
 	out := filepath.Join(t.TempDir(), "finish")
-	askingClaude(t, f.runner, `if [ -n "$resume" ]; then
+	askingClaude(t, f.engine, `if [ -n "$resume" ]; then
   finish '{"summary":"Planned.","short":"planned"}' '`+out+`'
 else
   tool create_subissue '`+subissueArgs("Add the label")+`'
@@ -419,15 +419,15 @@ else
 fi`)
 	parkG1(t, f)
 
-	// When the factory restarts, and the person replies and the new runner runs once
+	// When the factory restarts, and the person replies and the new engine runs once
 	s, err := sqlite.Open(t.Context(), f.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	restarted := &engine.Runner{
-		Store: s, Definition: f.runner.Definition, Repos: f.runner.Repos, Home: f.runner.Home, Tickets: tracker,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.runner.Now, ClaudeCommand: f.runner.ClaudeCommand,
+	restarted := &engine.Engine{
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Home: f.engine.Home, Tickets: tracker,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now, ClaudeCommand: f.engine.ClaudeCommand,
 		Remote: gitremote.Git{},
 	}
 	serveMCP(t, s, restarted)

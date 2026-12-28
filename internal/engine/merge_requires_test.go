@@ -11,7 +11,7 @@ import (
 
 // withoutConditions gives the exit to end of f's implement station requires: {}.
 func withoutConditions(f fixture) {
-	f.runner.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{"": {}}
+	f.engine.Definition.Current().Factories[0].Stations[0].Next.Requires = map[string]*factory.Requires{"": {}}
 }
 
 func TestMergePR_RefusesWhenTheMergeStationsExitHasNoRequires(t *testing.T) {
@@ -40,7 +40,7 @@ func TestMergePR_RefusesWhenTheMergeStationHasNoExitToJudge(t *testing.T) {
 
 	// Given a repo the factory merges without a review, and implement leading to build or verify, neither of them end
 	f, gh := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
-	f.runner.Definition.Current().Factories[0].Stations[0].Next = factory.Next{
+	f.engine.Definition.Current().Factories[0].Stations[0].Next = factory.Next{
 		Outcomes: map[string]string{"again": "build", "merged": "verify"},
 		Requires: map[string]*factory.Requires{"again": {}, "merged": {}},
 	}
@@ -65,8 +65,8 @@ func TestMergePR_CountsNoOutsideReviewersApprovalAsAPersons(t *testing.T) {
 	// Given a repo that needs a person's approval, coderabbit an outside reviewer whose login is trusted, and only
 	// coderabbit's approval of the head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
 	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
 
 	// When the agent calls merge_pr
@@ -87,13 +87,13 @@ func TestCheckWaits_KeepsAnApprovalHoldWhenOnlyAnOutsideReviewerApproves(t *test
 	// Given G-1 held at implement for a person's approval, coderabbit an outside reviewer whose login is trusted, and
 	// then coderabbit's approval of the head abc
 	f, gh := mergeApprovalFixture(t, mergesAfterApproval, nil, "")
-	f.runner.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
-	f.runner.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
 	mergeRunOnce(t, f)
 	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits for person_approval
 	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {
@@ -135,8 +135,8 @@ func TestCheckWaits_KeepsAnApprovalHoldOnAnOpenThreadWhenTheExitDoesNotRequireAn
 	gh.setReviews(ghReview("alice", "COMMENTED", "abc"))
 	gh.setThreads(threadsAnswer(false, ghComment("alice", "Why this name?")))
 
-	// When the runner checks the waits
-	checkWaits(t, f.runner)
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
 
 	// Then G-1 still waits for person_approval
 	if d := detail(t, f.store); d.WaitFor != factory.WaitPersonApproval {

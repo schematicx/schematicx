@@ -38,10 +38,10 @@ type Store interface {
 	RunningAgents(ctx context.Context, active []int64) (int, error)
 }
 
-// Runner retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
-// grants review rounds, accepts PR heads as reviewed, and pauses and resumes the factory; *engine.Runner is one.
+// Engine retries work items, rereads their issues, replies to waiting agents, stops running runs, ends work items,
+// grants review rounds, accepts PR heads as reviewed, and pauses and resumes the factory; *engine.Engine is one.
 // Each method that takes a history adds it, when not nil, to the work item's history in the same change as its action.
-type Runner interface {
+type Engine interface {
 	// Retry queues a new run of a work item whose latest run failed, with note for its agent; any other answers
 	// engine.ErrNotRetryable, and an unknown work item an error wrapping sqlite.ErrNotFound.
 	Retry(ctx context.Context, letter string, number int, note string, history *factory.HistoryEntry) error
@@ -158,19 +158,19 @@ func Grantable(name string) bool {
 	return i >= 0 && catalogue[i].Available()
 }
 
-// Oversight answers the factory tools from the store, the definition, GitHub and the runner.
+// Oversight answers the factory tools from the store, the definition, GitHub and the engine.
 type Oversight struct {
 	workItems  Store
 	definition *definition.Holder
 	pulls      Pulls
-	runner     Runner
+	engine     Engine
 	now        func() time.Time
 }
 
 // New returns the factory tools reading work items from workItems, factories from def and pull requests from pulls,
-// and retrying through runner; a nil pulls is GitHub that cannot be read. now stamps history entries.
-func New(workItems Store, def *definition.Holder, pulls Pulls, runner Runner, now func() time.Time) *Oversight {
-	return &Oversight{workItems: workItems, definition: def, pulls: pulls, runner: runner, now: now}
+// and retrying through engine; a nil pulls is GitHub that cannot be read. now stamps history entries.
+func New(workItems Store, def *definition.Holder, pulls Pulls, engine Engine, now func() time.Time) *Oversight {
+	return &Oversight{workItems: workItems, definition: def, pulls: pulls, engine: engine, now: now}
 }
 
 // ToolSet is the factory tools one connection was given.

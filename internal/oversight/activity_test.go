@@ -15,11 +15,11 @@ import (
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
-// storedRunner is a runner over a freshly migrated store, so its pauses and resumes are stored.
-func storedRunner(t *testing.T) *engine.Runner {
+// storedEngine is an engine over a freshly migrated store, so its pauses and resumes are stored.
+func storedEngine(t *testing.T) *engine.Engine {
 	t.Helper()
 	s := sqlitetest.Open(t)
-	return &engine.Runner{Store: s}
+	return &engine.Engine{Store: s}
 }
 
 type activityAnswer struct {
@@ -38,9 +38,9 @@ type activityAnswerEvent struct {
 func hoursAfterStatusAt(h int) time.Time { return statusAt.Add(time.Duration(h) * time.Hour) }
 
 // callAt calls tool as the connection ops with the clock at.
-func callAt(t *testing.T, s *sqlite.Store, runner *engine.Runner, at time.Time, tool, args string) string {
+func callAt(t *testing.T, s *sqlite.Store, eng *engine.Engine, at time.Time, tool, args string) string {
 	t.Helper()
-	tools := oversight.New(s, gizmo, nil, runner, func() time.Time { return at }).
+	tools := oversight.New(s, gizmo, nil, eng, func() time.Time { return at }).
 		For("ops", []string{"pause", "resume", "activity"})
 	result, err := tools.Call(t.Context(), tool, json.RawMessage(args))
 	if err != nil || result.IsError {
@@ -59,21 +59,21 @@ func failRun(t *testing.T, s *sqlite.Store, runID int64, at time.Time) {
 
 // pausedBetweenFailures is G-1 failing an hour after statusAt, ops pausing for updating at two hours, G-2 failing at
 // three and ops resuming for updated at four, through the tools.
-func pausedBetweenFailures(t *testing.T) (*sqlite.Store, *engine.Runner) {
+func pausedBetweenFailures(t *testing.T) (*sqlite.Store, *engine.Engine) {
 	t.Helper()
 	s, runs := startedRuns(t, 2)
-	runner := &engine.Runner{Store: s}
+	eng := &engine.Engine{Store: s}
 	failRun(t, s, runs[0], hoursAfterStatusAt(1))
-	callAt(t, s, runner, hoursAfterStatusAt(2), "pause", `{"reason":"updating"}`)
+	callAt(t, s, eng, hoursAfterStatusAt(2), "pause", `{"reason":"updating"}`)
 	failRun(t, s, runs[1], hoursAfterStatusAt(3))
-	callAt(t, s, runner, hoursAfterStatusAt(4), "resume", `{"reason":"updated"}`)
-	return s, runner
+	callAt(t, s, eng, hoursAfterStatusAt(4), "resume", `{"reason":"updated"}`)
+	return s, eng
 }
 
-func activityOf(t *testing.T, s *sqlite.Store, runner *engine.Runner, args string) activityAnswer {
+func activityOf(t *testing.T, s *sqlite.Store, eng *engine.Engine, args string) activityAnswer {
 	t.Helper()
 	var got activityAnswer
-	text := callAt(t, s, runner, hoursAfterStatusAt(5), "activity", args)
+	text := callAt(t, s, eng, hoursAfterStatusAt(5), "activity", args)
 	if err := json.Unmarshal([]byte(text), &got); err != nil {
 		t.Fatalf("decode %s: %v", text, err)
 	}
@@ -93,10 +93,10 @@ var (
 
 func TestActivity_ListsThePauseAndResumeWithTheConnectionAndReasonAmongWorkItemEvents(t *testing.T) {
 	// Given G-1 failing, then ops pausing, G-2 failing and ops resuming
-	s, runner := pausedBetweenFailures(t)
+	s, eng := pausedBetweenFailures(t)
 
 	// When calling activity
-	got := activityOf(t, s, runner, `{}`)
+	got := activityOf(t, s, eng, `{}`)
 
 	// Then all four are listed newest first, the pause and resume naming ops and its reason
 	want := activityAnswer{Events: []activityAnswerEvent{resumedEvent, g2FailEvent, pausedEvent, g1FailEvent}}
@@ -107,10 +107,10 @@ func TestActivity_ListsThePauseAndResumeWithTheConnectionAndReasonAmongWorkItemE
 
 func TestActivity_LeavesOutFactoryEventsBeforeSince(t *testing.T) {
 	// Given G-1 failing, then ops pausing, G-2 failing and ops resuming
-	s, runner := pausedBetweenFailures(t)
+	s, eng := pausedBetweenFailures(t)
 
 	// When calling activity since G-2 failed
-	got := activityOf(t, s, runner, `{"since":"2026-12-24T12:00:00Z"}`)
+	got := activityOf(t, s, eng, `{"since":"2026-12-24T12:00:00Z"}`)
 
 	// Then only the resume and G-2's failure are listed
 	want := activityAnswer{Events: []activityAnswerEvent{resumedEvent, g2FailEvent}}
@@ -121,10 +121,10 @@ func TestActivity_LeavesOutFactoryEventsBeforeSince(t *testing.T) {
 
 func TestActivity_CutsToTheLimitAcrossFactoryAndWorkItemEvents(t *testing.T) {
 	// Given G-1 failing, then ops pausing, G-2 failing and ops resuming
-	s, runner := pausedBetweenFailures(t)
+	s, eng := pausedBetweenFailures(t)
 
 	// When calling activity with limit 3
-	got := activityOf(t, s, runner, `{"limit":3}`)
+	got := activityOf(t, s, eng, `{"limit":3}`)
 
 	// Then the three newest are listed and more is true
 	want := activityAnswer{Events: []activityAnswerEvent{resumedEvent, g2FailEvent, pausedEvent}, More: true}
@@ -135,10 +135,10 @@ func TestActivity_CutsToTheLimitAcrossFactoryAndWorkItemEvents(t *testing.T) {
 
 func TestActivity_AnswersOnlyANewerFactoryEventAtLimitOne(t *testing.T) {
 	// Given G-1 failing, then ops pausing, G-2 failing and ops resuming
-	s, runner := pausedBetweenFailures(t)
+	s, eng := pausedBetweenFailures(t)
 
 	// When calling activity with limit 1
-	got := activityOf(t, s, runner, `{"limit":1}`)
+	got := activityOf(t, s, eng, `{"limit":1}`)
 
 	// Then only the resume is listed and more is true
 	want := activityAnswer{Events: []activityAnswerEvent{resumedEvent}, More: true}

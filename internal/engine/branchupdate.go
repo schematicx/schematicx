@@ -43,14 +43,14 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 	if updates >= maxBranchUpdates {
 		reason := fmt.Sprintf("the base of pull request #%d moved %d times in a row while the checks ran on its "+
 			"updated branch, so merge_pr does not update it again", number, updates)
-		box, ok := s.runner.finishBox(s.run.ID)
+		box, ok := s.engine.finishBox(s.run.ID)
 		if !ok || !box.fail(reason) {
 			return runEnded, nil
 		}
 		return refused(reason + "; the run has failed and nothing was merged. Stop now: end your turn without " +
 			"another tool call."), nil
 	}
-	answer, err := s.runner.Pulls.UpdatePullRequestBranch(s.githubCtx(ctx), s.run.Repo, number, head)
+	answer, err := s.engine.Pulls.UpdatePullRequestBranch(s.githubCtx(ctx), s.run.Repo, number, head)
 	switch {
 	case err != nil && ctx.Err() != nil && !spent(ctx):
 		return ToolResult{}, ctx.Err()
@@ -71,7 +71,7 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 		return mergeRefused(fmt.Sprintf("pull request #%d was not updated: GitHub refused the update: %d %s; "+
 			"nothing was merged", number, answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
 	}
-	at := s.runner.now()
+	at := s.engine.now()
 	entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{
 		Event: factory.EventBranchUpdated, PR: number, Head: head, At: formatTime(at),
 	}, at)
@@ -80,7 +80,7 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 	}
 	// GitHub is updating the branch, so the record must reach the store even when merge_pr's budget ran out meanwhile.
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	if err := s.runner.addRunEntry(context.WithoutCancel(ctx), s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
+	if err := s.engine.addRunEntry(context.WithoutCancel(ctx), s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record the branch update of PR #%d of run %d: %w", number, s.run.ID, err)
 	}
 	return s.holdUntilSettled(ctx, fmt.Sprintf("pull request #%d was behind its base, so merge_pr had GitHub update "+
@@ -104,7 +104,7 @@ func updateConflicts(answer github.UpdateAnswer) bool {
 // of it, so the next merge_pr judges every gate on that head; a PR that now conflicts is refused for the conflict.
 func (s ToolSet) holdForPushedHead(ctx context.Context, number int) ToolResult {
 	pushed := "a new commit"
-	pr, err := s.runner.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	pr, err := s.engine.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
 	if err == nil {
 		if hasConflicts(pr) {
 			return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: it has conflicts with its base",
@@ -140,7 +140,7 @@ func (s ToolSet) branchUpdatesInARow(ctx context.Context) (int, error) {
 func (s ToolSet) holdsInARow(ctx context.Context, counted func(factory.Run, string) bool,
 	passed ...func(factory.Run, string) bool,
 ) (int, error) {
-	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
+	runs, err := s.engine.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return 0, fmt.Errorf("read the runs of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
 	}
@@ -162,7 +162,7 @@ func (s ToolSet) holdsInARow(ctx context.Context, counted func(factory.Run, stri
 // or a push that raced one, settled because GitHub did not report the new head or its first check in time, so a head
 // nobody checked never merges.
 func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer ToolResult, failed bool, err error) {
-	runs, err := s.runner.Store.Runs(ctx, s.run.Letter, s.run.Number)
+	runs, err := s.engine.Store.Runs(ctx, s.run.Letter, s.run.Number)
 	if err != nil {
 		return ToolResult{}, false, fmt.Errorf("read the runs of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
 	}
@@ -178,7 +178,7 @@ func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer
 		{isPushedHeadHold, fmt.Sprintf("timed out after %d minutes waiting for GitHub on the head pushed to pull "+
 			"request #%d", minutes, number)},
 	} {
-		unreported, err := s.runner.unreportedHold(ctx, runs, func(r factory.Run) bool { return h.isHold(r, s.station.Name) })
+		unreported, err := s.engine.unreportedHold(ctx, runs, func(r factory.Run) bool { return h.isHold(r, s.station.Name) })
 		if err != nil {
 			return ToolResult{}, false, err
 		}
@@ -189,7 +189,7 @@ func (s ToolSet) failIfUpdateUnreported(ctx context.Context, number int) (answer
 	if reason == "" {
 		return ToolResult{}, false, nil
 	}
-	box, ok := s.runner.finishBox(s.run.ID)
+	box, ok := s.engine.finishBox(s.run.ID)
 	if !ok || !box.fail(reason) {
 		return runEnded, true, nil
 	}
