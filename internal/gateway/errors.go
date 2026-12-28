@@ -23,6 +23,8 @@ const (
 	kindTooManyBlockers   = "too_many_blockers"
 	kindRateLimited       = "rate_limited"
 	kindTokenRefused      = "token_refused"
+	kindAccountChanged    = "account_changed"
+	kindUnknownIdentity   = "unknown_identity"
 	kindRefused           = "refused"
 	kindUnreadable        = "unreadable"
 	kindUnreachable       = "unreachable"
@@ -44,16 +46,23 @@ type errorWire struct {
 	Timeout bool `json:"timeout,omitempty"`
 	// Message is the gateway's own words, for a request it refused or could not carry out.
 	Message string `json:"message,omitempty"`
+	// Identity is the identity a request named; Login and Other are an identity's first login and its new token's.
+	Identity string `json:"identity,omitempty"`
+	Login    string `json:"login,omitempty"`
+	Other    string `json:"other,omitempty"`
 }
 
 // wireOf is err, from a *github.Client, as the gateway answers it.
 func wireOf(err error) errorWire {
 	var limited *github.RateLimitError
 	var unauthorized *github.UnauthorizedError
+	var changed *github.AccountChangedError
 	var status *github.StatusError
 	var unreadable *github.BodyReadError
 	var unreachable *url.Error
 	switch {
+	case errors.As(err, &changed):
+		return errorWire{Kind: kindAccountChanged, Identity: changed.Identity, Login: changed.Login, Other: changed.Other}
 	case errors.Is(err, github.ErrNoToken):
 		return errorWire{Kind: kindNoToken}
 	case errors.Is(err, github.ErrNoSuchPullRequest) && errors.As(err, &status):
@@ -103,7 +112,7 @@ func (w errorWire) httpStatus() int {
 	switch w.Kind {
 	case kindKeyRefused:
 		return http.StatusUnauthorized
-	case kindBadRequest:
+	case kindBadRequest, kindUnknownIdentity:
 		return http.StatusBadRequest
 	}
 	return http.StatusBadGateway
@@ -130,6 +139,10 @@ func (w errorWire) err() error {
 		return &github.RateLimitError{Wait: time.Duration(w.WaitMillis) * time.Millisecond, Status: statusOf()}
 	case kindTokenRefused:
 		return &github.UnauthorizedError{Source: w.Source, Detail: leftOut}
+	case kindAccountChanged:
+		return &github.AccountChangedError{Identity: w.Identity, Login: w.Login, Other: w.Other}
+	case kindUnknownIdentity:
+		return &UnknownIdentityError{Name: w.Identity}
 	case kindRefused:
 		return statusOf()
 	case kindUnreadable:
@@ -155,6 +168,16 @@ func (w errorWire) cause(text string) error {
 		return fmt.Errorf("%s: %w", text, context.DeadlineExceeded)
 	}
 	return errors.New(text)
+}
+
+// UnknownIdentityError is the gateway refusing a request that names an identity it holds no token for; nothing of it
+// reached GitHub.
+type UnknownIdentityError struct {
+	Name string
+}
+
+func (e *UnknownIdentityError) Error() string {
+	return fmt.Sprintf("the gateway knows no identity %q", e.Name)
 }
 
 // ErrKeyRefused is the gateway refusing a request whose key is missing or wrong.

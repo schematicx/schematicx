@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -17,13 +18,14 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
-// Server answers the gateway's actions under /gateway/v1/ by calling GitHub with its client, for requests that carry
-// its key as a bearer token.
+// Server answers the gateway's actions under /gateway/v1/ by calling GitHub with its client, or with the client of the
+// identity a request names, for requests that carry its key as a bearer token.
 type Server struct {
-	github *github.Client
-	key    string
-	logger *slog.Logger
-	mux    *http.ServeMux
+	github     *github.Client
+	identities map[string]*github.Client
+	key        string
+	logger     *slog.Logger
+	mux        *http.ServeMux
 }
 
 // openPullRequestWire is the body of an OpenPullRequest action.
@@ -100,11 +102,19 @@ const maxRequestBody = 1 << 20
 
 // NewServer returns a gateway calling GitHub with gh, under a new random key that only Client hands out.
 func NewServer(gh *github.Client, logger *slog.Logger) (*Server, error) {
+	return newServer(gh, nil, logger)
+}
+
+// newServer returns a gateway calling GitHub with gh, and with identities[name] for a request naming identity name.
+func newServer(gh *github.Client, identities map[string]*github.Client, logger *slog.Logger) (*Server, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return nil, fmt.Errorf("make the gateway's key: %w", err)
 	}
-	s := &Server{github: gh, key: base64.RawURLEncoding.EncodeToString(b), logger: logger, mux: http.NewServeMux()}
+	s := &Server{
+		github: gh, identities: identities, key: base64.RawURLEncoding.EncodeToString(b), logger: logger,
+		mux: http.NewServeMux(),
+	}
 	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}", s.pullRequest)
 	s.mux.HandleFunc("GET /gateway/v1/repos/{owner}/{repo}/pulls", s.listOpenPullRequests)
 	s.mux.HandleFunc("POST /gateway/v1/repos/{owner}/{repo}/pulls", s.openPullRequest)
@@ -137,6 +147,10 @@ func NewServer(gh *github.Client, logger *slog.Logger) (*Server, error) {
 	s.mux.HandleFunc("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
 	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
 	s.mux.HandleFunc("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
+	s.mux.HandleFunc("GET /gateway/v1/login", s.login)
+	s.mux.HandleFunc("POST /gateway/v1/login/current", s.currentLogin)
+	s.mux.HandleFunc("GET /gateway/v1/login/identity", s.identityLogin)
+	s.mux.HandleFunc("GET /gateway/v1/login/kept-identity", s.keptIdentityLogin)
 	return s, nil
 }
 
@@ -165,6 +179,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		r = r.WithContext(github.WithExchangeTimeout(r.Context(), time.Duration(millis)*time.Millisecond))
+	}
+	if name := r.Header.Get(identityHeader); name != "" {
+		client, ok := s.identities[name]
+		if !ok {
+			s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path,
+				"reason", "unknown identity", "identity", name)
+			s.writeError(w, errorWire{Kind: kindUnknownIdentity, Identity: name})
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), identityClientKey{}, client))
 	}
 	s.mux.ServeHTTP(w, r)
 }
@@ -200,12 +224,12 @@ func (s *Server) pullRequest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pr, err := s.github.PullRequest(r.Context(), repoOf(r), number)
+	pr, err := s.githubOf(r).PullRequest(r.Context(), repoOf(r), number)
 	s.answer(w, r, "pull request", pr, err)
 }
 
 func (s *Server) listOpenPullRequests(w http.ResponseWriter, r *http.Request) {
-	pulls, err := s.github.ListOpenPullRequests(r.Context(), repoOf(r))
+	pulls, err := s.githubOf(r).ListOpenPullRequests(r.Context(), repoOf(r))
 	s.answer(w, r, "list open pull requests", pulls, err)
 }
 
@@ -214,40 +238,40 @@ func (s *Server) openPullRequest(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, "OpenPullRequest", &body) {
 		return
 	}
-	pr, err := s.github.OpenPullRequest(r.Context(), repoOf(r), body.Title, body.Head, body.Base, body.Body)
+	pr, err := s.githubOf(r).OpenPullRequest(r.Context(), repoOf(r), body.Title, body.Head, body.Base, body.Body)
 	s.answer(w, r, "open pull request", pr, err)
 }
 
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
-	checks, err := s.github.Checks(r.Context(), repoOf(r), r.PathValue("sha"))
+	checks, err := s.githubOf(r).Checks(r.Context(), repoOf(r), r.PathValue("sha"))
 	s.answer(w, r, "checks", checks, err)
 }
 
 func (s *Server) defaultBranch(w http.ResponseWriter, r *http.Request) {
-	branch, err := s.github.DefaultBranch(r.Context(), repoOf(r))
+	branch, err := s.githubOf(r).DefaultBranch(r.Context(), repoOf(r))
 	s.answer(w, r, "default branch", defaultBranchWire{DefaultBranch: branch}, err)
 }
 
 func (s *Server) findPullRequest(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	pr, err := s.github.FindPullRequest(r.Context(), repoOf(r), query.Get("owner"), query.Get("branch"))
+	pr, err := s.githubOf(r).FindPullRequest(r.Context(), repoOf(r), query.Get("owner"), query.Get("branch"))
 	s.answer(w, r, "find pull request", pr, err)
 }
 
 func (s *Server) fileAt(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	content, found, err := s.github.FileAt(r.Context(), repoOf(r), query.Get("path"), query.Get("ref"))
+	content, found, err := s.githubOf(r).FileAt(r.Context(), repoOf(r), query.Get("path"), query.Get("ref"))
 	s.answer(w, r, "file at", fileWire{Content: content, Found: found}, err)
 }
 
 func (s *Server) compareDiff(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	diff, err := s.github.CompareDiff(r.Context(), repoOf(r), query.Get("base"), query.Get("head"))
+	diff, err := s.githubOf(r).CompareDiff(r.Context(), repoOf(r), query.Get("base"), query.Get("head"))
 	s.answer(w, r, "compare diff", diffWire{Diff: diff}, err)
 }
 
 func (s *Server) commitTree(w http.ResponseWriter, r *http.Request) {
-	tree, err := s.github.CommitTree(r.Context(), repoOf(r), r.PathValue("sha"))
+	tree, err := s.githubOf(r).CommitTree(r.Context(), repoOf(r), r.PathValue("sha"))
 	s.answer(w, r, "commit tree", treeWire{Tree: tree}, err)
 }
 
@@ -256,12 +280,12 @@ func (s *Server) reviewThreads(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	threads, err := s.github.ReviewThreads(r.Context(), repoOf(r), number)
+	threads, err := s.githubOf(r).ReviewThreads(r.Context(), repoOf(r), number)
 	s.answer(w, r, "review threads", threads, err)
 }
 
 func (s *Server) reviewThreadComments(w http.ResponseWriter, r *http.Request) {
-	comments, err := s.github.ReviewThreadComments(r.Context(), r.PathValue("thread"))
+	comments, err := s.githubOf(r).ReviewThreadComments(r.Context(), r.PathValue("thread"))
 	s.answer(w, r, "review thread comments", comments, err)
 }
 
@@ -270,7 +294,7 @@ func (s *Server) reviews(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	reviews, err := s.github.Reviews(r.Context(), repoOf(r), number)
+	reviews, err := s.githubOf(r).Reviews(r.Context(), repoOf(r), number)
 	s.answer(w, r, "reviews", reviews, err)
 }
 
@@ -279,7 +303,7 @@ func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	files, err := s.github.PullRequestFiles(r.Context(), repoOf(r), number)
+	files, err := s.githubOf(r).PullRequestFiles(r.Context(), repoOf(r), number)
 	s.answer(w, r, "pull request files", files, err)
 }
 
@@ -289,7 +313,7 @@ func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.decode(w, r, "MergePullRequest", &body) {
 		return
 	}
-	merged, err := s.github.MergePullRequest(r.Context(), repoOf(r), number, body.SHA)
+	merged, err := s.githubOf(r).MergePullRequest(r.Context(), repoOf(r), number, body.SHA)
 	s.answerWrite(w, r, "merge pull request", merged, err)
 }
 
@@ -299,7 +323,7 @@ func (s *Server) updatePullRequestBranch(w http.ResponseWriter, r *http.Request)
 	if !ok || !s.decode(w, r, "UpdatePullRequestBranch", &body) {
 		return
 	}
-	updated, err := s.github.UpdatePullRequestBranch(r.Context(), repoOf(r), number, body.ExpectedHeadSHA)
+	updated, err := s.githubOf(r).UpdatePullRequestBranch(r.Context(), repoOf(r), number, body.ExpectedHeadSHA)
 	s.answerWrite(w, r, "update pull request branch", updated, err)
 }
 
@@ -309,7 +333,7 @@ func (s *Server) createComment(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.decode(w, r, "CreateComment", &body) {
 		return
 	}
-	err := s.github.CreateComment(r.Context(), repoOf(r), number, body.Body)
+	err := s.githubOf(r).CreateComment(r.Context(), repoOf(r), number, body.Body)
 	s.answerWrite(w, r, "create comment", doneWire{}, err)
 }
 
@@ -318,12 +342,12 @@ func (s *Server) replyToReviewThread(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, "ReplyToReviewThread", &body) {
 		return
 	}
-	err := s.github.ReplyToReviewThread(r.Context(), r.PathValue("thread"), body.Body)
+	err := s.githubOf(r).ReplyToReviewThread(r.Context(), r.PathValue("thread"), body.Body)
 	s.answerWrite(w, r, "reply to review thread", doneWire{}, err)
 }
 
 func (s *Server) resolveReviewThread(w http.ResponseWriter, r *http.Request) {
-	err := s.github.ResolveReviewThread(r.Context(), r.PathValue("thread"))
+	err := s.githubOf(r).ResolveReviewThread(r.Context(), r.PathValue("thread"))
 	s.answerWrite(w, r, "resolve review thread", doneWire{}, err)
 }
 
@@ -333,13 +357,13 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.decode(w, r, "CreateReview", &body) {
 		return
 	}
-	created, err := s.github.CreateReview(r.Context(), repoOf(r), number, body.CommitID, body.Event, body.Body,
+	created, err := s.githubOf(r).CreateReview(r.Context(), repoOf(r), number, body.CommitID, body.Event, body.Body,
 		body.Comments)
 	s.answerWrite(w, r, "create review", created, err)
 }
 
 func (s *Server) listOpenIssues(w http.ResponseWriter, r *http.Request) {
-	issues, err := s.github.ListOpenIssues(r.Context(), repoOf(r), r.URL.Query().Get("label"))
+	issues, err := s.githubOf(r).ListOpenIssues(r.Context(), repoOf(r), r.URL.Query().Get("label"))
 	s.answer(w, r, "list open issues", issues, err)
 }
 
@@ -350,7 +374,7 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the limit is not a number"})
 		return
 	}
-	issues, err := s.github.ListIssues(r.Context(), repoOf(r), query.Get("state"), query.Get("label"), limit)
+	issues, err := s.githubOf(r).ListIssues(r.Context(), repoOf(r), query.Get("state"), query.Get("label"), limit)
 	s.answer(w, r, "list issues", issues, err)
 }
 
@@ -359,7 +383,7 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, "CreateIssue", &body) {
 		return
 	}
-	created, err := s.github.CreateIssue(r.Context(), repoOf(r), body.Title, body.Body)
+	created, err := s.githubOf(r).CreateIssue(r.Context(), repoOf(r), body.Title, body.Body)
 	s.answerWrite(w, r, "create issue", created, err)
 }
 
@@ -368,7 +392,7 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	issue, err := s.github.Issue(r.Context(), repoOf(r), number)
+	issue, err := s.githubOf(r).Issue(r.Context(), repoOf(r), number)
 	s.answer(w, r, "issue", issue, err)
 }
 
@@ -377,7 +401,7 @@ func (s *Server) labelAdders(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	adders, err := s.github.LabelAdders(r.Context(), repoOf(r), number)
+	adders, err := s.githubOf(r).LabelAdders(r.Context(), repoOf(r), number)
 	s.answer(w, r, "label adders", adders, err)
 }
 
@@ -387,7 +411,7 @@ func (s *Server) addLabels(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.decode(w, r, "AddLabels", &body) {
 		return
 	}
-	err := s.github.AddLabels(r.Context(), repoOf(r), number, body.Labels...)
+	err := s.githubOf(r).AddLabels(r.Context(), repoOf(r), number, body.Labels...)
 	s.answerWrite(w, r, "add labels", doneWire{}, err)
 }
 
@@ -396,7 +420,7 @@ func (s *Server) removeLabel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.github.RemoveLabel(r.Context(), repoOf(r), number, r.PathValue("label"))
+	err := s.githubOf(r).RemoveLabel(r.Context(), repoOf(r), number, r.PathValue("label"))
 	s.answerWrite(w, r, "remove label", doneWire{}, err)
 }
 
@@ -405,7 +429,7 @@ func (s *Server) listSubIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	subs, err := s.github.ListSubIssues(r.Context(), repoOf(r), number)
+	subs, err := s.githubOf(r).ListSubIssues(r.Context(), repoOf(r), number)
 	s.answer(w, r, "list sub-issues", subs, err)
 }
 
@@ -415,7 +439,7 @@ func (s *Server) addSubIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.decode(w, r, "AddSubIssue", &body) {
 		return
 	}
-	err := s.github.AddSubIssue(r.Context(), repoOf(r), number, body.ID)
+	err := s.githubOf(r).AddSubIssue(r.Context(), repoOf(r), number, body.ID)
 	s.answerWrite(w, r, "add sub-issue", doneWire{}, err)
 }
 
@@ -424,7 +448,7 @@ func (s *Server) listBlockedBy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	blockers, err := s.github.ListBlockedBy(r.Context(), repoOf(r), number)
+	blockers, err := s.githubOf(r).ListBlockedBy(r.Context(), repoOf(r), number)
 	s.answer(w, r, "list blocked by", blockers, err)
 }
 
@@ -434,7 +458,7 @@ func (s *Server) addBlockedBy(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.decode(w, r, "AddBlockedBy", &body) {
 		return
 	}
-	err := s.github.AddBlockedBy(r.Context(), repoOf(r), number, body.ID)
+	err := s.githubOf(r).AddBlockedBy(r.Context(), repoOf(r), number, body.ID)
 	s.answerWrite(w, r, "add blocked by", doneWire{}, err)
 }
 
@@ -444,7 +468,7 @@ func (s *Server) closeIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.decode(w, r, "CloseIssue", &body) {
 		return
 	}
-	err := s.github.CloseIssue(r.Context(), repoOf(r), number, body.Reason)
+	err := s.githubOf(r).CloseIssue(r.Context(), repoOf(r), number, body.Reason)
 	s.answerWrite(w, r, "close issue", doneWire{}, err)
 }
 
@@ -453,7 +477,7 @@ func (s *Server) reopenIssue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.github.ReopenIssue(r.Context(), repoOf(r), number)
+	err := s.githubOf(r).ReopenIssue(r.Context(), repoOf(r), number)
 	s.answerWrite(w, r, "reopen issue", doneWire{}, err)
 }
 

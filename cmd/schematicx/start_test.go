@@ -28,6 +28,7 @@ import (
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 )
@@ -49,7 +50,7 @@ func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 		_, _ = io.WriteString(w, "[]")
 	}))
 	t.Cleanup(noIssues.Close)
-	return startWithOptions(t, startOptions{home: home, githubURL: noIssues.URL, githubTokens: staticToken("t")})
+	return startWithOptions(t, startOptions{home: home, github: gateway.Tokens{GitHubURL: noIssues.URL, Main: staticToken("t")}})
 }
 
 type staticToken string
@@ -519,7 +520,7 @@ func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
 
 	// When starting with a short poll interval and getting the work items until one shows
 	base, _ := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 	cookie := signInCookie(t, base, token)
 	var body string
@@ -556,7 +557,7 @@ func TestStart_WarnsOnceWhenTheTokensLoginCannotBeLearned(t *testing.T) {
 
 	// When starting with a short poll interval, waiting for two polls and stopping
 	_, stop := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 	for range 2 {
 		select {
@@ -645,7 +646,7 @@ func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
 	}))
 	defer fakeGitHub.Close()
 	base, stop := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 	cookie := signInCookie(t, base, token)
 	deadline := time.Now().Add(10 * time.Second)
@@ -732,7 +733,7 @@ func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	}))
 	t.Cleanup(fakeGitHub.Close)
 	return home, clone, token, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	}
 }
 
@@ -905,7 +906,7 @@ func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.
 
 	// When starting, so that issue 7's run calls list_issues and gets the 401
 	base, _ := startWithOptions(t, startOptions{
-		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 
 	// Then issue 8, labelled by the token's new login, is admitted as M-2
@@ -931,9 +932,10 @@ func labelEventsBy(login string) string {
 
 func TestCheckIdentityLogins_CountsAnIdentityWhoseNewTokenIsAnotherLoginAsChecked(t *testing.T) {
 	// Given identity altair, first read as altair-bot, whose new token is vega-bot's, and identity vega as vega-bot
-	identities := map[string]*github.Client{"altair": {Identity: "altair"}, "vega": {Identity: "vega"}}
-	read := func(_ context.Context, client *github.Client) (string, error) {
-		if client.Identity == "altair" {
+	gw := &gateway.Client{}
+	identities := map[string]*gateway.Client{"altair": gw.As("altair"), "vega": gw.As("vega")}
+	read := func(_ context.Context, client *gateway.Client) (string, error) {
+		if client.Identity() == "altair" {
 			return "", &github.AccountChangedError{Identity: "altair", Login: "altair-bot", Other: "vega-bot"}
 		}
 		return "vega-bot", nil
@@ -970,9 +972,9 @@ func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
 	})
 	fakeGitHub := httptest.NewServer(mux)
 	t.Cleanup(fakeGitHub.Close)
-	client := newGitHubClientWith(startOptions{githubURL: fakeGitHub.URL}, staticToken("t"))
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	reads, stop, err := startGateway(t.Context(), client, logger)
+	reads, _, stop, err := startGateway(t.Context(), gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		nil, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

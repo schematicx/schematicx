@@ -34,10 +34,8 @@ import (
 
 type startOptions struct {
 	home string
-	// githubURL is GitHub's API root; empty means github.DefaultBaseURL.
-	githubURL string
-	// githubTokens gives the GitHub token; nil means GITHUB_TOKEN, else `gh auth token`.
-	githubTokens github.TokenSource
+	// github is where the gateway reaches GitHub and reads the main token.
+	github gateway.Tokens
 	// pollInterval is the time between GitHub polls; zero means workitem.DefaultPollInterval.
 	pollInterval time.Duration
 }
@@ -140,7 +138,7 @@ func newPoller(issues github.IssueClient, opts startOptions, cfg config.Config, 
 		repos = append(repos, r.GitHub)
 	}
 	return &workitem.Poller{
-		Tracker:    github.IssueTracker{Client: issues},
+		Tracker:    github.NewIssueTracker(issues),
 		Store:      s,
 		Definition: def,
 		Repos:      repos,
@@ -154,9 +152,9 @@ func newPoller(issues github.IssueClient, opts startOptions, cfg config.Config, 
 // unknownLoginWarning is printed once at start when the token's login cannot be learned.
 const unknownLoginWarning = "warning: could not learn the GitHub token's login; only trusted_logins are trusted"
 
-// trustTokensLogin trusts the login of client's token, as client keeps it, and the listed logins. It reads the login
-// once now and, when it is unknown, warns on stderr; while it stays unknown, only the listed logins are trusted.
-func trustTokensLogin(ctx context.Context, client *github.Client, listed []string, stderr io.Writer,
+// trustTokensLogin trusts the login of client's token, as the gateway keeps it, and the listed logins. It reads the
+// login once now and, when it is unknown, warns on stderr; while it stays unknown, only the listed logins are trusted.
+func trustTokensLogin(ctx context.Context, client *gateway.Client, listed []string, stderr io.Writer,
 	logger *slog.Logger,
 ) *github.Trust {
 	login, err := client.Login(ctx)
@@ -194,20 +192,6 @@ func (l *laterTrust) IsOwnComment(author, body string) bool {
 	return l.trust.Load().IsOwnComment(author, body)
 }
 
-// newGitHubClient reads GitHub with the token from opts, else GITHUB_TOKEN, else `gh auth token`.
-func newGitHubClient(opts startOptions) *github.Client {
-	tokens := opts.githubTokens
-	if tokens == nil {
-		tokens = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
-	}
-	return newGitHubClientWith(opts, tokens)
-}
-
-// newGitHubClientWith reads GitHub at opts' address with the token from tokens.
-func newGitHubClientWith(opts startOptions, tokens github.TokenSource) *github.Client {
-	return &github.Client{BaseURL: opts.githubURL, HTTP: &http.Client{Timeout: 30 * time.Second}, Tokens: tokens}
-}
-
 // identityTokenEnvs are the token_env names of cfg's identities.
 func identityTokenEnvs(cfg config.Config) []string {
 	var names []string
@@ -219,28 +203,16 @@ func identityTokenEnvs(cfg config.Config) []string {
 	return names
 }
 
-// identityClients reads GitHub as each identity of cfg, with the token from its token_env or its token_command, and
-// reads each new token's login before posting with it, so an identity only ever posts as its first login.
-func identityClients(opts startOptions, cfg config.Config) map[string]*github.Client {
-	clients := make(map[string]*github.Client, len(cfg.Identities))
-	for name, identity := range cfg.Identities {
-		var tokens github.TokenSource
-		switch {
-		case identity.TokenEnv != "":
-			tokens = github.EnvToken{Name: identity.TokenEnv, LookupEnv: os.LookupEnv}
-		case len(identity.TokenCommand) > 0:
-			tokens = &github.CommandToken{Argv: identity.TokenCommand}
-		default:
-			continue
-		}
-		client := newGitHubClientWith(opts, tokens)
-		client.Identity = name
-		clients[name] = client
+// identityClients are client as each identity the gateway holds a token for.
+func identityClients(client *gateway.Client, names []string) map[string]*gateway.Client {
+	clients := make(map[string]*gateway.Client, len(names))
+	for _, name := range names {
+		clients[name] = client.As(name)
 	}
 	return clients
 }
 
-func identityPosters(clients map[string]*github.Client) map[string]agentrun.Identity {
+func identityPosters(clients map[string]*gateway.Client) map[string]agentrun.Identity {
 	posters := make(map[string]agentrun.Identity, len(clients))
 	for name, client := range clients {
 		posters[name] = client
@@ -248,13 +220,21 @@ func identityPosters(clients map[string]*github.Client) map[string]agentrun.Iden
 	return posters
 }
 
+func identityLogins(clients map[string]*gateway.Client) []github.Logins {
+	logins := make([]github.Logins, 0, len(clients))
+	for _, name := range slices.Sorted(maps.Keys(clients)) {
+		logins = append(logins, clients[name])
+	}
+	return logins
+}
+
 // checkIdentityLogins reads each identity's login with read and refuses one GitHub refuses the token of, one that is
 // mainLogin, and one shared by two identities, comparing logins without case: the engine tells an identity's posts
 // apart by its login. A login that cannot be read is warned of on stderr and left for its client to read later;
 // mainLogin "" is unknown. An identity whose new token is another login's counts with its first login. checked is
 // whether every login was known. It returns ctx's error once ctx is done.
-func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[string]*github.Client,
-	stderr io.Writer, logger *slog.Logger, read func(context.Context, *github.Client) (string, error),
+func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[string]*gateway.Client,
+	stderr io.Writer, logger *slog.Logger, read func(context.Context, *gateway.Client) (string, error),
 ) (checked bool, err error) {
 	byLogin := map[string][]string{}
 	var problems []string
@@ -297,11 +277,11 @@ func checkIdentityLogins(ctx context.Context, mainLogin string, identities map[s
 	return checked, nil
 }
 
-// keptLogin is client's login as Login keeps it.
-func keptLogin(ctx context.Context, client *github.Client) (string, error) { return client.Login(ctx) }
+// keptLogin is client's login as the gateway's Login keeps it.
+func keptLogin(ctx context.Context, client *gateway.Client) (string, error) { return client.Login(ctx) }
 
 // freshLogin is client's login, read from GitHub again when the kept read named none.
-func freshLogin(ctx context.Context, client *github.Client) (string, error) {
+func freshLogin(ctx context.Context, client *gateway.Client) (string, error) {
 	if login, err := client.Login(ctx); login != "" {
 		return login, err
 	}
@@ -328,19 +308,19 @@ func servedRepos(cfg config.Config) []string {
 // gatewayListen is the gateway's address: only this machine may reach it, and it answers only a holder of its key.
 const gatewayListen = "127.0.0.1:0"
 
-// startGateway serves a gateway calling GitHub with client on a listener of its own until stop, and answers a client
-// of it that holds its key.
-func startGateway(ctx context.Context, client *github.Client, logger *slog.Logger) (*gateway.Client,
-	func(context.Context) error, error,
-) {
-	gw, err := gateway.NewServer(client, logger)
+// startGateway serves a gateway reaching GitHub as tokens says, with the main token and as each of identities, on a
+// listener of its own until stop. It answers a client of it that holds its key, and the identities' clients.
+func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[string]config.Identity,
+	logger *slog.Logger,
+) (*gateway.Client, map[string]*gateway.Client, func(context.Context) error, error) {
+	gw, err := gateway.New(tokens, identities, logger)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", gatewayListen)
 	if err != nil {
-		return nil, nil, fmt.Errorf("listen for the gateway on %s: %w", gatewayListen, err)
+		return nil, nil, nil, fmt.Errorf("listen for the gateway on %s: %w", gatewayListen, err)
 	}
 	server := &http.Server{
 		Handler:           gw,
@@ -359,7 +339,8 @@ func startGateway(ctx context.Context, client *github.Client, logger *slog.Logge
 		}
 		return nil
 	}
-	return gw.Client("http://"+listener.Addr().String(), nil), stop, nil
+	client := gw.Client("http://"+listener.Addr().String(), nil)
+	return client, identityClients(client, gw.Identities()), stop, nil
 }
 
 // readThroughGateway sets workItems' pull request and checks reads, and its definition editor's pull requests, to
@@ -421,14 +402,12 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintf(stderr, "listen on %s: %v\n", cfg.Listen, err)
 		return 1
 	}
-	// One client, so a 401 on any call makes the poller's trust read the token's login again.
-	client := newGitHubClient(opts)
-	identities := identityClients(opts, cfg)
 	trust := &laterTrust{}
 	// Set once every identity's login is read and none repeats the main login or another's; until then nothing is
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
-	throughGateway, stopGateway, err := startGateway(ctx, client, logger)
+	// The gateway keeps one client per token, so a 401 on any call makes the poller's trust read the login again.
+	throughGateway, identities, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, logger)
 	if err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
@@ -441,7 +420,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("stop the gateway", "err", err)
 		}
 	}()
-	tracker := github.IssueTracker{Client: throughGateway}
+	tracker := github.NewIssueTracker(throughGateway)
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Repos: cfg.Repos, Home: home, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
@@ -488,8 +467,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	refused := make(chan error, 1)
 	go func() {
 		defer close(polled)
-		tokenTrust := trustTokensLogin(pollCtx, client, cfg.TrustedLogins, stderr, logger)
-		mainLogin, _ := client.Login(pollCtx)
+		tokenTrust := trustTokensLogin(pollCtx, throughGateway, cfg.TrustedLogins, stderr, logger)
+		mainLogin, _ := throughGateway.Login(pollCtx)
 		checked, err := checkIdentityLogins(pollCtx, mainLogin, identities, stderr, logger, keptLogin)
 		if err != nil {
 			if pollCtx.Err() == nil {
@@ -497,7 +476,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			}
 			return
 		}
-		tokenTrust = tokenTrust.WithIdentities(slices.Collect(maps.Values(identities))...)
+		tokenTrust = tokenTrust.WithIdentities(identityLogins(identities)...)
 		identitiesChecked.Store(checked || len(identities) == 0)
 		if !checked && len(identities) > 0 {
 			// A login read later may still repeat another, so the check runs again after each pass until it has found

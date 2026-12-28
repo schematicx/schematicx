@@ -21,8 +21,9 @@ type Client struct {
 	// BaseURL is the gateway's root, such as http://127.0.0.1:4000.
 	BaseURL string
 	// HTTP sends the requests; nil means http.DefaultClient.
-	HTTP *http.Client
-	key  string
+	HTTP     *http.Client
+	key      string
+	identity string
 }
 
 // PullRequest returns pull request number of repo (owner/repo); one GitHub does not have is an error wrapping
@@ -383,6 +384,9 @@ func (c *Client) send(ctx context.Context, method, action string, body, into any
 	req.Close = true
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Accept", "application/json")
+	if c.identity != "" {
+		req.Header.Set(identityHeader, c.identity)
+	}
 	if d, ok := github.ExchangeTimeout(ctx); ok && d > 0 {
 		req.Header.Set(exchangeTimeoutHeader, strconv.FormatInt(max(d.Milliseconds(), 1), 10))
 	}
