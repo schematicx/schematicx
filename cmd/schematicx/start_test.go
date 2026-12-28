@@ -1113,14 +1113,15 @@ func TestStartGateway_StopsWithoutWaitingOnAConnectionThatSentNothing(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-
-	// When stopping the gateway with a second to do it in, well under the 5 seconds net/http lets a new connection be
+	// One second, well under the 5 seconds net/http's Shutdown waits on a connection that has sent nothing.
 	stopCtx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	err = stop(stopCtx)
+
+	// When stopping the gateway within that second
+	stopErr := stop(stopCtx)
 
 	// Then it stops in time
-	if err != nil {
-		t.Errorf("stop = %v, want nil", err)
+	if stopErr != nil {
+		t.Errorf("stop = %v, want nil", stopErr)
 	}
 }
