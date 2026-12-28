@@ -52,7 +52,8 @@ linters:
             - pkg: github.com/schematicx/schematicx/internal/workitem
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the runner.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
-        # standard library below, internal/factory's plain data, internal/worktree and internal/process only.
+        # standard library below, internal/factory's plain data, internal/worktree, internal/process and
+        # internal/agentcli only.
         runner:
           files:
             - "**/internal/runner/*.go"
@@ -74,6 +75,8 @@ linters:
             - github.com/schematicx/schematicx/internal/factory$
             - github.com/schematicx/schematicx/internal/worktree$
             - github.com/schematicx/schematicx/internal/process$
+            - github.com/schematicx/schematicx/internal/agentcli$
+            - encoding/json$
         runner-tests:
           files:
             - "**/internal/runner/*_test.go"
@@ -94,6 +97,8 @@ linters:
             - github.com/schematicx/schematicx/internal/factory$
             - github.com/schematicx/schematicx/internal/worktree$
             - github.com/schematicx/schematicx/internal/process$
+            - github.com/schematicx/schematicx/internal/agentcli$
+            - encoding/json$
             - os/exec$
             - syscall$
             - testing$

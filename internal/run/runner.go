@@ -5,13 +5,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -21,7 +19,6 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 
-	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/github"
@@ -346,6 +343,8 @@ type Runner struct {
 	admit sync.RWMutex
 	// folders makes and removes the runs' working folders; nil means a runner.Folders on Home and Repos.
 	folders folders
+	// agents starts the agents' turns; nil means a runner.Agents on the commands, TokenEnvs and the default folders.
+	agents agents
 	// removeTmpTree is the default folders' RemoveTree.
 	removeTmpTree func(home, dir string) error
 
@@ -1261,8 +1260,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if !ok {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
-	program, reason := agentcli.Program(provider, r.ClaudeCommand, r.CodexCommand)
-	if reason != "" {
+	if reason := r.turnAgents().Unavailable(provider); reason != "" {
 		return reason, nil, nil
 	}
 	ref := w.Ref()
@@ -1314,8 +1312,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			box.hasAsked() || keepsWork)
 		folders.ReleaseTmp(ref, runID)
 	}()
-	tmpDir, err := folders.PrepareTmp(runID)
-	if err != nil {
+	if _, err := folders.PrepareTmp(runID); err != nil {
 		return orStopped(runCtx, fmt.Sprintf("Could not make the run's temporary folder: %v", err)), nil, nil
 	}
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
@@ -1334,20 +1331,10 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
 		return "", nil, err
 	}
-	mcpConfig, err := r.mcpConfig(token)
-	if err != nil {
-		return orStopped(runCtx, fmt.Sprintf("Could not write the MCP config: %v", err)), nil, nil
-	}
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, box, stop)
-	t := turn{
-		program: program, provider: provider, dir: worktreeDir, runID: runID, ref: ref, log: log,
-		session: &sessionStore{}, agent: spawnAgent(start.spawn),
-		// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-		env: append(agentcli.WithoutEnv(os.Environ(), append([]string{"TMPDIR"}, r.TokenEnvs...)...),
-			fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", limit.Milliseconds()), "TMPDIR="+tmpDir),
-	}
+	t := turn{runID: runID, ref: ref, session: &sessionStore{}, agent: spawnAgent(start.spawn)}
 	var prompt, session string
 	switch {
 	case start.resume != nil:
@@ -1368,15 +1355,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return "", nil, err
 		}
 	}
-	var args []string
-	if provider == factory.ProviderCodex {
-		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		t.env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, r.TokenEnvs...)...),
-			"TMPDIR="+tmpDir)
-		t.stdin = prompt
-		args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
-	} else {
-		args = claudeArgs(prompt, fac, station, mcpConfig, session)
+	req := runner.TurnRequest{
+		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
+		Session: session, AllowedTools: allowedTools(station), MCPURL: r.mcpURL(token), TimeLimit: limit,
 	}
 	var total factory.Usage
 	var fallback string
@@ -1384,7 +1365,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		total, fallback = start.resume.usage, start.resume.fallback
 	}
 	for reminded := false; ; {
-		end, err := r.runTurn(ctx, procCtx, t, args, &total)
+		end, err := r.runTurn(ctx, procCtx, t, req, &total)
 		if err != nil {
 			return "", nil, err
 		}
@@ -1403,9 +1384,9 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		if why, ok := stopReason(runCtx); ok {
 			return why, nil, nil
 		}
-		if fallback != "" && end.ResumeRefused() && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+		if fallback != "" && end.ResumeRefused && !errors.Is(context.Cause(runCtx), errTimeLimit) {
 			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
-				"reason", end.RefusalReason())
+				"reason", end.RefusalReason)
 			at := r.now()
 			event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
 			if err != nil {
@@ -1416,12 +1397,7 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			}
 			prompt, session, fallback = fallback, "", ""
 			t.session.stored = false
-			if provider == factory.ProviderCodex {
-				t.stdin = prompt
-				args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
-			} else {
-				args = claudeArgs(prompt, fac, station, mcpConfig, "")
-			}
+			req.Prompt, req.Session = prompt, ""
 			continue
 		}
 		fallback = ""
@@ -1430,8 +1406,8 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return "stopped at the time limit of " + formatLimit(limit), nil, nil
 		case end.ResultError != "":
 			return end.ResultError, nil, nil
-		case end.WaitErr != nil:
-			return end.ExitReason(), nil, nil
+		case end.ExitFailed:
+			return end.ExitReason, nil, nil
 		case !end.SawResult:
 			return provider + " exited without a result", nil, nil
 		}
@@ -1448,18 +1424,14 @@ func (r *Runner) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		switch {
 		case provider == factory.ProviderCodex && session == "":
 			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
-			t.stdin = prompt + "\n\n" + finishReminder
-			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, "")
+			req.Prompt, req.Session = prompt+"\n\n"+finishReminder, ""
 			if station.IsReviewStation() {
 				if err := r.storeCheckoutHead(storeCtx, runID, worktreeDir, log); err != nil {
 					return "", nil, err
 				}
 			}
-		case provider == factory.ProviderCodex:
-			t.stdin = finishReminder
-			args = agentcli.CodexArgs(r.mcpURL(token), limit, model, session)
 		default:
-			args = claudeArgs(finishReminder, fac, station, mcpConfig, session)
+			req.Prompt, req.Session = finishReminder, session
 		}
 		reminded = true
 	}
@@ -1524,18 +1496,10 @@ const finishReminder = "You ended your turn without calling `finish`, so your wo
 	"If the work is done, call `finish` now, as the How to finish section says. " +
 	"If you cannot do it, end your turn with one message that starts with \"I stopped:\" and gives the reason."
 
-// turn is what every agent process of one run shares.
+// turn is what storing the outputs of every agent process of one run shares.
 type turn struct {
-	program string
-	// provider is the CLI program is, factory.ProviderClaude or factory.ProviderCodex.
-	provider string
-	dir      string
-	env      []string
-	// stdin is the prompt codex reads; claude gets its prompt in its arguments.
-	stdin string
 	runID int64
 	ref   string
-	log   *slog.Logger
 	// agent is the spawned agent the run's published entries are about, nil on the work item's main line.
 	agent *AgentRef
 	// session records whether claude's session of the run is stored, which happens once per run.
@@ -1546,19 +1510,28 @@ type sessionStore struct {
 	stored bool
 }
 
-// runTurn starts the agent's program with args under procCtx, stores its stream as run entries until it exits and adds
-// its result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds
-// the summary finish handed in. Its error is only a failing store.
-func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, total *factory.Usage) (agentcli.TurnEnd, error) {
+// runTurn starts the agent's turn req under procCtx, stores its stream as run entries until it exits and adds its
+// result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds the
+// summary finish handed in. Its error is only a failing store, which stops the program.
+func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
+) (runner.TurnEnd, error) {
 	storeCtx := context.WithoutCancel(ctx)
-	end, err := agentcli.Turn{
-		Program: t.program, Provider: t.provider, Args: args, Dir: t.dir, Env: t.env, Stdin: t.stdin, Now: r.now,
-		Log: t.log,
-	}.Run(procCtx, func(outputs []agentcli.Output, session string) error {
-		return r.storeOutputs(storeCtx, t, outputs, session)
-	})
-	if err != nil {
-		return agentcli.TurnEnd{}, err
+	turnCtx, stopTurn := context.WithCancelCause(procCtx)
+	defer stopTurn(nil)
+	started := r.turnAgents().Start(turnCtx, req)
+	var storeErr error
+	for e := range started.Events() {
+		if storeErr != nil {
+			continue
+		}
+		if storeErr = r.storeOutputs(storeCtx, t, e.Outputs, e.Session); storeErr != nil {
+			// Nobody stores the program's outputs any more, so it is stopped rather than left until the time limit.
+			stopTurn(storeErr)
+		}
+	}
+	end := started.End()
+	if storeErr != nil {
+		return runner.TurnEnd{}, storeErr
 	}
 	if end.SawResult {
 		total.InputTokens += end.Usage.InputTokens
@@ -1566,7 +1539,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 		total.CacheReadTokens += end.Usage.CacheReadTokens
 		total.CacheCreationTokens += end.Usage.CacheCreationTokens
 		if err := r.Store.SetRunTokens(storeCtx, t.runID, *total); err != nil {
-			return agentcli.TurnEnd{}, err
+			return runner.TurnEnd{}, err
 		}
 	}
 	return end, nil
@@ -1574,7 +1547,7 @@ func (r *Runner) runTurn(ctx, procCtx context.Context, t turn, args []string, to
 
 // storeOutputs stores outputs of one line of t's stream as run entries, and session once the stream names it unless
 // t's run has it already.
-func (r *Runner) storeOutputs(ctx context.Context, t turn, outputs []agentcli.Output, session string) error {
+func (r *Runner) storeOutputs(ctx context.Context, t turn, outputs []runner.Output, session string) error {
 	if session != "" && !t.session.stored {
 		if err := r.Store.SetRunSession(ctx, t.runID, session); err != nil {
 			return err
@@ -1582,7 +1555,7 @@ func (r *Runner) storeOutputs(ctx context.Context, t turn, outputs []agentcli.Ou
 		t.session.stored = true
 	}
 	for _, o := range outputs {
-		if o.Kind == agentcli.End {
+		if o.Kind == runner.End {
 			continue
 		}
 		e, err := OutputEntry(o)
@@ -1637,19 +1610,6 @@ func newMCPToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// mcpConfig is claude's --mcp-config naming one server, the run's endpoint at Listen. A wildcard listen host is not an
-// address to connect to (and a proxy that exempts only loopback names refuses it), so claude gets 127.0.0.1 instead.
-func (r *Runner) mcpConfig(token string) (string, error) {
-	type server struct {
-		Type string `json:"type"`
-		URL  string `json:"url"`
-	}
-	raw, err := json.Marshal(map[string]map[string]server{"mcpServers": {
-		MCPServerName: {Type: "http", URL: r.mcpURL(token)},
-	}})
-	return string(raw), err
-}
-
 // mcpURL is the URL of the run's MCP endpoint named by token, at Listen as a local client dials it.
 func (r *Runner) mcpURL(token string) string {
 	return "http://" + dialAddress(r.Listen) + "/mcp/" + token
@@ -1668,13 +1628,14 @@ func dialAddress(listen string) string {
 	return listen
 }
 
-func claudeArgs(prompt string, fac factory.Factory, station factory.Station, mcpConfig, session string) []string {
+// allowedTools are the tools claude may use at station.
+func allowedTools(station factory.Station) []string {
 	tools := append([]string{}, alwaysAllowed...)
 	tools = append(tools, builtinTools(station)...)
 	for _, t := range offeredAt(station) {
 		tools = append(tools, mcpToolPrefix+t.name)
 	}
-	return agentcli.ClaudeArgs(prompt, tools, mcpConfig, modelOf(fac, station), session)
+	return tools
 }
 
 // modelOf is the model station's agent runs on: the station's own, else its factory's, "" for the CLI's default.
@@ -1745,6 +1706,10 @@ func (r *Runner) workFolders() folders {
 	if r.folders != nil {
 		return r.folders
 	}
+	return r.newFolders()
+}
+
+func (r *Runner) newFolders() *runner.Folders {
 	clones := make([]runner.Clone, 0, len(r.Repos))
 	for _, repo := range r.Repos {
 		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
@@ -1752,6 +1717,22 @@ func (r *Runner) workFolders() folders {
 	return &runner.Folders{
 		Home: r.Home, Clones: clones, WorktreeRemoveLimit: r.worktreeRemoveLimit(), Logger: r.Logger,
 		RemoveTree: r.removeTmpTree,
+	}
+}
+
+// agents starts the agents' turns: claude and codex as they start them, one per turn.
+type agents interface {
+	Unavailable(provider string) string
+	Start(ctx context.Context, req runner.TurnRequest) *runner.Turn
+}
+
+func (r *Runner) turnAgents() agents {
+	if r.agents != nil {
+		return r.agents
+	}
+	return &runner.Agents{
+		ClaudeCommand: r.ClaudeCommand, CodexCommand: r.CodexCommand, HiddenEnvs: r.TokenEnvs, Folders: r.newFolders(),
+		Logger: r.Logger, Now: r.now,
 	}
 }
 

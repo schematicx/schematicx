@@ -9,12 +9,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // MCPServerName is the name claude knows the factory's MCP server by; its tools reach claude as mcp__<name>__<tool>.
-const MCPServerName = agentcli.MCPServerName
+const MCPServerName = runner.MCPServerName
 
 const mcpToolPrefix = "mcp__" + MCPServerName + "__"
 
