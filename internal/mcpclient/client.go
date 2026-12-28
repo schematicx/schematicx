@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 )
 
@@ -14,6 +15,9 @@ const protocolVersion = "2025-06-18"
 
 // ErrServerStopped is the error of a request to a program that exited, closed its output or was ended.
 var ErrServerStopped = errors.New("the server stopped")
+
+// ErrClosed is the error of a request under way when the client closed, or made after it.
+var ErrClosed = errors.New("the client closed")
 
 // errTimedOut is the cause of a context ended by a server's own time limit rather than by the caller. It wraps
 // context.DeadlineExceeded because net/http reports a context's cause instead of its error.
@@ -25,7 +29,9 @@ func withLimit(ctx context.Context, limit time.Duration) (context.Context, conte
 
 // Client is connected to MCP servers and lists and calls only their allowed tools.
 type Client struct {
-	servers []connection
+	// servers is set by Connect and never changed after it, so calls may read it while Close runs.
+	servers   []connection
+	closeOnce sync.Once
 }
 
 type connection struct {
@@ -227,14 +233,16 @@ func (c *Client) connection(server string) (connection, bool) {
 	return connection{}, false
 }
 
-// Close kills each started program's process group and waits for it, and lets go of the URLs' connections.
+// Close kills each started program's process group and waits for it, and cancels the requests to the URLs. Calls
+// under way and calls made later fail with ErrClosed. Close may run while calls do; a second Close does nothing.
 func (c *Client) Close() error {
 	var errs []error
-	for _, conn := range c.servers {
-		if err := conn.transport.close(); err != nil {
-			errs = append(errs, fmt.Errorf("close server %q: %w", conn.server.Name, err))
+	c.closeOnce.Do(func() {
+		for _, conn := range c.servers {
+			if err := conn.transport.close(); err != nil {
+				errs = append(errs, fmt.Errorf("close server %q: %w", conn.server.Name, err))
+			}
 		}
-	}
-	c.servers = nil
+	})
 	return errors.Join(errs...)
 }

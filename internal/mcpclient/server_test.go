@@ -2,9 +2,11 @@ package mcpclient_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,7 +57,15 @@ const (
 	modeHang = "hang"
 	modeExit = "exit"
 	modeSlow = "slow"
+	// modeChild starts a child process, writes the server's and the child's pids to
+	// pidsFile(record), and never answers a tools/call.
+	modeChild = "child"
 )
+
+// pidsFile is where the child mode writes "<server pid> <child pid>".
+func pidsFile(record string) string {
+	return record + ".pids"
+}
 
 // slowDelay is how long the slow mode waits before answering a tools/call.
 const slowDelay = 500 * time.Millisecond
@@ -68,6 +78,10 @@ func runTestServer(record, mode string) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+
+	if mode == modeChild {
+		startChild(record)
 	}
 
 	in := bufio.NewScanner(os.Stdin)
@@ -88,7 +102,7 @@ func runTestServer(record, mode string) {
 		}
 		if msg.Method == "tools/call" {
 			switch mode {
-			case modeHang:
+			case modeHang, modeChild:
 				continue
 			case modeExit:
 				os.Exit(3)
@@ -107,6 +121,27 @@ func runTestServer(record, mode string) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	}
+}
+
+// startChild starts a long sleep and writes both pids, renaming the file into place so it is never read half written.
+func startChild(record string) {
+	child := exec.CommandContext(context.Background(), "sleep", "300")
+	if err := child.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	tmp := pidsFile(record) + ".tmp"
+	pids := fmt.Sprintf("%d %d", os.Getpid(), child.Process.Pid)
+	//nolint:gosec // record is a path in the test's own temporary folder
+	if err := os.WriteFile(tmp, []byte(pids), 0o600); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	//nolint:gosec // record is a path in the test's own temporary folder
+	if err := os.Rename(tmp, pidsFile(record)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 

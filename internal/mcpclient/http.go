@@ -25,6 +25,8 @@ type remote struct {
 	token  string
 	log    *slog.Logger
 	client *http.Client
+	// closed is closed by close, which cancels every request under way with ErrClosed.
+	closed chan struct{}
 
 	mu        sync.Mutex
 	nextID    int64
@@ -45,7 +47,7 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("server %q: the URL is neither http nor https", s.Name)
 	}
-	r := &remote{name: s.Name, url: u, log: log, client: &http.Client{}}
+	r := &remote{name: s.Name, url: u, log: log, client: &http.Client{}, closed: make(chan struct{})}
 	if s.TokenEnv != "" {
 		r.token = os.Getenv(s.TokenEnv)
 		if r.token == "" {
@@ -58,6 +60,8 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 // request sends method and reads its response. The lock covers only the session's state, so a request that hangs
 // does not hold up others.
 func (r *remote) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	ctx, cancel := r.bind(ctx)
+	defer cancel()
 	r.mu.Lock()
 	r.nextID++
 	id := r.nextID
@@ -87,6 +91,8 @@ func (r *remote) request(ctx context.Context, method string, params any) (json.R
 }
 
 func (r *remote) notify(ctx context.Context, method string) error {
+	ctx, cancel := r.bind(ctx)
+	defer cancel()
 	resp, err := r.post(ctx, map[string]any{"jsonrpc": "2.0", "method": method})
 	if err != nil {
 		return fmt.Errorf("%s: %w", method, err)
@@ -97,6 +103,24 @@ func (r *remote) notify(ctx context.Context, method string) error {
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
+}
+
+// bind returns ctx, also cancelled with ErrClosed when the remote is closed.
+func (r *remote) bind(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	select {
+	case <-r.closed:
+		cancel(ErrClosed)
+	default:
+		go func() {
+			select {
+			case <-r.closed:
+				cancel(ErrClosed)
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return ctx, func() { cancel(context.Canceled) }
 }
 
 func (r *remote) post(ctx context.Context, msg any) (*http.Response, error) {
@@ -213,6 +237,7 @@ func readEventStream(body io.Reader, id int64) (rpcMessage, error) {
 }
 
 func (r *remote) close() error {
+	close(r.closed)
 	r.client.CloseIdleConnections()
 	return nil
 }
