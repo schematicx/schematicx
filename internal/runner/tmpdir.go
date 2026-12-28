@@ -57,6 +57,9 @@ type Folders struct {
 	// Fetch brings origin's branches into a clone before a new branch is made from origin's default branch; with nil,
 	// preparing a new branch fails with ErrNoFetch.
 	Fetch Fetch
+	// DefaultBranch names origin's default branch, which a new branch is made from; with nil, preparing a new branch
+	// fails with ErrNoDefaultBranch.
+	DefaultBranch DefaultBranch
 }
 
 // Clone is the clone of one repo.

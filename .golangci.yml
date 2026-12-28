@@ -62,6 +62,8 @@ linters:
               desc: internal/runner starts the agents' programs; internal/run asks it through runner.Agents.
             - pkg: github.com/schematicx/schematicx/internal/process
               desc: internal/runner starts the agents' programs; internal/run runs git through internal/worktree.
+            - pkg: github.com/schematicx/schematicx/internal/gitremote
+              desc: internal/run reaches origin only through run.Remote, which cmd/schematicx sets to the gateway.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
         # standard library below, internal/factory's plain data, internal/commandoutput, internal/worktree,
         # internal/process and internal/agentcli only. It starts the agents' programs, so it may use os/exec.

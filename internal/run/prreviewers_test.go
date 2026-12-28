@@ -9,6 +9,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/run"
 )
 
@@ -234,6 +235,7 @@ func TestRunnerReviewers_LeavesAnIdentityWhoseLoginIsUnknownToTheOtherRules(t *t
 
 	// Given a runner whose identity vega's login cannot be found yet, and altair's can, written vega first
 	runner := &run.Runner{
+		Remote: gitremote.Git{},
 		Posters: map[string]run.Identity{
 			"vega": loginOnly{}, "altair": loginOnly{login: "schematicx-altair[bot]"},
 		},
@@ -262,6 +264,7 @@ func TestRunnerReviewers_OrdersByTheWrittenOrderNotTheMaps(t *testing.T) {
 
 	// Given a runner whose identities and outside reviewers are written against alphabetical order
 	runner := &run.Runner{
+		Remote: gitremote.Git{},
 		Posters: map[string]run.Identity{
 			"vega": loginOnly{login: "schematicx-vega[bot]"}, "altair": loginOnly{login: "schematicx-altair[bot]"},
 		},

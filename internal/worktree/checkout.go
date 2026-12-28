@@ -45,10 +45,11 @@ type Addition struct {
 
 // Add checks branch out at worktreeDir. When an earlier run of the work item made the branch, it keeps its commits so
 // a retry goes on from them; else the branch is made new from origin's default branch, brought up to date first with
-// fetch, and git refuses a branch of that name that is already there, as it is not this work item's. It returns git's
-// output, or fetch's when the fetch fails.
+// fetch and named by defaultBranch, and git refuses a branch of that name that is already there, as it is not this work
+// item's. It returns git's output, or fetch's when the fetch fails.
 func Add(ctx context.Context, clone, branch, worktreeDir string, branchMade bool,
 	fetch func(ctx context.Context, clone string) (string, error),
+	defaultBranch func(ctx context.Context, clone string) (string, error),
 ) (string, error) {
 	// Two first visits fetching and adding in one clone at once fail on git's ref locks.
 	unlock, err := LockClone(ctx, clone)
@@ -64,7 +65,7 @@ func Add(ctx context.Context, clone, branch, worktreeDir string, branchMade bool
 	if out, err := fetch(ctx, clone); err != nil {
 		return out, err
 	}
-	base, err := DefaultBranch(ctx, clone)
+	base, err := defaultBranch(ctx, clone)
 	if err != nil {
 		return "", err
 	}

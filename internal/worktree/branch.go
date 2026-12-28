@@ -28,23 +28,6 @@ func FindBranch(ctx context.Context, clone, ref string) (string, error) {
 	return "", nil
 }
 
-// DefaultBranch is the name of the branch origin's HEAD points at.
-func DefaultBranch(ctx context.Context, clone string) (string, error) {
-	out, err := Git(ctx, clone, "ls-remote", "--symref", "origin", "HEAD")
-	if err != nil {
-		return "", errors.New(commandoutput.FirstLine(out, err))
-	}
-	for line := range strings.SplitSeq(out, "\n") {
-		target, ok := strings.CutPrefix(line, "ref: refs/heads/")
-		if !ok {
-			continue
-		}
-		name, _, _ := strings.Cut(target, "\t")
-		return name, nil
-	}
-	return "", errors.New("origin has no HEAD branch")
-}
-
 // HasBranch reports whether branch exists in clone; its error means git could not tell.
 func HasBranch(ctx context.Context, clone, branch string) (bool, error) {
 	out, err := Git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)

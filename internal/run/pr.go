@@ -134,6 +134,9 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if s.runner.Pulls == nil {
 		return refused("open_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
+	if s.runner.Remote == nil {
+		return refused("open_pr cannot push: no remote is set up to reach origin."), nil
+	}
 	target, refusal := s.prTarget(ctx)
 	if refusal != "" {
 		return refused("open_pr: " + refusal), nil
@@ -202,6 +205,9 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	}
 	if s.runner.Pulls == nil {
 		return refused("push_branch cannot reach GitHub: no GitHub client is set up."), nil
+	}
+	if s.runner.Remote == nil {
+		return refused("push_branch cannot push: no remote is set up to reach origin."), nil
 	}
 	target, refusal := s.prTarget(ctx)
 	if refusal != "" {
@@ -275,7 +281,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 	if branch == "" {
 		return prTarget{}, "the clone has no branch of " + ref
 	}
-	base, err := worktree.DefaultBranch(ctx, clone.Path)
+	base, err := s.runner.remote().DefaultBranch(ctx, clone.Path)
 	if err != nil {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}
