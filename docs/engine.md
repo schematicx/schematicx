@@ -163,7 +163,8 @@ identities:
 ```
 
 `token_env` is the environment variable that holds the identity's token, read at each request and trimmed; an unset
-or blank variable fails the request naming the variable. An identity gives exactly one token source: `config.yaml`
+or blank variable fails the request naming the variable. An identity's name may hold only letters, digits, `-`,
+`_` and `.`, as the gateway's client sends it in a header. An identity gives exactly one token source: `config.yaml`
 is refused naming the identity when it gives both `token_env` and `token_command`, or neither, and when
 `token_command` is an empty list.
 

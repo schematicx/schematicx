@@ -236,6 +236,20 @@ func (e *BodyReadError) Error() string {
 
 func (e *BodyReadError) Unwrap() error { return e.Err }
 
+// DecodeError is a successful answer from GitHub whose whole body is not the JSON expected, wrapping the JSON syntax or
+// type error; GitHub carried out the request, but what it answered is unknown.
+type DecodeError struct {
+	Method string
+	Path   string
+	Err    error
+}
+
+func (e *DecodeError) Error() string {
+	return fmt.Sprintf("decode %s %s: %v", orGET(e.Method), e.Path, e.Err)
+}
+
+func (e *DecodeError) Unwrap() error { return e.Err }
+
 func (c *Client) token(ctx context.Context) (token, source string, err error) {
 	if s, ok := c.Tokens.(SourcedTokenSource); ok {
 		return s.SourcedToken(ctx)
@@ -285,7 +299,7 @@ func (c *Client) get(ctx context.Context, getURL string, into any) (string, erro
 // not nil, and returns the Link header. A 200, 201 or 204 succeeds. A 401 is an *UnauthorizedError, a spent rate limit
 // a *RateLimitError wrapping a *StatusError, and any other status a *StatusError; a failure to reach GitHub stays the
 // *url.Error the HTTP client gave. A body that breaks off or stalls past the client's timeout is a *BodyReadError; a
-// whole body that is not the expected JSON stays a JSON syntax or type error.
+// whole body that is not the expected JSON is a *DecodeError.
 func (c *Client) send(ctx context.Context, method, reqURL string, body, into any) (string, error) {
 	var decode func(r io.Reader, path string) error
 	if into != nil {
@@ -302,7 +316,7 @@ func (c *Client) send(ctx context.Context, method, reqURL string, body, into any
 				var syntax *json.SyntaxError
 				var typeErr *json.UnmarshalTypeError
 				if errors.As(err, &syntax) || errors.As(err, &typeErr) {
-					return fmt.Errorf("decode %s %s: %w", method, path, err)
+					return &DecodeError{Method: method, Path: path, Err: err}
 				}
 				return &BodyReadError{Method: method, Path: path, Err: err}
 			}

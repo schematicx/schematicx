@@ -266,3 +266,28 @@ func TestGateway_AnswersAWriteGitHubGotBeforeItsWriteWasReportedAsAnUnknownOutco
 			err, requests.Load())
 	}
 }
+
+func TestGateway_AnswersAMergeGitHubAnswersWithABodyItCannotDecodeAsAnUnknownOutcome(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{name: "malformed JSON", body: `{"merged":`},
+		{name: "JSON of the wrong type", body: `["merged"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a gateway in front of a GitHub that carries out a merge and answers 200 with a body of tc.name
+			standin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(standin.Close)
+			client := throughGateway(t, githubClient(standin), io.Discard)
+
+			// When merging pull request 5 through the gateway
+			_, err := client.MergePullRequest(t.Context(), "acme/widgets", 5, "abc")
+
+			// Then the merge is an unknown outcome
+			var unknown *gateway.OutcomeUnknownError
+			if !errors.As(err, &unknown) {
+				t.Errorf("MergePullRequest = %v, want *gateway.OutcomeUnknownError", err)
+			}
+		})
+	}
+}

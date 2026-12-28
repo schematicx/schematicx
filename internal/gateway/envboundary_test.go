@@ -54,11 +54,7 @@ func TestCode_ReadsNoTokenFromTheEnvironmentOutsideTheGateway(t *testing.T) {
 }
 
 func TestEnvReadViolations_FindTokenReadsOutsideTheGatewayButNotOtherVariables(t *testing.T) {
-	// Given code reading GITHUB_TOKEN, GH_TOKEN under an aliased import, a variable not named as the program's own, one
-	// named at run time, the whole environment, the environment without other or part of the hidden variables and a
-	// reader kept as a value, beside reads of the program's own variables, of the environment without all the hidden
-	// variables, alone or with others, inside the gateway, in the MCP client's reads of its servers' variables and in a test, and the MCP
-	// client reading GITHUB_TOKEN or a variable named at run time elsewhere
+	// Given permitted and forbidden environment reads, including partial HiddenEnvs lists
 	root := t.TempDir()
 	writeSource(t, root, "internal/engine/token.go",
 		"package engine\nimport \"os\"\nfunc f() string { return os.Getenv(\"GITHUB_TOKEN\") }\n")

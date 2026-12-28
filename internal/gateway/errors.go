@@ -106,8 +106,12 @@ func wireOf(err error) errorWire {
 }
 
 // writeWireOf is err, from a *github.Client's write, as the gateway answers it: GitHub's answer lost after the
-// request may have gone out leaves the write's outcome unknown, not refused.
+// request may have gone out, or a successful answer that cannot be decoded, leaves the write's outcome unknown.
 func writeWireOf(err error) errorWire {
+	var undecoded *github.DecodeError
+	if errors.As(err, &undecoded) {
+		return errorWire{Kind: kindOutcomeUnknown, Method: undecoded.Method, Path: undecoded.Path}
+	}
 	wire := wireOf(err)
 	var notSent *github.NotSentError
 	if wire.Kind == kindUnreadable || (wire.Kind == kindUnreachable && !errors.As(err, &notSent)) {

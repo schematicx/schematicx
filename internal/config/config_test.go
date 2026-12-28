@@ -494,10 +494,10 @@ func TestLoad_ReadsNoIdentitiesWhenTheKeyIsMissing(t *testing.T) {
 	}
 }
 
-func TestLoad_RejectsAnIdentityNameThatIsBlankOrHasSurroundingSpaces(t *testing.T) {
-	for _, name := range []string{`" altair "`, `" "`} {
+func TestLoad_RejectsAnIdentityNameWithACharacterOtherThanLettersDigitsDashUnderscoreOrDot(t *testing.T) {
+	for _, name := range []string{`" altair "`, `" "`, `""`, `"al\ntair"`, `"al\rtair"`, `"al\0tair"`, `"al tair"`, `"al/tair"`} {
 		t.Run(name, func(t *testing.T) {
-			// Given a config file whose identity is named with spaces around or only spaces
+			// Given a config file whose identity is named name
 			path := filepath.Join(t.TempDir(), "config.yaml")
 			content := "identities:\n  " + name + ":\n    token_env: ALTAIR_GITHUB_TOKEN\n"
 			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -507,11 +507,28 @@ func TestLoad_RejectsAnIdentityNameThatIsBlankOrHasSurroundingSpaces(t *testing.
 			// When loading it
 			_, err := Load(path)
 
-			// Then it fails saying the name has spaces
-			if err == nil || !strings.Contains(err.Error(), "spaces") {
-				t.Errorf("load error = %v, want one about the name's spaces", err)
+			// Then it fails naming the characters a name may hold
+			if err == nil || !strings.Contains(err.Error(), "only letters, digits") {
+				t.Errorf("load error = %v, want one about the characters a name may hold", err)
 			}
 		})
+	}
+}
+
+func TestLoad_AcceptsAnIdentityNameOfLettersDigitsDashUnderscoreAndDot(t *testing.T) {
+	// Given a config file whose identity is named with every kind of character a name may hold
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := "identities:\n  Al-tair_2.bot:\n    token_env: ALTAIR_GITHUB_TOKEN\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+
+	// Then it holds that identity
+	if _, ok := got.Identities["Al-tair_2.bot"]; err != nil || !ok {
+		t.Errorf("load = %v, %v; want the identity Al-tair_2.bot", got.Identities, err)
 	}
 }
 
