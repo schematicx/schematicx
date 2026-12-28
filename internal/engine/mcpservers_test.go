@@ -857,7 +857,7 @@ func hideServersAccess(t *testing.T, f fixture) {
 // openGate opens the fifo gate for writing, which returns once the agent waits at it; closing it lets the agent on.
 func openGate(t *testing.T, gate string) *os.File {
 	t.Helper()
-	w, err := os.OpenFile(gate, os.O_WRONLY, 0) //nolint:gosec // the test's own fifo
+	w, err := os.OpenFile(gate, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatalf("open gate: %v", err)
 	}
