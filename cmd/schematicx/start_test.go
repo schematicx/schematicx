@@ -517,7 +517,6 @@ func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
 	// When starting with a short poll interval and getting the work items until one shows
 	base, _ := startWithOptions(t, startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
-		repoURL: localOrigin,
 	})
 	cookie := signInCookie(t, base, token)
 	var body string
@@ -555,7 +554,6 @@ func TestStart_WarnsOnceWhenTheTokensLoginCannotBeLearned(t *testing.T) {
 	// When starting with a short poll interval, waiting for two polls and stopping
 	_, stop := startWithOptions(t, startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
-		repoURL: localOrigin,
 	})
 	for range 2 {
 		select {
@@ -645,7 +643,6 @@ func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
 	defer fakeGitHub.Close()
 	base, stop := startWithOptions(t, startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
-		repoURL: localOrigin,
 	})
 	cookie := signInCookie(t, base, token)
 	deadline := time.Now().Add(10 * time.Second)
@@ -733,18 +730,7 @@ func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	t.Cleanup(fakeGitHub.Close)
 	return home, clone, token, startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
-		repoURL: localOrigin,
 	}
-}
-
-// localOrigin is the origin URL of repo's configured clone, the bare repo in t.TempDir() the tests' clones push to,
-// or "" when it has none.
-func localOrigin(repo config.Repo) string {
-	out, err := exec.CommandContext(context.Background(), "git", "-C", repo.Path, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // gitClone is a git repository with one empty commit on main, which its bare origin in t.TempDir() also has.
@@ -917,7 +903,6 @@ func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.
 	// When starting, so that issue 7's run calls list_issues and gets the 401
 	base, _ := startWithOptions(t, startOptions{
 		home: home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
-		repoURL: localOrigin,
 	})
 
 	// Then issue 8, labelled by the token's new login, is admitted as M-2
