@@ -94,7 +94,7 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		return 1
 	}
 	// Runs before any check whose message names the variable, as a pasted secret may stand where a name belongs.
-	if err := checkVariableNames(opts); err != nil {
+	if err := checkVariableNames(opts, gateway.TokenEnvs(cfg.Identities)); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -230,9 +230,15 @@ func mcpRemove(name, flagHome string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// checkVariableNames refuses a --env or --token-env that is not the name of a set variable, never repeating it.
-func checkVariableNames(opts mcpAddOptions) error {
+// checkVariableNames refuses a --env or --token-env that is not the name of a set variable, never repeating it. One
+// holding a GitHub token, the main one or one of identityTokenEnvs, is refused before any variable is read, since only
+// the gateway reads those.
+func checkVariableNames(opts mcpAddOptions, identityTokenEnvs []string) error {
 	check := func(flagName, value string) error {
+		if mcpclient.HoldsGitHubToken(value, identityTokenEnvs) {
+			return fmt.Errorf("%s names a variable holding a GitHub token, which only the gateway reads; leave it out",
+				flagName)
+		}
 		if !variableName.MatchString(value) || !mcpclient.IsSet(value) {
 			return fmt.Errorf("%s is not the name of a set environment variable; give a variable's name there, "+
 				"not its value", flagName)

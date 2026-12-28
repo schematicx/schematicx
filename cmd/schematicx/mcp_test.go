@@ -253,6 +253,43 @@ func TestMCPAdd_RefusesAValuePastedWhereAVariableNameBelongsWithoutRepeatingIt(t
 	}
 }
 
+func TestMCPAdd_RefusesAGitHubTokenVariableWithoutTellingWhetherItIsSet(t *testing.T) {
+	url := startFakeMCPServer(t)
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"MainTokenInEnv", []string{"--env", "GH_TOKEN", "--", os.Args[0], fakeMCPProgramArg}},
+		{"IdentityTokenInTokenEnv", []string{"--url", url, "--token-env", "ALTAIR_GITHUB_TOKEN"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a home with the identity altair, and neither GH_TOKEN nor altair's token variable set
+			content := mcpHomeConfig + "identities:\n  altair:\n    token_env: ALTAIR_GITHUB_TOKEN\n"
+			home, configPath := mcpHome(t, content)
+			for _, name := range []string{"GH_TOKEN", "ALTAIR_GITHUB_TOKEN"} {
+				t.Setenv(name, "")
+				if err := os.Unsetenv(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// When adding a server naming one of them
+			code, _, stderr := runCommand(append([]string{"mcp", "add", "gh", "--home", home}, tt.args...)...)
+
+			// Then it exits 1 saying the variable holds a GitHub token, not whether it is set, and config.yaml is unchanged
+			if code != 1 {
+				t.Errorf("mcp add = %d, want 1", code)
+			}
+			if !strings.Contains(stderr, "GitHub token") || strings.Contains(stderr, " set ") {
+				t.Errorf("stderr %q, want a GitHub token refusal that does not say whether it is set", stderr)
+			}
+			if diff := cmp.Diff(content, readBytes(t, configPath)); diff != "" {
+				t.Errorf("config.yaml (-before +after):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestMCPAdd_TellsToRunInitWhenTheHomeHasNoConfig(t *testing.T) {
 	// Given an empty home
 	home := t.TempDir()
