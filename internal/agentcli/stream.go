@@ -143,7 +143,11 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 			outputs = append(outputs, Output{Kind: Text, Text: c.Text, At: at})
 		case "tool_use":
 			g := p.group(l.Message.ID)
-			g.calls = append(g.calls, pendingCall{id: c.ID, call: ToolCall{Name: strings.TrimPrefix(c.Name, mcpToolPrefix), Arg: toolArg(c.Input)}})
+			name := c.Name
+			if tool, ok := strings.CutPrefix(name, mcpToolPrefix); ok {
+				name = endpointToolName(tool)
+			}
+			g.calls = append(g.calls, pendingCall{id: c.ID, call: ToolCall{Name: name, Arg: toolArg(c.Input)}})
 		}
 	}
 	return outputs

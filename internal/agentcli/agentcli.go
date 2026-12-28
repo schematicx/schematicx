@@ -3,6 +3,7 @@
 package agentcli
 
 import (
+	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
@@ -13,6 +14,15 @@ import (
 const MCPServerName = "schematicx"
 
 const mcpToolPrefix = "mcp__" + MCPServerName + "__"
+
+// endpointToolName is how a tool of the factory's MCP endpoint is shown: <server>/<tool> for one the endpoint passes on
+// to another MCP server as <server>__<tool>, else its name. No factory tool's name holds __.
+func endpointToolName(name string) string {
+	if server, tool, ok := strings.Cut(name, "__"); ok {
+		return server + "/" + tool
+	}
+	return name
+}
 
 // Kind is what an Output is.
 type Kind int

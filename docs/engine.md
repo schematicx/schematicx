@@ -255,6 +255,32 @@ GitHub refuses the post (a 4xx), the record is dropped. When the answer is lost,
 the run's next `review_pr` on that commit looks for the review on GitHub before it posts again (see
 [`review_pr`](definition.md)).
 
+## Other MCP servers
+
+A station whose `tools` name `<server>/<tool>` or `<server>/*` (see [definition.md](definition.md#mcp-server-tools))
+gets those tools through the factory's MCP endpoint, which its agent already has. The engine, not the agent, holds the
+servers' access.
+
+- **Connecting.** At the start of each run, before the agent starts, the engine starts each named server's `command` or
+  reaches its `url`, and lists its tools. When that fails, because the program does not start, the URL refuses the
+  connection, or the server has no tool of an exact name the station gives, the run fails at its start with a reason
+  that names the server, and the tool when one is missing. A station naming no server tool connects nothing.
+- **Names.** The agent sees each allowed tool as `<server>__<tool>` among the factory's own tools, with the server's
+  description and input schema. `claude` is allowed it as `mcp__schematicx__<server>__<tool>`. A server's name holds no
+  `_` and no factory tool's name holds `__`, so the names cannot clash. The work item's page shows such a call as
+  `<server>/<tool>`.
+- **Allowed tools.** Only the tools the station names are listed, and a call of any other name is answered with an error
+  result without reaching the server. `<server>/*` allows every tool the server lists.
+- **Access.** The variables a server's `env` and `token_env` name are given to the server's program or sent to its URL
+  by the engine, and kept out of every agent's environment, at every station, as the identities' tokens are.
+- **Ending.** The server programs a run started are ended with the run: when it finishes, fails, is stopped or runs
+  out of time.
+- **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
+  on. The result holds the engine's error and what the server said, with the values of that server's `env` and
+  `token_env` variables replaced by `[hidden]`. What a server says is never logged or put in a run's failure reason.
+
+`claude` and `codex` stations work the same way here: both reach the servers only through the factory's endpoint.
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when

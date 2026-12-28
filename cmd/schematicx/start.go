@@ -27,6 +27,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/mcpclient"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -312,6 +313,20 @@ func identityNames(cfg config.Config) []string {
 	return slices.Sorted(maps.Keys(cfg.Identities))
 }
 
+// toolServers connects the engine's runs to MCP servers with mcpclient, on the gateway's side of the engine.
+type toolServers struct {
+	log *slog.Logger
+}
+
+// Connect connects to servers with mcpclient.Connect.
+func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (agentrun.ToolClient, error) {
+	client, err := mcpclient.Connect(ctx, t.log, servers)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
 func mcpServerNames(cfg config.Config) []string {
 	return slices.Sorted(maps.Keys(cfg.MCPServers))
 }
@@ -394,6 +409,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		CodexCommand: cfg.CodexCommand, MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		TokenEnvs: identityTokenEnvs(cfg), PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
+		MCPServers: cfg.MCPServers, ToolServers: toolServers{log: logger},
 	}
 	if err := engine.Recover(ctx); err != nil {
 		_ = listener.Close()
