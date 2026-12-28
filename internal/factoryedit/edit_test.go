@@ -139,6 +139,24 @@ func TestSave_RefusesANegativePriorityWithAProblemNamingTheStationAndKey(t *test
 	}
 }
 
+func TestCheck_TakesAToolOfAnMCPServerOnceItsNameIsSet(t *testing.T) {
+	// Given the full example and an editor whose config named only the MCP server aws
+	dir, content := fullExampleWithPriority(t)
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, []string{"aws"}, t.TempDir(), nil)
+
+	// When its MCP server names become aws and sentry and an edit of build that adds every tool of sentry is checked
+	editor.SetMCPServers([]string{"aws", "sentry"})
+	edited := strings.Replace(content, "tools: [", "tools: [sentry/*, ", 1)
+	problems, err := editor.Check("full", factoryedit.Edit{Changes: []factoryedit.FileChange{{Path: buildPath, Content: edited}}})
+	// Then it has no problems
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if len(problems) != 0 {
+		t.Errorf("problems = %+v, want none", problems)
+	}
+}
+
 func TestCheck_RefusesAStationUsingAToolOfAnMCPServerConfigDoesNotName(t *testing.T) {
 	// Given the full example and config naming only the MCP server aws
 	dir, content := fullExampleWithPriority(t)

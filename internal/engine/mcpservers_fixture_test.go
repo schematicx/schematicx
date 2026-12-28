@@ -250,9 +250,10 @@ func (s toolServer) pid(t *testing.T) string {
 func withServer(t *testing.T, f fixture, name string, server config.MCPServer, tools ...string) {
 	t.Helper()
 	if f.engine.MCPServers == nil {
-		f.engine.MCPServers = map[string]config.MCPServer{}
+		servers := map[string]config.MCPServer{}
+		f.engine.MCPServers = func() map[string]config.MCPServer { return servers }
 	}
-	f.engine.MCPServers[name] = server
+	f.engine.MCPServers()[name] = server
 	hideServersAccess(t, f)
 	f.engine.ToolServers = connector{}
 	station := &f.engine.Definition.Current().Factories[0].Stations[0]

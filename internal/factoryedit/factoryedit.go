@@ -39,10 +39,12 @@ type Editor struct {
 	served     []string
 	identities []string
 	outside    []string
-	mcpServers []string
 	tempRoot   string
 	github     PullRequests
 	saving     sync.Mutex
+
+	names      sync.Mutex
+	mcpServers []string
 }
 
 // New returns an editor of the definition folder dir. served is the GitHub owner/repo of each served repository, which
@@ -58,6 +60,20 @@ func New(dir string, served, identities, outsideReviewers, mcpServers []string, 
 		dir: dir, served: served, identities: identities, outside: outsideReviewers, mcpServers: mcpServers,
 		tempRoot: tempRoot, github: gh,
 	}
+}
+
+// SetMCPServers makes mcpServers the MCP server names the checks from now on hold a station's <server>/<tool> tools
+// against.
+func (e *Editor) SetMCPServers(mcpServers []string) {
+	e.names.Lock()
+	defer e.names.Unlock()
+	e.mcpServers = slices.Clone(mcpServers)
+}
+
+func (e *Editor) mcpServerNames() []string {
+	e.names.Lock()
+	defer e.names.Unlock()
+	return e.mcpServers
 }
 
 // StationFile is one station's file: its name, its path relative to the definition folder with / separators, its front
