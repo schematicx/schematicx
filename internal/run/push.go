@@ -28,7 +28,7 @@ func pushChecks(ctx context.Context, f folders, ref, branch, base string) string
 	if changed {
 		return "the worktree has uncommitted changes: commit or remove them first"
 	}
-	count, err := f.CommitCount(ctx, ref, 0, "origin/"+base+"..HEAD")
+	count, err := f.CommitCount(ctx, ref, 0, "refs/remotes/origin/"+base+"..HEAD")
 	if err != nil {
 		return "could not count the commits beyond origin/" + base + ": " + err.Error()
 	}

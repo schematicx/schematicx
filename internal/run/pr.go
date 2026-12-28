@@ -251,7 +251,7 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	if err != nil || head != "refs/heads/"+target.branch {
 		return "the worktree is not on the work item's branch " + target.branch + ": check it out and call push_branch"
 	}
-	count, err := f.CommitCount(ctx, target.ref, 0, "origin/"+target.branch+"..refs/heads/"+target.branch)
+	count, err := f.CommitCount(ctx, target.ref, 0, "refs/remotes/origin/"+target.branch+"..refs/heads/"+target.branch)
 	if err != nil || count != 0 {
 		return refusal
 	}

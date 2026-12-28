@@ -77,8 +77,8 @@ func (f *Folders) CheckedOutRef(ctx context.Context, ref string, spawnRunID int6
 	return strings.TrimSpace(out), nil
 }
 
-// CommitCount is the number of commits in revRange, such as origin/main..HEAD, read in the run's worktree; its error
-// is git's first line, as when a side of the range is unknown.
+// CommitCount is the number of commits in revRange, such as refs/remotes/origin/main..HEAD, read in the run's
+// worktree; its error is git's first line, as when a side of the range is unknown.
 func (f *Folders) CommitCount(ctx context.Context, ref string, spawnRunID int64, revRange string) (int, error) {
 	out, err := gitStdout(ctx, f.Path(ref, spawnRunID), "rev-list", "--count", revRange)
 	if err != nil {
