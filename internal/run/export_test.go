@@ -45,20 +45,20 @@ func (r *Runner) FailEveryTmpRemoval(err error) {
 }
 
 func (r *Runner) failTmpRemoval(refused func(dir string) bool, err error) {
-	r.folders = &runner.Folders{Home: r.Home, RemoveTree: func(home, dir string) error {
+	r.removeTmpTree = func(home, dir string) error {
 		if _, statErr := os.Lstat(dir); statErr == nil && refused(dir) {
 			return err
 		}
 		return runner.RemoveTmpDir(home, dir)
-	}}
+	}
 }
 
 // BeforeTmpRemovalOf makes r call before right before it removes the folder name under <home>/tmp.
 func (r *Runner) BeforeTmpRemovalOf(name string, before func()) {
-	r.folders = &runner.Folders{Home: r.Home, RemoveTree: func(home, dir string) error {
+	r.removeTmpTree = func(home, dir string) error {
 		if filepath.Base(dir) == name {
 			before()
 		}
 		return runner.RemoveTmpDir(home, dir)
-	}}
+	}
 }

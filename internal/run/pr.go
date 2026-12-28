@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -282,7 +281,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 	}
 	owner, _, _ := strings.Cut(s.run.Repo, "/")
 	return prTarget{
-		worktree: filepath.Join(s.runner.Home, "worktrees", ref), branch: branch, base: base, owner: owner,
+		worktree: s.runner.worktreePath(ref, 0), branch: branch, base: base, owner: owner,
 	}, ""
 }
 
