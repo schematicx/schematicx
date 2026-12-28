@@ -57,6 +57,9 @@ const DefaultHolder = "local"
 // of engine.DefaultJobLease, so that one late or failed extension does not lose the job.
 const DefaultExtendEvery = 10 * time.Second
 
+// DefaultTakeRetry is how long Local waits to take a job again after a take failed, when its TakeRetry is zero.
+const DefaultTakeRetry = time.Second
+
 // maxRefusals is how many times in a row a report may be refused before Local gives the job up.
 const maxRefusals = 3
 
@@ -72,12 +75,15 @@ type Local struct {
 	Places int
 	// ExtendEvery is how often the lease of each job held is extended; zero means DefaultExtendEvery.
 	ExtendEvery time.Duration
-	// Logger receives the reports that could not be sent; nil discards them.
+	// TakeRetry is how long it waits to take a job again after a take failed; zero means DefaultTakeRetry.
+	TakeRetry time.Duration
+	// Logger receives the reports that could not be sent and the takes that failed; nil discards them.
 	Logger *slog.Logger
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
-// has sent its end. Its error is only Jobs' failing to take the announcement or to give a job.
+// has sent its end. Its error is only Jobs' failing to take the announcement; a failed take is logged and tried again
+// after TakeRetry, since the engine goes on counting Local's places.
 func (l *Local) Run(ctx context.Context) error {
 	places := l.Places
 	if places <= 0 {
@@ -91,7 +97,11 @@ func (l *Local) Run(ctx context.Context) error {
 	for {
 		jobID, req, ok, err := l.Jobs.TakeJob(ctx, l.holder())
 		if err != nil {
-			return fmt.Errorf("take a job: %w", err)
+			l.logger().Error("take a job; trying again", "err", err)
+			if !l.waitToRetry(ctx) {
+				return nil
+			}
+			continue
 		}
 		if !ok {
 			return nil
@@ -164,6 +174,22 @@ func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.
 			return
 		case <-next.C:
 		}
+	}
+}
+
+// waitToRetry waits TakeRetry, or answers false when ctx ends first.
+func (l *Local) waitToRetry(ctx context.Context) bool {
+	wait := l.TakeRetry
+	if wait <= 0 {
+		wait = DefaultTakeRetry
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 

@@ -14,12 +14,11 @@ import (
 const runnerPath = "github.com/schematicx/schematicx/internal/runner"
 
 // runnerDataNames are what internal/engine may name from internal/runner: the types Work's requests and answers and
-// the jobs' answers are made of, and the constants of those types or of the data they carry. A turn is answered as a *runner.Turn, whose
-// methods give plain data.
+// the jobs' requests, reports and answers are made of, and the constants of those types or of the data they carry.
 var runnerDataNames = map[string]bool{
 	"FolderRequest": true, "Prepared": true, "PrepareFailure": true, "PrepareStep": true,
 	"MergeRequest": true, "MergeResult": true, "PushRequest": true, "PushFacts": true, "SummaryRequest": true,
-	"TurnRequest": true, "Turn": true, "Event": true, "Output": true, "ToolCall": true, "Kind": true, "TurnEnd": true,
+	"TurnRequest": true, "Event": true, "Output": true, "ToolCall": true, "Kind": true, "TurnEnd": true,
 	"Text": true, "Report": true, "Tools": true, "End": true,
 	"MeasureRequest": true, "Measured": true,
 	"TurnStop": true, "StopCause": true, "StopRequested": true, "StopTimeLimit": true, "StopFinished": true,

@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,6 +29,8 @@ type fakeJobs struct {
 	stop *runner.TurnStop
 	// holdFirst, when set, runs before report 1 is stored, as a store that is slow to answer.
 	holdFirst func()
+	// failTakes is how many takes fail before one gives the job.
+	failTakes int
 
 	mu      sync.Mutex
 	given   bool
@@ -52,6 +55,10 @@ func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, 
 	defer f.mu.Unlock()
 	if f.takenAfter == nil {
 		f.takenAfter = append([]string{}, f.announced...)
+	}
+	if f.failTakes > 0 {
+		f.failTakes--
+		return 0, runner.TurnRequest{}, false, errors.New("disk I/O error")
 	}
 	if f.given {
 		return 0, runner.TurnRequest{}, false, nil
@@ -169,6 +176,38 @@ func TestLocal_SendsAgainFromTheNumberARefusalExpects(t *testing.T) {
 	}
 	if jobs.end == nil || !jobs.end.SawResult || jobs.end.LastMessage != "five" {
 		t.Errorf("end = %+v, want a result with the last message five", jobs.end)
+	}
+}
+
+func TestLocal_TakesTheNextJobAfterATakeFailed(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one thing, and Jobs whose first take fails
+	program, _ := fakeProgram(t, claudeSaying("one"))
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &fakeJobs{
+		req:       runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		failTakes: 1,
+	}
+
+	// When the local runner, trying a failed take again after 10 ms, runs until Jobs have no more jobs
+	local := &runner.Local{Jobs: jobs, Work: work, TakeRetry: 10 * time.Millisecond}
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then it ran G-1's turn and sent its end
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil || !jobs.end.SawResult {
+		t.Errorf("end = %+v, want a result", jobs.end)
 	}
 }
 

@@ -338,6 +338,8 @@ type Engine struct {
 	wake     chan struct{}
 
 	jobs jobBoard
+	// afterRunsOn, when set, is called in TakeJob between reading the holder's runs and looking for their jobs.
+	afterRunsOn func()
 
 	mu      sync.Mutex
 	working int

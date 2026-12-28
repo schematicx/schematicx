@@ -13,6 +13,8 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
+var errLeaseLapsed = errors.New("the job's lease lapsed")
+
 // DefaultJobLease is how long a runner holds a job it took or extended. runner.DefaultExtendEvery stays well inside it.
 const DefaultJobLease = 30 * time.Second
 
@@ -36,6 +38,8 @@ type jobWait struct {
 	holder  string
 	ended   chan jobEnd
 	once    sync.Once
+	// mcpURL holds the run's MCP token, so it is kept here and never in the stored request.
+	mcpURL string
 
 	// mu is held while the lease is checked, moved or ended and while a report is stored, so no report is stored
 	// after the lease lapsed and no lease lapses after the last report.
@@ -43,6 +47,8 @@ type jobWait struct {
 	leaseUntil time.Time
 	lapsed     bool
 	lastStored bool
+	// lapsedCh is closed once lapsed is set.
+	lapsedCh chan struct{}
 
 	// turnStop is why the turn is to end, once stoppedCh is closed; set once.
 	turnStop    *runner.TurnStop
@@ -89,20 +95,26 @@ func turnStopOf(cause error) *runner.TurnStop {
 	return &runner.TurnStop{Cause: runner.StopAbandoned}
 }
 
-// untaken reports whether a turn of one of the runs runIDs waits on a job no runner took, and gives the channel closed
-// when the next job is added.
-func (b *jobBoard) untaken(runIDs []int64) (bool, <-chan struct{}) {
+// nextAdded gives the channel closed when the next job is added.
+func (b *jobBoard) nextAdded() <-chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.added == nil {
 		b.added = make(chan struct{})
 	}
+	return b.added
+}
+
+// untaken reports whether a turn of one of the runs runIDs waits on a job no runner took.
+func (b *jobBoard) untaken(runIDs []int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	for _, w := range b.waiting {
 		if !w.taken && !w.withdrawn && slices.Contains(runIDs, w.t.runID) {
-			return true, b.added
+			return true
 		}
 	}
-	return false, b.added
+	return false
 }
 
 // take marks the job id taken by holder until leaseUntil and returns its wait, or nil when no turn waits on it.
@@ -145,7 +157,9 @@ func (b *jobBoard) remove(id int64) {
 
 // addJob stores a job for t's turn req and wakes the runners waiting in TakeJob.
 func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*jobWait, error) {
-	request, err := json.Marshal(req)
+	stored := req
+	stored.MCPURL = ""
+	request, err := json.Marshal(stored)
 	if err != nil {
 		return nil, fmt.Errorf("encode the turn of run %d: %w", t.runID, err)
 	}
@@ -158,8 +172,8 @@ func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*j
 		return nil, err
 	}
 	w := &jobWait{
-		id: id, t: t, takenCh: make(chan struct{}), ended: make(chan jobEnd, 1),
-		stoppedCh: make(chan struct{}),
+		id: id, t: t, takenCh: make(chan struct{}), ended: make(chan jobEnd, 1), mcpURL: req.MCPURL,
+		stoppedCh: make(chan struct{}), lapsedCh: make(chan struct{}),
 	}
 	if b.waiting == nil {
 		b.waiting = map[int64]*jobWait{}
@@ -199,9 +213,11 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 				return jobEnd{}, "", err
 			}
 			if lapsed {
-				return jobEnd{}, fmt.Sprintf("runner %s did not extend its job in time", job.holder), nil
+				return jobEnd{}, r.lapsedReason(job), nil
 			}
 			lease.Reset(r.leaseLeft(job))
+		case <-job.lapsedCh:
+			return jobEnd{}, r.lapsedReason(job), nil
 		case <-stopped:
 			stopped = nil
 			job.stop(context.Cause(turnCtx))
@@ -213,6 +229,12 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 			}
 		}
 	}
+}
+
+// lapsedReason stops w's turn, so its holder's open extension answers the stop, and gives the run's failure.
+func (r *Engine) lapsedReason(w *jobWait) string {
+	w.stop(errLeaseLapsed)
+	return fmt.Sprintf("runner %s did not extend its job in time", w.holder)
 }
 
 func (r *Engine) leaseLeft(w *jobWait) time.Duration {
@@ -228,11 +250,16 @@ func (r *Engine) endLapsedLease(ctx context.Context, w *jobWait) (bool, error) {
 	if w.lastStored || r.now().Before(w.leaseUntil) {
 		return false, nil
 	}
-	w.lapsed = true
-	if err := r.Store.EndJob(ctx, w.id); err != nil {
-		return false, err
+	return true, r.lapse(ctx, w)
+}
+
+// lapse ends w's job as one whose lease passed. w.mu is held.
+func (r *Engine) lapse(ctx context.Context, w *jobWait) error {
+	if !w.lapsed {
+		w.lapsed = true
+		close(w.lapsedCh)
 	}
-	return true, nil
+	return r.Store.EndJob(ctx, w.id)
 }
 
 func (r *Engine) jobLease() time.Duration {
@@ -253,8 +280,13 @@ func (r *Engine) extendWait() time.Duration {
 // instead of given.
 func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.TurnRequest, bool, error) {
 	for {
+		// Taken before the runs, so a job added for a run that gets a place after runsOn still wakes this loop.
+		added := r.jobs.nextAdded()
 		runIDs := r.runsOn(holder)
-		waiting, added := r.jobs.untaken(runIDs)
+		if r.afterRunsOn != nil {
+			r.afterRunsOn()
+		}
+		waiting := r.jobs.untaken(runIDs)
 		var job factory.Job
 		if waiting {
 			var err error
@@ -271,7 +303,8 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 				return 0, runner.TurnRequest{}, false, nil
 			}
 		}
-		if r.jobs.take(job.ID, holder, job.LeaseUntil) == nil {
+		w := r.jobs.take(job.ID, holder, job.LeaseUntil)
+		if w == nil {
 			if err := r.Store.EndJob(context.WithoutCancel(ctx), job.ID); err != nil {
 				return 0, runner.TurnRequest{}, false, err
 			}
@@ -279,8 +312,13 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 		}
 		var req runner.TurnRequest
 		if err := json.Unmarshal(job.Request, &req); err != nil {
-			return 0, runner.TurnRequest{}, false, fmt.Errorf("read the turn of job %d: %w", job.ID, err)
+			w.end(jobEnd{err: fmt.Errorf("read the turn of job %d: %w", job.ID, err)})
+			if err := r.Store.EndJob(context.WithoutCancel(ctx), job.ID); err != nil {
+				return 0, runner.TurnRequest{}, false, err
+			}
+			continue
 		}
+		req.MCPURL = w.mcpURL
 		return job.ID, req, true, nil
 	}
 }
@@ -381,13 +419,19 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 		}
 		entries = append(entries, e)
 	}
-	if w.t.session.stored {
-		session = ""
-	}
 	unlock := r.lockRef(w.t.ref)
 	defer unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.t.session.stored {
+		session = ""
+	}
+	// The lease timer may not have run yet; ending the job here lets the store confirm repeats and refuse new reports.
+	if !w.lastStored && !w.leaseUntil.IsZero() && !r.now().Before(w.leaseUntil) {
+		if err := r.lapse(ctx, w); err != nil {
+			return factory.JobReceipt{}, err
+		}
+	}
 	receipt, err := r.Store.StoreJobReport(ctx, w.id, holder, number, entries, session, last)
 	if err != nil || !receipt.Stored {
 		return receipt, err

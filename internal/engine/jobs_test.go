@@ -406,3 +406,95 @@ func TestTakeJob_GivesARunnerOnlyTheJobsOfTheRunsHoldingItsPlaces(t *testing.T) 
 		t.Fatalf("RunOnce: %v", err)
 	}
 }
+
+func TestTakeJob_GivesTheJobOfARunThatGotItsPlaceWhileTheTakeReadItsRuns(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting, a runner remote-1 of 1 place, a job lease of 100 ms on the real clock, and a take by remote-1
+	// that, the first time it has read remote-1's runs, waits until G-1's job is stored
+	created := make(chan struct{})
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
+			int64, error,
+		) {
+			defer close(created)
+			return s.CreateJob(ctx, runID, request, at)
+		}}
+	})
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	fakeClaude(t, f.engine, "")
+	announce(t, f.engine, "remote-1")
+	read := make(chan struct{})
+	var once sync.Once
+	f.engine.AfterRunsOn(func() {
+		once.Do(func() {
+			close(read)
+			<-created
+		})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	type take struct {
+		ref string
+		ok  bool
+		err error
+	}
+	took := make(chan take, 1)
+	go func() {
+		_, req, ok, err := f.engine.TakeJob(ctx, "remote-1")
+		took <- take{req.Ref, ok, err}
+	}()
+	<-read
+
+	// When the engine runs once
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+
+	// Then remote-1's take gets G-1's job
+	if got := <-took; !got.ok || got.err != nil || got.ref != "G-1" {
+		t.Fatalf("take = job of %q, %t, %v; want G-1's job", got.ref, got.ok, got.err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+func TestReportJob_RefusesALastReportSentAfterTheLeasePassedBeforeItsTimerRan(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose turn's job runner remote-1 of 1 place took, with a job lease of an hour on a clock that then
+	// moves two hours on
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	clock := &testClock{at: time.Now()}
+	f.engine.JobLease = time.Hour
+	f.engine.Now = clock.now
+	fakeClaude(t, f.engine, "")
+	announce(t, f.engine, "remote-1")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+	if err != nil || !ok {
+		t.Fatalf("take = %t, %v; want a job", ok, err)
+	}
+	clock.set(clock.now().Add(2 * time.Hour))
+
+	// When remote-1 sends the turn's last report
+	stored, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
+		[]runner.Output{{Kind: runner.Text, Text: "Too late."}}, "", &runner.TurnEnd{SawResult: true})
+
+	// Then it is refused, and the run fails saying remote-1 did not extend its job in time
+	if stored || !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("report = %t, %v; want refused with ErrJobRefused", stored, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	d := detail(t, f.store)
+	want := "runner remote-1 did not extend its job in time"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
