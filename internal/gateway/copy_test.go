@@ -18,7 +18,7 @@ func TestHandler_FetchMakesTheCopyOnTheFirstRequest(t *testing.T) {
 	// Given a gateway with no copy of a repo GitHub has
 	gh, work := newGitHub(t)
 	main := strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD"))
-	_, copies, url := localGateway(t, gh, gateway.Config{})
+	_, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 
 	// When a runner clones the repo from the gateway
 	clone := filepath.Join(t.TempDir(), "clone")
@@ -38,7 +38,7 @@ func TestHandler_FetchBringsTheCopyUpToDateWithGitHub(t *testing.T) {
 
 	// Given a copy made before GitHub's main moved on
 	gh, work := newGitHub(t)
-	_, _, url := localGateway(t, gh, gateway.Config{})
+	_, _, url := localGateway(t, gh, gateway.CopiesConfig{})
 	clone := filepath.Join(t.TempDir(), "clone")
 	gitIn(t, t.TempDir(), "clone", "--quiet", url, clone)
 	next := commit(t, work, "next")
@@ -59,7 +59,7 @@ func TestHandler_FetchMakesTheCopyAgainAfterItWasDeleted(t *testing.T) {
 	// Given a copy that was made and then deleted
 	gh, work := newGitHub(t)
 	main := strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD"))
-	_, copies, url := localGateway(t, gh, gateway.Config{})
+	_, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	gitIn(t, t.TempDir(), "ls-remote", url)
 	if err := os.RemoveAll(copyOf(copies)); err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestUpdate_GivesNoAccessNamingTheRepoWhenGitHubRefusesTheKey(t *testing.T) 
 	// Given a GitHub that wants another key than the gateway's
 	gh, _ := newGitHub(t)
 	server := gh.serve(t, "the right key")
-	g := newGateway(t, gateway.Config{URL: func(r string) string { return server.URL + "/" + r + ".git" }, Key: "a wrong key"})
+	g := newGateway(t, gateway.CopiesConfig{URL: func(r string) string { return server.URL + "/" + r + ".git" }, Token: staticTokenSource("a wrong key")})
 
 	// When the gateway brings its copy up to date
 	err := g.Update(t.Context(), repo)
@@ -104,8 +104,8 @@ func TestUpdate_SendsTheKeyWithoutWritingItIntoTheCopy(t *testing.T) {
 	gh, _ := newGitHub(t)
 	server := gh.serve(t, key)
 	copies := t.TempDir()
-	g := newGateway(t, gateway.Config{
-		Dir: copies, URL: func(r string) string { return server.URL + "/" + r + ".git" }, Key: key,
+	g := newGateway(t, gateway.CopiesConfig{
+		Dir: copies, URL: func(r string) string { return server.URL + "/" + r + ".git" }, Token: staticTokenSource(key),
 	})
 
 	// When the gateway makes its copy and brings it up to date
@@ -135,7 +135,7 @@ func TestDefaultBranch_IsTheBranchGitHubsHEADPointsAt(t *testing.T) {
 	gh, work := newGitHub(t)
 	gitIn(t, work, "push", "--quiet", "origin", "main:trunk")
 	gitIn(t, gh.path(repo), "symbolic-ref", "HEAD", "refs/heads/trunk")
-	g, _, _ := localGateway(t, gh, gateway.Config{})
+	g, _, _ := localGateway(t, gh, gateway.CopiesConfig{})
 
 	// When the gateway reads the default branch, with no copy yet
 	got, err := g.DefaultBranch(t.Context(), repo)
@@ -152,7 +152,7 @@ func TestHandler_FetchIsAnsweredWithARetryableErrorWhenGitHubIsGone(t *testing.T
 	// Given a gateway whose GitHub no longer answers
 	gh, _ := newGitHub(t)
 	server := gh.serve(t, "key")
-	g := newGateway(t, gateway.Config{URL: func(r string) string { return server.URL + "/" + r + ".git" }, Key: "key"})
+	g := newGateway(t, gateway.CopiesConfig{URL: func(r string) string { return server.URL + "/" + r + ".git" }, Token: staticTokenSource("key")})
 	if err := g.Update(t.Context(), repo); err != nil {
 		t.Fatalf("Update() = %v", err)
 	}
@@ -184,7 +184,7 @@ func TestHandler_AnswersNotFoundForARepoItDoesNotServe(t *testing.T) {
 	}
 	gitIn(t, gh.path(other), "init", "--quiet", "--bare", "--initial-branch=main")
 	gitIn(t, work, "push", "--quiet", gh.path(other), "main")
-	_, copies, url := localGateway(t, gh, gateway.Config{})
+	_, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	gitIn(t, copies, "clone", "--quiet", "--bare", gh.path(other), filepath.Join(copies, other+".git"))
 	otherURL := strings.TrimSuffix(url, repo+".git") + other + ".git"
 
@@ -214,7 +214,7 @@ func TestUpdate_PointsTheCopysHEADAtGitHubsNewDefaultBranch(t *testing.T) {
 
 	// Given a copy made while GitHub's HEAD was main, after which GitHub's default branch became trunk and main went
 	gh, work := newGitHub(t)
-	g, copies, _ := localGateway(t, gh, gateway.Config{})
+	g, copies, _ := localGateway(t, gh, gateway.CopiesConfig{})
 	if err := g.Update(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}

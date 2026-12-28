@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,7 +28,10 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/httpapi"
 )
 
 type startResult struct {
@@ -46,9 +51,7 @@ func startOnFreePort(t *testing.T, home string) (string, func() startResult) {
 		_, _ = io.WriteString(w, "[]")
 	}))
 	t.Cleanup(noIssues.Close)
-	return startWithOptions(t, startOptions{
-		home: home, githubURL: noIssues.URL, githubTokens: staticToken("t"), gitHubGitURL: cloneOrigin,
-	})
+	return startWithOptions(t, startOptions{gitHubGitURL: cloneOrigin, home: home, github: gateway.Tokens{GitHubURL: noIssues.URL, Main: staticToken("t")}})
 }
 
 type staticToken string
@@ -519,7 +522,7 @@ func TestStart_AdmitsALabelledIssueFromGitHubIntoTheWorkItems(t *testing.T) {
 	// When starting with a short poll interval and getting the work items until one shows
 	base, _ := startWithOptions(t, startOptions{
 		gitHubGitURL: cloneOrigin,
-		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home:         home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 	cookie := signInCookie(t, base, token)
 	var body string
@@ -557,7 +560,7 @@ func TestStart_WarnsOnceWhenTheTokensLoginCannotBeLearned(t *testing.T) {
 	// When starting with a short poll interval, waiting for two polls and stopping
 	_, stop := startWithOptions(t, startOptions{
 		gitHubGitURL: cloneOrigin,
-		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home:         home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 	for range 2 {
 		select {
@@ -647,7 +650,7 @@ func TestStart_ShutsDownWithinTheTimeoutWhileAnEventStreamIsOpen(t *testing.T) {
 	defer fakeGitHub.Close()
 	base, stop := startWithOptions(t, startOptions{
 		gitHubGitURL: cloneOrigin,
-		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home:         home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 	cookie := signInCookie(t, base, token)
 	deadline := time.Now().Add(10 * time.Second)
@@ -735,7 +738,7 @@ func runHome(t *testing.T) (home, clone, token string, opts startOptions) {
 	t.Cleanup(fakeGitHub.Close)
 	return home, clone, token, startOptions{
 		gitHubGitURL: cloneOrigin,
-		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home:         home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	}
 }
 
@@ -909,7 +912,7 @@ func TestStart_TrustsTheTokensNewLoginAfterARunsListIssuesAnswers401(t *testing.
 	// When starting, so that issue 7's run calls list_issues and gets the 401
 	base, _ := startWithOptions(t, startOptions{
 		gitHubGitURL: cloneOrigin,
-		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("t"), pollInterval: 10 * time.Millisecond,
+		home:         home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
 	})
 
 	// Then issue 8, labelled by the token's new login, is admitted as M-2
@@ -935,9 +938,10 @@ func labelEventsBy(login string) string {
 
 func TestCheckIdentityLogins_CountsAnIdentityWhoseNewTokenIsAnotherLoginAsChecked(t *testing.T) {
 	// Given identity altair, first read as altair-bot, whose new token is vega-bot's, and identity vega as vega-bot
-	identities := map[string]*github.Client{"altair": {Identity: "altair"}, "vega": {Identity: "vega"}}
-	read := func(_ context.Context, client *github.Client) (string, error) {
-		if client.Identity == "altair" {
+	gw := &gateway.Client{}
+	identities := map[string]*gateway.Client{"altair": gw.As("altair"), "vega": gw.As("vega")}
+	read := func(_ context.Context, client *gateway.Client) (string, error) {
+		if client.Identity() == "altair" {
 			return "", &github.AccountChangedError{Identity: "altair", Login: "altair-bot", Other: "vega-bot"}
 		}
 		return "vega-bot", nil
@@ -951,6 +955,11 @@ func TestCheckIdentityLogins_CountsAnIdentityWhoseNewTokenIsAnotherLoginAsChecke
 	if !checked || err != nil {
 		t.Errorf("checkIdentityLogins = %v, %v; want true, nil", checked, err)
 	}
+}
+
+// noCopies are gateway copies of no repo.
+func noCopies(t *testing.T) gateway.CopiesConfig {
+	return gateway.CopiesConfig{Dir: t.TempDir(), URL: func(string) string { return "" }}
 }
 
 // cloneOrigin is the origin of repo's configured clone, the stand-in for GitHub that the tests' gateways reach.
@@ -978,5 +987,196 @@ func TestGitHubGitURL_IsGitHubsAddressOfTheRepoWhateverItsClonesOrigin(t *testin
 	// Then it is GitHub's, and not the mirror's
 	if want := "https://github.com/acme/widgets.git"; got != want {
 		t.Errorf("address = %q, want %q", got, want)
+	}
+}
+
+// gatewayReads answers the reads of startGateway's client set by readThroughGateway for a config of the definition
+// folder dir serving acme/widgets and acme/gadgets, against a fake GitHub that has PR 12 at abc with a failed check
+// and the open edit pull request #3 of the factory full, and a function that stops the gateway.
+func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/widgets/pulls/12", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"number":12,"state":"open","head":{"sha":"abc"}}`)
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/commits/abc/check-runs", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"check_runs":[{"name":"test","status":"completed","conclusion":"failure"}]}`)
+	})
+	mux.HandleFunc("GET /repos/acme/widgets/commits/abc/status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"statuses":[]}`)
+	})
+	mux.HandleFunc("GET /repos/acme/factory/pulls", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[{"number":3,"html_url":"https://github.com/acme/factory/pull/3",`+
+			`"head":{"ref":"factory-edit/full-1"}}]`)
+	})
+	fakeGitHub := httptest.NewServer(mux)
+	t.Cleanup(fakeGitHub.Close)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	_, reads, stop, err := startGateway(t.Context(), gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		nil, noCopies(t), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopOnce := sync.OnceFunc(func() {
+		if err := stop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(stopOnce)
+	cfg := config.Config{Definition: dir, Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
+	def, err := definition.NewHolder(dir, servedRepos(cfg), nil, nil, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workItems := workItemsSettings(cfg, def)
+	readThroughGateway(&workItems, cfg, reads)
+	return workItems, stopOnce
+}
+
+// definitionCloneOfAcmeFactory is a git work tree with origin acme/factory on GitHub holding examples/full in the
+// folder it answers.
+func definitionCloneOfAcmeFactory(t *testing.T) string {
+	t.Helper()
+	parent := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(parent))
+	for _, args := range [][]string{
+		{"init", "--quiet", parent},
+		{"-C", parent, "remote", "add", "origin", "https://github.com/acme/factory.git"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	dir := filepath.Join(parent, "definition")
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "examples", "full"))); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestStart_ReadsTheOversightsPullRequestAndChecksThroughTheGateway(t *testing.T) {
+	// Given the work items' reads set by start, and a fake GitHub with PR 12 of acme/widgets at abc, whose test failed
+	workItems, stopGateway := gatewayReads(t, definitionCloneOfAcmeFactory(t))
+
+	// When reading PR 12 and its checks while the gateway serves, and PR 12 again once it is stopped
+	pr, prErr := workItems.Pulls.PullRequest(t.Context(), "acme/widgets", 12)
+	checks, checksErr := workItems.Pulls.Checks(t.Context(), "acme/widgets", "abc")
+	stopGateway()
+	_, stoppedErr := workItems.Pulls.PullRequest(t.Context(), "acme/widgets", 12)
+
+	// Then the reads answer GitHub's while the gateway serves, and fail once it is stopped though GitHub still answers
+	if prErr != nil || pr.HeadSHA != "abc" {
+		t.Errorf("PullRequest = %+v, %v; want PR 12 at abc", pr, prErr)
+	}
+	if diff := cmp.Diff([]github.Check{{Name: "test", Failed: true}}, checks); checksErr != nil || diff != "" {
+		t.Errorf("Checks = %v (-want +got):\n%s", checksErr, diff)
+	}
+	if stoppedErr == nil {
+		t.Error("PullRequest with the gateway stopped = nil, want it to fail")
+	}
+}
+
+func TestStart_ReadsTheDefinitionEditorsPullRequestsThroughTheGateway(t *testing.T) {
+	// Given the definition editor set by start on a clone of acme/factory, whose edit pull request #3 of full is open
+	dir := definitionCloneOfAcmeFactory(t)
+	workItems, stopGateway := gatewayReads(t, dir)
+	const review = "factories/full/stations/review.md"
+	live, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(review)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := factoryedit.Edit{Changes: []factoryedit.FileChange{{Path: review, Content: string(live) + "\nAlso read the tests.\n"}}}
+
+	// When saving an edit of full by pull request while the gateway serves, and again once it is stopped
+	_, _, servedErr := workItems.Editor.SavePullRequest(t.Context(), "full", edit)
+	stopGateway()
+	_, _, stoppedErr := workItems.Editor.SavePullRequest(t.Context(), "full", edit)
+
+	// Then the save is refused for the open #3 GitHub listed, and fails without that answer once the gateway is stopped
+	var open *factoryedit.OpenEditError
+	if !errors.As(servedErr, &open) || open.Number != 3 {
+		t.Errorf("SavePullRequest = %v, want *factoryedit.OpenEditError for #3", servedErr)
+	}
+	if stoppedErr == nil || errors.As(stoppedErr, &open) {
+		t.Errorf("SavePullRequest with the gateway stopped = %v, want another error", stoppedErr)
+	}
+}
+
+func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
+	// Given a gateway started under a context the signal has since canceled, in front of a GitHub taking comments
+	var posted atomic.Int32
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/5/comments" {
+			posted.Add(1)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":1}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(fakeGitHub.Close)
+	signalled, signal := context.WithCancel(t.Context())
+	_, client, stop, err := startGateway(signalled, gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		nil, noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), shutdownTimeout)
+		defer cancel()
+		if err := stop(stopCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	signal()
+
+	// When the engine posts a comment it sends regardless of the signal
+	err = client.CreateComment(context.WithoutCancel(signalled), "acme/widgets", 5, "Looks good")
+
+	// Then GitHub gets the comment and the post succeeds
+	if err != nil || posted.Load() != 1 {
+		t.Errorf("CreateComment = %v after %d posts, want nil after 1", err, posted.Load())
+	}
+}
+
+func TestStartGateway_StopsWithoutWaitingOnAConnectionThatSentNothing(t *testing.T) {
+	// Given a started gateway with a connection open to it on which nothing was sent
+	_, client, stop, err := startGateway(t.Context(),
+		gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, nil, noCopies(t),
+		slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp", strings.TrimPrefix(client.BaseURL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	// One second, well under the 5 seconds net/http's Shutdown waits on a connection that has sent nothing.
+	stopCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	// When stopping the gateway within that second
+	stopErr := stop(stopCtx)
+
+	// Then it stops in time
+	if stopErr != nil {
+		t.Errorf("stop = %v, want nil", stopErr)
+	}
+}
+
+func TestLocalWork_HidesGitHubsTokenVariablesAndTheIdentitiesTokenEnvFromAgents(t *testing.T) {
+	// Given a config with an identity reading its token from ALTAIR_CREDENTIAL
+	cfg := config.Config{Identities: map[string]config.Identity{"altair": {TokenEnv: "ALTAIR_CREDENTIAL"}}}
+
+	// When making the runner's work on this machine
+	work := localWork(t.TempDir(), cfg, "http://127.0.0.1:1", slog.New(slog.DiscardHandler))
+
+	// Then no agent's program gets GITHUB_TOKEN, GH_TOKEN or ALTAIR_CREDENTIAL
+	for _, name := range []string{"GITHUB_TOKEN", "GH_TOKEN", "ALTAIR_CREDENTIAL"} {
+		if !slices.Contains(work.HiddenEnvs, name) {
+			t.Errorf("HiddenEnvs = %v, want it to hold %s", work.HiddenEnvs, name)
+		}
 	}
 }

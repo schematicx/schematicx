@@ -163,21 +163,22 @@ identities:
 ```
 
 `token_env` is the environment variable that holds the identity's token, read at each request and trimmed; an unset
-or blank variable fails the request naming the variable. An identity gives exactly one token source: `config.yaml`
+or blank variable fails the request naming the variable. An identity's name may hold only letters, digits, `-`,
+`_` and `.`, as the gateway's client sends it in a header. An identity gives exactly one token source: `config.yaml`
 is refused naming the identity when it gives both `token_env` and `token_command`, or neither, and when
 `token_command` is an empty list.
 
 `token_command` is a program and its arguments, such as `[mint-token, polaris]` for an app installation token. The
-engine runs the program itself, without a shell, so `$X`, `;` and quotes reach it as plain text. Its standard output,
-trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an installation token
-lasts an hour, and the program runs again for the first request after that. When GitHub answers 401, the kept token
-that request sent is dropped, the program runs again and the request is sent once more; a second 401 fails the
-request, and a late 401 for an older token keeps a newer one. A failed run fails the request naming the program and
-its exit status, never its output, as either stream may hold a token.
+gateway (`internal/gateway`) runs the program itself, without a shell, so `$X`, `;` and quotes reach it as plain text.
+Its standard output, trimmed, is the token; empty output fails the request. The token is kept for 50 minutes, as an
+installation token lasts an hour, and the program runs again for the first request after that. When GitHub answers
+401, the kept token that request sent is dropped, the program runs again and the request is sent once more; a second
+401 fails the request, and a late 401 for an older token keeps a newer one. A failed run fails the request naming the
+program and its exit status, never its output, as either stream may hold a token.
 
 An identity's account doesn't change while the factory runs: the first login read for it is its login until the
 factory restarts. Before anything is sent with an identity's token other than the one its login was read with, its
-first token included, the engine reads that token's login from GitHub, and the request fails when the login cannot be
+first token included, the gateway reads that token's login from GitHub, and the request fails when the login cannot be
 read. That read shares the request's one retry after a 401, and the request is sent with the token whose login it
 read. A new token of the same login is used. A new token of another login sends nothing, for reads and posts alike,
 and after a 401 too: the request fails with an error that names the identity and both logins and says that the
@@ -186,10 +187,11 @@ The token never appears in a log, a history entry or an error, even when an answ
 
 An agent never gets an identity's token, as the engine posts for it: every identity's `token_env` variable is taken
 out of the environment of each claude and codex the engine starts, at every station, whether it has `posts_as` or not,
-and of the claude that writes a pull request's summary. Neither is the main token: `GITHUB_TOKEN`, `GH_TOKEN`,
-`GITHUB_ENTERPRISE_TOKEN` and `GH_ENTERPRISE_TOKEN` are taken out of their environment too, and out of that of every git
-the runner runs and so of every hook of the repo, as only the gateway reaches GitHub. A token `gh` keeps in its own
-config file is not hidden, as the agents run as the same user.
+and of the claude that writes a pull request's summary. The variables GitHub's tools read the main token from,
+`GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `GH_ENTERPRISE_TOKEN`, are taken out of them too: the
+gateway names these variables to the runner, and they are taken out of the environment of every git the runner runs
+and so of every hook of the repo, as only the gateway reaches GitHub. A token `gh` keeps in its own config file is not
+hidden, as the agents run as the same user.
 
 A station with `posts_as: altair` posts its `comment_pr` comments and `review_pr` reviews with altair's token, and `answer_thread` replies in
 and resolves review threads with it too, telling its own earlier answer by altair's login. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
@@ -222,28 +224,32 @@ is in [Exits and conditions](#exits-and-conditions).
 
 ## Calls that need a GitHub key
 
-Every call that reaches GitHub needs a key. The engine (`internal/engine`) makes them only through these interfaces,
-which `cmd/schematicx` fills in:
+Every call that reaches GitHub needs a key, and only the gateway (`internal/gateway`) holds one: it reads the main
+token and each identity's, runs `token_command` and reads the logins. The engine (`internal/engine`) makes its calls
+only through these interfaces, which `cmd/schematicx` fills in with a `gateway.Client` of the gateway it starts, naming
+an identity with `As` and never sending a token:
 
 - `Pulls` (`internal/engine/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
-  token. `*github.Client` (`internal/github/pulls.go`, `checks.go`, `repos.go`) is one.
+  token. `*gateway.Client` is one, and so is `*github.Client`, which the gateway calls GitHub with.
 - `Poster` and `Identity` (`internal/engine/pr.go`): comments, replies and reviews posted as an identity, and its login.
-  `*github.Client` (`internal/github/pulls.go`, `login.go`) is one.
+  `*gateway.Client`, named with `As`, is one.
 - `TicketTracker` (`internal/engine/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
 - `Remote` (`internal/engine/push.go`): the gateway (`internal/gateway`). It pushes a commit a run handed over to it to
   GitHub as the work item's branch, reads the branch GitHub's HEAD points at, and gives each run the key it hands
-  commits over with. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Gateway` is the one.
+  commits over with. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Copies`, the gateway
+  server's copies of the repos, is the one.
 
 ### The gateway
 
-The gateway is the only place that holds the main token and reaches GitHub with git. `cmd/schematicx/start.go` makes it
-with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
+The gateway is the only place that holds the main token and reaches GitHub with git, through the same `gateway.Server`
+that answers the engine's GitHub calls. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
 configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from the repo's `github` and never from the
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
-folder of bare repos does), and the main token as its key, and serves its git HTTP handler on its own listener at
-`127.0.0.1` on a free port. It serves the configured repos alone: a request for any other is answered 404, without
+folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
+copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A runner reaches the copies with its
+run's key alone, never the gateway's. It serves the configured repos alone: a request for any other is answered 404, without
 reaching GitHub, also when a copy of it is there. The key is given to the gateway's git only through its environment, as
 a setting for the repo's place alone, so no other address gets it, a redirect's included; it is written into no copy's
 config. Each fetch of a copy also points its `HEAD` at the branch GitHub's `HEAD` points at, so a new default branch
@@ -251,7 +257,7 @@ reaches the runners. A push's command list is read into memory up to 1 MiB; a lo
 
 The runner works in its own clone of each repo, `<home>/clones/<owner>/<repo>`, never in the configured `path`, which
 the definition editor still pushes from, and its worktrees are under `<home>/checkouts`. The
-clone's origin is the gateway, `http://127.0.0.1:<port>/<owner>/<repo>.git`; the port changes with each start, so the
+clone's origin is the gateway, `http://127.0.0.1:<port>/git/<owner>/<repo>.git`; the port changes with each start, so the
 runner sets origin to the current address before it uses the clone. `runner.Work`'s `Fetch` and `DefaultBranch`
 (`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin. A fetch from the
 gateway first brings its copy up to date from GitHub, making the copy when it is missing or was deleted, so a repo the
@@ -262,7 +268,7 @@ gateway answers 503.
 A push (`push_branch`, `open_pr`) goes in two steps:
 
 1. The runner hands the commit over: `git push origin <commit>:refs/runs/<run id>/<branch>` from the work item's
-   worktree, with the run's key (`Gateway.RunAuthorization`) in an `Authorization` header given in git's environment
+   worktree, with the run's key (`Copies.RunAuthorization`) in an `Authorization` header given in git's environment
    only. The repo's `pre-push` hook runs here, once per push, on the runner and without the GitHub key, so a hook that
    needs the key does not work. It runs when it is in the repo, named by a `core.hooksPath` inside the repo that the
    configured clone sets, which the runner's clone takes over when it is made. A hook only in the configured clone's

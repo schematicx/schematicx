@@ -28,11 +28,11 @@ const requestSlack = 1 << 20
 // up to date from GitHub and is answered 503 when GitHub cannot be reached. A push may only create or move refs under
 // refs/runs/<run id>/, with the run's id in RunHeader and its RunKey in RunKeyHeader, or RunAuthorization in the
 // Authorization header; anything else is answered 403.
-func (g *Gateway) Handler() http.Handler {
+func (g *Copies) Handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }
 
-func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
+func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 	repo, rest, ok := splitPath(r.URL.Path)
 	if !ok || g.url(repo) == "" {
 		http.NotFound(w, r)
@@ -109,7 +109,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 // spool keeps up to limit bytes of body in a file that becomes r's body, with its length set, since net/http/cgi
 // refuses the chunked bodies git sends for large requests. The caller closes the file once the request is served; when
 // spool fails it has closed it and answered the request.
-func (g *Gateway) spool(w http.ResponseWriter, r *http.Request, body io.Reader, limit int64) (*os.File, bool) {
+func (g *Copies) spool(w http.ResponseWriter, r *http.Request, body io.Reader, limit int64) (*os.File, bool) {
 	f, err := os.CreateTemp(g.making, "request-*")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -136,7 +136,7 @@ func (g *Gateway) spool(w http.ResponseWriter, r *http.Request, body io.Reader, 
 	return f, true
 }
 
-func (g *Gateway) backend() *cgi.Handler {
+func (g *Copies) backend() *cgi.Handler {
 	return &cgi.Handler{
 		Path: g.gitPath,
 		Args: append(g.hardening(), "http-backend"),
@@ -149,7 +149,7 @@ func (g *Gateway) backend() *cgi.Handler {
 	}
 }
 
-func (g *Gateway) fail(w http.ResponseWriter, err error) {
+func (g *Copies) fail(w http.ResponseWriter, err error) {
 	var unreachable *UnreachableError
 	var noAccess *NoAccessError
 	switch {
@@ -163,7 +163,7 @@ func (g *Gateway) fail(w http.ResponseWriter, err error) {
 	}
 }
 
-func (g *Gateway) pushingRun(r *http.Request) (int64, bool) {
+func (g *Copies) pushingRun(r *http.Request) (int64, bool) {
 	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
 	if user, password, ok := r.BasicAuth(); ok && id == "" {
 		id, key = user, password

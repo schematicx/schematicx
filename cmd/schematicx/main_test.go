@@ -19,6 +19,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/gateway"
 )
 
 func runCommand(args ...string) (code int, stdout, stderr string) {
@@ -665,7 +666,7 @@ func startWithIdentitiesUntil(t *testing.T, identities, env, logins map[string]s
 	defer cancel()
 	opts := startOptions{
 		gitHubGitURL: cloneOrigin,
-		home:         home, githubURL: fakeGitHub.URL, githubTokens: staticToken("main-token"),
+		home:         home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("main-token")},
 		pollInterval: 10 * time.Millisecond,
 	}
 	var out, errOut bytes.Buffer

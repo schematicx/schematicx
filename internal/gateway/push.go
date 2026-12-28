@@ -14,7 +14,7 @@ import (
 // not a fast-forward. The branch must be the work item ref's own, and the commit the tip of a ref run runID handed in;
 // otherwise nothing is sent. Afterwards the copy's branch is at the commit. A rejected push is a *factory.PushError;
 // GitHub not reached is an *UnreachableError.
-func (g *Gateway) Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error {
+func (g *Copies) Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error {
 	if !factory.IsWorkItemBranch(branch, ref) {
 		return &factory.NotWorkItemBranchError{Ref: ref, Branch: branch}
 	}

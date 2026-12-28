@@ -73,8 +73,14 @@ func (e *AccountChangedError) Error() string {
 }
 
 // IdentityLogin is the identity's login, the first one read for it, which stays the same while the factory runs; ""
-// while none could be read yet, and then it is read again. Without Identity it is the token's login.
+// while none could be read yet, and then it is read again. Without Identity it is the token's login, read from GitHub
+// again when the kept read named none.
 func (c *Client) IdentityLogin(ctx context.Context) string { return c.knownIdentityLogin(ctx, true) }
+
+// KeptIdentityLogin is IdentityLogin without reading again a kept read that named no login.
+func (c *Client) KeptIdentityLogin(ctx context.Context) string {
+	return c.knownIdentityLogin(ctx, false)
+}
 
 // knownIdentityLogin is the identity's first login once read, else the login Login reads; "" while it is unknown. When
 // fresh, a kept read that named no login is read again first.

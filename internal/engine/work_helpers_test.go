@@ -17,9 +17,10 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
-// testGateway is a gateway.Gateway served over httptest, as the binary serves it, reaching each repo's stand-in GitHub.
+// testGateway is a gateway.Server's copies served over httptest, as the binary serves them, reaching each repo's
+// stand-in GitHub.
 type testGateway struct {
-	*gateway.Gateway
+	*gateway.Copies
 	url string
 
 	mu       sync.Mutex
@@ -33,12 +34,13 @@ type testGateway struct {
 func newTestGateway(t *testing.T, home string) *testGateway {
 	t.Helper()
 	g := &testGateway{standIns: map[string]string{}}
-	gw, err := gateway.New(gateway.Config{Dir: filepath.Join(home, "gateway"), URL: g.standIn, Key: testGitHubKey})
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken(testGitHubKey)}, nil,
+		gateway.CopiesConfig{Dir: filepath.Join(home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.Gateway = gw
-	handler := gw.Handler()
+	g.Copies = gw.Copies()
+	handler := gw
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
 			g.waitAtGate(r)
@@ -112,7 +114,7 @@ func (g *testGateway) setStandIn(repo, url string) {
 // clone is repo's runner.Clone with the gateway as its origin and standIn as its place on GitHub.
 func (g *testGateway) clone(repo, standIn, path string) runner.Clone {
 	g.setStandIn(repo, standIn)
-	return runner.Clone{Repo: repo, URL: g.url + "/" + repo + ".git", Path: path}
+	return runner.Clone{Repo: repo, URL: g.url + gateway.GitPrefix + repo + ".git", Path: path}
 }
 
 // localWork is the runner's Work on home and clones, reaching origin with git as the binary does.

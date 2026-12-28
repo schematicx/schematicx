@@ -25,6 +25,7 @@ internal/commandoutput/ the first line of a command's output or error, for messa
 internal/gitremote/    git calls that reach origin (push, fetch, origin's default branch and branches); the gateway's git side
 internal/gateway/      the gateway's bare copies of the repos, what runners may fetch from and hand in to them over git's HTTP protocol, and the pushes to GitHub
 internal/github/       GitHub's HTTP API: pull requests, checks, issues, logins
+internal/gateway/      the gateway's API: fixed actions on GitHub behind a key made at start, a client with *github.Client's methods, errors kept across the line
 internal/definition/   reading the factory definition
 internal/sqlite/       SQLite: open, migrate, the SQL migrations and queries, the Go sqlc generates, transactions
 internal/httpapi/      HTTP handlers and the event stream; no business rules
@@ -35,7 +36,7 @@ web/                   the React client, built into the binary with `embed`
 
 - The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, `engine.Work` for folders, turns and the git work between them.
 - The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
-- The gateway (`internal/gateway`, `internal/gitremote`, `internal/github`) holds the keys: it is the only place git or HTTP reaches GitHub.
+- The gateway (`internal/gitremote`, `internal/github`, `internal/gateway`) holds the keys: it is the only place git or HTTP reaches GitHub. `internal/gateway` is the only place that reads GitHub tokens, the main one and each identity's; the engine reaches GitHub through its client and names an identity (`gateway.Client.As`), never sending a token, and runners fetch from and hand commits in to the gateway's copies of the repos, served by the same server. A forbidigo rule in `.golangci.yml` fails on a token source or `github.Client` in any other non-test file.
 
 `.golangci.yml`'s depguard rules enforce the line; a change that needs to cross it adds to an interface, not an import.
 

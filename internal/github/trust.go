@@ -27,14 +27,26 @@ type identityLogin struct {
 	read, fresh func(ctx context.Context) string
 }
 
+// Logins reads a token's login as a *Client keeps it; *Client is one.
+type Logins interface {
+	// Login returns the token's login, kept once GitHub answered until a call answers 401; "" with the error while
+	// it is unknown.
+	Login(ctx context.Context) (string, error)
+	// CurrentLogin reads the token's login from GitHub now, even when a login is kept; "" while it is unknown.
+	CurrentLogin(ctx context.Context) string
+	// IdentityLogin is the identity's first login, else the token's login read again when the kept read named none.
+	IdentityLogin(ctx context.Context) string
+	// KeptIdentityLogin is IdentityLogin without reading again a kept read that named no login.
+	KeptIdentityLogin(ctx context.Context) string
+}
+
 // WithIdentities is t that also reads, as an identity's, the login each client's token was first read to have.
-func (t *Trust) WithIdentities(clients ...*Client) *Trust {
+func (t *Trust) WithIdentities(clients ...Logins) *Trust {
 	withIdentities := *t
 	withIdentities.identities = slices.Clone(t.identities)
 	for _, client := range clients {
-		read := func(ctx context.Context) string { return client.knownIdentityLogin(ctx, false) }
-		fresh := func(ctx context.Context) string { return client.knownIdentityLogin(ctx, true) }
-		withIdentities.identities = append(withIdentities.identities, identityLogin{read: read, fresh: fresh})
+		withIdentities.identities = append(withIdentities.identities,
+			identityLogin{read: client.KeptIdentityLogin, fresh: client.IdentityLogin})
 	}
 	return &withIdentities
 }
@@ -83,19 +95,16 @@ func NewTrust(login string, listed []string) *Trust {
 }
 
 // NewTokenTrust trusts the login client's token has when asked, read with ctx through client.Login, and every login in
-// listed; while the token's login is unknown, only the listed logins are trusted.
-func NewTokenTrust(ctx context.Context, client *Client, listed []string) *Trust {
+// listed; while the token's login is unknown, only the listed logins are trusted. client is the main token's, with no
+// identity, so its IdentityLogin is the token's login read again when the kept read named none.
+func NewTokenTrust(ctx context.Context, client Logins, listed []string) *Trust {
 	tokenLogin := func(ctx context.Context) string {
 		login, _ := client.Login(ctx)
 		return login
 	}
-	freshLogin := func(ctx context.Context) string {
-		client.forgetFailedLogin()
-		return tokenLogin(ctx)
-	}
-	currentLogin := client.CurrentLogin
 	return &Trust{
-		tokenLogin: tokenLogin, freshLogin: freshLogin, currentLogin: currentLogin, ctx: ctx, listed: listed,
+		tokenLogin: tokenLogin, freshLogin: client.IdentityLogin, currentLogin: client.CurrentLogin, ctx: ctx,
+		listed: listed,
 	}
 }
 

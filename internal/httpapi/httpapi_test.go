@@ -104,7 +104,7 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
 	// The gateway reaches each repo's place on GitHub at its clone's URL, which the tests set to a local stand-in.
-	gw, err := gateway.New(gateway.Config{Dir: t.TempDir(), URL: func(repo string) string {
+	gw, err := gateway.NewCopies(gateway.CopiesConfig{Dir: t.TempDir(), URL: func(repo string) string {
 		for _, clone := range work.Clones {
 			if strings.EqualFold(clone.Repo, repo) {
 				return clone.URL

@@ -80,10 +80,12 @@ linters:
           deny:
             - pkg: github.com/schematicx/schematicx/internal/gateway
               desc: the engine side (internal/workitem) reaches the gateway only through the engine's interfaces.
-        # internal/gateway holds the key to GitHub and becomes its own program, so it knows no engine or runner.
+        # internal/gateway holds the key to GitHub and becomes its own program, so it knows no engine or runner. Its
+        # tests may check that its client fills the engine's interfaces.
         gateway:
           files:
             - "**/internal/gateway/*.go"
+            - "!$test"
           deny:
             - pkg: github.com/schematicx/schematicx/internal/engine
               desc: the engine (internal/engine) asks the gateway; internal/gateway never depends back on it.
@@ -181,6 +183,11 @@ linters:
         - pattern: ^time\.(Now|Since|Until|After|AfterFunc|Tick|NewTimer|NewTicker|Sleep)$
           pkg: ^time$
           msg: internal/factory takes the time as a parameter; it never reads the clock or waits.
+        # Limited by the exclusions below to non-test files outside internal/github and internal/gateway.
+        - pattern: ^github\.(EnvOrGH|EnvToken|CommandToken|GHAuthToken|TokenSource|Client)$
+          pkg: ^github\.com/schematicx/schematicx/internal/github$
+          # analyze-types also matches fields named like these, such as IssueTracker's Client: use NewIssueTracker.
+          msg: only internal/gateway reads GitHub tokens; name an identity with gateway.Client.As instead.
     errcheck:
       # A failed write to stdout or stderr leaves nowhere to report it.
       exclude-functions:
@@ -200,8 +207,17 @@ linters:
       # forbidigo's clock ban applies only to internal/factory's non-test files.
       - path-except: ^internal/factory/[^/]+\.go$
         linters: [forbidigo]
+        text: internal/factory takes the time
       - path: ^internal/factory/.*_test\.go$
         linters: [forbidigo]
+        text: internal/factory takes the time
+      # The token ban leaves out the packages that read tokens, and tests, which build clients of stand-ins for GitHub.
+      - path: ^internal/(github|gateway)/
+        linters: [forbidigo]
+        text: only internal/gateway reads GitHub tokens
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: only internal/gateway reads GitHub tokens
       # Tests write fixtures under t.TempDir(), start git and fake binaries themselves, and hold test-only secrets.
       - path: _test\.go$
         linters: [gosec]

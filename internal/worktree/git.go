@@ -11,32 +11,29 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/process"
 )
 
 type hiddenEnvKey struct{}
 
+// hiddenEnv are the variables ctx hides from git.
+type hiddenEnv struct{ HiddenEnvs []string }
+
 // WithoutEnv is ctx under which Git and GitStdout start git, and so every hook git runs, without the environment
 // variables names, as well as any ctx already hides.
 func WithoutEnv(ctx context.Context, names ...string) context.Context {
-	hidden, _ := ctx.Value(hiddenEnvKey{}).([]string)
-	return context.WithValue(ctx, hiddenEnvKey{}, append(slices.Clip(hidden), names...))
+	hidden, _ := ctx.Value(hiddenEnvKey{}).(hiddenEnv)
+	return context.WithValue(ctx, hiddenEnvKey{}, hiddenEnv{HiddenEnvs: append(slices.Clip(hidden.HiddenEnvs), names...)})
 }
 
 // env is git's environment under ctx: nil, the program's own, unless WithoutEnv hides some of it.
 func env(ctx context.Context) []string {
-	hidden, _ := ctx.Value(hiddenEnvKey{}).([]string)
-	if len(hidden) == 0 {
+	hidden, _ := ctx.Value(hiddenEnvKey{}).(hiddenEnv)
+	if len(hidden.HiddenEnvs) == 0 {
 		return nil
 	}
-	kept := []string{}
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if !slices.Contains(hidden, name) {
-			kept = append(kept, kv)
-		}
-	}
-	return kept
+	return agentcli.WithoutEnv(os.Environ(), hidden.HiddenEnvs...)
 }
 
 // Command is git with args in dir, in its own process group killed whole when ctx ends, with the environment ctx

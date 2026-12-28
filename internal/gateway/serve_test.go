@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,7 @@ func TestHandler_AcceptsAPushToTheRunsPlace(t *testing.T) {
 
 	// Given a gateway and a runner's clone with a new commit
 	gh, work := newGitHub(t)
-	g, copies, url := localGateway(t, gh, gateway.Config{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	head := commit(t, work, "work")
 
 	// When run 7 hands the commit in with its key
@@ -39,7 +40,7 @@ func TestHandler_AcceptsAPushWithTheRunAuthorization(t *testing.T) {
 
 	// Given a gateway and a runner's clone with a new commit
 	gh, work := newGitHub(t)
-	g, copies, url := localGateway(t, gh, gateway.Config{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	head := commit(t, work, "work")
 
 	// When run 7 hands the commit in with its RunAuthorization as the Authorization header
@@ -59,7 +60,7 @@ func TestHandler_RefusesAPushWithAnotherRunsAuthorization(t *testing.T) {
 
 	// Given a gateway and a runner's clone with a new commit
 	gh, work := newGitHub(t)
-	g, copies, url := localGateway(t, gh, gateway.Config{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	handIn(t, g, work, url, 1, commit(t, work, "handed in"))
 	head := commit(t, work, "next")
 	before := refsOf(t, copyOf(copies))
@@ -83,7 +84,7 @@ func TestHandler_RefusesAPushOutsideTheRunsPlaceAndChangesNoRef(t *testing.T) {
 	tests := []struct {
 		name string
 		run  int64
-		key  func(g *gateway.Gateway) string
+		key  func(g *gateway.Copies) string
 		src  string
 		dst  string
 	}{
@@ -91,8 +92,8 @@ func TestHandler_RefusesAPushOutsideTheRunsPlaceAndChangesNoRef(t *testing.T) {
 		{name: "a work item's branch", run: 1, dst: "refs/heads/" + branch},
 		{name: "another run's place with this run's key", run: 1, dst: "refs/runs/2/work"},
 		{name: "this run's key sent as another run's", run: 2, dst: "refs/runs/2/work"},
-		{name: "a wrong key", run: 1, key: func(*gateway.Gateway) string { return "0123abcd" }, dst: "refs/runs/1/other"},
-		{name: "no key", run: 1, key: func(*gateway.Gateway) string { return "" }, dst: "refs/runs/1/other"},
+		{name: "a wrong key", run: 1, key: func(*gateway.Copies) string { return "0123abcd" }, dst: "refs/runs/1/other"},
+		{name: "no key", run: 1, key: func(*gateway.Copies) string { return "" }, dst: "refs/runs/1/other"},
 		{name: "a deletion of the run's own ref", run: 1, src: "-", dst: "refs/runs/1/work"},
 	}
 	for _, tt := range tests {
@@ -101,7 +102,7 @@ func TestHandler_RefusesAPushOutsideTheRunsPlaceAndChangesNoRef(t *testing.T) {
 
 			// Given a copy that holds a commit run 1 handed in, and a new commit in the runner's clone
 			gh, work := newGitHub(t)
-			g, copies, url := localGateway(t, gh, gateway.Config{})
+			g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 			handIn(t, g, work, url, 1, commit(t, work, "handed in"))
 			head := commit(t, work, "next")
 			before := refsOf(t, copyOf(copies))
@@ -168,7 +169,7 @@ func TestHandler_RunsNoHookOfTheRunnerTheRepoOrTheCopy(t *testing.T) {
 
 	// Given a runner's clone with hooks committed in .githooks and set as core.hooksPath, and hooks in the copy
 	gh, work := newGitHub(t)
-	g, copies, url := localGateway(t, gh, gateway.Config{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	gitIn(t, t.TempDir(), "ls-remote", url)
 	writeHooks(t, filepath.Join(copyOf(copies), "hooks"))
 	writeHooks(t, filepath.Join(work, ".githooks"))
@@ -194,7 +195,7 @@ func TestHandler_RefusesAnObjectThatFailsFsck(t *testing.T) {
 
 	// Given a runner's clone with a commit whose committer date is not a date
 	gh, work := newGitHub(t)
-	g, copies, url := localGateway(t, gh, gateway.Config{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	gitIn(t, t.TempDir(), "ls-remote", url)
 	tree := strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD^{tree}"))
 	bad := filepath.Join(t.TempDir(), "commit")
@@ -235,7 +236,7 @@ func TestHandler_AcceptsAPushLargerThanGitsPostBuffer(t *testing.T) {
 
 	// Given a runner's clone with a commit of 4 MiB that does not compress, which git sends chunked
 	gh, work := newGitHub(t)
-	g, copies, url := localGateway(t, gh, gateway.Config{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	head := noisyCommit(t, work, 4<<20)
 
 	// When the run hands it in
@@ -255,7 +256,7 @@ func TestHandler_RefusesAPackAboveTheLimit(t *testing.T) {
 	// Given a gateway that takes packs of up to 64 KiB, and a runner's clone with a commit of 4 MiB that does not
 	// compress
 	gh, work := newGitHub(t)
-	g, copies, url := localGateway(t, gh, gateway.Config{MaxPushSize: 64 << 10})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{MaxPushSize: 64 << 10})
 	gitIn(t, t.TempDir(), "ls-remote", url)
 	head := noisyCommit(t, work, 4<<20)
 	before := refsOf(t, copyOf(copies))
@@ -289,7 +290,7 @@ func TestHandler_RefusesACommandListAboveTheLimitBeforeReadingItAll(t *testing.T
 
 	// Given a copy of the repo, and a push request of 8 MiB of commands for the run's place and no flush
 	gh, _ := newGitHub(t)
-	g, _, _ := localGateway(t, gh, gateway.Config{})
+	g, _, _ := localGateway(t, gh, gateway.CopiesConfig{})
 	if err := g.Update(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
@@ -311,5 +312,33 @@ func TestHandler_RefusesACommandListAboveTheLimitBeforeReadingItAll(t *testing.T
 	}
 	if body.n > 1<<20+64<<10 {
 		t.Errorf("read %d bytes of the request, want about 1 MiB at most", body.n)
+	}
+}
+
+func TestServer_ServesItsCopiesUnderGitToARunWithoutTheGatewaysKey(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway server keeping a copy of the repo, and a runner's clone with a new commit
+	gh, work := newGitHub(t)
+	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")}, nil,
+		gateway.CopiesConfig{Dir: t.TempDir(), URL: func(name string) string {
+			if name != repo {
+				return ""
+			}
+			return gh.path(name)
+		}}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := httptest.NewServer(server)
+	t.Cleanup(served.Close)
+	head := commit(t, work, "work")
+
+	// When run 7 hands the commit in at the server's git address with its run's key alone
+	out, err := pushAs(t, work, served.URL+gateway.GitPrefix+repo+".git", 7, server.Copies().RunKey(7), head,
+		"refs/runs/7/turn-1")
+	// Then the copy takes it
+	if err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
 	}
 }

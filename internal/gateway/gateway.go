@@ -1,396 +1,567 @@
-// Package gateway keeps the gateway's copies of the repos: bare copies of GitHub's repos that runners fetch from and
-// hand their commits in to over git's HTTP protocol, each under its run's place, and the pushes of those commits to
-// GitHub. It is the only place that holds the key to GitHub.
+// Package gateway carries the engine's GitHub calls to the one program that holds GitHub's token: a Server that
+// answers a fixed set of actions with a *github.Client, and a Client with the same methods that calls it. The Server
+// also keeps bare copies of the repos that runners fetch from and hand their commits in to over git's HTTP protocol,
+// and pushes those commits to GitHub.
 package gateway
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
-	"errors"
+	"encoding/json"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
+	"log/slog"
+	"net/http"
 	"strconv"
 	"strings"
-	"sync"
+	"time"
 
-	"github.com/schematicx/schematicx/internal/commandoutput"
-	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/process"
+	"github.com/schematicx/schematicx/internal/github"
 )
 
-// DefaultMaxPushSize is the largest pack a runner may hand in when Config.MaxPushSize is not set.
-const DefaultMaxPushSize = 256 << 20
-
-// Config is what a Gateway is made from.
-type Config struct {
-	// Dir is the home of the copies, each at <Dir>/<owner>/<repo>.git.
-	Dir string
-	// URL names a repo's ("owner/repo") place on GitHub, the only address the key is sent to, or "" for a repo the
-	// gateway does not serve; tests point it at a local stand-in.
-	URL func(repo string) string
-	// Key is the key sent to GitHub; empty sends none.
-	Key string
-	// MaxPushSize is the largest pack a runner may hand in, in bytes; 0 is DefaultMaxPushSize.
-	MaxPushSize int64
+// Server answers the gateway's actions under /gateway/v1/ by calling GitHub with its client, or with the client of the
+// identity a request names, for requests that carry its key as a bearer token.
+type Server struct {
+	github     *github.Client
+	identities map[string]*github.Client
+	key        string
+	logger     *slog.Logger
+	mux        *http.ServeMux
+	copies     *Copies
 }
 
-// Gateway keeps the copies of the repos and is the only one that reaches GitHub with the key.
-type Gateway struct {
-	dir         string
-	url         func(repo string) string
-	key         string
-	maxPushSize int64
-	secret      []byte
-	gitPath     string
-	hooks       string
-	making      string
-
-	mu    sync.Mutex
-	locks map[string]chan struct{}
+// openPullRequestWire is the body of an OpenPullRequest action.
+type openPullRequestWire struct {
+	Title string `json:"title"`
+	Head  string `json:"head"`
+	Base  string `json:"base"`
+	Body  string `json:"body"`
 }
 
-// New makes a Gateway, with its home folder and a new secret for the run keys it gives out.
-func New(c Config) (*Gateway, error) {
-	if c.Dir == "" || c.URL == nil {
-		return nil, errors.New("new gateway: a home folder and a URL for each repo are needed")
+type defaultBranchWire struct {
+	DefaultBranch string `json:"defaultBranch"`
+}
+
+type fileWire struct {
+	Content string `json:"content"`
+	Found   bool   `json:"found"`
+}
+
+type diffWire struct {
+	Diff string `json:"diff"`
+}
+
+type treeWire struct {
+	Tree string `json:"tree"`
+}
+
+type mergeWire struct {
+	SHA string `json:"sha"`
+}
+
+type updateBranchWire struct {
+	ExpectedHeadSHA string `json:"expectedHeadSHA"`
+}
+
+type textWire struct {
+	Body string `json:"body"`
+}
+
+type createReviewWire struct {
+	CommitID string                     `json:"commitID"`
+	Event    string                     `json:"event"`
+	Body     string                     `json:"body"`
+	Comments []github.ReviewLineComment `json:"comments"`
+}
+
+type labelsWire struct {
+	Labels []string `json:"labels"`
+}
+
+type createIssueWire struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+// issueIDWire names an issue by GitHub's id of it, as a sub-issue or a blocker.
+type issueIDWire struct {
+	ID int64 `json:"id"`
+}
+
+type closeIssueWire struct {
+	Reason string `json:"reason"`
+}
+
+// doneWire is the answer to a write that answers nothing but that it was done.
+type doneWire struct{}
+
+// exchangeTimeoutHeader carries the github.WithExchangeTimeout of the client's context, in milliseconds, to the
+// gateway's calls to GitHub.
+const exchangeTimeoutHeader = "X-Gateway-Exchange-Timeout-Ms"
+
+// maxRequestBody bounds an action's request body; a review with its comments is far smaller.
+const maxRequestBody = 1 << 20
+
+// NewServer returns a gateway calling GitHub with gh, under a new random key that only Client hands out.
+func NewServer(gh *github.Client, logger *slog.Logger) (*Server, error) {
+	return newServer(gh, nil, logger)
+}
+
+// newServer returns a gateway calling GitHub with gh, and with identities[name] for a request naming identity name.
+func newServer(gh *github.Client, identities map[string]*github.Client, logger *slog.Logger) (*Server, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, fmt.Errorf("make the gateway's key: %w", err)
 	}
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		return nil, fmt.Errorf("new gateway: find git: %w", err)
+	s := &Server{
+		github: gh, identities: identities, key: base64.RawURLEncoding.EncodeToString(b), logger: logger,
+		mux: http.NewServeMux(),
 	}
-	dir, err := filepath.Abs(c.Dir)
-	if err != nil {
-		return nil, fmt.Errorf("new gateway: %w", err)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}", s.pullRequest)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls", s.listOpenPullRequests)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/pulls", s.openPullRequest)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/checks", s.checks)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/default-branch", s.defaultBranch)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/branch-pull", s.findPullRequest)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/file", s.fileAt)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/compare", s.compareDiff)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/tree", s.commitTree)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/review-threads", s.reviewThreads)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.reviews)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.createReview)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/files", s.pullRequestFiles)
+	s.handle("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/merge", s.mergePullRequest)
+	s.handle("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/update-branch", s.updatePullRequestBranch)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/open-issues", s.listOpenIssues)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues", s.listIssues)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues", s.createIssue)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}", s.issue)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/label-adders", s.labelAdders)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels", s.addLabels)
+	s.handle("DELETE /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels/{label}", s.removeLabel)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.listSubIssues)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.addSubIssue)
+	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.listBlockedBy)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.addBlockedBy)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/close", s.closeIssue)
+	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/reopen", s.reopenIssue)
+	s.handle("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
+	s.handle("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
+	s.handle("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
+	s.handle("GET /gateway/v1/login", s.login)
+	s.handle("POST /gateway/v1/login/current", s.currentLogin)
+	s.handle("GET /gateway/v1/login/identity", s.identityLogin)
+	s.handle("GET /gateway/v1/login/kept-identity", s.keptIdentityLogin)
+	return s, nil
+}
+
+// handle serves pattern with h, after answering 400 to a request whose owner or repo is no GitHub name: the github
+// package puts both into its URLs as they are, so a "?" or "/" in one would reach another endpoint.
+func (s *Server) handle(pattern string, h http.HandlerFunc) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(pattern, "{owner}") && (!isGitHubName(r.PathValue("owner")) ||
+			!isGitHubName(r.PathValue("repo"))) {
+			s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the repository is not a GitHub owner/repo"})
+			return
+		}
+		h(w, r)
+	})
+}
+
+// isGitHubName reports whether segment can be a GitHub owner or repository name: letters, digits, "-", "_" and ".",
+// and not a dot segment.
+func isGitHubName(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." {
+		return false
 	}
-	// Owners never start with a dot, so these folders are never taken for a copy.
-	hooks := filepath.Join(dir, ".hooks")
-	making := filepath.Join(dir, ".making")
-	for _, d := range []string{hooks, making} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, fmt.Errorf("new gateway: %w", err)
+	for _, c := range segment {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
 		}
 	}
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, fmt.Errorf("new gateway: make the secret: %w", err)
-	}
-	limit := c.MaxPushSize
-	if limit <= 0 {
-		limit = DefaultMaxPushSize
-	}
-	return &Gateway{
-		dir: dir, url: c.URL, key: c.Key, maxPushSize: limit, secret: secret, gitPath: gitPath,
-		hooks: hooks, making: making, locks: map[string]chan struct{}{},
-	}, nil
+	return true
 }
 
-// RunKey is the key that lets run runID hand in commits under refs/runs/<runID>/, sent in RunKeyHeader.
-func (g *Gateway) RunKey(runID int64) string {
-	mac := hmac.New(sha256.New, g.secret)
-	mac.Write([]byte(strconv.FormatInt(runID, 10)))
-	return hex.EncodeToString(mac.Sum(nil))
+// Client returns a client of s served at baseURL, holding s's key, that sends with httpClient (nil means
+// http.DefaultClient).
+func (s *Server) Client(baseURL string, httpClient *http.Client) *Client {
+	return &Client{BaseURL: strings.TrimSuffix(baseURL, "/"), key: s.key, HTTP: httpClient}
 }
 
-// RunAuthorization is the value of an Authorization header that lets run runID hand in commits as RunKey does: Basic,
-// with the run's id as the user and its RunKey as the password.
-func (g *Gateway) RunAuthorization(runID int64) string {
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.RunKey(runID)))
-}
+// GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
+// <GitPrefix><owner>/<repo>.git/. A runner reaches them with its run's key, never the gateway's.
+const GitPrefix = "/git/"
 
-func (g *Gateway) runKeyValid(runID int64, key string) bool {
-	return runID > 0 && hmac.Equal([]byte(key), []byte(g.RunKey(runID)))
-}
+// Copies are s's copies of the repos.
+func (s *Server) Copies() *Copies { return s.copies }
 
-// RunPlace is the prefix of the refs run runID may hand commits in to.
-func RunPlace(runID int64) string {
-	return "refs/runs/" + strconv.FormatInt(runID, 10) + "/"
-}
-
-// NoAccessError is GitHub refusing the key for a repo, or not having it.
-type NoAccessError = factory.NoAccessError
-
-// UnreachableError is GitHub not answering for a repo; the same call may be tried again.
-type UnreachableError = factory.UnreachableError
-
-// NotRunCommitError is a push refused before anything was sent because the commit is not the tip of a ref under the
-// run's place.
-type NotRunCommitError = factory.NotRunCommitError
-
-// UnknownRepoError is a repo the gateway does not serve, as Config.URL names no place on GitHub for it.
-type UnknownRepoError struct{ Repo string }
-
-func (e *UnknownRepoError) Error() string {
-	return fmt.Sprintf("the gateway does not serve %s", e.Repo)
-}
-
-// place is repo's place on GitHub, or an *UnknownRepoError.
-func (g *Gateway) place(repo string) (string, error) {
-	if url := g.url(repo); url != "" {
-		return url, nil
-	}
-	return "", &UnknownRepoError{Repo: repo}
-}
-
-// InvalidRepoError is a repo name that is not "owner/repo".
-type InvalidRepoError struct{ Repo string }
-
-func (e *InvalidRepoError) Error() string {
-	return fmt.Sprintf("%q is not a repo name of the form owner/repo", e.Repo)
-}
-
-var (
-	ownerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	repoName  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-)
-
-func (g *Gateway) copyPath(repo string) (string, error) {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || !ownerName.MatchString(owner) || !repoName.MatchString(name) || name == "." || name == ".." {
-		return "", &InvalidRepoError{Repo: repo}
-	}
-	return filepath.Join(g.dir, owner, name+".git"), nil
-}
-
-// lock serializes the calls that reach GitHub for one repo; the returned function unlocks.
-func (g *Gateway) lock(ctx context.Context, repo string) (func(), error) {
-	g.mu.Lock()
-	l, ok := g.locks[repo]
-	if !ok {
-		l = make(chan struct{}, 1)
-		g.locks[repo] = l
-	}
-	g.mu.Unlock()
-	select {
-	case l <- struct{}{}:
-		return func() { <-l }, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("wait for %s: %w", repo, ctx.Err())
-	}
-}
-
-// hardening is set on every git call, and so on every program git starts: no hook, no credential helper, and every
-// object from GitHub or a runner checked.
-func (g *Gateway) hardening() []string {
-	return []string{
-		"-c", "core.hooksPath=" + g.hooks,
-		"-c", "credential.helper=",
-		"-c", "transfer.fsckObjects=true",
-		"-c", "fetch.fsckObjects=true",
-		"-c", "receive.fsckObjects=true",
-		"-c", "receive.maxInputSize=" + strconv.FormatInt(g.maxPushSize, 10),
-		"-c", "receive.denyDeletes=true",
-		"-c", "receive.advertisePushOptions=false",
-		"-c", "http.receivepack=true",
-	}
-}
-
-// env is the git programs' environment: no setting from the system's or a user's git config, no prompt, and the
-// key, when keyFor names a place on GitHub, as a setting for that address alone in the environment, so it is never
-// written to a copy's config nor sent to any other address, a redirect's included.
-func (g *Gateway) env(keyFor string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
-			env = append(env, kv)
+// ServeHTTP serves the copies under GitPrefix, and answers 401 to any other request without s's key before anything
+// reaches GitHub.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, GitPrefix) {
+		if s.copies == nil {
+			http.NotFound(w, r)
+			return
 		}
+		http.StripPrefix(strings.TrimSuffix(GitPrefix, "/"), s.copies.Handler()).ServeHTTP(w, r)
+		return
 	}
-	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
-	if keyFor != "" && g.key != "" {
-		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + g.key))
-		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+keyFor+".extraHeader",
-			"GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
-	}
-	return env
-}
-
-// git runs git in dir with the key for the place keyFor, "" for none.
-func (g *Gateway) git(ctx context.Context, dir, keyFor string, args ...string) (string, error) {
-	full := append(append([]string{"-C", dir}, g.hardening()...), args...)
-	cmd := exec.CommandContext(ctx, g.gitPath, full...) //nolint:gosec // git with arguments the gateway builds, no shell
-	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = process.DrainDelay
-	cmd.Env = g.env(keyFor)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("git %s: %w", args[0], err)
-	}
-	return string(out), nil
-}
-
-var noAccessSigns = []string{
-	"could not read Username",
-	"could not read Password",
-	"Authentication failed",
-	"returned error: 401",
-	"returned error: 403",
-	"returned error: 404",
-	"not found",
-	"does not appear to be a git repository",
-}
-
-var unreachableSigns = []string{
-	"unable to access",
-	"Could not resolve",
-	"Failed to connect",
-	"Couldn't connect",
-	"Connection refused",
-	"Connection reset",
-	"timed out",
-	"returned error: 5",
-	"RPC failed",
-	"early EOF",
-	"remote end hung up",
-}
-
-func containsAny(out string, signs []string) bool {
-	for _, s := range signs {
-		if strings.Contains(out, s) {
-			return true
-		}
-	}
-	return false
-}
-
-// reachError is the typed error of a git call to GitHub that failed: no access, or GitHub not reached.
-func reachError(ctx context.Context, repo, out string, err error) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("reach GitHub for %s: %w", repo, ctx.Err())
-	}
-	line := commandoutput.FirstLine(out, err)
-	if containsAny(out, noAccessSigns) {
-		return &NoAccessError{Repo: repo, Output: line}
-	}
-	return &UnreachableError{Repo: repo, Output: line}
-}
-
-// Update brings repo's copy up to date with GitHub, making it when it is missing.
-func (g *Gateway) Update(ctx context.Context, repo string) error {
-	return g.sync(ctx, repo, true)
-}
-
-// ensure makes repo's copy when it is missing, and otherwise leaves it as it is.
-func (g *Gateway) ensure(ctx context.Context, repo string) error {
-	return g.sync(ctx, repo, false)
-}
-
-func (g *Gateway) sync(ctx context.Context, repo string, fetch bool) error {
-	path, err := g.copyPath(repo)
-	if err != nil {
-		return err
-	}
-	if _, err := g.place(repo); err != nil {
-		return err
-	}
-	unlock, err := g.lock(ctx, repo)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if _, err := os.Stat(path); err == nil { //nolint:gosec // copyPath checked the owner and repo names, so path stays under the home folder
-		if !fetch {
-			return nil
-		}
-		return g.fetch(ctx, repo, path)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("copy of %s: %w", repo, err)
-	}
-	return g.makeCopy(ctx, repo, path)
-}
-
-// fetch brings GitHub's branches into the copy at path, and points its HEAD at the branch GitHub's HEAD points at, so a
-// change of the default branch on GitHub reaches the runners.
-func (g *Gateway) fetch(ctx context.Context, repo, path string) error {
-	place, err := g.place(repo)
-	if err != nil {
-		return err
-	}
-	type head struct {
-		branch string
-		err    error
-	}
-	// Read alongside the fetch, so a fetch, which every runner's fetch and clone waits on, takes no longer.
-	heads := make(chan head, 1)
-	go func() {
-		branch, err := g.remoteHead(ctx, repo, path)
-		heads <- head{branch, err}
-	}()
-	out, err := g.git(ctx, path, place, "fetch", "--quiet", "--prune", "--no-tags", place, "+refs/heads/*:refs/heads/*")
-	h := <-heads
-	if err != nil {
-		return reachError(ctx, repo, out, err)
-	}
-	if h.err != nil {
-		return h.err
-	}
-	want := "ref: refs/heads/" + h.branch + "\n"
-	if data, err := os.ReadFile(filepath.Join(path, "HEAD")); err == nil && string(data) == want { //nolint:gosec // path is a copy under the home folder, or one being made there
-		return nil
-	}
-	if out, err := g.git(ctx, path, "", "symbolic-ref", "HEAD", "refs/heads/"+h.branch); err != nil {
-		return fmt.Errorf("point the copy of %s at %s: %s", repo, h.branch, commandoutput.FirstLine(out, err))
-	}
-	return nil
-}
-
-// makeCopy makes the copy aside and moves it in place only once it holds GitHub's branches, so a failed first fetch
-// leaves no copy behind.
-func (g *Gateway) makeCopy(ctx context.Context, repo, path string) error {
-	tmp, err := os.MkdirTemp(g.making, "copy-*")
-	if err != nil {
-		return fmt.Errorf("make the copy of %s: %w", repo, err)
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-	if out, err := g.git(ctx, tmp, "", "init", "--quiet", "--bare"); err != nil {
-		return fmt.Errorf("make the copy of %s: %s", repo, commandoutput.FirstLine(out, err))
-	}
-	if err := g.fetch(ctx, repo, tmp); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // copyPath checked the owner and repo names, so path stays under the home folder
-		return fmt.Errorf("make the copy of %s: %w", repo, err)
-	}
-	if err := os.Rename(tmp, path); err != nil { //nolint:gosec // copyPath checked the owner and repo names, so path stays under the home folder
-		return fmt.Errorf("make the copy of %s: %w", repo, err)
-	}
-	return nil
-}
-
-func (g *Gateway) remoteHead(ctx context.Context, repo, path string) (string, error) {
-	place, err := g.place(repo)
-	if err != nil {
-		return "", err
-	}
-	out, err := g.git(ctx, path, place, "ls-remote", "--symref", place, "HEAD")
-	if err != nil {
-		return "", reachError(ctx, repo, out, err)
-	}
-	for line := range strings.SplitSeq(out, "\n") {
-		target, ok := strings.CutPrefix(line, "ref: refs/heads/")
+	given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
+		reason := "wrong key"
 		if !ok {
-			continue
+			reason = "no key"
 		}
-		name, _, _ := strings.Cut(target, "\t")
-		return name, nil
+		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path, "reason", reason)
+		s.writeError(w, errorWire{Kind: kindKeyRefused, Message: "the gateway's key is missing or wrong"})
+		return
 	}
-	return "", fmt.Errorf("%s has no HEAD branch", repo)
+	if given := r.Header.Get(exchangeTimeoutHeader); given != "" {
+		millis, err := strconv.ParseInt(given, 10, 64)
+		if err != nil || millis <= 0 {
+			s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the exchange timeout is not a positive number"})
+			return
+		}
+		r = r.WithContext(github.WithExchangeTimeout(r.Context(), time.Duration(millis)*time.Millisecond))
+	}
+	if name := r.Header.Get(identityHeader); name != "" {
+		client, ok := s.identities[name]
+		if !ok {
+			s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path,
+				"reason", "unknown identity", "identity", name)
+			s.writeError(w, errorWire{Kind: kindUnknownIdentity, Identity: name})
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), identityClientKey{}, client))
+	}
+	s.mux.ServeHTTP(w, r)
 }
 
-// DefaultBranch is the name of the branch repo's HEAD on GitHub points at, read through the copy, which it makes
-// first when it is missing.
-func (g *Gateway) DefaultBranch(ctx context.Context, repo string) (string, error) {
-	if err := g.ensure(ctx, repo); err != nil {
-		return "", err
+func repoOf(r *http.Request) string {
+	if r.PathValue("owner") == "" {
+		return ""
 	}
-	path, err := g.copyPath(repo)
+	return r.PathValue("owner") + "/" + r.PathValue("repo")
+}
+
+// numberOf is the path's number, or false after answering that it is not one.
+func (s *Server) numberOf(w http.ResponseWriter, r *http.Request) (int, bool) {
+	number, err := strconv.Atoi(r.PathValue("number"))
 	if err != nil {
-		return "", err
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the number is not a number"})
+		return 0, false
 	}
-	return g.remoteHead(ctx, repo, path)
+	return number, true
+}
+
+// decode reads the request's body into into, or answers false after answering that it is not the action's.
+func (s *Server) decode(w http.ResponseWriter, r *http.Request, action string, into any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(into); err != nil {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the body is not a " + action + " action"})
+		return false
+	}
+	return true
+}
+
+func (s *Server) pullRequest(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	pr, err := s.githubOf(r).PullRequest(r.Context(), repoOf(r), number)
+	s.answer(w, r, "pull request", pr, err)
+}
+
+func (s *Server) listOpenPullRequests(w http.ResponseWriter, r *http.Request) {
+	pulls, err := s.githubOf(r).ListOpenPullRequests(r.Context(), repoOf(r))
+	s.answer(w, r, "list open pull requests", pulls, err)
+}
+
+func (s *Server) openPullRequest(w http.ResponseWriter, r *http.Request) {
+	var body openPullRequestWire
+	if !s.decode(w, r, "OpenPullRequest", &body) {
+		return
+	}
+	pr, err := s.githubOf(r).OpenPullRequest(r.Context(), repoOf(r), body.Title, body.Head, body.Base, body.Body)
+	s.answerWrite(w, r, "open pull request", pr, err)
+}
+
+func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
+	checks, err := s.githubOf(r).Checks(r.Context(), repoOf(r), r.PathValue("sha"))
+	s.answer(w, r, "checks", checks, err)
+}
+
+func (s *Server) defaultBranch(w http.ResponseWriter, r *http.Request) {
+	branch, err := s.githubOf(r).DefaultBranch(r.Context(), repoOf(r))
+	s.answer(w, r, "default branch", defaultBranchWire{DefaultBranch: branch}, err)
+}
+
+func (s *Server) findPullRequest(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	pr, err := s.githubOf(r).FindPullRequest(r.Context(), repoOf(r), query.Get("owner"), query.Get("branch"))
+	s.answer(w, r, "find pull request", pr, err)
+}
+
+func (s *Server) fileAt(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	content, found, err := s.githubOf(r).FileAt(r.Context(), repoOf(r), query.Get("path"), query.Get("ref"))
+	s.answer(w, r, "file at", fileWire{Content: content, Found: found}, err)
+}
+
+func (s *Server) compareDiff(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	diff, err := s.githubOf(r).CompareDiff(r.Context(), repoOf(r), query.Get("base"), query.Get("head"))
+	s.answer(w, r, "compare diff", diffWire{Diff: diff}, err)
+}
+
+func (s *Server) commitTree(w http.ResponseWriter, r *http.Request) {
+	tree, err := s.githubOf(r).CommitTree(r.Context(), repoOf(r), r.PathValue("sha"))
+	s.answer(w, r, "commit tree", treeWire{Tree: tree}, err)
+}
+
+func (s *Server) reviewThreads(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	threads, err := s.githubOf(r).ReviewThreads(r.Context(), repoOf(r), number)
+	s.answer(w, r, "review threads", threads, err)
+}
+
+func (s *Server) reviewThreadComments(w http.ResponseWriter, r *http.Request) {
+	comments, err := s.githubOf(r).ReviewThreadComments(r.Context(), r.PathValue("thread"))
+	s.answer(w, r, "review thread comments", comments, err)
+}
+
+func (s *Server) reviews(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	reviews, err := s.githubOf(r).Reviews(r.Context(), repoOf(r), number)
+	s.answer(w, r, "reviews", reviews, err)
+}
+
+func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	files, err := s.githubOf(r).PullRequestFiles(r.Context(), repoOf(r), number)
+	s.answer(w, r, "pull request files", files, err)
+}
+
+func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body mergeWire
+	if !ok || !s.decode(w, r, "MergePullRequest", &body) {
+		return
+	}
+	merged, err := s.githubOf(r).MergePullRequest(r.Context(), repoOf(r), number, body.SHA)
+	s.answerWrite(w, r, "merge pull request", merged, err)
+}
+
+func (s *Server) updatePullRequestBranch(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body updateBranchWire
+	if !ok || !s.decode(w, r, "UpdatePullRequestBranch", &body) {
+		return
+	}
+	updated, err := s.githubOf(r).UpdatePullRequestBranch(r.Context(), repoOf(r), number, body.ExpectedHeadSHA)
+	s.answerWrite(w, r, "update pull request branch", updated, err)
+}
+
+func (s *Server) createComment(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body textWire
+	if !ok || !s.decode(w, r, "CreateComment", &body) {
+		return
+	}
+	err := s.githubOf(r).CreateComment(r.Context(), repoOf(r), number, body.Body)
+	s.answerWrite(w, r, "create comment", doneWire{}, err)
+}
+
+func (s *Server) replyToReviewThread(w http.ResponseWriter, r *http.Request) {
+	var body textWire
+	if !s.decode(w, r, "ReplyToReviewThread", &body) {
+		return
+	}
+	err := s.githubOf(r).ReplyToReviewThread(r.Context(), r.PathValue("thread"), body.Body)
+	s.answerWrite(w, r, "reply to review thread", doneWire{}, err)
+}
+
+func (s *Server) resolveReviewThread(w http.ResponseWriter, r *http.Request) {
+	err := s.githubOf(r).ResolveReviewThread(r.Context(), r.PathValue("thread"))
+	s.answerWrite(w, r, "resolve review thread", doneWire{}, err)
+}
+
+func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body createReviewWire
+	if !ok || !s.decode(w, r, "CreateReview", &body) {
+		return
+	}
+	created, err := s.githubOf(r).CreateReview(r.Context(), repoOf(r), number, body.CommitID, body.Event, body.Body,
+		body.Comments)
+	s.answerWrite(w, r, "create review", created, err)
+}
+
+func (s *Server) listOpenIssues(w http.ResponseWriter, r *http.Request) {
+	issues, err := s.githubOf(r).ListOpenIssues(r.Context(), repoOf(r), r.URL.Query().Get("label"))
+	s.answer(w, r, "list open issues", issues, err)
+}
+
+func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit, err := strconv.Atoi(query.Get("limit"))
+	if err != nil {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the limit is not a number"})
+		return
+	}
+	issues, err := s.githubOf(r).ListIssues(r.Context(), repoOf(r), query.Get("state"), query.Get("label"), limit)
+	s.answer(w, r, "list issues", issues, err)
+}
+
+func (s *Server) createIssue(w http.ResponseWriter, r *http.Request) {
+	var body createIssueWire
+	if !s.decode(w, r, "CreateIssue", &body) {
+		return
+	}
+	created, err := s.githubOf(r).CreateIssue(r.Context(), repoOf(r), body.Title, body.Body)
+	s.answerWrite(w, r, "create issue", created, err)
+}
+
+func (s *Server) issue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	issue, err := s.githubOf(r).Issue(r.Context(), repoOf(r), number)
+	s.answer(w, r, "issue", issue, err)
+}
+
+func (s *Server) labelAdders(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	adders, err := s.githubOf(r).LabelAdders(r.Context(), repoOf(r), number)
+	s.answer(w, r, "label adders", adders, err)
+}
+
+func (s *Server) addLabels(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body labelsWire
+	if !ok || !s.decode(w, r, "AddLabels", &body) {
+		return
+	}
+	err := s.githubOf(r).AddLabels(r.Context(), repoOf(r), number, body.Labels...)
+	s.answerWrite(w, r, "add labels", doneWire{}, err)
+}
+
+func (s *Server) removeLabel(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	err := s.githubOf(r).RemoveLabel(r.Context(), repoOf(r), number, r.PathValue("label"))
+	s.answerWrite(w, r, "remove label", doneWire{}, err)
+}
+
+func (s *Server) listSubIssues(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	subs, err := s.githubOf(r).ListSubIssues(r.Context(), repoOf(r), number)
+	s.answer(w, r, "list sub-issues", subs, err)
+}
+
+func (s *Server) addSubIssue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body issueIDWire
+	if !ok || !s.decode(w, r, "AddSubIssue", &body) {
+		return
+	}
+	err := s.githubOf(r).AddSubIssue(r.Context(), repoOf(r), number, body.ID)
+	s.answerWrite(w, r, "add sub-issue", doneWire{}, err)
+}
+
+func (s *Server) listBlockedBy(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	blockers, err := s.githubOf(r).ListBlockedBy(r.Context(), repoOf(r), number)
+	s.answer(w, r, "list blocked by", blockers, err)
+}
+
+func (s *Server) addBlockedBy(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body issueIDWire
+	if !ok || !s.decode(w, r, "AddBlockedBy", &body) {
+		return
+	}
+	err := s.githubOf(r).AddBlockedBy(r.Context(), repoOf(r), number, body.ID)
+	s.answerWrite(w, r, "add blocked by", doneWire{}, err)
+}
+
+func (s *Server) closeIssue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	var body closeIssueWire
+	if !ok || !s.decode(w, r, "CloseIssue", &body) {
+		return
+	}
+	err := s.githubOf(r).CloseIssue(r.Context(), repoOf(r), number, body.Reason)
+	s.answerWrite(w, r, "close issue", doneWire{}, err)
+}
+
+func (s *Server) reopenIssue(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	err := s.githubOf(r).ReopenIssue(r.Context(), repoOf(r), number)
+	s.answerWrite(w, r, "reopen issue", doneWire{}, err)
+}
+
+// answer writes value as JSON, or err as its kind with only GitHub's messages, taken from err; none are logged.
+func (s *Server) answer(w http.ResponseWriter, r *http.Request, action string, value any, err error) {
+	if err != nil {
+		s.fail(w, r, action, wireOf(err))
+		return
+	}
+	s.answerValue(w, action, value)
+}
+
+// answerWrite is answer for a write, whose lost answer from GitHub is an unknown outcome.
+func (s *Server) answerWrite(w http.ResponseWriter, r *http.Request, action string, value any, err error) {
+	if err != nil {
+		s.fail(w, r, action, writeWireOf(err))
+		return
+	}
+	s.answerValue(w, action, value)
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, action string, wire errorWire) {
+	s.logger.Warn("gateway action failed", "action", action, "repo", repoOf(r), "kind", wire.Kind, "code", wire.Code)
+	s.writeError(w, wire)
+}
+
+func (s *Server) answerValue(w http.ResponseWriter, action string, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		s.logger.Warn("gateway answer not written", "action", action, "err", err)
+	}
+}
+
+func (s *Server) writeError(w http.ResponseWriter, wire errorWire) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(wire.httpStatus())
+	if err := json.NewEncoder(w).Encode(wire); err != nil {
+		s.logger.Warn("gateway error not written", "kind", wire.Kind, "err", err)
+	}
 }

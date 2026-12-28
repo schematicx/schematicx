@@ -102,20 +102,25 @@ func refsOf(t *testing.T, dir string) string {
 	return gitIn(t, dir, "for-each-ref", "--format=%(refname) %(objectname)")
 }
 
-func newGateway(t *testing.T, c gateway.Config) *gateway.Gateway {
+func newGateway(t *testing.T, c gateway.CopiesConfig) *gateway.Copies {
 	t.Helper()
 	if c.Dir == "" {
 		c.Dir = t.TempDir()
 	}
-	g, err := gateway.New(c)
+	g, err := gateway.NewCopies(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return g
 }
 
+// noCopies are copies of no repo.
+func noCopies(t *testing.T) gateway.CopiesConfig {
+	return gateway.CopiesConfig{Dir: t.TempDir(), URL: func(string) string { return "" }}
+}
+
 // localGateway is a gateway serving repo alone, whose GitHub is gh's folder, reached without a key, served over HTTP.
-func localGateway(t *testing.T, gh gitHub, c gateway.Config) (g *gateway.Gateway, copies, url string) {
+func localGateway(t *testing.T, gh gitHub, c gateway.CopiesConfig) (g *gateway.Copies, copies, url string) {
 	t.Helper()
 	copies = t.TempDir()
 	c.Dir = copies
@@ -144,7 +149,7 @@ func pushAs(t *testing.T, clone, url string, run int64, key, src, dst string) (s
 }
 
 // handIn hands commit in to the gateway as run, at refs/runs/<run>/work.
-func handIn(t *testing.T, g *gateway.Gateway, clone, url string, run int64, commit string) {
+func handIn(t *testing.T, g *gateway.Copies, clone, url string, run int64, commit string) {
 	t.Helper()
 	if out, err := pushAs(t, clone, url, run, g.RunKey(run), commit, gateway.RunPlace(run)+"work"); err != nil {
 		t.Fatalf("hand in %s as run %d: %v\n%s", commit, run, err, out)
@@ -152,7 +157,7 @@ func handIn(t *testing.T, g *gateway.Gateway, clone, url string, run int64, comm
 }
 
 // newServer serves g's handler and returns its URL.
-func newServer(t *testing.T, g *gateway.Gateway) string {
+func newServer(t *testing.T, g *gateway.Copies) string {
 	t.Helper()
 	server := httptest.NewServer(g.Handler())
 	t.Cleanup(server.Close)
