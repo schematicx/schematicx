@@ -17,8 +17,8 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 
 	// Given a run's worktree in a clone whose git calls another run holds past the removal's time limit
 	ctx := t.Context()
-	clone := t.TempDir()
 	home := t.TempDir()
+	clone := runnerClonePath(t, home, "o/r")
 	worktreeDir := filepath.Join(home, "worktrees", "G-3")
 	for _, args := range [][]string{
 		{"init", "--quiet"},
@@ -34,7 +34,7 @@ func TestRemoveRunWorktree_RemovesTheWorktreeWhenAnotherRunHoldsTheCloneBeyondTh
 		t.Fatalf("lock clone: %v", err)
 	}
 	t.Cleanup(unlock)
-	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 2 * time.Second}
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r"}}, WorktreeRemoveLimit: 2 * time.Second}
 
 	// When the run's worktree is removed
 	f.Release(ctx, runner.FolderRequest{Repo: "o/r", Ref: "G-3", RunID: 1}, false)

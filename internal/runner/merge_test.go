@@ -14,8 +14,9 @@ import (
 // spawnBranch, both starting at a commit with a.txt, and gives the folders and the two worktrees.
 func mergeSetup(t *testing.T, ref string, spawnRunID int64, spawnBranch string) (f *runner.Folders, main, spawn string) {
 	t.Helper()
-	clone, home := t.TempDir(), t.TempDir()
-	f = &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 5 * time.Second}
+	home := t.TempDir()
+	clone := runnerClonePath(t, home, "o/r")
+	f = &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r"}}, WorktreeRemoveLimit: 5 * time.Second}
 	main, spawn = f.Path(ref, 0), f.Path(ref, spawnRunID)
 	gitIn(t, clone, []string{"init", "--quiet"},
 		[]string{"config", "user.name", "test"}, []string{"config", "user.email", "test@example.com"})

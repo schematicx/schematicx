@@ -18,6 +18,11 @@ import (
 func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequest, log *slog.Logger,
 ) (Prepared, error) {
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
+	if req.Branch != "" && f.foreignWorktree(worktreeDir) {
+		if out, err := f.bringOverBranch(ctx, clone, Clone{}, req.Branch, worktreeDir); err != nil {
+			return Prepared{}, &PrepareError{Step: StepBringOver, FirstLine: commandoutput.FirstLine(out, err), Err: err}
+		}
+	}
 	var branchExisted bool
 	if req.Branch != "" {
 		var err error
@@ -28,7 +33,7 @@ func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequ
 	var commit string
 	if !branchExisted {
 		var err error
-		if commit, err = lockedSpawnSource(ctx, clone, req.Ref, f.Path(req.Ref, req.SourceSpawnRunID)); err != nil {
+		if commit, err = f.lockedSpawnSource(ctx, clone, req.Ref, f.Path(req.Ref, req.SourceSpawnRunID)); err != nil {
 			return Prepared{}, &PrepareError{Step: StepSource, FirstLine: err.Error(), Err: err}
 		}
 	}
@@ -47,12 +52,16 @@ func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequ
 }
 
 // lockedSpawnSource is spawnSource holding the clone's lock, which the source's run holds while removing its worktree.
-func lockedSpawnSource(ctx context.Context, clone, ref, sourceWorktree string) (string, error) {
+// A source worktree the old clone holds has its commits brought into the clone first.
+func (f *Folders) lockedSpawnSource(ctx context.Context, clone, ref, sourceWorktree string) (string, error) {
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
+	if err := f.fetchForeignHead(ctx, clone, sourceWorktree); err != nil {
+		return "", err
+	}
 	return spawnSource(ctx, clone, ref, sourceWorktree)
 }
 

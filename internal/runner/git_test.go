@@ -118,9 +118,8 @@ func TestHead_FailsForAFolderThatIsNoGitCheckout(t *testing.T) {
 }
 
 // subtaskCommits makes a clone whose branch schematicx/G-7-work has commits with Subtask trailers #2 and #5.
-func subtaskCommits(t *testing.T) string {
+func subtaskCommits(t *testing.T, clone string) string {
 	t.Helper()
-	clone := t.TempDir()
 	gitIn(t, clone, []string{"init", "--quiet"}, append(commitArgs, "init"),
 		[]string{"checkout", "--quiet", "-b", "schematicx/G-7-work"},
 		append(commitArgs, "first", "-m", "Subtask: #2"),
@@ -134,7 +133,8 @@ func TestMergedSubtasks_ReadsTheTrailersOfTheBranchInTheWorktree(t *testing.T) {
 	t.Parallel()
 
 	// Given the work item's worktree of a clone whose branch names sub-issues 2 and 5, and no clone in the config
-	clone, home := subtaskCommits(t), t.TempDir()
+	home := t.TempDir()
+	clone := subtaskCommits(t, runnerClonePath(t, home, "o/r"))
 	f := &runner.Folders{Home: home}
 	gitIn(t, clone, []string{"worktree", "add", "--quiet", "--detach", f.Path("G-7", 0)})
 
@@ -153,8 +153,9 @@ func TestMergedSubtasks_ReadsTheCloneWhenTheWorktreeIsGone(t *testing.T) {
 	t.Parallel()
 
 	// Given a clone whose branch names sub-issues 2 and 5, and no worktree of spawn 9
-	clone, home := subtaskCommits(t), t.TempDir()
-	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}}
+	home := t.TempDir()
+	subtaskCommits(t, runnerClonePath(t, home, "o/r"))
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r"}}}
 
 	// When reading the merged sub-issues of spawn 9
 	got, err := f.MergedSubtasks(t.Context(), "O/R", "G-7", 9)
@@ -171,9 +172,10 @@ func TestMergedSubtasks_IsNoneWhenTheBranchIsNotThere(t *testing.T) {
 	t.Parallel()
 
 	// Given a clone with no branch of the work item and no worktree
-	clone, home := t.TempDir(), t.TempDir()
+	home := t.TempDir()
+	clone := runnerClonePath(t, home, "o/r")
 	gitIn(t, clone, []string{"init", "--quiet"}, append(commitArgs, "init"))
-	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}}
+	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r"}}}
 
 	// When reading the merged sub-issues
 	got, err := f.MergedSubtasks(t.Context(), "o/r", "G-8", 0)

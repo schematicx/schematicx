@@ -14,9 +14,10 @@ const DefaultWorktreeRemoveLimit = time.Minute
 // folders, the actions in them between turns, and the agents' turns and PR summaries. Its requests and answers are
 // plain data. Set its fields before the first call; later changes to them apply from the next call.
 type Work struct {
-	// Home is the engine's home folder; worktrees go under <Home>/worktrees and temporary folders under <Home>/tmp.
+	// Home is the engine's home folder; the runner's clones go under <Home>/clones, worktrees under <Home>/worktrees
+	// and temporary folders under <Home>/tmp.
 	Home string
-	// Clones are the repos' clones, in the config's order.
+	// Clones are the repos, in the config's order.
 	Clones []Clone
 	// ClaudeCommand is the claude program; empty means claude on PATH.
 	ClaudeCommand string
@@ -73,9 +74,10 @@ func (w *Work) Repos() []string {
 	return repos
 }
 
-// ClonePath is the folder of repo's clone, matched case-insensitively, and whether there is one.
+// ClonePath is the folder of the runner's own clone of repo, matched case-insensitively, and whether repo has one, as
+// Folders.ClonePath says; the clone itself is made by the first request that needs it.
 func (w *Work) ClonePath(repo string) (string, bool) {
-	return w.folders().clone(repo)
+	return w.folders().ClonePath(repo)
 }
 
 // WorktreePath is the folder of the work item ref's own worktree.
@@ -141,6 +143,12 @@ func (w *Work) Head(ctx context.Context, ref string, spawnRunID int64) (string, 
 // PushFacts reads the work item's own worktree for a push under its clone's lock, as Folders.PushFacts does.
 func (w *Work) PushFacts(ctx context.Context, req PushRequest) (PushFacts, error) {
 	return w.folders().PushFacts(ctx, req)
+}
+
+// HandOver pushes req's commit from the run's checkout to origin's refs/runs/<run>/<branch>, as Folders.HandOver does.
+// A failing pre-push hook or a refused push is answered in HandedOver, with a nil error.
+func (w *Work) HandOver(ctx context.Context, req HandOverRequest) (HandedOver, error) {
+	return w.folders().HandOver(ctx, req)
 }
 
 // Diff is the run's worktree's diff against base, as Folders.Diff says, as bytes: git's output need not be UTF-8,

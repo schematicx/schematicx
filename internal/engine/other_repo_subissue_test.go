@@ -13,7 +13,7 @@ import (
 func serveOther(t *testing.T, f fixture) {
 	t.Helper()
 	work := workOf(t, f.engine)
-	work.Clones = append(work.Clones, runner.Clone{Path: t.TempDir(), Repo: "acme/other"})
+	work.Clones = append(work.Clones, runner.Clone{Repo: "acme/other", URL: t.TempDir()})
 }
 
 // inOther moves gh's first sub-issue, #8, to acme/other.

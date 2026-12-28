@@ -35,7 +35,7 @@ type MergeResult struct {
 // carrying the trailer Subtask: #<n>. A merge that fails is aborted, leaving the worktree's HEAD and status as they
 // were. The git calls hold the clone's lock, as they move refs of the clone.
 func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult, error) {
-	clone, ok := f.clone(req.Repo)
+	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
 		return MergeResult{}, fmt.Errorf("merge %s of %s: %w %s", req.Branch, req.Ref, ErrNoClone, req.Repo)
 	}
@@ -58,6 +58,12 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 			}
 			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", req.Number)
 			if out, err := worktree.Git(ctx, spawnWorktree, "commit", "--quiet", "-m", msg, "-m", trailer); err != nil {
+				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
+			}
+		}
+		if f.foreignWorktree(spawnWorktree) {
+			head := "refs/heads/" + req.Branch
+			if out, err := worktree.Git(ctx, clone, "fetch", "--quiet", spawnWorktree, head+":"+head); err != nil {
 				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
 			}
 		}
