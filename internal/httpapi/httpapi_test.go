@@ -20,15 +20,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -66,9 +67,9 @@ type fixture struct {
 	server  *httptest.Server
 	store   *sqlite.Store
 	clock   *clock
-	events  *run.Events
+	events  *engine.Events
 	// runner serves the router's retries; a test that runs work items fills in its definition, repos and home.
-	runner *run.Runner
+	runner *engine.Runner
 }
 
 // newRouter builds the real router for listen on a migrated database whose access token is accessToken, with 90 idle
@@ -94,8 +95,8 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	}
 	c := &clock{t: start}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	events := &run.Events{}
-	runner := &run.Runner{Store: s, Logger: logger, Now: c.now, Events: events, Listen: listen}
+	events := &engine.Events{}
+	runner := &engine.Runner{Store: s, Remote: gitremote.Git{}, Logger: logger, Now: c.now, Events: events, Listen: listen}
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner)
 	if pingEvery != 0 {
 		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, runner, runner, runner, pingEvery)

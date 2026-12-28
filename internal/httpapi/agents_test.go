@@ -269,10 +269,10 @@ func insertBuildWithTwoReviews(t *testing.T, f fixture) (build, review1, review2
 		t.Fatalf("start run: %v", err)
 	}
 	spawned := start.Add(-8 * time.Minute)
-	if review1, _, err = f.store.SpawnRun(t.Context(), build, "review", "Review the API", "Check it.", spawned); err != nil {
+	if review1, _, err = f.store.SpawnRun(t.Context(), build, "review", "Review the API", "Check it.", 0, spawned); err != nil {
 		t.Fatalf("spawn review 1: %v", err)
 	}
-	if review2, _, err = f.store.SpawnRun(t.Context(), build, "review", "Review the UI", "Check it.", spawned); err != nil {
+	if review2, _, err = f.store.SpawnRun(t.Context(), build, "review", "Review the UI", "Check it.", 0, spawned); err != nil {
 		t.Fatalf("spawn review 2: %v", err)
 	}
 	startSpawn(t, f, review1, start.Add(-7*time.Minute), "Reviewing the API.")

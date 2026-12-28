@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -53,11 +54,11 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 		}
 		if changed {
 			if out, err := worktree.Git(ctx, spawnWorktree, "add", "-A"); err != nil {
-				return MergeResult{}, errors.New(worktree.FirstLine(out, err))
+				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
 			}
 			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", req.Number)
 			if out, err := worktree.Git(ctx, spawnWorktree, "commit", "--quiet", "-m", msg, "-m", trailer); err != nil {
-				return MergeResult{}, errors.New(worktree.FirstLine(out, err))
+				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
 			}
 		}
 		f.removeMerged(ctx, req.Repo, req.Ref, req.SpawnRunID)
@@ -68,7 +69,7 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 	}
 	before, err := worktree.Git(ctx, worktreeDir, "status", "--porcelain")
 	if err != nil {
-		return MergeResult{}, errors.New(worktree.FirstLine(before, err))
+		return MergeResult{}, errors.New(commandoutput.FirstLine(before, err))
 	}
 	msg := fmt.Sprintf("Merge #%d: %s", req.Number, strings.TrimSpace(req.Title))
 	out, err := worktree.Git(ctx, worktreeDir, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer,
@@ -78,7 +79,7 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 	}
 	head, err := worktree.Git(ctx, worktreeDir, "rev-parse", "--short", "HEAD")
 	if err != nil {
-		return MergeResult{}, errors.New(worktree.FirstLine(head, err))
+		return MergeResult{}, errors.New(commandoutput.FirstLine(head, err))
 	}
 	return MergeResult{Commit: strings.TrimSpace(head)}, nil
 }
@@ -93,7 +94,7 @@ func abortMerge(ctx context.Context, worktreeDir, before, out string) string {
 	// A merge git refused before starting, as over uncommitted changes, leaves no MERGE_HEAD and nothing to abort.
 	if _, err := worktree.Git(ctx, worktreeDir, "rev-parse", "--quiet", "--verify", "MERGE_HEAD"); err == nil {
 		if abortOut, err := worktree.Git(ctx, worktreeDir, "merge", "--abort"); err != nil {
-			return message + "\nThe merge could not be aborted: " + worktree.FirstLine(abortOut, err)
+			return message + "\nThe merge could not be aborted: " + commandoutput.FirstLine(abortOut, err)
 		}
 	}
 	if after, err := worktree.Git(ctx, worktreeDir, "status", "--porcelain"); err != nil || after != before {

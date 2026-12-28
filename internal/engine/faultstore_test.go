@@ -1,0 +1,116 @@
+package engine_test
+
+import (
+	"context"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/sqlite"
+)
+
+// faultStore is the real store with hooks that replace single methods; a nil hook calls the real store. Set it up
+// through newFaultFixture: hooks must not change once the runner's MCP server is serving.
+type faultStore struct {
+	*sqlite.Store
+	addRunEntry     func(ctx context.Context, runID int64, e factory.Entry) (int64, error)
+	endRunWithEntry func(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string,
+		finish factory.Finish, at time.Time) (int64, int64, error)
+	endRunWithHistory func(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string,
+		finish factory.Finish, at time.Time, history *factory.HistoryEntry) (int64, int64, error)
+	markBranchMade          func(ctx context.Context, runID int64) error
+	setRunMCPTokenHash      func(ctx context.Context, runID int64, hash string) error
+	parkRun                 func(ctx context.Context, runID int64, question factory.Entry, text string) (int64, int64, error)
+	listCollectableSpawners func(ctx context.Context) ([]factory.WaitingSpawner, error)
+	setReadHead             func(ctx context.Context, runID int64, head string) error
+	keepRunReview           func(ctx context.Context, runID int64, review factory.PostedReview, e factory.Entry) (int64, error)
+	addFactoryEvent         func(ctx context.Context, e factory.PauseEvent) error
+	listWaitingWorkItems    func(ctx context.Context) ([]factory.WorkItem, error)
+}
+
+func (f *faultStore) ListWaitingWorkItems(ctx context.Context) ([]factory.WorkItem, error) {
+	if f.listWaitingWorkItems != nil {
+		return f.listWaitingWorkItems(ctx)
+	}
+	return f.Store.ListWaitingWorkItems(ctx)
+}
+
+func (f *faultStore) AddFactoryEvent(ctx context.Context, e factory.PauseEvent) error {
+	if f.addFactoryEvent != nil {
+		return f.addFactoryEvent(ctx, e)
+	}
+	return f.Store.AddFactoryEvent(ctx, e)
+}
+
+func (f *faultStore) KeepRunReview(ctx context.Context, runID int64, review factory.PostedReview, e factory.Entry) (int64,
+	error,
+) {
+	if f.keepRunReview != nil {
+		return f.keepRunReview(ctx, runID, review, e)
+	}
+	return f.Store.KeepRunReview(ctx, runID, review, e)
+}
+
+func (f *faultStore) SetReadHead(ctx context.Context, runID int64, head string) error {
+	if f.setReadHead != nil {
+		return f.setReadHead(ctx, runID, head)
+	}
+	return f.Store.SetReadHead(ctx, runID, head)
+}
+
+func (f *faultStore) SetRunMCPTokenHash(ctx context.Context, runID int64, hash string) error {
+	if f.setRunMCPTokenHash != nil {
+		return f.setRunMCPTokenHash(ctx, runID, hash)
+	}
+	return f.Store.SetRunMCPTokenHash(ctx, runID, hash)
+}
+
+func (f *faultStore) ParkRun(ctx context.Context, runID int64, question factory.Entry, text string) (int64, int64, error) {
+	if f.parkRun != nil {
+		return f.parkRun(ctx, runID, question, text)
+	}
+	return f.Store.ParkRun(ctx, runID, question, text)
+}
+
+func (f *faultStore) AddRunEntry(ctx context.Context, runID int64, e factory.Entry) (int64, error) {
+	if f.addRunEntry != nil {
+		return f.addRunEntry(ctx, runID, e)
+	}
+	return f.Store.AddRunEntry(ctx, runID, e)
+}
+
+func (f *faultStore) EndRunWithEntry(ctx context.Context, runID int64, last factory.Entry, status factory.Status,
+	reason string, finish factory.Finish, at time.Time,
+) (int64, int64, error) {
+	if f.endRunWithEntry != nil {
+		return f.endRunWithEntry(ctx, runID, last, status, reason, finish, at)
+	}
+	return f.Store.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
+}
+
+// EndRunWithHistory goes through its own hook when set, else through the endRunWithEntry hook when there is no history
+// to add.
+func (f *faultStore) EndRunWithHistory(ctx context.Context, runID int64, last factory.Entry, status factory.Status,
+	reason string, finish factory.Finish, at time.Time, history *factory.HistoryEntry,
+) (int64, int64, error) {
+	if f.endRunWithHistory != nil {
+		return f.endRunWithHistory(ctx, runID, last, status, reason, finish, at, history)
+	}
+	if history == nil {
+		return f.EndRunWithEntry(ctx, runID, last, status, reason, finish, at)
+	}
+	return f.Store.EndRunWithHistory(ctx, runID, last, status, reason, finish, at, history)
+}
+
+func (f *faultStore) MarkBranchMade(ctx context.Context, runID int64) error {
+	if f.markBranchMade != nil {
+		return f.markBranchMade(ctx, runID)
+	}
+	return f.Store.MarkBranchMade(ctx, runID)
+}
+
+func (f *faultStore) ListCollectableSpawners(ctx context.Context) ([]factory.WaitingSpawner, error) {
+	if f.listCollectableSpawners != nil {
+		return f.listCollectableSpawners(ctx)
+	}
+	return f.Store.ListCollectableSpawners(ctx)
+}

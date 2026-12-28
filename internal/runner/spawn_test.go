@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -40,7 +41,7 @@ func TestPrepare_StartsAWritingSpawnsBranchAtTheHeadOfItsSpawnersWorktree(t *tes
 	spawnerHead := gitIn(t, mainLine, []string{"checkout", "--quiet", "--detach"},
 		append(commitArgs, "not on the branch"), []string{"rev-parse", "HEAD"})
 	f := &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "o/r", Path: clone}}, WorktreeRemoveLimit: 5 * time.Second}
-	branch := worktree.SpawnBranchFor("G-5", "implement", 1)
+	branch := factory.SpawnBranchFor("G-5", "implement", 1)
 
 	// When a writing spawn of the main line is prepared
 	_, err := f.Prepare(t.Context(), runner.FolderRequest{Repo: "o/r", Ref: "G-5", RunID: 7, SpawnRunID: 7, Branch: branch})

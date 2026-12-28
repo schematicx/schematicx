@@ -219,28 +219,28 @@ is in [Exits and conditions](#exits-and-conditions).
 
 ## Calls that need a GitHub key
 
-Every call that reaches GitHub needs a key. The engine (`internal/run`) makes them only through these interfaces,
+Every call that reaches GitHub needs a key. The engine (`internal/engine`) makes them only through these interfaces,
 which `cmd/schematicx` fills in:
 
-- `Pulls` (`internal/run/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
+- `Pulls` (`internal/engine/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
   token. `*github.Client` (`internal/github/pulls.go`, `checks.go`, `repos.go`) is one.
-- `Poster` and `Identity` (`internal/run/pr.go`): comments, replies and reviews posted as an identity, and its login.
+- `Poster` and `Identity` (`internal/engine/pr.go`): comments, replies and reviews posted as an identity, and its login.
   `*github.Client` (`internal/github/pulls.go`, `login.go`) is one.
-- `TicketTracker` (`internal/run/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
+- `TicketTracker` (`internal/engine/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
-- `Remote` (`internal/run/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
-  hooks see the agent's code, as the work item's branch, refusing any other branch; and `git fetch` from origin.
-  `gitremote.Git` (`internal/gitremote`) is the one that runs git.
+- `Remote` (`internal/engine/push.go`): `git push` of the commit checked in the work item's worktree, run there so its
+  hooks see the agent's code, as the work item's branch, refusing any other branch; `git fetch` from origin; and the
+  branch origin's HEAD points at, with `git ls-remote`. `gitremote.Git` (`internal/gitremote`) is the one that runs git.
 
-`internal/run` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
-requests (`internal/run/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets
+`internal/engine` and `internal/runner` run no `git push`, `git fetch` or `git clone` themselves. Measuring merged pull
+requests (`internal/engine/prsize.go`) fetches the default branch through `Remote`. The runner (`internal/runner`) gets
 the fetch it runs before making a work item's new branch as a function in `Folders.Fetch`, set from `Remote`, and
 passes it to `worktree.Add`; it knows no GitHub, and without a `Fetch` it makes no new branch. Nothing clones.
 
-Two calls still reach origin outside these interfaces: `worktree.DefaultBranch` (`internal/worktree/branch.go`) asks
-origin for its HEAD with `git ls-remote`, and `internal/factoryedit` fetches, pushes and lists origin's branches itself
-to save a factory by pull request.
+Opening a pull request takes its base from `Remote`'s `DefaultBranch`. To save a factory by pull request,
+`internal/factoryedit` fetches, pushes and lists origin's branches through `gitremote.Git` too, and reads the default
+branch from GitHub.
 
 ## Reviews
 
@@ -907,7 +907,8 @@ Reason: stopped at the time limit of 1h
 
 The spawns come oldest first, separated by a blank line. `Outcome` is `none` when the spawn's station has no outcomes,
 and a failed spawn has `Outcome: failed` and `Reason:` in place of `Summary:`. `Branch` is the spawn's own branch, and
-`none` for a read-only spawn. Every value is escaped (`&`, `<` and `>`),
+`none` for a read-only spawn. A spawn given a `subissue` has a `Sub-issue: #<n>` line after `Branch`; one without
+has none. Every value is escaped (`&`, `<` and `>`),
 so a summary cannot close the block. A collected spawn's result is given once; the spawner may spawn again and wait
 again.
 

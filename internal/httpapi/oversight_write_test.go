@@ -13,8 +13,8 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/run"
 	"github.com/schematicx/schematicx/internal/run/fakeclaude"
 	"github.com/schematicx/schematicx/internal/ticket"
 )
@@ -33,9 +33,9 @@ func (fakeTickets) SetState(context.Context, string, ticket.StateChange) error {
 
 // failFirstClaudeRecording sets the runner's claude to one that fails its first call and finishes every later one, and returns
 // the file each call writes its prompt to.
-func failFirstClaudeRecording(t *testing.T, runner *run.Runner) (promptFile string) {
+func failFirstClaudeRecording(t *testing.T, runner *engine.Runner) (promptFile string) {
 	t.Helper()
-	stream, err := filepath.Abs(filepath.Join("..", "run", "testdata", "success.jsonl"))
+	stream, err := filepath.Abs(filepath.Join("..", "engine", "testdata", "success.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func failFirstClaudeRecording(t *testing.T, runner *run.Runner) (promptFile stri
 }
 
 // newFailedRunServer serves gizmo's G-1, whose first run has failed, through a runner whose claude records its prompt.
-func newFailedRunServer(t *testing.T) (c oauthClient, runner *run.Runner, promptFile string) {
+func newFailedRunServer(t *testing.T) (c oauthClient, runner *engine.Runner, promptFile string) {
 	t.Helper()
 	workItems := testWorkItems
 	workItems.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{

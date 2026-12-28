@@ -149,6 +149,7 @@ type Run struct {
 	RetryNote           string
 	ReadHead            string
 	StationPrompt       sql.NullString
+	SpawnSubissue       int64
 }
 
 type RunEntry struct {

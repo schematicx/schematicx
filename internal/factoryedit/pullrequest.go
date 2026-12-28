@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/gitremote"
 )
 
 // PullRequests is the GitHub a pull-request save reads the default branch and open pull requests of, and opens one on.
@@ -143,9 +144,8 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := gitOut(ctx, c.top, "fetch", "--quiet", "origin",
-		"+refs/heads/"+base+":refs/remotes/origin/"+base); err != nil {
-		return fail(err)
+	if out, err := (gitremote.Git{}).Fetch(ctx, c.top, 0, "+refs/heads/"+base+":refs/remotes/origin/"+base); err != nil {
+		return fail(withOutput(err, out))
 	}
 	branch, err := freeEditBranch(ctx, c.top, key)
 	if err != nil {
@@ -197,13 +197,12 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 	if _, err := gitOut(ctx, worktree, "commit", "--quiet", "-m", "Edit the "+key+" factory"); err != nil {
 		return fail(err)
 	}
-	ref := "refs/heads/" + branch
-	if out, err := gitOut(ctx, worktree, "push", "--quiet", "--set-upstream", "origin", ref+":"+ref); err != nil {
+	if out, err := (gitremote.Git{}).PushNewBranch(ctx, worktree, branch); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return github.PullRequest{}, &PushError{Branch: branch, Output: out}
+			return github.PullRequest{}, &PushError{Branch: branch, Output: strings.TrimSpace(out)}
 		}
-		return fail(err)
+		return fail(withOutput(err, out))
 	}
 	pushed = true
 	pr, err := e.github.OpenPullRequest(ctx, c.repo, "Edit factory: "+key, branch, base,
@@ -216,9 +215,9 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 
 // freeEditBranch is factory-edit/<key>-<n> for the first n from 1 that neither origin nor the clone has a branch of.
 func freeEditBranch(ctx context.Context, top, key string) (string, error) {
-	remote, err := gitOut(ctx, top, "ls-remote", "--heads", "origin")
+	remote, err := gitremote.Git{}.Heads(ctx, top)
 	if err != nil {
-		return "", err
+		return "", withOutput(err, remote)
 	}
 	local, err := gitOut(ctx, top, "for-each-ref", "--format=%(refname)", "refs/heads/"+editBranchPrefix)
 	if err != nil {
@@ -247,6 +246,11 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 		return trimmed, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, trimmed)
 	}
 	return trimmed, nil
+}
+
+// withOutput is err with git's trimmed output after it, as gitOut's errors have it.
+func withOutput(err error, out string) error {
+	return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 }
 
 // openFetchedDefinition opens the definition folder at prefix of the worktree, creating it when the fetched branch

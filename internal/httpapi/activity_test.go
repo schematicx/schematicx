@@ -179,7 +179,7 @@ func TestActivity_LeavesOutASpawnedRunsFailure(t *testing.T) {
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	at := start.Add(-time.Hour)
 	parent := startActivityRun(t, f, "G", at)
-	spawned, _, err := f.store.SpawnRun(t.Context(), parent, "implement", "Part", "Do part.", at)
+	spawned, _, err := f.store.SpawnRun(t.Context(), parent, "implement", "Part", "Do part.", 0, at)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -359,7 +359,7 @@ func TestActivity_AnswersASpawnedAgentsQuestionAsANeedEvent(t *testing.T) {
 	insertActivityItem(t, f, "gizmo", "G", 3)
 	at := start.Add(-time.Hour)
 	parent := startActivityRun(t, f, "G", at.Add(-2*time.Minute))
-	spawned, _, err := f.store.SpawnRun(t.Context(), parent, "review", "Review", "Review it.", at.Add(-time.Minute))
+	spawned, _, err := f.store.SpawnRun(t.Context(), parent, "review", "Review", "Review it.", 0, at.Add(-time.Minute))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
