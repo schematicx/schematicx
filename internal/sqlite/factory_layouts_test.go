@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ var layoutTime = time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 
 func openLayoutStore(t *testing.T) *Store {
 	t.Helper()
-	s, _ := openFS(t, filepath.Join(t.TempDir(), "schematicx.db"), migrationFiles)
+	s := openMigrated(t)
 	return s
 }
 
