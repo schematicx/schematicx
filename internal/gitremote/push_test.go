@@ -1,0 +1,164 @@
+package gitremote_test
+
+import (
+	"errors"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/schematicx/schematicx/internal/gitremote"
+)
+
+const (
+	ref    = "G-1"
+	branch = "schematicx/G-1-label-the-button"
+)
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func commit(t *testing.T, dir, message string) string {
+	t.Helper()
+	gitIn(t, dir, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", message)
+	return strings.TrimSpace(gitIn(t, dir, "rev-parse", "HEAD"))
+}
+
+// cloneWithOrigin makes a clone with one commit on main, which a bare origin also has, and returns both paths.
+func cloneWithOrigin(t *testing.T) (clone, origin string) {
+	t.Helper()
+	origin = t.TempDir()
+	gitIn(t, origin, "init", "--quiet", "--bare", "--initial-branch=main")
+	clone = t.TempDir()
+	gitIn(t, clone, "init", "--quiet", "--initial-branch=main")
+	commit(t, clone, "init")
+	gitIn(t, clone, "remote", "add", "origin", origin)
+	gitIn(t, clone, "push", "--quiet", "-u", "origin", "main")
+	return clone, origin
+}
+
+// branchWithCommit makes name in clone one commit beyond main, checked out, and returns the commit.
+func branchWithCommit(t *testing.T, clone, name string) string {
+	t.Helper()
+	gitIn(t, clone, "checkout", "--quiet", "-b", name, "main")
+	return commit(t, clone, "work on "+name)
+}
+
+func refsOf(t *testing.T, origin string) string {
+	t.Helper()
+	return gitIn(t, origin, "for-each-ref", "--format=%(refname) %(objectname)")
+}
+
+func TestPush_RefusesABranchThatIsNotTheWorkItemsOwnAndSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		branch string
+	}{
+		{name: "another work item's branch", branch: "schematicx/G-2-other-work"},
+		{name: "a work item whose ref starts with this one's", branch: "schematicx/G-12-other-work"},
+		{name: "a spawn's branch", branch: "schematicx/G-1-spawn-implement-1"},
+		{name: "the bare prefix", branch: "schematicx/G-1-"},
+		{name: "main", branch: "main"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a clone whose branch has a commit origin lacks
+			clone, origin := cloneWithOrigin(t)
+			head := commit(t, clone, "unpushed")
+			if tt.branch != "main" {
+				head = branchWithCommit(t, clone, tt.branch)
+			}
+			before := refsOf(t, origin)
+
+			// When the branch is pushed as G-1's
+			err := gitremote.Git{}.Push(t.Context(), clone, ref, tt.branch, head)
+
+			// Then the push is refused naming the branch and origin's refs are unchanged
+			var refused *gitremote.NotWorkItemBranchError
+			if !errors.As(err, &refused) || refused.Branch != tt.branch {
+				t.Errorf("Push = %v, want a NotWorkItemBranchError naming %s", err, tt.branch)
+			}
+			if after := refsOf(t, origin); after != before {
+				t.Errorf("origin's refs = %q, want them unchanged at %q", after, before)
+			}
+		})
+	}
+}
+
+func TestPush_RejectsANonFastForwardWithGitsMessageAndKeepsOriginsCommit(t *testing.T) {
+	t.Parallel()
+
+	// Given origin's branch has a commit the clone's branch does not build on
+	clone, origin := cloneWithOrigin(t)
+	theirs := branchWithCommit(t, clone, branch)
+	gitIn(t, clone, "push", "--quiet", "origin", branch)
+	gitIn(t, clone, "reset", "--quiet", "--hard", "main")
+	ours := commit(t, clone, "a different commit")
+
+	// When the branch is pushed
+	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, ours)
+
+	// Then the push is rejected with git's message and origin's branch keeps its commit
+	var rejected *gitremote.PushError
+	if !errors.As(err, &rejected) || !strings.Contains(rejected.Output, "[rejected]") {
+		t.Errorf("Push = %v, want a PushError with git's [rejected] message", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, origin, "rev-parse", "refs/heads/"+branch)); got != theirs {
+		t.Errorf("origin's %s = %s, want it still at %s", branch, got, theirs)
+	}
+}
+
+func TestPush_MovesOriginsBranchAndTheClonesRemoteRefAndSetsTheUpstream(t *testing.T) {
+	t.Parallel()
+
+	// Given a clone whose work item branch has a commit origin lacks
+	clone, origin := cloneWithOrigin(t)
+	head := branchWithCommit(t, clone, branch)
+
+	// When the branch is pushed
+	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, head)
+	// Then origin's branch and the clone's refs/remotes/origin/<branch> are at the commit, and it is the upstream
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, origin, "rev-parse", "refs/heads/"+branch)); got != head {
+		t.Errorf("origin's %s = %s, want %s", branch, got, head)
+	}
+	if got := strings.TrimSpace(gitIn(t, clone, "rev-parse", "refs/remotes/origin/"+branch)); got != head {
+		t.Errorf("refs/remotes/origin/%s = %s, want %s", branch, got, head)
+	}
+	if got := strings.TrimSpace(gitIn(t, clone, "rev-parse", "--symbolic-full-name", branch+"@{upstream}")); got !=
+		"refs/remotes/origin/"+branch {
+		t.Errorf("%s's upstream = %s, want refs/remotes/origin/%s", branch, got, branch)
+	}
+}
+
+func TestPush_RefusesWhenTheBranchIsNotAtTheCommit(t *testing.T) {
+	t.Parallel()
+
+	// Given a clone whose work item branch moved on from a commit
+	clone, origin := cloneWithOrigin(t)
+	earlier := branchWithCommit(t, clone, branch)
+	commit(t, clone, "later")
+	before := refsOf(t, origin)
+
+	// When the earlier commit is pushed as the branch
+	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, earlier)
+
+	// Then the push is refused and origin's refs are unchanged
+	if err == nil {
+		t.Error("Push = nil, want an error saying the branch is not at the commit")
+	}
+	if after := refsOf(t, origin); after != before {
+		t.Errorf("origin's refs = %q, want them unchanged at %q", after, before)
+	}
+}
