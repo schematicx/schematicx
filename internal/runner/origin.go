@@ -3,13 +3,11 @@ package runner
 import (
 	"context"
 	"fmt"
-	"time"
 )
 
 // PathRemote reaches origin from a folder: a clone, or for Push one of its worktrees.
 type PathRemote interface {
 	Push(ctx context.Context, checkout, ref, branch, commit string) error
-	Fetch(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
 	DefaultBranch(ctx context.Context, clone string) (string, error)
 }
 
@@ -25,15 +23,6 @@ func (r RepoRemote) Push(ctx context.Context, repo, ref, branch, commit string) 
 		return err
 	}
 	return r.Remote.Push(ctx, r.Work.WorktreePath(ref), ref, branch, commit)
-}
-
-// Fetch runs git fetch from origin with refspecs in repo's clone, as Remote's Fetch does.
-func (r RepoRemote) Fetch(ctx context.Context, repo string, limit time.Duration, refspecs ...string) (string, error) {
-	clone, err := r.clone(repo)
-	if err != nil {
-		return "", err
-	}
-	return r.Remote.Fetch(ctx, clone, limit, refspecs...)
 }
 
 // DefaultBranch is the name of the branch origin's HEAD points at for repo.

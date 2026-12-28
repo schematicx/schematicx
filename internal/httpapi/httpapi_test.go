@@ -99,9 +99,7 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	events := &engine.Events{}
 	work := &runner.Work{
 		Home: t.TempDir(), Logger: logger, Now: c.now,
-		Fetch: func(ctx context.Context, clone string) (string, error) {
-			return gitremote.Git{}.Fetch(ctx, clone, 0)
-		},
+		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
 	eng := &engine.Engine{

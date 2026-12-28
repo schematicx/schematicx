@@ -4,19 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"strconv"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/usage"
 )
-
-// squashSubject is the subject GitHub writes for a squash merge: the PR's title, then its number.
-var squashSubject = regexp.MustCompile(`^(.*) \(#(\d+)\)$`)
 
 // background tracks goroutines that outlive the call that started them, so Wait can join them; unlike a WaitGroup,
 // Go may be called while another goroutine waits.
@@ -129,88 +122,47 @@ func (r *Engine) MeasureUnmeasured(ctx context.Context) {
 }
 
 // measureRepo stores the size of each of repo's PRs numbers that has a squash commit on the clone's default branch,
-// reading that branch once under the clone's lock. A failure for one PR goes to failed and the others go on; the
-// error is one that stopped them all.
+// read in one request to Work, asked again with GitHub's default branch when the clone's origin/HEAD is not set. A
+// failure for one PR goes to failed and the others go on; the error is one that stopped them all.
 func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, failed func(number int, err error)) error {
 	if _, ok := r.repo(repo); !ok {
 		return fmt.Errorf("no clone of %s is in the config", repo)
 	}
-	if err := r.Work.LockClone(ctx, repo); err != nil {
-		return err
-	}
-	defer r.Work.UnlockClone(repo)
-	squashes, err := r.squashCommits(ctx, repo)
+	req := runner.MeasureRequest{Repo: repo, Numbers: numbers}
+	measured, err := r.Work.MeasureMerged(ctx, req)
 	if err != nil {
 		return err
 	}
-	for _, number := range numbers {
-		squash, ok := squashes[number]
-		if !ok {
+	if measured.OriginHeadUnset {
+		if r.Pulls == nil {
+			return errors.New("origin/HEAD is not set and no GitHub client names the default branch")
+		}
+		if req.DefaultBranch, err = r.Pulls.DefaultBranch(ctx, repo); err != nil {
+			return err
+		}
+		if measured, err = r.Work.MeasureMerged(ctx, req); err != nil {
+			return err
+		}
+		if measured.OriginHeadUnset {
+			return errors.New("origin/HEAD is not set and GitHub names no default branch")
+		}
+	}
+	if measured.FetchFailure != "" {
+		r.Logger.Warn("fetch the default branch to measure pull requests; measuring with what the clone has",
+			"repo", repo, "branch", measured.Branch, "err", measured.FetchFailure)
+	}
+	for _, pr := range measured.PullRequests {
+		if pr.Failure != "" {
+			failed(pr.Number, errors.New(pr.Failure))
 			continue
 		}
-		diff, err := r.Work.CommitDiff(ctx, repo, squash.MergeCommit)
-		if err != nil {
-			failed(number, fmt.Errorf("diff %s: %w", squash.MergeCommit, err))
-			continue
+		size := usage.PullRequestSize{
+			Repo: repo, Number: pr.Number, MergeCommit: pr.MergeCommit, Title: pr.Title, MergedAt: pr.MergedAt,
+			ChangedLines: usage.ChangedLines(pr.Diff),
 		}
-		squash.Repo, squash.Number, squash.ChangedLines = repo, number, usage.ChangedLines(diff)
-		if err := r.Store.RecordPullRequestSize(ctx, squash); err != nil {
-			failed(number, err)
+		if err := r.Store.RecordPullRequestSize(ctx, size); err != nil {
+			failed(pr.Number, err)
 		}
 	}
 	return nil
-}
-
-// squashCommits returns the squash commits on repo's clone's default branch, brought up to date first (a failed fetch
-// measures with what the clone has), by PR number; the newest commit wins for a number two subjects name. Each holds
-// the commit, the PR's title and the committer date. Recreates PullRequestSizes.squashCommits at 723c29a5.
-func (r *Engine) squashCommits(ctx context.Context, repo string) (map[int]usage.PullRequestSize, error) {
-	branch, err := r.measureBranch(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	refspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
-	if out, err := r.remote().Fetch(ctx, repo, runner.GitMeasureLimit, refspec); err != nil {
-		r.Logger.Warn("fetch the default branch to measure pull requests; measuring with what the clone has",
-			"repo", repo, "branch", branch, "err", err, "output", strings.TrimSpace(out))
-	}
-	history, err := r.Work.FirstParentLog(ctx, repo, "refs/remotes/origin/"+branch)
-	if err != nil {
-		return nil, err
-	}
-	squashes := map[int]usage.PullRequestSize{}
-	for line := range strings.SplitSeq(history, "\n") {
-		fields := strings.Split(line, "\x1f")
-		if len(fields) != 3 {
-			continue
-		}
-		match := squashSubject.FindStringSubmatch(fields[2])
-		if match == nil {
-			continue
-		}
-		number, err := strconv.Atoi(match[2])
-		if err != nil {
-			continue
-		}
-		if _, newer := squashes[number]; newer {
-			continue
-		}
-		mergedAt, err := time.Parse(time.RFC3339, fields[1])
-		if err != nil {
-			return nil, fmt.Errorf("committer date of %s: %w", fields[0], err)
-		}
-		squashes[number] = usage.PullRequestSize{MergeCommit: fields[0], Title: match[1], MergedAt: mergedAt.UTC()}
-	}
-	return squashes, nil
-}
-
-// measureBranch is the default branch origin/HEAD points at in repo's clone, else the one GitHub names for repo.
-func (r *Engine) measureBranch(ctx context.Context, repo string) (string, error) {
-	if branch, err := r.Work.OriginHead(ctx, repo); err == nil {
-		return branch, nil
-	}
-	if r.Pulls == nil {
-		return "", errors.New("origin/HEAD is not set and no GitHub client names the default branch")
-	}
-	return r.Pulls.DefaultBranch(ctx, repo)
 }

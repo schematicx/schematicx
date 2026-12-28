@@ -46,12 +46,9 @@ type Work interface {
 	PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error
 	SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error
 
-	// LockClone takes repo's clone's lock until UnlockClone, for measuring PRs.
-	LockClone(ctx context.Context, repo string) error
-	UnlockClone(repo string)
-	OriginHead(ctx context.Context, repo string) (string, error)
-	FirstParentLog(ctx context.Context, repo, ref string) (string, error)
-	CommitDiff(ctx context.Context, repo, commit string) (string, error)
+	// MeasureMerged reads the squash commits of req's PRs on origin's default branch in its repo's clone, fetched
+	// first; it answers OriginHeadUnset when origin/HEAD is not set and req names no default branch.
+	MeasureMerged(ctx context.Context, req runner.MeasureRequest) (runner.Measured, error)
 
 	// Unavailable is why provider's program cannot be found, "" when it can.
 	Unavailable(provider string) string

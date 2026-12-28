@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -19,9 +18,6 @@ type Remote interface {
 	// ref's own before sending anything with a *factory.NotWorkItemBranchError, a rejected push's error is a
 	// *factory.PushError, and a sent one whose upstream could not be set gives a *factory.UpstreamError.
 	Push(ctx context.Context, repo, ref, branch, commit string) error
-	// Fetch runs git fetch from origin with refspecs in repo's clone, within limit when it is positive, and returns
-	// git's output.
-	Fetch(ctx context.Context, repo string, limit time.Duration, refspecs ...string) (string, error)
 	// DefaultBranch is the name of the branch origin's HEAD points at.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
 }
@@ -33,10 +29,6 @@ var ErrNoRemote = errors.New("no remote is set, so origin cannot be reached")
 type noRemote struct{}
 
 func (noRemote) Push(context.Context, string, string, string, string) error { return ErrNoRemote }
-
-func (noRemote) Fetch(context.Context, string, time.Duration, ...string) (string, error) {
-	return "", ErrNoRemote
-}
 
 func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 

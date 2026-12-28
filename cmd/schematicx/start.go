@@ -530,9 +530,7 @@ func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work
 	return &runner.Work{
 		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand, HiddenEnvs: identityTokenEnvs(cfg),
 		Logger: logger, Now: time.Now,
-		Fetch: func(ctx context.Context, clone string) (string, error) {
-			return gitremote.Git{}.Fetch(ctx, clone, 0)
-		},
+		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
 }

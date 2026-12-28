@@ -21,7 +21,7 @@ var runnerDataNames = map[string]bool{
 	"MergeRequest": true, "MergeResult": true, "PushRequest": true, "PushFacts": true, "SummaryRequest": true,
 	"TurnRequest": true, "Turn": true, "Event": true, "Output": true, "ToolCall": true, "Kind": true, "TurnEnd": true,
 	"Text": true, "Report": true, "Tools": true, "End": true,
-	"MCPServerName": true, "DesignDir": true, "GitMeasureLimit": true,
+	"MeasureRequest": true, "Measured": true, "MCPServerName": true, "DesignDir": true,
 }
 
 func TestEngine_NamesOnlyWorksDataFromTheRunner(t *testing.T) {
