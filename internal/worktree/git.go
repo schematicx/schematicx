@@ -56,6 +56,43 @@ func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	return string(out), nil
 }
 
+// KeyEnv is env with git's settings from the environment replaced by an Authorization header of key, when it is set,
+// sent with each HTTP request; git reads GIT_CONFIG_COUNT's settings as if they were given with -c, so the key is in no
+// file and on no command line.
+func KeyEnv(env []string, key string) []string {
+	kept := make([]string, 0, len(env)+4)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") ||
+			strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	kept = append(kept, "GIT_TERMINAL_PROMPT=0")
+	if key == "" {
+		return kept
+	}
+	return append(kept, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader",
+		"GIT_CONFIG_VALUE_0=Authorization: "+key)
+}
+
+// GitWithKey runs git as Git does, with authorization, when it is set, as the Authorization header of each HTTP request
+// (KeyEnv).
+func GitWithKey(ctx context.Context, dir, authorization string, args ...string) (string, error) {
+	if authorization == "" {
+		return Git(ctx, dir, args...)
+	}
+	cmd := Command(ctx, dir, args...)
+	hidden, _ := ctx.Value(hiddenEnvKey{}).(hiddenEnv)
+	cmd.Env = KeyEnv(agentcli.WithoutEnv(os.Environ(), hidden.HiddenEnvs...), authorization)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return string(out), nil
+}
+
 // GitStdout runs git in dir like Git, within limit, and returns its standard output alone, so a warning on standard
 // error never reads as part of a diff or log.
 func GitStdout(ctx context.Context, dir string, limit time.Duration, args ...string) (string, error) {

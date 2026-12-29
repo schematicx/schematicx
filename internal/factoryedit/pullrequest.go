@@ -144,7 +144,7 @@ func (e *Editor) openEditPullRequest(ctx context.Context, c clone, key string, e
 	if err != nil {
 		return fail(err)
 	}
-	if out, err := (gitremote.Git{}).Fetch(ctx, c.top, 0, "+refs/heads/"+base+":refs/remotes/origin/"+base); err != nil {
+	if out, err := (gitremote.Git{}).Fetch(ctx, c.top, "", 0, "+refs/heads/"+base+":refs/remotes/origin/"+base); err != nil {
 		return fail(withOutput(err, out))
 	}
 	branch, err := freeEditBranch(ctx, c.top, key)

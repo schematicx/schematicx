@@ -55,7 +55,7 @@ func (f *Folders) lockedSpawnBranch(ctx context.Context, clone, branch string) (
 		return false, err
 	}
 	defer unlock()
-	if out, err := f.originBranch(ctx, clone, branch, false); err != nil {
+	if out, err := f.originBranch(ctx, clone, branch, false, ""); err != nil {
 		return false, fmt.Errorf("make %s from origin's: %s", branch, commandoutput.FirstLine(out, err))
 	}
 	return worktree.HasBranch(ctx, clone, branch)

@@ -20,7 +20,7 @@ func TestFetch_BringsOriginsNewCommitIntoTheRemoteTrackingBranch(t *testing.T) {
 	gitIn(t, other, "push", "--quiet", "origin", "main")
 
 	// When the clone fetches main
-	out, err := gitremote.Git{}.Fetch(t.Context(), clone, time.Minute, "+refs/heads/main:refs/remotes/origin/main")
+	out, err := gitremote.Git{}.Fetch(t.Context(), clone, "", time.Minute, "+refs/heads/main:refs/remotes/origin/main")
 	// Then refs/remotes/origin/main is at the pushed commit
 	if err != nil {
 		t.Fatalf("fetch: %v\n%s", err, out)
@@ -38,7 +38,7 @@ func TestFetch_FailsWithGitsOutputWhenOriginIsMissing(t *testing.T) {
 	gitIn(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
 
 	// When the clone fetches
-	out, err := gitremote.Git{}.Fetch(t.Context(), clone, 0)
+	out, err := gitremote.Git{}.Fetch(t.Context(), clone, "", 0)
 
 	// Then it fails, with git's message about the missing repository
 	if err == nil {

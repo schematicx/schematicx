@@ -24,6 +24,7 @@ func TestHandler_AcceptsAPushToTheRunsPlace(t *testing.T) {
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	head := commit(t, work, "work")
+	grantRun(t, g, 7)
 
 	// When run 7 hands the commit in with its key
 	out, err := pushAs(t, work, url, 7, g.RunKey(7), head, "refs/runs/7/turn-1")
@@ -43,6 +44,7 @@ func TestHandler_AcceptsAPushWithTheRunAuthorization(t *testing.T) {
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	head := commit(t, work, "work")
+	grantRun(t, g, 7)
 
 	// When run 7 hands the commit in with its RunAuthorization as the Authorization header
 	out, err := gitTry(t, work, "-c", "http.extraHeader=Authorization: "+g.RunAuthorization(7),
@@ -171,7 +173,8 @@ func TestHandler_RunsNoHookOfTheRunnerTheRepoOrTheCopy(t *testing.T) {
 	// Given a runner's clone with hooks committed in .githooks and set as core.hooksPath, and hooks in the copy
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
-	gitIn(t, t.TempDir(), "ls-remote", url)
+	grantRun(t, g, 1)
+	gitAsRun1(t, g, t.TempDir(), "ls-remote", url)
 	writeHooks(t, filepath.Join(copyOf(copies), "hooks"))
 	writeHooks(t, filepath.Join(work, ".githooks"))
 	gitIn(t, work, "config", "core.hooksPath", ".githooks")
@@ -197,7 +200,8 @@ func TestHandler_RefusesAnObjectThatFailsFsck(t *testing.T) {
 	// Given a runner's clone with a commit whose committer date is not a date
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
-	gitIn(t, t.TempDir(), "ls-remote", url)
+	grantRun(t, g, 1)
+	gitAsRun1(t, g, t.TempDir(), "ls-remote", url)
 	tree := strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD^{tree}"))
 	bad := filepath.Join(t.TempDir(), "commit")
 	content := "tree " + tree + "\nauthor A <a@example.com> 1 +0000\ncommitter C <c@example.com> soon +0000\n\nbad\n"
@@ -238,6 +242,7 @@ func TestHandler_AcceptsAPushLargerThanGitsPostBuffer(t *testing.T) {
 	// Given a runner's clone with a commit of 4 MiB that does not compress, which git sends chunked
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	grantRun(t, g, 1)
 	head := noisyCommit(t, work, 4<<20)
 
 	// When the run hands it in
@@ -258,7 +263,8 @@ func TestHandler_RefusesAPackAboveTheLimit(t *testing.T) {
 	// compress
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{MaxPushSize: 64 << 10})
-	gitIn(t, t.TempDir(), "ls-remote", url)
+	grantRun(t, g, 1)
+	gitAsRun1(t, g, t.TempDir(), "ls-remote", url)
 	head := noisyCommit(t, work, 4<<20)
 	before := refsOf(t, copyOf(copies))
 
@@ -295,6 +301,7 @@ func TestHandler_RefusesACommandListAboveTheLimitBeforeReadingItAll(t *testing.T
 	if err := g.Update(t.Context(), repo); err != nil {
 		t.Fatal(err)
 	}
+	grantRun(t, g, 1)
 	zero, one := strings.Repeat("0", 40), strings.Repeat("1", 40)
 	payload := zero + " " + one + " refs/runs/1/work\n"
 	command := fmt.Sprintf("%04x", len(payload)+4) + payload
@@ -334,6 +341,7 @@ func TestServer_ServesItsCopiesUnderGitToARunWithoutTheGatewaysKey(t *testing.T)
 	served := httptest.NewServer(server)
 	t.Cleanup(served.Close)
 	head := commit(t, work, "work")
+	grantRun(t, server.Copies(), 7)
 
 	// When run 7 hands the commit in at the server's git address with its run's key alone
 	out, err := pushAs(t, work, served.URL+gateway.GitPrefix+repo+".git", 7, server.Copies().RunKey(7), head,
@@ -390,7 +398,7 @@ func TestHandler_ListsNoRunRefsToAFetch(t *testing.T) {
 	handIn(t, g, work, url, 1, commit(t, work, "work"))
 
 	// When a runner lists the gateway's refs
-	out := gitIn(t, work, "ls-remote", url)
+	out := gitAsRun1(t, g, work, "ls-remote", url)
 
 	// Then no run's ref is among them
 	if strings.Contains(out, "refs/runs/") {

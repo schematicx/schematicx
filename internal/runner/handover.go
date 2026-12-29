@@ -77,7 +77,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	}
 	env := agentcli.WithoutEnv(os.Environ(), f.HiddenEnvs...)
 	refspec := "+" + req.Commit + ":" + ref
-	out, err := gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "-c", "core.abbrev=no", "push", "--dry-run",
+	out, err := gitWithEnv(ctx, dir, worktree.KeyEnv(env, req.Authorization), "-c", "core.abbrev=no", "push", "--dry-run",
 		"--porcelain", "--no-verify", "origin", refspec)
 	if err != nil {
 		return pushFailed(ctx, req, out, err)
@@ -86,7 +86,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	if err != nil {
 		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
 	}
-	out, err = f.runPrePush(ctx, dir, req.Commit, ref, tip, keyEnv(env, ""))
+	out, err = f.runPrePush(ctx, dir, req.Commit, ref, tip, worktree.KeyEnv(env, ""))
 	if err != nil {
 		var exitErr *exec.ExitError
 		if ctx.Err() != nil || !errors.As(err, &exitErr) {
@@ -96,7 +96,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
 	}
 	// The hook ran above, without the key, so the git that holds the key runs none.
-	out, err = gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "push", "--no-verify", "origin", refspec)
+	out, err = gitWithEnv(ctx, dir, worktree.KeyEnv(env, req.Authorization), "push", "--no-verify", "origin", refspec)
 	if err != nil {
 		return pushFailed(ctx, req, out, err)
 	}
@@ -220,24 +220,4 @@ func (f *Folders) Pushed(ctx context.Context, req PushRequest, commit string) er
 		return fmt.Errorf("record the push of %s: %s", req.Ref, commandoutput.FirstLine(out, err))
 	}
 	return nil
-}
-
-// keyEnv is env with git's settings from the environment replaced by an Authorization header of key, when it is set;
-// git reads GIT_CONFIG_COUNT's settings as if they were given with -c, so the key is in no file.
-func keyEnv(env []string, key string) []string {
-	kept := make([]string, 0, len(env)+4)
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") ||
-			strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
-			continue
-		}
-		kept = append(kept, kv)
-	}
-	kept = append(kept, "GIT_TERMINAL_PROMPT=0")
-	if key == "" {
-		return kept
-	}
-	return append(kept, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader",
-		"GIT_CONFIG_VALUE_0=Authorization: "+key)
 }

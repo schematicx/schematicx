@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
@@ -37,6 +38,8 @@ type CopiesConfig struct {
 	Token github.TokenSource
 	// MaxPushSize is the largest pack a runner may hand in, in bytes; 0 is DefaultMaxPushSize.
 	MaxPushSize int64
+	// Now is the clock the runs' grants end by; nil is time.Now.
+	Now func() time.Time
 }
 
 // Copies are the gateway's bare copies of GitHub's repos, which runners fetch from and hand their commits in to over
@@ -50,6 +53,7 @@ type Copies struct {
 	gitPath     string
 	hooks       string
 	making      string
+	grants      *runGrants
 
 	mu    sync.Mutex
 	locks map[string]chan struct{}
@@ -86,7 +90,7 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	}
 	g := &Copies{
 		dir: dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
-		hooks: hooks, making: making, locks: map[string]chan struct{}{},
+		hooks: hooks, making: making, grants: newRunGrants(c.Now), locks: map[string]chan struct{}{},
 	}
 	return g, nil
 }
@@ -136,6 +140,40 @@ func (g *Copies) RunAuthorization(runID int64) string {
 
 func (g *Copies) runKeyValid(runID int64, key string) bool {
 	return runID > 0 && hmac.Equal([]byte(key), []byte(g.RunKey(runID)))
+}
+
+// runnerUser is the user name of RunnerAuthorization, which no run's id can be.
+const runnerUser = "runner"
+
+func (g *Copies) runnerKey() string {
+	mac := hmac.New(sha256.New, g.secret)
+	mac.Write([]byte(runnerUser))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// RunnerAuthorization is the value of an Authorization header that lets the runner itself fetch every repo the copies
+// serve, for the fetches no run makes, such as measuring merged PRs; it hands nothing in.
+func (g *Copies) RunnerAuthorization() string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(runnerUser+":"+g.runnerKey()))
+}
+
+// GrantRun lets run grant.RunID fetch grant.Repo and hand commits in to it with its key until EndRun or grant.Until,
+// replacing what an earlier grant of the run let it do.
+func (g *Copies) GrantRun(_ context.Context, grant factory.RunGrant) error {
+	if grant.RunID <= 0 {
+		return fmt.Errorf("grant run %d: not a run's id", grant.RunID)
+	}
+	if _, err := g.copyPath(grant.Repo); err != nil {
+		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
+	}
+	g.grants.grant(grant)
+	return nil
+}
+
+// EndRun ends run runID's grant, so its key fetches and hands in nothing more; a run with none is left as it is.
+func (g *Copies) EndRun(_ context.Context, runID int64) error {
+	g.grants.end(runID)
+	return nil
 }
 
 // RunPlace is the prefix of the refs run runID may hand commits in to.

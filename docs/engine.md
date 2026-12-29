@@ -250,8 +250,15 @@ configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from 
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
-and `git-upload-pack`, needs no key, so any process on the machine can read the configured repos through it; a push
-needs its run's key, and the gateway's own key opens neither. A request whose `Host` is not `localhost` or a loopback
+and `git-upload-pack`, and a push both need a run's key (`Copies.RunAuthorization`) and that run's grant for the repo;
+the gateway's own key opens neither. The engine grants a run when it starts, before its first turn, naming the work
+item's repo, branch and PR, the station's tools, its `posts_as` identity and the end of its time limit, and ends the
+grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or
+push without a key, with a wrong one, after the run's grant ended or its time limit passed, or of another repo than the
+run's is answered 403, saying which, before anything reaches GitHub. The grants are kept in memory only, so a restart
+ends them. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
+runner's key (`Copies.RunnerAuthorization`), which fetches but never pushes. The agent's program gets its run's key
+in its git's environment, so a `git fetch` in its worktree works while the run lasts. A request whose `Host` is not `localhost` or a loopback
 address is answered 421 before anything is read or fetched, so a web page that points its own name at this machine
 cannot read the repos. It serves the configured repos alone: a request for any other is answered 404, without
 reaching GitHub, also when a copy of it is there. The key is given to the gateway's git only through its environment, as
@@ -267,7 +274,8 @@ renamed on GitHub is never taken for the work item's. Each time it is used it ta
 in the configured clone, its own settings first and then the global ones, an `includeIf` that matches that folder
 included, so commits are made as the person's clone makes them, also after they were set there for a retry, and one removed there is removed from the runner's clone too; without them, git's
 global settings must name both, and a spawn's merge fails with a message that says so. `runner.Work`'s `Fetch` and `DefaultBranch`
-(`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin. A fetch from the
+(`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin, with the key the
+request names in an `Authorization` header given in that git's environment only. A fetch from the
 gateway first brings its copy up to date from GitHub, making the copy when it is missing or was deleted, so a repo the
 gateway has no copy of works on its first ticket. When GitHub refuses the key, the fetch fails with the gateway's
 message, which names the repo, and so does the run's failure on the work item; when GitHub cannot be reached, the

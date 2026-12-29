@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -313,7 +315,12 @@ func TestRemotePush_RefusesACommitAnotherRunHandedOverAndLeavesGitHubAsItWas(t *
 	// Given G-1's branch with a commit that run 1 handed over to the gateway
 	f := newFixture(t, "")
 	work := workOf(t, f.engine)
-	prepared, err := work.Prepare(t.Context(), runner.FolderRequest{Repo: "Acme/Widgets", Ref: "G-1", RunID: 1, Branch: branch})
+	if err := f.engine.Remote.GrantRun(t.Context(), factory.RunGrant{RunID: 1, Repo: "Acme/Widgets"}); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := work.Prepare(t.Context(), runner.FolderRequest{
+		Repo: "Acme/Widgets", Ref: "G-1", RunID: 1, Branch: branch, Authorization: f.engine.Remote.RunAuthorization(1),
+	})
 	if err != nil || prepared.Failure != nil {
 		t.Fatalf("Prepare = %+v, %v", prepared, err)
 	}
@@ -426,5 +433,57 @@ func TestPushBranch_AnswersThatTheKeyHasNoAccessNamingTheRepoWhenTheGatewayCanno
 	text := answer.Content[0].Text
 	if !answer.IsError || !strings.Contains(text, "no access to Acme/Widgets") || strings.Contains(text, "try again") {
 		t.Errorf("answer = %+v, want an error saying the key has no access to Acme/Widgets", answer)
+	}
+}
+
+func TestRunOnce_EndsTheRunsGrantSoItsKeyFetchesNothingAfterTheRun(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, and a claude that fetches from origin in its worktree before it finishes, failing when it cannot
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "git fetch --quiet origin || exit 1")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run, which fetched with its key, is done, and a fetch with its key afterwards is answered 403
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	key := "http.extraHeader=Authorization: " + f.engine.Remote.RunAuthorization(d.Run.ID)
+	out, err := exec.CommandContext(t.Context(), "git", "-C", f.clone, "-c", key, "fetch", "--quiet", "origin").
+		CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "403") {
+		t.Errorf("fetch after the run = %v\n%s, want it answered 403", err, out)
+	}
+}
+
+// refusingGrants is a Remote whose gateway refuses every grant.
+type refusingGrants struct{ engine.Remote }
+
+func (refusingGrants) GrantRun(context.Context, factory.RunGrant) error {
+	return errors.New("the gateway answered: the gateway is closing")
+}
+
+func TestRunOnce_FailsTheRunWithTheGatewaysMessageWhenTheGrantIsRefused(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a claude that would finish, and a gateway that refuses every grant
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "")
+	f.engine.Remote = refusingGrants{Remote: f.engine.Remote}
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed with the gateway's message
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed || !strings.Contains(d.Run.FailureReason, "the gateway is closing") {
+		t.Errorf("run = %+v, want failed with the gateway's message", d.Run)
 	}
 }

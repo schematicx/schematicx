@@ -39,6 +39,9 @@ type Work struct {
 	Fetch Fetch
 	// DefaultBranch names origin's default branch, which a new branch is made from; nil fails such a Prepare.
 	DefaultBranch DefaultBranch
+	// Authorization is the value of the Authorization header of the fetches from origin that no run's request names a
+	// key for: finding a work item's branch and measuring merged PRs.
+	Authorization string
 	// Logger receives what could not be cleaned up and the output lines a turn skips; nil discards them.
 	Logger *slog.Logger
 	// Now dates the turns' outputs; nil means time.Now.
@@ -75,7 +78,8 @@ func (w *Work) folders() *Folders {
 	}
 	return &Folders{
 		Home: w.Home, Clones: w.Clones, WorktreeRemoveLimit: limit, Logger: w.Logger,
-		RemoveTree: w.RemoveTree, Fetch: w.Fetch, DefaultBranch: w.DefaultBranch, HiddenEnvs: w.hiddenEnvs(),
+		RemoveTree: w.RemoveTree, Fetch: w.Fetch, DefaultBranch: w.DefaultBranch,
+		Authorization: w.Authorization, HiddenEnvs: w.hiddenEnvs(),
 	}
 }
 

@@ -82,7 +82,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 		"FolderRequest": func(t *testing.T) {
 			roundTrip(t, runner.FolderRequest{
 				Repo: "acme/widgets", Ref: "G-1", RunID: 7, SpawnRunID: 8, Branch: "schematicx/G-1-work", BranchMade: true,
-				SourceSpawnRunID: 6,
+				SourceSpawnRunID: 6, Authorization: "Basic run-key",
 			})
 		},
 		"Prepared": func(t *testing.T) {
@@ -94,7 +94,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 		"MergeRequest": func(t *testing.T) {
 			roundTrip(t, runner.MergeRequest{
 				Repo: "acme/widgets", Ref: "G-1", IntoRunID: 3, SpawnRunID: 4, Branch: "schematicx/G-1-spawn", Number: 12,
-				Title: "Label the button",
+				Title: "Label the button", Authorization: "Basic run-key",
 			})
 		},
 		"MergeResult": func(t *testing.T) {
@@ -141,7 +141,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 			roundTrip(t, runner.TurnRequest{
 				RunID: 7, Ref: "G-1", SpawnRunID: 8, Provider: factory.ProviderCodex, Model: "gpt-5", Prompt: "Build it.",
 				Session: "s-1", AllowedTools: []string{"Edit"}, MCPURL: "http://127.0.0.1:1/mcp/7",
-				TimeLimit: time.Hour,
+				TimeLimit: time.Hour, Authorization: "Basic run-key",
 			})
 		},
 		"Event": func(t *testing.T) {
