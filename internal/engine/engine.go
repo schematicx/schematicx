@@ -844,7 +844,8 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 }
 
 // Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
-// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
+// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, after
+// ending its grant at the gateway, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
 // <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run keeps anything there. Waiting
 // runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them from the
 // stored session with a new TMPDIR. Call it before Run or RunOnce: a run they started would be failed too. Its error is
@@ -859,6 +860,8 @@ func (r *Engine) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
+		// The gateway keeps grants across restarts, so a run cut off by one keeps its grant until it is ended here.
+		r.endGrant(ctx, rr.ID, r.Logger.With("work_item", ref, "run", rr.ID))
 		if rr.ParentRunID != 0 {
 			r.Work.Remove(ctx, rr.Repo, ref, rr.ID)
 			// Nothing subscribes before the engine starts, so the ended run's agent need not be named.
