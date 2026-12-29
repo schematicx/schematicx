@@ -1,0 +1,195 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+)
+
+// mcpDefinition writes a definition with factory ops whose station build lists tools, and gives its folder.
+func mcpDefinition(t *testing.T, tools string) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"factories/ops/factory.yaml":      "name: Ops\nletter: O\ncolor: red\n",
+		"factories/ops/stations/build.md": "---\nstarts_on: { label: ready }\ntools: [" + tools + "]\nnext: end\n---\nB.\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func silentURL(t *testing.T) string {
+	t.Helper()
+	ts := httptest.NewServer(http.NotFoundHandler())
+	url := ts.URL + "/mcp"
+	ts.Close()
+	return url
+}
+
+func TestMCPList_PrintsEachServerWithWhetherItAnswersAndTheStationsUsingIt(t *testing.T) {
+	// Given a fake server sentry that answers, a url pager where nothing answers, and station build using sentry
+	sentry := startFakeMCPServer(t)
+	pager := silentURL(t)
+	t.Setenv("SENTRY_TOKEN", fakeToken)
+	def := mcpDefinition(t, "read_pr, sentry/*")
+	home, _ := mcpHome(t, fmt.Sprintf("definition: %q\nmcp_servers:\n  sentry:\n    url: %s\n    token_env: SENTRY_TOKEN\n"+
+		"  pager:\n    url: %s\n", def, sentry, pager))
+
+	// When listing the servers
+	code, stdout, stderr := runCommand("mcp", "list", "--home", home)
+
+	// Then it exits 0 and prints pager, not answering and used by no station, then sentry, answering, used by ops/build
+	if code != 0 {
+		t.Fatalf("mcp list = %d, stderr %q; want 0", code, stderr)
+	}
+	pagerPart, sentryPart, found := strings.Cut(stdout, "sentry: url "+sentry+"\n")
+	if !found {
+		t.Fatalf("stdout %q has no line for sentry after pager", stdout)
+	}
+	if !strings.HasPrefix(pagerPart, "pager: url "+pager+"\n  answers: no: ") ||
+		!strings.HasSuffix(pagerPart, "\n  stations: no station\n") {
+		t.Errorf("pager's lines = %q, want it not answering and used by no station", pagerPart)
+	}
+	want := "  answers: yes, 2 tools\n  stations: ops/build\n"
+	if diff := cmp.Diff(want, sentryPart); diff != "" {
+		t.Errorf("sentry's lines (-want +got):\n%s", diff)
+	}
+}
+
+func TestMCPList_ListsTheServersWhenTheDefinitionDoesNotRead(t *testing.T) {
+	// Given a fake server sentry that answers and a definition folder that does not exist
+	sentry := startFakeMCPServer(t)
+	t.Setenv("SENTRY_TOKEN", fakeToken)
+	home, _ := mcpHome(t, fmt.Sprintf("definition: %q\nmcp_servers:\n  sentry:\n    url: %s\n    token_env: SENTRY_TOKEN\n",
+		filepath.Join(t.TempDir(), "missing"), sentry))
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", home)
+
+	// Then sentry is listed as answering, and its stations as not readable
+	want := "sentry: url " + sentry + "\n  answers: yes, 2 tools\n  stations: the definition could not be read\n"
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	if diff := cmp.Diff(want, stdout); diff != "" {
+		t.Errorf("stdout (-want +got):\n%s", diff)
+	}
+}
+
+func TestMCPList_ShowsAProgramServerByItsProgramAndArguments(t *testing.T) {
+	// Given a program server aws whose program ends at once
+	home, _ := mcpHome(t, fmt.Sprintf("definition: %q\nmcp_servers:\n  aws:\n    command: ['false', --region, eu]\n",
+		mcpDefinition(t, "aws/describe")))
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", home)
+
+	// Then aws is shown by its program and arguments, not answering, used by ops/build
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	if !strings.HasPrefix(stdout, "aws: program false --region eu\n  answers: no: ") ||
+		!strings.HasSuffix(stdout, "\n  stations: ops/build\n") {
+		t.Errorf("stdout = %q, want aws by its program, not answering, used by ops/build", stdout)
+	}
+}
+
+const mcpRemoveServers = "mcp_servers:\n  # cloud\n  aws:\n    url: https://mcp.example.com/aws\n" +
+	"  sentry:\n    url: https://mcp.example.com/sentry\n"
+
+func TestMCPRemove_RemovesAServerNoStationUsesAndKeepsTheRest(t *testing.T) {
+	// Given a home with aws and sentry, whose station build uses only sentry
+	head := fmt.Sprintf("# The home's settings.\ndefinition: %q\n", mcpDefinition(t, "sentry/*"))
+	tail := "\n# Agents at once.\nmax_working: 2\n"
+	home, configPath := mcpHome(t, head+mcpRemoveServers+tail)
+
+	// When removing aws
+	code, _, stderr := runCommand("mcp", "remove", "aws", "--home", home)
+
+	// Then it exits 0, the file is the original without aws's lines, its comment kept, and Load reads only sentry
+	if code != 0 {
+		t.Fatalf("mcp remove = %d, stderr %q; want 0", code, stderr)
+	}
+	want := head + "mcp_servers:\n  # cloud\n  sentry:\n    url: https://mcp.example.com/sentry\n" + tail
+	if diff := cmp.Diff(want, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff(map[string]config.MCPServer{"sentry": {URL: "https://mcp.example.com/sentry"}},
+		cfg.MCPServers); diff != "" {
+		t.Errorf("mcp_servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestMCPRemove_RefusesAServerAStationUsesAndLeavesTheConfig(t *testing.T) {
+	// Given a home with aws, whose station build lists aws/describe
+	original := fmt.Sprintf("definition: %q\n", mcpDefinition(t, "aws/describe")) + mcpRemoveServers
+	home, configPath := mcpHome(t, original)
+
+	// When removing aws
+	code, _, stderr := runCommand("mcp", "remove", "aws", "--home", home)
+
+	// Then it exits 1 naming build, and config.yaml's bytes are unchanged
+	if code != 1 {
+		t.Errorf("mcp remove = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "ops/build") {
+		t.Errorf("stderr %q does not name station build", stderr)
+	}
+	if diff := cmp.Diff(original, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestMCPRemove_RefusesWhenTheDefinitionDoesNotReadAndLeavesTheConfig(t *testing.T) {
+	// Given a home with aws and a definition folder that does not exist
+	original := fmt.Sprintf("definition: %q\n", filepath.Join(t.TempDir(), "missing")) + mcpRemoveServers
+	home, configPath := mcpHome(t, original)
+
+	// When removing aws
+	code, _, stderr := runCommand("mcp", "remove", "aws", "--home", home)
+
+	// Then it exits 1 saying the definition could not be read, and config.yaml's bytes are unchanged
+	if code != 1 || !strings.Contains(stderr, "could not read the definition") {
+		t.Errorf("mcp remove = %d, stderr %q; want 1 saying the definition could not be read", code, stderr)
+	}
+	if diff := cmp.Diff(original, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestMCPRemove_RefusesANameConfigLacks(t *testing.T) {
+	// Given a home with aws and sentry
+	original := fmt.Sprintf("definition: %q\n", mcpDefinition(t, "read_pr")) + mcpRemoveServers
+	home, configPath := mcpHome(t, original)
+
+	// When removing pager
+	code, _, stderr := runCommand("mcp", "remove", "pager", "--home", home)
+
+	// Then it exits 1 saying config.yaml has no pager, and config.yaml's bytes are unchanged
+	if code != 1 || !strings.Contains(stderr, "has no server pager") {
+		t.Errorf("mcp remove = %d, stderr %q; want 1 saying there is no server pager", code, stderr)
+	}
+	if diff := cmp.Diff(original, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}

@@ -29,7 +29,7 @@ var envReaders = map[string][]string{
 var keyHolders = []string{"internal/gateway", "internal/github"}
 
 // namedAtRunTime are functions that read an MCP server's variables, which Connect and config keep off GitHub's tokens.
-var namedAtRunTime = map[string][]string{"internal/mcpclient": {"newRemote", "environment", "AccessValues"}}
+var namedAtRunTime = map[string][]string{"internal/mcpclient": {"newRemote", "environment", "AccessValues", "IsSet"}}
 
 // namedReaders are the envReaders whose first argument names the one variable they read.
 var namedReaders = []string{"Getenv", "LookupEnv"}

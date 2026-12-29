@@ -81,6 +81,32 @@ func envNames(env string) []string {
 	return names
 }
 
+func TestAgentsStart_KeepsAVariableTheCurrentHiddenEnvsGainedOutOfTheNextTurn(t *testing.T) {
+	// Given a claude, NEW_TOKEN set in the engine's environment, and agents whose current hidden variables gain it after
+	// they were made
+	t.Setenv("SCHEMATICX_TEST_NEW_TOKEN", "secret")
+	agents := newAgents(t)
+	var added []string
+	agents.CurrentHiddenEnvs = func() []string { return added }
+	program, records := fakeProgram(t, claudeLines)
+	agents.ClaudeCommand = program
+	added = []string{"SCHEMATICX_TEST_NEW_TOKEN"}
+
+	// When a claude turn starts
+	_, end := runTurn(t, agents, runner.TurnRequest{
+		RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude, Prompt: "Do it.", MCPURL: "http://127.0.0.1:1/mcp/tok",
+		TimeLimit: time.Minute,
+	})
+
+	// Then claude's environment lacks NEW_TOKEN
+	if end.StartFailure != "" {
+		t.Fatalf("StartFailure = %q", end.StartFailure)
+	}
+	if slices.Contains(envNames(readRecord(t, records, "env")), "SCHEMATICX_TEST_NEW_TOKEN") {
+		t.Error("env has SCHEMATICX_TEST_NEW_TOKEN")
+	}
+}
+
 func TestAgentsStart_GivesClaudeItsArgumentsAndEnvironment(t *testing.T) {
 	// Given a claude, a hidden token env and a TMPDIR in the engine's environment
 	t.Setenv("SCHEMATICX_TEST_TOKEN", "secret")
