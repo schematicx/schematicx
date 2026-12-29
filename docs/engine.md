@@ -9,7 +9,8 @@ Each time a work item enters a station is one visit, and each visit is one agent
 process and its own entries. A visit's agent has a number, 1, 2, … per station on the work item, so a work item sent
 back to `build` a second time gets `build`'s agent 2.
 
-A new work item's first visit starts when a working slot is free (`max_working` in the config). A visit queued by a move
+A new work item's first visit starts when a working slot is free: a place on a runner that announced itself (see
+[Runners and places](runner.md#runners-and-places)); the program's own runner offers `max_working` places. A visit queued by a move
 waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs at
 stations of equal priority; at a station with a higher `priority` it does, as the next paragraph says. A work item a
 station's schedule started takes a working slot like any other, in the same order.
@@ -19,8 +20,8 @@ When a slot is free, the waiting run of the station with the highest `priority` 
 counts: replied agents, spawners whose spawns have all ended, queued spawns and visits; a spawned run counts with its
 own station's priority, not its spawner's. Equal priorities start in that order of kinds: replied agents in the order of
 their replies, spawners and queued spawns in the order their runs were made, and visits oldest work item first, so a
-definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and
-`max_working` is never passed. A station with a low priority can wait long when there is always a run waiting at one
+definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and no
+runner is given more runs than its places. A station with a low priority can wait long when there is always a run waiting at one
 with a higher priority.
 
 The agent works in a git worktree under `<home>/worktrees/<ref>` on the work item's branch `schematicx/<ref>-<slug>`, the
@@ -240,8 +241,9 @@ an identity with `As` and never sending a token:
   one: it finds the work item's worktree and the repo's clone and asks `gitremote.Git` (`internal/gitremote`), which runs
   git.
 
-`internal/engine` runs no git at all: it reaches the runs' folders, the agents' turns and the git work between them only
-through `Work` (`internal/engine/work.go`), whose requests and answers are plain data. `runner.Work` is the one, and
+`internal/engine` runs no git at all: it reaches the runs' folders and the git work between turns only through `Work`
+(`internal/engine/work.go`), and the agents' turns only as jobs ([Jobs and reports](runner.md#jobs-and-reports)); the requests
+and answers of both are plain data. `runner.Work` is the one, and
 `internal/runner` runs no `git push`, `git fetch` or `git clone` itself. `cmd/schematicx/start.go` gives `runner.Work`
 `gitremote.Git`'s `Fetch` and `DefaultBranch` as functions. `Work.Prepare` fetches before it makes a work item's new
 branch from the default branch, passing the fetch to `worktree.Add`, and without a `Fetch` it makes no new branch.

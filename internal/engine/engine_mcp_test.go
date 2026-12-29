@@ -72,7 +72,7 @@ func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the runs table holds the SHA-256 hex of the token claude got, and not the token
+	// Then the runs table holds the SHA-256 hex of the token claude got, and not the token, and no job's request holds it
 	token := strings.TrimPrefix(mcpServerURL(t, called().args), "http://"+f.engine.Listen+"/mcp/")
 	db, err := sql.Open("sqlite", f.dbPath)
 	if err != nil {
@@ -86,6 +86,14 @@ func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
 	sum := sha256.Sum256([]byte(token))
 	if want := hex.EncodeToString(sum[:]); stored != want {
 		t.Errorf("mcp_token_hash = %q, want the token's SHA-256 %q", stored, want)
+	}
+	var withToken int
+	if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM jobs WHERE instr(request, ?) > 0",
+		token).Scan(&withToken); err != nil {
+		t.Fatalf("read jobs: %v", err)
+	}
+	if withToken != 0 {
+		t.Errorf("%d jobs' requests hold the MCP token, want none", withToken)
 	}
 }
 

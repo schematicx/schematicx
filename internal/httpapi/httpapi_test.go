@@ -106,6 +106,7 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 		Store: s, Work: work, Remote: runner.RepoRemote{Work: work, Remote: gitremote.Git{}}, Logger: logger, Now: c.now,
 		Events: events, Listen: listen,
 	}
+	runJobs(t, eng, work)
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng)
 	if pingEvery != 0 {
 		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng, pingEvery)
@@ -1076,6 +1077,20 @@ func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("factory by id (-want +got):\n%s", diff)
 	}
+}
+
+// runJobs runs the runner's Local on work, taking eng's turns as jobs as the binary does, until the test ends.
+func runJobs(t *testing.T, eng *engine.Engine, work *runner.Work) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	done := make(chan error, 1)
+	go func() { done <- (&runner.Local{Jobs: eng, Work: work}).Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run jobs: %v", err)
+		}
+	})
 }
 
 // workOf is eng's Work, which newRouterPinging sets to a *runner.Work.

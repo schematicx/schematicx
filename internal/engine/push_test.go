@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/sqlite"
@@ -109,6 +110,7 @@ func TestPushBranch_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *test
 		Pulls: f.engine.Pulls,
 	}
 	serveMCP(t, s, bare)
+	restartJobs(t, f, bare, config.DefaultMaxWorking)
 	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
 
 	// When the engine with no Remote retries G-1 and runs once
@@ -148,6 +150,7 @@ func TestOpenPR_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.
 		Pulls: f.engine.Pulls,
 	}
 	serveMCP(t, s, bare)
+	restartJobs(t, f, bare, config.DefaultMaxWorking)
 	before := gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(refname) %(objectname)")
 
 	// When the engine with no Remote retries G-1 and runs once

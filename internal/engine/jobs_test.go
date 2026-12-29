@@ -1,0 +1,525 @@
+package engine_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
+	"github.com/schematicx/schematicx/internal/sqlite"
+)
+
+// messageTexts are the texts of the message entries of entries, in order.
+func messageTexts(t *testing.T, entries []factory.Entry) []string {
+	t.Helper()
+	var texts []string
+	for _, e := range entries {
+		if e.Kind != factory.KindMessage {
+			continue
+		}
+		var m factory.MessageData
+		if err := json.Unmarshal(e.Data, &m); err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, m.Text)
+	}
+	return texts
+}
+
+func TestRunOnce_RunsTheTurnAsOneJobWhoseReportsAreTheRunsEntries(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 and a claude that says a thing, calls finish and prints the recorded successful stream
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, `echo '{"type":"assistant","message":{"id":"m0","content":[{"type":"text","text":"Reading the issue."}]}}'`)
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run holds the turn's message and has one job, taken by the local runner and ended
+	d := detail(t, f.store)
+	if texts := messageTexts(t, d.Entries); len(texts) == 0 || texts[0] != "Reading the issue." {
+		t.Errorf("messages = %q, want Reading the issue. first", texts)
+	}
+	jobs, err := f.store.JobsOfRun(t.Context(), d.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || !jobs[0].Ended || jobs[0].Holder != "local" || jobs[0].LastReport == 0 {
+		t.Errorf("%d jobs, the first held by %q with %d reports, ended %t; want one ended job of local with reports",
+			len(jobs), jobs[0].Holder, jobs[0].LastReport, jobs[0].Ended)
+	}
+}
+
+func TestRunOnce_StartsNoTurnWhileItsRunnerTakesNoJob(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a runner remote-1 of 1 place that takes no job, and a claude that marks that it started and says a
+	// thing
+	created := make(chan struct{})
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
+			int64, error,
+		) {
+			defer close(created)
+			return s.CreateJob(ctx, runID, request, at)
+		}}
+	})
+	announce(t, f.engine, "remote-1")
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaude(t, f.engine, "touch '"+started+"'\n"+
+		`echo '{"type":"assistant","message":{"id":"m0","content":[{"type":"text","text":"Reading the issue."}]}}'`)
+
+	// When the engine runs once until the turn's job is stored, then is stopped
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	select {
+	case <-created:
+	case err := <-ran:
+		t.Fatalf("RunOnce = %v before the turn's job was stored", err)
+	}
+	cancel()
+	if err := <-ran; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then claude never started, the run holds no message, and its one job was taken by nobody
+	if _, err := os.Stat(started); !os.IsNotExist(err) {
+		t.Errorf("claude started: stat = %v", err)
+	}
+	d := detail(t, f.store)
+	if texts := messageTexts(t, d.Entries); len(texts) != 0 {
+		t.Errorf("messages = %q, want none", texts)
+	}
+	jobs, err := f.store.JobsOfRun(t.Context(), d.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].Holder != "" || jobs[0].LastReport != 0 {
+		t.Errorf("%d jobs, the first held by %q with %d reports; want one job nobody took", len(jobs),
+			jobs[0].Holder, jobs[0].LastReport)
+	}
+}
+
+func TestRunOnce_FailsARunWhoseJobNoRunnerTookAtTheTimeLimit(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a station time limit of 100 ms and a runner remote-1 of 1 place that takes no job
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, "remote-1")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 100 * time.Millisecond
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed at the time limit
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 100ms"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
+func TestRunOnce_StoresEveryLineOfThreeAgentsAtOnceInTheOrderEachPrintedThem(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, G-2 and G-3, room for three runs at once, and a claude that waits until all three have started,
+	// then says 200 numbered lines in a burst, calls finish and prints the recorded successful stream
+	f := newFixture(t, "")
+	for _, number := range []int{8, 9} {
+		if _, err := f.store.InsertWorkItem(t.Context(), issueItem(number, "More.")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.setPlaces(t, 3)
+	const lines = 200
+	barrier := t.TempDir()
+	fakeClaude(t, f.engine, `ref=$(basename "$PWD")
+touch '`+barrier+`'/"$ref"
+while [ "$(ls '`+barrier+`' | wc -l)" -lt 3 ]; do sleep 0.01; done
+i=1
+while [ $i -le `+fmt.Sprint(lines)+` ]; do
+  echo '{"type":"assistant","message":{"id":"m'$i'","content":[{"type":"text","text":"'$ref' line '$i'"}]}}'
+  i=$((i+1))
+done`)
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then each run holds its agent's 200 lines, each once, in the order it printed them
+	for number := 1; number <= 3; number++ {
+		d, err := f.store.WorkItemDetail(t.Context(), "G", number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := fmt.Sprintf("G-%d", number)
+		want := make([]string, 0, lines)
+		for i := 1; i <= lines; i++ {
+			want = append(want, fmt.Sprintf("%s line %d", ref, i))
+		}
+		var got []string
+		for _, text := range messageTexts(t, d.Entries) {
+			if strings.HasPrefix(text, ref+" ") {
+				got = append(got, text)
+			}
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("%s's lines (-want +got):\n%s", ref, diff)
+		}
+	}
+}
+
+func TestRunOnce_FailsTheRunWhenItsRunnerDoesNotExtendTheJobInTime(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a job lease of 100 ms on the real clock, and a runner "remote-1" of 1 place that takes the turn's job
+	// and never extends it
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	taken := make(chan int64, 1)
+	go func() {
+		jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+		if err != nil || !ok {
+			t.Errorf("take = %t, %v; want a job", ok, err)
+		}
+		taken <- jobID
+	}()
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed saying remote-1 did not extend its job in time
+	d := detail(t, f.store)
+	want := "runner remote-1 did not extend its job in time"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+
+	// And a later report and extension from remote-1 are refused and add no entry
+	jobID := <-taken
+	stored, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
+		[]runner.Output{{Kind: runner.Text, Text: "Too late."}}, "", nil)
+	if stored || !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("report = %t, %v; want refused with ErrJobRefused", stored, err)
+	}
+	if _, ok, _, err := f.engine.ExtendJob(t.Context(), "remote-1", jobID); ok || err != nil {
+		t.Errorf("extend = %t, %v; want refused", ok, err)
+	}
+	if after := detail(t, f.store); len(after.Entries) != len(d.Entries) {
+		t.Errorf("%d entries after the late report, want %d", len(after.Entries), len(d.Entries))
+	}
+}
+
+func TestRunOnce_EndsATurnLongerThanTheJobLeaseNormallyWhenItsRunnerExtendsIt(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a job lease of 150 ms on the real clock, the local runner extending it every 50 ms, and a claude that
+	// takes 600 ms, then calls finish and prints the recorded successful stream
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	f.engine.JobLease = 150 * time.Millisecond
+	f.engine.Now = time.Now
+	runJobs(t, f.engine, config.DefaultMaxWorking)
+	fakeClaude(t, f.engine, "sleep 0.6")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+// stopRecorder is the engine's jobs, recording each stop an answer to an extension carried.
+type stopRecorder struct {
+	runner.Jobs
+
+	mu       sync.Mutex
+	extended []runner.TurnStop
+}
+
+func (s *stopRecorder) ExtendJob(ctx context.Context, holder string, jobID int64) (time.Time, bool,
+	*runner.TurnStop, error,
+) {
+	until, ok, stop, err := s.Jobs.ExtendJob(ctx, holder, jobID)
+	if stop != nil {
+		s.mu.Lock()
+		s.extended = append(s.extended, *stop)
+		s.mu.Unlock()
+	}
+	return until, ok, stop, err
+}
+
+func (s *stopRecorder) extensionStops() []runner.TurnStop {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.extended)
+}
+
+func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnswer(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a station with a time limit of 300ms, a claude that hangs saying nothing, and the local runner
+	// taking its job through jobs that record the stops the extensions' answers carry
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 300 * time.Millisecond
+	fakeClaudeScript(t, f.engine, "exec sleep 30")
+	jobs := &stopRecorder{Jobs: f.engine}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	local := &runner.Local{Jobs: jobs, Work: workOf(t, f.engine), Logger: f.engine.Logger}
+	ran := make(chan error, 1)
+	go func() { ran <- local.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-ran; err != nil {
+			t.Errorf("run jobs: %v", err)
+		}
+	})
+
+	// When the engine runs once
+	done := make(chan error, 1)
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run is still running 10s after a time limit of 300ms")
+	}
+
+	// Then the run is failed at the time limit, which an extension's answer carried to the runner
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 300ms"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+	if diff := cmp.Diff([]runner.TurnStop{{Cause: runner.StopTimeLimit}}, jobs.extensionStops()); diff != "" {
+		t.Errorf("stops in the extensions' answers (-want +got):\n%s", diff)
+	}
+}
+
+// announce announces the runner holder of 1 place to eng, as a runner taking no job by itself.
+func announce(t *testing.T, eng *engine.Engine, holder string) {
+	t.Helper()
+	if err := eng.Announce(t.Context(), holder, 1); err != nil {
+		t.Fatalf("announce %s: %v", holder, err)
+	}
+}
+
+func TestRunOnce_StartsNoRunAndLeavesTheWorkItemWaitingWhileNoRunnerIsAnnounced(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting and no runner announced
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs once for 300 ms
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := f.engine.RunOnce(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RunOnce = %v, want it still waiting at the deadline", err)
+	}
+
+	// Then G-1 has no run and is still waiting for one
+	if d := detail(t, f.store); d.Run != nil {
+		t.Errorf("run = %+v, want none", d.Run)
+	}
+	waiting, err := f.store.ListWaitingWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waiting) != 1 || waiting[0].Ref() != "G-1" {
+		t.Errorf("waiting = %+v, want G-1", waiting)
+	}
+}
+
+func TestTakeJob_GivesARunnerOnlyTheJobsOfTheRunsHoldingItsPlaces(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 running on the one place of runner remote-1, with a job lease of 100 ms on the real clock, and its
+	// turn's job stored, and a runner other of 1 place announced after it started
+	created := make(chan struct{})
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
+			int64, error,
+		) {
+			defer close(created)
+			return s.CreateJob(ctx, runID, request, at)
+		}}
+	})
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	fakeClaude(t, f.engine, "")
+	announce(t, f.engine, "remote-1")
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	<-created
+	announce(t, f.engine, "other")
+
+	// When other and then remote-1 ask for a job, other without waiting for one
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	_, _, otherGot, otherErr := f.engine.TakeJob(stopped, "other")
+	waiting, stopWaiting := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stopWaiting()
+	jobID, req, got, err := f.engine.TakeJob(waiting, "remote-1")
+
+	// Then other gets none, and remote-1 gets G-1's turn
+	if otherGot || otherErr != nil {
+		t.Errorf("other's take = %t, %v; want no job", otherGot, otherErr)
+	}
+	if !got || err != nil || req.Ref != "G-1" {
+		t.Errorf("remote-1's take = job %d of %q, %t, %v; want G-1's job", jobID, req.Ref, got, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+func TestTakeJob_GivesTheJobOfARunThatGotItsPlaceWhileTheTakeReadItsRuns(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting, a runner remote-1 of 1 place, a job lease of 100 ms on the real clock, and a take by remote-1
+	// that, the first time it has read remote-1's runs, waits until G-1's job is stored
+	created := make(chan struct{})
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
+			int64, error,
+		) {
+			defer close(created)
+			return s.CreateJob(ctx, runID, request, at)
+		}}
+	})
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	fakeClaude(t, f.engine, "")
+	announce(t, f.engine, "remote-1")
+	read := make(chan struct{})
+	var once sync.Once
+	f.engine.AfterRunsOn(func() {
+		once.Do(func() {
+			close(read)
+			<-created
+		})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	type take struct {
+		ref string
+		ok  bool
+		err error
+	}
+	took := make(chan take, 1)
+	go func() {
+		_, req, ok, err := f.engine.TakeJob(ctx, "remote-1")
+		took <- take{req.Ref, ok, err}
+	}()
+	<-read
+
+	// When the engine runs once
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+
+	// Then remote-1's take gets G-1's job
+	if got := <-took; !got.ok || got.err != nil || got.ref != "G-1" {
+		t.Fatalf("take = job of %q, %t, %v; want G-1's job", got.ref, got.ok, got.err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+func TestReportJob_RefusesALastReportSentAfterTheLeasePassedBeforeItsTimerRan(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose turn's job runner remote-1 of 1 place took, with a job lease of an hour on a clock that then
+	// moves two hours on
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	clock := &testClock{at: time.Now()}
+	f.engine.JobLease = time.Hour
+	f.engine.Now = clock.now
+	fakeClaude(t, f.engine, "")
+	announce(t, f.engine, "remote-1")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+	if err != nil || !ok {
+		t.Fatalf("take = %t, %v; want a job", ok, err)
+	}
+	clock.set(clock.now().Add(2 * time.Hour))
+
+	// When remote-1 sends the turn's last report
+	stored, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
+		[]runner.Output{{Kind: runner.Text, Text: "Too late."}}, "", &runner.TurnEnd{SawResult: true})
+
+	// Then it is refused, and the run fails saying remote-1 did not extend its job in time
+	if stored || !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("report = %t, %v; want refused with ErrJobRefused", stored, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	d := detail(t, f.store)
+	want := "runner remote-1 did not extend its job in time"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
+func TestRunOnce_FailsTheRunWithAnUnreadableRequestAsItsReason(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose turn's job is stored with a request that is JSON but not an object
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.createJob = func(ctx context.Context, runID int64, _ []byte, at time.Time) (int64, error) {
+			return fs.Store.CreateJob(ctx, runID, []byte(`["not a request"]`), at)
+		}
+	})
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed saying the turn's request could not be read
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed ||
+		!strings.HasPrefix(d.Run.FailureReason, "Could not read the turn's request: ") {
+		t.Errorf("run = %+v, want failed because the turn's request could not be read", d.Run)
+	}
+}

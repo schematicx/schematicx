@@ -102,7 +102,7 @@ func TestReply_StoresTheReplyButWaitsForAFreeSlotBeforeResuming(t *testing.T) {
 	// Given max_working 1, G-1 waiting for a reply, and G-2 whose claude holds the one slot until released
 	f := newFixture(t, "")
 	withAskPerson(f)
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	dir := t.TempDir()
 	started, release := filepath.Join(dir, "g2-started"), filepath.Join(dir, "release")
 	resumedAfterRelease := filepath.Join(dir, "resumed-after-release")

@@ -25,6 +25,25 @@ type faultStore struct {
 	keepRunReview           func(ctx context.Context, runID int64, review factory.PostedReview, e factory.Entry) (int64, error)
 	addFactoryEvent         func(ctx context.Context, e factory.PauseEvent) error
 	listWaitingWorkItems    func(ctx context.Context) ([]factory.WorkItem, error)
+	createJob               func(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error)
+	storeJobReport          func(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry,
+		session string, last bool) (factory.JobReceipt, error)
+}
+
+func (f *faultStore) CreateJob(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error) {
+	if f.createJob != nil {
+		return f.createJob(ctx, runID, request, at)
+	}
+	return f.Store.CreateJob(ctx, runID, request, at)
+}
+
+func (f *faultStore) StoreJobReport(ctx context.Context, jobID int64, holder string, number int64,
+	entries []factory.Entry, session string, last bool,
+) (factory.JobReceipt, error) {
+	if f.storeJobReport != nil {
+		return f.storeJobReport(ctx, jobID, holder, number, entries, session, last)
+	}
+	return f.Store.StoreJobReport(ctx, jobID, holder, number, entries, session, last)
 }
 
 func (f *faultStore) ListWaitingWorkItems(ctx context.Context) ([]factory.WorkItem, error) {

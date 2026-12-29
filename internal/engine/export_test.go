@@ -28,3 +28,9 @@ func (r *Engine) AfterStopLands(runID int64, landed func()) bool {
 func (r *Engine) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews []github.Review) []factory.PullRequestReview {
 	return PullRequestReviews(pr, reviews, r.configuredReviewers(ctx))
 }
+
+// AfterRunsOn has TakeJob call f each time it has read which runs hold the holder's places, before it looks for their
+// jobs.
+func (r *Engine) AfterRunsOn(f func()) {
+	r.afterRunsOn = f
+}

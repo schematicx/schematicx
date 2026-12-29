@@ -7,9 +7,9 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
-// Work is everything done where the agents work: the runs' folders, named by repo, work item ref and run number, the
-// actions in them between turns, and the agents' turns and PR summaries. Its requests and answers are plain data, so
-// it can be another program's; runner.Work is one.
+// Work is everything done where the agents work but their turns, which go to a runner as jobs (TakeJob): the runs'
+// folders, named by repo, work item ref and run number, the actions in them between turns, and PR summaries. Its
+// requests and answers are plain data, so it can be another program's; runner.Work is one.
 type Work interface {
 	// Repos are the owner/repo names of the repos with a clone, in the config's order.
 	Repos() []string
@@ -52,8 +52,6 @@ type Work interface {
 
 	// Unavailable is why provider's program cannot be found, "" when it can.
 	Unavailable(provider string) string
-	// Start starts the agent's turn req under ctx; ending ctx stops it.
-	Start(ctx context.Context, req runner.TurnRequest) *runner.Turn
 	// Summarize has claude answer req's prompt as text in the work item's own worktree.
 	Summarize(ctx context.Context, req runner.SummaryRequest) (string, error)
 }

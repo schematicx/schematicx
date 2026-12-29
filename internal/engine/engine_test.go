@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
@@ -36,6 +37,8 @@ type fixture struct {
 	clone  string
 	home   string
 	dbPath string
+	// stopJobs stops the runner taking engine's jobs; it does nothing without one or once stopped.
+	stopJobs func()
 }
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -91,19 +94,34 @@ func newFaultFixture(t *testing.T, faults func(*faultStore)) fixture {
 // newFixtureWithStore is newFixtureWithBody with the engine's store made by wrap from the real one; nil uses it as is.
 func newFixtureWithStore(t *testing.T, stationModel, body string, wrap func(*sqlite.Store) engine.Store) fixture {
 	t.Helper()
-	return newFixtureForItem(t, stationModel, factory.WorkItem{
+	return newFixtureForItem(t, stationModel, issueItem(7, body), wrap)
+}
+
+// issueItem is a work item at the station implement from issue number of acme/widgets, with body as its issue body.
+func issueItem(number int, body string) factory.WorkItem {
+	return factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{
-			Number: 7, Author: "octocat", CreatedAt: now.Add(-time.Hour),
+			Number: number, Author: "octocat", CreatedAt: now.Add(-time.Hour),
 		}, factory.InProgress),
 		Title:   "Label the button",
 		Body:    body,
 		Station: "implement", CreatedAt: now.Add(-time.Minute),
-	}, wrap)
+	}
 }
 
 // newFixtureForItem is newFixtureWithStore with item stored as G-1.
 func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem, wrap func(*sqlite.Store) engine.Store,
+) fixture {
+	t.Helper()
+	f := newFixtureWithoutRunner(t, stationModel, item, wrap)
+	f.stopJobs = runJobs(t, f.engine, config.DefaultMaxWorking)
+	return f
+}
+
+// newFixtureWithoutRunner is newFixtureForItem with no runner taking the engine's turns.
+func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.WorkItem,
+	wrap func(*sqlite.Store) engine.Store,
 ) fixture {
 	t.Helper()
 	clone := cloneWithOrigin(t)
@@ -148,7 +166,7 @@ func newFixtureForItem(t *testing.T, stationModel string, item factory.WorkItem,
 	}
 	serveMCP(t, s, eng)
 	t.Cleanup(eng.WaitMeasures)
-	return fixture{store: s, engine: eng, clone: clone, home: home, dbPath: dbPath}
+	return fixture{store: s, engine: eng, clone: clone, home: home, dbPath: dbPath, stopJobs: func() {}}
 }
 
 // fakeClaude makes eng's claude a script that runs script, then calls finish with fakeclaude.OKFinishArgs and prints
@@ -618,10 +636,10 @@ func waitFor(t *testing.T, what string, done func() bool) {
 	}
 }
 
-func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *testing.T) {
+func TestRun_RunsAtMostTheRunnersPlacesClaudesAtOnceAndStartsTheNextWhenOneEnds(t *testing.T) {
 	t.Parallel()
 
-	// Given three work items, max_working 2, no tick within the test, and a claude that counts the claudes running
+	// Given three work items, one runner of 2 places, no tick within the test, and a claude that counts the claudes running
 	// beside it on start and waits for a release file
 	f := newFixture(t, "")
 	for issue := 8; issue <= 9; issue++ {
@@ -637,7 +655,7 @@ func TestRun_RunsAtMostMaxWorkingClaudesAtOnceAndStartsTheNextWhenOneEnds(t *tes
 			t.Fatalf("insert work item: %v", err)
 		}
 	}
-	f.engine.MaxWorking = 2
+	f.setPlaces(t, 2)
 	f.engine.Interval = time.Hour
 	dir := t.TempDir()
 	running, counts, release := filepath.Join(dir, "running"), filepath.Join(dir, "counts"), filepath.Join(dir, "release")
