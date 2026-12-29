@@ -152,7 +152,8 @@ func handshake(ctx context.Context, m messenger) error {
 
 // Tools returns the allowed tools of every server, in the servers' order, each server's listing within its call
 // limit. An allowed exact name a server does not have is an error. A tool whose name holds a bearer token sent to its
-// server is left out, and those tokens are hidden in the other tools' descriptions and input schemas, keys included.
+// server is left out, also when allowed by that name, and those tokens are hidden in the other tools' descriptions and
+// input schemas, keys included.
 func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 	var allowed []Tool
 	for _, conn := range c.servers {
@@ -167,8 +168,9 @@ func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 				allowed = append(allowed, t)
 			}
 		}
+		bearers := conn.transport.bearers()
 		for _, name := range conn.server.Tools {
-			if name != AllTools && !has[name] {
+			if name != AllTools && !has[name] && Hide(name, bearers...) == name {
 				return nil, fmt.Errorf("server %q has no tool %q", conn.server.Name, name)
 			}
 		}

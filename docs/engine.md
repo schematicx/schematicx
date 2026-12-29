@@ -375,7 +375,8 @@ servers' access.
   agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers and
   are left as they are. Every bearer token sent to a server reached by URL, whatever its length, also one renewed during
   the call, is hidden too, in the answer and in what the server said in an error. A tool list keeps the access
-  variables' values, but leaves out a tool whose name holds a bearer token, which can then not be called, and has every
+  variables' values, but leaves out a tool whose name holds a bearer token, which can then not be called and is no
+  missing tool when the station names it exactly, and has every
   bearer token hidden in each other tool's description and input schema, its keys included; a number that holds one
   becomes the string `[hidden]`. The schema is sent on as decoded, so a duplicate member cannot keep one. Any other
   form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden.
@@ -450,8 +451,8 @@ comment lines above its key and after its last setting stay byte for byte. When 
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
 known. Its signed-in access is deleted once the edit of `config.yaml` is known to be allowed, just before the file is
 written: when the access cannot be deleted, or the edit is refused, such as for a flow-style `mcp_servers`, nothing is
-removed and `mcp remove` can be run again. When only the writing of the file fails, it says that the access was
-deleted and the server is still in `config.yaml`.
+removed and `mcp remove` can be run again. When only the writing of the file fails, it says that no signed-in access
+is left and the server is still in `config.yaml`, so that `mcp remove` can be run again.
 
 ### Signing in to a server
 

@@ -46,6 +46,32 @@ func TestHTTP_LeavesOutAToolNamedWithTheTokenAndHidesItInTheOtherTools(t *testin
 	}
 }
 
+func TestHTTP_KeepsTheOtherToolsWhenAToolNamedWithTheTokenIsAllowedByName(t *testing.T) {
+	// Given a server whose tool named with the bearer token is allowed by its exact name, next to a plain tool
+	const token = "tok-allowed-by-name"
+	server := startHTTPServer(t, &httpServer{token: token, listTools: func(auth string) []map[string]any {
+		return []map[string]any{
+			{"name": "get_" + strings.TrimPrefix(auth, "Bearer "), "inputSchema": map[string]any{"type": "object"}},
+			{"name": "plain", "inputSchema": map[string]any{"type": "object"}},
+		}
+	}}, "get_"+token, "plain")
+	server.TokenEnv = ""
+	server.Access = fixedAccess(token)
+	client := connect(t, discard(), server)
+
+	// When getting the tools
+	tools, err := client.Tools(t.Context())
+	if err != nil {
+		t.Fatalf("tools: %v", err)
+	}
+
+	// Then only the plain tool is given
+	want := []mcpclient.Tool{{Server: "remote", Name: "plain", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	if diff := cmp.Diff(want, tools); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
+	}
+}
+
 func TestHTTP_RefusesToCallAToolByTheTokenInItsName(t *testing.T) {
 	// Given a server that lists a tool whose name holds the bearer token
 	const token = "tok-in-a-name"
