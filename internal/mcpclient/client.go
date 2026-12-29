@@ -151,7 +151,8 @@ func handshake(ctx context.Context, m messenger) error {
 }
 
 // Tools returns the allowed tools of every server, in the servers' order, each server's listing within its call
-// limit. An allowed exact name a server does not have is an error.
+// limit. An allowed exact name a server does not have is an error. The bearer tokens sent to a server are hidden in its
+// tools' names, descriptions and input schemas, keys included.
 func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 	var allowed []Tool
 	for _, conn := range c.servers {
@@ -181,7 +182,8 @@ func (conn connection) limitedList(ctx context.Context) ([]Tool, error) {
 	return conn.list(ctx)
 }
 
-// list returns all of the server's tools, following tools/list's pages.
+// list returns all of the server's tools, following tools/list's pages, with the bearer tokens sent so far hidden in
+// each one's name, description and input schema.
 func (conn connection) list(ctx context.Context) ([]Tool, error) {
 	var tools []Tool
 	cursor := ""
@@ -209,15 +211,16 @@ func (conn connection) list(ctx context.Context) ([]Tool, error) {
 			tools = append(tools, Tool{Server: conn.server.Name, Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
 		}
 		if page.NextCursor == "" {
-			return tools, nil
+			return hideInTools(tools, conn.transport.bearers()), nil
 		}
 		cursor = page.NextCursor
 	}
 }
 
 // Call calls tool on server with args within the server's call limit. A tool that is not allowed is refused before
-// anything is sent to the server. The bearer tokens sent to the server, also renewed ones, are hidden in the result and
-// in the error's ServerError Detail.
+// anything is sent to the server, and a tool the server does not list under that name, as Tools gives it with the bearer
+// tokens hidden, is refused before it is called. The bearer tokens sent to the server, also renewed ones, are hidden in the result and in the
+// error's ServerError Detail.
 func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMessage) (Result, error) {
 	conn, ok := c.connection(server)
 	if !ok {
@@ -247,6 +250,18 @@ func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMes
 		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, malformed("the answer is not a tool result", err))
 	}
 	return hideInResult(result, bearers), nil
+}
+
+func hideInTools(tools []Tool, values []string) []Tool {
+	if len(values) == 0 {
+		return tools
+	}
+	for i, t := range tools {
+		tools[i].Name = Hide(t.Name, values...)
+		tools[i].Description = Hide(t.Description, values...)
+		tools[i].InputSchema = hideInJSON(t.InputSchema, values, false)
+	}
+	return tools
 }
 
 func hasTool(tools []Tool, name string) bool {
