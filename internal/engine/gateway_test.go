@@ -319,3 +319,37 @@ func TestRemotePush_RefusesACommitAnotherRunHandedOverAndLeavesGitHubAsItWas(t *
 		t.Errorf("the stand-in's refs = %q, want them unchanged at %q", after, before)
 	}
 }
+
+func TestPushBranch_PushesARebasedCommitInTheSameRunAfterGitHubRefusedThePushBefore(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and an agent that pushes, sees GitHub's branch move on, commits, pushes, rebases its commit onto
+	// GitHub's branch and pushes again
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	dir := t.TempDir()
+	first, refused, rebased, head := filepath.Join(dir, "first"), filepath.Join(dir, "refused"),
+		filepath.Join(dir, "rebased"), filepath.Join(dir, "head")
+	moveGitHub := "git push -q '" + f.origin + "' $(git -c user.name=t -c user.email=t commit-tree 'HEAD^{tree}' " +
+		"-p HEAD -m theirs):refs/heads/" + branch
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+rebased+"' ]; then\n"+
+		commitScript("/dev/null")+"\ntool push_branch '{}' '"+first+"'\n"+moveGitHub+"\n"+
+		commitFilesScript("/dev/null", "echo more > more.txt")+"\ntool push_branch '{}' '"+refused+"'\n"+
+		"git -c user.name=t -c user.email=t pull -q --rebase origin "+branch+" && git rev-parse HEAD > '"+head+"'\n"+
+		"tool push_branch '{}' '"+rebased+"'\nfi")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then GitHub refused the second push, and the rebased commit reached GitHub's branch
+	if answer := readToolAnswer(t, refused); !answer.IsError || !strings.Contains(answer.Content[0].Text, "rejected") {
+		t.Errorf("second push_branch = %+v, want it rejected", answer)
+	}
+	if answer := readToolAnswer(t, rebased); answer.IsError {
+		t.Errorf("third push_branch = %+v, want the rebased commit pushed", answer)
+	}
+	if got, want := originBranch(t, f), readFileTrimmed(t, head); got != want {
+		t.Errorf("GitHub's %s = %q, want the rebased commit %s", branch, got, want)
+	}
+}

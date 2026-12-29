@@ -250,7 +250,9 @@ clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://g
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
 and `git-upload-pack`, needs no key, so any process on the machine can read the configured repos through it; a push
-needs its run's key, and the gateway's own key opens neither. It serves the configured repos alone: a request for any other is answered 404, without
+needs its run's key, and the gateway's own key opens neither. A request whose `Host` is not `localhost` or a loopback
+address is answered 421 before anything is read or fetched, so a web page that points its own name at this machine
+cannot read the repos. It serves the configured repos alone: a request for any other is answered 404, without
 reaching GitHub, also when a copy of it is there. The key is given to the gateway's git only through its environment, as
 a setting for the repo's place alone, so no other address gets it, a redirect's included; it is written into no copy's
 config. Each fetch of a copy also points its `HEAD` at the branch GitHub's `HEAD` points at, so a new default branch
@@ -272,10 +274,14 @@ gateway answers 503.
 
 A push (`push_branch`, `open_pr`) goes in two steps:
 
-1. The runner hands the commit over: `git push origin <commit>:refs/runs/<run id>/<branch>` from the work item's
-   worktree, with the run's key (`Copies.RunAuthorization`) in an `Authorization` header given in git's environment
-   only. The repo's `pre-push` hook runs here, once per push, on the runner and without the GitHub key, so a hook that
-   needs the key does not work. It runs when it is in the repo, named by a `core.hooksPath` inside the repo that the
+1. The runner hands the commit over from the work item's worktree. It first runs the repo's `pre-push` hook
+   (`git hook run pre-push`, with the arguments and input `git push` gives it), once per push, on the runner, with
+   neither the GitHub key nor the run's key in its environment, so a hook that needs a key does not work. When the hook
+   passes, it runs `git push --no-verify origin +<commit>:refs/runs/<run id>/<branch>` with the run's key
+   (`Copies.RunAuthorization`) in an `Authorization` header given in that git's environment only. The run's own ref may
+   be moved to any commit, so a commit rebased after GitHub refused a push can be handed over in the same run; the push
+   to GitHub is never forced. A gateway answering 502 or 503 makes the answer name the repo and say that the push can be
+   tried again. It runs when it is in the repo, named by a `core.hooksPath` inside the repo that the
    configured clone sets, which the runner's clone takes over when it is made. A hook only in the configured clone's
    `.git/hooks`, in a `core.hooksPath` of its own outside the repo, or in a folder inside the repo that git does not
    track (such as husky's generated `.husky/_`, which a fresh checkout lacks) does not run: `start` warns about each
@@ -283,13 +289,15 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    such a clone also when the repo has no `.husky/pre-push`. A hook named by the person's global git settings runs, as those apply to the
    runner's clone too. A failing hook's output, or the gateway's refusal, is the tool's answer, and nothing
    reaches GitHub. The gateway takes a push only to refs under the run's own `refs/runs/<run id>/`, and never a
-   deletion.
+   deletion. Fetches from the gateway do not list `refs/runs`.
 2. The engine asks the gateway to push the commit, naming the run. Before it sends anything, the gateway checks that the
    branch is the work item's own (not `main`, not another work item's, not a spawn's) and that the commit is the tip of
    a ref the same run handed over; then it pushes to GitHub, never forced, and runs no hook. A refusal is the tool's
    answer: not the work item's branch, a commit another run handed over, a push GitHub rejected with git's message,
-   GitHub not reachable (the answer says it can be tried again), or no access to the repo (the answer names it). After
-   a push, the runner's clone records `origin/<branch>` at the commit.
+   GitHub not reachable (the answer says it can be tried again), or no access to the repo (the answer names it), also
+   when the GitHub key cannot be read. After a push, the gateway removes the run's ref of the commit, and the runner's
+   clone records `origin/<branch>` at the commit. A ref whose push failed stays, so the push can be tried again, until
+   the gateway's next start removes every run ref left in its copies.
 
 `internal/engine` runs no git at all: it reaches the runs' folders, the agents' turns and the git work between them only
 through `Work` (`internal/engine/work.go`), whose requests and answers are plain data. `runner.Work` is the one.

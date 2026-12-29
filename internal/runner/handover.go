@@ -42,10 +42,11 @@ func isCommitName(s string) bool {
 	return len(s) >= 4 && len(s) <= 64 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
-// HandOver pushes req's commit, never forced, from the run's checkout to its clone's origin as
-// refs/runs/<RunID>/<Branch>, so the repo's pre-push hook the clone's settings name runs there once. The key is given
-// to that git alone, through its environment, and is written nowhere; neither it nor the hook gets HiddenEnvs. Its error is that of a request that could not
-// be tried.
+// HandOver runs the repo's pre-push hook, which the clone's settings name, once in the run's checkout, with neither the
+// key nor HiddenEnvs in its environment; when it passes, it pushes req's commit from there to its clone's origin as
+// refs/runs/<RunID>/<Branch>, with the key given to that git alone, through its environment, and written nowhere. The
+// push may move the run's own ref to a commit that does not descend from it, as after a rebase. A gateway answering
+// 502 or 503 is a *factory.UnreachableError; any other error is that of a request that could not be tried.
 func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver, error) {
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
@@ -54,7 +55,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	if !strings.HasPrefix(req.Branch, factory.BranchPrefix(req.Ref)) {
 		return HandedOver{}, fmt.Errorf("hand over %s: %q is no branch of the work item", req.Ref, req.Branch)
 	}
-	// A name such as +<commit> would make the push a forced one.
+	// A name such as +<commit> would let the commit move a ref of another place.
 	if !isCommitName(req.Commit) {
 		return HandedOver{}, fmt.Errorf("hand over %s: %q is no commit name", req.Ref, req.Commit)
 	}
@@ -73,11 +74,13 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	if out, err := worktree.Git(ctx, dir, "check-ref-format", ref); err != nil {
 		return HandedOver{}, fmt.Errorf("hand over %s: %q is no ref name: %s", req.Ref, ref, strings.TrimSpace(out))
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "push", "origin", req.Commit+":"+ref) //nolint:gosec // git with arguments the program builds, no shell
-	cmd.Env = keyEnv(agentcli.WithoutEnv(os.Environ(), f.HiddenEnvs...), req.Authorization)
-	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = process.DrainDelay
-	out, err := cmd.CombinedOutput()
+	env := agentcli.WithoutEnv(os.Environ(), f.HiddenEnvs...)
+	out, err := f.runPrePush(ctx, dir, req.Commit, ref, keyEnv(env, ""))
+	if err == nil {
+		// The hook ran above, without the key, so the git that holds the key runs none.
+		out, err = gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "push", "--no-verify", "origin",
+			"+"+req.Commit+":"+ref)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, context.Cause(ctx))
@@ -86,9 +89,51 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		if !errors.As(err, &exitErr) {
 			return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
 		}
-		return HandedOver{Refused: true, Output: strings.TrimSpace(string(out))}, nil
+		if strings.Contains(out, "returned error: 502") || strings.Contains(out, "returned error: 503") {
+			return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref,
+				&factory.UnreachableError{Repo: req.Repo, Output: commandoutput.FirstLine(out, err)})
+		}
+		return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
 	}
 	return HandedOver{Ref: ref}, nil
+}
+
+// runPrePush runs the pre-push hook in dir, if there is one, with the arguments and input git push gives it for a push
+// of commit to origin's ref, where it is new.
+func (f *Folders) runPrePush(ctx context.Context, dir, commit, ref string, env []string) (string, error) {
+	url, err := worktree.Git(ctx, dir, "remote", "get-url", "--push", "origin")
+	if err != nil {
+		return "", fmt.Errorf("read origin's URL: %s", commandoutput.FirstLine(url, err))
+	}
+	full, err := worktree.Git(ctx, dir, "rev-parse", "--verify", "--quiet", commit+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("%s is no commit of the checkout", commit)
+	}
+	input, err := os.CreateTemp("", "pre-push-*")
+	if err != nil {
+		return "", fmt.Errorf("write the pre-push hook's input: %w", err)
+	}
+	defer func() { _ = os.Remove(input.Name()) }()
+	object := strings.TrimSpace(full)
+	_, err = fmt.Fprintf(input, "%s %s %s %s\n", commit, object, ref, strings.Repeat("0", len(object)))
+	if closeErr := input.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return "", fmt.Errorf("write the pre-push hook's input: %w", err)
+	}
+	return gitWithEnv(ctx, dir, env, "hook", "run", "--ignore-missing", "--to-stdin="+input.Name(), "pre-push", "--",
+		"origin", strings.TrimSpace(url))
+}
+
+// gitWithEnv runs git in dir with env as its whole environment, killing its process group when ctx ends.
+func gitWithEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
+	cmd.Env = env
+	process.KillGroupOnCancel(cmd)
+	cmd.WaitDelay = process.DrainDelay
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 // Pushed records in req.Repo's clone that origin's req.Branch is at commit, as a push of it from the clone would, so

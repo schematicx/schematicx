@@ -1166,15 +1166,19 @@ func TestStartGateway_StopsWithoutWaitingOnAConnectionThatSentNothing(t *testing
 	}
 }
 
-func TestLocalWork_HidesGitHubsTokenVariablesAndTheIdentitiesTokenEnvFromAgents(t *testing.T) {
-	// Given a config with an identity reading its token from ALTAIR_CREDENTIAL
-	cfg := config.Config{Identities: map[string]config.Identity{"altair": {TokenEnv: "ALTAIR_CREDENTIAL"}}}
+func TestLocalWork_HidesGitHubsTokenVariablesTheIdentitiesAndTheMCPServersTokenEnvsFromAgents(t *testing.T) {
+	// Given a config with an identity reading its token from ALTAIR_CREDENTIAL and an MCP server whose token is in
+	// DOCS_TOKEN
+	cfg := config.Config{
+		Identities: map[string]config.Identity{"altair": {TokenEnv: "ALTAIR_CREDENTIAL"}},
+		MCPServers: map[string]config.MCPServer{"docs": {URL: "https://docs.example.com/mcp", TokenEnv: "DOCS_TOKEN"}},
+	}
 
 	// When making the runner's work on this machine
 	work := localWork(t.TempDir(), cfg, "http://127.0.0.1:1", slog.New(slog.DiscardHandler))
 
-	// Then no agent's program gets GITHUB_TOKEN, GH_TOKEN or ALTAIR_CREDENTIAL
-	for _, name := range []string{"GITHUB_TOKEN", "GH_TOKEN", "ALTAIR_CREDENTIAL"} {
+	// Then no agent's program gets GITHUB_TOKEN, GH_TOKEN, ALTAIR_CREDENTIAL or DOCS_TOKEN
+	for _, name := range []string{"GITHUB_TOKEN", "GH_TOKEN", "ALTAIR_CREDENTIAL", "DOCS_TOKEN"} {
 		if !slices.Contains(work.HiddenEnvs, name) {
 			t.Errorf("HiddenEnvs = %v, want it to hold %s", work.HiddenEnvs, name)
 		}
