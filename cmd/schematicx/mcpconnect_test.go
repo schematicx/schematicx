@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -325,6 +326,63 @@ func TestMCPConnect_SignsInThroughTheBrowserAndAStationsRunCallsTheServerWithThe
 			if strings.Contains(text, secret) {
 				t.Errorf("%s holds a token of the sign-in", place)
 			}
+		}
+	}
+}
+
+func TestMCPConnect_ARunWhoseAccessRunsOutGetsTheToolsAnswerWithRenewedAccess(t *testing.T) {
+	// Given notes signed in to with mcp connect, a server whose access runs out at the next call of search, and a
+	// claude that calls notes__search and finishes
+	f := connectHome(t)
+	fastSignIn(t, time.Minute)
+	record := t.TempDir()
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+"tool notes__search '{}' '"+record+"/answer'; finish_ok; cat '"+stream+"'")
+	c := startConnect(t, f.home)
+	httpGet(t, f.oauth.Approve(t, c.authorizeURL(t)))
+	if code := c.wait(t); code != 0 {
+		t.Fatalf("connect = %d, stderr %q", code, c.stderr.String())
+	}
+	f.oauth.ExpireAtNextCall()
+
+	// When issue 7 runs as M-1
+	f.admit.Store(true)
+	cookie := signInCookie(t, f.base, f.token)
+	detail := getDetail(t, f.base, cookie)
+	for deadline := time.Now().Add(20 * time.Second); detail.Status != "done"; detail = getDetail(t, f.base, cookie) {
+		if time.Now().After(deadline) {
+			t.Fatalf("M-1 did not end done; it reads %+v; logs %s", detail, f.logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Then the agent's call got the tool's answer, the server saw one refresh and then the call with the new token,
+	// stored in an owner-only file, and no log line holds a token
+	if answer := readBytes(t, filepath.Join(record, "answer")); !strings.Contains(answer, mcpauthtest.Answer) {
+		t.Errorf("the run's answer = %s, want %q in it", answer, mcpauthtest.Answer)
+	}
+	issued, refresh := f.oauth.Issued()
+	if f.oauth.Refreshes() != 1 || len(issued) != 2 {
+		t.Fatalf("%d refreshes issued %d access tokens, want one refresh and two tokens", f.oauth.Refreshes(),
+			len(issued))
+	}
+	if diff := cmp.Diff([]mcpauthtest.Call{{Authorization: "Bearer " + issued[1]}}, f.oauth.Calls()); diff != "" {
+		t.Errorf("calls of search (-want +got):\n%s", diff)
+	}
+	info, err := os.Stat(accessFile(f.home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 || !strings.Contains(readBytes(t, accessFile(f.home)), issued[1]) {
+		t.Errorf("access file mode %v, holds the renewed token %v; want 0600 holding it", info.Mode().Perm(),
+			strings.Contains(readBytes(t, accessFile(f.home)), issued[1]))
+	}
+	for _, secret := range slices.Concat(issued, refresh) {
+		if strings.Contains(f.logs.String(), secret) {
+			t.Errorf("the engine's log holds a token of the sign-in or its renewal")
 		}
 	}
 }

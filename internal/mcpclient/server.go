@@ -41,7 +41,13 @@ type Server struct {
 // Access gives the bearer token of a server reached at a URL, read before each request so a renewed one is used.
 type Access interface {
 	Token(ctx context.Context) (string, error)
+	// Renew gives new access in place of refused, the token the server refused, or the access another renewal
+	// already gave in its place.
+	Renew(ctx context.Context, refused string) (string, error)
 }
+
+// ErrSignInNeeded is the error of a request to a server that refused its access, which could not be renewed.
+var ErrSignInNeeded = errors.New("its access must be signed in to again")
 
 func (s Server) connectTimeout() time.Duration {
 	if s.ConnectTimeout > 0 {

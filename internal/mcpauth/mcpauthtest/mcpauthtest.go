@@ -48,6 +48,11 @@ type Server struct {
 	access        []string
 	refresh       []string
 	calls         []Call
+	// expired are access tokens the MCP server refuses as run out, and spent refresh tokens already swapped.
+	expired, spent map[string]bool
+	expireAtCall   bool
+	refuseRefresh  bool
+	refreshes      int
 }
 
 // grant is what an authorization code was issued for.
@@ -58,7 +63,10 @@ type grant struct {
 // New serves both until the test ends.
 func New(t testing.TB, opts Options) *Server {
 	t.Helper()
-	s := &Server{opts: opts, clients: map[string]string{}, codes: map[string]grant{}}
+	s := &Server{
+		opts: opts, clients: map[string]string{}, codes: map[string]grant{}, expired: map[string]bool{},
+		spent: map[string]bool{},
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mcp", s.mcp)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.protectedResource)
@@ -92,6 +100,37 @@ func (s *Server) Issued() (access, refresh []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.access), slices.Clone(s.refresh)
+}
+
+// Expire makes every access token issued so far run out, so the MCP server refuses it.
+func (s *Server) Expire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.access {
+		s.expired[a] = true
+	}
+}
+
+// ExpireAtNextCall makes every access token issued so far run out when the next call of Tool arrives, which is then
+// refused.
+func (s *Server) ExpireAtNextCall() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireAtCall = true
+}
+
+// RefuseRefresh makes the token endpoint refuse every refresh token from now on.
+func (s *Server) RefuseRefresh() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuseRefresh = true
+}
+
+// Refreshes is how many refresh requests the token endpoint got, refused ones too.
+func (s *Server) Refreshes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refreshes
 }
 
 // Approve is the browser approving the sign-in at authorizeURL: it gets the page and returns the address it is sent
@@ -173,13 +212,18 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back.String(), http.StatusFound)
 }
 
-// token swaps a code for access once, checking the verifier against the code's S256 challenge.
+// token swaps a code for access once, checking the verifier against the code's S256 challenge, or a refresh token for
+// new access, issuing a new refresh token in its place.
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
 		return
 	}
 	f := r.PostForm
+	if f.Get("grant_type") == "refresh_token" {
+		s.refreshToken(w, f)
+		return
+	}
 	s.mu.Lock()
 	g, ok := s.codes[f.Get("code")]
 	delete(s.codes, f.Get("code"))
@@ -191,6 +235,28 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 		return
 	}
+	s.issue(w)
+}
+
+func (s *Server) refreshToken(w http.ResponseWriter, f url.Values) {
+	s.mu.Lock()
+	s.refreshes++
+	_, known := s.clients[f.Get("client_id")]
+	token := f.Get("refresh_token")
+	ok := !s.refuseRefresh && known && slices.Contains(s.refresh, token) && !s.spent[token] &&
+		f.Get("resource") == s.MCPURL
+	if ok {
+		s.spent[token] = true
+	}
+	s.mu.Unlock()
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
+		return
+	}
+	s.issue(w)
+}
+
+func (s *Server) issue(w http.ResponseWriter) {
 	access, refresh := "access-"+rand.Text(), "refresh-"+rand.Text()
 	s.mu.Lock()
 	s.access = append(s.access, access)
@@ -204,7 +270,8 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	authorization := r.Header.Get("Authorization")
 	s.mu.Lock()
-	allowed := slices.Contains(s.access, strings.TrimPrefix(authorization, "Bearer "))
+	token := strings.TrimPrefix(authorization, "Bearer ")
+	allowed := slices.Contains(s.access, token) && !s.expired[token]
 	s.mu.Unlock()
 	if !allowed {
 		if !s.opts.NoResourceMetadataHeader {
@@ -240,6 +307,15 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{"tools": []map[string]any{{"name": Tool, "inputSchema": map[string]any{"type": "object"}}}}
 	case "tools/call":
 		s.mu.Lock()
+		if s.expireAtCall {
+			s.expireAtCall = false
+			for _, a := range s.access {
+				s.expired[a] = true
+			}
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		s.calls = append(s.calls, Call{Authorization: authorization})
 		s.mu.Unlock()
 		result = map[string]any{"content": []map[string]any{{"type": "text", "text": Answer}}}

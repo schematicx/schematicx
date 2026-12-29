@@ -117,17 +117,28 @@ func (s *SignIn) Exchange(ctx context.Context, code string) (Access, error) {
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {s.redirectURI},
 		"client_id": {s.reg.clientID}, "code_verifier": {s.verifier}, "resource": {s.resource},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.reg.tokenEndpoint, strings.NewReader(form.Encode()))
+	return requestAccess(ctx, s.client, form, "the code", Access{
+		ClientID: s.reg.clientID, ClientSecret: s.reg.clientSecret, TokenEndpoint: s.reg.tokenEndpoint,
+		Resource: s.resource,
+	})
+}
+
+// requestAccess posts form to client's token endpoint, returning client with the tokens of the answer. A refresh
+// token the answer lacks is left as client had it. Its errors never hold what form sends.
+func requestAccess(ctx context.Context, httpClient *http.Client, form url.Values, what string, client Access) (Access,
+	error,
+) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return Access{}, errors.New("the token request could not be made")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	if s.reg.clientSecret != "" {
-		req.SetBasicAuth(url.QueryEscape(s.reg.clientID), url.QueryEscape(s.reg.clientSecret))
+	if client.ClientSecret != "" {
+		req.SetBasicAuth(url.QueryEscape(client.ClientID), url.QueryEscape(client.ClientSecret))
 	}
 	sent := time.Now()
-	resp, err := s.client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		// Without the cause, which quotes the request's address.
 		return Access{}, errors.New("the token endpoint could not be reached")
@@ -138,7 +149,7 @@ func (s *SignIn) Exchange(ctx context.Context, code string) (Access, error) {
 		return Access{}, errors.New("the token endpoint's answer could not be read")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Access{}, fmt.Errorf("the token endpoint refused the code with status %d%s", resp.StatusCode,
+		return Access{}, fmt.Errorf("the token endpoint refused %s with status %d%s", what, resp.StatusCode,
 			oauthErrorCode(body))
 	}
 	var answer struct {
@@ -153,14 +164,14 @@ func (s *SignIn) Exchange(ctx context.Context, code string) (Access, error) {
 	if !strings.EqualFold(answer.TokenType, "bearer") {
 		return Access{}, errors.New("the token endpoint answered with a token that is not a bearer token")
 	}
-	access := Access{
-		AccessToken: answer.AccessToken, RefreshToken: answer.RefreshToken, ClientID: s.reg.clientID,
-		ClientSecret: s.reg.clientSecret, TokenEndpoint: s.reg.tokenEndpoint,
+	client.AccessToken, client.Expiry = answer.AccessToken, time.Time{}
+	if answer.RefreshToken != "" {
+		client.RefreshToken = answer.RefreshToken
 	}
 	if answer.ExpiresIn > 0 {
-		access.Expiry = sent.Add(time.Duration(answer.ExpiresIn) * time.Second).UTC()
+		client.Expiry = sent.Add(time.Duration(answer.ExpiresIn) * time.Second).UTC()
 	}
-	return access, nil
+	return client, nil
 }
 
 var errorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
