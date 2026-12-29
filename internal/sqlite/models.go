@@ -59,6 +59,7 @@ type McpSignIn struct {
 	Server      string
 	ExpiresAt   string
 	Code        sql.NullString
+	Refusal     sql.NullString
 }
 
 type OauthClient struct {

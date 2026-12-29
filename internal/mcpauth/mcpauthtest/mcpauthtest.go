@@ -28,6 +28,14 @@ type Options struct {
 	// NoResourceMetadataHeader leaves resource_metadata out of the 401, so the metadata is found at its well-known
 	// address only.
 	NoResourceMetadataHeader bool
+	// Scope is a scope the authorization server refuses an authorize request without, which the 401 asks for.
+	Scope string
+	// ScopeInMetadataOnly leaves the scope out of the 401, so only the resource metadata's scopes_supported lists it.
+	ScopeInMetadataOnly bool
+	// Resource is the resource the metadata names in place of the MCP server's own address.
+	Resource string
+	// Issuer is the issuer the authorization server's metadata names in place of its own address; "-" names none.
+	Issuer string
 }
 
 // Call is a call of Tool the MCP server answered.
@@ -48,6 +56,7 @@ type Server struct {
 	access        []string
 	refresh       []string
 	calls         []Call
+	authorized    []string
 	// expired are access tokens the MCP server refuses as run out, and spent refresh tokens already swapped.
 	expired, spent map[string]bool
 	expireAtCall   bool
@@ -93,6 +102,13 @@ func (s *Server) Calls() []Call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.calls)
+}
+
+// Authorizations are the Authorization headers of every request the MCP server got, "" for one without.
+func (s *Server) Authorizations() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.authorized)
 }
 
 // Issued are the access and refresh tokens issued so far.
@@ -155,15 +171,34 @@ func (s *Server) Approve(t testing.TB, authorizeURL string) string {
 }
 
 func (s *Server) protectedResource(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"resource": s.MCPURL, "authorization_servers": []string{s.URL}})
+	meta := map[string]any{"resource": s.resource(), "authorization_servers": []string{s.URL}}
+	if s.opts.Scope != "" {
+		meta["scopes_supported"] = []string{s.opts.Scope}
+	}
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (s *Server) resource() string {
+	if s.opts.Resource != "" {
+		return s.opts.Resource
+	}
+	return s.MCPURL
 }
 
 func (s *Server) authorizationServer(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
+	meta := map[string]any{
 		"issuer": s.URL, "authorization_endpoint": s.URL + "/authorize", "token_endpoint": s.URL + "/token",
 		"registration_endpoint": s.URL + "/register", "response_types_supported": []string{"code"},
 		"code_challenge_methods_supported": []string{"S256"},
-	})
+	}
+	switch s.opts.Issuer {
+	case "":
+	case "-":
+		delete(meta, "issuer")
+	default:
+		meta["issuer"] = s.opts.Issuer
+	}
+	writeJSON(w, http.StatusOK, meta)
 }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
@@ -192,8 +227,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown client or redirect", http.StatusBadRequest)
 		return
 	case q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" ||
-		q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("resource") != s.MCPURL:
+		q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("resource") != s.resource():
 		http.Error(w, "not a PKCE S256 code request for this resource", http.StatusBadRequest)
+		return
+	case s.opts.Scope != "" && q.Get("scope") != s.opts.Scope:
+		http.Error(w, "the request lacks the scope the server needs", http.StatusBadRequest)
 		return
 	}
 	code := "code-" + rand.Text()
@@ -270,14 +308,19 @@ func (s *Server) issue(w http.ResponseWriter) {
 func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	authorization := r.Header.Get("Authorization")
 	s.mu.Lock()
+	s.authorized = append(s.authorized, authorization)
 	token := strings.TrimPrefix(authorization, "Bearer ")
 	allowed := slices.Contains(s.access, token) && !s.expired[token]
 	s.mu.Unlock()
 	if !allowed {
+		challenge := `Bearer error="invalid_token"`
 		if !s.opts.NoResourceMetadataHeader {
-			w.Header().Set("WWW-Authenticate",
-				`Bearer error="invalid_token", resource_metadata="`+s.URL+`/.well-known/oauth-protected-resource/mcp"`)
+			challenge += `, resource_metadata="` + s.URL + `/.well-known/oauth-protected-resource/mcp"`
 		}
+		if s.opts.Scope != "" && !s.opts.ScopeInMetadataOnly {
+			challenge += `, scope="` + s.opts.Scope + `"`
+		}
+		w.Header().Set("WWW-Authenticate", challenge)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}

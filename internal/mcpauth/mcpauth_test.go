@@ -180,7 +180,10 @@ func TestStore_KeepsTheAccessInAFileOnlyTheOwnerReadsInAFolderOnlyTheOwnerOpens(
 	// Given a home
 	home := t.TempDir()
 	store := mcpauth.NewStore(home)
-	access := mcpauth.Access{AccessToken: "at-1", RefreshToken: "rt-1", ClientID: "c", TokenEndpoint: "https://a/token"}
+	access := mcpauth.Access{
+		AccessToken: "at-1", RefreshToken: "rt-1", ClientID: "c", TokenEndpoint: "https://a/token",
+		ServerURL: "https://notes.example.com/mcp",
+	}
 
 	// When saving access for server notes
 	if err := store.Save("notes", access); err != nil {
@@ -199,7 +202,7 @@ func TestStore_KeepsTheAccessInAFileOnlyTheOwnerReadsInAFolderOnlyTheOwnerOpens(
 	if file.Mode().Perm() != 0o600 || dir.Mode().Perm() != 0o700 {
 		t.Errorf("file mode %v, folder mode %v; want 0600 and 0700", file.Mode().Perm(), dir.Mode().Perm())
 	}
-	if token, err := store.Source("notes").Token(t.Context()); err != nil || token != "at-1" {
+	if token, err := store.Source("notes", access.ServerURL).Token(t.Context()); err != nil || token != "at-1" {
 		t.Errorf("token = %q, %v; want at-1", token, err)
 	}
 }
@@ -227,7 +230,7 @@ func TestStore_TellsAServerNeverSignedInTo(t *testing.T) {
 	store := mcpauth.NewStore(t.TempDir())
 
 	// When reading the token of server notes
-	_, err := store.Source("notes").Token(t.Context())
+	_, err := store.Source("notes", "https://notes.example.com/mcp").Token(t.Context())
 
 	// Then the error is ErrNotSignedIn, which is also fs.ErrNotExist
 	if !errors.Is(err, mcpauth.ErrNotSignedIn) || !errors.Is(err, fs.ErrNotExist) {

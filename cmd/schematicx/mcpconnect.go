@@ -58,8 +58,8 @@ func connectServer(ctx context.Context, name, flagHome string, stdout, stderr io
 		return 1
 	}
 	store := mcpauth.NewStore(home)
-	// A missing or unreadable earlier access only means a new client registers.
-	prior, _ := store.Load(name)
+	// A missing or unreadable earlier access, or one of another address, only means a new client registers.
+	prior, _ := store.LoadFor(name, server.URL)
 	redirect := "http://" + callbackHost(cfg.Listen) + "/mcp-sign-in/callback"
 	signIn, err := mcpauth.Start(ctx, mcpauth.Request{URL: server.URL, RedirectURI: redirect, Prior: prior})
 	if err != nil {
@@ -87,7 +87,8 @@ func connectServer(ctx context.Context, name, flagHome string, stdout, stderr io
 }
 
 // waitForCode stores a pending sign-in for state in the home's database, prints authorizeURL and takes the code once
-// the engine's callback kept it. It removes the pending sign-in when it gives up.
+// the engine's callback kept it, failing when the callback kept a refusal instead. It removes the pending sign-in when
+// it gives up.
 func waitForCode(ctx context.Context, home, name, state, authorizeURL string, stdout io.Writer) (string, error) {
 	db, err := sqlite.Open(ctx, filepath.Join(home, "schematicx.db"))
 	if err != nil {
@@ -107,9 +108,12 @@ func waitForCode(ctx context.Context, home, name, state, authorizeURL string, st
 	ticker := time.NewTicker(signInPollEvery)
 	defer ticker.Stop()
 	for {
-		code, taken, err := db.TakeMCPSignInCode(waitCtx, hash)
+		answer, taken, err := db.TakeMCPSignInAnswer(waitCtx, hash)
+		if err == nil && taken && answer.Refusal != "" {
+			return "", fmt.Errorf("the sign-in was not given in the browser (%s)", answer.Refusal)
+		}
 		if err == nil && taken {
-			return code, nil
+			return answer.Code, nil
 		}
 		if err == nil {
 			select {

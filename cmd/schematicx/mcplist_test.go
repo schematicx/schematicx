@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -284,4 +285,77 @@ func TestMCPList_ShowsNoSignInForAServerWithTokenEnvOrAProgram(t *testing.T) {
 	if strings.Contains(stdout, "sign-in") {
 		t.Errorf("stdout = %q, want no sign-in line", stdout)
 	}
+}
+
+func TestMCPList_ShowsNoSignInForAServerAtAURLThatAnswersWithoutAccess(t *testing.T) {
+	// Given wiki, a server at a url without token_env that answers without any access
+	wiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req rpcRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(fakeMCPReply(req))
+	}))
+	t.Cleanup(wiki.Close)
+	home, _ := mcpHome(t, fmt.Sprintf("definition: %q\nmcp_servers:\n  wiki:\n    url: %s\n",
+		mcpDefinition(t, "read_pr"), wiki.URL+"/mcp"))
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", home)
+
+	// Then wiki answers and has no sign-in line
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	if !strings.Contains(stdout, "  answers: yes, 2 tools\n") || strings.Contains(stdout, "sign-in") {
+		t.Errorf("stdout = %q, want wiki answering without a sign-in line", stdout)
+	}
+}
+
+func TestMCPList_SendsNoAccessToAnotherAddressUnderTheSameName(t *testing.T) {
+	// Given notes signed in to with mcp connect, whose url in config.yaml then names another server
+	f := connectHome(t)
+	connectNotes(t, f)
+	other := mcpauthtest.New(t, mcpauthtest.Options{})
+	rewriteConfig(t, f.home, func(c *config.Config) {
+		c.MCPServers = map[string]config.MCPServer{"notes": {URL: other.MCPURL}}
+	})
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", f.home)
+
+	// Then the other server got no request with access, and notes needs a sign-in
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	for _, authorization := range other.Authorizations() {
+		if authorization != "" {
+			t.Errorf("the other server got Authorization %q, want none", authorization)
+		}
+	}
+	if !strings.Contains(stdout, "\n  sign-in: needed; run schematicx mcp connect notes\n") {
+		t.Errorf("stdout = %q, want notes needing a sign-in", stdout)
+	}
+}
+
+func TestMCPRemove_RemovesTheSignedInAccessOfTheServer(t *testing.T) {
+	// Given notes, signed in to with mcp connect, used by no station
+	f := connectHome(t)
+	connectNotes(t, f)
+	rewriteConfig(t, f.home, func(c *config.Config) { c.Definition = mcpDefinition(t, "read_pr") })
+
+	// When removing notes
+	code, _, stderr := runCommand("mcp", "remove", "notes", "--home", f.home)
+
+	// Then it exits 0 and its access is no longer stored
+	if code != 0 {
+		t.Fatalf("mcp remove = %d, stderr %q; want 0", code, stderr)
+	}
+	assertNoAccessFile(t, f.home)
 }

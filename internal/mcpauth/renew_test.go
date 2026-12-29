@@ -36,7 +36,7 @@ func TestRenew_SwapsTheRefreshTokenForNewAccessAndStoresItOwnerOnly(t *testing.T
 	server.Expire()
 
 	// When renewing it
-	token, err := store.Source("notes").Renew(t.Context(), old.AccessToken)
+	token, err := store.Source("notes", server.MCPURL).Renew(t.Context(), old.AccessToken)
 	// Then one refresh gives a new token, stored with the new refresh token in a 0600 file
 	if err != nil {
 		t.Fatalf("renew: %v", err)
@@ -72,7 +72,7 @@ func TestToken_RenewsAccessPastItsExpiry(t *testing.T) {
 	}
 
 	// When reading its token
-	token, err := store.Source("notes").Token(t.Context())
+	token, err := store.Source("notes", server.MCPURL).Token(t.Context())
 
 	// Then it is new access from one refresh
 	access, _ := server.Issued()
@@ -93,7 +93,7 @@ func TestRenew_TwoAtOnceMakeOneRefreshRequest(t *testing.T) {
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	for i := range tokens {
-		wg.Go(func() { tokens[i], errs[i] = store.Source("notes").Renew(t.Context(), old.AccessToken) })
+		wg.Go(func() { tokens[i], errs[i] = store.Source("notes", server.MCPURL).Renew(t.Context(), old.AccessToken) })
 	}
 	wg.Wait()
 
@@ -116,7 +116,7 @@ func TestRenew_FailsWithoutATokenWhenTheRefreshTokenIsRefused(t *testing.T) {
 	server.RefuseRefresh()
 
 	// When renewing it
-	_, err := store.Source("notes").Renew(t.Context(), old.AccessToken)
+	_, err := store.Source("notes", server.MCPURL).Renew(t.Context(), old.AccessToken)
 
 	// Then it fails naming the server, with neither token in the error, and the stored access is left
 	if err == nil {

@@ -19,11 +19,11 @@ func TestReceiveMCPSignInCode_KeepsTheCodeOfAPendingSignInForItsTaking(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, taken, err := s.TakeMCPSignInCode(t.Context(), "state-hash")
+	answer, taken, err := s.TakeMCPSignInAnswer(t.Context(), "state-hash")
 
 	// Then the code was received and is the one taken
-	if err != nil || !received || !taken || code != "the-code" {
-		t.Errorf("received %v, taken %q %v, %v; want the code received and taken", received, code, taken, err)
+	if err != nil || !received || !taken || answer.Code != "the-code" {
+		t.Errorf("received %v, taken %+v %v, %v; want the code received and taken", received, answer, taken, err)
 	}
 }
 
@@ -60,7 +60,7 @@ func TestReceiveMCPSignInCode_RefusesAnUnknownExpiredOrAnsweredSignIn(t *testing
 	}
 }
 
-func TestTakeMCPSignInCode_GivesACodeOnlyOnce(t *testing.T) {
+func TestTakeMCPSignInAnswer_GivesACodeOnlyOnce(t *testing.T) {
 	// Given a sign-in whose code was taken
 	s := openMigrated(t)
 	if err := s.AddMCPSignIn(t.Context(), "state-hash", "notes", signInNow.Add(time.Minute)); err != nil {
@@ -69,12 +69,12 @@ func TestTakeMCPSignInCode_GivesACodeOnlyOnce(t *testing.T) {
 	if _, err := s.ReceiveMCPSignInCode(t.Context(), "state-hash", "the-code", signInNow); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.TakeMCPSignInCode(t.Context(), "state-hash"); err != nil {
+	if _, _, err := s.TakeMCPSignInAnswer(t.Context(), "state-hash"); err != nil {
 		t.Fatal(err)
 	}
 
 	// When taking it again, and a code arriving again
-	_, taken, err := s.TakeMCPSignInCode(t.Context(), "state-hash")
+	_, taken, err := s.TakeMCPSignInAnswer(t.Context(), "state-hash")
 	received, receiveErr := s.ReceiveMCPSignInCode(t.Context(), "state-hash", "again", signInNow)
 
 	// Then neither is accepted
@@ -83,7 +83,7 @@ func TestTakeMCPSignInCode_GivesACodeOnlyOnce(t *testing.T) {
 	}
 }
 
-func TestTakeMCPSignInCode_GivesNothingBeforeTheCodeArrives(t *testing.T) {
+func TestTakeMCPSignInAnswer_GivesNothingBeforeTheCodeArrives(t *testing.T) {
 	// Given a pending sign-in with no code yet
 	s := openMigrated(t)
 	if err := s.AddMCPSignIn(t.Context(), "state-hash", "notes", signInNow.Add(time.Minute)); err != nil {
@@ -91,7 +91,7 @@ func TestTakeMCPSignInCode_GivesNothingBeforeTheCodeArrives(t *testing.T) {
 	}
 
 	// When taking its code
-	_, taken, err := s.TakeMCPSignInCode(t.Context(), "state-hash")
+	_, taken, err := s.TakeMCPSignInAnswer(t.Context(), "state-hash")
 
 	// Then there is none, and the sign-in still waits for one
 	if err != nil || taken {
@@ -99,5 +99,28 @@ func TestTakeMCPSignInCode_GivesNothingBeforeTheCodeArrives(t *testing.T) {
 	}
 	if ok, err := s.ReceiveMCPSignInCode(t.Context(), "state-hash", "the-code", signInNow); err != nil || !ok {
 		t.Errorf("receive after = %v, %v; want the sign-in still waiting", ok, err)
+	}
+}
+
+func TestReceiveMCPSignInRefusal_KeepsTheRefusalForItsTakingAndThenNoCode(t *testing.T) {
+	// Given a pending sign-in
+	s := openMigrated(t)
+	if err := s.AddMCPSignIn(t.Context(), "state-hash", "notes", signInNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the browser brings back a refusal, and then a code
+	refused, err := s.ReceiveMCPSignInRefusal(t.Context(), "state-hash", "access_denied", signInNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	received, receiveErr := s.ReceiveMCPSignInCode(t.Context(), "state-hash", "the-code", signInNow)
+	answer, taken, takeErr := s.TakeMCPSignInAnswer(t.Context(), "state-hash")
+
+	// Then the refusal is kept and taken, and the code is not
+	if !refused || receiveErr != nil || received || takeErr != nil || !taken ||
+		answer != (MCPSignInAnswer{Refusal: "access_denied"}) {
+		t.Errorf("refused %v, received %v (%v), taken %+v %v (%v); want only the refusal", refused, received,
+			receiveErr, answer, taken, takeErr)
 	}
 }

@@ -38,12 +38,19 @@ type Server struct {
 	CallTimeout time.Duration
 }
 
-// Access gives the bearer token of a server reached at a URL, read before each request so a renewed one is used.
+// Access gives the bearer token of a server reached at a URL, read before each request so a renewed one is used. An
+// error of either method with a SignInNeeded method that answers true says that only a sign-in ends it.
 type Access interface {
 	Token(ctx context.Context) (string, error)
 	// Renew gives new access in place of refused, the token the server refused, or the access another renewal
 	// already gave in its place.
 	Renew(ctx context.Context, refused string) (string, error)
+}
+
+// signInNeeder is an Access error that says whether only a sign-in ends it.
+type signInNeeder interface {
+	error
+	SignInNeeded() bool
 }
 
 // ErrSignInNeeded is the error of a request to a server that refused its access, which could not be renewed.

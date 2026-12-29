@@ -43,12 +43,13 @@ type SignIn struct {
 	verifier     string
 	redirectURI  string
 	resource     string
+	serverURL    string
 	reg          registration
 }
 
-// registration is a client registered at an authorization server.
+// registration is a client registered at an authorization server for a redirect address.
 type registration struct {
-	clientID, clientSecret, tokenEndpoint string
+	clientID, clientSecret, tokenEndpoint, redirectURI string
 }
 
 // AuthorizeURL is the address the person opens in a browser to sign in.
@@ -57,9 +58,10 @@ func (s *SignIn) AuthorizeURL() string { return s.authorizeURL }
 // State is the random value the browser brings back beside the code, telling this sign-in's answer from others.
 func (s *SignIn) State() string { return s.state }
 
-// Start finds the MCP server's authorization server, registers a client when Prior has none for it, and builds the
-// authorize address with a PKCE S256 challenge, a random state, the server as resource and the redirect address. It
-// refuses plain http to any host but loopback.
+// Start finds the MCP server's authorization server, registers a client when Prior has none for it and the redirect
+// address, and builds the authorize address with a PKCE S256 challenge, a random state, the server as resource, the
+// redirect address and the scope the server asks for. It refuses plain http to any host but loopback, a server whose
+// metadata names another server as its resource, and authorization server metadata of another issuer.
 func Start(ctx context.Context, r Request) (*SignIn, error) {
 	client := r.HTTP
 	if client == nil {
@@ -72,16 +74,19 @@ func Start(ctx context.Context, r Request) (*SignIn, error) {
 	if _, err := url.Parse(r.RedirectURI); err != nil || r.RedirectURI == "" {
 		return nil, errors.New("the redirect address does not parse")
 	}
-	resource, err := findResource(ctx, client, server)
+	resource, challengeScope, err := findResource(ctx, client, server)
 	if err != nil {
 		return nil, err
+	}
+	if resource.Resource != "" && !sameResource(server, resource.Resource) {
+		return nil, errors.New("the MCP server's metadata names another server as its resource")
 	}
 	meta, err := findAuthorizationServer(ctx, client, resource.AuthorizationServers)
 	if err != nil {
 		return nil, err
 	}
-	reg := registration{r.Prior.ClientID, r.Prior.ClientSecret, r.Prior.TokenEndpoint}
-	if reg.clientID == "" || reg.tokenEndpoint != meta.TokenEndpoint {
+	reg := registration{r.Prior.ClientID, r.Prior.ClientSecret, r.Prior.TokenEndpoint, r.Prior.RedirectURI}
+	if reg.clientID == "" || reg.tokenEndpoint != meta.TokenEndpoint || reg.redirectURI != r.RedirectURI {
 		if reg, err = register(ctx, client, meta, r.RedirectURI); err != nil {
 			return nil, err
 		}
@@ -104,11 +109,32 @@ func Start(ctx context.Context, r Request) (*SignIn, error) {
 	} {
 		q.Set(k, v)
 	}
+	// The MCP specification's scope selection: the 401's scope, else every scope the resource metadata lists.
+	scope := challengeScope
+	if scope == "" {
+		scope = strings.Join(resource.ScopesSupported, " ")
+	}
+	if scope != "" {
+		q.Set("scope", scope)
+	}
 	authorize.RawQuery = q.Encode()
 	return &SignIn{
 		client: client, authorizeURL: authorize.String(), state: state, verifier: verifier,
-		redirectURI: r.RedirectURI, resource: resourceID, reg: reg,
+		redirectURI: r.RedirectURI, resource: resourceID, serverURL: r.URL, reg: reg,
 	}, nil
+}
+
+// sameResource reports whether resource, the resource the server's metadata names, is server or a part of its origin
+// above it, as a resource indicator for server must be (RFC 8707, RFC 9728).
+func sameResource(server *url.URL, resource string) bool {
+	u, err := url.Parse(resource)
+	if err != nil || u.Fragment != "" || !strings.EqualFold(u.Scheme, server.Scheme) ||
+		!strings.EqualFold(u.Host, server.Host) {
+		return false
+	}
+	path := strings.TrimSuffix(u.EscapedPath(), "/")
+	serverPath := strings.TrimSuffix(server.EscapedPath(), "/")
+	return path == serverPath || strings.HasPrefix(serverPath, path+"/")
 }
 
 // Exchange swaps code for access at the token endpoint, sending the verifier. Its errors never hold the code.
@@ -119,8 +145,24 @@ func (s *SignIn) Exchange(ctx context.Context, code string) (Access, error) {
 	}
 	return requestAccess(ctx, s.client, form, "the code", Access{
 		ClientID: s.reg.clientID, ClientSecret: s.reg.clientSecret, TokenEndpoint: s.reg.tokenEndpoint,
-		Resource: s.resource,
+		Resource: s.resource, ServerURL: s.serverURL, RedirectURI: s.reg.redirectURI,
 	})
+}
+
+// refusalError is a token endpoint's answer other than 200.
+type refusalError struct {
+	what   string
+	status int
+	code   string
+}
+
+func (e *refusalError) Error() string {
+	return fmt.Sprintf("the token endpoint refused %s with status %d%s", e.what, e.status, e.code)
+}
+
+// grantRefused reports an OAuth refusal of the grant or the client (RFC 6749 §5.2), not a failure that may pass.
+func (e *refusalError) grantRefused() bool {
+	return e.status == http.StatusBadRequest || e.status == http.StatusUnauthorized
 }
 
 // requestAccess posts form to client's token endpoint, returning client with the tokens of the answer. A refresh
@@ -149,8 +191,7 @@ func requestAccess(ctx context.Context, httpClient *http.Client, form url.Values
 		return Access{}, errors.New("the token endpoint's answer could not be read")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Access{}, fmt.Errorf("the token endpoint refused %s with status %d%s", what, resp.StatusCode,
-			oauthErrorCode(body))
+		return Access{}, &refusalError{what: what, status: resp.StatusCode, code: oauthErrorCode(body)}
 	}
 	var answer struct {
 		AccessToken  string `json:"access_token"`
@@ -192,14 +233,18 @@ func oauthErrorCode(body []byte) string {
 type resourceMetadata struct {
 	Resource             string   `json:"resource"`
 	AuthorizationServers []string `json:"authorization_servers"`
+	ScopesSupported      []string `json:"scopes_supported"`
 }
 
-// findResource reads the resource metadata named by the server's 401, or else at its well-known addresses.
-func findResource(ctx context.Context, client *http.Client, server *url.URL) (resourceMetadata, error) {
+// findResource reads the resource metadata named by the server's 401, or else at its well-known addresses, and gives
+// the scope that 401 asks for.
+func findResource(ctx context.Context, client *http.Client, server *url.URL) (resourceMetadata, string, error) {
 	var candidates []string
-	if named, err := namedResourceMetadata(ctx, client, server); err != nil {
-		return resourceMetadata{}, err
-	} else if named != "" {
+	named, scope, err := challenge(ctx, client, server)
+	if err != nil {
+		return resourceMetadata{}, "", err
+	}
+	if named != "" {
 		candidates = append(candidates, named)
 	}
 	origin := server.Scheme + "://" + server.Host
@@ -211,49 +256,56 @@ func findResource(ctx context.Context, client *http.Client, server *url.URL) (re
 		var meta resourceMetadata
 		found, err := getJSON(ctx, client, "the resource metadata", candidate, &meta)
 		if err != nil {
-			return resourceMetadata{}, err
+			return resourceMetadata{}, "", err
 		}
 		if found && len(meta.AuthorizationServers) > 0 {
-			return meta, nil
+			return meta, scope, nil
 		}
 	}
-	return resourceMetadata{}, errors.New("the MCP server names no authorization server; it may need no sign-in")
+	return resourceMetadata{}, "", errors.New("the MCP server names no authorization server; it may need no sign-in")
 }
 
-var resourceMetadataParam = regexp.MustCompile(`resource_metadata="([^"]*)"`)
+var (
+	resourceMetadataParam = regexp.MustCompile(`resource_metadata="([^"]*)"`)
+	scopeParam            = regexp.MustCompile(`(?:^|[\s,])scope="([^"]*)"`)
+)
 
-// namedResourceMetadata is the resource_metadata of the WWW-Authenticate of the server's 401 to an initialize, or ""
-// when it answers otherwise.
-func namedResourceMetadata(ctx context.Context, client *http.Client, server *url.URL) (string, error) {
+// challenge is the resource_metadata and the scope of the WWW-Authenticate of the server's 401 to an initialize, ""
+// for each it lacks or when the server answers otherwise.
+func challenge(ctx context.Context, client *http.Client, server *url.URL) (metadata, scope string, err error) {
 	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",` +
 		`"capabilities":{},"clientInfo":{"name":"schematicx","version":"1"}}}`)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.String(), bytes.NewReader(body))
 	if err != nil {
-		return "", errors.New("the request to the MCP server could not be made")
+		return "", "", errors.New("the request to the MCP server could not be made")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("the MCP server could not be reached")
+		return "", "", errors.New("the MCP server could not be reached")
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		return "", nil
+		return "", "", nil
 	}
 	for _, h := range resp.Header.Values("WWW-Authenticate") {
-		if m := resourceMetadataParam.FindStringSubmatch(h); m != nil {
+		if m := scopeParam.FindStringSubmatch(h); m != nil && scope == "" {
+			scope = m[1]
+		}
+		if m := resourceMetadataParam.FindStringSubmatch(h); m != nil && metadata == "" {
 			if _, err := checkURL("the resource metadata address", m[1]); err != nil {
-				return "", err
+				return "", "", err
 			}
-			return m[1], nil
+			metadata = m[1]
 		}
 	}
-	return "", nil
+	return metadata, scope, nil
 }
 
 // serverMetadata is an authorization server's metadata (RFC 8414).
 type serverMetadata struct {
+	Issuer                        string   `json:"issuer"`
 	AuthorizationEndpoint         string   `json:"authorization_endpoint"`
 	TokenEndpoint                 string   `json:"token_endpoint"`
 	RegistrationEndpoint          string   `json:"registration_endpoint"`
@@ -261,7 +313,7 @@ type serverMetadata struct {
 }
 
 // findAuthorizationServer reads the metadata of the first of issuers, at the addresses RFC 8414 and OpenID Connect
-// give it.
+// give it, refusing metadata whose issuer is not that one (RFC 8414 §3.3).
 func findAuthorizationServer(ctx context.Context, client *http.Client, issuers []string) (serverMetadata, error) {
 	issuer, err := checkURL("the authorization server's address", issuers[0])
 	if err != nil {
@@ -284,6 +336,9 @@ func findAuthorizationServer(ctx context.Context, client *http.Client, issuers [
 		}
 		if !found {
 			continue
+		}
+		if meta.Issuer != issuers[0] {
+			return serverMetadata{}, errors.New("the authorization server's metadata names another issuer, or none")
 		}
 		if !slices.Contains(meta.CodeChallengeMethodsSupported, "S256") {
 			return serverMetadata{}, errors.New("the authorization server does not say it supports PKCE S256")
@@ -341,7 +396,7 @@ func register(ctx context.Context, client *http.Client, meta serverMetadata, red
 	if err := json.Unmarshal(answer, &registered); err != nil || registered.ClientID == "" {
 		return registration{}, errors.New("the registration endpoint answered without a client id")
 	}
-	return registration{registered.ClientID, registered.ClientSecret, meta.TokenEndpoint}, nil
+	return registration{registered.ClientID, registered.ClientSecret, meta.TokenEndpoint, redirectURI}, nil
 }
 
 // getJSON reads the JSON at raw into into, reporting false when there is none there.

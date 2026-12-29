@@ -451,6 +451,28 @@ func TestMCPConnect_ExitsNonZeroWithoutTheCodeWhenTheTokenEndpointRefusesIt(t *t
 	assertNoAccessFile(t, f.home)
 }
 
+func TestMCPConnect_ExitsNonZeroAtOnceWhenTheSignInIsDeclinedInTheBrowser(t *testing.T) {
+	// Given a running engine with the MCP server notes, and sign-ins that wait a minute
+	f := connectHome(t)
+	fastSignIn(t, time.Minute)
+
+	// When the browser comes back to the engine with the sign-in's state and access_denied in place of a code
+	c := startConnect(t, f.home)
+	u, err := url.Parse(f.oauth.Approve(t, c.authorizeURL(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.RawQuery = url.Values{"state": {u.Query().Get("state")}, "error": {"access_denied"}}.Encode()
+	httpGet(t, u.String())
+	code := c.wait(t)
+
+	// Then connect exits 1 naming the refusal, long before the sign-in runs out, and no access is stored
+	if code != 1 || !strings.Contains(c.stderr.String(), "access_denied") {
+		t.Errorf("connect = %d, stderr %q; want 1 naming access_denied", code, c.stderr.String())
+	}
+	assertNoAccessFile(t, f.home)
+}
+
 func TestMCPConnect_IgnoresACallbackWithAnotherStateAndRunsOut(t *testing.T) {
 	// Given a running engine with the MCP server notes, and sign-ins that run out after a second
 	f := connectHome(t)

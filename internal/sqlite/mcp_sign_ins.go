@@ -32,17 +32,36 @@ func (s *Store) ReceiveMCPSignInCode(ctx context.Context, stateHash, code string
 	return n == 1, nil
 }
 
-// TakeMCPSignInCode removes the sign-in of stateHash once its code has arrived and gives the code, so a code is taken
-// once; false when no code has arrived for it.
-func (s *Store) TakeMCPSignInCode(ctx context.Context, stateHash string) (string, bool, error) {
-	code, err := New(s.writer).TakeMCPSignInCode(ctx, stateHash)
+// ReceiveMCPSignInRefusal keeps refusal, the OAuth error code the browser brought back in place of a code, for the
+// sign-in of stateHash when it has not run out at now and has no answer yet, and reports whether it did.
+func (s *Store) ReceiveMCPSignInRefusal(ctx context.Context, stateHash, refusal string, now time.Time) (bool, error) {
+	n, err := New(s.writer).ReceiveMCPSignInRefusal(ctx, ReceiveMCPSignInRefusalParams{
+		Refusal: sql.NullString{String: refusal, Valid: true}, StateSha256: stateHash,
+		ExpiresAt: now.UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return false, fmt.Errorf("receive mcp sign-in refusal: %w", err)
+	}
+	return n == 1, nil
+}
+
+// MCPSignInAnswer is what the browser brought back for a sign-in: its code, or the error code of its refusal.
+type MCPSignInAnswer struct {
+	Code    string
+	Refusal string
+}
+
+// TakeMCPSignInAnswer removes the sign-in of stateHash once its code or refusal has arrived and gives it, so an answer
+// is taken once; false when none has arrived for it.
+func (s *Store) TakeMCPSignInAnswer(ctx context.Context, stateHash string) (MCPSignInAnswer, bool, error) {
+	row, err := New(s.writer).TakeMCPSignInAnswer(ctx, stateHash)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return MCPSignInAnswer{}, false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("take mcp sign-in code: %w", err)
+		return MCPSignInAnswer{}, false, fmt.Errorf("take mcp sign-in answer: %w", err)
 	}
-	return code.String, true, nil
+	return MCPSignInAnswer{Code: row.Code.String, Refusal: row.Refusal.String}, true, nil
 }
 
 // DeleteMCPSignIn removes the sign-in of stateHash, so no code arriving later is kept for it.

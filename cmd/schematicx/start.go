@@ -304,8 +304,8 @@ func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (a
 		if s.URL == "" || s.TokenEnv != "" {
 			continue
 		}
-		if _, err := t.access.Load(s.Name); err == nil {
-			servers[i].Access = t.access.Source(s.Name)
+		if _, err := t.access.LoadFor(s.Name, s.URL); err == nil {
+			servers[i].Access = t.access.Source(s.Name, s.URL)
 		} else if !errors.Is(err, mcpauth.ErrNotSignedIn) {
 			return nil, err
 		}

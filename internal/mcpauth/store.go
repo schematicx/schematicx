@@ -25,6 +25,10 @@ type Access struct {
 	TokenEndpoint string    `json:"token_endpoint"`
 	// Resource is the MCP server the access is for, sent again when it is renewed.
 	Resource string `json:"resource,omitempty"`
+	// ServerURL is the address of the MCP server signed in to; the access is given to no other address.
+	ServerURL string `json:"server_url"`
+	// RedirectURI is the address ClientID was registered to send the browser back to.
+	RedirectURI string `json:"redirect_uri,omitempty"`
 }
 
 // String names the client only, so printing access in a log or an error shows no secret.
@@ -33,8 +37,26 @@ func (a Access) String() string {
 		a.Expiry.Format(time.RFC3339))
 }
 
-// ErrNotSignedIn is the error of a server that has no stored access; it is also fs.ErrNotExist.
-var ErrNotSignedIn = fmt.Errorf("not signed in: %w", fs.ErrNotExist)
+// signInError is an error that only a sign-in through the browser ends. SignInNeeded tells it apart from a failure
+// that may pass, such as a token endpoint that cannot be reached, without this package being imported.
+type signInError struct {
+	msg string
+	err error
+}
+
+func (e *signInError) Error() string { return e.msg }
+
+func (e *signInError) Unwrap() error { return e.err }
+
+// SignInNeeded reports that only a sign-in ends the error.
+func (e *signInError) SignInNeeded() bool { return true }
+
+// ErrNotSignedIn is the error of a server that has no stored access, or access signed in to at another address; it is
+// also fs.ErrNotExist.
+var ErrNotSignedIn error = &signInError{msg: "not signed in", err: fs.ErrNotExist}
+
+// ErrRenewalRefused is the error of access the token endpoint refused to renew, or that holds no refresh token.
+var ErrRenewalRefused error = &signInError{msg: "the access cannot be renewed"}
 
 // Store keeps each server's access as one file in a folder of the home only its owner opens.
 type Store struct {
@@ -102,6 +124,34 @@ func (s Store) save(server string, a Access) error {
 	return nil
 }
 
+// LoadFor reads server's access for the MCP server at url, or an error that is ErrNotSignedIn when it has none or its
+// access was signed in to at another address.
+func (s Store) LoadFor(server, url string) (Access, error) {
+	a, err := s.Load(server)
+	if err != nil {
+		return Access{}, err
+	}
+	if a.ServerURL != url {
+		return Access{}, fmt.Errorf("mcp server %s: %w at its address: its access was signed in to at another; "+
+			"run `schematicx mcp connect %s`", server, ErrNotSignedIn, server)
+	}
+	return a, nil
+}
+
+// Remove deletes server's access; a server without access is no error.
+func (s Store) Remove(server string) error {
+	return s.locked(server, func() error {
+		path, err := s.path(server)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove the access of mcp server %s: %w", server, err)
+		}
+		return nil
+	})
+}
+
 // Load reads server's access, or an error that is ErrNotSignedIn when it has none.
 func (s Store) Load(server string) (Access, error) {
 	path, err := s.path(server)
@@ -127,19 +177,22 @@ func (s Store) Load(server string) (Access, error) {
 type Source struct {
 	store  Store
 	server string
+	url    string
 	client *http.Client
 }
 
-// Source gives server's access token, read from its file each time, so access stored later is used.
-func (s Store) Source(server string) Source {
+// Source gives server's access token for the MCP server at url, read from its file each time, so access stored later
+// is used; access signed in to at another address is never given.
+func (s Store) Source(server, url string) Source {
 	return Source{
-		store: s, server: server, client: &http.Client{CheckRedirect: refuseRedirect, Timeout: 30 * time.Second},
+		store: s, server: server, url: url,
+		client: &http.Client{CheckRedirect: refuseRedirect, Timeout: 30 * time.Second},
 	}
 }
 
 // Token is the server's stored access token, renewed first when it is past its expiry.
 func (s Source) Token(ctx context.Context) (string, error) {
-	a, err := s.store.Load(s.server)
+	a, err := s.store.LoadFor(s.server, s.url)
 	if err != nil {
 		return "", err
 	}
@@ -158,7 +211,7 @@ func (s Source) Token(ctx context.Context) (string, error) {
 func (s Source) Renew(ctx context.Context, refused string) (string, error) {
 	var token string
 	err := s.store.locked(s.server, func() error {
-		a, err := s.store.Load(s.server)
+		a, err := s.store.LoadFor(s.server, s.url)
 		if err != nil {
 			return err
 		}
@@ -181,7 +234,7 @@ func (s Source) Renew(ctx context.Context, refused string) (string, error) {
 
 func (s Source) refresh(ctx context.Context, a Access) (Access, error) {
 	if a.RefreshToken == "" {
-		return Access{}, errors.New("the stored access has no refresh token")
+		return Access{}, fmt.Errorf("%w: the stored access has no refresh token", ErrRenewalRefused)
 	}
 	if _, err := checkURL("the token endpoint", a.TokenEndpoint); err != nil {
 		return Access{}, err
@@ -190,7 +243,11 @@ func (s Source) refresh(ctx context.Context, a Access) (Access, error) {
 	if a.Resource != "" {
 		form.Set("resource", a.Resource)
 	}
-	return requestAccess(ctx, s.client, form, "the refresh token", a)
+	renewed, err := requestAccess(ctx, s.client, form, "the refresh token", a)
+	if refused, ok := errors.AsType[*refusalError](err); ok && refused.grantRefused() {
+		return Access{}, fmt.Errorf("%w: %w", ErrRenewalRefused, err)
+	}
+	return renewed, err
 }
 
 func (a Access) expired(now time.Time) bool {

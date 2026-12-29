@@ -36,7 +36,7 @@ func (q *Queries) DeleteMCPSignIn(ctx context.Context, stateSha256 string) error
 
 const receiveMCPSignInCode = `-- name: ReceiveMCPSignInCode :execrows
 UPDATE mcp_sign_ins SET code = ?
-WHERE state_sha256 = ? AND code IS NULL AND expires_at > ?
+WHERE state_sha256 = ? AND code IS NULL AND refusal IS NULL AND expires_at > ?
 `
 
 type ReceiveMCPSignInCodeParams struct {
@@ -53,13 +53,38 @@ func (q *Queries) ReceiveMCPSignInCode(ctx context.Context, arg ReceiveMCPSignIn
 	return result.RowsAffected()
 }
 
-const takeMCPSignInCode = `-- name: TakeMCPSignInCode :one
-DELETE FROM mcp_sign_ins WHERE state_sha256 = ? AND code IS NOT NULL RETURNING code
+const receiveMCPSignInRefusal = `-- name: ReceiveMCPSignInRefusal :execrows
+UPDATE mcp_sign_ins SET refusal = ?
+WHERE state_sha256 = ? AND code IS NULL AND refusal IS NULL AND expires_at > ?
 `
 
-func (q *Queries) TakeMCPSignInCode(ctx context.Context, stateSha256 string) (sql.NullString, error) {
-	row := q.db.QueryRowContext(ctx, takeMCPSignInCode, stateSha256)
-	var code sql.NullString
-	err := row.Scan(&code)
-	return code, err
+type ReceiveMCPSignInRefusalParams struct {
+	Refusal     sql.NullString
+	StateSha256 string
+	ExpiresAt   string
+}
+
+func (q *Queries) ReceiveMCPSignInRefusal(ctx context.Context, arg ReceiveMCPSignInRefusalParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, receiveMCPSignInRefusal, arg.Refusal, arg.StateSha256, arg.ExpiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const takeMCPSignInAnswer = `-- name: TakeMCPSignInAnswer :one
+DELETE FROM mcp_sign_ins WHERE state_sha256 = ? AND (code IS NOT NULL OR refusal IS NOT NULL)
+RETURNING code, refusal
+`
+
+type TakeMCPSignInAnswerRow struct {
+	Code    sql.NullString
+	Refusal sql.NullString
+}
+
+func (q *Queries) TakeMCPSignInAnswer(ctx context.Context, stateSha256 string) (TakeMCPSignInAnswerRow, error) {
+	row := q.db.QueryRowContext(ctx, takeMCPSignInAnswer, stateSha256)
+	var i TakeMCPSignInAnswerRow
+	err := row.Scan(&i.Code, &i.Refusal)
+	return i, err
 }

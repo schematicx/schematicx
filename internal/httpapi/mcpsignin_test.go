@@ -31,11 +31,11 @@ func callback(t *testing.T, f fixture, state, code string) int {
 // takenCode is the code stored for signInState, "" when none is.
 func takenCode(t *testing.T, f fixture) string {
 	t.Helper()
-	code, _, err := f.store.TakeMCPSignInCode(t.Context(), access.Hash(signInState))
+	answer, _, err := f.store.TakeMCPSignInAnswer(t.Context(), access.Hash(signInState))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return code
+	return answer.Code
 }
 
 func TestMCPSignInCallback_KeepsTheCodeOfAPendingSignInAndSaysToGoBackToTheTerminal(t *testing.T) {
@@ -106,12 +106,29 @@ func TestMCPSignInCallback_RefusesAStateUsedBefore(t *testing.T) {
 	}
 }
 
-func TestMCPSignInCallback_RefusesAnAnswerWithoutACode(t *testing.T) {
+func TestMCPSignInCallback_KeepsARefusalOfThePendingSignIn(t *testing.T) {
 	// Given a pending sign-in
 	f := pendingSignIn(t)
 
-	// When the browser comes back with its state and an error instead of a code
+	// When the browser comes back with its state and the error access_denied instead of a code
 	status, _ := get(t, f, "/mcp-sign-in/callback?state="+signInState+"&error=access_denied")
+
+	// Then the refusal is kept for the sign-in, which takes no code after it
+	answer, taken, err := f.store.TakeMCPSignInAnswer(t.Context(), access.Hash(signInState))
+	if err != nil || !taken || answer.Refusal != "access_denied" {
+		t.Errorf("answer = %+v, %v, %v; want the refusal access_denied", answer, taken, err)
+	}
+	if status != http.StatusOK {
+		t.Errorf("callback = %d, want 200", status)
+	}
+}
+
+func TestMCPSignInCallback_RefusesAnAnswerWithNeitherCodeNorError(t *testing.T) {
+	// Given a pending sign-in
+	f := pendingSignIn(t)
+
+	// When the browser comes back with its state alone
+	status, _ := get(t, f, "/mcp-sign-in/callback?state="+signInState)
 
 	// Then it answers 400, and the sign-in still waits for a code
 	if status != http.StatusBadRequest {

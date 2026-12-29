@@ -644,6 +644,32 @@ func (a *renewingAccess) Renew(context.Context, string) (string, error) {
 	return a.token, nil
 }
 
+// refusedRenewal is the error of a renewal that only a sign-in ends.
+type refusedRenewal struct{}
+
+func (refusedRenewal) Error() string { return "the token endpoint refused the refresh token" }
+
+func (refusedRenewal) SignInNeeded() bool { return true }
+
+func TestHTTP_ARenewalThatFailsForAWhileNeedsNoSignIn(t *testing.T) {
+	// Given a client connected with access tok-1, whose token endpoint cannot be reached, to a server that then refuses
+	// tok-1
+	s := &httpServer{token: "tok-1"}
+	server := startHTTPServer(t, s, "echo")
+	server.TokenEnv = ""
+	server.Access = &renewingAccess{token: "tok-1", fail: errors.New("the token endpoint could not be reached")}
+	client := connect(t, discard(), server)
+	s.accept("tok-2")
+
+	// When calling echo
+	_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`))
+
+	// Then the call fails, but not as ErrSignInNeeded
+	if err == nil || errors.Is(err, mcpclient.ErrSignInNeeded) {
+		t.Errorf("call error = %v, want an error that is not ErrSignInNeeded", err)
+	}
+}
+
 func TestHTTP_RenewsAccessTheServerRefusesAndSendsTheCallAgain(t *testing.T) {
 	// Given a client connected with access tok-1 to a server that, after one call of echo, takes only tok-2
 	s := &httpServer{token: "tok-1"}
@@ -685,7 +711,7 @@ func TestHTTP_FailsWithErrSignInNeededWhenTheRenewalFails(t *testing.T) {
 	s := &httpServer{token: "tok-1"}
 	server := startHTTPServer(t, s, "echo")
 	server.TokenEnv = ""
-	server.Access = &renewingAccess{token: "tok-1", fail: errors.New("the token endpoint refused the refresh token")}
+	server.Access = &renewingAccess{token: "tok-1", fail: refusedRenewal{}}
 	client := connect(t, discard(), server)
 	s.accept("tok-2")
 

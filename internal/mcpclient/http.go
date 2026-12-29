@@ -274,12 +274,16 @@ func (r *remote) bearer(ctx context.Context) (string, error) {
 	return token, nil
 }
 
-// accessError is err of the access source, which is ErrSignInNeeded unless ctx ended.
+// accessError is err of the access source: ErrSignInNeeded when err says only a sign-in ends it, else err itself, as a
+// token endpoint that cannot be reached may answer again.
 func (r *remote) accessError(what string, ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("server %q: %s: %w", r.name, what, context.Cause(ctx))
 	}
-	return r.signInNeeded(fmt.Errorf("server %q: %s: %w: %w", r.name, what, ErrSignInNeeded, err))
+	if needed, ok := errors.AsType[signInNeeder](err); ok && needed.SignInNeeded() {
+		return r.signInNeeded(fmt.Errorf("server %q: %s: %w: %w", r.name, what, ErrSignInNeeded, err))
+	}
+	return fmt.Errorf("server %q: %s: %w", r.name, what, err)
 }
 
 // signInNeeded is err as the SignInNeededError of r's server.
