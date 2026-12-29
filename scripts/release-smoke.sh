@@ -30,13 +30,13 @@ bin=$tmp/unpacked/schematicx
 "$bin" version
 
 # init takes the working directory as the repo; --yes asks nothing.
-(cd "$tmp/repo" && "$bin" init --yes --example minimal --github "$github" --home "$tmp/home")
+(cd "$tmp/repo" && "$bin" init --yes --example minimal --github "$github" --home "$tmp/sxhome")
 # Port 0 takes any free port, so a busy default port can't fail the test; start prints the one it got.
-sed 's/^listen:.*/listen: 127.0.0.1:0/' "$tmp/home/config.yaml" >"$tmp/config.yaml"
-mv "$tmp/config.yaml" "$tmp/home/config.yaml"
-grep -q '^listen: 127.0.0.1:0$' "$tmp/home/config.yaml"
+sed 's/^listen:.*/listen: 127.0.0.1:0/' "$tmp/sxhome/config.yaml" >"$tmp/config.yaml"
+mv "$tmp/config.yaml" "$tmp/sxhome/config.yaml"
+grep -q '^listen: 127.0.0.1:0$' "$tmp/sxhome/config.yaml"
 
-"$bin" start --home "$tmp/home" >"$tmp/start.out" 2>"$tmp/start.err" &
+"$bin" start --home "$tmp/sxhome" >"$tmp/start.out" 2>"$tmp/start.err" &
 pid=$!
 
 address=
