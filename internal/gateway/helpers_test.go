@@ -183,10 +183,10 @@ func handIn(t *testing.T, g *gateway.Copies, clone, url string, run int64, commi
 	}
 }
 
-// newServer serves g's handler and returns its URL.
+// newServer serves g behind a gateway server and returns the URL its copies are served at.
 func newServer(t *testing.T, g *gateway.Copies) string {
 	t.Helper()
-	server := httptest.NewServer(g.Handler())
+	server := httptest.NewServer(gateway.ServerOf(g))
 	t.Cleanup(server.Close)
-	return server.URL
+	return server.URL + strings.TrimSuffix(gateway.GitPrefix, "/")
 }

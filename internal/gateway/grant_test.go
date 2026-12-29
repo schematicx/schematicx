@@ -61,12 +61,12 @@ func countedGateway(t *testing.T, clock *fakeClock) (*gateway.Copies, *atomic.In
 func fetchStart(t *testing.T, g *gateway.Copies, name, authorization string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/"+name+".git/info/refs?service=git-upload-pack", nil)
+		"http://localhost"+gateway.GitPrefix+name+".git/info/refs?service=git-upload-pack", nil)
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}
 	rec := httptest.NewRecorder()
-	g.Handler().ServeHTTP(rec, req)
+	gateway.ServerOf(g).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -90,7 +90,7 @@ func TestHandler_RefusesAFetchWithoutAGrantedRunsKey(t *testing.T) {
 				grantRun(t, g, 1)
 				return ""
 			},
-			reason: "needs the run's id and key",
+			reason: "refused the key: no key",
 		},
 		{
 			name: "with another run's key",
@@ -99,7 +99,7 @@ func TestHandler_RefusesAFetchWithoutAGrantedRunsKey(t *testing.T) {
 				grantRun(t, g, 2)
 				return basic("1", g.RunKey(2))
 			},
-			reason: "the run's key is wrong",
+			reason: "refused the key: wrong key",
 		},
 		{
 			name: "of another repo than the run's",
@@ -170,13 +170,13 @@ func TestHandler_RefusesAPackRequestWithoutAGrantedRunsKey(t *testing.T) {
 	if err := g.EndRun(t.Context(), 1); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/"+repo+".git/git-upload-pack",
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+gateway.GitPrefix+repo+".git/git-upload-pack",
 		strings.NewReader("0000"))
 	req.Header.Set("Authorization", g.RunAuthorization(1))
 	rec := httptest.NewRecorder()
 
 	// When a runner asks for a pack with run 1's key
-	g.Handler().ServeHTTP(rec, req)
+	gateway.ServerOf(g).ServeHTTP(rec, req)
 
 	// Then it is answered 403
 	if rec.Code != http.StatusForbidden {

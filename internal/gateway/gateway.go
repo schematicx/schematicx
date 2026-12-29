@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -23,13 +24,14 @@ import (
 )
 
 // Server answers the gateway's actions under /gateway/v1/ by calling GitHub with its client, or with the client of the
-// identity a request names, for requests that carry its key as a bearer token.
+// identity a request names, and its copies under GitPrefix, each to the callers its entry in endpoints lets in.
 type Server struct {
 	github     *github.Client
 	identities map[string]*github.Client
 	key        string
 	logger     *slog.Logger
 	mux        *http.ServeMux
+	routes     routes
 	copies     *Copies
 }
 
@@ -122,66 +124,24 @@ func NewServer(gh *github.Client, logger *slog.Logger) (*Server, error) {
 
 // newServer returns a gateway calling GitHub with gh, and with identities[name] for a request naming identity name.
 func newServer(gh *github.Client, identities map[string]*github.Client, logger *slog.Logger) (*Server, error) {
+	return newServerOf(gh, identities, logger, (*Server).endpoints)
+}
+
+// newServerOf is newServer answering the endpoints list gives, or an error when one does not say who may use it.
+func newServerOf(gh *github.Client, identities map[string]*github.Client, logger *slog.Logger,
+	list func(*Server) []endpoint,
+) (*Server, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return nil, fmt.Errorf("make the gateway's key: %w", err)
 	}
-	s := &Server{
-		github: gh, identities: identities, key: base64.RawURLEncoding.EncodeToString(b), logger: logger,
-		mux: http.NewServeMux(),
+	s := &Server{github: gh, identities: identities, key: base64.RawURLEncoding.EncodeToString(b), logger: logger}
+	mux, routes, err := s.serveEndpoints(list(s))
+	if err != nil {
+		return nil, err
 	}
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}", s.pullRequest)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls", s.listOpenPullRequests)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/pulls", s.openPullRequest)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/checks", s.checks)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/default-branch", s.defaultBranch)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/branch-pull", s.findPullRequest)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/file", s.fileAt)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/compare", s.compareDiff)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/commits/{sha}/tree", s.commitTree)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/review-threads", s.reviewThreads)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.reviews)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/pulls/{number}/reviews", s.createReview)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/pulls/{number}/files", s.pullRequestFiles)
-	s.handle("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/merge", s.mergePullRequest)
-	s.handle("PUT /gateway/v1/repos/{owner}/{repo}/pulls/{number}/update-branch", s.updatePullRequestBranch)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/comments", s.createComment)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/open-issues", s.listOpenIssues)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues", s.listIssues)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues", s.createIssue)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}", s.issue)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/label-adders", s.labelAdders)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels", s.addLabels)
-	s.handle("DELETE /gateway/v1/repos/{owner}/{repo}/issues/{number}/labels/{label}", s.removeLabel)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.listSubIssues)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/sub-issues", s.addSubIssue)
-	s.handle("GET /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.listBlockedBy)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/blocked-by", s.addBlockedBy)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/close", s.closeIssue)
-	s.handle("POST /gateway/v1/repos/{owner}/{repo}/issues/{number}/reopen", s.reopenIssue)
-	s.handle("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
-	s.handle("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
-	s.handle("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
-	s.handle("PUT /gateway/v1/runs/{run}/grant", s.grantRun)
-	s.handle("DELETE /gateway/v1/runs/{run}/grant", s.endRun)
-	s.handle("GET /gateway/v1/login", s.login)
-	s.handle("POST /gateway/v1/login/current", s.currentLogin)
-	s.handle("GET /gateway/v1/login/identity", s.identityLogin)
-	s.handle("GET /gateway/v1/login/kept-identity", s.keptIdentityLogin)
+	s.mux, s.routes = mux, routes
 	return s, nil
-}
-
-// handle serves pattern with h, after answering 400 to a request whose owner or repo is no GitHub name: the github
-// package puts both into its URLs as they are, so a "?" or "/" in one would reach another endpoint.
-func (s *Server) handle(pattern string, h http.HandlerFunc) {
-	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(pattern, "{owner}") && (!isGitHubName(r.PathValue("owner")) ||
-			!isGitHubName(r.PathValue("repo"))) {
-			s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the repository is not a GitHub owner/repo"})
-			return
-		}
-		h(w, r)
-	})
 }
 
 // isGitHubName reports whether segment can be a GitHub owner or repository name: letters, digits, "-", "_" and ".",
@@ -213,8 +173,9 @@ const GitPrefix = "/git/"
 // Copies are s's copies of the repos.
 func (s *Server) Copies() *Copies { return s.copies }
 
-// ServeHTTP answers 421 to a request whose Host is not localhost or a loopback address, serves the copies under
-// GitPrefix, and answers 401 to any other request without s's key before anything reaches GitHub.
+// ServeHTTP answers 421 to a request whose Host is not localhost or a loopback address, and refuses a request without
+// a key of a caller its endpoint lets in before anything reaches GitHub or a copy: 401 under /gateway/v1/, 403 under
+// GitPrefix, where git would otherwise ask for a password.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A web page that rebinds its own name to this machine would otherwise read the repos through it.
 	if !isLoopbackHost(r.Host) {
@@ -222,22 +183,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the gateway answers only requests to localhost or a loopback address", http.StatusMisdirectedRequest)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, GitPrefix) {
-		if s.copies == nil {
-			http.NotFound(w, r)
+	c, reason := s.callerOf(r)
+	e, found := s.routes.route(s.mux, r)
+	switch {
+	case reason != "":
+	case !found:
+		http.NotFound(w, r)
+		return
+	case !e.who.allows(c.who):
+		reason = "a key of a caller the endpoint does not let in"
+	}
+	if reason != "" {
+		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path, "reason", reason)
+		if strings.HasPrefix(r.URL.Path, GitPrefix) {
+			http.Error(w, "the gateway refused the key: "+reason, http.StatusForbidden)
 			return
 		}
-		http.StripPrefix(strings.TrimSuffix(GitPrefix, "/"), s.copies.Handler()).ServeHTTP(w, r)
+		s.writeError(w, errorWire{Kind: kindKeyRefused, Message: "the gateway's key is missing or wrong"})
 		return
 	}
-	given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
-		reason := "wrong key"
-		if !ok {
-			reason = "no key"
-		}
-		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path, "reason", reason)
-		s.writeError(w, errorWire{Kind: kindKeyRefused, Message: "the gateway's key is missing or wrong"})
+	s.serveLetIn(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
+}
+
+// serveLetIn serves r, whose caller ServeHTTP let in, under the exchange timeout and as the identity r names.
+func (s *Server) serveLetIn(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, GitPrefix) {
+		s.mux.ServeHTTP(w, r)
 		return
 	}
 	if given := r.Header.Get(exchangeTimeoutHeader); given != "" {
@@ -259,6 +230,61 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), identityClientKey{}, client))
 	}
 	s.mux.ServeHTTP(w, r)
+}
+
+// caller is who sent a request, and for a run its id.
+type caller struct {
+	who   who
+	runID int64
+}
+
+type callerKey struct{}
+
+// callerOf is the caller whose key r carries, or why it carries none that is right: the gateway's key as a bearer
+// token, a run's id and RunKey in RunHeader and RunKeyHeader or as Basic authorization, or RunnerAuthorization.
+func (s *Server) callerOf(r *http.Request) (caller, string) {
+	if given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		if subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
+			return caller{}, "wrong key"
+		}
+		return caller{who: byEngine}, ""
+	}
+	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
+	if user, password, ok := r.BasicAuth(); ok && id == "" {
+		id, key = user, password
+	}
+	if id == "" && key == "" {
+		return caller{}, "no key"
+	}
+	if s.copies == nil {
+		return caller{}, "wrong key"
+	}
+	if id == runnerUser {
+		if !hmac.Equal([]byte(key), []byte(s.copies.runnerKey())) {
+			return caller{}, "wrong key"
+		}
+		return caller{who: byRunner}, ""
+	}
+	runID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || runID <= 0 || !hmac.Equal([]byte(key), []byte(s.copies.RunKey(runID))) {
+		return caller{}, "wrong key"
+	}
+	return caller{who: byRun, runID: runID}, ""
+}
+
+// callerOfContext is the caller ServeHTTP let in, or false outside it.
+func callerOfContext(r *http.Request) (caller, bool) {
+	c, ok := r.Context().Value(callerKey{}).(caller)
+	return c, ok
+}
+
+// serveCopies serves the copies under GitPrefix.
+func (s *Server) serveCopies(w http.ResponseWriter, r *http.Request) {
+	if s.copies == nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.StripPrefix(strings.TrimSuffix(GitPrefix, "/"), s.copies.handler()).ServeHTTP(w, r)
 }
 
 func repoOf(r *http.Request) string {
