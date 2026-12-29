@@ -132,7 +132,7 @@ func hideInJSON(raw json.RawMessage, values []string, blocks bool) json.RawMessa
 				continue
 			}
 			delete(block, "type")
-			hidden := h.hide(block, blockFields).(map[string]any)
+			hidden := h.hideObject(block, blockFields)
 			hidden["type"] = kind
 			list[i] = hidden
 		}
@@ -167,16 +167,20 @@ func (h *hider) hide(v any, keep []string) any {
 			v[i] = h.hide(item, keep)
 		}
 	case map[string]any:
-		hidden := make(map[string]any, len(v))
-		for key, item := range v {
-			if !slices.Contains(keep, key) {
-				key = h.hideString(key)
-			}
-			hidden[key] = h.hide(item, keep)
-		}
-		return hidden
+		return h.hideObject(v, keep)
 	}
 	return v
+}
+
+func (h *hider) hideObject(object map[string]any, keep []string) map[string]any {
+	hidden := make(map[string]any, len(object))
+	for key, item := range object {
+		if !slices.Contains(keep, key) {
+			key = h.hideString(key)
+		}
+		hidden[key] = h.hide(item, keep)
+	}
+	return hidden
 }
 
 func (h *hider) hideString(s string) string {
