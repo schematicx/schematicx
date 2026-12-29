@@ -27,6 +27,11 @@ Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
 `init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
 `start` prints the address it serves; open it in a browser. `./schematicx` with no command prints the full help.
 
+## Sandbox
+
+Agents run commands on their own, with your access to your machine. [docs/sandbox.md](docs/sandbox.md) shows how to
+run Schematicx in a sandbox, with Docker Sandboxes (`sbx`) or another tool.
+
 ## Definitions
 
 A definition is a folder of plain files describing the factories, their stations and where work goes next; the format
@@ -88,6 +93,7 @@ The tools, the access levels and what each override checks are in [docs/factory-
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
 - [docs/factory-mcp.md](docs/factory-mcp.md): the factory's MCP endpoint, signing in, its tools and what each
   override checks.
+- [docs/sandbox.md](docs/sandbox.md): running Schematicx without a sandbox, in one made with `sbx`, or in another tool's.
 - [docs/providers/](docs/providers/): how to install and sign in to each provider's CLI, and the provider's terms.
 
 ## Licence
