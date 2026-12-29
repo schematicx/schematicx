@@ -83,9 +83,14 @@ type fixedToken string
 
 func (t fixedToken) Token(context.Context) (string, error) { return string(t), nil }
 
-func (fixedToken) Renew(context.Context, string) (string, error) {
-	return "", errors.New("the refresh token was refused")
-}
+func (fixedToken) Renew(context.Context, string) (string, error) { return "", refusedRenewal{} }
+
+// refusedRenewal is the error of a renewal that only a sign-in ends, as mcpauth gives it.
+type refusedRenewal struct{}
+
+func (refusedRenewal) Error() string { return "the refresh token was refused" }
+
+func (refusedRenewal) SignInNeeded() bool { return true }
 
 // signInConnector connects with mcpclient as cmd/schematicx does, giving a URL server without a token variable its
 // stored access when it has some.
@@ -292,7 +297,7 @@ func TestCheckWaits_ARestartedEngineKeepsTheSignInWaitAndEndsItOnceSignedIn(t *t
 	}
 }
 
-func TestRunOnce_GivesTheCommandThatSignsInWhenTheServerRefusesTheAccessMidRun(t *testing.T) {
+func TestRunOnce_HoldsTheWorkItemForASignInWhenTheServerRefusesTheAccessMidRun(t *testing.T) {
 	t.Parallel()
 
 	// Given sentry's access stored, and an agent that calls sentry__describe_services after the server begins to
@@ -300,15 +305,114 @@ func TestRunOnce_GivesTheCommandThatSignsInWhenTheServerRefusesTheAccessMidRun(t
 	f := newSignInFixture(t)
 	f.access.store("sentry")
 	out := t.TempDir()
+	f.server.mu.Lock()
 	f.server.refuseCalls = true
+	f.server.mu.Unlock()
 	fakeClaude(t, f.engine, "tool sentry__describe_services '{}' '"+out+"/describe'")
 
 	// When the engine runs once
 	runOnce(t, f.engine)
 
-	// Then the agent got an error result naming the command that signs in
+	// Then the agent got an error naming the command that signs in, the run is queued, G-1 waits for a sign-in to
+	// sentry, and the ticket got one comment naming the command
 	text, isError := answer(t, filepath.Join(out, "describe"))
 	if !isError || !strings.Contains(text, "schematicx mcp connect sentry") {
 		t.Errorf("describe answer = %q, error %v, want an error naming schematicx mcp connect sentry", text, isError)
+	}
+	wantRun(t, f.fixture, factory.RunQueued)
+	if diff := cmp.Diff([]string{"G-1 sentry"}, signInWaits(t, f.store)); diff != "" {
+		t.Errorf("sign-in waits (-want +got):\n%s", diff)
+	}
+	comments := f.tracker.Comments(f.key)
+	if len(comments) != 1 || !strings.Contains(comments[0], "schematicx mcp connect sentry") {
+		t.Errorf("ticket comments = %q, want one naming schematicx mcp connect sentry", comments)
+	}
+}
+
+func TestCheckWaits_ResumesARunHeldMidRunInItsSessionAndWorktreeOnceSignedIn(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held for a sign-in to sentry by an agent whose call of sentry__describe_services was refused after it
+	// left a file in its worktree, and which notes on its resume whether the file is there
+	f := newSignInFixture(t)
+	f.access.store("sentry")
+	out := t.TempDir()
+	f.server.mu.Lock()
+	f.server.refuseCalls = true
+	f.server.mu.Unlock()
+	fakeClaude(t, f.engine, `if [ -n "$resume" ]; then
+printf '%s' "$resume" > '`+out+`/resumed'
+ls > '`+out+`/files'
+else
+echo work > left-in-worktree
+fi
+tool sentry__describe_services '{}' '`+out+`/describe'`)
+	runOnce(t, f.engine)
+
+	// When the server takes the access again, and the engine checks its waits and runs once
+	f.server.mu.Lock()
+	f.server.refuseCalls = false
+	f.server.mu.Unlock()
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then the agent's session was resumed in the worktree it left, its call answered, and the run is done
+	if readNote(t, out, "resumed") == "" {
+		t.Errorf("the agent was not resumed in its session")
+	}
+	if files := readNote(t, out, "files"); !strings.Contains(files, "left-in-worktree") {
+		t.Errorf("files in the resumed worktree = %q, want left-in-worktree", files)
+	}
+	if text, isError := answer(t, filepath.Join(out, "describe")); text != describeAnswer || isError {
+		t.Errorf("describe answer = %q, error %v, want %q", text, isError, describeAnswer)
+	}
+	wantRun(t, f.fixture, factory.RunDone)
+}
+
+func TestCheckWaits_StartsASpawnHeldForASignInAndItsSpawnerCollectsItOnce(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build, whose agent spawns a review that calls sentry__describe_services, which has no stored access,
+	// and waits for it
+	f := newSignInFixture(t)
+	withSpawns(t, f.fixture)
+	review := &f.engine.Definition.Current().Factories[0].Stations[1]
+	review.Tools = append(review.Tools, factory.Tool{Name: "sentry/describe_services"})
+	out := t.TempDir()
+	fakeClaudeStream(t, f.engine, "success.jsonl", `case "$prompt" in
+*'<spawn_message>'*)
+tool sentry__describe_services '{}' '`+out+`/describe'
+finish '`+approvedArgs+`' ;;
+*)
+if [ -z "$resume" ]; then
+tool spawn '`+labelSpawnArgs+`'
+tool wait '{}'
+else
+printf '%s' "$prompt" >> '`+out+`/collected'
+finish_ok
+fi ;;
+esac`)
+	runOnce(t, f.engine)
+	held := signInWaits(t, f.store)
+
+	// When the access is stored, and the engine checks its waits and runs once
+	f.access.store("sentry")
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then the review waited for the sign-in, then ran with the server's answer and was done, and build collected its
+	// approved result once
+	if diff := cmp.Diff([]string{"G-1 sentry"}, held); diff != "" {
+		t.Errorf("sign-in waits before the sign-in (-want +got):\n%s", diff)
+	}
+	if text, isError := answer(t, filepath.Join(out, "describe")); text != describeAnswer || isError {
+		t.Errorf("describe answer = %q, error %v, want %q", text, isError, describeAnswer)
+	}
+	runs := runsOfG1(t, f.fixture)
+	if len(runs) != 2 || runs[1].Station != "review" || runs[1].Status != factory.RunDone {
+		t.Errorf("runs = %+v, want build and a done review", runs)
+	}
+	if collected := readNote(t, out, "collected"); strings.Count(collected, "Outcome: approved") != 1 {
+		t.Errorf("build collected %q, want the approved review once", collected)
 	}
 }

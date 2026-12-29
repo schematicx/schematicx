@@ -85,7 +85,7 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]factory.Wait, error) {
 				Ticket: t, Station: row.Station, StartStation: row.StartStation.String,
 			},
 			WaitFor: row.WaitFor, Next: row.WaitNext, Outcome: row.WaitOutcome, PR: int(row.PrNumber.Int64),
-			Server: row.WaitServer,
+			Server: row.WaitServer, SpawnStation: row.SpawnStation, SpawnNumber: int(row.SpawnNumber),
 		})
 	}
 	return waits, nil
@@ -151,16 +151,17 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event factory.Entr
 	return eventSeq, endSeq, moved, nil
 }
 
-// HoldRunForSignIn queues the running run runID again, its agent not started, appends event to it and holds its work
-// item at its station until the MCP server has usable access, in one transaction. The held work item's queued run
-// starts only once ReleaseSignInWait ends the wait. It returns the event's seq and the seq after the whole change. A
-// run no longer running answers ErrNotFound and nothing changes.
-func (s *Store) HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server string, at time.Time) (
-	eventSeq, endSeq int64, err error,
-) {
+// HoldRunForSignIn queues the running run runID again, to resume its session with resumePrompt when it has one and
+// resumePrompt is not "", else to start afresh, appends event to it and holds its work item at its station until the
+// MCP server has usable access, in one transaction. The held work item's queued run, and its queued spawned runs,
+// start only once ReleaseSignInWait ends the wait. It returns the event's seq and the seq after the whole change. A run
+// no longer running answers ErrNotFound and nothing changes.
+func (s *Store) HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server, resumePrompt string,
+	at time.Time,
+) (eventSeq, endSeq int64, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		eventSeq, endSeq, err = holdRunForSignIn(ctx, New(tx), runID, event, server, at)
+		eventSeq, endSeq, err = holdRunForSignIn(ctx, New(tx), runID, event, server, resumePrompt, at)
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {
@@ -170,10 +171,10 @@ func (s *Store) HoldRunForSignIn(ctx context.Context, runID int64, event factory
 	return 0, 0, fmt.Errorf("hold run %d for a sign-in to %s: %w", runID, server, err)
 }
 
-func holdRunForSignIn(ctx context.Context, q *Queries, runID int64, event factory.Entry, server string, at time.Time) (
-	eventSeq, endSeq int64, err error,
-) {
-	n, err := q.RequeueRunningRun(ctx, runID)
+func holdRunForSignIn(ctx context.Context, q *Queries, runID int64, event factory.Entry, server, resumePrompt string,
+	at time.Time,
+) (eventSeq, endSeq int64, err error) {
+	n, err := q.RequeueRunningRun(ctx, RequeueRunningRunParams{ResumePrompt: resumePrompt, ID: runID})
 	if err != nil {
 		return 0, 0, fmt.Errorf("queue: %w", err)
 	}

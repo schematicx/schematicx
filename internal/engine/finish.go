@@ -47,7 +47,7 @@ type finishBox struct {
 	// asking is set while an ask_person call parks the run, asked once it has.
 	asking bool
 	asked  bool
-	// signIn is the MCP server whose missing access holds the run before its agent starts.
+	// signIn is the MCP server whose missing or ended access holds the run, before its agent starts or mid-run.
 	signIn string
 	done   chan struct{}
 	// body is the work item's issue body, where fetch_design finds the design files to fetch.
@@ -122,7 +122,7 @@ func (b *finishBox) fail(reason string) bool {
 
 // ended reports whether the run has finished or its agent has asked, or is asking, the person. Call it with mu held.
 func (b *finishBox) ended() bool {
-	return b.finish != nil || b.failure != "" || b.asking || b.asked
+	return b.finish != nil || b.failure != "" || b.asking || b.asked || b.signIn != ""
 }
 
 // startAsking marks an ask_person call as parking the run, or answers why it may not: the agent asked already, or the
@@ -159,11 +159,17 @@ func (b *finishBox) hasAsked() bool {
 	return b.asked
 }
 
-// holdForSignIn marks the run as held, its agent not started, until a sign-in to server.
-func (b *finishBox) holdForSignIn(server string) {
+// holdForSignIn marks the run as held until a sign-in to server and closes done, so a running agent is stopped, or
+// answers false when the run has finished already.
+func (b *finishBox) holdForSignIn(server string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.ended() {
+		return false
+	}
 	b.signIn = server
+	close(b.done)
+	return true
 }
 
 // signInServer is the server holdForSignIn holds the run for, "" when it does not.

@@ -181,9 +181,10 @@ type Store interface {
 	// ids, in one change. A work item no longer held by the run answers an error and nothing changes.
 	ResumeHeldRun(ctx context.Context, runID int64, event factory.Entry, prompt string, answered []string, at time.Time) (
 		eventSeq, endSeq int64, err error)
-	// HoldRunForSignIn queues the running run runID again without its agent, appends event to it and holds its work
-	// item until a sign-in to server, in one change. A run no longer running answers an error and nothing changes.
-	HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server string, at time.Time) (
+	// HoldRunForSignIn queues the running run runID again, to resume its session with resumePrompt when it has one and
+	// resumePrompt is not "", appends event to it and holds its work item, with its queued spawns, until a sign-in to
+	// server, in one change. A run no longer running answers an error and nothing changes.
+	HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server, resumePrompt string, at time.Time) (
 		eventSeq, endSeq int64, err error)
 	// ReleaseSignInWait clears the sign-in wait of the work item held by run runID, so its queued run starts, and
 	// appends event to the run, in one change. A work item no longer held by the run answers an error.
@@ -943,7 +944,8 @@ func (r *Engine) startRun(ctx context.Context, w factory.WorkItem) (int64, agent
 	unlock()
 	switch {
 	case resume.Prompt != "":
-		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
+		// In place: a run held mid-run for a sign-in left its worktree; any other's is gone, so it gets a fresh one.
+		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt, inPlace: true}}, nil
 	case returning != nil:
 		var handoff *factory.HandoffData
 		if hasHandoff {
@@ -1036,7 +1038,7 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 			return err
 		}
 		if server := box.signInServer(); server != "" && err == nil {
-			endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, server)
+			endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, spawnAgent(start.spawn), server)
 			return endErr
 		}
 		if err != nil {
@@ -1283,8 +1285,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
-	if signIn != "" && start.spawn == nil {
-		box.holdForSignIn(signIn)
+	if signIn != "" && box.holdForSignIn(signIn) {
 		return "", nil, nil
 	}
 	if reason != "" {
@@ -1317,8 +1318,10 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			changed, err := r.Work.HasChanges(storeCtx, ref, spawnRunID)
 			keepsWork = changed || err != nil
 		}
+		// A main-line run held mid-run for a sign-in resumes its session in the same worktree once signed in.
+		heldInPlace := start.spawn == nil && box.signInServer() != ""
 		r.Work.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
-			box.hasAsked() || keepsWork)
+			box.hasAsked() || keepsWork || heldInPlace)
 		r.Work.ReleaseTmp(ref, runID)
 	}()
 	if err := r.Work.PrepareTmp(runID); err != nil {
@@ -1382,7 +1385,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		if end.StartFailure != "" {
 			return orStopped(runCtx, end.StartFailure), nil, nil
 		}
-		if box.hasAsked() {
+		if box.hasAsked() || box.signInServer() != "" {
 			return "", nil, nil
 		}
 		if reason := box.failed(); reason != "" {

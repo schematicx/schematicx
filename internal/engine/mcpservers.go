@@ -217,40 +217,43 @@ func (rs *runServers) list() []mcpclient.Tool {
 }
 
 // callServerTool calls rs's tool the agent knows as name, and false when rs has no such tool. A call once their turn is
-// over answers turnEnded. A failed call is an error result holding the error and what the server said, and the command
-// that signs in when the server's access must be signed in to again. The server's secrets are hidden in any answer, and
-// a structured-only answer is given as its JSON.
-func callServerTool(ctx context.Context, rs *runServers, name string, args json.RawMessage) (ToolResult, bool) {
+// over answers turnEnded. A failed call is an error result holding the error and what the server said; when the
+// server's access must be signed in to again, signIn names the server and the result says that the run waits for it.
+// The server's secrets are hidden in any answer, and a structured-only answer is given as its JSON.
+func callServerTool(ctx context.Context, rs *runServers, name string, args json.RawMessage) (result ToolResult,
+	signIn string, ok bool,
+) {
 	if rs == nil {
-		return ToolResult{}, false
+		return ToolResult{}, "", false
 	}
 	tool, ok := rs.tools[name]
 	if !ok {
-		return ToolResult{}, false
+		return ToolResult{}, "", false
 	}
 	if rs.ended.Load() {
-		return turnEnded, true
+		return turnEnded, "", true
 	}
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
 	secrets := secretForms(rs.hidden)
-	result, err := rs.client.Call(ctx, tool.Server, tool.Name, args)
+	called, err := rs.client.Call(ctx, tool.Server, tool.Name, args)
 	if err != nil {
 		text := err.Error()
 		if serverErr, ok := errors.AsType[*mcpclient.ServerError](err); ok && serverErr.Detail != "" {
 			text += ": " + serverErr.Detail
 		}
 		if errors.Is(err, mcpclient.ErrSignInNeeded) {
-			text += ". " + signInReason(tool.Server)
+			text += ". " + signInReason(tool.Server) + " The run waits for it and goes on after it; end your turn."
+			signIn = tool.Server
 		}
-		return ToolResult{Text: hideValues(text, secrets), IsError: true}, true
+		return ToolResult{Text: hideValues(text, secrets), IsError: true}, signIn, true
 	}
-	text := resultText(result.Content)
-	if text == "" && len(result.StructuredContent) > 0 {
-		text = string(result.StructuredContent)
+	text := resultText(called.Content)
+	if text == "" && len(called.StructuredContent) > 0 {
+		text = string(called.StructuredContent)
 	}
-	return ToolResult{Text: hideValues(text, secrets), IsError: result.IsError}, true
+	return ToolResult{Text: hideValues(text, secrets), IsError: called.IsError}, "", true
 }
 
 var turnEnded = ToolResult{Text: "the turn this call came in has ended; end your turn", IsError: true}

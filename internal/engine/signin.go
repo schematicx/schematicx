@@ -10,10 +10,19 @@ import (
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
-// holdForSignIn queues run runID of w again, its agent not started, and holds w at its station until server has usable
-// access, publishing the sign_in_needed entry and the waiting status, then comments on w's ticket with the command that
-// signs in. A failing comment is logged, not returned.
-func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkItem, server string) error {
+// signedInPrompt resumes the session of a run held mid-run for a sign-in to server once it is signed in.
+func signedInPrompt(server string) string {
+	return fmt.Sprintf("The MCP server %s is signed in again. Go on with your task where you stopped; call the tool "+
+		"that failed again.", server)
+}
+
+// holdForSignIn queues run runID of w again and holds w at its station until server has usable access, publishing the
+// sign_in_needed entry and the queued status, as agent's when the run is a spawned one, then comments on w's ticket
+// with the command that signs in. A main-line run whose agent has a session resumes it once signed in; any other run
+// starts afresh. A failing comment is logged, not returned.
+func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkItem, agent *AgentRef,
+	server string,
+) error {
 	at := r.now()
 	entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{
 		Event: factory.EventSignInNeeded, Server: server, At: formatTime(at),
@@ -21,16 +30,20 @@ func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkI
 	if err != nil {
 		return fmt.Errorf("hold run %d for a sign-in: %w", runID, err)
 	}
+	resume := ""
+	if agent == nil {
+		resume = signedInPrompt(server)
+	}
 	ref := w.Ref()
 	unlock := r.lockRef(ref)
-	entrySeq, endSeq, err := r.Store.HoldRunForSignIn(ctx, runID, entry, server, at)
+	entrySeq, endSeq, err := r.Store.HoldRunForSignIn(ctx, runID, entry, server, resume, at)
 	if err != nil {
 		unlock()
 		return err
 	}
 	entry.Seq = entrySeq
-	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunWaiting})
+	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: agent})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunQueued, Agent: agent})
 	unlock()
 	// Outside lockRef: the tracker may be slow, and a failed comment must not undo the hold.
 	if r.Tickets == nil || w.Ticket == nil {
@@ -45,11 +58,16 @@ func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkI
 }
 
 // checkSignIn releases w's mcp_sign_in wait once its server's access is usable, which it checks by connecting to the
-// server alone, as w's station names its tools, and closing it again; no agent starts. A server w's station no longer names, or config.yaml no longer has, ends the wait too, so the run's start
-// says why it cannot connect. A sign-in still needed, or any other failure to connect, keeps w waiting, logged.
+// server alone, as the held run's station names its tools, and closing it again; no agent starts. A server that
+// station no longer names, or config.yaml no longer has, ends the wait too, so the run's start says why it cannot
+// connect. A sign-in still needed, or any other failure to connect, keeps w waiting, logged.
 func (r *Engine) checkSignIn(ctx context.Context, w factory.Wait) error {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "server", w.Server)
-	_, station, found := r.findStation(w.Item.Factory, w.Item.Station)
+	stationName := w.Item.Station
+	if w.SpawnStation != "" {
+		stationName = w.SpawnStation
+	}
+	_, station, found := r.findStation(w.Item.Factory, stationName)
 	servers, reason := stationServers(station, r.configuredServers())
 	i := slices.IndexFunc(servers, func(s mcpclient.Server) bool { return s.Name == w.Server })
 	if found && reason == "" && i >= 0 {
@@ -72,8 +90,8 @@ func (r *Engine) checkSignIn(ctx context.Context, w factory.Wait) error {
 	return err
 }
 
-// releaseSignIn ends w's mcp_sign_in wait, publishing the signed_in entry and the running status, so its queued run
-// starts on the engine's next pass.
+// releaseSignIn ends w's mcp_sign_in wait, publishing the signed_in entry and the queued status, as its spawned agent's
+// when the held run is one, so its queued run starts on the engine's next pass.
 func (r *Engine) releaseSignIn(ctx context.Context, w factory.Wait) error {
 	at := r.now()
 	entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{
@@ -89,9 +107,13 @@ func (r *Engine) releaseSignIn(ctx context.Context, w factory.Wait) error {
 		unlock()
 		return fmt.Errorf("release the sign-in wait of %s: %w", ref, err)
 	}
+	var agent *AgentRef
+	if w.SpawnStation != "" {
+		agent = &AgentRef{Station: w.SpawnStation, Number: w.SpawnNumber}
+	}
 	entry.Seq = entrySeq
-	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry})
-	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunRunning})
+	r.Events.Publish(Event{WorkItem: ref, Seq: entrySeq, Entry: &entry, Agent: agent})
+	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunQueued, Agent: agent})
 	unlock()
 	r.Wake()
 	return nil

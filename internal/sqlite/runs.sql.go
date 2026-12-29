@@ -1073,7 +1073,7 @@ SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(r
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
-WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL
+WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL AND work_items.wait_for != 'mcp_sign_in'
 ORDER BY runs.id
 `
 
@@ -1617,6 +1617,10 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]ListWaitingWorkIt
 const listWaits = `-- name: ListWaits :many
 SELECT letter, number, repo, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
     wait_server, CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
+    CAST(COALESCE((SELECT r.station FROM runs r WHERE r.id = work_items.wait_run_id AND r.parent_run_id IS NOT NULL),
+    '') AS TEXT) AS spawn_station,
+    CAST(COALESCE((SELECT r.agent_number FROM runs r WHERE r.id = work_items.wait_run_id
+    AND r.parent_run_id IS NOT NULL), 0) AS INTEGER) AS spawn_number,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -1639,6 +1643,8 @@ type ListWaitsRow struct {
 	WaitServer   string
 	WaitRunID    int64
 	HeldAt       sql.NullString
+	SpawnStation string
+	SpawnNumber  int64
 	Ticket       string
 }
 
@@ -1665,6 +1671,8 @@ func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 			&i.WaitServer,
 			&i.WaitRunID,
 			&i.HeldAt,
+			&i.SpawnStation,
+			&i.SpawnNumber,
 			&i.Ticket,
 		); err != nil {
 			return nil, err
@@ -1925,11 +1933,18 @@ func (q *Queries) ReplyToRun(ctx context.Context, arg ReplyToRunParams) (int64, 
 }
 
 const requeueRunningRun = `-- name: RequeueRunningRun :execrows
-UPDATE runs SET status = 'queued' WHERE id = ? AND status = 'running'
+UPDATE runs SET status = 'queued',
+    resume_prompt = CASE WHEN session_id != '' THEN ?1 ELSE '' END
+WHERE id = ?2 AND status = 'running'
 `
 
-func (q *Queries) RequeueRunningRun(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, requeueRunningRun, id)
+type RequeueRunningRunParams struct {
+	ResumePrompt string
+	ID           int64
+}
+
+func (q *Queries) RequeueRunningRun(ctx context.Context, arg RequeueRunningRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueRunningRun, arg.ResumePrompt, arg.ID)
 	if err != nil {
 		return 0, err
 	}

@@ -259,6 +259,10 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 -- name: ListWaits :many
 SELECT letter, number, repo, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
     wait_server, CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
+    CAST(COALESCE((SELECT r.station FROM runs r WHERE r.id = work_items.wait_run_id AND r.parent_run_id IS NOT NULL),
+    '') AS TEXT) AS spawn_station,
+    CAST(COALESCE((SELECT r.agent_number FROM runs r WHERE r.id = work_items.wait_run_id
+    AND r.parent_run_id IS NOT NULL), 0) AS INTEGER) AS spawn_number,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -272,7 +276,9 @@ UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_ser
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
 
 -- name: RequeueRunningRun :execrows
-UPDATE runs SET status = 'queued' WHERE id = ? AND status = 'running';
+UPDATE runs SET status = 'queued',
+    resume_prompt = CASE WHEN session_id != '' THEN sqlc.arg(resume_prompt) ELSE '' END
+WHERE id = sqlc.arg(id) AND status = 'running';
 
 -- name: HoldWorkItemForSignIn :execrows
 UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_server = sqlc.arg(wait_server), wait_next = '',
@@ -337,7 +343,7 @@ SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(r
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
-WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL
+WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL AND work_items.wait_for != 'mcp_sign_in'
 ORDER BY runs.id;
 
 -- name: StartQueuedSpawn :execrows
