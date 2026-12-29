@@ -603,10 +603,10 @@ Where each condition is read from:
 - `passed`: from the store. The named review station's latest finished review, on the main line or spawned, passed
   when it stored a reviewed head (see "Review gate" under [Merging](#merging)); one that sent the work item back stored
   none. The head it passed is not compared with the PR's head now.
-- `threads_answered`: the PR's review threads on GitHub, as the hold for approval reads them: an unresolved thread
-  whose last comment is by a trusted login other than the token's own, and is not the factory's own comment, is
-  unmet, named by `path:line` and the author of its last comment. While the token's own login cannot be read, nothing
-  is judged.
+- `threads_answered`: the PR's review threads on GitHub, as the `person_approval` and `github_approvals` holds read
+  them: an unresolved thread whose last comment is by a trusted login other than the token's own, and is not the
+  factory's own comment, is unmet, named by `path:line` and the author of its last comment. While the token's own
+  login cannot be read, nothing is judged.
 - `checks_passed`: the check runs and commit statuses on the PR's head, read once.
 
 Each unmet condition is one line, and they come in three kinds:
@@ -810,6 +810,15 @@ hide it. While GitHub has not worked out the PR's mergeability, the conflict doe
 requested changes still do. The station's agent then runs again, and its handoff says that the hold ended because the PR
 had conflicts with its base, so it resolves the conflict if it is still there or picks another exit. The same line
 is in the handoff after any hold that a conflict ended, and in a retry's after the run that followed it failed.
+
+With `threads_answered` on the hold's exit, a `github_approvals` hold also settles with `{ event: "threads_open" }` on
+an unresolved review thread whose last comment is by a trusted login other than the token's own and is not the
+factory's own comment: a reviewer that only comments when it finds something, and approves once nothing is open,
+would otherwise never end the hold. The order is `person_approval`'s: a conflict first, then requested changes on the
+head, then an open thread, and only then the approvals. A failed threads read or an unknown token login keeps the
+hold, also with every approval in, as the factory's own answers cannot then be told from a reviewer's. The station's
+agent runs again, and its `finish` is refused naming the threads to answer. Without `threads_answered`, an open thread
+changes nothing.
 
 ### Wait stations
 
