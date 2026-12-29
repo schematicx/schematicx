@@ -82,11 +82,11 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	if err != nil {
 		return pushFailed(ctx, req, out, err)
 	}
-	old, err := previousTip(out, ref)
+	tip, err := previousTip(out, ref)
 	if err != nil {
 		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
 	}
-	out, err = f.runPrePush(ctx, dir, req.Commit, ref, old, keyEnv(env, ""))
+	out, err = f.runPrePush(ctx, dir, req.Commit, ref, tip, keyEnv(env, ""))
 	if err != nil {
 		var exitErr *exec.ExitError
 		if ctx.Err() != nil || !errors.As(err, &exitErr) {
@@ -124,31 +124,39 @@ func pushFailed(ctx context.Context, req HandOverRequest, out string, err error)
 	return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
 }
 
-// previousTip reads the object name origin's ref is at from a porcelain dry-run push of it with full object names:
-// "" when the ref is new, or when it already is at the commit and so is no update the hook is told of.
-func previousTip(porcelain, ref string) (string, error) {
+// remoteTip is where origin's ref is before a push: at Old, "" when the ref is new, or UpToDate when it already is at
+// the pushed commit.
+type remoteTip struct {
+	Old      string
+	UpToDate bool
+}
+
+// previousTip reads where origin's ref is from a porcelain dry-run push of it with full object names.
+func previousTip(porcelain, ref string) (remoteTip, error) {
 	for line := range strings.SplitSeq(porcelain, "\n") {
 		fields := strings.Split(line, "\t")
 		if len(fields) != 3 || !strings.HasSuffix(fields[1], ":"+ref) {
 			continue
 		}
 		switch fields[0] {
-		case "*", "=":
-			return "", nil
+		case "*":
+			return remoteTip{}, nil
+		case "=":
+			return remoteTip{UpToDate: true}, nil
 		case " ", "+":
 			old, _, ok := strings.Cut(fields[2], "..")
 			if ok && isCommitName(old) {
-				return old, nil
+				return remoteTip{Old: old}, nil
 			}
 		}
-		return "", fmt.Errorf("read origin's %s from %q", ref, line)
+		return remoteTip{}, fmt.Errorf("read origin's %s from %q", ref, line)
 	}
-	return "", fmt.Errorf("read origin's %s: the dry run named no such ref: %s", ref, strings.TrimSpace(porcelain))
+	return remoteTip{}, fmt.Errorf("read origin's %s: the dry run named no such ref: %s", ref, strings.TrimSpace(porcelain))
 }
 
 // runPrePush runs the pre-push hook in dir, if there is one, with the arguments and input git push gives it for a push
-// of commit to origin's ref, which is at old, "" when it is new.
-func (f *Folders) runPrePush(ctx context.Context, dir, commit, ref, old string, env []string) (string, error) {
+// of commit to origin's ref, which is at tip: no input line when the ref is up to date, as git gives none for it.
+func (f *Folders) runPrePush(ctx context.Context, dir, commit, ref string, tip remoteTip, env []string) (string, error) {
 	url, err := worktree.Git(ctx, dir, "remote", "get-url", "--push", "origin")
 	if err != nil {
 		return "", fmt.Errorf("read origin's URL: %s", commandoutput.FirstLine(url, err))
@@ -162,11 +170,14 @@ func (f *Folders) runPrePush(ctx context.Context, dir, commit, ref, old string, 
 		return "", fmt.Errorf("write the pre-push hook's input: %w", err)
 	}
 	defer func() { _ = os.Remove(input.Name()) }()
-	object := strings.TrimSpace(full)
-	if old == "" {
-		old = strings.Repeat("0", len(object))
+	if !tip.UpToDate {
+		object := strings.TrimSpace(full)
+		old := tip.Old
+		if old == "" {
+			old = strings.Repeat("0", len(object))
+		}
+		_, err = fmt.Fprintf(input, "%s %s %s %s\n", commit, object, ref, old)
 	}
-	_, err = fmt.Fprintf(input, "%s %s %s %s\n", commit, object, ref, old)
 	if closeErr := input.Close(); err == nil {
 		err = closeErr
 	}

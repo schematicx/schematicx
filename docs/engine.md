@@ -276,12 +276,12 @@ A push (`push_branch`, `open_pr`) goes in two steps:
 
 1. The runner hands the commit over from the work item's worktree. It first reads where the run's ref is on the
    gateway with a keyed `git push --dry-run`, then runs the repo's `pre-push` hook (`git hook run pre-push`, with the
-   arguments and input `git push` gives it, the run ref's present commit included), once per push, on the runner, with
-   neither the GitHub key nor the run's key in its environment, so a hook that needs a key does not work. When the hook
-   passes, it runs `git push --no-verify origin +<commit>:refs/runs/<run id>/<branch>` with the run's key
-   (`Copies.RunAuthorization`) in an `Authorization` header given in that git's environment only. The run's own ref may
-   be moved to any commit, so a commit rebased after GitHub refused a push can be handed over in the same run; the push
-   to GitHub is never forced. A gateway answering 503 makes the answer name the repo and say that the push can be tried
+   arguments and input `git push` gives it: the run ref's present commit, or no line when the ref is already at the
+   commit, as on a retry), once per push, on the runner, with neither the GitHub key nor the run's key in its
+   environment, so a hook that needs a key does not work. When the hook passes, it runs
+   `git push --no-verify origin +<commit>:refs/runs/<run id>/<branch>` with the run's key (`Copies.RunAuthorization`)
+   in an `Authorization` header given in that git's environment only. The run's own ref may be moved to any commit, so
+   a commit rebased after GitHub refused a push can be handed over in the same run; the push to GitHub is never forced. A gateway answering 503 makes the answer name the repo and say that the push can be tried
    again; one answering 502 makes it say that the key has no access to the repo, and name it. It runs when it is in the repo, named by a `core.hooksPath` inside the repo that the
    configured clone sets, which the runner's clone takes over when it is made. A hook only in the configured clone's
    `.git/hooks`, in a `core.hooksPath` of its own outside the repo, or in a folder inside the repo that git does not
