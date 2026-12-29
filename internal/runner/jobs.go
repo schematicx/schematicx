@@ -1,0 +1,301 @@
+package runner
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+)
+
+// Jobs hands agent turns to runners as jobs and takes their output back as reports, numbered from 1 for each job, the
+// last carrying the turn's end. The answers to extensions and reports carry the job's stop once the turn is to end.
+type Jobs interface {
+	// Announce tells that holder takes jobs, for at most places runs at once; a later announcement replaces the places.
+	Announce(ctx context.Context, holder string, places int) error
+	// TakeJob gives holder a job no runner took, waiting for one until ctx ends: its id and its turn's request, or
+	// false when ctx ended first.
+	TakeJob(ctx context.Context, holder string) (jobID int64, req TurnRequest, ok bool, err error)
+	// ExtendJob extends holder's lease on job jobID and answers its new end, or false when it is refused: holder does
+	// not hold the job, the job has ended or its lease has passed. It may wait, up to about the interval at which a
+	// holder extends, for the turn to be stopped, and answers the stop once it is.
+	ExtendJob(ctx context.Context, holder string, jobID int64) (until time.Time, ok bool, stop *TurnStop, err error)
+	// ReportJob sends report number of job jobID: outputs and the session named so far, and with end, the turn's end
+	// as the last report. It answers stored, or not stored with expected 0 when the report was stored before, or with
+	// the number the job waits for when this one came too early, and the turn's stop once it is to end.
+	ReportJob(ctx context.Context, holder string, jobID, number int64, outputs []Output, session string, end *TurnEnd,
+	) (stored bool, expected int64, stop *TurnStop, err error)
+}
+
+// TurnStop is why the turn of a held job is to end. Its runner ends the turn's program and still sends its last
+// report.
+type TurnStop struct {
+	Cause StopCause
+	// Reason is the person's reason, when Cause is StopRequested.
+	Reason string
+}
+
+// StopCause is what ended a turn.
+type StopCause string
+
+// The causes a turn is stopped for.
+const (
+	// StopRequested is a stop of the run, with its reason.
+	StopRequested StopCause = "stopped"
+	// StopTimeLimit is the station's time limit.
+	StopTimeLimit StopCause = "time_limit"
+	// StopFinished is the grace after the agent called finish.
+	StopFinished StopCause = "finished"
+	// StopAbandoned is the engine no longer waiting for the turn, as when it shuts down.
+	StopAbandoned StopCause = "abandoned"
+)
+
+// DefaultHolder is the holder Local takes jobs as when its Holder is "".
+const DefaultHolder = "local"
+
+// DefaultExtendEvery is how often Local extends the lease of each job it holds when its ExtendEvery is zero: a third
+// of engine.DefaultJobLease, so that one late or failed extension does not lose the job.
+const DefaultExtendEvery = 10 * time.Second
+
+// DefaultTakeRetry is how long Local waits to take a job again after a take failed, when its TakeRetry is zero.
+const DefaultTakeRetry = time.Second
+
+// maxRefusals is how many times in a row a report may be refused before Local gives the job up.
+const maxRefusals = 3
+
+// Local is the program's own runner: it announces itself to Jobs as Holder with Places, then takes Jobs' jobs and starts
+// each turn with Work.Start, many at once, sending each event's outputs as one report and the turn's end as the last. It extends each job's lease while
+// the turn runs, again as soon as an extension is answered and at most once every ExtendEvery, and stops the turn when
+// an extension is refused or an answer carries a stop.
+type Local struct {
+	Jobs   Jobs
+	Work   *Work
+	Holder string
+	// Places is how many runs it offers to work for at once; zero means 1.
+	Places int
+	// ExtendEvery is how often the lease of each job held is extended; zero means DefaultExtendEvery.
+	ExtendEvery time.Duration
+	// TakeRetry is how long it waits to take a job again after a take failed; zero means DefaultTakeRetry.
+	TakeRetry time.Duration
+	// Logger receives the reports that could not be sent and the takes that failed; nil discards them.
+	Logger *slog.Logger
+}
+
+// Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
+// has sent its end. Its error is only Jobs' failing to take the announcement; a failed take is logged and tried again
+// after TakeRetry, since the engine goes on counting Local's places.
+func (l *Local) Run(ctx context.Context) error {
+	places := l.Places
+	if places <= 0 {
+		places = 1
+	}
+	if err := l.Jobs.Announce(ctx, l.holder(), places); err != nil {
+		return fmt.Errorf("announce runner %s: %w", l.holder(), err)
+	}
+	var turns sync.WaitGroup
+	defer turns.Wait()
+	for {
+		jobID, req, ok, err := l.Jobs.TakeJob(ctx, l.holder())
+		if err != nil {
+			l.logger().Error("take a job; trying again", "err", err)
+			if !l.waitToRetry(ctx) {
+				return nil
+			}
+			continue
+		}
+		if !ok {
+			return nil
+		}
+		turns.Go(func() { l.run(ctx, jobID, req) })
+	}
+}
+
+func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
+	turnCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	log := l.logger().With("job", jobID, "work_item", req.Ref, "run", req.RunID)
+	go l.extend(turnCtx, jobID, stop, log)
+	s := &reports{jobs: l.Jobs, holder: l.holder(), jobID: jobID}
+	turn := l.Work.Start(turnCtx, req)
+	// The program's output is only read for process.DrainDelay after it exits, less than a slow report may take, so
+	// its events are queued as they come rather than read once each report is answered.
+	queue := &eventQueue{ready: make(chan struct{}, 1)}
+	go queue.fill(turn.Events())
+	for {
+		e, ok := queue.next()
+		if !ok {
+			break
+		}
+		turnStop, err := s.send(context.WithoutCancel(ctx), report{outputs: e.Outputs, session: e.Session})
+		if err != nil {
+			log.Error("send a report; stopping the turn", "err", err)
+			stop()
+			turn.End()
+			return
+		}
+		if turnStop != nil {
+			stop()
+		}
+	}
+	end := turn.End()
+	if _, err := s.send(context.WithoutCancel(ctx), report{end: &end}); err != nil {
+		log.Error("send the turn's end", "err", err)
+	}
+}
+
+// extend extends the lease of job jobID until ctx ends, starting the next extension once the last is answered but no
+// sooner than ExtendEvery after the last started, so an extension that waits for a stop is always under way. It calls
+// stop when an extension is refused or answers a stop. A failing extension is logged and tried again; the lease
+// covers it.
+func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.Logger) {
+	every := l.ExtendEvery
+	if every <= 0 {
+		every = DefaultExtendEvery
+	}
+	for {
+		next := time.NewTimer(every)
+		_, ok, turnStop, err := l.Jobs.ExtendJob(ctx, l.holder(), jobID)
+		switch {
+		case err != nil:
+			log.Error("extend the job's lease", "err", err)
+		case !ok:
+			next.Stop()
+			log.Error("the job's lease was not extended; stopping the turn")
+			stop()
+			return
+		case turnStop != nil:
+			next.Stop()
+			stop()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			next.Stop()
+			return
+		case <-next.C:
+		}
+	}
+}
+
+// waitToRetry waits TakeRetry, or answers false when ctx ends first.
+func (l *Local) waitToRetry(ctx context.Context) bool {
+	wait := l.TakeRetry
+	if wait <= 0 {
+		wait = DefaultTakeRetry
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (l *Local) holder() string {
+	if l.Holder == "" {
+		return DefaultHolder
+	}
+	return l.Holder
+}
+
+func (l *Local) logger() *slog.Logger {
+	if l.Logger == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return l.Logger
+}
+
+// eventQueue holds a turn's events from fill until next takes them, without bound, in the order they came.
+type eventQueue struct {
+	mu     sync.Mutex
+	events []Event
+	closed bool
+	// ready holds a token while events were added or the queue closed since next last looked.
+	ready chan struct{}
+}
+
+func (q *eventQueue) fill(events <-chan Event) {
+	for e := range events {
+		q.mu.Lock()
+		q.events = append(q.events, e)
+		q.mu.Unlock()
+		q.signal()
+	}
+	q.mu.Lock()
+	q.closed = true
+	q.mu.Unlock()
+	q.signal()
+}
+
+func (q *eventQueue) signal() {
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
+}
+
+// next waits for the next event, or answers false once events closed and every event was taken.
+func (q *eventQueue) next() (Event, bool) {
+	for {
+		q.mu.Lock()
+		if len(q.events) > 0 {
+			e := q.events[0]
+			q.events = q.events[1:]
+			q.mu.Unlock()
+			return e, true
+		}
+		closed := q.closed
+		q.mu.Unlock()
+		if closed {
+			return Event{}, false
+		}
+		<-q.ready
+	}
+}
+
+type report struct {
+	outputs []Output
+	session string
+	end     *TurnEnd
+}
+
+// reports are the reports of one job sent so far, report n at n-1, kept to send again from the number a refusal
+// names.
+type reports struct {
+	jobs   Jobs
+	holder string
+	jobID  int64
+	sent   []report
+}
+
+// send sends r as the next report, first sending again from the number Jobs expects when it refuses one, and answers
+// the turn's stop when an answer carried one.
+func (s *reports) send(ctx context.Context, r report) (*TurnStop, error) {
+	s.sent = append(s.sent, r)
+	last := int64(len(s.sent))
+	var turnStop *TurnStop
+	for number, refusals := last, 0; number <= last; {
+		next := s.sent[number-1]
+		stored, expected, answered, err := s.jobs.ReportJob(ctx, s.holder, s.jobID, number, next.outputs,
+			next.session, next.end)
+		if err != nil {
+			return turnStop, fmt.Errorf("report %d of job %d: %w", number, s.jobID, err)
+		}
+		if answered != nil {
+			turnStop = answered
+		}
+		if stored || expected == 0 {
+			number++
+			refusals = 0
+			continue
+		}
+		refusals++
+		if expected < 1 || expected > number || refusals > maxRefusals {
+			return turnStop, fmt.Errorf("report %d of job %d: refused, expecting %d", number, s.jobID, expected)
+		}
+		number = expected
+	}
+	return turnStop, nil
+}
