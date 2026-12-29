@@ -913,9 +913,8 @@ func (r *Engine) Recover(ctx context.Context) error {
 			}
 			continue
 		}
-		r.cleanups.claimBefore(rr.ID)
 		if err := r.cleanUp(ctx, factory.Cleanup{
-			Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID,
+			Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, ClaimBranch: true,
 		}); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
@@ -1586,6 +1585,14 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	}
 	req := runner.FolderRequest{Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade}
 	prepared, err := r.prepare(runCtx, req)
+	if errors.Is(err, ErrOutcomeUnknown) {
+		// The worktree and the branch may have been made, and an unrecorded branch would refuse every retry.
+		if err := r.cleanUpNow(ctx, storeCtx, factory.Cleanup{
+			Kind: factory.CleanupRemove, WorkItem: w.Ref(), Repo: w.Repo, RunID: runID, ClaimBranch: !branchMade,
+		}); err != nil {
+			return "", err
+		}
+	}
 	if err != nil || prepared.Failure != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil

@@ -786,3 +786,45 @@ func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
 		t.Errorf("ended (-want +got):\n%s", diff)
 	}
 }
+
+func TestRecover_LetsARetryGoOnFromTheUnrecordedBranchAfterASecondRestartBeforeAnyRunnerWasAnnounced(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running whose worktree committed on the branch before the branch was recorded, an
+	// engine that recovered it with no runner announced and then stopped, and a claude that notes the commit it starts
+	// on
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	startRunningRun(t, f)
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
+	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "stopped run")
+	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
+	seen := filepath.Join(t.TempDir(), "seen")
+	fakeClaudeScript(t, f.engine, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// When a restarted engine with a runner recovers, G-1 is retried and the engine runs once
+	restarted := restartedEngine(t, f)
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := restarted.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	runOnce(t, restarted)
+
+	// Then the retry started on the stopped run's commit and ended done
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("read the commit the retry saw: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != stopped {
+		t.Errorf("retry started on %s, want the stopped run's commit %s", got, stopped)
+	}
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Errorf("retry run = %+v, want done", d.Run)
+	}
+}

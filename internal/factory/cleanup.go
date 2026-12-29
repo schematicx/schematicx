@@ -20,18 +20,20 @@ const (
 )
 
 // Cleanup is a folder removal owed until it is carried out: of the work item ref WorkItem's folder in Repo, of run
-// RunID, the worktree of the spawned run SpawnRunID or the main line's for 0. Attempts counts the tries that failed
+// RunID, the worktree of the spawned run SpawnRunID or the main line's for 0. ClaimBranch has the main line's
+// worktree read first for a branch run RunID may have made without recording it. Attempts counts the tries that failed
 // or lost their answer, LastError holds the latest failure, and NextTry is when it is next due.
 type Cleanup struct {
-	ID         int64
-	Kind       CleanupKind
-	WorkItem   string
-	Repo       string
-	RunID      int64
-	SpawnRunID int64
-	KeepWork   bool
-	Attempts   int
-	NextTry    time.Time
-	LastError  string
-	CreatedAt  time.Time
+	ID          int64
+	Kind        CleanupKind
+	WorkItem    string
+	Repo        string
+	RunID       int64
+	SpawnRunID  int64
+	KeepWork    bool
+	ClaimBranch bool
+	Attempts    int
+	NextTry     time.Time
+	LastError   string
+	CreatedAt   time.Time
 }

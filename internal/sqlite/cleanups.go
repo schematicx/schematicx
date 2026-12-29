@@ -10,13 +10,10 @@ import (
 
 // AddCleanup stores c, due at once, and returns its id; c's ID, Attempts, NextTry and LastError are ignored.
 func (s *Store) AddCleanup(ctx context.Context, c factory.Cleanup, at time.Time) (int64, error) {
-	keep := int64(0)
-	if c.KeepWork {
-		keep = 1
-	}
 	id, err := New(s.writer).AddCleanup(ctx, AddCleanupParams{
 		WorkItem: c.WorkItem, Repo: c.Repo, RunID: c.RunID, SpawnRunID: c.SpawnRunID, Kind: string(c.Kind),
-		KeepWork: keep, NextTry: formatLease(at), CreatedAt: formatTime(at),
+		KeepWork: boolInt(c.KeepWork), ClaimBranch: boolInt(c.ClaimBranch), NextTry: formatLease(at),
+		CreatedAt: formatTime(at),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("add %s clean-up of %s: %w", c.Kind, c.WorkItem, err)
@@ -79,9 +76,16 @@ func cleanupsOf(rows []Cleanup) ([]factory.Cleanup, error) {
 		}
 		cleanups = append(cleanups, factory.Cleanup{
 			ID: row.ID, Kind: factory.CleanupKind(row.Kind), WorkItem: row.WorkItem, Repo: row.Repo, RunID: row.RunID,
-			SpawnRunID: row.SpawnRunID, KeepWork: row.KeepWork != 0, Attempts: int(row.Attempts), NextTry: times[0],
+			SpawnRunID: row.SpawnRunID, KeepWork: row.KeepWork != 0, ClaimBranch: row.ClaimBranch != 0, Attempts: int(row.Attempts), NextTry: times[0],
 			LastError: row.LastError, CreatedAt: times[1],
 		})
 	}
 	return cleanups, nil
+}
+
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }

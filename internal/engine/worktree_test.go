@@ -548,3 +548,36 @@ func TestSpawn_PreparesTheWorktreeOfASpawnWithAPlaceWhileEveryPlaceIsTakenByATur
 		t.Errorf("implement started on %q, want %q", got, implementBranch)
 	}
 }
+
+func TestRetry_PreparesTheWorktreeAgainAfterTheFirstPrepareWasMadeButItsAnswerLost(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose first run failed because the runner made its worktree and branch but lost the prepare's answer,
+	// with actions answered within 300 ms
+	f := newFixture(t, "")
+	f.engine.ActionLimit = 300 * time.Millisecond
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, nth int) bool { return req.Kind == runner.ActionPrepare && nth == 1 }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	fakeClaude(t, f.engine, "")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunFailed {
+		t.Fatalf("run = %+v, want failed", r)
+	}
+
+	// When the person retries the work item and the engine runs once
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retry's run is done
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", r)
+	}
+}

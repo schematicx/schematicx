@@ -3,6 +3,7 @@ package engine_test
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // failFirstTmpRemoval makes eng's first removal of a folder that exists under <home>/tmp fail with err; every removal
@@ -217,5 +219,95 @@ func TestRecover_KeepsItsCleanupsUntilARunnerIsAnnounced(t *testing.T) {
 	want := []factory.CleanupKind{factory.CleanupRemove, factory.CleanupRemoveLeftovers, factory.CleanupPrune}
 	if diff := cmp.Diff(want, kinds); diff != "" {
 		t.Errorf("clean-ups (-want +got):\n%s", diff)
+	}
+}
+
+func TestCleanup_PutsOffARemovalOfEveryTmpFolderThatFailedOnceWhileARunIsRunningAndCarriesItOutAfter(t *testing.T) {
+	t.Parallel()
+
+	// Given a folder left under <home>/tmp whose removal at the restart failed once, and then a run of G-1 running
+	f := newFixture(t, "")
+	clock := &testClock{at: now}
+	f.engine.Now = clock.now
+	dir := filepath.Join(f.home, "tmp", "9")
+	mustWrite(t, filepath.Join(dir, "file"), "x")
+	failFirstTmpRemoval(t, f.engine, errors.New("device busy"))
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	f.engine.WaitForCleanups()
+	runID := startRunOf(t, f, 1)
+
+	// When the engine sends its due clean-ups past the next try while the run is running, and again past the try
+	// after that once the run has ended
+	clock.set(now.Add(engine.FirstCleanupRetry + time.Second))
+	if err := f.engine.SendDueCleanups(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.WaitForCleanups()
+	whileRunning := cleanupsLeft(t, f)
+	if _, err := f.store.EndRun(t.Context(), runID, factory.RunDone, "", now); err != nil {
+		t.Fatal(err)
+	}
+	clock.set(now.Add(engine.MaxCleanupRetry))
+	if err := f.engine.SendDueCleanups(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.WaitForCleanups()
+
+	// Then the removal was still owed while the run was running, and the folder is gone after
+	if len(whileRunning) != 1 || whileRunning[0].Kind != factory.CleanupRemoveLeftovers {
+		t.Errorf("clean-ups while the run was running = %+v, want the removal of every temporary folder", whileRunning)
+	}
+	assertGone(t, dir)
+}
+
+func TestCleanup_TakesOneOfARunsFolderRemovalsOnlyOnceTheOtherWasAnswered(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, and a runner that holds the answers to the removals of a run's folders until the test lets them go
+	f := newFixture(t, "")
+	held, release := releaser(t)
+	gate := newGatedActions(f.engine)
+	removal := func(kind runner.ActionKind) bool {
+		return kind == runner.ActionRelease || kind == runner.ActionReleaseTmp
+	}
+	gate.hold = func(req runner.ActionRequest) <-chan struct{} {
+		if removal(req.Kind) {
+			return held
+		}
+		return nil
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs G-1 to its end and the first removal of its folders is taken
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	first := receive(t, gate.taken, "taken action")
+	for !removal(first.Kind) {
+		first = receive(t, gate.taken, "taken action")
+	}
+
+	// Then no other action of G-1 is taken while it is held, and the other removal is taken once it was answered
+	select {
+	case req := <-gate.taken:
+		t.Errorf("%s was taken while %s was held", actionName(req), actionName(first))
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	if err := receive(t, ran, "end of RunOnce"); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	f.engine.WaitForCleanups()
+	other := runner.ActionRelease
+	if first.Kind == runner.ActionRelease {
+		other = runner.ActionReleaseTmp
+	}
+	log := gate.logged()
+	answered, second := slices.Index(log, "answer "+actionName(first)), slices.Index(log, "take "+string(other)+" G-1/0")
+	if answered < 0 || second < answered {
+		t.Errorf("log = %v, want %s taken after %s was answered", log, other, actionName(first))
 	}
 }

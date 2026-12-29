@@ -35,9 +35,10 @@ func TestAddCleanup_StoresACleanupDueAtOnce(t *testing.T) {
 	// Given an empty store
 	s := openRunStore(t)
 
-	// When a release of G-1's worktree keeping its work is added
+	// When a release of G-1's worktree keeping its work and reading it for an unrecorded branch is added
 	id := storeCleanup(t, s, factory.Cleanup{
 		Kind: factory.CleanupRelease, WorkItem: "G-1", Repo: "acme/widgets", RunID: 3, SpawnRunID: 4, KeepWork: true,
+		ClaimBranch: true,
 	})
 
 	// Then it is due from the time it was added, with no try made
@@ -47,7 +48,7 @@ func TestAddCleanup_StoresACleanupDueAtOnce(t *testing.T) {
 	}
 	want := []factory.Cleanup{{
 		ID: id, Kind: factory.CleanupRelease, WorkItem: "G-1", Repo: "acme/widgets", RunID: 3, SpawnRunID: 4,
-		KeepWork: true, NextTry: admitted, CreatedAt: admitted,
+		KeepWork: true, ClaimBranch: true, NextTry: admitted, CreatedAt: admitted,
 	}}
 	if diff := cmp.Diff(want, due); diff != "" {
 		t.Errorf("due (-want +got):\n%s", diff)

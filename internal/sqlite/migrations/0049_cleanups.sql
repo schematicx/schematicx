@@ -1,7 +1,8 @@
 -- A clean-up is a folder removal the engine owes a runner, kept until it is carried out: kind names the runner.Work
 -- method, work_item, repo, run_id, spawn_run_id and keep_work its folder, '' and 0 where kind takes none. A clean-up
 -- that failed, or whose answer was lost, is tried again at next_try; attempts counts the tries and last_error holds the
--- latest failure.
+-- latest failure. claim_branch has a removal of the main line's worktree first read it for a branch the run may have
+-- made without recording it.
 CREATE TABLE cleanups (
     id INTEGER PRIMARY KEY,
     work_item TEXT NOT NULL DEFAULT '',
@@ -10,6 +11,7 @@ CREATE TABLE cleanups (
     spawn_run_id INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL CHECK (kind IN ('release', 'release_tmp', 'remove', 'remove_leftovers', 'prune')),
     keep_work INTEGER NOT NULL DEFAULT 0 CHECK (keep_work IN (0, 1)),
+    claim_branch INTEGER NOT NULL DEFAULT 0 CHECK (claim_branch IN (0, 1)),
     attempts INTEGER NOT NULL DEFAULT 0,
     next_try TEXT NOT NULL,
     last_error TEXT NOT NULL DEFAULT '',

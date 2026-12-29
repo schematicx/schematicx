@@ -56,3 +56,8 @@ func (r *Engine) AfterRunsOn(f func()) {
 func (r *Engine) WaitForCleanups() {
 	r.cleanups.wait()
 }
+
+// SendDueCleanups is sendDueCleanups: it sends each due clean-up not going yet.
+func (r *Engine) SendDueCleanups(ctx context.Context) error {
+	return r.sendDueCleanups(ctx)
+}

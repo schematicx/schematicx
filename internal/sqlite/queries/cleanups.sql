@@ -1,15 +1,15 @@
 -- name: AddCleanup :one
-INSERT INTO cleanups (work_item, repo, run_id, spawn_run_id, kind, keep_work, next_try, created_at)
+INSERT INTO cleanups (work_item, repo, run_id, spawn_run_id, kind, keep_work, claim_branch, next_try, created_at)
 VALUES (sqlc.arg(work_item), sqlc.arg(repo), sqlc.arg(run_id), sqlc.arg(spawn_run_id), sqlc.arg(kind),
-    sqlc.arg(keep_work), sqlc.arg(next_try), sqlc.arg(created_at))
+    sqlc.arg(keep_work), sqlc.arg(claim_branch), sqlc.arg(next_try), sqlc.arg(created_at))
 RETURNING id;
 
 -- name: ListDueCleanups :many
-SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, attempts, next_try, last_error, created_at
+SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, claim_branch, attempts, next_try, last_error, created_at
 FROM cleanups WHERE next_try <= sqlc.arg(now) ORDER BY id;
 
 -- name: ListCleanups :many
-SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, attempts, next_try, last_error, created_at
+SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, claim_branch, attempts, next_try, last_error, created_at
 FROM cleanups ORDER BY id;
 
 -- name: DeleteCleanup :exec

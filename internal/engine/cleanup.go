@@ -35,10 +35,7 @@ type cleanupBoard struct {
 	idle map[string]chan struct{}
 	// leftovers counts the removals of every temporary folder going.
 	leftovers int
-	// claims are the runs Recover found running whose leftover worktree is read for an unrecorded branch before the
-	// worktree's removal.
-	claims map[int64]bool
-	all    sync.WaitGroup
+	all       sync.WaitGroup
 	// sending is held from storing or reading clean-ups to marking them going, so a clean-up a run's end sends at once
 	// is never also taken by sendDueCleanups.
 	sending sync.Mutex
@@ -84,27 +81,11 @@ func (b *cleanupBoard) finish(c factory.Cleanup) {
 	b.all.Done()
 }
 
-// claimBefore has the removal of run runID's worktree read it for an unrecorded branch first (claimBranch).
-func (b *cleanupBoard) claimBefore(runID int64) {
+// busy reports whether a clean-up of ref is going.
+func (b *cleanupBoard) busy(ref string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.claims == nil {
-		b.claims = map[int64]bool{}
-	}
-	b.claims[runID] = true
-}
-
-// claimPending reports whether c removes a worktree that is to be read for an unrecorded branch first.
-func (b *cleanupBoard) claimPending(c factory.Cleanup) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return c.Kind == factory.CleanupRemove && c.SpawnRunID == 0 && b.claims[c.RunID]
-}
-
-func (b *cleanupBoard) claimDone(runID int64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.claims, runID)
+	return b.refs[ref] > 0
 }
 
 // waitRef waits until no clean-up of ref is going, or ctx ends.
@@ -183,9 +164,11 @@ func (r *Engine) sendDueCleanups(ctx context.Context) error {
 	return nil
 }
 
-// carryOutCleanup asks c of its runner outside its work item's queue and for an ended run too, and deletes it once
-// carried out; a failure or a lost answer is recorded and makes it due again after cleanupBackoff. With
-// checkSuperseded, a clean-up whose folder is in use again is deleted instead: a later turn's work is there.
+// carryOutCleanup asks c of its runner for an ended run too, in its work item's queue after the actions asked before it,
+// and deletes it once carried out; a failure or a lost answer is recorded and makes it due again after cleanupBackoff.
+// With checkSuperseded, a clean-up whose folder is in use again is not carried out, as a later turn's work is there:
+// a removal of every temporary folder is put off until its next try, and any other is deleted, once the branch it
+// claims (ClaimBranch) is recorded.
 func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSuperseded bool) {
 	defer func() {
 		r.cleanups.finish(c)
@@ -195,34 +178,42 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 	}()
 	storeCtx := context.WithoutCancel(ctx)
 	log := r.logger().With("cleanup", c.ID, "kind", c.Kind, "work_item", c.WorkItem, "run", c.RunID)
+	release, err := r.actions.lockRef(ctx, c.WorkItem)
+	if err != nil {
+		log.Warn("a clean-up was not carried out and stays due", "err", err)
+		return
+	}
+	defer release()
 	superseded := false
 	if checkSuperseded {
-		var err error
 		if superseded, err = r.Store.CleanupSuperseded(storeCtx, c.ID); err != nil {
 			log.Error("read whether a clean-up is superseded", "err", err)
 			return
 		}
 	}
-	if superseded {
-		r.cleanups.claimDone(c.RunID)
-	} else {
-		var failure string
-		if r.cleanups.claimPending(c) {
-			if failure = r.claimBranch(ctx, c.RunID, c.WorkItem); failure == "" {
-				r.cleanups.claimDone(c.RunID)
-			}
+	failure := ""
+	switch {
+	case superseded && c.Kind == factory.CleanupRemoveLeftovers:
+		failure = "put off while runs are running, as it would remove their temporary folders"
+	case superseded:
+		if c.ClaimBranch {
+			failure = r.claimBranch(ctx, c.RunID, c.WorkItem)
+		}
+	default:
+		if c.ClaimBranch {
+			failure = r.claimBranch(ctx, c.RunID, c.WorkItem)
 		}
 		if failure == "" {
 			failure = r.askFailure(ctx, c.WorkItem, c.RunID, cleanupRequest(c))
 		}
-		if failure != "" {
-			next := r.now().Add(cleanupBackoff(c.Attempts + 1))
-			log.Warn("a clean-up failed and will be tried again", "err", failure, "next_try", next)
-			if err := r.Store.FailCleanup(storeCtx, c.ID, failure, next); err != nil {
-				log.Error("record a failed clean-up", "err", err)
-			}
-			return
+	}
+	if failure != "" {
+		next := r.now().Add(cleanupBackoff(c.Attempts + 1))
+		log.Warn("a clean-up failed and will be tried again", "err", failure, "next_try", next)
+		if err := r.Store.FailCleanup(storeCtx, c.ID, failure, next); err != nil {
+			log.Error("record a failed clean-up", "err", err)
 		}
+		return
 	}
 	if err := r.Store.DeleteCleanup(storeCtx, c.ID); err != nil {
 		log.Error("delete a clean-up", "err", err)

@@ -10,21 +10,22 @@ import (
 )
 
 const addCleanup = `-- name: AddCleanup :one
-INSERT INTO cleanups (work_item, repo, run_id, spawn_run_id, kind, keep_work, next_try, created_at)
+INSERT INTO cleanups (work_item, repo, run_id, spawn_run_id, kind, keep_work, claim_branch, next_try, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5,
-    ?6, ?7, ?8)
+    ?6, ?7, ?8, ?9)
 RETURNING id
 `
 
 type AddCleanupParams struct {
-	WorkItem   string
-	Repo       string
-	RunID      int64
-	SpawnRunID int64
-	Kind       string
-	KeepWork   int64
-	NextTry    string
-	CreatedAt  string
+	WorkItem    string
+	Repo        string
+	RunID       int64
+	SpawnRunID  int64
+	Kind        string
+	KeepWork    int64
+	ClaimBranch int64
+	NextTry     string
+	CreatedAt   string
 }
 
 func (q *Queries) AddCleanup(ctx context.Context, arg AddCleanupParams) (int64, error) {
@@ -35,6 +36,7 @@ func (q *Queries) AddCleanup(ctx context.Context, arg AddCleanupParams) (int64, 
 		arg.SpawnRunID,
 		arg.Kind,
 		arg.KeepWork,
+		arg.ClaimBranch,
 		arg.NextTry,
 		arg.CreatedAt,
 	)
@@ -94,7 +96,7 @@ func (q *Queries) FailCleanup(ctx context.Context, arg FailCleanupParams) error 
 }
 
 const listCleanups = `-- name: ListCleanups :many
-SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, attempts, next_try, last_error, created_at
+SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, claim_branch, attempts, next_try, last_error, created_at
 FROM cleanups ORDER BY id
 `
 
@@ -115,6 +117,7 @@ func (q *Queries) ListCleanups(ctx context.Context) ([]Cleanup, error) {
 			&i.SpawnRunID,
 			&i.Kind,
 			&i.KeepWork,
+			&i.ClaimBranch,
 			&i.Attempts,
 			&i.NextTry,
 			&i.LastError,
@@ -134,7 +137,7 @@ func (q *Queries) ListCleanups(ctx context.Context) ([]Cleanup, error) {
 }
 
 const listDueCleanups = `-- name: ListDueCleanups :many
-SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, attempts, next_try, last_error, created_at
+SELECT id, work_item, repo, run_id, spawn_run_id, kind, keep_work, claim_branch, attempts, next_try, last_error, created_at
 FROM cleanups WHERE next_try <= ?1 ORDER BY id
 `
 
@@ -155,6 +158,7 @@ func (q *Queries) ListDueCleanups(ctx context.Context, now string) ([]Cleanup, e
 			&i.SpawnRunID,
 			&i.Kind,
 			&i.KeepWork,
+			&i.ClaimBranch,
 			&i.Attempts,
 			&i.NextTry,
 			&i.LastError,

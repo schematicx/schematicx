@@ -202,14 +202,11 @@ func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.Ac
 	if r.afterActionAsked != nil {
 		r.afterActionAsked(ref)
 	}
-	release, err := r.actions.lockRef(ctx, ref)
+	release, err := r.lockAfterCleanups(ctx, ref)
 	if err != nil {
 		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
 	}
 	defer release()
-	if err := r.cleanups.waitRef(ctx, ref); err != nil {
-		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
-	}
 	tries := 1
 	if readOnly(req.Kind) {
 		tries = 2
@@ -228,6 +225,24 @@ func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.Ac
 		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, errNoAnswer)
 	}
 	return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, ErrOutcomeUnknown)
+}
+
+// lockAfterCleanups takes ref's queue once no clean-up of ref is going, and returns its release. A clean-up takes the
+// queue too, so the queue is never held while waiting for one.
+func (r *Engine) lockAfterCleanups(ctx context.Context, ref string) (func(), error) {
+	for {
+		if err := r.cleanups.waitRef(ctx, ref); err != nil {
+			return nil, err
+		}
+		release, err := r.actions.lockRef(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if !r.cleanups.busy(ref) {
+			return release, nil
+		}
+		release()
+	}
 }
 
 // actOnce asks req once, as ask does, unless run runID has ended.
