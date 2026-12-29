@@ -144,18 +144,59 @@ interface Bounds {
 // In the gap under a row, off the turns (+44, +49) and bottom ends (+40, +60, +75, +90, +110) of the other lines.
 const BACK_LANES = [22, 74];
 const BACK_ENTRIES = [20, 130];
+// Each band of lanes stays between the cards above, the turns at +44 and +49 and the next row's cards at +98.
+const LANE_ROOM = 16;
+const ENTRY_ROOM = 45;
+const SPREAD = 6;
 
-function backRoute(a: MapCard, b: MapCard, rank: number): Route {
+interface BackSlot {
+  lane: number;
+  entry: number;
+}
+
+const spreadStep = (count: number, room: number) => (count > 1 ? Math.min(SPREAD, room / (count - 1)) : SPREAD);
+
+function backRoute(a: MapCard, b: MapCard, slot: BackSlot): Route {
   const { cx: ax } = at(a);
-  const fromLeft = a.x < b.x;
-  const spread = 6 * Math.floor(rank / 2);
-  const lane = a.y + CARD_H + BACK_LANES[rank % 2]! + spread;
-  const offset = BACK_ENTRIES[fromLeft ? rank % 2 : 1 - (rank % 2)]! + (fromLeft ? spread : -spread);
-  const entry = b.x + offset;
+  const lane = a.y + CARD_H + slot.lane;
+  const entry = b.x + slot.entry;
   return { d: `M${ax},${a.y + CARD_H} L${ax},${lane} L${entry},${lane} L${entry},${b.y + CARD_H}`, labelX: Math.round((ax + entry) / 2), labelY: lane };
 }
 
-function route(a: MapCard, b: MapCard, order: (name: string) => number, hasReverse: boolean, backRank: (from: string, to: string) => number): Route {
+// Overlapping runs get lanes of their own; shorter runs lie nearer the cards so longer ones pass outside them.
+function backSlots(lines: { from: MapCard; to: MapCard }[]): Map<string, BackSlot> {
+  const entries = new Map<string, number>();
+  for (const line of lines) {
+    const fromLeft = line.from.x < line.to.x;
+    const side = lines.filter((l) => l.to === line.to && l.from.x < l.to.x === fromLeft);
+    const gap = (card: MapCard) => Math.abs(card.col - line.to.col);
+    const rank = side.filter((l) => gap(l.from) < gap(line.from)).length;
+    const step = spreadStep(Math.ceil(side.length / 2), ENTRY_ROOM);
+    const spread = step * Math.floor(rank / 2);
+    const entry = BACK_ENTRIES[fromLeft ? rank % 2 : 1 - (rank % 2)]! + (fromLeft ? spread : -spread);
+    entries.set(pairKey(line.from.name, line.to.name), Math.round(entry));
+  }
+  const runs = lines.map((line) => {
+    const ends = [at(line.from).cx, line.to.x + entries.get(pairKey(line.from.name, line.to.name))!];
+    return { key: pairKey(line.from.name, line.to.name), lo: Math.min(...ends), hi: Math.max(...ends) };
+  });
+  runs.sort((r, s) => r.hi - r.lo - (s.hi - s.lo) || r.lo - s.lo);
+  const ranks = new Map<string, number>();
+  const placed: { lo: number; hi: number; rank: number }[] = [];
+  for (const run of runs) {
+    const taken = new Set(placed.filter((p) => p.lo <= run.hi && run.lo <= p.hi).map((p) => p.rank));
+    let rank = 0;
+    while (taken.has(rank)) rank++;
+    placed.push({ ...run, rank });
+    ranks.set(run.key, rank);
+  }
+  const step = spreadStep(Math.floor(Math.max(0, ...ranks.values()) / 2) + 1, LANE_ROOM);
+  const slots = new Map<string, BackSlot>();
+  for (const [key, rank] of ranks) slots.set(key, { lane: Math.round(BACK_LANES[rank % 2]! + step * Math.floor(rank / 2)), entry: entries.get(key)! });
+  return slots;
+}
+
+function route(a: MapCard, b: MapCard, order: (name: string) => number, hasReverse: boolean, backSlot: (from: string, to: string) => BackSlot): Route {
   const mid = (p: number, q: number) => Math.round((p + q) / 2);
   const { cx: ax } = at(a);
   const { cx: bx } = at(b);
@@ -180,7 +221,7 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
       const top = a.y - 40;
       return { d: `M${ax},${a.y} L${ax},${top} L${bx},${top} L${bx},${b.y}`, labelX: mid(ax, bx), labelY: top };
     }
-    return backRoute(a, b, backRank(a.name, b.name));
+    return backRoute(a, b, backSlot(a.name, b.name));
   }
   if (b.row > a.row) {
     const turn = a.y + CARD_H + 44;
@@ -213,7 +254,7 @@ const sameSpot = (card: MapCard, liveCard: MapCard | undefined) => liveCard !== 
 
 interface ArrowContext {
   byName: Map<string, MapCard>; rects: Rect[]; rectOf: (name: string) => Rect; moved: Set<string>; savedShape: (from: string, to: string) => LineShape | undefined;
-  liveArrows: Map<string, MapArrow> | null; liveCards: Map<string, MapCard> | null; grouped: Map<string, unknown>; order: (name: string) => number; backRank: (from: string, to: string) => number; openCount: Map<string, number>;
+  liveArrows: Map<string, MapArrow> | null; liveCards: Map<string, MapCard> | null; grouped: Map<string, unknown>; order: (name: string) => number; backSlot: (from: string, to: string) => BackSlot; openCount: Map<string, number>;
 }
 
 function openEndRoute(source: MapCard, index: number): Route {
@@ -273,11 +314,7 @@ function straight(pts: Pt[]): Pt[] {
 
 const BEND_COST = 40;
 
-/**
- * The shortest path with few bends from `start` to `end` over the lines DETOUR off each card's sides, leaving `start` towards
- * `exit` and reaching `end` towards `entry` (unit steps), so it keeps the line's own ends; null when no path keeps clear. Each end
- * leaves its card for DETOUR, or for half the gap to a nearer card.
- */
+// An end stub shorter than DETOUR when a card is nearer, so a line still fits a narrow gap between two cards.
 function searchAround(start: Pt, end: Pt, exit: Pt, entry: Pt, rects: Rect[]): Pt[] | null {
   const stub = (from: Pt, d: Pt) => {
     const far = { x: from.x + d.x * DETOUR * 2, y: from.y + d.y * DETOUR * 2 };
@@ -390,7 +427,7 @@ function plainRoute(from: string, to: string, ctx: ArrowContext): Route {
   if (kept && !shaped && sameSpot(ctx.byName.get(from)!, ctx.liveCards!.get(from)) && sameSpot(target, ctx.liveCards!.get(to))) return { d: kept.d, labelX: kept.labelX, labelY: kept.labelY };
   if (shaped) return elbowLine(from, to, ctx.rectOf(from), ctx.rectOf(to), ctx.rects, shape, ctx.grouped.has(pairKey(to, from)));
   if (ctx.liveArrows) return elbow(ctx.byName.get(from)!, target);
-  return route(ctx.byName.get(from)!, target, ctx.order, ctx.grouped.has(pairKey(to, from)), ctx.backRank);
+  return route(ctx.byName.get(from)!, target, ctx.order, ctx.grouped.has(pairKey(to, from)), ctx.backSlot);
 }
 
 /**
@@ -461,14 +498,13 @@ export function stationMap(stations: StationInfo[], edges: StationEdge[], final:
     const b = autoByName.get(to);
     return a !== undefined && b !== undefined && a.row === b.row && a.col !== b.col && order(to) <= order(from);
   };
-  const backRank = (from: string, to: string) => {
-    const b = autoByName.get(to)!;
-    const a = autoByName.get(from)!;
-    const gap = (name: string) => Math.abs(autoByName.get(name)!.col - b.col);
-    const sameSide = [...grouped.values()].filter((g) => g.to === to && isBack(g.from, to) && autoByName.get(g.from)!.col < b.col === a.col < b.col);
-    return sameSide.filter((g) => gap(g.from) < gap(from)).length;
-  };
-  const ctx: ArrowContext = { byName, rects, rectOf: (name) => rects[cards.findIndex((c) => c.name === name)]!, moved, savedShape, liveArrows, liveCards, grouped, order, backRank, openCount: new Map() };
+  const slots = new Map<string, BackSlot>();
+  const backLines = [...grouped.values()].filter((g) => isBack(g.from, g.to)).map((g) => ({ from: autoByName.get(g.from)!, to: autoByName.get(g.to)! }));
+  for (const row of new Set(backLines.map((l) => l.from.row))) {
+    for (const [key, slot] of backSlots(backLines.filter((l) => l.from.row === row))) slots.set(key, slot);
+  }
+  const backSlot = (from: string, to: string) => slots.get(pairKey(from, to))!;
+  const ctx: ArrowContext = { byName, rects, rectOf: (name) => rects[cards.findIndex((c) => c.name === name)]!, moved, savedShape, liveArrows, liveCards, grouped, order, backSlot, openCount: new Map() };
   const arrows: MapArrow[] = [...grouped.values()].map(({ from, to, outcomes }) => ({ from, to, outcomes, label: outcomes.length > 0 ? outcomes.join(" · ") : null, ...arrowRoute(from, to, ctx) }));
 
   return { cards, arrows, width: finalBounds.right + 170, height: finalBounds.bottom + 150 };

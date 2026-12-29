@@ -402,6 +402,72 @@ describe("stationMap", () => {
       expect(card(map, "h").col).toBe(card(map, "a").col);
       expect(crossed(map)).toEqual([]);
     });
+
+    type Run = { line: string; from: string; p: Pt; q: Pt };
+    const runsOf = (map: ReturnType<typeof stationMap>): Run[] =>
+      backward(map).flatMap((a) => {
+        const pts = points(a.d);
+        return pts.slice(1).map((q, i) => ({ line: `${a.from}>${a.to}`, from: a.from, p: pts[i]!, q }));
+      });
+    const sharedStretch = (r: Run, s: Run) => {
+      const span = (u: number, v: number) => [Math.min(u, v), Math.max(u, v)] as const;
+      if (r.p.y === r.q.y && s.p.y === s.q.y && r.p.y === s.p.y) {
+        const [a, b] = [span(r.p.x, r.q.x), span(s.p.x, s.q.x)];
+        return Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+      }
+      if (r.p.x === r.q.x && s.p.x === s.q.x && r.p.x === s.p.x && r.from !== s.from) {
+        const [a, b] = [span(r.p.y, r.q.y), span(s.p.y, s.q.y)];
+        return Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+      }
+      return 0;
+    };
+    const overlaps = (map: ReturnType<typeof stationMap>) => {
+      const runs = runsOf(map);
+      return runs.flatMap((r, i) => runs.slice(i + 1).filter((s) => s.line !== r.line && sharedStretch(r, s) > 0).map((s) => `${r.line} lies on ${s.line}`));
+    };
+    const rowOf = (...names: string[]) => names.map((n) => station(n));
+    const chain = (names: string[]): StationEdge[] => names.map((n, i) => ({ from: n, to: names[i + 1] ?? "done" }));
+
+    it.each([
+      ["review>build and merge>triage", [{ from: "review", to: "build", outcome: "changes" }, { from: "merge", to: "triage", outcome: "again" }]],
+      ["merge>build and merge>triage", [{ from: "merge", to: "build", outcome: "conflict" }, { from: "merge", to: "triage", outcome: "again" }]],
+    ])("Given a row of triage, build, review and merge with %s When laid out Then the two return lines share no stretch", (_name, back) => {
+      // Given
+      const names = ["triage", "build", "review", "merge"];
+      const edges: StationEdge[] = [...chain(names), ...back];
+
+      // When
+      const map = stationMap(rowOf(...names), edges, FINAL);
+
+      // Then
+      expect(namesInRow(map, 0)).toEqual(names);
+      expect(backward(map)).toHaveLength(2);
+      expect(overlaps(map)).toEqual([]);
+    });
+
+    it("Given a row of four where every station returns to every earlier one and a second row under it When laid out Then the return lines share no stretch, keep above the second row and end on their targets", () => {
+      // Given
+      const names = ["a", "b", "c", "d", "e", "f"];
+      const back: StationEdge[] = ["b", "c", "d"].flatMap((from, i) => names.slice(0, i + 1).map((to) => ({ from, to, outcome: `${from}${to}` })));
+      const edges: StationEdge[] = [...chain(names), ...back];
+
+      // When
+      const map = stationMap(rowOf(...names), edges, FINAL);
+
+      // Then
+      expect(backward(map)).toHaveLength(6);
+      expect(overlaps(map)).toEqual([]);
+      const nextRowTop = Math.min(...map.cards.filter((c) => c.row === 1).map((c) => c.y));
+      for (const line of backward(map)) {
+        const target = card(map, line.to);
+        const pts = points(line.d);
+        expect(Math.max(...pts.map((p) => p.y))).toBeLessThan(nextRowTop);
+        expect(pts.at(-1)!.y).toBe(target.y + CARD_H);
+        expect(pts.at(-1)!.x).toBeGreaterThan(target.x);
+        expect(pts.at(-1)!.x).toBeLessThan(target.x + CARD_W);
+      }
+      expect(crossed(map)).toEqual([]);
+    });
   });
 
   describe("with a saved layout", () => {
