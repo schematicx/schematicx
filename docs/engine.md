@@ -446,7 +446,8 @@ schematicx mcp remove sentry
 Only the entry's own lines go, from its key to its last setting, with the comments inside it, inline ones too; the
 comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
-known.
+known. Its signed-in access is deleted before the entry: when that fails, nothing is removed and `mcp remove` can be
+run again.
 
 ### Signing in to a server
 
