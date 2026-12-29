@@ -562,3 +562,26 @@ func TestMCPConnect_RefusesAServerReachedByAProgram(t *testing.T) {
 		t.Errorf("connect = %d, stderr %q; want 1 saying notes is reached by a program", code, stderr)
 	}
 }
+
+func TestMCPConnect_RefusesAServerWhoseURLHasAHashPartWithoutASignIn(t *testing.T) {
+	// Given a home whose MCP server notes has a url with a # part, at a server counting its requests
+	var requests atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(ts.Close)
+	home, _ := mcpHome(t, mcpHomeConfig+"mcp_servers:\n  notes:\n    url: "+ts.URL+"/mcp#y\n")
+
+	// When connecting to notes
+	code, stdout, stderr := runCommand("mcp", "connect", "notes", "--home", home)
+
+	// Then it exits 1 saying the url has a # part, prints no sign-in address, sends no request and stores no access
+	if code != 1 || !strings.Contains(stderr, "url has a # part") {
+		t.Errorf("connect = %d, stderr %q; want 1 saying the url has a # part", code, stderr)
+	}
+	if strings.Contains(stdout, "/authorize?") {
+		t.Errorf("stdout %q holds a sign-in address", stdout)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("server got %d requests, want none", n)
+	}
+	assertNoAccessFile(t, home)
+}
