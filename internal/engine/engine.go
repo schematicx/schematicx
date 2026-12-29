@@ -1335,8 +1335,8 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			changed, err := r.Work.HasChanges(storeCtx, ref, spawnRunID)
 			keepsWork = changed || err != nil
 		}
-		// A main-line run held mid-run for a sign-in resumes its session in the same worktree once signed in.
-		heldInPlace := start.spawn == nil && box.signInServer() != ""
+		// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
+		heldInPlace := box.signInServer() != ""
 		r.Work.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
 			box.hasAsked() || keepsWork || heldInPlace)
 		r.Work.ReleaseTmp(ref, runID)

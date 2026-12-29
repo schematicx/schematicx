@@ -503,11 +503,12 @@ func TestCheckWaits_AddsTheTurnAfterASignInHoldToTheRunsEarlierTokens(t *testing
 	}
 }
 
-func TestCheckWaits_ResumesASpawnHeldMidRunInItsSessionOnceSignedIn(t *testing.T) {
+func TestCheckWaits_ResumesASpawnHeldMidRunInItsSessionAndCheckoutOnceSignedIn(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 at build, whose agent spawns a review and waits for it, and the review's call of
-	// sentry__describe_services refused mid-run by a server that no longer takes the stored access
+	// sentry__describe_services refused mid-run, after it left a file in its checkout, by a server that no longer
+	// takes the stored access
 	f := newSignInFixture(t)
 	withSpawns(t, f.fixture)
 	review := &f.engine.Definition.Current().Factories[0].Stations[1]
@@ -519,9 +520,11 @@ func TestCheckWaits_ResumesASpawnHeldMidRunInItsSessionOnceSignedIn(t *testing.T
 	out := t.TempDir()
 	fakeClaudeStream(t, f.engine, "success.jsonl", `case "$prompt" in
 *'<spawn_message>'*)
+echo read > left-in-checkout
 tool sentry__describe_services '{}' '`+out+`/describe' ;;
 *'signed in again'*)
 printf '%s' "$resume" > '`+out+`/resumed'
+ls > '`+out+`/files'
 finish '`+approvedArgs+`' ;;
 *)
 if [ -z "$resume" ]; then
@@ -541,9 +544,12 @@ esac`)
 	checkWaits(t, f.engine)
 	runOnce(t, f.engine)
 
-	// Then the review resumed its own session and was done
+	// Then the review resumed its own session in the checkout it left and was done
 	if readNote(t, out, "resumed") == "" {
 		t.Errorf("the review was not resumed in its session")
+	}
+	if files := readNote(t, out, "files"); !strings.Contains(files, "left-in-checkout") {
+		t.Errorf("files in the resumed checkout = %q, want left-in-checkout", files)
 	}
 	runs := runsOfG1(t, f.fixture)
 	if len(runs) != 2 || runs[1].Station != "review" || runs[1].Status != factory.RunDone {
