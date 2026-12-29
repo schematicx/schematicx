@@ -1,0 +1,88 @@
+# Running Schematicx in a sandbox
+
+Schematicx's agents run commands on their own: they read and write files, run the project's tests, install packages
+and reach the network. They do this as the user who started `schematicx start`, on the machine it runs on. A sandbox
+keeps them away from the rest of that machine. This page describes three ways to run Schematicx: without a sandbox, in
+a Docker Sandboxes sandbox with `sbx` (the recommended way), and in a sandbox from another tool.
+
+## Without a sandbox
+
+Schematicx works without a sandbox, and the [quick start](../README.md#quick-start) runs it that way. It is fine for
+trying Schematicx out. But the agents can reach whatever you can reach: your files, your keys and sign-ins, your other
+repositories and your network.
+
+## With `sbx`, the recommended way
+
+[Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) runs an agent in a small virtual machine of its own, with
+its own disk, and lets it reach only the hosts its network policy allows. Its command is `sbx`. The kit in
+[sandbox/kit](../sandbox/kit/kit.yaml) sets up such a sandbox for Schematicx: it installs the system packages, Node.js
+and Go, builds Schematicx from source into `~/.local/bin`, installs Codex beside Claude Code, opens the network to
+GitHub, the package servers and the providers, and relays a port so the page can be reached from your machine. The kit
+installs in about 75 seconds.
+
+You need `sbx` installed and signed in, a GitHub key that can work on your repository, and a Claude or ChatGPT account
+for the agents. Then, on your machine:
+
+```sh
+# 1. Create the sandbox. The disk's size can't be changed later.
+DOCKER_SANDBOXES_ROOT_SIZE=50g sbx create --name schematicx -m 8g -p 127.0.0.1:7243:17243 \
+  --kit "git+https://github.com/schematicx/schematicx.git#dir=sandbox/kit" claude
+
+# 2. Give it the GitHub key. The sandbox only sees the word github-key; sbx swaps it for the key on the way out.
+read -rs KEY
+sbx secret set-custom --sandbox schematicx --host api.github.com --host github.com --placeholder github-key --value "$KEY"
+unset KEY
+
+# 3. Open a shell in it, sign in to claude or codex, clone the repository and set up the factory.
+sbx exec -it schematicx bash -l
+export GITHUB_TOKEN=github-key
+git clone https://github.com/<owner>/<repo>.git && cd <repo>
+schematicx init
+schematicx start
+```
+
+Step 1 creates a sandbox named `schematicx` with a 50 GB disk and 8 GB of memory, and publishes the sandbox's port
+17243 on your machine's `127.0.0.1:7243`. Step 2 reads the key without showing it and stores it with `sbx`, outside
+the sandbox. In step 3, the commands after `sbx exec` run inside the sandbox: sign in to `claude` or `codex` there
+before `schematicx init` (see [providers](providers/) for each CLI); `init` asks for each value it needs and prints an
+access token once.
+
+`schematicx start` runs as long as that shell is open: it stops when you close the shell or press Ctrl-C. Run it again
+from a new `sbx exec -it schematicx bash -l`, with `GITHUB_TOKEN=github-key` set and from the repository's folder, to
+start the factory again. The sandbox keeps its disk, so the home `init` made, the clone and the sign-ins stay.
+
+Open the page at `http://localhost:7243` on your machine and sign in with the access token. It must be that address and
+port: Schematicx serves `127.0.0.1:7243` by default and refuses a request that names another address, so a different
+published port, such as `-p 127.0.0.1:8080:17243`, gives an error page. Inside the sandbox, the kit relays port 17243,
+which the sandbox publishes, to Schematicx on `127.0.0.1:7243`.
+
+The kit installs only what Schematicx needs. The tools a project's tests need, such as a JDK or Python packages, can go
+in a kit of your own, added with a second `--kit` in step 1:
+
+```sh
+DOCKER_SANDBOXES_ROOT_SIZE=50g sbx create --name schematicx -m 8g -p 127.0.0.1:7243:17243 \
+  --kit "git+https://github.com/schematicx/schematicx.git#dir=sandbox/kit" \
+  --kit "git+https://github.com/<owner>/<repo>.git#dir=<folder of your kit>" claude
+```
+
+## What a single sandbox doesn't protect
+
+The sandbox keeps the agents away from your machine, but Schematicx and its agents share it. An agent in the sandbox
+can't read the GitHub key: it only sees the stand-in `github-key`, which `sbx` swaps for the key on requests to GitHub
+as they leave the sandbox. But it can use the key, since any request it sends to GitHub carries it, so it can do on
+GitHub whatever the key allows. Give the key only the repositories and permissions the factory needs. Two sandboxes,
+one with the keys for Schematicx and one for the agents, are planned in #811.
+
+## With another tool
+
+Another sandbox, such as a container or a virtual machine of your own, works as well when it provides:
+
+- `git`;
+- a provider's CLI, Claude Code or Codex, that is signed in (see [providers](providers/));
+- the tools the project's tests need;
+- network access to GitHub and to the provider;
+- a way to reach the page from your browser, at `http://localhost:7243` or at the address `schematicx start` listens
+  on;
+- storage that is kept when the sandbox stops, for Schematicx's home, the clone and the sign-ins.
+
+Build Schematicx in it as the [quick start](../README.md#quick-start) does, or as the kit's install steps do.

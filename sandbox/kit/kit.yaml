@@ -1,0 +1,113 @@
+schemaVersion: "3"
+kind: mixin
+displayName: Schematicx
+description: Runs a Schematicx factory in the sandbox - Schematicx built from source, Codex beside Claude Code, and a port for the page
+version: 0.1.0
+args:
+    ref:
+        default: main
+        pattern: '^[A-Za-z0-9._/-]+$'
+        description: Branch, tag or commit of schematicx/schematicx to build
+capabilities:
+    - type: com.docker.sandbox/network-policy@1
+      config:
+        runtime:
+            allow:
+                # GitHub
+                - github.com:443
+                - api.github.com:443
+                - codeload.github.com:443
+                - raw.githubusercontent.com:443
+                - objects.githubusercontent.com:443
+                - release-assets.githubusercontent.com:443
+                # Building Schematicx: Debian, Go and npm packages
+                - deb.debian.org:80
+                - deb.debian.org:443
+                - security.debian.org:80
+                - security.debian.org:443
+                - go.dev:443
+                - dl.google.com:443
+                - proxy.golang.org:443
+                - sum.golang.org:443
+                - storage.googleapis.com:443
+                - nodejs.org:443
+                - registry.npmjs.org:443
+                # Codex: signing in and running
+                - auth.openai.com:443
+                - chatgpt.com:443
+                - api.openai.com:443
+    - type: com.docker.sandbox/lifecycle@1
+      config:
+        install:
+            - command: |
+                set -e
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update -qq
+                apt-get install -y -qq ca-certificates curl git jq make socat > /dev/null
+              user: "0"
+              description: Install the few system packages Schematicx needs
+            - command: |
+                set -e
+                command -v node > /dev/null 2>&1 && command -v npm > /dev/null 2>&1 && exit 0
+                case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=x64 ;; esac
+                url=https://nodejs.org/dist/latest-v24.x
+                tmp=$(mktemp -d)
+                cd "$tmp"
+                curl -fsSL "$url/SHASUMS256.txt" | grep "linux-$arch.tar.gz$" > sums
+                file=$(awk '{print $2}' sums)
+                curl -fsSLO "$url/$file"
+                sha256sum -c --quiet sums
+                mkdir -p /usr/local/node
+                tar xzf "$file" --strip-components=1 -C /usr/local/node
+                ln -sf /usr/local/node/bin/node /usr/local/node/bin/npm /usr/local/node/bin/npx /usr/local/bin/
+                cd / && rm -rf "$tmp"
+              user: "0"
+              description: Install Node.js 24, unless the sandbox has Node
+            - command: |
+                set -e
+                case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+                tmp=$(mktemp -d)
+                cd "$tmp"
+                curl -fsSL 'https://go.dev/dl/?mode=json' | jq -r --arg arch "$arch" \
+                  '.[0].files[] | select(.os == "linux" and .arch == $arch and .kind == "archive") | "\(.sha256)  \(.filename)"' > sums
+                file=$(awk '{print $2}' sums)
+                curl -fsSLO "https://go.dev/dl/$file"
+                sha256sum -c --quiet sums
+                rm -rf /usr/local/go
+                tar xzf "$file" -C /usr/local
+                ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+                cd / && rm -rf "$tmp"
+              user: "0"
+              description: Install the newest Go, which fetches the exact version Schematicx names by itself
+            - command: |
+                set -e
+                cache=$(mktemp -d)
+                npm install -g --prefix /usr/local --cache "$cache" --no-audit --no-fund @openai/codex
+                rm -rf "$cache"
+              user: "0"
+              description: Install Codex
+            - command: |
+                set -e
+                dir="$HOME/.local/src/schematicx"
+                mkdir -p "$HOME/.local/bin" "$HOME/.local/src"
+                [ -d "$dir/.git" ] || git clone -q https://github.com/schematicx/schematicx.git "$dir"
+                cd "$dir"
+                git checkout -q '${{ kit.args.ref }}'
+                cd web
+                npm ci --no-audit --no-fund
+                npm run build
+                cd ..
+                go build -o "$HOME/.local/bin/schematicx" ./cmd/schematicx
+              user: agent
+              description: Build Schematicx into ~/.local/bin
+            - command: |
+                set -e
+                git config --global credential.https://github.com.helper \
+                  '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
+              user: agent
+              description: Let git use the GitHub key's stand-in, which sbx swaps for the key on the way out
+        startup:
+            - command: [sh, -c, "ss -ltn | grep -q ':17243 ' || exec socat TCP-LISTEN:17243,fork,reuseaddr TCP:127.0.0.1:7243"]
+              user: agent
+              background: true
+              description: Relay port 17243, which the sandbox publishes, to the page on 127.0.0.1:7243
