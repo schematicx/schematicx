@@ -217,10 +217,10 @@ func checkOnlyAdded(before Config, updated []byte, name string, server MCPServer
 }
 
 // RemoveMCPServer takes server name out of mcp_servers in the config at path, leaving every byte outside the entry as
-// it was. The entry is its key's line and the lines under it. Every comment stays, as only the person knows whether
-// one is about it: those above and inside it as they were, an inline one as a line of its own. Removing the last
-// server leaves mcp_servers empty. It refuses a flow-style mcp_servers. The result must load with Load's rules and
-// read the same as before besides the server, or nothing is written.
+// it was. The entry is its key's line to its last setting's line, with the comments within them, inline ones too:
+// they are about the server. Comment lines above the key and after the last setting stay. Removing the last server
+// leaves mcp_servers empty. It refuses a flow-style mcp_servers. The result must load with Load's rules and read the
+// same as before besides the server, or nothing is written.
 func RemoveMCPServer(path, name string) error {
 	if err := editFile(path, func(data []byte) ([]byte, error) { return spliceOutMCPServer(data, name) }); err != nil {
 		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
@@ -245,13 +245,12 @@ func spliceOutMCPServer(data []byte, name string) ([]byte, error) {
 	}
 	lines := splitLines(data)
 	comments := commentTexts(&doc)
-	key, value, err := findMCPServer(doc.Content[0], name)
+	key, err := findMCPServer(doc.Content[0], name)
 	if err != nil {
 		return nil, err
 	}
 	start, end := serverLines(lines, comments, doc.Content[0], key)
-	kept := keptComments(lines[start:end], start, comments, key, value)
-	updated := []byte(strings.Join(lines[:start], "") + kept + strings.Join(lines[end:], ""))
+	updated := []byte(strings.Join(lines[:start], "") + strings.Join(lines[end:], ""))
 	after, err := parse(updated)
 	if err != nil {
 		return nil, fmt.Errorf("the file with the server removed does not read: %w", err)
@@ -269,27 +268,27 @@ func spliceOutMCPServer(data []byte, name string) ([]byte, error) {
 	return updated, nil
 }
 
-// findMCPServer gives the key and value nodes of server name in root's mcp_servers.
-func findMCPServer(root *yaml.Node, name string) (key, value *yaml.Node, err error) {
+// findMCPServer gives the key node of server name in root's mcp_servers.
+func findMCPServer(root *yaml.Node, name string) (*yaml.Node, error) {
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value != "mcp_servers" {
 			continue
 		}
 		servers := root.Content[i+1]
 		if servers.Kind != yaml.MappingNode {
-			return nil, nil, errors.New("mcp_servers is not a mapping of servers")
+			return nil, errors.New("mcp_servers is not a mapping of servers")
 		}
 		if servers.Style&yaml.FlowStyle != 0 {
-			return nil, nil, errors.New("mcp_servers is written in flow style ({…}); write it as a block mapping, one " +
+			return nil, errors.New("mcp_servers is written in flow style ({…}); write it as a block mapping, one " +
 				"server per line, and remove again")
 		}
 		for j := 0; j+1 < len(servers.Content); j += 2 {
 			if servers.Content[j].Value == name {
-				return servers.Content[j], servers.Content[j+1], nil
+				return servers.Content[j], nil
 			}
 		}
 	}
-	return nil, nil, fmt.Errorf("mcp_servers has no %s", name)
+	return nil, fmt.Errorf("mcp_servers has no %s", name)
 }
 
 // serverLines gives the 0-based lines [start, end) of the server whose key is key, from its key's line to the line
@@ -322,39 +321,6 @@ func nextSibling(root, key *yaml.Node) *yaml.Node {
 		}
 	}
 	return nil
-}
-
-// keptComments gives, of the removed lines from line start, the comment lines and each inline comment of the entry as
-// a line of its own at its line's indentation.
-func keptComments(removed []string, start int, comments map[string]bool, key, value *yaml.Node) string {
-	inline := map[int][]string{}
-	for _, n := range []*yaml.Node{key, value} {
-		lineComments(n, inline)
-	}
-	var out strings.Builder
-	for i, line := range removed {
-		switch {
-		case isComment(line, comments):
-			out.WriteString(line)
-		case len(inline[start+i+1]) > 0:
-			indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
-			for _, c := range inline[start+i+1] {
-				out.WriteString(indent + c + "\n")
-			}
-		}
-	}
-	return out.String()
-}
-
-// lineComments adds each inline comment under n to its node's line in source order. A flow collection's comment
-// follows its closing bracket, so it goes after its children's, which can share its first line.
-func lineComments(n *yaml.Node, byLine map[int][]string) {
-	for _, c := range n.Content {
-		lineComments(c, byLine)
-	}
-	if n.LineComment != "" {
-		byLine[n.Line] = append(byLine[n.Line], n.LineComment)
-	}
 }
 
 // commentTexts is the set of the document's comment lines, trimmed. A line that only looks like a comment, inside a

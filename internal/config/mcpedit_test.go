@@ -223,53 +223,23 @@ func TestRemoveMCPServer_KeepsTheCommentsBetweenMCPServersAndItsFirstServer(t *t
 	}
 }
 
-func TestRemoveMCPServer_KeepsTheCommentLinesInsideTheEntry(t *testing.T) {
-	// Given a config.yaml whose server aws holds a comment line under its key
-	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    # All servers must use staging profiles\n"+
-		"    command: [aws-mcp]\n  sentry:\n    url: https://mcp.example.com/sentry\n")
+func TestRemoveMCPServer_TakesOutTheEntrysOwnCommentsAndKeepsEveryByteAroundIt(t *testing.T) {
+	// Given a config.yaml whose server aws holds a comment line and inline comments on a flow list over three lines,
+	// with comment and blank lines above its key and after its last setting
+	head := "# The factory's home config.\nmcp_servers:\n  sentry:\n    url: https://mcp.example.com/sentry # hosted\n" +
+		"\n  # cloud, kept sorted\n# file note\n"
+	entry := "  aws:\n    # staging profiles only\n    command: [aws-mcp, # first\n      --verbose, # second\n" +
+		"      --debug] # third\n    env: [AWS_PROFILE]  # ops\n"
+	tail := "    # trailing note\n\n  # paging\n  pager:\n    url: https://mcp.example.com/pager\n\nmax_working: 3 # at once\n"
+	path := writeConfigFile(t, head+entry+tail)
 
 	// When removing aws
 	if err := RemoveMCPServer(path, "aws"); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
-	// Then the comment line stays where it was
-	want := "mcp_servers:\n    # All servers must use staging profiles\n  sentry:\n    url: https://mcp.example.com/sentry\n"
-	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
-		t.Errorf("config.yaml (-want +got):\n%s", diff)
-	}
-}
-
-func TestRemoveMCPServer_KeepsAnInlineCommentOfTheEntryAsALineOfItsOwn(t *testing.T) {
-	// Given a config.yaml whose server aws has an inline comment and a quoted value holding a #
-	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    command: [aws-mcp, \"--tag=#1\"]  # managed by ops\n"+
-		"  sentry:\n    url: https://mcp.example.com/sentry\n")
-
-	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
-		t.Fatalf("remove: %v", err)
-	}
-
-	// Then the inline comment stays as a line of its own, and nothing of the quoted value does
-	want := "mcp_servers:\n    # managed by ops\n  sentry:\n    url: https://mcp.example.com/sentry\n"
-	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
-		t.Errorf("config.yaml (-want +got):\n%s", diff)
-	}
-}
-
-func TestRemoveMCPServer_KeepsBothInlineCommentsOfAFlowListStartingOnTheKeysLine(t *testing.T) {
-	// Given a config.yaml whose server aws has a flow list over two lines with an inline comment on each
-	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    command: [aws-mcp, # use the wrapper\n      --verbose] # managed by ops\n"+
-		"  sentry:\n    url: https://mcp.example.com/sentry\n")
-
-	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
-		t.Fatalf("remove: %v", err)
-	}
-
-	// Then both comments stay as lines of their own, in their order
-	want := "mcp_servers:\n    # use the wrapper\n    # managed by ops\n  sentry:\n    url: https://mcp.example.com/sentry\n"
-	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
+	// Then the file is the original without the entry's lines, its comments included, and every other byte the same
+	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
 		t.Errorf("config.yaml (-want +got):\n%s", diff)
 	}
 }
