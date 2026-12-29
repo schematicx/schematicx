@@ -374,9 +374,11 @@ servers' access.
   replaced by `[hidden]`, each as it is and as it is written inside a JSON string, the longest first, so neither the
   agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers and
   are left as they are. Every bearer token sent to a server reached by URL, whatever its length, also one renewed during
-  the call, is hidden too, in the answer and in what the server said in an error. Only answers to calls are changed: a
-  tool list reaches the agent as the server sends it, and any other form, such as `\u0026` for `&`, base64 or a value
-  split in two, is not hidden either.
+  the call, is hidden too, in the answer and in what the server said in an error. A tool list keeps the access
+  variables' values, but has every bearer token hidden in each tool's name, description and input schema, its keys
+  included, and the schema is sent on as decoded, so a duplicate member cannot keep one; a tool whose name held one
+  cannot be called by its real name. Any other form, such as `\u0026` for `&`, base64 or a value split in two, is not
+  hidden.
 - **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
   is over, it lists none of them and a call answers an error, also when a reply has resumed the run with new tools.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
@@ -502,7 +504,9 @@ itself; a sign-in to another server leaves it waiting. A spawned run is held the
 it; its spawner keeps waiting and collects it once it ends. A work item waits for one server at a time: a second agent
 of it that needs another server while it waits is queued again with its own `sign_in_needed` entry, but the wait, and
 the one comment, stay the first server's; once that wait ends, the second agent starts again and, when it still needs
-its server, is held for it, with a comment then. When the access ends during a run and cannot be renewed,
+its server, is held for it, with a comment then. A spawned agent that needs a sign-in while the work item waits
+for something else, such as its pull request's merge, is queued again the same way, keeps that wait, and starts again
+once it ends. When the access ends during a run and cannot be renewed,
 the agent's call of the server's tool answers an error naming `schematicx mcp connect <server>` and telling it to end
 its turn, and the run is held as above: once signed in, the run, main-line or spawned, resumes its agent's session in
 the worktree it left. A turn held before its agent starts keeps what it was resuming with, such as the person's reply

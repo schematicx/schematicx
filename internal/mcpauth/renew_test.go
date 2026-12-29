@@ -211,6 +211,7 @@ func TestToken_NeedsASignInOnlyWhenTheTokenEndpointRefusesTheGrantOrTheClient(t 
 		{"invalid_client", http.StatusUnauthorized, `{"error":"invalid_client"}`, true},
 		{"unauthorized_client", http.StatusBadRequest, `{"error":"unauthorized_client"}`, true},
 		{"401 without a code", http.StatusUnauthorized, "", true},
+		{"401 with a code of another form may pass", http.StatusUnauthorized, `{"error":"temporarily-unavailable"}`, false},
 		{"400 without a code may pass", http.StatusBadRequest, "", false},
 		{"server error may pass", http.StatusInternalServerError, `{"error":"invalid_grant"}`, false},
 	}

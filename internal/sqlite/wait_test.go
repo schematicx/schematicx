@@ -530,3 +530,51 @@ func TestHoldRunForSignIn_KeepsTheWaitOfAWorkItemAlreadyWaitingAndQueuesTheSecon
 		t.Errorf("queued spawns to start = %+v, want none while G-1 waits", queued)
 	}
 }
+
+func TestHoldRunForSignIn_KeepsASpawnHeldDuringAnotherWaitFromStartingUntilThatWaitEnds(t *testing.T) {
+	// Given G-1 whose main-line run spawned a running review and finished, held for pr_merged, and the review held for
+	// a sign-in to sentry
+	s := openRunStore(t)
+	main := startMainRun(t, s, "G", 1)
+	spawned := spawnRunning(t, s, main, "review")
+	finish := factory.Finish{Summary: "Done.", Short: "done", Outcome: "approve", Next: "review"}
+	if _, _, err := s.FinishRunAndHold(t.Context(), main, newEntry(t, factory.KindDone), finish, factory.WaitPRMerged,
+		admitted); err != nil {
+		t.Fatalf("FinishRunAndHold: %v", err)
+	}
+	if _, _, _, err := s.HoldRunForSignIn(t.Context(), spawned, signInNeededEntry(t, "sentry"), "sentry", "",
+		admitted); err != nil {
+		t.Fatalf("hold the spawned run: %v", err)
+	}
+
+	// When listing the queued spawns twice, and again after the pr_merged wait ends
+	var during [][]int64
+	for range 2 {
+		during = append(during, queuedSpawnIDs(t, s))
+	}
+	if _, _, _, err := s.SettleWait(t.Context(), main, eventEntry(t), toReview, admitted); err != nil {
+		t.Fatalf("SettleWait: %v", err)
+	}
+	after := queuedSpawnIDs(t, s)
+
+	// Then the review is not listed while G-1 waits for pr_merged, and is listed once that wait ends
+	if diff := cmp.Diff([][]int64{nil, nil}, during); diff != "" {
+		t.Errorf("queued spawns during the wait (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]int64{spawned}, after); diff != "" {
+		t.Errorf("queued spawns after the wait (-want +got):\n%s", diff)
+	}
+}
+
+func queuedSpawnIDs(t *testing.T, s *Store) []int64 {
+	t.Helper()
+	queued, err := s.ListQueuedSpawns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, q := range queued {
+		ids = append(ids, q.ID)
+	}
+	return ids
+}

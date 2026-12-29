@@ -347,6 +347,10 @@ SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(r
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL AND work_items.wait_for != 'mcp_sign_in'
+    -- A spawn held for a sign-in while its work item had another wait starts once that wait ends.
+    AND NOT (work_items.wait_for != '' AND COALESCE((SELECT e.kind = 'event'
+        AND json_extract(e.data, '$.event') = 'sign_in_needed' FROM run_entries e WHERE e.run_id = runs.id
+        ORDER BY e.seq DESC, e.id DESC LIMIT 1), 0))
 ORDER BY runs.id;
 
 -- name: StartQueuedSpawn :execrows
