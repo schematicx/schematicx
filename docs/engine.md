@@ -261,9 +261,12 @@ run's is answered 403, saying which, before anything reaches GitHub, and the ref
 keeps the grants, what each run learnt through it (the PRs it opened or found, the review threads it read, the issues it
 created or listed) and the runs that ended in `<home>/gateway/.run-grants.json`, so a gateway that starts again goes on
 with them: running agents' fetches and tool calls work again with no step of their own, and an ended run stays
-refused. A run the gateway holds no grant and no end of, as when that file is lost, is answered 428 at git's copies and
-an unknown run at the API; the engine's run clients and its hand-over then send the run's grant again and try once
-more, unless the run has ended. A grant sent again that reaches the gateway after the run ended is ended again. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
+refused. A grant is used only once it is kept in that file; an end that cannot be kept there empties the file, so a
+gateway that starts over it knows no grant rather than the ended one. When it starts, the engine ends the grant of
+every run a restart cut off. A run the gateway holds no grant and no end of, as when that file is lost, is answered
+428 at git's copies and an unknown run at the API; the engine's run clients and its hand-over then renew the run's
+grant and try once more, unless the run has ended. The gateway refuses the renewal of a run it saw end and keeps a
+grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
 runner's key (`Copies.RunnerAuthorization`), which fetches but never pushes. The agent's program gets its run's git key
 in its git's environment, as a header for its worktree's origin alone, so a `git fetch` in its worktree works while the
 run lasts and no other server it fetches from gets the key. A request whose `Host` is not `localhost` or a loopback

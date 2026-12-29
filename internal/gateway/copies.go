@@ -250,6 +250,21 @@ func (g *Copies) GrantRun(_ context.Context, grant factory.RunGrant) error {
 	return nil
 }
 
+// RenewRun grants run grant.RunID as GrantRun does when the gateway holds no grant of it and knows of no end of it, as
+// after its file of grants was lost; it keeps a grant it holds, and refuses a run whose grant ended.
+func (g *Copies) RenewRun(_ context.Context, grant factory.RunGrant) error {
+	if grant.RunID <= 0 {
+		return fmt.Errorf("renew run %d: not a run's id", grant.RunID)
+	}
+	if _, err := g.copyPath(grant.Repo); err != nil {
+		return fmt.Errorf("renew run %d: %w", grant.RunID, err)
+	}
+	if err := g.grants.renew(grant); err != nil {
+		return fmt.Errorf("renew run %d: %w", grant.RunID, err)
+	}
+	return nil
+}
+
 // EndRun ends run runID's grant, so its key fetches and hands in nothing more; a run with none is left as it is.
 func (g *Copies) EndRun(_ context.Context, runID int64) error {
 	if err := g.grants.end(runID); err != nil {

@@ -80,22 +80,27 @@ func TestCommentPR_AnswersTheGatewaysRefusalWhenTheRunsGrantDoesNotCoverThePR(t 
 	}
 }
 
-// pausingRemote is a Remote whose first GrantRun waits for release once it has told renewing that it began.
+// pausingRemote is a Remote whose first RenewRun waits for release once it has told renewing that it began, and that
+// sends landed what afterRenewal answers the moment the renewal reached the gateway.
 type pausingRemote struct {
 	engine.Remote
 	renewing, release chan struct{}
+	afterRenewal      func() error
+	landed            chan error
 	once              *sync.Once
 }
 
-func (p pausingRemote) GrantRun(ctx context.Context, grant factory.RunGrant) error {
+func (p pausingRemote) RenewRun(ctx context.Context, grant factory.RunGrant) error {
 	p.once.Do(func() {
 		close(p.renewing)
 		<-p.release
 	})
-	return p.Remote.GrantRun(ctx, grant)
+	err := p.Remote.RenewRun(ctx, grant)
+	p.landed <- p.afterRenewal()
+	return err
 }
 
-func TestRegrant_LeavesARunThatEndedWhileItsGrantWasOnTheWayEnded(t *testing.T) {
+func TestRegrant_LeavesARunThatEndedWhileItsGrantWasOnTheWayRefusedTheMomentTheRenewalLands(t *testing.T) {
 	t.Parallel()
 
 	// Given run 1 granted PR #12 with comment_pr, its grant held, and a renewal of it paused on its way to the gateway
@@ -105,25 +110,22 @@ func TestRegrant_LeavesARunThatEndedWhileItsGrantWasOnTheWayEnded(t *testing.T) 
 		t.Fatal(err)
 	}
 	f.engine.HoldGrant(grant)
+	run := f.gateway.engineClient().ForRun(1, f.gateway.RunAPIAuthorization(1))
 	paused := pausingRemote{
 		Remote: f.engine.Remote, renewing: make(chan struct{}), release: make(chan struct{}), once: &sync.Once{},
+		afterRenewal: func() error { return run.CreateComment(context.Background(), "acme/widgets", 12, "late") },
+		landed:       make(chan error, 1),
 	}
 	f.engine.Remote = paused
-	renewed := make(chan struct{})
-	go func() {
-		_ = f.engine.Regrant(context.Background(), 1)
-		close(renewed)
-	}()
+	go func() { _ = f.engine.Regrant(context.Background(), 1) }()
 	<-paused.renewing
 
 	// When the run ends, and then the renewal reaches the gateway
 	f.engine.EndGrant(t.Context(), 1)
 	close(paused.release)
-	<-renewed
+	err := <-paused.landed
 
-	// Then the run's key stays refused at the gateway
-	err := f.gateway.engineClient().ForRun(1, f.gateway.RunAPIAuthorization(1)).
-		CreateComment(t.Context(), "acme/widgets", 12, "late")
+	// Then the run's key is refused at the gateway right after the renewal reached it
 	var refused *gateway.NotGrantedError
 	if !errors.As(err, &refused) {
 		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)

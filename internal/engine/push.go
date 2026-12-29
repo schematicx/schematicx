@@ -28,6 +28,9 @@ type Remote interface {
 	RunAPIAuthorization(runID int64) string
 	// GrantRun lets run grant.RunID reach what grant names with its key until EndRun or grant.Until.
 	GrantRun(ctx context.Context, grant factory.RunGrant) error
+	// RenewRun grants as GrantRun does when the gateway holds no grant of grant.RunID and knows of no end of it, keeps a
+	// grant it holds, and fails for a run whose grant ended, in one step at the gateway.
+	RenewRun(ctx context.Context, grant factory.RunGrant) error
 	// EndRun ends run runID's grant, so its key reaches nothing more.
 	EndRun(ctx context.Context, runID int64) error
 }
@@ -49,6 +52,8 @@ func (noRemote) RunAuthorization(int64) string { return "" }
 func (noRemote) RunAPIAuthorization(int64) string { return "" }
 
 func (noRemote) GrantRun(context.Context, factory.RunGrant) error { return nil }
+
+func (noRemote) RenewRun(context.Context, factory.RunGrant) error { return nil }
 
 func (noRemote) EndRun(context.Context, int64) error { return nil }
 

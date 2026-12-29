@@ -363,6 +363,19 @@ func (c *Client) GrantRun(ctx context.Context, grant factory.RunGrant) error {
 	return nil
 }
 
+// RenewRun grants run grant.RunID as GrantRun does when the gateway holds no grant of it and knows of no end of it; it
+// keeps a grant the gateway holds, and is refused for a run whose grant ended.
+func (c *Client) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+	body := runGrantWire{
+		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
+		Identity: grant.Identity, Until: grant.Until, Renew: true,
+	}
+	if err := c.send(ctx, http.MethodPut, runGrantPath(grant.RunID), body, &doneWire{}); err != nil {
+		return fmt.Errorf("renew run %d's grant: %w", grant.RunID, err)
+	}
+	return nil
+}
+
 // EndRun ends run runID's grant at the gateway, so its key fetches and hands in nothing more.
 func (c *Client) EndRun(ctx context.Context, runID int64) error {
 	if err := c.send(ctx, http.MethodDelete, runGrantPath(runID), nil, &doneWire{}); err != nil {

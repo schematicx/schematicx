@@ -106,6 +106,8 @@ type runGrantWire struct {
 	Tools    []string  `json:"tools"`
 	Identity string    `json:"identity"`
 	Until    time.Time `json:"until"`
+	// Renew makes it a RenewRun, which keeps a live grant and refuses a run whose grant ended.
+	Renew bool `json:"renew,omitempty"`
 }
 
 // doneWire is the answer to a write that answers nothing but that it was done.
@@ -345,7 +347,11 @@ func (s *Server) grantRun(w http.ResponseWriter, r *http.Request) {
 		RunID: runID, Repo: body.Repo, Branch: body.Branch, PR: body.PR, Issue: body.Issue, Tools: body.Tools,
 		Identity: body.Identity, Until: body.Until,
 	}
-	if err := s.copies.GrantRun(r.Context(), grant); err != nil {
+	give := s.copies.GrantRun
+	if body.Renew {
+		give = s.copies.RenewRun
+	}
+	if err := give(r.Context(), grant); err != nil {
 		s.writeError(w, errorWire{Kind: kindBadRequest, Message: err.Error()})
 		return
 	}

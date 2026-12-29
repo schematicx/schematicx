@@ -1563,9 +1563,9 @@ func (r *Engine) holdGrant(grant factory.RunGrant) {
 // errNotRunning is a grant not sent again because its run is not running.
 var errNotRunning = errors.New("the run is not running, so its grant is not sent again")
 
-// regrant sends run runID's grant to the gateway again, as it was given at the start of the run's turn, and fails with
-// errNotRunning when the run has no grant the engine keeps, so an ended run is never granted again. A run that ended
-// while its grant was on the way is ended at the gateway again.
+// regrant renews run runID's grant at the gateway, as it was given at the start of the run's turn, and fails with
+// errNotRunning when the run has no grant the engine keeps. The gateway refuses the renewal of a run it saw end; a run
+// that ended while its grant was on the way and that the gateway did not see end is ended there again.
 func (r *Engine) regrant(runID int64) func(context.Context) error {
 	return func(ctx context.Context) error {
 		r.mu.Lock()
@@ -1574,7 +1574,7 @@ func (r *Engine) regrant(runID int64) func(context.Context) error {
 		if !ok {
 			return errNotRunning
 		}
-		if err := r.remote().GrantRun(ctx, grant); err != nil {
+		if err := r.remote().RenewRun(ctx, grant); err != nil {
 			return err
 		}
 		if !r.holdsGrant(runID) {

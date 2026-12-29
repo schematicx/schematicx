@@ -74,7 +74,7 @@ func newRunGrants(now func() time.Time, path string) (*runGrants, error) {
 		ended: map[int64]bool{},
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // the path is the gateway's own file in its home folder
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(data) == 0) {
 		return g, nil
 	}
 	if err != nil {
@@ -108,12 +108,15 @@ func setOf[K comparable](list []K) map[K]bool {
 func sortedKeys[K int | int64 | string](set map[K]bool) []K { return slices.Sorted(maps.Keys(set)) }
 
 // save writes g to its file, replacing it whole; g.mu is held.
-func (g *runGrants) save() error {
-	kept := grantsFile{Grants: []keptGrant{}, Ended: sortedKeys(g.ended)}
-	for _, id := range slices.Sorted(maps.Keys(g.byRun)) {
-		reach := g.reached[id]
+func (g *runGrants) save() error { return g.write(g.byRun, g.reached, g.ended) }
+
+// write writes byRun, reached and ended to g's file, replacing it whole; g.mu is held.
+func (g *runGrants) write(byRun map[int64]factory.RunGrant, reached map[int64]*runReach, ended map[int64]bool) error {
+	kept := grantsFile{Grants: []keptGrant{}, Ended: sortedKeys(ended)}
+	for _, id := range slices.Sorted(maps.Keys(byRun)) {
+		reach := reached[id]
 		kept.Grants = append(kept.Grants, keptGrant{
-			Grant: g.byRun[id], PRs: sortedKeys(reach.prs), Threads: sortedKeys(reach.threads),
+			Grant: byRun[id], PRs: sortedKeys(reach.prs), Threads: sortedKeys(reach.threads),
 			Created: sortedKeys(reach.created), CreatedIDs: sortedKeys(reach.createdIDs),
 			Listed: sortedKeys(reach.listed), ListedIDs: sortedKeys(reach.listedIDs),
 		})
@@ -140,25 +143,62 @@ func (g *runGrants) save() error {
 	return nil
 }
 
-// grant replaces run grant.RunID's grant with grant, forgetting what the run learnt under the earlier one.
+// errRunEnded is a renewal of a run whose grant ended.
+var errRunEnded = errors.New("the run's grant ended, so it is not renewed")
+
+// grant replaces run grant.RunID's grant with grant, forgetting what the run learnt under the earlier one, once it is
+// kept in g's file.
 func (g *runGrants) grant(grant factory.RunGrant) error {
-	grant.Tools = append([]string(nil), grant.Tools...)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.byRun[grant.RunID] = grant
-	delete(g.ended, grant.RunID)
-	g.reached[grant.RunID] = newRunReach()
-	return g.save()
+	return g.publish(grant)
 }
 
-// end removes run runID's grant and notes that it ended.
+// renew grants run grant.RunID grant as grant does when g holds no grant of it and knows of no end of it, keeps a
+// grant it holds, and fails with errRunEnded for a run whose grant ended.
+func (g *runGrants) renew(grant factory.RunGrant) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.ended[grant.RunID] {
+		return errRunEnded
+	}
+	if _, ok := g.byRun[grant.RunID]; ok {
+		return nil
+	}
+	return g.publish(grant)
+}
+
+// publish puts grant in g, once it is kept in g's file; g.mu is held.
+func (g *runGrants) publish(grant factory.RunGrant) error {
+	grant.Tools = append([]string(nil), grant.Tools...)
+	byRun, reached, ended := maps.Clone(g.byRun), maps.Clone(g.reached), maps.Clone(g.ended)
+	byRun[grant.RunID] = grant
+	reached[grant.RunID] = newRunReach()
+	delete(ended, grant.RunID)
+	if err := g.write(byRun, reached, ended); err != nil {
+		return err
+	}
+	g.byRun, g.reached, g.ended = byRun, reached, ended
+	return nil
+}
+
+// end removes run runID's grant and notes that it ended. When that cannot be kept in g's file, the file is emptied,
+// so a gateway that starts over it knows no grant at all rather than the ended one.
 func (g *runGrants) end(runID int64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.byRun, runID)
 	delete(g.reached, runID)
 	g.ended[runID] = true
-	return g.save()
+	err := g.save()
+	if err == nil {
+		return nil
+	}
+	// Truncating needs no free space and no write access to the folder, unlike replacing the file.
+	if truncErr := os.Truncate(g.path, 0); truncErr != nil && !errors.Is(truncErr, fs.ErrNotExist) {
+		return errors.Join(err, fmt.Errorf("forget the runs' grants: %w", truncErr))
+	}
+	return err
 }
 
 // unknown reports whether run runID has no grant, ended or not, and no end, as a run granted before the gateway's file

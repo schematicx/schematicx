@@ -106,6 +106,10 @@ func (g *testGateway) GrantRun(ctx context.Context, grant factory.RunGrant) erro
 	return g.copies().GrantRun(ctx, grant)
 }
 
+func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+	return g.copies().RenewRun(ctx, grant)
+}
+
 func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
 	return g.copies().EndRun(ctx, runID)
 }
