@@ -29,6 +29,8 @@ type testGateway struct {
 	// fetchGate, when set, holds each fetch's pack until it is closed; arrived gets a value as each one waits.
 	fetchGate chan struct{}
 	arrived   chan struct{}
+	// receives counts the packs runners handed in, each under refs/runs/.
+	receives int
 }
 
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
@@ -46,11 +48,23 @@ func newTestGateway(t *testing.T, home string) *testGateway {
 		if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
 			g.waitAtGate(r)
 		}
+		if strings.HasSuffix(r.URL.Path, "/git-receive-pack") && r.Method == http.MethodPost {
+			g.mu.Lock()
+			g.receives++
+			g.mu.Unlock()
+		}
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
 	g.url = server.URL
 	return g
+}
+
+// received is how many packs runners handed in.
+func (g *testGateway) received() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.receives
 }
 
 func (g *testGateway) waitAtGate(r *http.Request) {

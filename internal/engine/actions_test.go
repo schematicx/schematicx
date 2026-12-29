@@ -57,7 +57,7 @@ func (g *gatedActions) TakeAction(ctx context.Context, holder string) (int64, ru
 		g.nth[id] = g.counts[req.Kind]
 		g.log = append(g.log, "take "+actionName(req))
 		g.mu.Unlock()
-		g.taken <- req
+		offer(g.taken, req)
 	}
 	return id, req, ok, err
 }
@@ -81,8 +81,16 @@ func (g *gatedActions) AnswerAction(ctx context.Context, holder string, jobID in
 	g.mu.Lock()
 	g.log = append(g.log, "answer "+actionName(req))
 	g.mu.Unlock()
-	g.answers <- err
+	offer(g.answers, err)
 	return err
+}
+
+// offer sends v on ch unless ch's buffer is full, so a test that reads none of many actions never blocks the runner.
+func offer[T any](ch chan<- T, v T) {
+	select {
+	case ch <- v:
+	default:
+	}
 }
 
 func (g *gatedActions) takes(kind runner.ActionKind) int {

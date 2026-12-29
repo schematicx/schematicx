@@ -192,7 +192,7 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 		Now:        clock,
 	}
 	serveMCP(t, s, eng)
-	t.Cleanup(eng.WaitMeasures)
+	t.Cleanup(eng.StopMeasures)
 	return fixture{
 		store: s, engine: eng, clone: clone, personClone: old, home: home, dbPath: dbPath, origin: origin, gateway: gw,
 		stopJobs: func() {},

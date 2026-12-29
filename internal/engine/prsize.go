@@ -54,6 +54,19 @@ func (r *Engine) WaitMeasures() {
 	r.measures.Wait()
 }
 
+// StopMeasures ends the measuring of the PRs whose work items moved to End and waits for it, for when the runners that
+// answer its actions stop. Measures started after it end at once.
+func (r *Engine) StopMeasures() {
+	stopped := r.measuresStoppedChan()
+	r.stopMeasures.Do(func() { close(stopped) })
+	r.measures.Wait()
+}
+
+func (r *Engine) measuresStoppedChan() chan struct{} {
+	r.measuringOnce.Do(func() { r.measuresStopped = make(chan struct{}) })
+	return r.measuresStopped
+}
+
 // measureOnEnd stores the size of w's PR, stored with run runID, when w moves to End, in any factory. It measures in
 // the background so the move never waits on a fetch; a failure is logged and swallowed, as the size is only a
 // statistic. Recreates MergedPullRequestSizing.workItemEnded of the old engine at 723c29a5.
@@ -61,9 +74,21 @@ func (r *Engine) measureOnEnd(ctx context.Context, w factory.WorkItem, runID int
 	if next != factory.End {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
+	// Not ended with ctx, which may be a request's, but by StopMeasures.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopped := r.measuresStoppedChan()
 	log := r.Logger.With("work_item", w.Ref(), "repo", w.Repo)
 	r.measures.Go(func() {
+		measured := make(chan struct{})
+		defer close(measured)
+		defer cancel()
+		go func() {
+			select {
+			case <-stopped:
+				cancel()
+			case <-measured:
+			}
+		}()
 		number, _, err := r.Store.PullRequest(ctx, runID)
 		if err != nil {
 			log.Error("read the pull request of a work item at end", "err", err)
@@ -122,14 +147,24 @@ func (r *Engine) MeasureUnmeasured(ctx context.Context) {
 }
 
 // measureRepo stores the size of each of repo's PRs numbers that has a squash commit on the clone's default branch,
-// read in one request to Work, asked again with GitHub's default branch when the clone's origin/HEAD is not set. A
-// failure for one PR goes to failed and the others go on; the error is one that stopped them all.
-func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, failed func(number int, err error)) error {
+// read in one action, asked again with GitHub's default branch when the clone's origin/HEAD is not set. The action
+// goes with the latest run of the work item of the first of numbers that has one, which may have ended. A failure for
+// one PR goes to prFailed and the others go on; the error is one that stopped them all.
+func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, prFailed func(number int, err error),
+) error {
 	if _, ok := r.repo(repo); !ok {
 		return fmt.Errorf("no clone of %s is in the config", repo)
 	}
+	runID, ref, err := r.measuringRun(ctx, repo, numbers)
+	if err != nil {
+		return err
+	}
+	measure := func(req runner.MeasureRequest) (runner.Measured, error) {
+		answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionMeasureMerged, Measure: req})
+		return answer.Measured, failed(answer, err)
+	}
 	req := runner.MeasureRequest{Repo: repo, Numbers: numbers}
-	measured, err := r.Work.MeasureMerged(ctx, req)
+	measured, err := measure(req)
 	if err != nil {
 		return err
 	}
@@ -140,7 +175,7 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, fa
 		if req.DefaultBranch, err = r.Pulls.DefaultBranch(ctx, repo); err != nil {
 			return err
 		}
-		if measured, err = r.Work.MeasureMerged(ctx, req); err != nil {
+		if measured, err = measure(req); err != nil {
 			return err
 		}
 		if measured.OriginHeadUnset {
@@ -153,7 +188,7 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, fa
 	}
 	for _, pr := range measured.PullRequests {
 		if pr.Failure != "" {
-			failed(pr.Number, errors.New(pr.Failure))
+			prFailed(pr.Number, errors.New(pr.Failure))
 			continue
 		}
 		size := usage.PullRequestSize{
@@ -161,8 +196,22 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, fa
 			ChangedLines: pr.ChangedLines,
 		}
 		if err := r.Store.RecordPullRequestSize(ctx, size); err != nil {
-			failed(pr.Number, err)
+			prFailed(pr.Number, err)
 		}
 	}
 	return nil
+}
+
+// measuringRun is the latest run, and its work item's ref, of the work item of the first of repo's PRs numbers that
+// has a run, or the error of the last PR when none has.
+func (r *Engine) measuringRun(ctx context.Context, repo string, numbers []int) (int64, string, error) {
+	err := errors.New("no pull request to measure")
+	for _, number := range numbers {
+		var runID int64
+		var ref string
+		if runID, ref, err = r.Store.LatestRunOfPullRequest(ctx, repo, number); err == nil {
+			return runID, ref, nil
+		}
+	}
+	return 0, "", fmt.Errorf("find a run to measure %s's pull requests with: %w", repo, err)
 }
