@@ -110,7 +110,8 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // non-GET request with an Origin must come from http:// plus one of those; anything else answers 403 before any route
 // runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside
 // sessions, with its tools from mcpTools. The factory's own MCP endpoint is at /mcp, signed in to with OAuth under
-// /oauth/ and /.well-known/, with the factory tools of workItems.Definition and s.
+// /oauth/ and /.well-known/, with the factory tools of workItems.Definition and s. The browser comes back from signing
+// in to another MCP server at /mcp-sign-in/callback.
 func New(logger *slog.Logger, s *sqlite.Store, events *engine.Events, listen string, idleDays int, now func() time.Time,
 	workItems WorkItems, retrier Retrier, replier Replier, mcpTools MCPTools,
 ) http.Handler {
@@ -177,6 +178,7 @@ func newHandler(logger *slog.Logger, s *sqlite.Store, events *engine.Events, lis
 	mux.HandleFunc("POST /oauth/register", a.register)
 	mux.HandleFunc("GET /oauth/authorize", a.authorize)
 	mux.HandleFunc("POST /oauth/token", a.token)
+	mux.HandleFunc("GET /mcp-sign-in/callback", a.mcpSignInCallback)
 	mux.HandleFunc("POST /mcp", a.factoryMCP)
 	mux.HandleFunc("/mcp", a.mcpMethodNotAllowed)
 	return a.requireLocalHost(listen, mux)

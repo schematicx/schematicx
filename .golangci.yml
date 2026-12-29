@@ -71,6 +71,8 @@ linters:
               desc: internal/runner starts every program; internal/engine asks it through engine.Work.
             - pkg: github.com/schematicx/schematicx/internal/gitremote
               desc: internal/engine reaches origin only through engine.Remote, which cmd/schematicx sets to the gateway.
+            - pkg: github.com/schematicx/schematicx/internal/mcpauth
+              desc: the access of MCP servers stays with the gateway; internal/engine gets it only through ToolServers.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
         # standard library below, internal/factory's plain data, internal/commandoutput, internal/worktree,
         # internal/process, internal/agentcli and internal/usage's pure line count only. It starts the agents' programs,
@@ -91,6 +93,8 @@ linters:
               desc: stations are the engine's (internal/engine); internal/runner gets plain requests and knows no station.
             - pkg: github.com/schematicx/schematicx/internal/httpapi
               desc: the HTTP layer sits above the engine (internal/engine); internal/runner serves no HTTP.
+            - pkg: github.com/schematicx/schematicx/internal/mcpauth
+              desc: the access of MCP servers stays with the gateway; internal/runner never holds it.
           allow:
             - context$
             - errors$
@@ -152,6 +156,18 @@ linters:
           allow:
             - github.com/schematicx/schematicx/internal/process$
             - github.com/schematicx/schematicx/internal/mcpclient$
+        # internal/mcpauth holds the access of MCP servers signed in to through the browser and will run in the gateway,
+        # a separate program, so it uses no package of this repo. Its tests import the package and its test servers.
+        mcpauth:
+          files:
+            - "**/internal/mcpauth/*.go"
+          list-mode: lax
+          deny:
+            - pkg: github.com/schematicx/schematicx
+              desc: internal/mcpauth runs in the gateway, a separate program; it uses no package of this repo.
+          allow:
+            - github.com/schematicx/schematicx/internal/mcpauth$
+            - github.com/schematicx/schematicx/internal/mcpauth/mcpauthtest$
     forbidigo:
       analyze-types: true
       forbid:

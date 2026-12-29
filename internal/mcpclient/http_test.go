@@ -1,6 +1,7 @@
 package mcpclient_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -596,5 +597,50 @@ func TestHTTP_StartsAnotherSessionWhenTheRenewedOnesInitializedNotificationWasRe
 	requests := s.record()
 	if last := requests[len(requests)-1]; last.Method != "tools/call" || last.SessionID != "session-3" {
 		t.Errorf("last request = %+v, want a tools/call in session-3", last)
+	}
+}
+
+// fixedAccess gives one token as a signed-in server's access.
+type fixedAccess string
+
+func (a fixedAccess) Token(context.Context) (string, error) { return string(a), nil }
+
+func TestHTTP_SendsTheAccessSourcesTokenWhenThereIsNoTokenEnv(t *testing.T) {
+	// Given a server reached by URL without a token variable, whose access source gives the token
+	s := &httpServer{}
+	server := startHTTPServer(t, s, "echo")
+	server.TokenEnv = ""
+	server.Access = fixedAccess(testToken)
+
+	// When connecting to it and calling echo
+	client := connect(t, discard(), server)
+	if _, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`)); err != nil {
+		t.Fatalf("call: %v", err)
+	}
+
+	// Then every request carries the access source's token
+	for _, r := range s.record() {
+		if r.Authorization != "Bearer "+testToken {
+			t.Errorf("%s carried Authorization %q, want the access source's token", r.Method, r.Authorization)
+		}
+	}
+}
+
+func TestConnect_RefusesToSendAnAccessSourcesTokenOverPlainHTTPOffLoopback(t *testing.T) {
+	// Given a server at a plain http address that is not loopback, with an access source
+	server := mcpclient.Server{
+		Name: "remote", Tools: []string{"*"}, URL: "http://mcp.example.com/mcp", Access: fixedAccess(testToken),
+	}
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+
+	// Then it is refused naming plain http
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("connect succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), "plain http") {
+		t.Errorf("error = %v, want one naming plain http", err)
 	}
 }

@@ -54,6 +54,13 @@ type LetterCounter struct {
 	LastNumber int64
 }
 
+type McpSignIn struct {
+	StateSha256 string
+	Server      string
+	ExpiresAt   string
+	Code        sql.NullString
+}
+
 type OauthClient struct {
 	ClientID     string
 	ClientName   string

@@ -289,6 +289,8 @@ servers' access.
   and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY` and their lower-case forms,
   `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`) are not a server's access: a server
   naming one gets it, and every agent keeps it, so naming `HTTPS_PROXY` does not cut the agents off their provider.
+  A server at a `url` without `token_env` that was signed in to with [`mcp connect`](#signing-in-to-a-server) gets
+  that access as its bearer token, which no agent gets either.
 - **Ending.** The server programs a run started are ended with the run: when it finishes, fails, is stopped or runs
   out of time.
 - **Answers.** The agent gets a server's answer as text: its text blocks, each other block as its JSON, or its
@@ -308,7 +310,7 @@ servers' access.
 
 ## Managing MCP servers
 
-`schematicx mcp` adds, lists and removes the servers under `mcp_servers` in the home's `config.yaml` (see
+`schematicx mcp` adds, lists, removes and signs in to the servers under `mcp_servers` in the home's `config.yaml` (see
 [definition.md](definition.md#mcp-server-tools)). Each takes `--home <dir>`, by default `$SCHEMATICX_HOME`, then
 `~/.schematicx`. A running engine picks up a change from its next run, without a restart: a run that has started
 keeps the servers it started with.
@@ -364,6 +366,39 @@ Only the entry's own lines go, from its key to its last setting, with the commen
 comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
 known.
+
+### Signing in to a server
+
+Many servers at a `url` have no key to put in a variable: a person signs in to them in the browser (OAuth). `mcp
+connect` does that once for a server of `mcp_servers` that has a `url` and no `token_env`:
+
+```
+$ schematicx mcp connect notes
+Open this address in a browser and sign in to mcp server notes:
+
+https://auth.example.com/authorize?client_id=…&code_challenge_method=S256&…
+
+Waiting until 3:04PM for the browser to come back to the running engine...
+mcp server notes is signed in; stations using it act as the account you signed in with
+```
+
+It follows the MCP specification's authorization: it finds the server's authorization server from the server's 401
+or its `/.well-known/oauth-protected-resource`, registers a client there when it has none yet, and prints an address
+that asks for a code with PKCE (S256), a random `state` and the server as `resource`. The browser is sent back to the
+running engine's `/mcp-sign-in/callback`, at the `listen` address of `config.yaml`, so `start` must be running; the
+engine keeps the code for the waiting `mcp connect`, which swaps it for access with the PKCE verifier only it holds.
+A callback with an unknown state, one that has run out (after 10 minutes) or one already used answers 400 and keeps
+nothing. `mcp connect` exits 1 when the server is not in `mcp_servers`, is reached by a program or has `token_env`,
+when the sign-in runs out or is interrupted, or when the token endpoint refuses the code; it never prints a code or a
+token. Plain `http` is refused for any host but loopback.
+
+The access is kept in `<home>/mcp-access/<server>.json`, readable only by the owner in a folder only the owner opens,
+never in the database, `config.yaml` or a log, and never given to an agent. From the next run on, the engine sends it
+to the server as its bearer token. Running `mcp connect` again replaces it. Access that runs out is not renewed yet:
+sign in again.
+
+Agents act as whoever signed in: a station's calls of the server can do whatever that account can. Sign in with an
+account of the factory's own, with only the rights its stations need, rather than a person's.
 
 ## Running a codex station
 
