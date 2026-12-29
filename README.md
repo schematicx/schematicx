@@ -31,6 +31,11 @@ Releases come as downloads of the built binary for each platform. `schematicx ve
 commit a program was built from, or, for a build from source, that it was built from source and its commit.
 [docs/releasing.md](docs/releasing.md) says how a release is made and how to verify a download.
 
+## Sandbox
+
+Agents run commands on their own, with your access to your machine. [docs/sandbox.md](docs/sandbox.md) shows how to
+run Schematicx in a sandbox, with Docker Sandboxes (`sbx`) or another tool.
+
 ## Definitions
 
 A definition is a folder of plain files describing the factories, their stations and where work goes next; the format
@@ -94,6 +99,7 @@ The tools, the access levels and what each override checks are in [docs/factory-
   override checks.
 - [docs/releasing.md](docs/releasing.md): picking a version, pushing its tag, what the release workflow does and
   verifying a download.
+- [docs/sandbox.md](docs/sandbox.md): running Schematicx without a sandbox, in one made with `sbx`, or in another tool's.
 - [docs/providers/](docs/providers/): how to install and sign in to each provider's CLI, and the provider's terms.
 
 ## Licence
