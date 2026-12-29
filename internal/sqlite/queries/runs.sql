@@ -3,9 +3,10 @@ SELECT sqlc.embed(work_items), CAST(COALESCE((SELECT json_object('tracker', t.tr
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM work_items
-WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
+WHERE work_items.wait_for = ''
+    AND (NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
     OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL
-        ORDER BY runs.id DESC LIMIT 1) = 'queued'
+        ORDER BY runs.id DESC LIMIT 1) = 'queued')
 ORDER BY created_at, id;
 
 -- name: WorkItemIDByRef :one
@@ -257,7 +258,11 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: ListWaits :many
 SELECT letter, number, repo, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
-    CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
+    wait_server, CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
+    CAST(COALESCE((SELECT r.station FROM runs r WHERE r.id = work_items.wait_run_id AND r.parent_run_id IS NOT NULL),
+    '') AS TEXT) AS spawn_station,
+    CAST(COALESCE((SELECT r.agent_number FROM runs r WHERE r.id = work_items.wait_run_id
+    AND r.parent_run_id IS NOT NULL), 0) AS INTEGER) AS spawn_number,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -266,9 +271,19 @@ WHERE wait_for != '' AND wait_run_id IS NOT NULL
 ORDER BY id;
 
 -- name: ClearWaitOfRun :execrows
-UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL,
-    review_head = NULL
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_server = '', wait_run_id = NULL,
+    held_at = NULL, review_head = NULL
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
+
+-- name: RequeueRunningRun :execrows
+UPDATE runs SET status = 'queued',
+    resume_prompt = CASE WHEN session_id != '' THEN sqlc.arg(resume_prompt) ELSE '' END
+WHERE id = sqlc.arg(id) AND status = 'running';
+
+-- name: HoldWorkItemForSignIn :execrows
+UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_server = sqlc.arg(wait_server), wait_next = '',
+    wait_outcome = '', wait_run_id = sqlc.arg(run_id), held_at = sqlc.arg(held_at), review_head = NULL
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: QueueResumeOfRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head,
@@ -288,7 +303,8 @@ WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run
 ORDER BY comment_id;
 
 -- name: QueuedRunResume :one
-SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note FROM runs
+SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note, runs.input_tokens,
+    runs.output_tokens, runs.cache_read_tokens, runs.cache_creation_tokens FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
 ORDER BY runs.id DESC LIMIT 1;
@@ -322,13 +338,15 @@ RETURNING id;
 
 -- name: ListQueuedSpawns :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(runs.parent_run_id AS INTEGER) AS parent_run_id,
-    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, sqlc.embed(work_items),
+    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, runs.session_id,
+    runs.resume_prompt, runs.input_tokens, runs.output_tokens, runs.cache_read_tokens, runs.cache_creation_tokens,
+    sqlc.embed(work_items),
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
-WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL
+WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL AND work_items.wait_for != 'mcp_sign_in'
 ORDER BY runs.id;
 
 -- name: StartQueuedSpawn :execrows

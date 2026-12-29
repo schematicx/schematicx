@@ -59,10 +59,12 @@ export interface WorkItemWire {
   startedAt: string;
   /** Seconds the current station has run; only for running items. */
   elapsedSeconds?: number;
-  /** Who a work item held at its station waits on; absent unless it is held. */
-  waitingOn?: "github";
-  /** The held station's `waits_for` value. */
-  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals";
+  /** Who a work item held at its station waits on: GitHub, or a sign-in to an MCP server; absent unless it is held. */
+  waitingOn?: "github" | "sign_in";
+  /** The held station's `waits_for` value, or `mcp_sign_in` for a hold until a sign-in. */
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals" | "mcp_sign_in";
+  /** The MCP server a work item held for a sign-in waits on. */
+  waitingServer?: string;
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
   /**
@@ -126,8 +128,8 @@ export type RunEntryWire =
   /** `outcome` is the one the agent chose, absent at a station with one exit; `next` is the station it leads to, or "end". */
   | { kind: "done"; at: string; text: string; outcome?: string; next: string }
   | { kind: "failed"; at: string; text: string }
-  /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event, `station` the station a skipped event passed over, `head` the head a branch_updated event updated from, `unreported` set when a settled wait ran out of time. */
-  | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "threads_open" | "conflict" | "settled" | "closed" | "issue_updated" | "session_not_resumed" | "no_sub_tasks" | "skipped" | "branch_updated"; pr?: number; station?: string; head?: string; unreported?: boolean; at: string }
+  /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event, `station` the station a skipped event passed over, `head` the head a branch_updated event updated from, `server` the MCP server a sign_in_needed or signed_in event names, `unreported` set when a settled wait ran out of time. */
+  | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "threads_open" | "conflict" | "settled" | "closed" | "issue_updated" | "session_not_resumed" | "no_sub_tasks" | "skipped" | "branch_updated" | "sign_in_needed" | "signed_in"; pr?: number; station?: string; head?: string; server?: string; unreported?: boolean; at: string }
   /** What happened to sub-issue `number` of the work item's issue, and when. */
   | { kind: "subissue"; action: SubissueActionWire; number: number; title: string; at: string }
   /** The full text the agent posted as a comment on the work item's PR `pr`, and when. */

@@ -15,6 +15,8 @@ type WorkItemRun struct {
 	// WaitFor is what the work item is held at its station for, "" when it is not held; WaitPR is its PR, 0 for none.
 	WaitFor string
 	WaitPR  int
+	// WaitServer is the MCP server an mcp_sign_in hold waits for a sign-in to, "" for any other.
+	WaitServer string
 	// PR is the work item's pull request, nil when it has none.
 	PR *PullRequest
 	// Replied is whether Run waits with a reply of the person the engine has not resumed it on yet.
@@ -96,7 +98,7 @@ func (s *Store) ListWorkItemsWithRuns(ctx context.Context) ([]WorkItemRun, error
 		}
 		item := WorkItemRun{
 			Item: w, Run: latest[row.ID], WaitFor: row.WaitFor, WaitPR: int(row.PrNumber.Int64), AskingStation: asking[row.ID],
-			Replied: replied[row.ID], SpawnStations: spawns[row.ID],
+			Replied: replied[row.ID], SpawnStations: spawns[row.ID], WaitServer: row.WaitServer,
 		}
 		if item.PR, err = workItemPullRequest(row, merged[row.ID]); err != nil {
 			return nil, fmt.Errorf("list work items with runs: %s: %w", w.Ref(), err)

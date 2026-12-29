@@ -40,7 +40,7 @@ const MERGE_WAITS: NonNullable<WorkItem["waitingFor"]>[] = ["pr_merged", "person
 
 function askOf(workItem: WorkItem): InboxAsk {
   if (workItem.status === "failed") return "failed";
-  if (workItem.status === "held") return "blocked";
+  if (workItem.status === "held" || workItem.waitingOn === "sign_in") return "blocked";
   if (workItem.waitingFor !== undefined && MERGE_WAITS.includes(workItem.waitingFor)) return "merge";
   return "question";
 }

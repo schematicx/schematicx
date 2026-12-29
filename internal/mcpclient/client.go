@@ -51,6 +51,8 @@ type transport interface {
 	messenger
 	// initialize starts the MCP session that later messages are sent in.
 	initialize(ctx context.Context) error
+	// bearers are the tokens sent to the server so far, which a server may echo back.
+	bearers() []string
 	close() error
 }
 
@@ -142,10 +144,8 @@ func handshake(ctx context.Context, m messenger) error {
 		return fmt.Errorf("initialize: %w", malformed("the answer is not an initialize result", err))
 	}
 	if result.ProtocolVersion != protocolVersion {
-		return fmt.Errorf("initialize: %w", &ServerError{
-			Detail: limitDetail(result.ProtocolVersion),
-			what:   fmt.Sprintf("the server speaks another MCP version than %q", protocolVersion),
-		})
+		return fmt.Errorf("initialize: %w", serverError(
+			fmt.Sprintf("the server speaks another MCP version than %q", protocolVersion), result.ProtocolVersion))
 	}
 	return m.notify(ctx, "notifications/initialized")
 }
@@ -216,7 +216,8 @@ func (conn connection) list(ctx context.Context) ([]Tool, error) {
 }
 
 // Call calls tool on server with args within the server's call limit. A tool that is not allowed is refused before
-// anything is sent to the server.
+// anything is sent to the server. The bearer tokens sent to the server, also renewed ones, are hidden in the result and
+// in the error's ServerError Detail.
 func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMessage) (Result, error) {
 	conn, ok := c.connection(server)
 	if !ok {
@@ -229,20 +230,23 @@ func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMes
 	defer cancel()
 	tools, err := conn.list(ctx)
 	if err != nil {
+		hideInError(err, conn.transport.bearers())
 		return Result{}, fmt.Errorf("call tool %q: %w", tool, err)
 	}
 	if !hasTool(tools, tool) {
 		return Result{}, fmt.Errorf("server %q has no tool %q", server, tool)
 	}
 	raw, err := conn.transport.request(ctx, "tools/call", map[string]any{"name": tool, "arguments": args})
+	bearers := conn.transport.bearers()
 	if err != nil {
+		hideInError(err, bearers)
 		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, err)
 	}
 	var result Result
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, malformed("the answer is not a tool result", err))
 	}
-	return result, nil
+	return hideInResult(result, bearers), nil
 }
 
 func hasTool(tools []Tool, name string) bool {

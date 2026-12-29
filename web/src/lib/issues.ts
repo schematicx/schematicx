@@ -134,11 +134,17 @@ function withoutTrailingDots(text: string): string {
   return text.slice(0, end);
 }
 
+/** What a work item held for a sign-in waits for, with the command that signs in. */
+export function signInWaitText(server: string): string {
+  return `Waiting for a sign-in to MCP server ${server}: run schematicx mcp connect ${server}`;
+}
+
 /** The reason on an open row's second line, after the station title; a held work item's reason before its blockers. */
 export function issueReason(workItem: WorkItem): string {
   if (workItem.status === "held") return workItem.heldReason !== undefined ? "Held by a blocker" : (blockedByText(workItem.blockers) ?? "");
   switch (pillOf(workItem)) {
     case "need":
+      if (workItem.waitingOn === "sign_in" && workItem.waitingServer !== undefined) return signInWaitText(cleanText(workItem.waitingServer));
       return workItem.waitingPr !== undefined ? `Review approved PR #${workItem.waitingPr}` : "Waiting for your reply";
     case "fail":
       return withoutTrailingDots(cleanText(workItem.failReason ?? "Stopped"));

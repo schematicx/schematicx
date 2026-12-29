@@ -181,6 +181,14 @@ type Store interface {
 	// ids, in one change. A work item no longer held by the run answers an error and nothing changes.
 	ResumeHeldRun(ctx context.Context, runID int64, event factory.Entry, prompt string, answered []string, at time.Time) (
 		eventSeq, endSeq int64, err error)
+	// HoldRunForSignIn queues the running run runID again, to resume its session with resumePrompt when it has one and
+	// resumePrompt is not "", appends event to it and holds its work item, with its queued spawns, until a sign-in to
+	// server, in one change. A run no longer running answers an error and nothing changes.
+	HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server, resumePrompt string, at time.Time) (
+		eventSeq, endSeq int64, err error)
+	// ReleaseSignInWait clears the sign-in wait of the work item held by run runID, so its queued run starts, and
+	// appends event to the run, in one change. A work item no longer held by the run answers an error.
+	ReleaseSignInWait(ctx context.Context, runID int64, event factory.Entry) (eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
 	QueuedResume(ctx context.Context, letter string, number int) (factory.QueuedResume, error)
 	// EarlierSession returns the session of the work item's latest done main-line run at station, and the issue text of
@@ -638,7 +646,13 @@ func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, r
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()
-		if err := r.runStarted(ctx, sp.ID, sp.Item, agentStart{spawn: &sp}); err != nil {
+		start := agentStart{spawn: &sp}
+		if sp.Resume.Prompt != "" {
+			start.resume = &resumeTurn{
+				session: sp.Resume.Session, prompt: sp.Resume.Prompt, usage: sp.Resume.Usage, inPlace: true,
+			}
+		}
+		if err := r.runStarted(ctx, sp.ID, sp.Item, start); err != nil {
 			failed(err)
 		}
 	})
@@ -951,7 +965,10 @@ func (r *Engine) startRun(ctx context.Context, w factory.WorkItem) (int64, agent
 	unlock()
 	switch {
 	case resume.Prompt != "":
-		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt}}, nil
+		// In place: a run held mid-run for a sign-in left its worktree; any other's is gone, so it gets a fresh one.
+		return runID, agentStart{resume: &resumeTurn{
+			session: resume.Session, prompt: resume.Prompt, usage: resume.Usage, inPlace: true,
+		}}, nil
 	case returning != nil:
 		var handoff *factory.HandoffData
 		if hasHandoff {
@@ -1042,6 +1059,10 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 		if box.hasAsked() {
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
+		}
+		if server, resume := box.signInHold(); server != "" && err == nil {
+			endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, spawnAgent(start.spawn), server, resume)
+			return endErr
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1235,6 +1256,15 @@ func (r *Engine) storeStationPrompt(ctx context.Context, runID int64, resume *re
 	return nil
 }
 
+// turnPrompt is the prompt start resumes a session with, "" when it starts one afresh: a turn held before its agent
+// starts keeps it, so the reply or spawn results it carries reach the agent after the hold.
+func turnPrompt(start agentStart) string {
+	if start.resume == nil || start.resume.fallback != "" {
+		return ""
+	}
+	return start.resume.prompt
+}
+
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
 // in the worktree the run's earlier turn left, as a waiting run does; else the turn gets a fresh worktree. A fallback
 // other than "" is the prompt of a fresh session the run starts instead when claude cannot resume session.
@@ -1286,7 +1316,11 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
-	if reason := r.connectServers(runCtx, runID, station, configured); reason != "" {
+	reason, signIn := r.connectServers(runCtx, runID, station, configured)
+	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
+		return "", nil, nil
+	}
+	if reason != "" {
 		return orStopped(runCtx, reason), nil, nil
 	}
 	defer r.releaseServers(runID)
@@ -1316,8 +1350,10 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			changed, err := r.Work.HasChanges(storeCtx, ref, spawnRunID)
 			keepsWork = changed || err != nil
 		}
+		// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
+		heldInPlace := box.signInServer() != ""
 		r.Work.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
-			box.hasAsked() || keepsWork)
+			box.hasAsked() || keepsWork || heldInPlace)
 		r.Work.ReleaseTmp(ref, runID)
 	}()
 	if err := r.Work.PrepareTmp(runID); err != nil {
@@ -1384,7 +1420,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			}
 			return orStopped(runCtx, end.StartFailure), nil, nil
 		}
-		if box.hasAsked() {
+		if box.hasAsked() || box.signInServer() != "" {
 			return "", nil, nil
 		}
 		if reason := box.failed(); reason != "" {

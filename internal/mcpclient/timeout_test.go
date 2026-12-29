@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -450,6 +451,54 @@ func TestCall_AProgramThatExitsAfterALongStderrLineKeepsItsEndAsTheDetail(t *tes
 				t.Errorf("error = %v, log = %q, one has the stderr line", err, logged.String())
 			}
 		})
+	}
+}
+
+func TestCall_HidesTheRestOfAValueThatTheCutOfAStoppedProgramsStderrFallsInside(t *testing.T) {
+	// Given a program that, when called, writes a stderr line so long that only the second half of a variable's value
+	// is in its kept end, and exits
+	t.Setenv(leakVar, envMarker)
+	exiting, _ := modeServer(t, "exiting", modeExitLeakLong, "echo")
+	exiting.Env = []string{leakVar}
+	client := connect(t, discard(), exiting)
+
+	// When calling echo on it and hiding the value in the error's detail
+	_, err := echo(t, client, "exiting", "x")
+	serverErr, ok := errors.AsType[*mcpclient.ServerError](err)
+	if !ok {
+		t.Fatalf("error = %v, want a ServerError", err)
+	}
+	detail := serverErr.HiddenDetail(envMarker)
+
+	// Then the cut part of the value is hidden
+	if want := mcpclient.Hidden + strings.Repeat("z", exitLeakFiller(envMarker)) + exitLine; detail != want {
+		t.Errorf("detail starts with %q, want %q", detail[:20], want[:20])
+	}
+}
+
+func TestCall_ConcurrentCallsToAProgramThatStopsEachGiveItsStderrAsTheDetail(t *testing.T) {
+	// Given a program that writes a line to stderr and exits when it is called
+	exiting, _ := modeServer(t, "exiting", modeExit, "echo")
+	client := connect(t, discard(), exiting)
+
+	// When calling echo on it twice at once
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() { _, errs[i] = client.Call(t.Context(), "exiting", "echo", json.RawMessage(`{"text":"x"}`)) })
+	}
+	wg.Wait()
+
+	// Then each call's error has the stderr line as the end of its detail
+	for i, err := range errs {
+		serverErr, ok := errors.AsType[*mcpclient.ServerError](err)
+		if !ok {
+			t.Errorf("call %d error = %v, want a ServerError", i, err)
+			continue
+		}
+		if !strings.HasSuffix(serverErr.Detail, exitLine) {
+			t.Errorf("call %d detail = %q, want one ending with %q", i, serverErr.Detail, exitLine)
+		}
 	}
 }
 

@@ -10,9 +10,11 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -23,6 +25,7 @@ type remote struct {
 	name   string
 	url    *url.URL
 	token  string
+	access Access
 	log    *slog.Logger
 	client *http.Client
 	// closed is closed by close, which cancels every request under way with ErrClosed.
@@ -33,6 +36,8 @@ type remote struct {
 	mu      sync.Mutex
 	nextID  int64
 	session session
+	// sent are the bearer tokens sent so far, also those of the access source renewed since.
+	sent []string
 }
 
 // session is the state of an MCP session that requests are sent in.
@@ -55,13 +60,28 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 		name: s.Name, url: u, log: log, client: &http.Client{CheckRedirect: refuseRedirect},
 		closed: make(chan struct{}), renewing: make(chan struct{}, 1),
 	}
-	if s.TokenEnv != "" {
+	switch {
+	case s.TokenEnv != "":
 		r.token = os.Getenv(s.TokenEnv)
 		if r.token == "" {
 			return nil, fmt.Errorf("server %q: the variable %q holding its token is not set", s.Name, s.TokenEnv)
 		}
+	case s.Access != nil:
+		if u.Scheme == "http" && !isLoopback(u.Hostname()) {
+			return nil, fmt.Errorf("server %q: its access would go over plain http; use https", s.Name)
+		}
+		r.access = s.Access
 	}
 	return r, nil
+}
+
+// Exact case: Go's transport bypasses HTTP_PROXY only for lower-case localhost, so other spellings may cross a proxy.
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // refuseRedirect makes a redirect the answer: following it would send the token, the session id and the tool's
@@ -103,7 +123,7 @@ func (r *remote) exchange(ctx context.Context, s session, method string, params 
 	id := r.nextID
 	r.mu.Unlock()
 	msg := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
-	resp, err := r.post(ctx, msg, s)
+	resp, err := r.post(ctx, method, msg, s)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", method, err)
 	}
@@ -181,7 +201,7 @@ func (r *remote) notify(ctx context.Context, method string) error {
 
 // send sends the notification method in s.
 func (r *remote) send(ctx context.Context, s session, method string) error {
-	resp, err := r.post(ctx, map[string]any{"jsonrpc": "2.0", "method": method}, s)
+	resp, err := r.post(ctx, method, map[string]any{"jsonrpc": "2.0", "method": method}, s)
 	if err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -211,20 +231,88 @@ func (r *remote) bind(ctx context.Context) (context.Context, context.CancelFunc)
 	return ctx, func() { cancel(context.Canceled) }
 }
 
-// post sends msg, with the session's id and protocol version once s is initialized.
-func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, error) {
+// post sends msg, what in this client's own words, with the session's id and protocol version once s is initialized.
+// When the server refuses the access source's token, the access is renewed and msg sent once more.
+func (r *remote) post(ctx context.Context, what string, msg any, s session) (*http.Response, error) {
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
 	}
+	token, err := r.bearer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.postOnce(ctx, body, s, token)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || r.token != "" {
+		return resp, err
+	}
+	if r.access == nil {
+		_ = resp.Body.Close()
+		return nil, r.signInNeeded(fmt.Errorf("server %q refused a request without access: %w", r.name, ErrSignInNeeded))
+	}
+	_ = resp.Body.Close()
+	r.log.Info("mcp server refused its access, renewing it", "server", r.name)
+	if token, err = r.access.Renew(ctx, token); err != nil {
+		return nil, r.accessError("renew its access", ctx, err)
+	}
+	if resp, err = r.postOnce(ctx, body, s, token); err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		_ = resp.Body.Close()
+		r.log.Warn("mcp server refused its renewed access", "server", r.name, "request", what)
+		if err := r.access.Refuse(ctx, token); err != nil {
+			r.log.Error("mcp server refused its renewed access, which could not be ended", "server", r.name, "err", err)
+		}
+		return nil, r.signInNeeded(fmt.Errorf("server %q refused its renewed access: %w", r.name, ErrSignInNeeded))
+	}
+	return resp, nil
+}
+
+// bearer is the token to send: the one from TokenEnv, the access source's, or none.
+func (r *remote) bearer(ctx context.Context) (string, error) {
+	if r.token != "" || r.access == nil {
+		return r.token, nil
+	}
+	token, err := r.access.Token(ctx)
+	if err != nil {
+		return "", r.accessError("read its access", ctx, err)
+	}
+	return token, nil
+}
+
+// accessError is err of the access source: ErrSignInNeeded when err says only a sign-in ends it, else err itself, as a
+// token endpoint that cannot be reached may answer again.
+func (r *remote) accessError(what string, ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("server %q: %s: %w", r.name, what, context.Cause(ctx))
+	}
+	if needed, ok := errors.AsType[signInNeeder](err); ok && needed.SignInNeeded() {
+		return r.signInNeeded(fmt.Errorf("server %q: %s: %w: %w", r.name, what, ErrSignInNeeded, err))
+	}
+	return fmt.Errorf("server %q: %s: %w", r.name, what, err)
+}
+
+// signInNeeded is err as the SignInNeededError of r's server.
+func (r *remote) signInNeeded(err error) error {
+	return &SignInNeededError{Server: r.name, err: err}
+}
+
+// postOnce posts body once with token as its bearer token.
+func (r *remote) postOnce(ctx context.Context, body []byte, s session, token string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("server %q: %w", r.name, malformed("the request could not be made", err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	if r.token != "" {
-		req.Header.Set("Authorization", "Bearer "+r.token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+		r.mu.Lock()
+		if !slices.Contains(r.sent, token) {
+			r.sent = append(r.sent, token)
+		}
+		r.mu.Unlock()
 	}
 	if s.initialized {
 		req.Header.Set("MCP-Protocol-Version", protocolVersion)
@@ -237,6 +325,12 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 		return nil, fmt.Errorf("server %q: %w", r.name, malformed("the request failed", err))
 	}
 	return resp, nil
+}
+
+func (r *remote) bearers() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.sent)
 }
 
 // refused is an error for a non-2xx answer to what, this client's own words for what it sent. It has the status code
@@ -255,7 +349,7 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 	contentType := resp.Header.Get("Content-Type")
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		return rpcMessage{}, &ServerError{Detail: limitDetail(contentType), what: "the content type does not parse"}
+		return rpcMessage{}, serverError("the content type does not parse", contentType)
 	}
 	switch mediaType {
 	case "application/json":
@@ -270,7 +364,7 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 	case "text/event-stream":
 		return r.readEventStream(ctx, resp.Body, id, s)
 	default:
-		return rpcMessage{}, &ServerError{Detail: limitDetail(contentType), what: "unexpected content type"}
+		return rpcMessage{}, serverError("unexpected content type", contentType)
 	}
 }
 
@@ -353,7 +447,7 @@ func (e *eventLines) split(data []byte, atEOF bool) (advance int, token []byte, 
 // answer posts this client's answer to a server's request in s; a failure is logged, as the request it came with goes
 // on.
 func (r *remote) answer(ctx context.Context, request rpcMessage, s session) {
-	resp, err := r.post(ctx, answer(request), s)
+	resp, err := r.post(ctx, "an answer to a request of the server", answer(request), s)
 	if err != nil {
 		r.log.Warn("mcp server: answer its request", "server", r.name, "error", err)
 		return

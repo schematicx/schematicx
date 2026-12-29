@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/mcpauth/mcpauthtest"
 )
 
 // fakeMCPProgramArg as the only argument makes the test binary an MCP server on stdin and stdout.
@@ -139,6 +140,27 @@ func TestMCPAdd_AddsAURLServerAndPrintsItsTools(t *testing.T) {
 	}
 	want := map[string]config.MCPServer{"sentry": {URL: url, TokenEnv: "SENTRY_TOKEN"}}
 	if diff := cmp.Diff(want, cfg.MCPServers); diff != "" {
+		t.Errorf("mcp_servers (-want +got):\n%s", diff)
+	}
+}
+
+func TestMCPAdd_AddsAServerThatNeedsASignInAndTellsToConnect(t *testing.T) {
+	// Given a home and notes, a server at a url that answers 401 until it is signed in to
+	home, configPath := mcpHome(t, mcpHomeConfig)
+	oauth := mcpauthtest.New(t, mcpauthtest.Options{})
+
+	// When adding it without --token-env
+	code, _, stderr := runCommand("mcp", "add", "notes", "--home", home, "--url", oauth.MCPURL)
+
+	// Then it exits 0 telling to run mcp connect, and config.yaml holds notes with its url
+	if code != 0 || !strings.Contains(stderr, "run schematicx mcp connect notes") {
+		t.Fatalf("mcp add = %d, stderr %q; want 0 telling to run mcp connect notes", code, stderr)
+	}
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if diff := cmp.Diff(map[string]config.MCPServer{"notes": {URL: oauth.MCPURL}}, cfg.MCPServers); diff != "" {
 		t.Errorf("mcp_servers (-want +got):\n%s", diff)
 	}
 }

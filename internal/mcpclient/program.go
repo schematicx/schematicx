@@ -122,6 +122,8 @@ type stderrTail struct {
 	done chan struct{}
 	mu   sync.Mutex
 	tail []byte
+	// cut is whether stderr was longer than tail.
+	cut bool
 }
 
 // read reads stderr to its end, so that the program never blocks writing to it.
@@ -134,6 +136,7 @@ func (t *stderrTail) read(stderr io.Reader) {
 		t.tail = append(t.tail, buf[:n]...)
 		if len(t.tail) > maxDetail {
 			t.tail = append(t.tail[:0], t.tail[len(t.tail)-maxDetail:]...)
+			t.cut = true
 		}
 		t.mu.Unlock()
 		if err != nil {
@@ -142,11 +145,14 @@ func (t *stderrTail) read(stderr io.Reader) {
 	}
 }
 
-// lines is the tail as valid UTF-8; its first line may be cut.
-func (t *stderrTail) lines() string {
+// stopped is the error of a program that stopped, with the tail as valid UTF-8 as its Detail.
+func (t *stderrTail) stopped() *ServerError {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return strings.TrimRight(strings.ToValidUTF8(string(t.tail), ""), "\n")
+	return &ServerError{
+		Detail: strings.TrimRight(strings.ToValidUTF8(string(t.tail), ""), "\n"), cut: t.cut,
+		what: ErrServerStopped.Error(), cause: ErrServerStopped,
+	}
 }
 
 // stderrGrace is how long a program that closed its stdout is given to end its stderr; a child it started may keep
@@ -178,7 +184,7 @@ func (p *program) read(stdout io.Reader) {
 			case <-p.stderr.done:
 			case <-time.After(stderrGrace):
 			}
-			p.stop(&ServerError{Detail: p.stderr.lines(), what: ErrServerStopped.Error(), cause: ErrServerStopped})
+			p.stop(p.stderr.stopped())
 			return
 		}
 	}
@@ -391,6 +397,9 @@ func (p *program) write(ctx context.Context, msg any) error {
 		return p.stopped
 	}
 }
+
+// bearers is nil: a program is given no bearer token, and the values of its env are hidden by whoever names them.
+func (p *program) bearers() []string { return nil }
 
 // close kills the program's process group and waits for it; being killed is how it is meant to end. It is called
 // once; requests under way fail with ErrClosed unless the program had already stopped.

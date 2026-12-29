@@ -68,12 +68,22 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
     startedAt: wire.startedAt,
   };
   if (wire.scheduledBy !== undefined) summary.scheduledBy = wire.scheduledBy;
-  if (wire.waitingFor !== undefined) summary.waitingFor = wire.waitingFor;
+  if (wire.waitingFor !== undefined && wire.waitingFor !== "mcp_sign_in") summary.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) summary.waitingPr = wire.waitingPr;
   if (wire.status === "running" && wire.elapsedSeconds !== undefined) {
     summary.elapsed = elapsedText(wire.elapsedSeconds);
   }
   return summary;
+}
+
+function signInNeededText(server: string | undefined): string {
+  return server === undefined
+    ? "Waiting for a sign-in to an MCP server"
+    : `Waiting for a sign-in to MCP server ${server}: run schematicx mcp connect ${server}`;
+}
+
+function signedInText(server: string | undefined): string {
+  return server === undefined ? "Signed in to an MCP server" : `Signed in to MCP server ${server}`;
 }
 
 function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry | ChatEntry[] {
@@ -112,6 +122,10 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
             ? skippedText(entry.station ?? "the station")
           : entry.event === "branch_updated"
             ? branchUpdatedText(entry.pr)
+          : entry.event === "sign_in_needed"
+            ? signInNeededText(entry.server)
+          : entry.event === "signed_in"
+            ? signedInText(entry.server)
           : entry.event === "settled" && entry.unreported === true
             ? unreportedText(entry.pr)
             : `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;

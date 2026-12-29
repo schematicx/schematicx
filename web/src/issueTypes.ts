@@ -115,7 +115,9 @@ export interface WorkItem {
   /** When the work item entered its current station, ms since the epoch. */
   since: number;
   stations: Record<string, StationView>;
-  waitingOn?: "person" | "github";
+  waitingOn?: "person" | "github" | "sign_in";
+  /** The MCP server a work item waiting on a sign-in waits on. */
+  waitingServer?: string;
   /** What a work item held on GitHub waits for on `waitingPr`; absent when it is not held there. */
   waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals";
   waitingPr?: number;

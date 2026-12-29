@@ -3,7 +3,7 @@ import type { WorkItemDetailResponse } from "../types";
 import type { AgentState, StationInfo, StationState, WorkItem } from "../issueTypes";
 import { agentName, ownAgentName, stationAgents, stationTitle, workItemAgent, workItemAgentLabel } from "./agents";
 import { heldText } from "./blockedBy";
-import { closedLine } from "./issues";
+import { closedLine, signInWaitText } from "./issues";
 import { cleanText, clockTime, pullUrl } from "./text";
 import { clockText, elapsedText } from "./time";
 
@@ -15,13 +15,15 @@ const GITHUB_WAIT_TITLES: Record<GithubWait, string> = {
   github_approvals: "Waiting for the approvals on PR",
 };
 
+const SIGN_IN_BODY = "Run the command in a terminal on the engine's machine; the work item goes on by itself once signed in.";
+
 /** What a work item held on GitHub waits for, naming its PR: `Waiting for you to approve PR #12`. */
 export function githubWaitTitle(waitingFor: GithubWait, pr: number): string {
   return `${GITHUB_WAIT_TITLES[waitingFor]} #${pr}`;
 }
 
 function githubWaitBanner(wire: WorkItemDetailResponse): WorkItemDetail["banner"] | undefined {
-  if (wire.waitingOn !== "github" || !wire.waitingFor) return undefined;
+  if (wire.waitingOn !== "github" || !wire.waitingFor || wire.waitingFor === "mcp_sign_in") return undefined;
   const number = wire.waitingPr ?? wire.pr?.number;
   if (number === undefined) {
     return { title: "Waiting for a PR", body: "This work item has no PR yet, so what it waits for cannot happen." };
@@ -50,6 +52,9 @@ export function bannerOf(wire: WorkItemDetailResponse, timeZone?: string): WorkI
       return { title: `${station} is running`, body };
     }
     case "needs-input":
+      if (wire.waitingOn === "sign_in" && wire.waitingServer !== undefined) {
+        return { title: signInWaitText(wire.waitingServer), body: SIGN_IN_BODY };
+      }
       return githubWaitBanner(wire) ?? { title: `${station} is waiting for you`, body: "Open its chat to answer." };
     case "failed":
       return { title: `${station} failed`, body: run.failureReason ?? "" };
@@ -138,6 +143,9 @@ export function overviewBanner(workItem: WorkItem, stations: StationInfo[]): Ban
 
   if (workItem.status === "closed") {
     return quiet("idle", closedLine(workItem), "The factory stopped work on it. Reopen the issue on GitHub to bring the work item back.", open(workItem.open));
+  }
+  if (workItem.waitingOn === "sign_in" && workItem.waitingServer !== undefined) {
+    return banner("need", signInWaitText(cleanText(workItem.waitingServer)), SIGN_IN_BODY, open(workItem.open));
   }
   const waitingInfo = stations.find((s) => s.name === waiting);
   if (waitingInfo !== undefined && workItem.waitingOn === "github" && ((waitingInfo.waitsFor !== undefined && SPEC_PR_WAITS.has(waitingInfo.waitsFor)) || waitingInfo.role === "spec")) {

@@ -65,6 +65,14 @@ type LetterCounter struct {
 	LastNumber int64
 }
 
+type McpSignIn struct {
+	StateSha256 string
+	Server      string
+	ExpiresAt   string
+	Code        sql.NullString
+	Refusal     sql.NullString
+}
+
 type OauthClient struct {
 	ClientID     string
 	ClientName   string
@@ -252,6 +260,7 @@ type WorkItem struct {
 	ReviewHead     sql.NullString
 	PrReviews      sql.NullString
 	PrReviewsFinal int64
+	WaitServer     string
 }
 
 type WorkItemHistory struct {

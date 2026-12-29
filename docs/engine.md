@@ -364,15 +364,19 @@ servers' access.
   and certificate variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY` and their lower-case forms,
   `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`) are not a server's access: a server
   naming one gets it, and every agent keeps it, so naming `HTTPS_PROXY` does not cut the agents off their provider.
+  A server at a `url` without `token_env` that was signed in to with [`mcp connect`](#signing-in-to-a-server) gets
+  that access as its bearer token, which no agent gets either.
 - **Ending.** The server programs a run started are ended with the run: when it finishes, fails, is stopped or runs
   out of time.
 - **Answers.** The agent gets a server's answer as text: its text blocks, each other block as its JSON, or its
   structured content as JSON as the server wrote it when there is no block. In that text, the values of the server's
-  access variables (its `env` and `token_env`, without the proxy and certificate variables) of 8 characters or more
-  are replaced by `[hidden]`, each as it is and as it is written inside a JSON string, the longest first, so neither the
-  agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers
-  and are left as they are. Only answers to calls are changed: a tool list reaches the agent as the server sends it,
-  and any other form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden either.
+  access variables (its `env` and `token_env`, without the proxy and certificate variables) of 8 characters or more are
+  replaced by `[hidden]`, each as it is and as it is written inside a JSON string, the longest first, so neither the
+  agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers and
+  are left as they are. Every bearer token sent to a server reached by URL, whatever its length, also one renewed during
+  the call, is hidden too, in the answer and in what the server said in an error. Only answers to calls are changed: a
+  tool list reaches the agent as the server sends it, and any other form, such as `\u0026` for `&`, base64 or a value
+  split in two, is not hidden either.
 - **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
   is over, it lists none of them and a call answers an error, also when a reply has resumed the run with new tools.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
@@ -383,7 +387,7 @@ servers' access.
 
 ## Managing MCP servers
 
-`schematicx mcp` adds, lists and removes the servers under `mcp_servers` in the home's `config.yaml` (see
+`schematicx mcp` adds, lists, removes and signs in to the servers under `mcp_servers` in the home's `config.yaml` (see
 [definition.md](definition.md#mcp-server-tools)). Each takes `--home <dir>`, by default `$SCHEMATICX_HOME`, then
 `~/.schematicx`. A running engine picks up a change from its next run, without a restart: a run that has started
 keeps the servers it started with.
@@ -426,6 +430,10 @@ sentry: url https://mcp.sentry.dev/mcp
   stations: no station
 ```
 
+A server at a `url` without `token_env` also has a `sign-in:` line: `signed in` when it answers with its stored
+access, and `needed; run schematicx mcp connect <server>` when it answers that it needs a sign-in, which it does
+without access or when its access cannot be renewed. A server that answers without any access has no such line.
+
 When the definition does not read, the servers are still listed, each with `stations: the definition could not be
 read`, and the reason goes to stderr.
 
@@ -439,6 +447,65 @@ Only the entry's own lines go, from its key to its last setting, with the commen
 comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
 known.
+
+### Signing in to a server
+
+Many servers at a `url` have no key to put in a variable: a person signs in to them in the browser (OAuth). `mcp
+connect` does that once for a server of `mcp_servers` that has a `url` and no `token_env`:
+
+```
+$ schematicx mcp connect notes
+Open this address in a browser and sign in to mcp server notes:
+
+https://auth.example.com/authorize?client_id=…&code_challenge_method=S256&…
+
+Waiting until 3:04PM for the browser to come back to the running engine...
+mcp server notes is signed in; stations using it act as the account you signed in with
+```
+
+It follows the MCP specification's authorization: it finds the server's authorization server from the server's 401
+or its `/.well-known/oauth-protected-resource`, registers a client there when it has none yet, and prints an address
+that asks for a code with PKCE (S256), a random `state` and the server as `resource`. The browser is sent back to the
+running engine's `/mcp-sign-in/callback`, at the `listen` address of `config.yaml`, so `start` must be running; the
+engine keeps the code for the waiting `mcp connect`, which swaps it for access with the PKCE verifier only it holds.
+A callback with an unknown state, one that has run out (after 10 minutes) or one already used answers 400 and keeps
+nothing. `mcp connect` exits 1 when the server is not in `mcp_servers`, is reached by a program or has `token_env`,
+when the sign-in runs out or is interrupted, or when the token endpoint refuses the code; it never prints a code or a
+token. Plain `http` is refused for any host but loopback.
+
+The access is kept in `<home>/mcp-access/<server>.json`, readable only by the owner in a folder only the owner opens,
+never in the database, `config.yaml` or a log, and never in an environment: not an agent's, nor that of the runner's
+git or the `pre-push` hook it runs. It is bound to the server's `url` at the
+sign-in: when `config.yaml` gives the name another `url`, the access is sent nowhere and the server needs a sign-in
+again, and `mcp remove` deletes it. From the next run on, the engine sends it to the server as its bearer token.
+Running `mcp connect` again replaces it. Access that runs out, or that the server refuses, is renewed with its refresh
+token, also during a run and without the agent noticing; a sign-in is needed only when the token endpoint refuses the
+renewal, there is no refresh token, or the server refuses the renewed access too. Such access is given to the server no
+more, also where the server would still take it, until `mcp connect` replaces it. A token endpoint that cannot be reached, or answers 5xx, fails the call as any
+error does and asks for no sign-in.
+
+`mcp add --url` without `--token-env` keeps a server that answers that it needs a sign-in, without listing its tools,
+and says to run `schematicx mcp connect <server>`. `mcp connect` refuses a server whose metadata names another server
+as its resource, and authorization server metadata whose `issuer` is not the authorization server it was looked up
+for. It asks for the scope the server's 401 names, else every scope its resource metadata lists, and registers a new
+client when `listen` changed since the last sign-in. A sign-in declined in the browser ends `mcp connect` at once with
+exit 1, naming the OAuth error.
+
+A run whose station names a tool of such a server that has no access, or whose access the server refuses and that
+cannot be renewed, neither fails nor ends: before its agent starts, the run is queued again and the work item is held
+at its station, waiting for `mcp_sign_in` to that server. The wait is stored, so a restarted engine keeps it. The run
+gets a `sign_in_needed` event entry naming the server, and the work item's ticket one comment: `Waiting for a sign-in
+to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects to that server alone,
+with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the queued run starts by
+itself; a sign-in to another server leaves it waiting. A spawned run is held the same way, and its queued spawns with
+it; its spawner keeps waiting and collects it once it ends. When the access ends during a run and cannot be renewed,
+the agent's call of the server's tool answers an error naming `schematicx mcp connect <server>` and telling it to end
+its turn, and the run is held as above: once signed in, the run, main-line or spawned, resumes its agent's session in
+the worktree it left. A turn held before its agent starts keeps what it was resuming with, such as the person's reply
+or the spawns' results, and gets it once signed in. A resumed run adds to the tokens it used before the hold.
+
+Agents act as whoever signed in: a station's calls of the server can do whatever that account can. Sign in with an
+account of the factory's own, with only the rights its stations need, rather than a person's.
 
 ## Running a codex station
 

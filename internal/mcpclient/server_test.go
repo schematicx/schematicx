@@ -78,6 +78,9 @@ const (
 	// modeExitLong, followed by a length, at a tools/call writes a stderr line of that many bytes ending in exitLine,
 	// then exits.
 	modeExitLong = "exit-long-"
+	// modeExitLeakLong at a tools/call writes a stderr line of leakVar's value, filler and exitLine, so long that only
+	// the second half of the value is in its last maxDetail bytes, then exits.
+	modeExitLeakLong = "exit-leak-long"
 	// modeToolError answers a tools/call with toolErrorResult.
 	modeToolError = "tool-error"
 	// modeClosesStdin closes stdin before the final list reply so the next write fails while stdout stays open.
@@ -100,6 +103,11 @@ const toolErrorResult = `{"content":[{"type":"text","text":"no such city"}],"str
 
 // leakVar is the variable whose value the leak mode writes out.
 const leakVar = "MCPCLIENT_TEST_MARKER"
+
+// exitLeakFiller is the length of the exit-leak-long mode's filler for value.
+func exitLeakFiller(value string) int {
+	return 4*1024 - (len(value) - len(value)/2) - len(exitLine) - len("\n")
+}
 
 // exitLine is the stderr line the exit mode writes before it exits.
 const exitLine = "the exiting server gives up"
@@ -189,6 +197,10 @@ func runTestServer(record, mode string) {
 			switch mode {
 			case modeHang, modeChild:
 				continue
+			case modeExitLeakLong:
+				value := os.Getenv(leakVar)
+				fmt.Fprintln(os.Stderr, value+strings.Repeat("z", exitLeakFiller(value))+exitLine)
+				os.Exit(3)
 			case modeExit:
 				fmt.Fprintln(os.Stderr, exitLine)
 				os.Exit(3)

@@ -33,6 +33,9 @@ commands:
                      print each MCP server of config.yaml, whether it answers and the stations that use it
   mcp remove <name> [--home <dir>]
                      take an MCP server no station uses out of config.yaml, keeping the rest of the file
+  mcp connect <name> [--home <dir>]
+                     sign in to an MCP server at a url through the browser, which comes back to the running
+                     engine, and keep the access in the home; stations using it act as whoever signed in
   token reset [--home <dir>]
                      make a new access token, print it once and end every session
 `
@@ -117,6 +120,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 				return 2
 			}
 			return mcpRemove(name, home, stdout, stderr)
+		case "connect":
+			name, home, ok := parseMCPName("connect", args[2:], stderr)
+			if !ok {
+				return 2
+			}
+			return mcpConnect(name, home, stdout, stderr)
 		}
 		fmt.Fprint(stderr, usage)
 		return 2

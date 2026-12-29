@@ -762,6 +762,7 @@ type workItemWire struct {
 	WaitingOn      string            `json:"waitingOn,omitempty"`
 	WaitingFor     string            `json:"waitingFor,omitempty"`
 	WaitingPR      int               `json:"waitingPr,omitempty"`
+	WaitingServer  string            `json:"waitingServer,omitempty"`
 	ReviewerSilent string            `json:"reviewerSilent,omitempty"`
 	PR             *prWire           `json:"pr,omitempty"`
 	PullRequests   []pullRequestWire `json:"pullRequests,omitempty"`

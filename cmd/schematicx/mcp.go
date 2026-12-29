@@ -18,6 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/mcpauth"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
@@ -81,7 +82,9 @@ func parseMCPAdd(args []string, stderr io.Writer) (mcpAddOptions, bool) {
 }
 
 // mcpAdd connects to the server opts describes, lists its tools and only then adds it to the home's config.yaml,
-// printing the tools one per line. It returns 1, leaving config.yaml as it was, when anything fails.
+// printing the tools one per line. A server at a URL without --token-env that answers that it needs a sign-in is added
+// without its tools, telling to run `schematicx mcp connect`. It returns 1, leaving config.yaml as it was, when
+// anything else fails.
 func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) int {
 	configPath, cfg, err := loadHomeConfig(opts.home)
 	if err != nil {
@@ -106,8 +109,9 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	tools, err := listTools(opts.name, server, cfg.Identities, logger)
-	if err != nil {
+	tools, err := listTools(opts.name, server, nil, cfg.Identities, logger)
+	signInNeeded := errors.Is(err, mcpclient.ErrSignInNeeded) && server.URL != "" && server.TokenEnv == ""
+	if err != nil && !signInNeeded {
 		// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
 		fmt.Fprintf(stderr, "could not connect to mcp server %s: %s\n", opts.name, err.Error())
 		return 1
@@ -118,6 +122,10 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 	}
 	for _, tool := range tools {
 		fmt.Fprintln(stdout, tool)
+	}
+	if signInNeeded {
+		fmt.Fprintf(stderr, "mcp server %s needs a sign-in, so its tools are not listed yet; with the engine "+
+			"running, run schematicx mcp connect %s\n", opts.name, opts.name)
 	}
 	writeEngineEnvNote(stderr, opts.name, server)
 	return 0
@@ -176,13 +184,16 @@ func parseMCPHome(sub string, args []string, stderr io.Writer) (string, bool) {
 }
 
 // mcpList prints each MCP server of the home's config.yaml in name order: how it is reached, whether it answers and
-// the stations of the definition that use it. Servers are reached one at a time, each within mcpAddTimeout.
+// the stations of the definition that use it. A server at a URL without token_env also says whether it is signed in:
+// it is when its stored access is used or renewed, and needs a sign-in without it or when renewal fails. Servers are
+// reached one at a time, each within mcpAddTimeout.
 func mcpList(flagHome string, stdout, stderr io.Writer, logger *slog.Logger) int {
-	_, cfg, err := loadHomeConfig(flagHome)
+	configPath, cfg, err := loadHomeConfig(flagHome)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	store := mcpauth.NewStore(filepath.Dir(configPath))
 	def, defErr := definition.Read(cfg.Definition)
 	if defErr != nil {
 		fmt.Fprintf(stderr, "could not read the definition at %s: %v\n", cfg.Definition, defErr)
@@ -198,11 +209,24 @@ func mcpList(flagHome string, stdout, stderr io.Writer, logger *slog.Logger) int
 			reached = "program " + strings.Join(server.Command, " ")
 		}
 		fmt.Fprintf(stdout, "%s: %s\n", name, reached)
-		if tools, err := listTools(name, server, cfg.Identities, logger); err != nil {
+		signsIn := server.URL != "" && server.TokenEnv == ""
+		var access mcpclient.Access
+		if _, err := store.LoadFor(name, server.URL); signsIn && err == nil {
+			access = store.Source(name, server.URL)
+		}
+		tools, err := listTools(name, server, access, cfg.Identities, logger)
+		if err != nil {
 			// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
 			fmt.Fprintf(stdout, "  answers: no: %s\n", err.Error())
 		} else {
 			fmt.Fprintf(stdout, "  answers: yes, %d tools\n", len(tools))
+		}
+		switch {
+		case !signsIn:
+		case errors.Is(err, mcpclient.ErrSignInNeeded):
+			fmt.Fprintf(stdout, "  sign-in: needed; run schematicx mcp connect %s\n", name)
+		case access != nil && err == nil:
+			fmt.Fprintln(stdout, "  sign-in: signed in")
 		}
 		stations := "the definition could not be read"
 		if defErr == nil {
@@ -241,6 +265,10 @@ func mcpRemove(name, flagHome string, stdout, stderr io.Writer) int {
 	}
 	if err := config.RemoveMCPServer(configPath, name); err != nil {
 		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := mcpauth.NewStore(filepath.Dir(configPath)).Remove(name); err != nil {
+		fmt.Fprintf(stderr, "removed mcp server %s, but not its signed-in access: %v\n", name, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "removed mcp server %s\n", name)
@@ -287,15 +315,16 @@ func ordinal(n int) string {
 	return fmt.Sprintf("%d%s", n, suffix)
 }
 
-// listTools connects to the server with every tool allowed and gives the names of its tools.
-func listTools(name string, server config.MCPServer, ids map[string]config.Identity, logger *slog.Logger) (
-	[]string, error,
-) {
+// listTools connects to the server with every tool allowed, sending access's token when access is not nil, and gives
+// the names of its tools.
+func listTools(name string, server config.MCPServer, access mcpclient.Access, ids map[string]config.Identity,
+	logger *slog.Logger,
+) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), mcpAddTimeout)
 	defer cancel()
 	client, err := mcpclient.Connect(ctx, logger, []mcpclient.Server{{
 		Name: name, Tools: []string{mcpclient.AllTools}, Command: server.Command, Env: server.Env, URL: server.URL,
-		TokenEnv: server.TokenEnv, ConnectTimeout: mcpAddTimeout, CallTimeout: mcpAddTimeout,
+		TokenEnv: server.TokenEnv, Access: access, ConnectTimeout: mcpAddTimeout, CallTimeout: mcpAddTimeout,
 	}}, gateway.TokenEnvs(ids)...)
 	if err != nil {
 		return nil, err

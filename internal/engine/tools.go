@@ -215,12 +215,15 @@ func (s ToolSet) List() []ToolInfo {
 // Call runs the tool name with args. A tool that is not offered, arguments it refuses, or any call once the run has
 // finished answer an error result; the error is only a failing store.
 func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (ToolResult, error) {
-	if box, ok := s.engine.finishBox(s.run.ID); ok && box.finished() {
+	box, hasBox := s.engine.finishBox(s.run.ID)
+	switch {
+	case hasBox && box.finished():
 		return runEnded, nil
-	} else if ok && box.hasAsked() {
-		if name == askPersonName {
-			return alreadyAsked, nil
-		}
+	case hasBox && box.signInServer() != "":
+		return waitsForSignIn, nil
+	case hasBox && box.hasAsked() && name == askPersonName:
+		return alreadyAsked, nil
+	case hasBox && box.hasAsked():
 		return runEnded, nil
 	}
 	for _, t := range offeredAt(s.station) {
@@ -228,10 +231,17 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 			return t.call(ctx, s, args)
 		}
 	}
-	if result, ok := callServerTool(ctx, s.servers, name, args); ok {
+	if result, signIn, ok := callServerTool(ctx, s.servers, name, args); ok {
+		if signIn != "" && hasBox {
+			box.holdForSignIn(signIn, signedInPrompt(signIn))
+		}
 		return result, nil
 	}
 	return ToolResult{Text: fmt.Sprintf("The tool %s is not offered at station %s.", name, s.run.Station), IsError: true}, nil
+}
+
+var waitsForSignIn = ToolResult{
+	Text: "the run waits for a sign-in to an MCP server and goes on after it; end your turn", IsError: true,
 }
 
 var alreadyAsked = ToolResult{Text: "you already asked; end your turn", IsError: true}

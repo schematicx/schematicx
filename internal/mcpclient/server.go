@@ -1,6 +1,7 @@
 package mcpclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -29,11 +30,46 @@ type Server struct {
 	URL string
 	// TokenEnv names the variable of this process's environment holding the token for URL.
 	TokenEnv string
+	// Access gives the token for URL when TokenEnv is empty, as a server signed in to through the browser has.
+	Access Access
 	// ConnectTimeout limits starting or reaching the server, initializing it and its first tools/list.
 	ConnectTimeout time.Duration
 	// CallTimeout limits each listing of the tools and each call of one.
 	CallTimeout time.Duration
 }
+
+// Access gives the bearer token of a server reached at a URL, read before each request so a renewed one is used. An
+// error of either method with a SignInNeeded method that answers true says that only a sign-in ends it.
+type Access interface {
+	Token(ctx context.Context) (string, error)
+	// Renew gives new access in place of refused, the token the server refused, or the access another renewal
+	// already gave in its place.
+	Renew(ctx context.Context, refused string) (string, error)
+	// Refuse ends the access while token, which the server refused once renewed, is still its token, so it is given
+	// again only after a sign-in replaces it.
+	Refuse(ctx context.Context, token string) error
+}
+
+// signInNeeder is an Access error that says whether only a sign-in ends it.
+type signInNeeder interface {
+	error
+	SignInNeeded() bool
+}
+
+// ErrSignInNeeded is the error of a request to a server that refused its access, which could not be renewed.
+var ErrSignInNeeded = errors.New("its access must be signed in to again")
+
+// SignInNeededError names the server whose access must be signed in to: one at a URL without TokenEnv that refused a
+// request sent without access, or refused its access, which could not be renewed. errors.Is matches it to
+// ErrSignInNeeded.
+type SignInNeededError struct {
+	Server string
+	err    error
+}
+
+func (e *SignInNeededError) Error() string { return e.err.Error() }
+
+func (e *SignInNeededError) Unwrap() error { return e.err }
 
 func (s Server) connectTimeout() time.Duration {
 	if s.ConnectTimeout > 0 {

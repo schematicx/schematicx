@@ -101,6 +101,17 @@ test("Given a work item waiting for the person When choosing the banner Then it 
   expect(`${banner.title}. ${banner.body}`).toBe("Build is waiting for you. Open its chat to answer.");
 });
 
+test("Given a work item held for a sign-in When choosing the banner Then it names the server and the command that signs in", () => {
+  // Given
+  const wire: WorkItemDetailResponse = { ...RUNNING, status: "needs-input", waitingOn: "sign_in", waitingFor: "mcp_sign_in", waitingServer: "sentry" };
+
+  // When
+  const banner = bannerOf(wire, "UTC");
+
+  // Then
+  expect(banner.title).toBe("Waiting for a sign-in to MCP server sentry: run schematicx mcp connect sentry");
+});
+
 test("Given a waiting second visit to a station When choosing the banner Then it names that agent with its number", () => {
   // Given
   const wire: WorkItemDetailResponse = {
@@ -593,6 +604,17 @@ describe("the status banner", () => {
     // Then
     expect(banner).toMatchObject({ tone: "run", title: "Build is running", body: "Started at 14:05. Open its chat to follow along or add context.", secondary: { kind: "open", label: "Open Build", station: "build" } });
     expect(banner.primary).toBeUndefined();
+  });
+
+  it("Given a work item held for a sign-in When choosing Then it names the server and the command that signs in", () => {
+    // Given
+    const t = ticket({ status: "needs-input", waitingOn: "sign_in", waitingServer: "sentry" });
+
+    // When
+    const banner = overviewBanner(t, STATIONS);
+
+    // Then
+    expect([banner.tone, banner.title]).toEqual(["need", "Waiting for a sign-in to MCP server sentry: run schematicx mcp connect sentry"]);
   });
 
   it("Given nothing running, waiting or failed When choosing Then it says between stations and has no button", () => {

@@ -147,6 +147,17 @@ test("Given a work item held for a PR's approval When mapped Then it waits on Gi
   ]);
 });
 
+test("Given a work item held for a sign-in When mapped Then it names the server and no GitHub wait", () => {
+  // Given
+  const wire = detail({ status: "needs-input", waitingOn: "sign_in", waitingFor: "mcp_sign_in", waitingServer: "sentry" });
+
+  // When
+  const { workItem } = toPageWorkItem(wire, FACTORY);
+
+  // Then
+  expect([workItem.waitingOn, workItem.waitingFor, workItem.waitingServer]).toEqual(["sign_in", undefined, "sentry"]);
+});
+
 test("Given agents with a spawn When mapped Then each is an agent of the Timeline with its times, short, parent and title", () => {
   // Given
   const wire = detail({

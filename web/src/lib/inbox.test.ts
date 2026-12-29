@@ -49,6 +49,7 @@ describe("inboxItems", () => {
     ["an approval", ticket(7, "needs-input", { title: "Prorate", currentStation: "review", currentTitle: "Review", waitingOn: "github", waitingFor: "person_approval", waitingPr: 41 }), "Review · Waiting for you to approve PR #41"],
     ["a failure", ticket(7, "failed", { title: "Prorate", failReason: "go test failed..." }), "Build · go test failed"],
     ["a blocked work item", ticket(7, "held", { title: "Prorate", heldReason: "acme/api#10 (closed as not planned)" }), "Build · acme/api#10 (closed as not planned)"],
+    ["a sign-in", ticket(7, "needs-input", { title: "Prorate", waitingOn: "sign_in", waitingServer: "sentry" }), "Build · Waiting for a sign-in to MCP server sentry: run schematicx mcp connect sentry"],
   ])("Given %s When the item is derived Then the second line names the station and the reason, not the title", (_, workItem, expected) => {
     // Given
     const tickets = core(workItem);
@@ -59,6 +60,17 @@ describe("inboxItems", () => {
     // Then
     expect(item?.line).toBe(expected);
     expect(item?.line).not.toContain("Prorate");
+  });
+
+  it("Given a work item held for a sign-in When the item is derived Then it is listed under Blocked, not as a question", () => {
+    // Given
+    const tickets = core(ticket(7, "needs-input", { waitingOn: "sign_in", waitingServer: "sentry" }));
+
+    // When
+    const [item] = inboxItems(tickets);
+
+    // Then
+    expect(item?.ask).toBe("blocked");
   });
 
   it("Given a merge wait at Merge on a work item with no PR yet When the item is derived Then the line says it waits for a PR", () => {
