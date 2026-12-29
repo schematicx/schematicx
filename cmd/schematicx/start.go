@@ -302,7 +302,7 @@ func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (a
 }
 
 func mcpServerNames(cfg config.Config) []string {
-	return slices.Sorted(maps.Keys(cfg.MCPServers))
+	return mcpNames(cfg.MCPServers)
 }
 
 func outsideReviewerNames(cfg config.Config) []string {
@@ -468,8 +468,12 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("stop the gateway", "err", err)
 		}
 	}()
+	workItems := workItemsSettings(cfg, def)
+	readThroughGateway(&workItems, cfg, throughGateway)
+	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
 	tracker := github.NewIssueTracker(throughGateway)
 	work := localWork(home, cfg, logger)
+	work.CurrentHiddenEnvs = servers.HiddenEnvs
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
 		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
@@ -478,7 +482,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
-		MCPServers: cfg.MCPServers, ToolServers: toolServers{log: logger, hidden: gateway.TokenEnvs(cfg.Identities)},
+		MCPServers: servers.Servers, ToolServers: toolServers{log: logger, hidden: gateway.TokenEnvs(cfg.Identities)},
 	}
 	if err := engine.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -494,12 +498,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	poller.Admit = engine.Admit
 	poller.ProblemChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {
+		servers.Servers()
 		if err := engine.CheckWaits(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("check waits", "err", err)
 		}
 	}
-	workItems := workItemsSettings(cfg, def)
-	readThroughGateway(&workItems, cfg, throughGateway)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
@@ -605,8 +608,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 }
 
 // localWork is the runner's Work on this machine: the clones of cfg's repos, worktrees and temporary folders under
-// home, and origin reached by the gateway's git. No agent's program gets the gateway's tokens or the MCP servers'
-// access.
+// home, and origin reached by the gateway's git. No agent's program gets the gateway's tokens or the access of the MCP
+// servers in cfg; those config.yaml gains later are hidden through its CurrentHiddenEnvs.
 func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {

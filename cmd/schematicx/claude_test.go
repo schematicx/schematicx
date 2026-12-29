@@ -17,8 +17,13 @@ const (
 	claudeHangs     = "#!/bin/sh\nexec sleep 30\n"
 )
 
-// TestMain puts a fake claude that is ready in front of PATH, so no test ever runs a real claude.
+// TestMain puts a fake claude that is ready in front of PATH, so no test ever runs a real claude. Started with
+// fakeMCPProgramArg, the test binary is a fake MCP server instead.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == fakeMCPProgramArg {
+		runFakeMCPProgram()
+		os.Exit(0)
+	}
 	fakeclaude.Main()
 	dir, err := os.MkdirTemp("", "fake-claude-")
 	if err != nil {

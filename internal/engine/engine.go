@@ -298,9 +298,9 @@ type Engine struct {
 	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
 	// login may still turn out to repeat the main login or another identity's, which refuses the start.
 	PostersChecked func() bool
-	// MCPServers are the MCP servers a station's tools may name as <server>/<tool>, by name. Work must keep the
-	// variables each names in env and token_env from every agent's program.
-	MCPServers map[string]config.MCPServer
+	// MCPServers gives the MCP servers a station's tools may name as <server>/<tool>, by name, read once per run; nil
+	// means none. Work must keep the variables each names in env and token_env from every agent's program.
+	MCPServers func() map[string]config.MCPServer
 	// ToolServers connects a run to the MCP servers its station names; nil fails a run at a station naming any.
 	ToolServers ToolServers
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
@@ -994,6 +994,8 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 	if start.spawn != nil {
 		stationName = start.spawn.Station
 	}
+	// Read first: a change of the servers' names reloads the definition, and the station must be read after it.
+	configured := r.configuredServers()
 	fac, station, found := r.findStation(w.Factory, stationName)
 	if start.spawn != nil {
 		station = spawnedStation(station)
@@ -1021,7 +1023,7 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", stationName, w.Factory)
 	} else {
 		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, box, log)
+		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, configured, box, log)
 		if box.hasAsked() {
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
@@ -1233,7 +1235,8 @@ type resumeTurn struct {
 // output; it returns why the run failed, or "" and what the agent handed in through finish, which box receives. Its
 // error is only a failing store, which the caller turns into a failed run when the store still accepts it.
 func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, start agentStart,
-	fac factory.Factory, station factory.Station, box *finishBox, log *slog.Logger,
+	fac factory.Factory, station factory.Station, configured map[string]config.MCPServer, box *finishBox,
+	log *slog.Logger,
 ) (string, *factory.Finish, error) {
 	if station.IsWaitStation() {
 		return fmt.Sprintf("station %s is a wait station: no agent runs there", station.Name), nil, nil
@@ -1268,7 +1271,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
-	if reason := r.connectServers(runCtx, runID, station); reason != "" {
+	if reason := r.connectServers(runCtx, runID, station, configured); reason != "" {
 		return orStopped(runCtx, reason), nil, nil
 	}
 	defer r.releaseServers(runID)

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
@@ -55,9 +56,9 @@ func serverToolName(t mcpclient.Tool) string {
 	return t.Server + "__" + t.Name
 }
 
-// stationServers are the servers station's tools name, in the order first named, each allowing the tools named, and
-// why they cannot be connected to when a server is not in MCPServers.
-func (r *Engine) stationServers(station factory.Station) ([]mcpclient.Server, string) {
+// stationServers are the servers of configured that station's tools name, in the order first named, each allowing the
+// tools named, and why they cannot be connected to when a server is not in configured.
+func stationServers(station factory.Station, configured map[string]config.MCPServer) ([]mcpclient.Server, string) {
 	var servers []mcpclient.Server
 	for _, t := range station.Tools {
 		name, tool, ok := t.MCPServer()
@@ -72,7 +73,7 @@ func (r *Engine) stationServers(station factory.Station) ([]mcpclient.Server, st
 			servers[i].Tools = append(servers[i].Tools, tool)
 			continue
 		}
-		cfg, ok := r.MCPServers[name]
+		cfg, ok := configured[name]
 		if !ok {
 			return nil, fmt.Sprintf("station %s names the MCP server %s, which config.yaml does not have", station.Name, name)
 		}
@@ -83,10 +84,20 @@ func (r *Engine) stationServers(station factory.Station) ([]mcpclient.Server, st
 	return servers, ""
 }
 
-// connectServers connects run runID to the servers station's tools name and keeps their allowed tools for it, and
-// returns why it could not. A station naming none connects nothing.
-func (r *Engine) connectServers(ctx context.Context, runID int64, station factory.Station) string {
-	servers, reason := r.stationServers(station)
+// configuredServers are the MCP servers as r.MCPServers gives them now, nil when it is unset.
+func (r *Engine) configuredServers() map[string]config.MCPServer {
+	if r.MCPServers == nil {
+		return nil
+	}
+	return r.MCPServers()
+}
+
+// connectServers connects run runID to the servers of configured that station's tools name and keeps their allowed
+// tools for it, and returns why it could not. A station naming none connects nothing.
+func (r *Engine) connectServers(ctx context.Context, runID int64, station factory.Station,
+	configured map[string]config.MCPServer,
+) string {
+	servers, reason := stationServers(station, configured)
 	if reason != "" || len(servers) == 0 {
 		return reason
 	}
@@ -105,7 +116,7 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	}
 	rs := &runServers{client: client, tools: map[string]mcpclient.Tool{}}
 	for _, s := range servers {
-		rs.hidden = append(rs.hidden, r.MCPServers[s.Name].AccessEnv()...)
+		rs.hidden = append(rs.hidden, configured[s.Name].AccessEnv()...)
 	}
 	for _, t := range tools {
 		name := serverToolName(t)

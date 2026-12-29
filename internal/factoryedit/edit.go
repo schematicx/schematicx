@@ -100,7 +100,7 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	default:
 		problems = append(definition.CheckRepos(def, e.served), definition.CheckIdentities(def, e.identities, e.outside)...)
-		problems = append(problems, definition.CheckMCPServers(def, e.mcpServers)...)
+		problems = append(problems, definition.CheckMCPServers(def, e.mcpServerNames())...)
 	}
 	out := make([]EditProblem, 0, len(problems))
 	for _, p := range problems {

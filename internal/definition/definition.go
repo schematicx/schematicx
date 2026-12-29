@@ -530,6 +530,23 @@ func CheckMCPServers(def factory.Definition, servers []string) ProblemErrors {
 	return problems
 }
 
+// StationsUsingMCPServer gives the stations whose tools name MCP server server, each once as <factory key>/<station
+// name>, in the definition's order.
+func StationsUsingMCPServer(def factory.Definition, server string) []string {
+	var stations []string
+	for _, f := range def.Factories {
+		for _, station := range f.Stations {
+			if slices.ContainsFunc(station.Tools, func(tool factory.Tool) bool {
+				name, _, ok := tool.MCPServer()
+				return ok && name == server
+			}) {
+				stations = append(stations, f.Key+"/"+station.Name)
+			}
+		}
+	}
+	return stations
+}
+
 var (
 	implementedWaits = []string{"pr_merged", "person_approval", "person_reply"}
 	deferredWaits    = []string{"spec_pr_merged", "spec_pr_approved"}
