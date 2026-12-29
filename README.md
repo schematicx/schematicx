@@ -27,6 +27,9 @@ Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
 `init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
 `start` prints the address it serves; open it in a browser. `./schematicx` with no command prints the full help.
 
+Releases come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
+commit a program was built from, or, for a build from source, that it was built from source and its commit.
+
 ## Definitions
 
 A definition is a folder of plain files describing the factories, their stations and where work goes next; the format
