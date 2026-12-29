@@ -1355,8 +1355,18 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
+	inPlace := false
+	if start.resume != nil && start.resume.inPlace {
+		answer, err := r.act(runCtx, ref, runID, runner.ActionRequest{
+			Kind: runner.ActionExists, Ref: ref, SpawnRunID: spawnRunID,
+		})
+		if err != nil {
+			return orStopped(runCtx, fmt.Sprintf("Could not look for the run's worktree: %v", err)), nil, nil
+		}
+		inPlace = answer.Bool
+	}
 	switch {
-	case start.resume != nil && start.resume.inPlace && r.Work.Exists(ref, spawnRunID):
+	case inPlace:
 	case start.spawn != nil:
 		if reason, err := r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station),
 			limit); reason != "" || err != nil {
@@ -1373,8 +1383,10 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
 		keepsWork := false
 		if start.spawn != nil && writesCode(station) {
-			changed, err := r.Work.HasChanges(storeCtx, ref, spawnRunID)
-			keepsWork = changed || err != nil
+			answer, err := r.act(storeCtx, ref, runID, runner.ActionRequest{
+				Kind: runner.ActionHasChanges, Ref: ref, SpawnRunID: spawnRunID,
+			})
+			keepsWork = answer.Bool || failed(answer, err) != nil
 		}
 		// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
 		heldInPlace := box.signInServer() != ""
@@ -1382,7 +1394,8 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			box.hasAsked() || keepsWork || heldInPlace)
 		r.Work.ReleaseTmp(ref, runID)
 	}()
-	if err := r.Work.PrepareTmp(runID); err != nil {
+	answer, err := r.act(runCtx, ref, runID, runner.ActionRequest{Kind: runner.ActionPrepareTmp, Ref: ref, RunID: runID})
+	if err := failed(answer, err); err != nil {
 		return orStopped(runCtx, fmt.Sprintf("Could not make the run's temporary folder: %v", err)), nil, nil
 	}
 	// A codex resume without a thread is a fresh exec, which holds no earlier reading but its checkout's; a return
@@ -1521,7 +1534,7 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	if err != nil {
 		return "", err
 	}
-	branch, err := r.branchOf(runCtx, w, branchMade)
+	branch, err := r.branchOf(runCtx, runID, w, branchMade)
 	if err != nil {
 		log.Error("find branch", "err", err)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
@@ -1530,7 +1543,7 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
 	}
 	req := runner.FolderRequest{Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade}
-	prepared, err := r.Work.Prepare(runCtx, req)
+	prepared, err := r.prepare(runCtx, req)
 	if err != nil || prepared.Failure != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
 			return "stopped at the time limit of " + formatLimit(limit), nil
@@ -1543,11 +1556,28 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	if !branchMade {
 		if err := r.Store.MarkBranchMade(storeCtx, runID); err != nil {
 			// An unrecorded branch would refuse every retry, so it goes with its worktree.
-			r.Work.Discard(ctx, req, prepared)
+			if answer, actErr := r.act(storeCtx, req.Ref, runID, runner.ActionRequest{
+				Kind: runner.ActionDiscard, Folder: req, Prepared: prepared,
+			}); failed(answer, actErr) != nil {
+				log.Error("discard the worktree", "err", failed(answer, actErr))
+			}
 			return "", err
 		}
 	}
 	return "", nil
+}
+
+// prepare has the runner holding req's folder check req's branch out there, as an action of req's run.
+func (r *Engine) prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error) {
+	answer, err := r.act(ctx, req.Ref, req.RunID, runner.ActionRequest{Kind: runner.ActionPrepare, Folder: req})
+	return answer.Prepared, failed(answer, err)
+}
+
+// findBranch is the branch of the work item ref in repo's clone, or "" when it has none, asked as an action of run
+// runID.
+func (r *Engine) findBranch(ctx context.Context, runID int64, repo, ref string) (string, error) {
+	answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionFindBranch, Repo: repo, Ref: ref})
+	return answer.Text, failed(answer, err)
 }
 
 // storeCheckoutHead stores the HEAD of the run's worktree as run runID's read head, so a review that reads its checkout and never
@@ -1556,7 +1586,8 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 func (r *Engine) storeCheckoutHead(ctx context.Context, runID int64, ref string, spawnRunID int64,
 	log *slog.Logger,
 ) error {
-	head, gitErr := r.Work.Head(ctx, ref, spawnRunID)
+	answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionHead, Ref: ref, SpawnRunID: spawnRunID})
+	head, gitErr := answer.Text, failed(answer, err)
 	if gitErr == nil {
 		return r.Store.SetReadHead(ctx, runID, head)
 	}
@@ -1734,9 +1765,9 @@ func (r *Engine) findStation(factoryKey, station string) (factory.Factory, facto
 
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
 // else a new name from w's title.
-func (r *Engine) branchOf(ctx context.Context, w factory.WorkItem, branchMade bool) (string, error) {
+func (r *Engine) branchOf(ctx context.Context, runID int64, w factory.WorkItem, branchMade bool) (string, error) {
 	if branchMade {
-		found, err := r.Work.FindBranch(ctx, w.Repo, w.Ref())
+		found, err := r.findBranch(ctx, runID, w.Repo, w.Ref())
 		if err != nil {
 			return "", err
 		}
