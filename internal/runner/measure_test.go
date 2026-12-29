@@ -19,10 +19,11 @@ import (
 // G/repo.
 func clonedRepo(t *testing.T) (*runner.Folders, string) {
 	t.Helper()
-	origin, clone := t.TempDir(), filepath.Join(t.TempDir(), "clone")
+	origin, home := t.TempDir(), t.TempDir()
+	clone := runnerClonePath(t, home, "G/repo")
 	gitIn(t, origin, []string{"init", "--quiet", "-b", "main"}, append(commitArgs, "init"))
 	gitIn(t, t.TempDir(), []string{"clone", "--quiet", origin, clone})
-	return &runner.Folders{Home: t.TempDir(), Clones: []runner.Clone{{Repo: "G/repo", Path: clone}}}, clone
+	return &runner.Folders{Home: home, Clones: []runner.Clone{{Repo: "G/repo", URL: origin}}}, clone
 }
 
 func TestFindBranch_IsTheWorkItemsBranchInTheReposClone(t *testing.T) {

@@ -42,6 +42,9 @@ type startOptions struct {
 	github gateway.Tokens
 	// pollInterval is the time between GitHub polls; zero means workitem.DefaultPollInterval.
 	pollInterval time.Duration
+	// gitHubGitURL is the address the gateway reaches a configured repo at with git; nil means gitHubGitURL's, with
+	// SCHEMATICX_GITHUB_GIT_ROOT as its root.
+	gitHubGitURL func(repo config.Repo) string
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -333,17 +336,48 @@ func servedRepos(cfg config.Config) []string {
 	return served
 }
 
-// gatewayListen is the gateway's address: only this machine may reach it, and it answers only a holder of its key.
+// gatewayListen is the gateway's address: only this machine may reach it. Its API answers only a holder of its key, but
+// a git fetch under gateway.GitPrefix needs no key.
 const gatewayListen = "127.0.0.1:0"
 
-// startGateway serves a gateway reaching GitHub as tokens says, with the main token and as each of identities, on a
-// listener of its own until stop. It answers a client of it that holds its key, and the identities' clients.
+// gitHubGitURL gives the address of a repo on GitHub for git, <root>/<owner>/<repo>.git from its owner/repo and never
+// from its clone's origin, so the key goes to GitHub alone. root "" is https://github.com; another stands in for it,
+// as the end-to-end tests' folder of bare repos does.
+func gitHubGitURL(root string) func(repo config.Repo) string {
+	if root == "" {
+		root = "https://github.com"
+	}
+	return func(repo config.Repo) string { return strings.TrimSuffix(root, "/") + "/" + repo.GitHub + ".git" }
+}
+
+// gatewayCopies are the gateway's copies of cfg's repos under <home>/gateway, with the configured repos' places on
+// GitHub as the only repos it serves.
+func gatewayCopies(home string, cfg config.Config, opts startOptions) gateway.CopiesConfig {
+	placeOf := opts.gitHubGitURL
+	if placeOf == nil {
+		placeOf = gitHubGitURL(os.Getenv("SCHEMATICX_GITHUB_GIT_ROOT"))
+	}
+	places := make(map[string]string, len(cfg.Repos))
+	for _, repo := range cfg.Repos {
+		places[strings.ToLower(repo.GitHub)] = placeOf(repo)
+	}
+	return gateway.CopiesConfig{
+		Dir: filepath.Join(home, "gateway"),
+		URL: func(repo string) string { return places[strings.ToLower(repo)] },
+	}
+}
+
+// startGateway serves a gateway reaching GitHub as tokens says, with the main token and as each of identities, and
+// keeping copies, on a listener of its own until stop. It answers the gateway and a client of it that holds its key.
 func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[string]config.Identity,
-	logger *slog.Logger,
-) (*gateway.Client, map[string]*gateway.Client, func(context.Context) error, error) {
-	gw, err := gateway.New(tokens, identities, logger)
+	copies gateway.CopiesConfig, logger *slog.Logger,
+) (*gateway.Server, *gateway.Client, func(context.Context) error, error) {
+	gw, err := gateway.New(tokens, identities, copies, logger)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if err := gw.Copies().DropRunRefs(ctx); err != nil {
+		return nil, nil, nil, fmt.Errorf("start the gateway: %w", err)
 	}
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", gatewayListen)
@@ -372,8 +406,7 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 		}
 		return nil
 	}
-	client := gw.Client("http://"+listener.Addr().String(), nil)
-	return client, identityClients(client, gw.Identities()), stop, nil
+	return gw, gw.Client("http://"+listener.Addr().String(), nil), stop, nil
 }
 
 // newConns are a server's connections that have sent nothing yet.
@@ -471,7 +504,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	// The gateway keeps one client per token, so a 401 on any call makes the poller's trust read the login again.
-	throughGateway, identities, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, logger)
+	gw, throughGateway, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, gatewayCopies(home, cfg, opts),
+		logger)
 	if err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
@@ -488,13 +522,18 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	readThroughGateway(&workItems, cfg, throughGateway)
 	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
 	tracker := github.NewIssueTracker(throughGateway)
-	work := localWork(home, cfg, logger)
+	identities := identityClients(throughGateway, gw.Identities())
+	work := localWork(home, cfg, throughGateway.BaseURL, logger)
 	work.CurrentHiddenEnvs = servers.HiddenEnvs
+	for _, hook := range work.HooksLeftBehind(ctx) {
+		fmt.Fprintf(stderr, "warning: %s does not run before pushes; only a pre-push hook under a core.hooksPath inside "+
+			"the repo does\n", hook)
+	}
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
+		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
-		Remote: runner.RepoRemote{Work: work, Remote: gitremote.Git{}}, Trust: trust,
+		Remote: gw.Copies(), Trust: trust,
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
@@ -592,6 +631,18 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
+	local := &runner.Local{Jobs: engine, Work: work, Places: cfg.MaxWorking, Logger: logger}
+	tookJobs := make(chan struct{})
+	go func() {
+		defer close(tookJobs)
+		if err := local.Run(runCtx); err != nil {
+			logger.Error("run the engine's jobs", "err", err)
+		}
+	}()
+	defer func() {
+		stopRunning()
+		<-tookJobs
+	}()
 	measured := make(chan struct{})
 	go func() {
 		defer close(measured)
@@ -625,13 +676,16 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	return code
 }
 
-// localWork is the runner's Work on this machine: the clones of cfg's repos, worktrees and temporary folders under
-// home, and origin reached by the gateway's git. No agent's program gets the gateway's tokens or the access of the MCP
-// servers in cfg; those config.yaml gains later are hidden through its CurrentHiddenEnvs.
-func localWork(home string, cfg config.Config, logger *slog.Logger) *runner.Work {
+// localWork is the runner's Work on this machine: its own clones of cfg's repos, whose origin is the gateway's copies
+// at gatewayURL, with the configured clones only read for work an earlier version left, and worktrees and temporary
+// folders under home. No agent's program, git or hook gets the GitHub tokens or the access of the MCP servers in cfg;
+// those config.yaml gains later are hidden through its CurrentHiddenEnvs.
+func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {
-		clones = append(clones, runner.Clone{Repo: repo.GitHub, Path: repo.Path})
+		clones = append(clones, runner.Clone{
+			Repo: repo.GitHub, URL: gatewayURL + gateway.GitPrefix + repo.GitHub + ".git", Path: repo.Path,
+		})
 	}
 	return &runner.Work{
 		Home: home, Clones: clones, CodexCommand: cfg.CodexCommand,

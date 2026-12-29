@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
-	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -44,8 +42,8 @@ func (f *Folders) OnBranchWithPrefix(ctx context.Context, ref, prefix string) bo
 func (f *Folders) MergedSubtasks(ctx context.Context, repo, ref string, spawnRunID int64) (map[int]bool, error) {
 	dir := f.Path(ref, spawnRunID)
 	if _, err := os.Stat(dir); err != nil {
-		clone, ok := f.clone(repo)
-		if !ok {
+		clone, ok := f.ClonePath(repo)
+		if !ok || !isClone(clone) {
 			return nil, nil
 		}
 		dir = clone
@@ -114,9 +112,7 @@ func (f *Folders) diff(ctx context.Context, ref string, spawnRunID int64, args .
 // gitStdout runs git in dir and gives its standard output alone, so a warning such as an ambiguous ref's is no part of
 // it; its error is git's first line.
 func gitStdout(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // git with arguments the program builds, no shell
-	process.KillGroupOnCancel(cmd)
-	cmd.WaitDelay = process.DrainDelay
+	cmd := worktree.Command(ctx, dir, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -149,7 +145,7 @@ type PushFacts struct {
 
 // PushFacts reads req's work item's own worktree under its clone's lock, so no other run moves a ref in between.
 func (f *Folders) PushFacts(ctx context.Context, req PushRequest) (PushFacts, error) {
-	clone, ok := f.clone(req.Repo)
+	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
 		return PushFacts{}, fmt.Errorf("read push facts of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
 	}

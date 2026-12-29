@@ -140,7 +140,7 @@ func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t 
 
 	// Then origin has the branch at the commit, GitHub got one PR from it into main closing #7, and the run is done
 	commit := readFileTrimmed(t, head)
-	if got := strings.TrimSpace(gitIn(t, originOf(t, f.clone), "rev-parse", "refs/heads/"+branch)); got != commit {
+	if got := strings.TrimSpace(gitIn(t, f.origin, "rev-parse", "refs/heads/"+branch)); got != commit {
 		t.Errorf("origin's %s = %s, want the commit %s", branch, got, commit)
 	}
 	posts := gh.posts()
@@ -307,7 +307,7 @@ func TestOpenPR_RefusesWithoutPushingOrOpening(t *testing.T) {
 			if posts := gh.posts(); len(posts) != 0 {
 				t.Errorf("POSTs = %+v, want none", posts)
 			}
-			if refs := gitIn(t, originOf(t, f.clone), "for-each-ref", "refs/heads/schematicx/"); refs != "" {
+			if refs := gitIn(t, f.origin, "for-each-ref", "refs/heads/schematicx/"); refs != "" {
 				t.Errorf("origin's branches = %q, want none pushed", refs)
 			}
 		})
@@ -332,7 +332,7 @@ func TestOpenPR_AnswersAnOpenPRAsItIsAfterPushingWithoutOpeningAnother(t *testin
 	if posts := gh.posts(); len(posts) != 0 {
 		t.Errorf("POSTs = %+v, want none", posts)
 	}
-	if got := strings.TrimSpace(gitIn(t, originOf(t, f.clone), "rev-parse", "refs/heads/"+branch)); got !=
+	if got := strings.TrimSpace(gitIn(t, f.origin, "rev-parse", "refs/heads/"+branch)); got !=
 		readFileTrimmed(t, head) {
 		t.Errorf("origin's %s = %s, want the new commit", branch, got)
 	}
@@ -373,7 +373,7 @@ func TestOpenPR_AnswersARejectedPushWithGitsMessageAndOpensNoPR(t *testing.T) {
 	f := prFixture(t, gh)
 	other := strings.TrimSpace(gitIn(t, f.clone, "-c", "user.name=t", "-c", "user.email=t", "commit-tree",
 		"HEAD^{tree}", "-p", "HEAD", "-m", "other"))
-	gitIn(t, f.clone, "push", "--quiet", "origin", other+":refs/heads/"+branch)
+	gitIn(t, f.clone, "push", "--quiet", f.origin, other+":refs/heads/"+branch)
 
 	// When the agent calls open_pr
 	answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
@@ -383,7 +383,7 @@ func TestOpenPR_AnswersARejectedPushWithGitsMessageAndOpensNoPR(t *testing.T) {
 		!strings.Contains(answer.Content[0].Text, "[rejected]") {
 		t.Errorf("answer = %+v, want the rejected push with git's message", answer)
 	}
-	if got := strings.TrimSpace(gitIn(t, originOf(t, f.clone), "rev-parse", "refs/heads/"+branch)); got != other {
+	if got := strings.TrimSpace(gitIn(t, f.origin, "rev-parse", "refs/heads/"+branch)); got != other {
 		t.Errorf("origin's %s = %s, want it still at %s", branch, got, other)
 	}
 	if posts := gh.posts(); len(posts) != 0 {
@@ -663,7 +663,7 @@ func pushBranchRun(t *testing.T, f fixture, script, args string) toolAnswer {
 // originBranch is the commit origin's branch points at, or "" when origin has no such branch.
 func originBranch(t *testing.T, f fixture) string {
 	t.Helper()
-	return strings.TrimSpace(gitIn(t, originOf(t, f.clone), "for-each-ref", "--format=%(objectname)",
+	return strings.TrimSpace(gitIn(t, f.origin, "for-each-ref", "--format=%(objectname)",
 		"refs/heads/"+branch))
 }
 
@@ -672,7 +672,7 @@ func moveOriginBranch(t *testing.T, f fixture) {
 	t.Helper()
 	other := strings.TrimSpace(gitIn(t, f.clone, "-c", "user.name=t", "-c", "user.email=t", "commit-tree",
 		"HEAD^{tree}", "-p", "HEAD", "-m", "other"))
-	gitIn(t, f.clone, "push", "--quiet", "origin", other+":refs/heads/"+branch)
+	gitIn(t, f.clone, "push", "--quiet", f.origin, other+":refs/heads/"+branch)
 }
 
 func TestPushBranch_RefusesWithoutMovingTheRemoteBranch(t *testing.T) {

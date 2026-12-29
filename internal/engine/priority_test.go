@@ -21,7 +21,7 @@ import (
 func newPriorityFixture(t *testing.T, mergePriority int) fixture {
 	t.Helper()
 	f := newFixture(t, "")
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	fac := &f.engine.Definition.Current().Factories[0]
 	merge := fac.Stations[0]
 	merge.Name, merge.StartsOn, merge.Priority = "merge", factory.StartsOn{}, mergePriority
@@ -142,7 +142,7 @@ func TestRunOnce_AVisitAtARemovedStationDoesNotStopTheOthers(t *testing.T) {
 
 	// Given max_working 1, G-1 waiting at a station no longer in the definition, and newer G-2 waiting at implement
 	f := newFixture(t, "")
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	setStation(t, f, "removed")
 	insertWaiting(t, f, "implement")
 	order := orderLoggingClaude(t, f.engine)
@@ -187,7 +187,7 @@ func newArrivingFixture(t *testing.T, p spawnPriorities) fixture {
 			return items, err
 		}
 	})
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	withStations(t, f,
 		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}, Priority: p.build},
 		factory.Station{Name: "review", Priority: p.review, Next: factory.Next{
@@ -364,7 +364,7 @@ func TestRunOnce_OrdersARepliedAgentAndAVisitByTheirStationsPriority(t *testing.
 
 			// Given max_working 1, G-1's agent at implement replied to, and G-2 waiting at merge, with the case's priorities
 			f := newFixture(t, "")
-			f.engine.MaxWorking = 1
+			f.setPlaces(t, 1)
 			withAskPerson(f)
 			fac := &f.engine.Definition.Current().Factories[0]
 			merge := fac.Stations[0]
@@ -425,7 +425,7 @@ func TestRunOnce_ARepliedRunAtARemovedStationDoesNotStopTheOthers(t *testing.T) 
 	// Given max_working 1, G-1's agent replied to and then its station gone from the definition, and G-2 waiting at
 	// implement
 	f := newFixture(t, "")
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	withAskPerson(f)
 	resumableClaude(t, f.engine, "finish_ok")
 	parkG1(t, f)

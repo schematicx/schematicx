@@ -261,14 +261,18 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	return ""
 }
 
-// prTarget's ref names the main-line worktree of the work item in repo, which the push sends from.
+// prTarget's ref names the main-line worktree of the work item in repo, which the push sends from; repo is spelled as
+// the config spells it, as the gateway names its copies.
 type prTarget struct {
 	repo, ref, branch, base, owner string
+	// runID is the run that hands the push's commit over.
+	runID int64
 }
 
 // prTarget is where the run's PR comes from and goes to, or why that cannot be told.
 func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
-	if _, ok := s.engine.repo(s.run.Repo); !ok {
+	repo, ok := s.engine.repo(s.run.Repo)
+	if !ok {
 		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
@@ -279,13 +283,13 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 	if branch == "" {
 		return prTarget{}, "the clone has no branch of " + ref
 	}
-	base, err := s.engine.remote().DefaultBranch(ctx, s.run.Repo)
+	base, err := s.engine.remote().DefaultBranch(ctx, repo)
 	if err != nil {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}
 	owner, _, _ := strings.Cut(s.run.Repo, "/")
 	return prTarget{
-		repo: s.run.Repo, ref: ref, branch: branch, base: base, owner: owner,
+		repo: repo, ref: ref, branch: branch, base: base, owner: owner, runID: s.run.ID,
 	}, ""
 }
 

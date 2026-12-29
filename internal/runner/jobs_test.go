@@ -1,0 +1,349 @@
+package runner_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/process"
+	"github.com/schematicx/schematicx/internal/runner"
+)
+
+// fakeJobs hands out one job of turn req, then answers none, and stores its reports by the job rule: a number at or
+// below the last stored is confirmed, one past the next is refused with the next. Each number in lose is answered
+// confirmed the first time without being stored, as a report that never arrived.
+type fakeJobs struct {
+	req  runner.TurnRequest
+	lose map[int64]bool
+	// refuseExtensions refuses every extension of the job's lease once a report was stored.
+	refuseExtensions bool
+	// stop is answered to every extension once a report was stored.
+	stop *runner.TurnStop
+	// holdFirst, when set, runs before report 1 is stored, as a store that is slow to answer.
+	holdFirst func()
+	// failTakes is how many takes fail before one gives the job.
+	failTakes int
+
+	mu      sync.Mutex
+	given   bool
+	last    int64
+	texts   []string
+	end     *runner.TurnEnd
+	refused []int64
+	// announced are the announcements, as holder:places; takenAfter those made before the first take.
+	announced  []string
+	takenAfter []string
+}
+
+func (f *fakeJobs) Announce(_ context.Context, holder string, places int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.announced = append(f.announced, fmt.Sprintf("%s:%d", holder, places))
+	return nil
+}
+
+func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.takenAfter == nil {
+		f.takenAfter = append([]string{}, f.announced...)
+	}
+	if f.failTakes > 0 {
+		f.failTakes--
+		return 0, runner.TurnRequest{}, false, errors.New("disk I/O error")
+	}
+	if f.given {
+		return 0, runner.TurnRequest{}, false, nil
+	}
+	f.given = true
+	return 1, f.req, true, nil
+}
+
+func (f *fakeJobs) ExtendJob(context.Context, string, int64) (time.Time, bool, *runner.TurnStop, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.last == 0 {
+		return time.Now().Add(time.Minute), true, nil, nil
+	}
+	if f.refuseExtensions {
+		return time.Time{}, false, nil, nil
+	}
+	return time.Now().Add(time.Minute), true, f.stop, nil
+}
+
+func (f *fakeJobs) ReportJob(_ context.Context, _ string, _, number int64, outputs []runner.Output, _ string,
+	end *runner.TurnEnd,
+) (bool, int64, *runner.TurnStop, error) {
+	if number == 1 && f.holdFirst != nil {
+		f.holdFirst()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.lose[number]:
+		delete(f.lose, number)
+		return false, 0, nil, nil
+	case number <= f.last:
+		return false, 0, nil, nil
+	case number > f.last+1:
+		f.refused = append(f.refused, number)
+		return false, f.last + 1, nil, nil
+	}
+	f.last = number
+	for _, o := range outputs {
+		if o.Kind == runner.Text {
+			f.texts = append(f.texts, o.Text)
+		}
+	}
+	if end != nil {
+		f.end = end
+	}
+	return true, 0, nil, nil
+}
+
+// claudeSaying is the stream-json of a claude turn that says each of texts, one line each, and ends with a result.
+func claudeSaying(texts ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `{"type":"system","subtype":"init","session_id":"%s","tools":["Read"]}`+"\n", claudeSession)
+	for i, text := range texts {
+		fmt.Fprintf(&b, `{"type":"assistant","message":{"id":"msg_%d","content":[{"type":"text","text":"%s"}]},`+
+			`"session_id":"%s"}`+"\n", i, text, claudeSession)
+	}
+	fmt.Fprintf(&b, `{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"%s",`+
+		`"usage":{"input_tokens":1,"output_tokens":1}}`+"\n", claudeSession)
+	return b.String()
+}
+
+func TestLocal_AnnouncesItsHolderAndPlacesBeforeItTakesAJob(t *testing.T) {
+	// Given Jobs with no job for a local runner laptop of 3 places
+	jobs := &fakeJobs{given: true}
+	local := &runner.Local{Jobs: jobs, Work: &runner.Work{Home: t.TempDir()}, Holder: "laptop", Places: 3}
+
+	// When the local runner runs until Jobs have no job for it
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then it announced itself once, with its 3 places, before it asked for a job
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"laptop:3"}, jobs.takenAfter); diff != "" {
+		t.Errorf("announced before the first take (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"laptop:3"}, jobs.announced); diff != "" {
+		t.Errorf("announced (-want +got):\n%s", diff)
+	}
+}
+
+func TestLocal_SendsAgainFromTheNumberARefusalExpects(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says five things, and Jobs that lose report 3 the first time, so they
+	// refuse report 4 expecting 3
+	texts := []string{"one", "two", "three", "four", "five"}
+	program, _ := fakeProgram(t, claudeSaying(texts...))
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &fakeJobs{
+		req:  runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		lose: map[int64]bool{3: true},
+	}
+
+	// When the local runner runs until Jobs have no more jobs and its turn has ended
+	if err := (&runner.Local{Jobs: jobs, Work: work}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then report 4 was refused once, and every text is stored once in the order claude said it, with the turn's end
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]int64{4}, jobs.refused); diff != "" {
+		t.Errorf("refused (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(texts, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil || !jobs.end.SawResult || jobs.end.LastMessage != "five" {
+		t.Errorf("end = %+v, want a result with the last message five", jobs.end)
+	}
+}
+
+func TestLocal_TakesTheNextJobAfterATakeFailed(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one thing, and Jobs whose first take fails
+	program, _ := fakeProgram(t, claudeSaying("one"))
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &fakeJobs{
+		req:       runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		failTakes: 1,
+	}
+
+	// When the local runner, trying a failed take again after 10 ms, runs until Jobs have no more jobs
+	local := &runner.Local{Jobs: jobs, Work: work, TakeRetry: 10 * time.Millisecond}
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then it ran G-1's turn and sent its end
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil || !jobs.end.SawResult {
+		t.Errorf("end = %+v, want a result", jobs.end)
+	}
+}
+
+func TestLocal_SendsEveryLineOfAProgramThatExitedWhileItsFirstReportWasUnanswered(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude prints 50 lines one at a time and exits, and Jobs that answer report 1
+	// only twice process.DrainDelay after claude exited, when output still unread would no longer be read
+	texts := make([]string, 50)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("line %d", i+1)
+	}
+	dir := t.TempDir()
+	exited := filepath.Join(dir, "exited")
+	program := filepath.Join(dir, "agent")
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\ncat >/dev/null\n")
+	for line := range strings.Lines(claudeSaying(texts...)) {
+		fmt.Fprintf(&script, "echo '%s'\n", strings.TrimSuffix(line, "\n"))
+	}
+	fmt.Fprintf(&script, "touch '%s'\n", exited)
+	if err := os.WriteFile(program, []byte(script.String()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &fakeJobs{
+		req: runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		holdFirst: func() {
+			waitForFile(t, exited)
+			// The drain delay is real time after the exit, so only a real wait past it shows output kept.
+			time.Sleep(2 * process.DrainDelay)
+		},
+	}
+
+	// When the local runner runs until Jobs have no more jobs and its turn has ended
+	if err := (&runner.Local{Jobs: jobs, Work: work}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then every text is stored in the order claude said it, and the turn's end saw claude's result
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff(texts, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil || !jobs.end.SawResult {
+		t.Errorf("end = %+v, want one that saw claude's result", jobs.end)
+	}
+}
+
+func waitForFile(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("%s never appeared", path)
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// pausingClaude is Work for G-1's run 1 whose claude says one, waits 20 s, then says two.
+func pausingClaude(t *testing.T) *runner.Work {
+	t.Helper()
+	program := filepath.Join(t.TempDir(), "agent")
+	script := "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + claudeSaying("one") + "EOF\nsleep 20\ncat <<'EOF'\n" +
+		claudeSaying("two") + "EOF\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	return work
+}
+
+func TestLocal_KillsTheTurnAndSendsItsLastReportWhenAnExtensionAnswersAStop(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one, waits 20 s, then says two, and Jobs that answer every
+	// extension with a stop once claude said one
+	work := pausingClaude(t)
+	jobs := &fakeJobs{
+		req:  runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		stop: &runner.TurnStop{Cause: runner.StopRequested, Reason: "It loops"},
+	}
+
+	// When the local runner, extending at most every 10 ms, runs until Jobs have no more jobs and its turn has ended
+	started := time.Now()
+	if err := (&runner.Local{Jobs: jobs, Work: work, ExtendEvery: 10 * time.Millisecond}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then claude was killed before it said two, well inside its 20 s pause, and the turn's end was sent as the last
+	// report
+	if took := time.Since(started); took > 10*time.Second {
+		t.Errorf("Run took %s, want claude killed well before its 20 s pause ended", took)
+	}
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil {
+		t.Error("no last report with the turn's end was sent")
+	}
+}
+
+func TestLocal_StopsTheTurnWhenAnExtensionOfItsLeaseIsRefused(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one, waits 20 s, then says two, and Jobs that refuse every
+	// extension of the job's lease once claude said one
+	work := pausingClaude(t)
+	jobs := &fakeJobs{
+		req:              runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		refuseExtensions: true,
+	}
+
+	// When the local runner, extending every 10 ms, runs until Jobs have no more jobs and its turn has ended
+	if err := (&runner.Local{Jobs: jobs, Work: work, ExtendEvery: 10 * time.Millisecond}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then the turn was stopped before claude said two
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+}

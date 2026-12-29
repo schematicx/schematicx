@@ -79,7 +79,7 @@ func TestRunOnce_AScheduledItemWaitsWhileTheSlotsAreFull(t *testing.T) {
 
 	// Given max_working 1, labelled G-1 waiting, and a poller that then starts scheduled G-2
 	f := newFixture(t, "")
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	startScheduledByPoll(t, f)
 	order := orderLoggingClaude(t, f.engine)
 
@@ -99,7 +99,7 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 
 	// Given max_working 1, scheduled G-1 waiting, and labelled G-2 admitted after it
 	f := newScheduledFixture(t)
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	f.engine.Definition.Current().Factories[0].Stations[0].StartsOn = factory.StartsOn{Label: "ready", Schedule: "@daily"}
 	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",

@@ -274,7 +274,10 @@ describe("issueWorkItems in the Inbox", () => {
     expect(item?.line).toBe("Ux probe · Waiting for your reply");
   });
 
-  it("Given a work item held while its checks run whose spawn at ux_probe asks the person When the Inbox is derived Then it names Ux probe", () => {
+  it.each([
+    { name: "the core factory", factories: [core] },
+    { name: "no factory", factories: [] },
+  ])("Given a work item held while its checks run whose spawn at ux_probe asks the person and $name is known When the Inbox is derived Then it names Ux probe", ({ factories }) => {
     // Given
     const items = [wire("7", {
       title: "Prorate", status: "needs-input", agentNumber: 1, waitingOn: "github", waitingFor: "pr_settled", waitingPr: 40,
@@ -282,21 +285,7 @@ describe("issueWorkItems in the Inbox", () => {
     })];
 
     // When
-    const [item] = inboxItems(issueWorkItems(items, [core]));
-
-    // Then
-    expect(item?.line).toBe("Ux probe · Waiting for your reply");
-  });
-
-  it("Given a work item held while its checks run whose spawn asks and no factory is known When the Inbox is derived Then it names Ux probe", () => {
-    // Given
-    const items = [wire("7", {
-      title: "Prorate", status: "needs-input", agentNumber: 1, waitingOn: "github", waitingFor: "pr_settled", waitingPr: 40,
-      askingStation: "ux_probe",
-    })];
-
-    // When
-    const [item] = inboxItems(issueWorkItems(items, []));
+    const [item] = inboxItems(issueWorkItems(items, factories));
 
     // Then
     expect(item?.line).toBe("Ux probe · Waiting for your reply");

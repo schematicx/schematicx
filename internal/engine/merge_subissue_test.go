@@ -28,8 +28,8 @@ func mergeFixture(t *testing.T, gh *subIssuesGitHub) (fixture, *fakeLabeler) {
 	)
 	labels := &fakeLabeler{}
 	labelWith(t, f, labels, gh)
-	gitIn(t, f.clone, "config", "user.name", "test")
-	gitIn(t, f.clone, "config", "user.email", "test@example.com")
+	gitIn(t, f.personClone, "config", "user.name", "test")
+	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
 	return f, labels
 }
 

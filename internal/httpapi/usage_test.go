@@ -93,11 +93,11 @@ func gitRun(t *testing.T, env []string, args ...string) {
 	}
 }
 
-// squashMergedRemote is a clone whose origin's main holds a base commit and the squash commit of PR #12, "Add the
+// squashMergedOrigin is a bare origin whose main holds a base commit and the squash commit of PR #12, "Add the
 // thing (#12)", committed at 2026-12-06T22:00:00Z, which changes two lines of App.kt and adds a lockfile.
-func squashMergedRemote(t *testing.T) (clone string) {
+func squashMergedOrigin(t *testing.T) (origin string) {
 	t.Helper()
-	origin, work, clone := t.TempDir(), t.TempDir(), t.TempDir()
+	origin, work := t.TempDir(), t.TempDir()
 	identity := []string{
 		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=test",
 		"GIT_COMMITTER_EMAIL=test@example.com", "GIT_COMMITTER_DATE=2026-12-06T22:00:00Z",
@@ -117,8 +117,7 @@ func squashMergedRemote(t *testing.T) (clone string) {
 	gitRun(t, nil, "-C", work, "add", "-A")
 	gitRun(t, identity, "-C", work, "commit", "--quiet", "-m", "Add the thing (#12)")
 	gitRun(t, nil, "-C", work, "push", "--quiet", origin, "main")
-	gitRun(t, nil, "clone", "--quiet", origin, clone)
-	return clone
+	return origin
 }
 
 // insertBuiltAndReviewed stores G-1 of gizmo on acme/widgets with PR #12: a failed build run that used 10 input and
@@ -184,7 +183,7 @@ func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t 
 	// and measured there
 	f := newServerWith(t, usageSettings)
 	insertBuiltAndReviewed(t, f)
-	workOf(t, f.engine).Clones = []runner.Clone{{Path: squashMergedRemote(t), Repo: "acme/widgets"}}
+	workOf(t, f.engine).Clones = []runner.Clone{{Repo: "acme/widgets", URL: squashMergedOrigin(t)}}
 	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 12); err != nil {
 		t.Fatalf("measure #12: %v", err)
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
@@ -797,4 +798,43 @@ func TestRunOnce_HidesTheRenewedAccessInAFieldNameOfAStructuredToolAnswerFromThe
 		t.Errorf("no stored entry holds the call's answer: %v", entries)
 	}
 	wantRun(t, f.fixture, factory.RunDone)
+}
+
+func TestPushBranch_GivesTheRunnersGitAndThePrePushHookNoAccessHeldForASignIn(t *testing.T) {
+	t.Parallel()
+
+	// Given sentry's renewable access stored, PR #5 open, and a pre-push hook that notes that it ran and any
+	// variable or setting holding either token of the sign-in
+	f := newSignInFixture(t)
+	f.access.renewable = true
+	f.access.store("sentry")
+	station := &f.engine.Definition.Current().Factories[0].Stations[0]
+	station.Tools = append(station.Tools, factory.Tool{Name: "push_branch"})
+	gh := httptest.NewServer(&pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	t.Cleanup(gh.Close)
+	f.engine.Pulls = &github.Client{BaseURL: gh.URL, HTTP: gh.Client(), Tokens: staticToken("t")}
+	dir := t.TempDir()
+	ran, seen := filepath.Join(dir, "ran"), filepath.Join(dir, "seen")
+	withPrePushHook(t, f.fixture, "echo ran >> '"+ran+"'\n{ env; git config --list; } | grep -e '"+signInToken+
+		"' -e '"+renewedToken+"' >> '"+seen+"'\ntrue")
+	described, pushed := filepath.Join(dir, "described"), filepath.Join(dir, "pushed")
+
+	// When the agent calls sentry's tool, commits and pushes
+	fakeClaudeStream(t, f.engine, "success.jsonl", "tool sentry__describe_services '{}' '"+described+"'\n"+
+		commitScript("/dev/null")+"\ntool push_branch '{}' '"+pushed+"'")
+	runOnce(t, f.engine)
+
+	// Then the call got its answer, the push went through, the hook ran and it saw neither token
+	if _, isError := answer(t, described); isError {
+		t.Errorf("describe_services answered an error, want its answer")
+	}
+	if a := readToolAnswer(t, pushed); a.IsError {
+		t.Errorf("push_branch = %+v, want the commit pushed", a)
+	}
+	if got := readFileTrimmed(t, ran); !strings.HasPrefix(got, "ran") {
+		t.Errorf("the hook ran %q, want it to have run", got)
+	}
+	if data, _ := os.ReadFile(seen); len(data) != 0 {
+		t.Errorf("the hook saw the access: %s", data)
+	}
 }

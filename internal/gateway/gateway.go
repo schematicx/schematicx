@@ -1,5 +1,7 @@
 // Package gateway carries the engine's GitHub calls to the one program that holds GitHub's token: a Server that
-// answers a fixed set of actions with a *github.Client, and a Client with the same methods that calls it.
+// answers a fixed set of actions with a *github.Client, and a Client with the same methods that calls it. The Server
+// also keeps bare copies of the repos that runners fetch from and hand their commits in to over git's HTTP protocol,
+// and pushes those commits to GitHub.
 package gateway
 
 import (
@@ -10,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,6 +29,7 @@ type Server struct {
 	key        string
 	logger     *slog.Logger
 	mux        *http.ServeMux
+	copies     *Copies
 }
 
 // openPullRequestWire is the body of an OpenPullRequest action.
@@ -188,8 +192,30 @@ func (s *Server) Client(baseURL string, httpClient *http.Client) *Client {
 	return &Client{BaseURL: strings.TrimSuffix(baseURL, "/"), key: s.key, HTTP: httpClient}
 }
 
-// ServeHTTP answers 401 to a request without s's key before anything reaches GitHub.
+// GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
+// <GitPrefix><owner>/<repo>.git/. A fetch there needs no key; a push needs its run's key, never the gateway's.
+const GitPrefix = "/git/"
+
+// Copies are s's copies of the repos.
+func (s *Server) Copies() *Copies { return s.copies }
+
+// ServeHTTP answers 421 to a request whose Host is not localhost or a loopback address, serves the copies under
+// GitPrefix, and answers 401 to any other request without s's key before anything reaches GitHub.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A web page that rebinds its own name to this machine would otherwise read the repos through it.
+	if !isLoopbackHost(r.Host) {
+		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path, "reason", "not a local host")
+		http.Error(w, "the gateway answers only requests to localhost or a loopback address", http.StatusMisdirectedRequest)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, GitPrefix) {
+		if s.copies == nil {
+			http.NotFound(w, r)
+			return
+		}
+		http.StripPrefix(strings.TrimSuffix(GitPrefix, "/"), s.copies.Handler()).ServeHTTP(w, r)
+		return
+	}
 	given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
 		reason := "wrong key"
@@ -545,4 +571,17 @@ func (s *Server) writeError(w http.ResponseWriter, wire errorWire) {
 	if err := json.NewEncoder(w).Encode(wire); err != nil {
 		s.logger.Warn("gateway error not written", "kind", wire.Kind, "err", err)
 	}
+}
+
+// isLoopbackHost reports whether a request's Host, with or without its port, is localhost or a loopback IP.
+func isLoopbackHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

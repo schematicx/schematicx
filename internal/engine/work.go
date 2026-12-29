@@ -7,9 +7,9 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
-// Work is everything done where the agents work: the runs' folders, named by repo, work item ref and run number, the
-// actions in them between turns, and the agents' turns and PR summaries. Its requests and answers are plain data, so
-// it can be another program's; runner.Work is one.
+// Work is everything done where the agents work but their turns, which go to a runner as jobs (TakeJob): the runs'
+// folders, named by repo, work item ref and run number, the actions in them between turns, and PR summaries. Its
+// requests and answers are plain data, so it can be another program's; runner.Work is one.
 type Work interface {
 	// Repos are the owner/repo names of the repos with a clone, in the config's order.
 	Repos() []string
@@ -37,6 +37,11 @@ type Work interface {
 	Head(ctx context.Context, ref string, spawnRunID int64) (string, error)
 	// PushFacts reads the work item's own worktree for a push of req's branch, under its clone's lock.
 	PushFacts(ctx context.Context, req runner.PushRequest) (runner.PushFacts, error)
+	// HandOver pushes req's commit from the run's checkout to origin as refs/runs/<run>/<branch>, running the repo's
+	// pre-push hook there; a failing hook or a refused push is in the answer.
+	HandOver(ctx context.Context, req runner.HandOverRequest) (runner.HandedOver, error)
+	// Pushed records in req's clone that origin's branch is at commit, once the gateway pushed it.
+	Pushed(ctx context.Context, req runner.PushRequest, commit string) error
 	Diff(ctx context.Context, ref string, spawnRunID int64, base string) ([]byte, error)
 	DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error)
 	OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool
@@ -52,8 +57,6 @@ type Work interface {
 
 	// Unavailable is why provider's program cannot be found, "" when it can.
 	Unavailable(provider string) string
-	// Start starts the agent's turn req under ctx; ending ctx stops it.
-	Start(ctx context.Context, req runner.TurnRequest) *runner.Turn
 	// Summarize has claude answer req's prompt as text in the work item's own worktree.
 	Summarize(ctx context.Context, req runner.SummaryRequest) (string, error)
 }

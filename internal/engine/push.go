@@ -10,16 +10,18 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
-// Remote reaches a repo's origin, which needs a key, by the repo's owner/repo; runner.RepoRemote on gitremote.Git is
-// one.
+// Remote is the gateway: it reaches a repo's origin on GitHub, which needs a key, by the repo's owner/repo, and takes
+// in the commits runs hand over to it.
 type Remote interface {
-	// Push pushes commit, which the branch of the work item ref's own worktree must be at, to origin as ref's branch
-	// and sets its upstream, never forcing; git and its hooks run in that worktree. It refuses a branch that is not
-	// ref's own before sending anything with a *factory.NotWorkItemBranchError, a rejected push's error is a
-	// *factory.PushError, and a sent one whose upstream could not be set gives a *factory.UpstreamError.
-	Push(ctx context.Context, repo, ref, branch, commit string) error
+	// Push pushes commit, which run runID must have handed over, to origin as ref's branch, never forcing. It refuses a
+	// branch that is not ref's own with a *factory.NotWorkItemBranchError and a commit the run did not hand over with a
+	// *factory.NotRunCommitError, before sending anything; a rejected push's error is a *factory.PushError, GitHub not
+	// reached a *factory.UnreachableError and a key with no access to repo a *factory.NoAccessError.
+	Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error
 	// DefaultBranch is the name of the branch origin's HEAD points at.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
+	// RunAuthorization is the Authorization header's value that lets run runID hand commits over.
+	RunAuthorization(runID int64) string
 }
 
 // ErrNoRemote is the error of every call to origin by an Engine with no Remote.
@@ -28,9 +30,13 @@ var ErrNoRemote = errors.New("no remote is set, so origin cannot be reached")
 // noRemote is the Remote of an Engine that has none: it reaches nothing and answers ErrNoRemote.
 type noRemote struct{}
 
-func (noRemote) Push(context.Context, string, string, string, string) error { return ErrNoRemote }
+func (noRemote) Push(context.Context, string, int64, string, string, string) error {
+	return ErrNoRemote
+}
 
 func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
+
+func (noRemote) RunAuthorization(int64) string { return "" }
 
 func (r *Engine) remote() Remote {
 	if r.Remote != nil {
@@ -71,8 +77,9 @@ func pushChecks(ctx context.Context, f Work, target prTarget) (runner.PushFacts,
 	return facts, ""
 }
 
-// push pushes the target's branch from its worktree to origin after pushChecks, never forcing, and answers the commit
-// it pushed, or why it did not.
+// push hands the target's branch's commit over to the gateway from its worktree after pushChecks, running the repo's
+// pre-push hook there, then has the gateway push it to origin, never forcing; it answers the commit it pushed, or why
+// it did not.
 func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, refusal string) {
 	facts, refusal := pushChecks(ctx, f, target)
 	if refusal != "" {
@@ -82,19 +89,42 @@ func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, 
 		return "", "could not read the worktree's HEAD: " + facts.HeadError
 	}
 	commit = facts.Head
-	err := remote.Push(ctx, target.repo, target.ref, target.branch, commit)
+	handed, err := f.HandOver(ctx, runner.HandOverRequest{
+		Repo: target.repo, Ref: target.ref, RunID: target.runID, Branch: target.branch, Commit: commit,
+		Authorization: remote.RunAuthorization(target.runID),
+	})
+	if err != nil {
+		return "", "could not push " + target.branch + ": " + err.Error()
+	}
+	if handed.Refused {
+		return "", "git push was rejected: " + handed.Output
+	}
+	err = remote.Push(ctx, target.repo, target.runID, target.ref, target.branch, commit)
 	var rejected *factory.PushError
 	var notOwn *factory.NotWorkItemBranchError
-	var upstream *factory.UpstreamError
+	var notRun *factory.NotRunCommitError
+	var unreachable *factory.UnreachableError
+	var noAccess *factory.NoAccessError
 	switch {
-	case err == nil, errors.As(err, &upstream):
-		// Origin has the commit; a later push names its refspec, so a missing upstream blocks nothing.
+	case err == nil:
+		if err := f.Pushed(ctx, target.pushRequest(), commit); err != nil {
+			return "", fmt.Sprintf("pushed %s to %s, but could not record it in the clone: %s", commit,
+				target.branch, err.Error())
+		}
 		return commit, ""
 	case errors.As(err, &rejected):
 		return "", "git push was rejected: " + rejected.Output
 	case errors.As(err, &notOwn):
 		return "", fmt.Sprintf("%s is not the work item's own branch, so it is not pushed: check out the work item's "+
 			"branch and delete %s", notOwn.Branch, notOwn.Branch)
+	case errors.As(err, &notRun):
+		return "", fmt.Sprintf("%s was not handed over by this run, so it is not pushed", notRun.Commit)
+	case errors.As(err, &unreachable):
+		return "", fmt.Sprintf("could not push %s: GitHub cannot be reached for %s; try the push again later: %s",
+			target.branch, unreachable.Repo, unreachable.Output)
+	case errors.As(err, &noAccess):
+		return "", fmt.Sprintf("could not push %s: the GitHub key has no access to %s, or it does not exist: %s",
+			target.branch, noAccess.Repo, noAccess.Output)
 	default:
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}

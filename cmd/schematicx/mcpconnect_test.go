@@ -95,7 +95,7 @@ func connectHome(t *testing.T) connectFixture {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	opts := startOptions{
-		home: f.home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		gitHubGitURL: cloneOrigin, home: f.home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
 		pollInterval: 10 * time.Millisecond,
 	}
 	logger := slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))

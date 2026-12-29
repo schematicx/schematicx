@@ -6,5 +6,9 @@
 // Work is what the engine asks for all of it, as engine.Work: its requests and answers are plain data, naming a repo by
 // owner/repo and a folder by ref and run, so no path, func or error type crosses to the engine. An error's text may
 // still name a path from git's or the OS's message: it is read by people, never parsed. It composes Folders and
-// Agents. RepoRemote lets a remote that takes folders be asked by repo name.
+// Agents.
+//
+// The engine does not start turns through Work: it hands each out as a job of Jobs. Local is the program's own runner,
+// which takes the jobs, starts each turn with Work.Start and sends its output back as reports numbered from 1, the last
+// carrying the turn's end, sending again from the number Jobs expects when it refuses one.
 package runner

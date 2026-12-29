@@ -63,7 +63,7 @@ func TestRun_GivesTwoRunsAtOnceTheirOwnTmpdirUnderHomeReadableByTheEngineOnly(t 
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	f.engine.MaxWorking = 2
+	f.setPlaces(t, 2)
 	f.engine.Interval = time.Hour
 	tmpdirs := recordTmpdirs(t)
 	release := filepath.Join(t.TempDir(), "release")
@@ -272,7 +272,7 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 		t.Fatalf("run = %+v, want waiting", d.Run)
 	}
 	assertGone(t, runTmpdir(t, f))
-	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); err != nil {
+	if _, err := os.Stat(filepath.Join(f.home, "checkouts", "G-1")); err != nil {
 		t.Errorf("worktree: %v, want it kept", err)
 	}
 }
