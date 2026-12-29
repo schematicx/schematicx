@@ -151,8 +151,8 @@ func handshake(ctx context.Context, m messenger) error {
 }
 
 // Tools returns the allowed tools of every server, in the servers' order, each server's listing within its call
-// limit. An allowed exact name a server does not have is an error. The bearer tokens sent to a server are hidden in its
-// tools' names, descriptions and input schemas, keys included.
+// limit. An allowed exact name a server does not have is an error. A tool whose name holds a bearer token sent to its
+// server is left out, and those tokens are hidden in the other tools' descriptions and input schemas, keys included.
 func (c *Client) Tools(ctx context.Context) ([]Tool, error) {
 	var allowed []Tool
 	for _, conn := range c.servers {
@@ -182,8 +182,8 @@ func (conn connection) limitedList(ctx context.Context) ([]Tool, error) {
 	return conn.list(ctx)
 }
 
-// list returns all of the server's tools, following tools/list's pages, with the bearer tokens sent so far hidden in
-// each one's name, description and input schema.
+// list returns all of the server's tools, following tools/list's pages, without a tool whose name holds a bearer token
+// sent so far, and with those tokens hidden in each one's description and input schema.
 func (conn connection) list(ctx context.Context) ([]Tool, error) {
 	var tools []Tool
 	cursor := ""
@@ -218,9 +218,9 @@ func (conn connection) list(ctx context.Context) ([]Tool, error) {
 }
 
 // Call calls tool on server with args within the server's call limit. A tool that is not allowed is refused before
-// anything is sent to the server, and a tool the server does not list under that name, as Tools gives it with the bearer
-// tokens hidden, is refused before it is called. The bearer tokens sent to the server, also renewed ones, are hidden in the result and in the
-// error's ServerError Detail.
+// anything is sent to the server, and a tool Tools does not give, such as one whose name holds a bearer token, is
+// refused before it is called. The bearer tokens sent to the server, also renewed ones, are hidden in the result and
+// in the error's ServerError Detail.
 func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMessage) (Result, error) {
 	conn, ok := c.connection(server)
 	if !ok {
@@ -256,12 +256,17 @@ func hideInTools(tools []Tool, values []string) []Tool {
 	if len(values) == 0 {
 		return tools
 	}
-	for i, t := range tools {
-		tools[i].Name = Hide(t.Name, values...)
-		tools[i].Description = Hide(t.Description, values...)
-		tools[i].InputSchema = hideInJSON(t.InputSchema, values, false)
+	kept := tools[:0]
+	for _, t := range tools {
+		// A hidden name could not be called, and the agent's tool names take no brackets: such a tool is left out.
+		if Hide(t.Name, values...) != t.Name {
+			continue
+		}
+		t.Description = Hide(t.Description, values...)
+		t.InputSchema = hideInJSON(t.InputSchema, values, false)
+		kept = append(kept, t)
 	}
-	return tools
+	return kept
 }
 
 func hasTool(tools []Tool, name string) bool {

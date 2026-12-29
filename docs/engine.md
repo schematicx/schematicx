@@ -375,11 +375,10 @@ servers' access.
   agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers and
   are left as they are. Every bearer token sent to a server reached by URL, whatever its length, also one renewed during
   the call, is hidden too, in the answer and in what the server said in an error. A tool list keeps the access
-  variables' values, but has every bearer token hidden in each tool's name, description and input schema, its keys
-  included; a number that holds one becomes the string `[hidden]`. The schema is sent on as decoded, so a duplicate
-  member cannot keep one; a tool whose name held one
-  cannot be called by its real name. Any other form, such as `\u0026` for `&`, base64 or a value split in two, is not
-  hidden.
+  variables' values, but leaves out a tool whose name holds a bearer token, which can then not be called, and has every
+  bearer token hidden in each other tool's description and input schema, its keys included; a number that holds one
+  becomes the string `[hidden]`. The schema is sent on as decoded, so a duplicate member cannot keep one. Any other
+  form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden.
 - **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
   is over, it lists none of them and a call answers an error, also when a reply has resumed the run with new tools.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
@@ -449,8 +448,10 @@ schematicx mcp remove sentry
 Only the entry's own lines go, from its key to its last setting, with the comments inside it, inline ones too; the
 comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
-known. Its signed-in access is deleted before the entry: when that fails, nothing is removed and `mcp remove` can be
-run again.
+known. Its signed-in access is deleted once the edit of `config.yaml` is known to be allowed, just before the file is
+written: when the access cannot be deleted, or the edit is refused, such as for a flow-style `mcp_servers`, nothing is
+removed and `mcp remove` can be run again. When only the writing of the file fails, it says that the access was
+deleted and the server is still in `config.yaml`.
 
 ### Signing in to a server
 

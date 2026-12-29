@@ -425,3 +425,42 @@ func TestMCPRemove_RemovesTheServerWhenRunAgainAfterItsAccessCouldNotBeDeleted(t
 		t.Errorf("config.yaml still has mcp server notes")
 	}
 }
+
+func TestMCPRemove_KeepsTheSignedInAccessWhenTheConfigEditIsRefused(t *testing.T) {
+	// Given notes, signed in to and used by no station, in a config.yaml whose mcp_servers is flow style
+	f := connectHome(t)
+	connectNotes(t, f)
+	rewriteConfig(t, f.home, func(c *config.Config) { c.Definition = mcpDefinition(t, "read_pr") })
+	configPath := filepath.Join(f.home, "config.yaml")
+	var kept []string
+	inServers := false
+	for line := range strings.Lines(string(readBytes(t, configPath))) {
+		switch {
+		case strings.HasPrefix(line, "mcp_servers:"):
+			inServers = true
+			kept = append(kept, fmt.Sprintf("mcp_servers: {notes: {url: %q}}\n", f.oauth.MCPURL))
+		case inServers && strings.HasPrefix(line, " "):
+		default:
+			inServers = false
+			kept = append(kept, line)
+		}
+	}
+	if err := os.WriteFile(configPath, []byte(strings.Join(kept, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := readBytes(t, configPath)
+
+	// When removing notes
+	code, _, stderr := runCommand("mcp", "remove", "notes", "--home", f.home)
+
+	// Then it exits 1, config.yaml is unchanged and the access is still stored
+	if code != 1 {
+		t.Fatalf("mcp remove = %d, stderr %q; want 1", code, stderr)
+	}
+	if diff := cmp.Diff(before, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+	if _, err := os.Stat(accessFile(f.home)); err != nil {
+		t.Errorf("access file: %v, want it kept", err)
+	}
+}

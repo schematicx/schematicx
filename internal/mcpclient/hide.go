@@ -106,9 +106,9 @@ func hideInResult(result Result, values []string) Result {
 	return result
 }
 
-// hideInJSON is raw decoded, with values hidden in its strings, numbers and object keys, and encoded again even when none held
-// one: raw itself may hold a value in a duplicate member that decoding drops. With blocks,
-// each object in a top-level array keeps its MCP field names, and its type when it is one of contentTypes.
+// hideInJSON is raw decoded, with values hidden in its strings, numbers and object keys, and encoded again even when
+// none held one, as a duplicate member that decoding drops may hold a value in raw. With blocks, each object in a
+// top-level array keeps its MCP field names, and its type when it is one of contentTypes.
 func hideInJSON(raw json.RawMessage, values []string, blocks bool) json.RawMessage {
 	if len(raw) == 0 {
 		return raw

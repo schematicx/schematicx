@@ -10,7 +10,7 @@ import (
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
-func TestHTTP_HidesTheTokenInTheToolsAServerLists(t *testing.T) {
+func TestHTTP_LeavesOutAToolNamedWithTheTokenAndHidesItInTheOtherTools(t *testing.T) {
 	// Given a server that lists one tool with the bearer token in its name, one with it in its description and one with
 	// it in its input schema as a value and as a key
 	const token = "tok-in-a-list"
@@ -35,9 +35,8 @@ func TestHTTP_HidesTheTokenInTheToolsAServerLists(t *testing.T) {
 		t.Fatalf("tools: %v", err)
 	}
 
-	// Then the token is hidden in each name, description and input schema
+	// Then the tool named with the token is left out, and the token is hidden in the others' description and schema
 	want := []mcpclient.Tool{
-		{Server: "remote", Name: "get_[hidden]", Description: "plain", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		{Server: "remote", Name: "describe", Description: "sent Bearer [hidden]", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		{Server: "remote", Name: "schema", Description: "plain", InputSchema: json.RawMessage(
 			`{"properties":{"[hidden]":{"default":"[hidden]","type":"string"}},"type":"object"}`)},
