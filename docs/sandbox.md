@@ -20,8 +20,10 @@ and Go, builds Schematicx from source into `~/.local/bin`, installs Codex beside
 GitHub, the package servers and the providers, and relays a port so the page can be reached from your machine. The kit
 installs in about 75 seconds.
 
-You need `sbx` installed and signed in, a GitHub key that can work on your repository, and a Claude or ChatGPT account
-for the agents. Then, on your machine:
+You need `sbx` installed and signed in, a GitHub key that can work on your repository, and a Claude account for the
+agents. A ChatGPT account is optional: Codex runs read-only, and only for stations whose definition names
+`provider: codex`; every other station, and every station of the factory `init` sets up, runs on Claude Code. Then, on
+your machine:
 
 ```sh
 # 1. Create the sandbox. The disk's size can't be changed later.
@@ -43,18 +45,19 @@ schematicx start
 
 Step 1 creates a sandbox named `schematicx` with a 50 GB disk and 8 GB of memory, and publishes the sandbox's port
 17243 on your machine's `127.0.0.1:7243`. Step 2 reads the key without showing it and stores it with `sbx`, outside
-the sandbox. In step 3, the commands after `sbx exec` run inside the sandbox: sign in to `claude` or `codex` there
-before `schematicx init` (see [providers](providers/) for each CLI); `init` asks for each value it needs and prints an
-access token once.
+the sandbox. In step 3, the commands after `sbx exec` run inside the sandbox: sign in to `claude` there before
+`schematicx init` (see [providers](providers/) for each CLI). For stations that name `provider: codex`, also sign in
+with `codex login --device-auth`: plain `codex login` sends the browser back to a port in the sandbox that isn't
+published. `init` asks for each value it needs and prints an access token once.
 
 `schematicx start` runs as long as that shell is open: it stops when you close the shell or press Ctrl-C. Run it again
 from a new `sbx exec -it schematicx bash -l`, with `GITHUB_TOKEN=github-key` set and from the repository's folder, to
 start the factory again. The sandbox keeps its disk, so the home `init` made, the clone and the sign-ins stay.
 
-Open the page at `http://localhost:7243` on your machine and sign in with the access token. It must be that address and
-port: Schematicx serves `127.0.0.1:7243` by default and refuses a request that names another address, so a different
-published port, such as `-p 127.0.0.1:8080:17243`, gives an error page. Inside the sandbox, the kit relays port 17243,
-which the sandbox publishes, to Schematicx on `127.0.0.1:7243`.
+Open the page at `http://localhost:7243` on your machine and sign in with the access token. It must be that port:
+Schematicx serves `127.0.0.1:7243` by default and refuses a request that names a host other than `localhost` or a
+loopback address on that port, so a different published port, such as `-p 127.0.0.1:8080:17243`, gives an error page.
+Inside the sandbox, the kit relays port 17243, which the sandbox publishes, to Schematicx on `127.0.0.1:7243`.
 
 The kit installs only what Schematicx needs. The tools a project's tests need, such as a JDK or Python packages, can go
 in a kit of your own, added with a second `--kit` in step 1:
@@ -78,7 +81,7 @@ one with the keys for Schematicx and one for the agents, are planned in #811.
 Another sandbox, such as a container or a virtual machine of your own, works as well when it provides:
 
 - `git`;
-- a provider's CLI, Claude Code or Codex, that is signed in (see [providers](providers/));
+- Claude Code, signed in, and Codex, signed in, when a station names `provider: codex` (see [providers](providers/));
 - the tools the project's tests need;
 - network access to GitHub and to the provider;
 - a way to reach the page from your browser, at `http://localhost:7243` or at the address `schematicx start` listens
