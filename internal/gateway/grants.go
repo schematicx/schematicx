@@ -70,6 +70,9 @@ type keptGrant struct {
 	ListedIDs  []int64          `json:"listedIDs"`
 }
 
+// tempGrantPrefix starts the name of the file a grant is written to before it replaces the run's file.
+const tempGrantPrefix = ".grant-"
+
 // newRunGrants are the grants kept in dir, made when it is missing.
 func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 	if now == nil {
@@ -87,6 +90,13 @@ func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 		return nil, fmt.Errorf("read the runs' grants: %w", err)
 	}
 	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), tempGrantPrefix) {
+			// No write is under way before the gateway starts, so the file is one a crash left.
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				return nil, fmt.Errorf("remove a grant's unfinished write: %w", err)
+			}
+			continue
+		}
 		id, err := strconv.ParseInt(strings.TrimSuffix(e.Name(), ".json"), 10, 64)
 		if err != nil || id <= 0 || !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -135,7 +145,7 @@ func (g *runGrants) write(grant factory.RunGrant, reach *runReach) error {
 	if err != nil {
 		return fmt.Errorf("keep the grant of run %d: %w", grant.RunID, err)
 	}
-	f, err := os.CreateTemp(g.dir, ".grant-*")
+	f, err := os.CreateTemp(g.dir, tempGrantPrefix+"*")
 	if err != nil {
 		return fmt.Errorf("keep the grant of run %d: %w", grant.RunID, err)
 	}

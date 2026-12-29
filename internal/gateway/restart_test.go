@@ -641,3 +641,23 @@ func TestGateway_RefusesTheFirstFetchOfARunWhoseEndCouldNotBeKeptAfterARestart(t
 		t.Errorf("the stand-in GitHub got %d requests, want none", n)
 	}
 }
+
+func TestNew_RemovesTheTemporaryFileOfAGrantWhoseWriteWasCutOff(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway's home folder holding the temporary file of a grant's write that a crash cut off
+	r := newRestartable(t)
+	r.start(t)
+	leftover := filepath.Join(r.grantsDir(), ".grant-123")
+	if err := os.WriteFile(leftover, []byte(`{"grant":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// When a new gateway starts over the same home folder
+	r.start(t)
+
+	// Then the temporary file is gone
+	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat the leftover = %v, want it gone", err)
+	}
+}
