@@ -187,8 +187,8 @@ func (r *Engine) actionLimit() time.Duration {
 // act has the runner holding the work item ref's folder carry out req for run runID and answers what it answered,
 // after ref's earlier actions ended. It refuses with errRunEnded once the run has ended, except for the read-only
 // MeasureMerged, which is asked after a work item's end with its latest run (usedAfterEnd). An action not answered by
-// its deadline, ActionLimit after it was asked, is ended; a read-only one is asked once more, and a changing one
-// answers ErrOutcomeUnknown, as it may have been carried out.
+// its deadline, ActionLimit after it was asked or ctx's deadline when that comes sooner, is ended; a read-only one is
+// asked once more, and a changing one answers ErrOutcomeUnknown, as it may have been carried out.
 func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (runner.ActionAnswer,
 	error,
 ) {
@@ -240,6 +240,10 @@ func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runne
 		return runner.ActionAnswer{}, false, fmt.Errorf("encode the action: %w", err)
 	}
 	limit := r.actionLimit()
+	// The runner stops the action at its deadline, so a run's time limit also stops the git it started.
+	if at, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(at))
+	}
 	w := &actionWait{ref: ref, req: req, deadline: r.now().Add(limit), answered: make(chan struct{})}
 	if err := r.actions.add(w, func() (int64, error) {
 		return r.Store.CreateActionJob(ctx, runID, ref, request, w.deadline, r.now())

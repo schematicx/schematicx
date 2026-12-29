@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *testing.T) {
@@ -469,5 +471,80 @@ func TestRunOnce_StopsABackgroundProcessTheAgentLeftBehind(t *testing.T) {
 			t.Fatalf("claude's background sleep %s is still alive", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestRunOnce_FailsTheRunWithAnUnknownOutcomeWhenThePrepareActionsAnswerIsLost(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting, actions answered within 300 ms, a runner that loses the answer of every prepare action, and a
+	// claude that counts its calls
+	f := newFixture(t, "")
+	f.engine.ActionLimit = 300 * time.Millisecond
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionPrepare }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed saying the worktree's outcome is unknown, claude never ran and no run is left running
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed ||
+		!strings.HasPrefix(d.Run.FailureReason, "Could not add a git worktree for G-1: ") ||
+		!strings.Contains(d.Run.FailureReason, engine.ErrOutcomeUnknown.Error()) {
+		t.Fatalf("run = %+v, want failed saying the worktree's outcome is unknown", d.Run)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+	running, err := f.store.ListRunningRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(running) != 0 {
+		t.Errorf("running runs = %+v, want none", running)
+	}
+}
+
+func TestSpawn_PreparesTheWorktreeOfASpawnWithAPlaceWhileEveryPlaceIsTakenByATurnThatDoesNotEnd(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner of 2 places, G-1 at build, a build agent that spawns an implement agent and then holds its turn
+	// until released, and an implement agent that notes the branch it starts on and holds its turn until released
+	f := newFixture(t, "")
+	withWritingSpawns(t, f)
+	f.setPlaces(t, 2)
+	dir := t.TempDir()
+	release := filepath.Join(dir, "release")
+	hold := "while [ ! -e '" + release + "' ]; do sleep 0.01; done\n"
+	spawningClaude(t, f.engine,
+		"tool spawn '"+implementSpawnArgs+"' '"+dir+"/spawn'\n"+hold+"finish_ok",
+		"git symbolic-ref --short HEAD > '"+dir+"/implement-start'\n"+hold+"finish_ok")
+
+	// When the engine runs until the implement agent has started
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	t.Cleanup(func() {
+		if err := os.WriteFile(release, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		if err := <-ran; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("RunOnce: %v", err)
+		}
+	})
+	started := waitForFile(filepath.Join(dir, "implement-start"))
+
+	// Then the implement agent started in its prepared worktree on its own branch
+	if started != nil {
+		t.Fatalf("the implement agent did not start while both places were taken: %v", started)
+	}
+	if got := readNote(t, dir, "implement-start"); got != implementBranch {
+		t.Errorf("implement started on %q, want %q", got, implementBranch)
 	}
 }

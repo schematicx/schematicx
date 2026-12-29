@@ -51,15 +51,12 @@ func TestRunOnce_RunsTheTurnAsOneJobWhoseReportsAreTheRunsEntries(t *testing.T) 
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the run holds the turn's message and has one job, taken by the local runner and ended
+	// Then the run holds the turn's message and has one turn job, taken by the local runner and ended
 	d := detail(t, f.store)
 	if texts := messageTexts(t, d.Entries); len(texts) == 0 || texts[0] != "Reading the issue." {
 		t.Errorf("messages = %q, want Reading the issue. first", texts)
 	}
-	jobs, err := f.store.JobsOfRun(t.Context(), d.Run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	jobs := turnJobsOf(t, f.store, d.Run.ID)
 	if len(jobs) != 1 || !jobs[0].Ended || jobs[0].Holder != "local" || jobs[0].LastReport == 0 {
 		t.Errorf("%d jobs, the first held by %q with %d reports, ended %t; want one ended job of local with reports",
 			len(jobs), jobs[0].Holder, jobs[0].LastReport, jobs[0].Ended)
@@ -100,7 +97,7 @@ func TestRunOnce_StartsNoTurnWhileItsRunnerTakesNoJob(t *testing.T) {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then claude never started, the run holds no message, and its one job was taken by nobody
+	// Then claude never started, the run holds no message, and its one turn job was taken by nobody
 	if _, err := os.Stat(started); !os.IsNotExist(err) {
 		t.Errorf("claude started: stat = %v", err)
 	}
@@ -108,10 +105,7 @@ func TestRunOnce_StartsNoTurnWhileItsRunnerTakesNoJob(t *testing.T) {
 	if texts := messageTexts(t, d.Entries); len(texts) != 0 {
 		t.Errorf("messages = %q, want none", texts)
 	}
-	jobs, err := f.store.JobsOfRun(t.Context(), d.Run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	jobs := turnJobsOf(t, f.store, d.Run.ID)
 	if len(jobs) != 1 || jobs[0].Holder != "" || jobs[0].LastReport != 0 {
 		t.Errorf("%d jobs, the first held by %q with %d reports; want one job nobody took", len(jobs),
 			jobs[0].Holder, jobs[0].LastReport)
@@ -331,11 +325,46 @@ func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnsw
 }
 
 // announce announces the runner holder of 1 place to eng, as a runner taking no job by itself.
+// announce announces holder as a runner of 1 place that carries out the actions given to it on eng's Work until the
+// test ends, and takes no turn by itself.
 func announce(t *testing.T, eng *engine.Engine, holder string) {
 	t.Helper()
 	if err := eng.Announce(t.Context(), holder, 1); err != nil {
 		t.Fatalf("announce %s: %v", holder, err)
 	}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	work := workOf(t, eng)
+	go func() {
+		defer close(done)
+		for {
+			jobID, req, ok, err := eng.TakeAction(ctx, holder)
+			if err != nil || !ok {
+				return
+			}
+			_ = eng.AnswerAction(ctx, holder, jobID, work.Do(ctx, req))
+		}
+	}()
+}
+
+// turnJobsOf are the turn jobs of run runID, oldest first.
+func turnJobsOf(t *testing.T, s *sqlite.Store, runID int64) []factory.Job {
+	t.Helper()
+	jobs, err := s.JobsOfRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var turns []factory.Job
+	for _, j := range jobs {
+		if j.Kind == factory.JobTurn {
+			turns = append(turns, j)
+		}
+	}
+	return turns
 }
 
 func TestRunOnce_StartsNoRunAndLeavesTheWorkItemWaitingWhileNoRunnerIsAnnounced(t *testing.T) {
