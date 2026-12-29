@@ -295,6 +295,23 @@ func TestRemoveMCPServer_KeepsTheDocumentsAfterTheFirst(t *testing.T) {
 	}
 }
 
+func TestRemoveMCPServer_KeepsTheFooterOfAFileWithARepoPathThatReadsAsNaN(t *testing.T) {
+	// Given a config.yaml with the repo path .nan, which reads as NaN when its type is not known, and a footer comment
+	head := "repos:\n  - path: .nan\n    github: acme/widgets\nmcp_servers:\n"
+	tail := "# Keep this file under version control\n"
+	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the footer comment stays byte for byte
+	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
 func TestRemoveMCPServer_TakesOutABlockScalarLineWithTheTextOfAComment(t *testing.T) {
 	// Given a config.yaml with a comment "# todo" and a server aws whose block scalar ends in the line "# todo"
 	path := writeConfigFile(t, "# todo\nmcp_servers:\n  aws:\n    command:\n      - aws-mcp\n      - |\n        # todo\n")

@@ -248,10 +248,7 @@ func spliceOutMCPServer(data []byte, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	start, end, err := serverLines(lines, doc.Content[0], key)
-	if err != nil {
-		return nil, err
-	}
+	start, end := serverLines(lines, doc.Content[0], key, before)
 	updated := []byte(strings.Join(lines[:start], "") + strings.Join(lines[end:], ""))
 	after, err := parse(updated)
 	if err != nil {
@@ -295,7 +292,8 @@ func findMCPServer(root *yaml.Node, name string) (*yaml.Node, error) {
 
 // serverLines gives the 0-based lines [start, end) of the server whose key is key, from its key's line to the line
 // before the next node of the file or its document's end. Blank and comment lines at its end belong to what follows.
-func serverLines(lines []string, root, key *yaml.Node) (start, end int, err error) {
+// read is the file's settings.
+func serverLines(lines []string, root, key *yaml.Node, read Config) (start, end int) {
 	end = len(lines)
 	if next := nextSibling(root, key); next != nil {
 		end = next.Line - 1
@@ -305,14 +303,10 @@ func serverLines(lines []string, root, key *yaml.Node) (start, end int, err erro
 			end = i
 		}
 	}
-	var decoded any
-	if err := yaml.Unmarshal([]byte(strings.Join(lines, "")), &decoded); err != nil {
-		return 0, 0, err
-	}
-	for end > key.Line && (strings.TrimSpace(lines[end-1]) == "" || isComment(lines, end-1, decoded)) {
+	for end > key.Line && (strings.TrimSpace(lines[end-1]) == "" || isComment(lines, end-1, read)) {
 		end--
 	}
-	return key.Line - 1, end, nil
+	return key.Line - 1, end
 }
 
 // isDocumentMarker tells whether line starts or ends a YAML document; it ends any block scalar before it.
@@ -325,17 +319,18 @@ func isDocumentMarker(line string) bool {
 	return false
 }
 
-// isComment tells whether lines[i] is a comment: it starts with # and the document reads the same without it. A
-// block scalar's line that starts with # is data, so taking it out changes what the document reads.
-func isComment(lines []string, i int, decoded any) bool {
+// isComment tells whether lines[i] is a comment: it starts with # and the file reads settings equal to read without
+// it. A block scalar's line that starts with # is data, so taking it out changes the settings. The settings are typed,
+// since untyped YAML reads a string such as .nan as NaN, which equals nothing.
+func isComment(lines []string, i int, read Config) bool {
 	if !strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
 		return false
 	}
-	var without any
-	if err := yaml.Unmarshal([]byte(strings.Join(lines[:i], "")+strings.Join(lines[i+1:], "")), &without); err != nil {
+	without, err := parse([]byte(strings.Join(lines[:i], "") + strings.Join(lines[i+1:], "")))
+	if err != nil {
 		return false
 	}
-	return reflect.DeepEqual(decoded, without)
+	return reflect.DeepEqual(read, without)
 }
 
 // nextSibling is the key after key in its mapping, or else the key after mcp_servers in root, or nil.
