@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/mcpauth/mcpauthtest"
 )
 
 // mcpDefinition writes a definition with factory ops whose station build lists tools, and gives its folder.
@@ -191,5 +193,95 @@ func TestMCPRemove_RefusesANameConfigLacks(t *testing.T) {
 	}
 	if diff := cmp.Diff(original, readBytes(t, configPath)); diff != "" {
 		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestMCPList_SaysANeverSignedInServerNeedsASignIn(t *testing.T) {
+	// Given notes, a server at a url without token_env that needs a sign-in, never signed in to
+	oauth := mcpauthtest.New(t, mcpauthtest.Options{})
+	home, _ := mcpHome(t, fmt.Sprintf("definition: %q\nmcp_servers:\n  notes:\n    url: %s\n",
+		mcpDefinition(t, "notes/search"), oauth.MCPURL))
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", home)
+
+	// Then notes is not answering and needs a sign-in with mcp connect
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	if !strings.HasPrefix(stdout, "notes: url "+oauth.MCPURL+"\n  answers: no: ") ||
+		!strings.Contains(stdout, "\n  sign-in: needed; run schematicx mcp connect notes\n") {
+		t.Errorf("stdout = %q, want notes not answering and needing a sign-in", stdout)
+	}
+}
+
+// connectNotes signs in to notes of f's home with mcp connect.
+func connectNotes(t *testing.T, f connectFixture) {
+	t.Helper()
+	fastSignIn(t, time.Minute)
+	c := startConnect(t, f.home)
+	httpGet(t, f.oauth.Approve(t, c.authorizeURL(t)))
+	if code := c.wait(t); code != 0 {
+		t.Fatalf("connect = %d, stderr %q", code, c.stderr.String())
+	}
+}
+
+func TestMCPList_SaysAServerSignedInToWithConnectIsSignedIn(t *testing.T) {
+	// Given notes signed in to with mcp connect
+	f := connectHome(t)
+	connectNotes(t, f)
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", f.home)
+
+	// Then notes answers with its one tool and is signed in
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	want := "notes: url " + f.oauth.MCPURL + "\n  answers: yes, 1 tools\n  sign-in: signed in\n"
+	if !strings.HasPrefix(stdout, want) {
+		t.Errorf("stdout = %q, want it to start with %q", stdout, want)
+	}
+}
+
+func TestMCPList_SaysAServerWhoseAccessEndedAndCannotBeRenewedNeedsASignIn(t *testing.T) {
+	// Given notes signed in to with mcp connect, whose access then ran out, and whose token endpoint refuses renewal
+	f := connectHome(t)
+	connectNotes(t, f)
+	f.oauth.Expire()
+	f.oauth.RefuseRefresh()
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", f.home)
+
+	// Then notes is not answering and needs a sign-in with mcp connect, after one refused renewal
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	if !strings.HasPrefix(stdout, "notes: url "+f.oauth.MCPURL+"\n  answers: no: ") ||
+		!strings.Contains(stdout, "\n  sign-in: needed; run schematicx mcp connect notes\n") {
+		t.Errorf("stdout = %q, want notes not answering and needing a sign-in", stdout)
+	}
+	if f.oauth.Refreshes() != 1 {
+		t.Errorf("refreshes = %d, want 1", f.oauth.Refreshes())
+	}
+}
+
+func TestMCPList_ShowsNoSignInForAServerWithTokenEnvOrAProgram(t *testing.T) {
+	// Given sentry at a url with token_env, and aws reached by a program
+	sentry := startFakeMCPServer(t)
+	t.Setenv("SENTRY_TOKEN", fakeToken)
+	home, _ := mcpHome(t, fmt.Sprintf("definition: %q\nmcp_servers:\n  sentry:\n    url: %s\n    token_env: SENTRY_TOKEN\n"+
+		"  aws:\n    command: ['false']\n", mcpDefinition(t, "read_pr"), sentry))
+
+	// When listing the servers
+	code, stdout, _ := runCommand("mcp", "list", "--home", home)
+
+	// Then neither has a sign-in line
+	if code != 0 {
+		t.Errorf("mcp list = %d, want 0", code)
+	}
+	if strings.Contains(stdout, "sign-in") {
+		t.Errorf("stdout = %q, want no sign-in line", stdout)
 	}
 }

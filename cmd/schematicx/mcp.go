@@ -18,6 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/mcpauth"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
@@ -106,7 +107,7 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	tools, err := listTools(opts.name, server, cfg.Identities, logger)
+	tools, err := listTools(opts.name, server, nil, cfg.Identities, logger)
 	if err != nil {
 		// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
 		fmt.Fprintf(stderr, "could not connect to mcp server %s: %s\n", opts.name, err.Error())
@@ -176,13 +177,16 @@ func parseMCPHome(sub string, args []string, stderr io.Writer) (string, bool) {
 }
 
 // mcpList prints each MCP server of the home's config.yaml in name order: how it is reached, whether it answers and
-// the stations of the definition that use it. Servers are reached one at a time, each within mcpAddTimeout.
+// the stations of the definition that use it. A server at a URL without token_env also says whether it is signed in:
+// it is when its stored access is used or renewed, and needs a sign-in without it or when renewal fails. Servers are
+// reached one at a time, each within mcpAddTimeout.
 func mcpList(flagHome string, stdout, stderr io.Writer, logger *slog.Logger) int {
-	_, cfg, err := loadHomeConfig(flagHome)
+	configPath, cfg, err := loadHomeConfig(flagHome)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	store := mcpauth.NewStore(filepath.Dir(configPath))
 	def, defErr := definition.Read(cfg.Definition)
 	if defErr != nil {
 		fmt.Fprintf(stderr, "could not read the definition at %s: %v\n", cfg.Definition, defErr)
@@ -198,11 +202,24 @@ func mcpList(flagHome string, stdout, stderr io.Writer, logger *slog.Logger) int
 			reached = "program " + strings.Join(server.Command, " ")
 		}
 		fmt.Fprintf(stdout, "%s: %s\n", name, reached)
-		if tools, err := listTools(name, server, cfg.Identities, logger); err != nil {
+		signsIn := server.URL != "" && server.TokenEnv == ""
+		var access mcpclient.Access
+		if _, err := store.Load(name); signsIn && err == nil {
+			access = store.Source(name)
+		}
+		tools, err := listTools(name, server, access, cfg.Identities, logger)
+		if err != nil {
 			// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
 			fmt.Fprintf(stdout, "  answers: no: %s\n", err.Error())
 		} else {
 			fmt.Fprintf(stdout, "  answers: yes, %d tools\n", len(tools))
+		}
+		switch {
+		case !signsIn:
+		case access == nil || errors.Is(err, mcpclient.ErrSignInNeeded):
+			fmt.Fprintf(stdout, "  sign-in: needed; run schematicx mcp connect %s\n", name)
+		default:
+			fmt.Fprintln(stdout, "  sign-in: signed in")
 		}
 		stations := "the definition could not be read"
 		if defErr == nil {
@@ -287,15 +304,16 @@ func ordinal(n int) string {
 	return fmt.Sprintf("%d%s", n, suffix)
 }
 
-// listTools connects to the server with every tool allowed and gives the names of its tools.
-func listTools(name string, server config.MCPServer, ids map[string]config.Identity, logger *slog.Logger) (
-	[]string, error,
-) {
+// listTools connects to the server with every tool allowed, sending access's token when access is not nil, and gives
+// the names of its tools.
+func listTools(name string, server config.MCPServer, access mcpclient.Access, ids map[string]config.Identity,
+	logger *slog.Logger,
+) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), mcpAddTimeout)
 	defer cancel()
 	client, err := mcpclient.Connect(ctx, logger, []mcpclient.Server{{
 		Name: name, Tools: []string{mcpclient.AllTools}, Command: server.Command, Env: server.Env, URL: server.URL,
-		TokenEnv: server.TokenEnv, ConnectTimeout: mcpAddTimeout, CallTimeout: mcpAddTimeout,
+		TokenEnv: server.TokenEnv, Access: access, ConnectTimeout: mcpAddTimeout, CallTimeout: mcpAddTimeout,
 	}}, gateway.TokenEnvs(ids)...)
 	if err != nil {
 		return nil, err
