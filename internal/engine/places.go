@@ -57,24 +57,42 @@ func (r *Engine) placeFree() bool {
 	return false
 }
 
-// takePlace gives run runID of the work item ref a place on the runner with the most free places, the first by name
-// among equal ones, and returns the function that frees it. Its turns' jobs go to that runner only, and so do ref's
-// actions from now on. Without any runner announced the run holds no place and its jobs go to none.
+// placeFreeFor reports whether a run of the work item ref can take a place: on the announced runner that has ref's
+// folders when there is one, which holds its checkouts, else on any runner.
+func (r *Engine) placeFreeFor(ref string) bool {
+	r.mu.Lock()
+	if holder, ok := r.refHolders[ref]; ok {
+		if p := r.runners[holder]; p != nil {
+			defer r.mu.Unlock()
+			return p.held < p.offered
+		}
+	}
+	r.mu.Unlock()
+	return r.placeFree()
+}
+
+// takePlace gives run runID of the work item ref a place on the announced runner that has ref's folders, or else on
+// the runner with the most free places, the first by name among equal ones, and returns the function that frees it.
+// Its turns' jobs go to that runner only, and so do ref's actions from now on. Without any runner announced the run
+// holds no place and its jobs go to none.
 func (r *Engine) takePlace(runID int64, ref string) (release func()) {
 	defer r.actions.notify()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.working++
 	r.started++
-	var holder string
-	var best *runnerPlaces
-	for name, p := range r.runners {
-		if best == nil {
-			holder, best = name, p
-			continue
-		}
-		if c := cmp.Compare(p.offered-p.held, best.offered-best.held); c > 0 || (c == 0 && name < holder) {
-			holder, best = name, p
+	holder := r.refHolders[ref]
+	best := r.runners[holder]
+	if best == nil {
+		holder = ""
+		for name, p := range r.runners {
+			if best == nil {
+				holder, best = name, p
+				continue
+			}
+			if c := cmp.Compare(p.offered-p.held, best.offered-best.held); c > 0 || (c == 0 && name < holder) {
+				holder, best = name, p
+			}
 		}
 	}
 	place := &heldPlace{holder: holder}

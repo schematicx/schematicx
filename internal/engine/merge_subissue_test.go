@@ -794,3 +794,39 @@ func TestRunOnce_EndsPromptlyWhenTheEngineStopsDuringAWritingSpawnWhoseRunnerNoL
 		t.Fatal("RunOnce did not end within 30 s of the stop")
 	}
 }
+
+func TestMergeSubissue_MergesASpawnWhenASecondRunnerHasAFreePlaceButNotTheWorkItemsFolders(t *testing.T) {
+	t.Parallel()
+
+	// Given two runners of one place each with homes of their own, issue #7 with open sub-issue #8, and a build agent
+	// that spawns implement, waits and merges its branch for #8
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	f.setPlaces(t, 1)
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
+	second := localWork(t.TempDir(), f.engine.Logger, f.engine.Now,
+		f.gateway.clone("Acme/Widgets", f.origin, f.personClone))
+	second.ClaudeCommand = workOf(t, f.engine).ClaudeCommand
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	jobs := &announcing{Jobs: f.engine, announced: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		done <- (&runner.Local{Jobs: jobs, Work: second, Holder: "a-second", Places: 1, Logger: f.engine.Logger}).Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	receive(t, jobs.announced, "announcement of the second runner")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the merge is answered as merged
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	if answer.IsError || !strings.HasPrefix(answer.Content[0].Text, "Merged ") {
+		t.Errorf("answer = %+v, want Merged …", answer)
+	}
+}

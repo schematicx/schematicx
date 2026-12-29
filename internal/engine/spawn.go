@@ -85,8 +85,8 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	}
 	title = truncateRunes(title, spawnTitleLimit)
 	message = truncateRunes(message, spawnMessageLimit)
-	queued := !s.engine.placeFree()
 	ref := factory.Ref(s.run.Letter, s.run.Number)
+	queued := !s.engine.placeFreeFor(ref)
 	unlock := s.engine.lockRef(ref)
 	refusal, err := s.engine.spawnLimit(ctx, s.run, station)
 	var number int

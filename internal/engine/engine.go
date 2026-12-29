@@ -553,6 +553,10 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		if !r.placeFree() {
 			return true, startErr
 		}
+		if !r.placeFreeFor(w.ref) {
+			left = true
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return true, errors.Join(startErr, err)
 		}
@@ -581,8 +585,8 @@ const (
 
 // waitingStart is one run waiting for a free place: the station whose priority it starts with and how it starts.
 type waitingStart struct {
-	factory, station string
-	start            func() (startOutcome, error)
+	factory, station, ref string
+	start                 func() (startOutcome, error)
 }
 
 // waitingStarts lists every run waiting for a free place in the order equal priorities start in: replied runs,
@@ -606,22 +610,22 @@ func (r *Engine) waitingStarts(ctx context.Context, runs *sync.WaitGroup, failed
 	}
 	starts := make([]waitingStart, 0, len(replied)+len(spawners)+len(spawns)+len(items))
 	for _, rr := range replied {
-		starts = append(starts, waitingStart{rr.Item.Factory, runStation(rr.Item, rr.Spawn), func() (startOutcome, error) {
+		starts = append(starts, waitingStart{rr.Item.Factory, runStation(rr.Item, rr.Spawn), rr.Item.Ref(), func() (startOutcome, error) {
 			return r.startReplied(ctx, rr, runs, failed)
 		}})
 	}
 	for _, ws := range spawners {
-		starts = append(starts, waitingStart{ws.Item.Factory, runStation(ws.Item, ws.Spawn), func() (startOutcome, error) {
+		starts = append(starts, waitingStart{ws.Item.Factory, runStation(ws.Item, ws.Spawn), ws.Item.Ref(), func() (startOutcome, error) {
 			return r.startCollecting(ctx, ws, runs, failed)
 		}})
 	}
 	for _, sp := range spawns {
-		starts = append(starts, waitingStart{sp.Item.Factory, sp.Station, func() (startOutcome, error) {
+		starts = append(starts, waitingStart{sp.Item.Factory, sp.Station, sp.Item.Ref(), func() (startOutcome, error) {
 			return r.startQueuedSpawn(ctx, sp, runs, failed)
 		}})
 	}
 	for _, w := range items {
-		starts = append(starts, waitingStart{w.Factory, w.Station, func() (startOutcome, error) {
+		starts = append(starts, waitingStart{w.Factory, w.Station, w.Ref(), func() (startOutcome, error) {
 			return r.startVisit(ctx, w, runs, failed)
 		}})
 	}
