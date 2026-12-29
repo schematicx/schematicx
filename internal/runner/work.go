@@ -117,7 +117,7 @@ func (w *Work) PrepareTmp(runID int64) error {
 func (w *Work) ReleaseTmp(ref string, runID int64) error { return w.folders().ReleaseTmp(ref, runID) }
 
 // RemoveLeftovers removes every run's temporary folder, as Folders.RemoveLeftovers does.
-func (w *Work) RemoveLeftovers() { w.folders().RemoveLeftovers() }
+func (w *Work) RemoveLeftovers() error { return w.folders().RemoveLeftovers() }
 
 // Exists reports whether the run's worktree is there and not empty.
 func (w *Work) Exists(ref string, spawnRunID int64) bool { return w.folders().Exists(ref, spawnRunID) }
@@ -150,7 +150,7 @@ func (w *Work) Remove(ctx context.Context, repo, ref string, spawnRunID int64) e
 }
 
 // Prune prunes each clone's worktree list, as Folders.Prune does.
-func (w *Work) Prune(ctx context.Context) { w.folders().Prune(w.gitContext(ctx)) }
+func (w *Work) Prune(ctx context.Context) error { return w.folders().Prune(w.gitContext(ctx)) }
 
 // HasChanges reports whether the run's worktree holds changes git status shows.
 func (w *Work) HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error) {
@@ -194,7 +194,7 @@ func (w *Work) DiffStat(ctx context.Context, ref string, spawnRunID int64, base 
 }
 
 // OnBranchWithPrefix reports whether the work item ref's worktree has a branch starting with prefix checked out.
-func (w *Work) OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool {
+func (w *Work) OnBranchWithPrefix(ctx context.Context, ref, prefix string) (bool, error) {
 	return w.folders().OnBranchWithPrefix(w.gitContext(ctx), ref, prefix)
 }
 

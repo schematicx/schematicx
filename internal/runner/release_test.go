@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -93,5 +94,60 @@ func TestWorkDo_AnswersAFailedReleaseTmpAsItsFailure(t *testing.T) {
 	// Then the answer's failure names the refusal
 	if !strings.Contains(answer.Failure, "device busy") {
 		t.Errorf("failure = %q, want it to name the refusal", answer.Failure)
+	}
+}
+
+func TestWorkDo_AnswersAFailedRemoveLeftoversAsItsFailure(t *testing.T) {
+	t.Parallel()
+
+	// Given a work whose removal of run 4's leftover temporary folder the filesystem refuses
+	home := newTmpHome(t)
+	mustWrite(t, filepath.Join(home, "tmp", "4", "file"), "x")
+	w := &runner.Work{Home: home, RemoveTree: func(string, string) error { return errors.New("device busy") }}
+
+	// When a remove_leftovers action is carried out
+	answer := w.Do(t.Context(), runner.ActionRequest{Kind: runner.ActionRemoveLeftovers})
+
+	// Then the answer's failure names the refusal
+	if !strings.Contains(answer.Failure, "device busy") {
+		t.Errorf("failure = %q, want it to name the refusal", answer.Failure)
+	}
+}
+
+func TestWorkDo_AnswersAFailedPruneAsItsFailure(t *testing.T) {
+	t.Parallel()
+
+	// Given a clone of o/r whose .git folder git cannot read as a repository
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(runnerClonePath(t, home, "o/r"), ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &runner.Work{Home: home, Clones: []runner.Clone{{Repo: "o/r"}}}
+
+	// When a prune action is carried out
+	answer := w.Do(t.Context(), runner.ActionRequest{Kind: runner.ActionPrune})
+
+	// Then the answer has a failure
+	if answer.Failure == "" {
+		t.Error("failure = \"\", want the failed prune")
+	}
+}
+
+func TestWorkDo_AnswersAFailedBranchReadOfTheWorktreeAsItsFailure(t *testing.T) {
+	t.Parallel()
+
+	// Given a folder at G-1's worktree path that git cannot read as a worktree
+	home := t.TempDir()
+	mustWrite(t, filepath.Join(home, "checkouts", "G-1", ".git"), "gitdir: nowhere\n")
+	w := &runner.Work{Home: home}
+
+	// When the worktree is read for a branch with G-1's prefix
+	answer := w.Do(t.Context(), runner.ActionRequest{
+		Kind: runner.ActionOnBranchWithPrefix, Ref: "G-1", Prefix: "schematicx/G-1-",
+	})
+
+	// Then the answer has a failure
+	if answer.Failure == "" {
+		t.Errorf("answer = %+v, want a failure", answer)
 	}
 }

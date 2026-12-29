@@ -225,29 +225,31 @@ func (f *Folders) Remove(ctx context.Context, repo, ref string, spawnRunID int64
 	return f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("work_item", ref))
 }
 
-// removeMerged removes the spawned run's worktree from the clone of repo after its branch was merged, for a caller
+// removeMerged removes the spawned run's worktree from the clone of repo once its work is committed, for a caller
 // that already holds the clone's lock.
-func (f *Folders) removeMerged(ctx context.Context, repo, ref string, spawnRunID int64) {
+func (f *Folders) removeMerged(ctx context.Context, repo, ref string, spawnRunID int64) error {
 	worktreeDir := f.Path(ref, spawnRunID)
 	clone, ok := f.ClonePath(repo)
 	if !ok {
-		f.logger().Error("remove worktree", "worktree", worktreeDir, "err", "no clone of "+repo+" is in the config")
-		return
+		return fmt.Errorf("remove worktree %s: %w %s", worktreeDir, ErrNoClone, repo)
 	}
-	_ = f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("worktree", worktreeDir))
+	return f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("worktree", worktreeDir))
 }
 
-// Prune removes each of the runner's clones' records of worktrees whose folders are gone, logging a clone it fails in.
-func (f *Folders) Prune(ctx context.Context) {
+// Prune removes each of the runner's clones' records of worktrees whose folders are gone, going on past a clone it
+// fails in. Its error joins those failures.
+func (f *Folders) Prune(ctx context.Context) error {
+	var errs []error
 	for _, c := range f.Clones {
 		clone, ok := f.ClonePath(c.Repo)
 		if !ok || !isClone(clone) {
 			continue
 		}
 		if out, err := worktree.Prune(ctx, clone); err != nil {
-			f.logger().Error("prune worktrees", "clone", clone, "err", err, "output", out)
+			errs = append(errs, fmt.Errorf("prune worktrees of %s: %s", clone, commandoutput.FirstLine(out, err)))
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // removeRunWorktree is gitRemoveWorktree holding the clone's lock, so a spawn never reads its source commit from the

@@ -98,7 +98,7 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 	case ActionReleaseTmp:
 		err = w.ReleaseTmp(req.Ref, req.RunID)
 	case ActionRemoveLeftovers:
-		w.RemoveLeftovers()
+		err = w.RemoveLeftovers()
 	case ActionExists:
 		a.Bool = w.Exists(req.Ref, req.SpawnRunID)
 	case ActionPrepare:
@@ -110,7 +110,7 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 	case ActionRemove:
 		err = w.Remove(ctx, req.Repo, req.Ref, req.SpawnRunID)
 	case ActionPrune:
-		w.Prune(ctx)
+		err = w.Prune(ctx)
 	case ActionHasChanges:
 		a.Bool, err = w.HasChanges(ctx, req.Ref, req.SpawnRunID)
 	case ActionHead:
@@ -126,7 +126,7 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 	case ActionDiffStat:
 		a.Text, err = w.DiffStat(ctx, req.Ref, req.SpawnRunID, req.Base)
 	case ActionOnBranchWithPrefix:
-		a.Bool = w.OnBranchWithPrefix(ctx, req.Ref, req.Prefix)
+		a.Bool, err = w.OnBranchWithPrefix(ctx, req.Ref, req.Prefix)
 	case ActionMergedSubtasks:
 		a.Merged, err = w.MergedSubtasks(ctx, req.Repo, req.Ref, req.SpawnRunID)
 	case ActionFindBranch:
