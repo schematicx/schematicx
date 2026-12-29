@@ -620,6 +620,8 @@ func (a fixedAccess) Token(context.Context) (string, error) { return string(a), 
 
 func (a fixedAccess) Renew(context.Context, string) (string, error) { return string(a), nil }
 
+func (a fixedAccess) Refuse(context.Context, string) error { return nil }
+
 // renewingAccess gives token, and renewed in its place once it is renewed, or fails the renewal with fail.
 type renewingAccess struct {
 	mu      sync.Mutex
@@ -643,6 +645,8 @@ func (a *renewingAccess) Renew(context.Context, string) (string, error) {
 	a.token = a.renewed
 	return a.token, nil
 }
+
+func (a *renewingAccess) Refuse(context.Context, string) error { return nil }
 
 // refusedRenewalError is the error of a renewal that only a sign-in ends.
 type refusedRenewalError struct{}

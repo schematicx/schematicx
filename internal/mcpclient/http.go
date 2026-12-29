@@ -257,6 +257,9 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		_ = resp.Body.Close()
+		if err := r.access.Refuse(ctx, token); err != nil {
+			r.log.Error("mcp server refused its renewed access, which could not be ended", "server", r.name, "err", err)
+		}
 		return nil, r.signInNeeded(fmt.Errorf("server %q refused its renewed access: %w", r.name, ErrSignInNeeded))
 	}
 	return resp, nil

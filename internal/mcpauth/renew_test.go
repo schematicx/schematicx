@@ -151,3 +151,49 @@ func TestToken_GivesNoTokenAfterARefusedRenewalUntilASignIn(t *testing.T) {
 		t.Errorf("token given %v, err %v; want no token and ErrRenewalRefused", token != "", err)
 	}
 }
+
+func TestRefuse_GivesNoTokenAfterTheServerRefusedTheRenewedAccessUntilASignIn(t *testing.T) {
+	// Given stored access renewed after the server refused it
+	server := mcpauthtest.New(t, mcpauthtest.Options{})
+	store, _, old := signedIn(t, server)
+	server.Expire()
+	source := store.Source("notes", server.MCPURL)
+	renewed, err := source.Renew(t.Context(), old.AccessToken)
+	if err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+
+	// When the server refuses the renewed token too
+	if err := source.Refuse(t.Context(), renewed); err != nil {
+		t.Fatalf("refuse: %v", err)
+	}
+
+	// Then no token is given, and the error is one only a sign-in ends
+	token, err := source.Token(t.Context())
+	if token != "" || !errors.Is(err, mcpauth.ErrRenewalRefused) {
+		t.Errorf("token given %v, err %v; want no token and ErrRenewalRefused", token != "", err)
+	}
+}
+
+func TestRefuse_KeepsAccessStoredSinceTheRefusedToken(t *testing.T) {
+	// Given stored access renewed after the token old was refused
+	server := mcpauthtest.New(t, mcpauthtest.Options{})
+	store, _, old := signedIn(t, server)
+	server.Expire()
+	source := store.Source("notes", server.MCPURL)
+	renewed, err := source.Renew(t.Context(), old.AccessToken)
+	if err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+
+	// When refusing the old token
+	if err := source.Refuse(t.Context(), old.AccessToken); err != nil {
+		t.Fatalf("refuse: %v", err)
+	}
+
+	// Then the renewed token is still given
+	token, err := source.Token(t.Context())
+	if err != nil || token != renewed {
+		t.Errorf("token is the renewed one %v, err %v; want the renewed token", token == renewed, err)
+	}
+}

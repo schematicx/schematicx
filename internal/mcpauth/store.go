@@ -29,8 +29,9 @@ type Access struct {
 	ServerURL string `json:"server_url"`
 	// RedirectURI is the address ClientID was registered to send the browser back to.
 	RedirectURI string `json:"redirect_uri,omitempty"`
-	// Refused is set once the token endpoint refused to renew the access: no server is given its token again, so
-	// only a sign-in, which replaces it, ends the refusal, though a server may still take the token for some requests.
+	// Refused is set once the token endpoint refused to renew the access, or the server refused it renewed: no server is
+	// given its token again, so only a sign-in, which replaces it, ends the refusal, though a server may still take the
+	// token for some requests.
 	Refused bool `json:"refused,omitempty"`
 }
 
@@ -193,8 +194,7 @@ func (s Store) Source(server, url string) Source {
 	}
 }
 
-// Token is the server's stored access token, renewed first when it is past its expiry, and none once its renewal was
-// refused.
+// Token is the server's stored access token, renewed first when it is past its expiry, and none once it is Refused.
 func (s Source) Token(ctx context.Context) (string, error) {
 	a, err := s.store.LoadFor(s.server, s.url)
 	if err != nil {
@@ -246,6 +246,22 @@ func (s Source) Renew(ctx context.Context, refused string) (string, error) {
 		return nil
 	})
 	return token, err
+}
+
+// Refuse marks the stored access Refused while its token is still token, which the server refused once renewed. Access
+// stored since, by a sign-in or another renewal, is left as it is.
+func (s Source) Refuse(_ context.Context, token string) error {
+	return s.store.locked(s.server, func() error {
+		a, err := s.store.LoadFor(s.server, s.url)
+		if err != nil {
+			return err
+		}
+		if a.Refused || a.AccessToken != token {
+			return nil
+		}
+		a.Refused = true
+		return s.store.save(s.server, a)
+	})
 }
 
 func (s Source) refresh(ctx context.Context, a Access) (Access, error) {

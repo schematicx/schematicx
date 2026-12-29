@@ -45,6 +45,9 @@ type Access interface {
 	// Renew gives new access in place of refused, the token the server refused, or the access another renewal
 	// already gave in its place.
 	Renew(ctx context.Context, refused string) (string, error)
+	// Refuse ends the access while token, which the server refused once renewed, is still its token, so it is given
+	// again only after a sign-in replaces it.
+	Refuse(ctx context.Context, token string) error
 }
 
 // signInNeeder is an Access error that says whether only a sign-in ends it.

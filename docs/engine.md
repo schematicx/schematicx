@@ -402,8 +402,8 @@ sign-in: when `config.yaml` gives the name another `url`, the access is sent now
 again, and `mcp remove` deletes it. From the next run on, the engine sends it to the server as its bearer token.
 Running `mcp connect` again replaces it. Access that runs out, or that the server refuses, is renewed with its refresh
 token, also during a run and without the agent noticing; a sign-in is needed only when the token endpoint refuses the
-renewal or there is no refresh token. Access whose renewal was refused is given to the server no more, also where the
-server would still take it, until `mcp connect` replaces it. A token endpoint that cannot be reached, or answers 5xx, fails the call as any
+renewal, there is no refresh token, or the server refuses the renewed access too. Such access is given to the server no
+more, also where the server would still take it, until `mcp connect` replaces it. A token endpoint that cannot be reached, or answers 5xx, fails the call as any
 error does and asks for no sign-in.
 
 `mcp add --url` without `--token-env` keeps a server that answers that it needs a sign-in, without listing its tools,

@@ -24,10 +24,14 @@ import (
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
 )
 
-// signInToken is the only token the sign-in server takes.
-const signInToken = "signed-in-access-token"
+// signInToken is the token a sign-in stores, and renewedToken the one its renewal gives, the two the sign-in server
+// takes.
+const (
+	signInToken  = "signed-in-access-token"
+	renewedToken = "renewed-access-token"
+)
 
-// signInServer is the test MCP server reached by URL that takes only signInToken, and refuses tools/call too once
+// signInServer is the test MCP server reached by URL that takes only signInToken and renewedToken, and refuses tools/call too once
 // refuseCalls is set, and every tools/list after the first once refuseLaterLists is.
 type signInServer struct {
 	record           string
@@ -50,7 +54,8 @@ func (s *signInServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse = refuse || s.refuseLaterLists && s.lists > 1
 	}
 	s.mu.Unlock()
-	if refuse || r.Header.Get("Authorization") != "Bearer "+signInToken {
+	auth := r.Header.Get("Authorization")
+	if refuse || auth != "Bearer "+signInToken && auth != "Bearer "+renewedToken {
 		http.Error(w, "sign in", http.StatusUnauthorized)
 		return
 	}
@@ -63,10 +68,12 @@ func (s *signInServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
-// storedAccess is the access `schematicx mcp connect` stored, signInToken by server, which cannot be renewed.
+// storedAccess is the access `schematicx mcp connect` stored, signInToken by server, which cannot be renewed unless
+// renewable is set, and then once, to renewedToken.
 type storedAccess struct {
-	mu     sync.Mutex
-	tokens map[string]string
+	mu        sync.Mutex
+	tokens    map[string]string
+	renewable bool
 }
 
 func (a *storedAccess) store(server string) {
@@ -84,6 +91,25 @@ func (a *storedAccess) forget(server string) {
 	delete(a.tokens, server)
 }
 
+func (a *storedAccess) renew(server string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.renewable || a.tokens[server] != signInToken {
+		delete(a.tokens, server)
+		return "", false
+	}
+	a.tokens[server] = renewedToken
+	return renewedToken, true
+}
+
+func (a *storedAccess) refuse(server, token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tokens[server] == token {
+		delete(a.tokens, server)
+	}
+}
+
 func (a *storedAccess) token(server string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -91,8 +117,8 @@ func (a *storedAccess) token(server string) (string, bool) {
 	return token, ok
 }
 
-// storedToken is server's stored access as mcpauth gives it: its token, which a refused renewal ends until a sign-in
-// stores access again.
+// storedToken is server's stored access as mcpauth gives it: its token, which a refused renewal, or a refusal of the
+// renewed token, ends until a sign-in stores access again.
 type storedToken struct {
 	access *storedAccess
 	server string
@@ -106,8 +132,15 @@ func (t storedToken) Token(context.Context) (string, error) {
 }
 
 func (t storedToken) Renew(context.Context, string) (string, error) {
-	t.access.forget(t.server)
+	if token, ok := t.access.renew(t.server); ok {
+		return token, nil
+	}
 	return "", refusedRenewalError{}
+}
+
+func (t storedToken) Refuse(_ context.Context, token string) error {
+	t.access.refuse(t.server, token)
+	return nil
 }
 
 // refusedRenewalError is the error of a renewal that only a sign-in ends, as mcpauth gives it.
@@ -588,6 +621,50 @@ func TestCheckWaits_KeepsARunWhoseCallWasRefusedWaitingUntilASignInAndThenResume
 	// Given G-1 held for a sign-in to sentry after its agent's call of sentry__describe_services was refused and the
 	// renewal too, by a server that takes the same access for everything else, and an agent that notes each resume
 	f := newSignInFixture(t)
+	f.access.store("sentry")
+	out := t.TempDir()
+	f.server.mu.Lock()
+	f.server.refuseCalls = true
+	f.server.mu.Unlock()
+	fakeClaude(t, f.engine, `if [ -n "$resume" ]; then
+echo resumed >> '`+out+`/resumes'
+fi
+tool sentry__describe_services '{}' '`+out+`/describe'`)
+	runOnce(t, f.engine)
+
+	// When the engine checks its waits and runs once with that access unchanged, then again after a sign-in stores
+	// access the server takes for calls too
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+	before := signInWaits(t, f.store)
+	f.server.mu.Lock()
+	f.server.refuseCalls = false
+	f.server.mu.Unlock()
+	f.access.store("sentry")
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then G-1 still waited before the sign-in, the ticket got one comment, the agent was resumed once, and the run is
+	// done
+	if diff := cmp.Diff([]string{"G-1 sentry"}, before); diff != "" {
+		t.Errorf("sign-in waits before the sign-in (-want +got):\n%s", diff)
+	}
+	if comments := f.tracker.Comments(f.key); len(comments) != 1 {
+		t.Errorf("ticket comments = %q, want one", comments)
+	}
+	if resumes := readNote(t, out, "resumes"); resumes != "resumed" {
+		t.Errorf("resumes = %q, want one", resumes)
+	}
+	wantRun(t, f.fixture, factory.RunDone)
+}
+
+func TestCheckWaits_KeepsARunWhoseCallRefusedTheRenewedAccessWaitingUntilASignInAndThenResumesItOnce(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held for a sign-in to sentry after its agent's call of sentry__describe_services was refused, renewed
+	// and refused again, by a server that takes both tokens for everything else, and an agent that notes each resume
+	f := newSignInFixture(t)
+	f.access.renewable = true
 	f.access.store("sentry")
 	out := t.TempDir()
 	f.server.mu.Lock()
