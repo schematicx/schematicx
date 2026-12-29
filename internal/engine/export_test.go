@@ -51,3 +51,8 @@ func (r *Engine) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews
 func (r *Engine) AfterRunsOn(f func()) {
 	r.afterRunsOn = f
 }
+
+// WaitForCleanups waits until every clean-up the engine sent has been tried.
+func (r *Engine) WaitForCleanups() {
+	r.cleanups.wait()
+}

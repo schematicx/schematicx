@@ -19,6 +19,20 @@ type AnsweredComment struct {
 	CommentID  string
 }
 
+type Cleanup struct {
+	ID         int64
+	WorkItem   string
+	Repo       string
+	RunID      int64
+	SpawnRunID int64
+	Kind       string
+	KeepWork   int64
+	Attempts   int64
+	NextTry    string
+	LastError  string
+	CreatedAt  string
+}
+
 type Connection struct {
 	ID        int64
 	Name      string

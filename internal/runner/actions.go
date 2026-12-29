@@ -96,7 +96,7 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 	case ActionPrepareTmp:
 		err = w.PrepareTmp(req.RunID)
 	case ActionReleaseTmp:
-		w.ReleaseTmp(req.Ref, req.RunID)
+		err = w.ReleaseTmp(req.Ref, req.RunID)
 	case ActionRemoveLeftovers:
 		w.RemoveLeftovers()
 	case ActionExists:
@@ -106,9 +106,9 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 	case ActionDiscard:
 		w.Discard(ctx, req.Folder, req.Prepared)
 	case ActionRelease:
-		w.Release(ctx, req.Folder, req.KeepWork)
+		err = w.Release(ctx, req.Folder, req.KeepWork)
 	case ActionRemove:
-		w.Remove(ctx, req.Repo, req.Ref, req.SpawnRunID)
+		err = w.Remove(ctx, req.Repo, req.Ref, req.SpawnRunID)
 	case ActionPrune:
 		w.Prune(ctx)
 	case ActionHasChanges:

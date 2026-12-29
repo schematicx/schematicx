@@ -113,7 +113,7 @@ func (w *Work) PrepareTmp(runID int64) error {
 }
 
 // ReleaseTmp kills what works in the run runID's temporary folder and removes it, as Folders.ReleaseTmp does.
-func (w *Work) ReleaseTmp(ref string, runID int64) { w.folders().ReleaseTmp(ref, runID) }
+func (w *Work) ReleaseTmp(ref string, runID int64) error { return w.folders().ReleaseTmp(ref, runID) }
 
 // RemoveLeftovers removes every run's temporary folder, as Folders.RemoveLeftovers does.
 func (w *Work) RemoveLeftovers() { w.folders().RemoveLeftovers() }
@@ -139,13 +139,13 @@ func (w *Work) Discard(ctx context.Context, req FolderRequest, prepared Prepared
 }
 
 // Release ends the run's use of its worktree, as Folders.Release does.
-func (w *Work) Release(ctx context.Context, req FolderRequest, keepWork bool) {
-	w.folders().Release(w.gitContext(ctx), req, keepWork)
+func (w *Work) Release(ctx context.Context, req FolderRequest, keepWork bool) error {
+	return w.folders().Release(w.gitContext(ctx), req, keepWork)
 }
 
 // Remove removes the run's worktree, as Folders.Remove does.
-func (w *Work) Remove(ctx context.Context, repo, ref string, spawnRunID int64) {
-	w.folders().Remove(w.gitContext(ctx), repo, ref, spawnRunID)
+func (w *Work) Remove(ctx context.Context, repo, ref string, spawnRunID int64) error {
+	return w.folders().Remove(w.gitContext(ctx), repo, ref, spawnRunID)
 }
 
 // Prune prunes each clone's worktree list, as Folders.Prune does.
