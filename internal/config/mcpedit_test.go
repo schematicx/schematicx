@@ -261,6 +261,55 @@ func TestRemoveMCPServer_KeepsNoDataLineOfABlockScalarThatLooksLikeAComment(t *t
 	}
 }
 
+func TestRemoveMCPServer_KeepsTheFooterAndEndMarkerOfTheDocument(t *testing.T) {
+	// Given a config.yaml whose last server aws is followed by a comment and the document's end marker
+	head := "mcp_servers:\n"
+	tail := "\n# Keep this file under version control\n...\n"
+	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the blank line, the comment and the end marker stay byte for byte
+	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
+func TestRemoveMCPServer_KeepsTheDocumentsAfterTheFirst(t *testing.T) {
+	// Given a config.yaml whose last server aws ends the first of two documents
+	head := "mcp_servers:\n"
+	tail := "---\nnote: x\n"
+	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the second document stays byte for byte
+	if diff := cmp.Diff(head+tail, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
+func TestRemoveMCPServer_TakesOutABlockScalarLineWithTheTextOfAComment(t *testing.T) {
+	// Given a config.yaml with a comment "# todo" and a server aws whose block scalar ends in the line "# todo"
+	path := writeConfigFile(t, "# todo\nmcp_servers:\n  aws:\n    command:\n      - aws-mcp\n      - |\n        # todo\n")
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the block scalar's line goes with the entry and the comment stays
+	if diff := cmp.Diff("# todo\nmcp_servers:\n", readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
 func TestRemoveMCPServer_LeavesAnEmptyMCPServersThatLoadsWhenTheLastServerGoes(t *testing.T) {
 	// Given a config.yaml whose only server is sentry, followed by another setting
 	head := "repos: []\nmcp_servers:\n"
