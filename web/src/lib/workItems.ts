@@ -76,6 +76,16 @@ export function toWorkItemSummary(wire: WorkItemWire, timeZone?: string): WorkIt
   return summary;
 }
 
+function signInNeededText(server: string | undefined): string {
+  return server === undefined
+    ? "Waiting for a sign-in to an MCP server"
+    : `Waiting for a sign-in to MCP server ${server}: run schematicx mcp connect ${server}`;
+}
+
+function signedInText(server: string | undefined): string {
+  return server === undefined ? "Signed in to an MCP server" : `Signed in to MCP server ${server}`;
+}
+
 function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry | ChatEntry[] {
   switch (entry.kind) {
     case "issue":
@@ -113,9 +123,9 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
           : entry.event === "branch_updated"
             ? branchUpdatedText(entry.pr)
           : entry.event === "sign_in_needed"
-            ? `Waiting for a sign-in to MCP server ${entry.server ?? ""}: run schematicx mcp connect ${entry.server ?? ""}`
+            ? signInNeededText(entry.server)
           : entry.event === "signed_in"
-            ? `Signed in to MCP server ${entry.server ?? ""}`
+            ? signedInText(entry.server)
           : entry.event === "settled" && entry.unreported === true
             ? unreportedText(entry.pr)
             : `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;

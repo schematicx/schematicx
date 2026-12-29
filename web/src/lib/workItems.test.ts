@@ -510,6 +510,20 @@ test("Given a run's signed_in event entry When shown as a chat Then it reads tha
   expect(chat).toEqual([{ kind: "event", event: "signed_in", server: "sentry", text: "Signed in to MCP server sentry", label: "14:30" }]);
 });
 
+test.each([
+  ["sign_in_needed", "Waiting for a sign-in to an MCP server"],
+  ["signed_in", "Signed in to an MCP server"],
+] as const)("Given a run's %s event entry without a server When shown as a chat Then it reads %j", (event, text) => {
+  // Given
+  const run = { ...DETAIL.run, entries: [{ kind: "event", event, at: "2026-12-03T14:30:00Z" } as const] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([{ kind: "event", event, text, label: "14:30" }]);
+});
+
 test("Given a run's skipped event entry When shown as a chat Then it reads that the station was skipped", () => {
   // Given
   const entry = { kind: "event", event: "skipped", station: "review-altair", at: "2026-12-03T14:30:00Z" } as const;
