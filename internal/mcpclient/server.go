@@ -1,6 +1,7 @@
 package mcpclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -29,10 +30,17 @@ type Server struct {
 	URL string
 	// TokenEnv names the variable of this process's environment holding the token for URL.
 	TokenEnv string
+	// Access gives the token for URL when TokenEnv is empty, as a server signed in to through the browser has.
+	Access Access
 	// ConnectTimeout limits starting or reaching the server, initializing it and its first tools/list.
 	ConnectTimeout time.Duration
 	// CallTimeout limits each listing of the tools and each call of one.
 	CallTimeout time.Duration
+}
+
+// Access gives the bearer token of a server reached at a URL, read before each request so a renewed one is used.
+type Access interface {
+	Token(ctx context.Context) (string, error)
 }
 
 func (s Server) connectTimeout() time.Duration {

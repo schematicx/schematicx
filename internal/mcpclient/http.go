@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ type remote struct {
 	name   string
 	url    *url.URL
 	token  string
+	access Access
 	log    *slog.Logger
 	client *http.Client
 	// closed is closed by close, which cancels every request under way with ErrClosed.
@@ -55,13 +57,28 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 		name: s.Name, url: u, log: log, client: &http.Client{CheckRedirect: refuseRedirect},
 		closed: make(chan struct{}), renewing: make(chan struct{}, 1),
 	}
-	if s.TokenEnv != "" {
+	switch {
+	case s.TokenEnv != "":
 		r.token = os.Getenv(s.TokenEnv)
 		if r.token == "" {
 			return nil, fmt.Errorf("server %q: the variable %q holding its token is not set", s.Name, s.TokenEnv)
 		}
+	case s.Access != nil:
+		if u.Scheme == "http" && !isLoopback(u.Hostname()) {
+			return nil, fmt.Errorf("server %q: its access would go over plain http; use https", s.Name)
+		}
+		r.access = s.Access
 	}
 	return r, nil
+}
+
+// Exact case: Go's transport bypasses HTTP_PROXY only for lower-case localhost, so other spellings may cross a proxy.
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // refuseRedirect makes a redirect the answer: following it would send the token, the session id and the tool's
@@ -223,8 +240,14 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	if r.token != "" {
-		req.Header.Set("Authorization", "Bearer "+r.token)
+	token := r.token
+	if token == "" && r.access != nil {
+		if token, err = r.access.Token(ctx); err != nil {
+			return nil, fmt.Errorf("server %q: read its access: %w", r.name, err)
+		}
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if s.initialized {
 		req.Header.Set("MCP-Protocol-Version", protocolVersion)

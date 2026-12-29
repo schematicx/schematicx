@@ -29,6 +29,7 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/mcpauth"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
@@ -290,10 +291,24 @@ type toolServers struct {
 	log *slog.Logger
 	// hidden are the variables holding GitHub tokens, which Connect refuses a server naming.
 	hidden []string
+	// access holds the access of the servers signed in to with `schematicx mcp connect`.
+	access mcpauth.Store
 }
 
-// Connect connects to servers with mcpclient.Connect.
+// Connect connects to servers with mcpclient.Connect, giving a server at a URL without token_env its stored access
+// when it was signed in to.
 func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (agentrun.ToolClient, error) {
+	servers = slices.Clone(servers)
+	for i, s := range servers {
+		if s.URL == "" || s.TokenEnv != "" {
+			continue
+		}
+		if _, err := t.access.Load(s.Name); err == nil {
+			servers[i].Access = t.access.Source(s.Name)
+		} else if !errors.Is(err, mcpauth.ErrNotSignedIn) {
+			return nil, err
+		}
+	}
 	client, err := mcpclient.Connect(ctx, t.log, servers, t.hidden...)
 	if err != nil {
 		return nil, err
@@ -482,7 +497,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
-		MCPServers: servers.Servers, ToolServers: toolServers{log: logger, hidden: gateway.TokenEnvs(cfg.Identities)},
+		MCPServers: servers.Servers, ToolServers: toolServers{
+			log: logger, hidden: gateway.TokenEnvs(cfg.Identities), access: mcpauth.NewStore(home),
+		},
 	}
 	if err := engine.Recover(ctx); err != nil {
 		_ = listener.Close()
