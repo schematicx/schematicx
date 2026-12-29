@@ -88,8 +88,9 @@ func pushChecks(ctx context.Context, f Work, target prTarget) (runner.PushFacts,
 
 // push hands the target's branch's commit over to the gateway from its worktree after pushChecks, running the repo's
 // pre-push hook there, then has the gateway push it to origin, never forcing; it answers the commit it pushed, or why
-// it did not.
-func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, refusal string) {
+// it did not. A hand-over the gateway refuses with a *factory.UnknownRunError is tried once more after regrant.
+func push(ctx context.Context, f Work, remote Remote, regrant func(context.Context) error, target prTarget,
+) (commit, refusal string) {
 	facts, refusal := pushChecks(ctx, f, target)
 	if refusal != "" {
 		return "", refusal
@@ -98,10 +99,14 @@ func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, 
 		return "", "could not read the worktree's HEAD: " + facts.HeadError
 	}
 	commit = facts.Head
-	handed, err := f.HandOver(ctx, runner.HandOverRequest{
+	req := runner.HandOverRequest{
 		Repo: target.repo, Ref: target.ref, RunID: target.runID, Branch: target.branch, Commit: commit,
 		Authorization: remote.RunAuthorization(target.runID),
-	})
+	}
+	handed, err := f.HandOver(ctx, req)
+	if unknown := (*factory.UnknownRunError)(nil); errors.As(err, &unknown) && regrant(ctx) == nil {
+		handed, err = f.HandOver(ctx, req)
+	}
 	if err != nil {
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}

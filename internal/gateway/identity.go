@@ -37,9 +37,10 @@ type Tokens struct {
 }
 
 // New returns a gateway calling GitHub at tokens' address with the main token, and as each of identities with the
-// token from its token_env or its token_command, under a new random key that only Client hands out. Each identity's
-// client reads each new token's login before posting with it, so an identity only ever posts as its first login. It
-// keeps the copies of the repos as copies says, reaching GitHub's git with the main token.
+// token from its token_env or its token_command, under a key made from the copies' secret that only Client hands out,
+// so it stays the same when the gateway starts again over the same home folder. Each identity's client reads each new
+// token's login before posting with it, so an identity only ever posts as its first login. It keeps the copies of the
+// repos as copies says, reaching GitHub's git with the main token.
 func New(tokens Tokens, identities map[string]config.Identity, copies CopiesConfig, logger *slog.Logger) (*Server,
 	error,
 ) {
@@ -71,7 +72,7 @@ func New(tokens Tokens, identities map[string]config.Identity, copies CopiesConf
 	if err != nil {
 		return nil, err
 	}
-	s.copies = kept
+	s.copies, s.key = kept, kept.engineKey()
 	return s, nil
 }
 
@@ -96,6 +97,14 @@ func (c *Client) ForRun(runID int64, authorization string) *Client {
 	run := *c
 	run.runID, run.authorization = runID, authorization
 	return &run
+}
+
+// WithRegrant is c sending its run's grant again with regrant when the gateway answers that it holds none for the run,
+// as after it started again, and then sending the call once more; the identity c names stays.
+func (c *Client) WithRegrant(regrant func(context.Context) error) *Client {
+	with := *c
+	with.regrant = regrant
+	return &with
 }
 
 // Identity is the identity c names, "" for the main token.

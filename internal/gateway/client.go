@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,8 @@ type Client struct {
 	// runID and authorization, when set, are the run c acts for and its Authorization header, sent instead of the key.
 	runID         int64
 	authorization string
+	// regrant, when set, sends the run's grant again after the gateway answered that it holds none for the run.
+	regrant func(context.Context) error
 }
 
 // PullRequest returns pull request number of repo (owner/repo); one GitHub does not have is an error wrapping
@@ -391,7 +394,23 @@ func (c *Client) call(ctx context.Context, method, repo, path string, body, into
 // send sends one method request for the action, with body as JSON when it is not nil, and decodes the answer into
 // into. An error answer is the Go error it stands for; an answer lost after the request went out is an
 // *OutcomeUnknownError.
+//
+// A run's client with a regrant whose call the gateway answers with a *factory.UnknownRunError, which it does before
+// anything reaches GitHub, grants the run again with it and sends the call once more; when regrant fails, the answer is
+// the first one.
 func (c *Client) send(ctx context.Context, method, action string, body, into any) error {
+	err := c.sendOnce(ctx, method, action, body, into)
+	var unknown *factory.UnknownRunError
+	if c.regrant == nil || !errors.As(err, &unknown) {
+		return err
+	}
+	if c.regrant(ctx) != nil {
+		return err
+	}
+	return c.sendOnce(ctx, method, action, body, into)
+}
+
+func (c *Client) sendOnce(ctx context.Context, method, action string, body, into any) error {
 	var reqBody io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)

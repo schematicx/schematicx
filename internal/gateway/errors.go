@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -28,6 +29,7 @@ const (
 	kindTokenSource       = "token_source"
 	kindUnknownIdentity   = "unknown_identity"
 	kindNotGranted        = "not_granted"
+	kindUnknownRun        = "unknown_run"
 	kindRefused           = "refused"
 	kindUnreadable        = "unreadable"
 	kindUnreachable       = "unreachable"
@@ -55,7 +57,7 @@ type errorWire struct {
 	Identity string `json:"identity,omitempty"`
 	Login    string `json:"login,omitempty"`
 	Other    string `json:"other,omitempty"`
-	// Run is the run whose grant did not cover a request.
+	// Run is the run whose grant did not cover a request, or that the gateway holds no grant for.
 	Run int64 `json:"run,omitempty"`
 }
 
@@ -136,6 +138,8 @@ func (w errorWire) httpStatus() int {
 		return http.StatusUnauthorized
 	case kindNotGranted:
 		return http.StatusForbidden
+	case kindUnknownRun:
+		return http.StatusPreconditionRequired
 	case kindBadRequest, kindUnknownIdentity:
 		return http.StatusBadRequest
 	}
@@ -181,6 +185,8 @@ func (w errorWire) err() error {
 		}
 	case kindKeyRefused:
 		return ErrKeyRefused
+	case kindUnknownRun:
+		return &factory.UnknownRunError{RunID: w.Run}
 	case kindNotGranted:
 		return &NotGrantedError{Run: w.Run, Method: w.Method, Path: w.Path, Missing: w.Message}
 	}

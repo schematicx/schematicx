@@ -246,6 +246,10 @@ func (s *Server) serveEndpoints(list []endpoint) (*http.ServeMux, routes, error)
 				return
 			}
 			if c, ok := callerOfContext(r); ok && c.who == byRun && !isGit(e.pattern) {
+				if s.copies != nil && s.copies.grants.unknown(c.runID) {
+					s.refuseUnknownRun(w, r, c.runID)
+					return
+				}
 				if missing := s.notGranted(r, e, c.runID); missing != "" {
 					s.refuseRun(w, r, c.runID, missing)
 					return

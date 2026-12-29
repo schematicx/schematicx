@@ -156,7 +156,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
 	}
-	if _, refusal := push(ctx, s.engine.Work, s.engine.remote(), target); refusal != "" {
+	if _, refusal := push(ctx, s.engine.Work, s.engine.remote(), s.engine.regrant(target.runID), target); refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}
 	if existing == nil {
@@ -227,7 +227,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return refused(fmt.Sprintf("push_branch: %s has no open PR to push onto: call open_pr to open one",
 			target.branch)), nil
 	}
-	head, refusal := push(ctx, s.engine.Work, s.engine.remote(), target)
+	head, refusal := push(ctx, s.engine.Work, s.engine.remote(), s.engine.regrant(target.runID), target)
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}

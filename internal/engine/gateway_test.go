@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/engine"
@@ -485,5 +486,112 @@ func TestRunOnce_FailsTheRunWithTheGatewaysMessageWhenTheGrantIsRefused(t *testi
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != factory.RunFailed || !strings.Contains(d.Run.FailureReason, "the gateway is closing") {
 		t.Errorf("run = %+v, want failed with the gateway's message", d.Run)
+	}
+}
+
+// restartingBeforeFirstTool makes f's gateway start again over its home folder just before the run's first tool call
+// reaches it, and answers what the engine gave ForRun for the last tool call: the run's id, key and regrant.
+func restartingBeforeFirstTool(t *testing.T, f fixture) func() (int64, string, func(context.Context) error) {
+	t.Helper()
+	forRun := f.engine.ForRun
+	var once sync.Once
+	var mu sync.Mutex
+	var id int64
+	var key string
+	var again func(context.Context) error
+	f.engine.ForRun = func(runID int64, authorization string, regrant func(context.Context) error) engine.RunClients {
+		once.Do(func() { f.gateway.restart(t) })
+		mu.Lock()
+		id, key, again = runID, authorization, regrant
+		mu.Unlock()
+		return forRun(runID, authorization, regrant)
+	}
+	return func() (int64, string, func(context.Context) error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return id, key, again
+	}
+}
+
+func TestGatewayRestart_ARunningAgentsToolCallAndFetchWorkAgainWithNoOtherStep(t *testing.T) {
+	t.Parallel()
+
+	// Given a station listing comment_pr whose work item's PR #12 is open, reached through the gateway in the run's
+	// name, and a gateway that starts again over the same home folder once the run is going
+	gh := &commentPRGitHub{state: "open"}
+	f := grantedCommentFixture(t, gh)
+	f.gateway.setStandIn("Acme/Widgets", serveStandIn(t, f.origin, testGitHubKey, ""))
+	setPR(t, f, 12)
+	restartingBeforeFirstTool(t, f)
+	dir := t.TempDir()
+	answer, fetched := filepath.Join(dir, "answer"), filepath.Join(dir, "fetched")
+
+	// When the agent comments on its PR and then fetches from origin
+	fakeClaude(t, f.engine, "tool comment_pr '"+textArgs(t, "@coderabbitai review")+"' '"+answer+"'\n"+
+		"git fetch --quiet origin > '"+fetched+"' 2>&1 && echo fetched >> '"+fetched+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the comment is posted on #12 and the fetch succeeds
+	if got := readToolAnswer(t, answer); got.IsError {
+		t.Errorf("comment_pr = %+v, want the comment posted", got)
+	}
+	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review" {
+		t.Errorf("comments = %q, want one with the text", got)
+	}
+	if got := readFileTrimmed(t, fetched); got != "fetched" {
+		t.Errorf("git fetch said %q, want it done", got)
+	}
+}
+
+func TestGatewayRestart_ARunningAgentsPushIsHandedOverAgainAndReachesGitHub(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and a gateway that starts again over the same home folder just before the agent's push
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	pulls := f.engine.Pulls
+	f.engine.ForRun = func(int64, string, func(context.Context) error) engine.RunClients {
+		return engine.RunClients{Pulls: pulls}
+	}
+	restartingBeforeFirstTool(t, f)
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent commits and calls push_branch
+	answer := pushBranchRun(t, f, commitScript(head), "{}")
+
+	// Then the push is done and the stand-in has the branch at the agent's commit
+	if answer.IsError {
+		t.Errorf("push_branch = %+v, want the commit pushed", answer)
+	}
+	if got, want := originBranch(t, f), readFileTrimmed(t, head); got != want {
+		t.Errorf("the stand-in's %s = %q, want the agent's commit %s", branch, got, want)
+	}
+}
+
+func TestGatewayRestart_ARunThatEndedBeforeItIsNotGrantedAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given a run at a station listing comment_pr that commented on PR #12 and ended, and then a gateway that started
+	// again over the same home folder
+	gh := &commentPRGitHub{state: "open"}
+	f := grantedCommentFixture(t, gh)
+	setPR(t, f, 12)
+	lastRun := restartingBeforeFirstTool(t, f)
+	commentPRRun(t, f, textArgs(t, "first"))
+	f.gateway.restart(t)
+	runID, key, regrant := lastRun()
+
+	// When the ended run's client, with the regrant the engine gave it, comments on #12 again
+	err := f.gateway.engineClient().ForRun(runID, key).WithRegrant(regrant).
+		CreateComment(t.Context(), "acme/widgets", 12, "second")
+
+	// Then the gateway refuses it as an unknown run, and only the first comment was posted
+	var unknown *factory.UnknownRunError
+	if !errors.As(err, &unknown) {
+		t.Errorf("err = %v, want an *factory.UnknownRunError", err)
+	}
+	if got := gh.posted(); len(got) != 1 || got[0] != "first" {
+		t.Errorf("comments = %q, want the first alone", got)
 	}
 }

@@ -59,7 +59,8 @@ type Copies struct {
 	locks map[string]chan struct{}
 }
 
-// NewCopies makes the copies, with their home folder and a new secret for the run keys they give out.
+// NewCopies makes the copies, with their home folder and the secret of the run keys they give out, kept in the home
+// folder so the keys of running runs stay valid when the gateway starts again.
 func NewCopies(c CopiesConfig) (*Copies, error) {
 	if c.Dir == "" || c.URL == nil {
 		return nil, errors.New("new gateway: a home folder and a URL for each repo are needed")
@@ -80,9 +81,9 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 			return nil, fmt.Errorf("new gateway: %w", err)
 		}
 	}
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, fmt.Errorf("new gateway: make the secret: %w", err)
+	secret, err := runKeySecret(filepath.Join(dir, ".run-key-secret"))
+	if err != nil {
+		return nil, fmt.Errorf("new gateway: %w", err)
 	}
 	limit := c.MaxPushSize
 	if limit <= 0 {
@@ -96,7 +97,8 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 }
 
 // DropRunRefs removes from every copy what runs handed in before g was made: a run hands its commit in just before
-// the gateway pushes it, and its key was made from another secret, so no such ref is pushed or moved again.
+// the gateway pushes it, so a ref left by an earlier start is never pushed, and a run that goes on hands its commit in
+// again before its next push.
 func (g *Copies) DropRunRefs(ctx context.Context) error {
 	copies, err := filepath.Glob(filepath.Join(g.dir, "*", "*.git"))
 	if err != nil {
@@ -125,6 +127,48 @@ func (g *Copies) DropRunRefs(ctx context.Context) error {
 	return nil
 }
 
+// secretSize is the run-key secret's size in bytes.
+const secretSize = 32
+
+// runKeySecret reads the run-key secret from path, making it with mode 0600 when it is missing. A file of another size,
+// or one others may read or write, is refused.
+func runKeySecret(path string) ([]byte, error) {
+	secret := make([]byte, secretSize)
+	if _, err := rand.Read(secret); err != nil {
+		return nil, fmt.Errorf("make the run-key secret: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path is under the home folder
+	if err == nil {
+		_, err = f.Write(secret)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(path)
+			return nil, fmt.Errorf("write the run-key secret %s: %w", path, err)
+		}
+		return secret, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("make the run-key secret %s: %w", path, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read the run-key secret %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("the run-key secret %s must be a file of mode 0600, not %v", path, info.Mode())
+	}
+	kept, err := os.ReadFile(path) //nolint:gosec // path is under the home folder
+	if err != nil {
+		return nil, fmt.Errorf("read the run-key secret %s: %w", path, err)
+	}
+	if len(kept) != secretSize {
+		return nil, fmt.Errorf("the run-key secret %s holds %d bytes, not %d", path, len(kept), secretSize)
+	}
+	return kept, nil
+}
+
 // RunKey is the key that lets run runID hand in commits under refs/runs/<runID>/, sent in RunKeyHeader.
 func (g *Copies) RunKey(runID int64) string {
 	mac := hmac.New(sha256.New, g.secret)
@@ -144,6 +188,16 @@ const runnerUser = "runner"
 func (g *Copies) runnerKey() string {
 	mac := hmac.New(sha256.New, g.secret)
 	mac.Write([]byte(runnerUser))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// engineUser names the engine's key, which no run's id can be.
+const engineUser = "engine"
+
+// engineKey is the key of the engine's client of the gateway serving g, the same at each start over g's home folder.
+func (g *Copies) engineKey() string {
+	mac := hmac.New(sha256.New, g.secret)
+	mac.Write([]byte(engineUser))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

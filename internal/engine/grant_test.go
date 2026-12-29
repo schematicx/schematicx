@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -22,8 +23,8 @@ func grantedCommentFixture(t *testing.T, gh *commentPRGitHub) fixture {
 	f.gateway.setGitHub(server.URL)
 	client := f.gateway.engineClient()
 	f.engine.Pulls = client
-	f.engine.ForRun = func(runID int64, authorization string) engine.RunClients {
-		run := client.ForRun(runID, authorization)
+	f.engine.ForRun = func(runID int64, authorization string, regrant func(context.Context) error) engine.RunClients {
+		run := client.ForRun(runID, authorization).WithRegrant(regrant)
 		tracker := github.NewIssueTracker(run)
 		return engine.RunClients{Pulls: run, Tickets: tracker, Issues: tracker}
 	}
@@ -59,9 +60,9 @@ func TestCommentPR_AnswersTheGatewaysRefusalWhenTheRunsGrantDoesNotCoverThePR(t 
 	gh := &commentPRGitHub{state: "open"}
 	f := grantedCommentFixture(t, gh)
 	forRun := f.engine.ForRun
-	f.engine.ForRun = func(runID int64, authorization string) engine.RunClients {
+	f.engine.ForRun = func(runID int64, authorization string, regrant func(context.Context) error) engine.RunClients {
 		setPR(t, f, 12)
-		return forRun(runID, authorization)
+		return forRun(runID, authorization, regrant)
 	}
 
 	// When the agent calls comment_pr with a text

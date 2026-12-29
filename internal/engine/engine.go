@@ -319,9 +319,10 @@ type Engine struct {
 	// branch; with nil, open_pr and push_branch are refused and every fetch and default-branch read fails with
 	// ErrNoRemote.
 	Remote Remote
-	// ForRun turns run runID and its Authorization header into the GitHub clients its tools act with, in its name;
-	// nil acts with Pulls, Posters, Tickets and Issues, in the engine's.
-	ForRun func(runID int64, authorization string) RunClients
+	// ForRun turns run runID and its Authorization header into the GitHub clients its tools act with, in its name,
+	// calling regrant to send the run's grant again when the gateway answers a *factory.UnknownRunError, and then the
+	// call once more; nil acts with Pulls, Posters, Tickets and Issues, in the engine's.
+	ForRun func(runID int64, authorization string, regrant func(context.Context) error) RunClients
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
 	// IdentityOrder are the names of Posters in config.yaml's order, which a PR's reviewers are listed in; names it
@@ -371,6 +372,9 @@ type Engine struct {
 	// servers are the MCP servers each running run is connected to, by run ID.
 	servers map[int64]*runServers
 	stops   map[int64]*runStop
+	// grants are the grants the gateway was given for the runs that are running, by run ID, to send again when it
+	// answers that it holds none, as after it started again.
+	grants map[int64]factory.RunGrant
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -1326,6 +1330,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.remote().GrantRun(runCtx, grant); err != nil {
 		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 	}
+	r.holdGrant(grant)
 	defer r.endGrant(storeCtx, runID, log)
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
 	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
@@ -1534,8 +1539,38 @@ func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, 
 
 // endGrant ends run runID's grant at the gateway, logging a failure, after which the grant still ends at its Until.
 func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
+	r.mu.Lock()
+	delete(r.grants, runID)
+	r.mu.Unlock()
 	if err := r.remote().EndRun(ctx, runID); err != nil {
 		log.Error("end the run's grant at the gateway", "err", err)
+	}
+}
+
+// holdGrant keeps grant, given to the gateway, until endGrant, so regrant can send it again.
+func (r *Engine) holdGrant(grant factory.RunGrant) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.grants == nil {
+		r.grants = map[int64]factory.RunGrant{}
+	}
+	r.grants[grant.RunID] = grant
+}
+
+// errNotRunning is a grant not sent again because its run is not running.
+var errNotRunning = errors.New("the run is not running, so its grant is not sent again")
+
+// regrant sends run runID's grant to the gateway again, as it was given at the start of the run's turn, and fails with
+// errNotRunning when the run has no grant the engine keeps, so an ended run is never granted again.
+func (r *Engine) regrant(runID int64) func(context.Context) error {
+	return func(ctx context.Context) error {
+		r.mu.Lock()
+		grant, ok := r.grants[runID]
+		r.mu.Unlock()
+		if !ok {
+			return errNotRunning
+		}
+		return r.remote().GrantRun(ctx, grant)
 	}
 }
 
