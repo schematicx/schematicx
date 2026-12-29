@@ -45,6 +45,8 @@ type httpServer struct {
 	leak bool
 	// echoAuth answers tools/call with the request's Authorization header as its text and its structured content.
 	echoAuth bool
+	// echoAuthInKey answers tools/call with no content and structured content keyed by the request's Authorization header.
+	echoAuthInKey bool
 	// leakPadding is how many bytes of filler follow the Authorization header in leak's message.
 	leakPadding int
 	// escapeSlashes writes each / in an answer as \/, as JSON allows.
@@ -217,6 +219,12 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{
 			"content":           []map[string]any{{"type": "text", "text": "you sent " + auth}},
 			"structuredContent": map[string]any{"authorization": auth},
+		}
+	}
+	if s.echoAuthInKey && msg.Method == "tools/call" {
+		result = map[string]any{
+			"content":           []map[string]any{},
+			"structuredContent": map[string]any{r.Header.Get("Authorization"): "ok"},
 		}
 	}
 	if initialized, ok := result.(map[string]any); ok && s.version != "" && msg.Method == "initialize" {
@@ -910,6 +918,27 @@ func TestHTTP_HidesTheTokenInAToolAnswerThatEchoesItAndKeepsTheAnswerReadable(t 
 				t.Errorf("structured content = %s, want %s", result.StructuredContent, want)
 			}
 		})
+	}
+}
+
+func TestHTTP_HidesTheTokenInAFieldNameOfAToolsStructuredAnswer(t *testing.T) {
+	// Given a client connected with an access token to a server whose tool answers with structured content only, keyed
+	// by the Authorization header it got
+	const token = "tok-in-a-key"
+	server := startHTTPServer(t, &httpServer{token: token, echoAuthInKey: true}, "echo")
+	server.TokenEnv = ""
+	server.Access = fixedAccess(token)
+	client := connect(t, discard(), server)
+
+	// When calling the tool
+	result, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+
+	// Then the structured content's field name has the token hidden
+	if want := `{"Bearer [hidden]":"ok"}`; string(result.StructuredContent) != want {
+		t.Errorf("structured content = %s, want %s", result.StructuredContent, want)
 	}
 }
 
