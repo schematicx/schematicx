@@ -49,6 +49,17 @@ type FactoryLayout struct {
 	UpdatedAt string
 }
 
+type Job struct {
+	ID         int64
+	RunID      int64
+	Request    string
+	Holder     string
+	LeaseUntil string
+	LastReport int64
+	Ended      int64
+	CreatedAt  string
+}
+
 type LetterCounter struct {
 	Letter     string
 	LastNumber int64

@@ -44,7 +44,7 @@ func TestAskPerson_ParksTheRunAsWaitingAndFreesItsSlotForTheNextWorkItem(t *test
 	// prints its init line and asks the person
 	f := newFixture(t, "")
 	withAskPerson(f)
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
 		Ticket: github.Ticket("acme/widgets", github.Issue{

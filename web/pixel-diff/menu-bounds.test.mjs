@@ -73,4 +73,46 @@ describe("a list page's open picker in a narrow window", { skip: reason ? `menu 
       assert.ok(sizes.scroll <= sizes.client, `the page is ${sizes.scroll}px wide in a ${sizes.client}px window`);
     });
   }
+
+  test("Given a window 360 wide and an open floor picker When the menu grows wider Then it stays inside the page", async () => {
+    // Given
+    const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(`${server.url}#issues/floor-menu`);
+    const menu = page.locator('[role="menu"]').first();
+    await menu.waitFor({ timeout: 10000 });
+
+    // When
+    await menu.evaluate((el) => {
+      el.style.width = "320px";
+    });
+    const inside = () => {
+      const pageEl = document.querySelector(".page");
+      const menuEl = document.querySelector('[role="menu"]');
+      const bounds = pageEl.getBoundingClientRect();
+      const right = bounds.left + pageEl.clientLeft + pageEl.clientWidth;
+      return pageEl.scrollWidth <= pageEl.clientWidth && menuEl.getBoundingClientRect().right <= right;
+    };
+    const settled = await page
+      .waitForFunction(inside, undefined, { timeout: 2000 })
+      .then(() => true)
+      .catch(() => false);
+    const sizes = await page.evaluate(() => {
+      const pageEl = document.querySelector(".page");
+      const menuEl = document.querySelector('[role="menu"]');
+      return {
+        scroll: pageEl.scrollWidth,
+        client: pageEl.clientWidth,
+        menuRight: menuEl.getBoundingClientRect().right,
+        pageRight: pageEl.getBoundingClientRect().left + pageEl.clientLeft + pageEl.clientWidth,
+      };
+    });
+    await context.close();
+
+    // Then
+    assert.ok(
+      settled,
+      `the page is ${sizes.scroll}px wide in a ${sizes.client}px window, the menu ends at ${sizes.menuRight}px and the page at ${sizes.pageRight}px`,
+    );
+  });
 });

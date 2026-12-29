@@ -112,7 +112,15 @@ function Menu({ id, open, onOpen, options, buttonClass, ariaLabel, right = false
     keepInsidePage(el);
     const onResize = () => keepInsidePage(el);
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", onResize);
+    // A transform leaves the observed boxes alone, so moving the menu does not call the observer again.
+    const observer = new ResizeObserver(onResize);
+    observer.observe(el);
+    observer.observe(el.closest(".page") ?? document.documentElement);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer.disconnect();
+    };
   }, [open]);
 
   useEffect(() => {
