@@ -240,8 +240,9 @@ func mcpList(flagHome string, stdout, stderr io.Writer, logger *slog.Logger) int
 	return 0
 }
 
-// mcpRemove takes server name out of the home's config.yaml, refusing a name it lacks, a server a station of the
-// definition uses, and any server when the definition does not read.
+// mcpRemove deletes server name's signed-in access and then takes it out of the home's config.yaml, refusing a name it
+// lacks, a server a station of the definition uses, and any server when the definition does not read. The access goes
+// first so that a failure to delete it leaves the server in config.yaml, where running mcp remove again finds it.
 func mcpRemove(name, flagHome string, stdout, stderr io.Writer) int {
 	configPath, cfg, err := loadHomeConfig(flagHome)
 	if err != nil {
@@ -263,12 +264,13 @@ func mcpRemove(name, flagHome string, stdout, stderr io.Writer) int {
 			name, strings.Join(users, ", "))
 		return 1
 	}
-	if err := config.RemoveMCPServer(configPath, name); err != nil {
-		fmt.Fprintln(stderr, err)
+	if err := mcpauth.NewStore(filepath.Dir(configPath)).Remove(name); err != nil {
+		fmt.Fprintf(stderr, "the signed-in access of mcp server %s could not be deleted, so nothing was removed; "+
+			"run mcp remove again once it can be: %v\n", name, err)
 		return 1
 	}
-	if err := mcpauth.NewStore(filepath.Dir(configPath)).Remove(name); err != nil {
-		fmt.Fprintf(stderr, "removed mcp server %s, but not its signed-in access: %v\n", name, err)
+	if err := config.RemoveMCPServer(configPath, name); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "removed mcp server %s\n", name)
