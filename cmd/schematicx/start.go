@@ -208,6 +208,20 @@ func identityClients(client *gateway.Client, names []string) map[string]*gateway
 	return clients
 }
 
+// runClients turns a run and its Authorization header into the gateway's clients its tools act with, in its name.
+func runClients(client *gateway.Client, identities map[string]*gateway.Client,
+) func(runID int64, authorization string) agentrun.RunClients {
+	return func(runID int64, authorization string) agentrun.RunClients {
+		run := client.ForRun(runID, authorization)
+		posters := make(map[string]agentrun.Poster, len(identities))
+		for name := range identities {
+			posters[name] = run.As(name)
+		}
+		tracker := github.NewIssueTracker(run)
+		return agentrun.RunClients{Pulls: run, Posters: posters, Tickets: tracker, Issues: tracker}
+	}
+}
+
 func identityPosters(clients map[string]*gateway.Client) map[string]agentrun.Identity {
 	posters := make(map[string]agentrun.Identity, len(clients))
 	for name, client := range clients {
@@ -534,7 +548,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
-		Remote: gw.Copies(), Trust: trust,
+		Remote: gw.Copies(), Trust: trust, ForRun: runClients(throughGateway, identities),
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,

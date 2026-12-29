@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,10 +24,13 @@ import (
 // stand-in GitHub.
 type testGateway struct {
 	*gateway.Copies
-	url string
+	url    string
+	server *gateway.Server
 
 	mu       sync.Mutex
 	standIns map[string]string
+	// github is the stand-in of GitHub's HTTP API the gateway's GitHub requests reach, "" for none.
+	github string
 	// fetchGate, when set, holds each fetch's pack until it is closed; arrived gets a value as each one waits.
 	fetchGate chan struct{}
 	arrived   chan struct{}
@@ -35,12 +40,14 @@ type testGateway struct {
 func newTestGateway(t *testing.T, home string) *testGateway {
 	t.Helper()
 	g := &testGateway{standIns: map[string]string{}}
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken(testGitHubKey)}, nil,
+	api := httptest.NewServer(http.HandlerFunc(g.toGitHub))
+	t.Cleanup(api.Close)
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: api.URL, Main: staticToken(testGitHubKey)}, nil,
 		gateway.CopiesConfig{Dir: filepath.Join(home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.Copies = gw.Copies()
+	g.Copies, g.server = gw.Copies(), gw
 	handler := gw
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
@@ -52,6 +59,33 @@ func newTestGateway(t *testing.T, home string) *testGateway {
 	g.url = server.URL
 	return g
 }
+
+// toGitHub passes a request of the gateway to the stand-in GitHub API set with setGitHub, answering 502 without one.
+func (g *testGateway) toGitHub(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	target := g.github
+	g.mu.Unlock()
+	if target == "" {
+		http.Error(w, "no stand-in GitHub", http.StatusBadGateway)
+		return
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	httputil.NewSingleHostReverseProxy(u).ServeHTTP(w, r)
+}
+
+// setGitHub makes the stand-in GitHub API at target the one the gateway's GitHub requests reach from now on.
+func (g *testGateway) setGitHub(target string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.github = target
+}
+
+// engineClient is the engine's client of the gateway, holding its key.
+func (g *testGateway) engineClient() *gateway.Client { return g.server.Client(g.url, nil) }
 
 func (g *testGateway) waitAtGate(r *http.Request) {
 	g.mu.Lock()
