@@ -1340,7 +1340,19 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
-	grant, err := r.runGrant(runCtx, runID, w, station, limit)
+	branchMade, err := r.Store.BranchMade(storeCtx, runID)
+	if err != nil {
+		return "", nil, err
+	}
+	branch, err := r.branchOf(runCtx, w, branchMade)
+	if err != nil {
+		log.Error("find branch", "err", err)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		}
+		return orStopped(runCtx, fmt.Sprintf("Could not find the branch of %s: %v", ref, err)), nil, nil
+	}
+	grant, err := r.runGrant(storeCtx, runID, w, branch, station, limit)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1369,7 +1381,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return orStopped(runCtx, reason), nil, err
 		}
 	default:
-		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, limit, log); reason != "" ||
+		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, branch, branchMade, limit); reason != "" ||
 			err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
@@ -1519,21 +1531,14 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 }
 
 // runGrant is what run runID of w at station may reach at the gateway for limit from now: w's repo, branch and PR, the
-// station's tools and the identity it posts as. A branch that cannot be read yet is left out. Its error is only a
-// failing store.
-func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, station factory.Station,
+// station's tools and the identity it posts as. Its error is only a failing store.
+func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, branch string, station factory.Station,
 	limit time.Duration,
 ) (factory.RunGrant, error) {
-	storeCtx := context.WithoutCancel(ctx)
-	pr, _, err := r.Store.PullRequest(storeCtx, runID)
+	pr, _, err := r.Store.PullRequest(ctx, runID)
 	if err != nil {
 		return factory.RunGrant{}, err
 	}
-	branchMade, err := r.Store.BranchMade(storeCtx, runID)
-	if err != nil {
-		return factory.RunGrant{}, err
-	}
-	branch, _ := r.branchOf(ctx, w, branchMade)
 	tools := make([]string, 0, len(station.Tools))
 	for _, tool := range station.Tools {
 		tools = append(tools, tool.Name)
@@ -1685,22 +1690,10 @@ func (r *Engine) regrant(runID int64) func(context.Context) error {
 
 // addRunWorktree checks the work item w's branch out at its worktree in its repo's clone under runCtx, making the
 // branch when no earlier run did and recording it, and returns why it could not. Its error is only a failing store.
-func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, limit time.Duration,
-	log *slog.Logger,
+func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, branch string,
+	branchMade bool, limit time.Duration,
 ) (string, error) {
 	storeCtx := context.WithoutCancel(ctx)
-	branchMade, err := r.Store.BranchMade(storeCtx, runID)
-	if err != nil {
-		return "", err
-	}
-	branch, err := r.branchOf(runCtx, w, branchMade)
-	if err != nil {
-		log.Error("find branch", "err", err)
-		if errors.Is(context.Cause(runCtx), errTimeLimit) {
-			return "stopped at the time limit of " + formatLimit(limit), nil
-		}
-		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
-	}
 	req := runner.FolderRequest{
 		Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade,
 		Authorization: r.remote().RunAuthorization(runID),
