@@ -12,7 +12,6 @@ import (
 	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
-	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // Recreates FactoryTools.openPr and the open-PR guard on finish of the old engine at 723c29a5.
@@ -277,13 +276,10 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	found, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
-		Kind: runner.ActionFindBranch, Repo: s.run.Repo, Ref: ref,
-	})
-	if err := failed(found, err); err != nil {
+	branch, err := s.engine.findBranch(ctx, s.run.ID, s.run.Repo, ref)
+	if err != nil {
 		return prTarget{}, err.Error()
 	}
-	branch := found.Text
 	if branch == "" {
 		return prTarget{}, "the clone has no branch of " + ref
 	}
