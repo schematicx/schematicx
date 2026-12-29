@@ -24,17 +24,19 @@ type MergeRequest struct {
 }
 
 // MergeResult is a merge of a spawn's branch: the merge commit's short name, git's message when it conflicted and was
-// aborted, or NothingNew when the branch holds no commit the worktree's HEAD lacks.
+// aborted, or NothingNew when the branch holds no commit the worktree's HEAD lacks. SpawnLeft is why the spawn's
+// worktree could not be removed once its work was committed, whatever came of the merge, "" when it was.
 type MergeResult struct {
 	Commit, Conflict string
 	NothingNew       bool
+	SpawnLeft        string
 }
 
 // MergeSpawn commits what the spawned run left uncommitted in its worktree, when it is still there, onto its branch and
 // removes that worktree, makes the branch from origin's when the clone has none, then merges the branch into the
 // checkout IntoRunID names without fast-forward, the merge commit carrying the trailer Subtask: #<n>. A merge that fails
 // is aborted, leaving the worktree's HEAD and status as they were. The git calls hold the clone's lock, as they move refs of the clone.
-func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult, error) {
+func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeResult, err error) {
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
 		return MergeResult{}, fmt.Errorf("merge %s of %s: %w %s", req.Branch, req.Ref, ErrNoClone, req.Repo)
@@ -46,6 +48,8 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 		return MergeResult{}, err
 	}
 	defer unlock()
+	var spawnLeft string
+	defer func() { res.SpawnLeft = spawnLeft }()
 	c, _ := f.config(req.Repo)
 	if err := setAll(ctx, clone, stale(ctx, clone, cloneSettings(ctx, c, clone))); err != nil {
 		return MergeResult{}, err
@@ -68,7 +72,9 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
 			}
 		}
-		f.removeMerged(ctx, req.Repo, req.Ref, req.SpawnRunID)
+		if err := f.removeMerged(ctx, req.Repo, req.Ref, req.SpawnRunID); err != nil {
+			spawnLeft = err.Error()
+		}
 	}
 	if out, err := f.originBranch(ctx, clone, req.Branch, true); err != nil {
 		return MergeResult{}, fmt.Errorf("make %s from origin's: %s", req.Branch, commandoutput.FirstLine(out, err))

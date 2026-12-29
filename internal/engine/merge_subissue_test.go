@@ -724,3 +724,38 @@ func TestMergeSubissue_RecordsTheSubIssueAsMergedWhenCalledAgainAfterTheMergesAn
 		t.Errorf("subissue entries = %+v, want #8 merged once", got)
 	}
 }
+
+func TestMergeSubissue_RemovesTheSpawnsWorktreeAtALaterTryWithoutMergingAgainWhenItsRemovalFailed(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issue #8, an implement agent that leaves work uncommitted in its worktree and locks
+	// it, so its removal fails, and a build agent that merges its branch for #8
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	clock := &testClock{at: now}
+	f.engine.Now = clock.now
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, `echo Save > label.txt && git worktree lock "$PWD"`, mergeArgs(8, implementBranch))
+	runOnce(t, f.engine)
+	if answer := readToolAnswer(t, filepath.Join(dir, "merge-0")); answer.IsError {
+		t.Fatalf("answer = %+v, want #8 merged", answer)
+	}
+	left := cleanupsLeft(t, f)
+	if len(left) != 1 || left[0].Kind != factory.CleanupRemove || left[0].SpawnRunID == 0 {
+		t.Fatalf("clean-ups after the merge = %+v, want the spawn's worktree's removal", left)
+	}
+	spawnWorktree := filepath.Join(f.home, "checkouts", "G-1-spawn-"+strconv.FormatInt(left[0].SpawnRunID, 10))
+
+	// When the worktree is unlocked, the engine's clock moves past the next try and the engine wakes
+	gitIn(t, f.clone, "worktree", "unlock", spawnWorktree)
+	clock.set(now.Add(engine.MaxCleanupRetry + time.Second))
+	runOnce(t, f.engine)
+
+	// Then the spawn's worktree is gone, no clean-up is left and the branch holds the spawn's merge once
+	assertGone(t, spawnWorktree)
+	if left := cleanupsLeft(t, f); len(left) != 0 {
+		t.Errorf("clean-ups = %+v, want none", left)
+	}
+	if merges := mergesOn(t, f); len(merges) != 1 {
+		t.Errorf("merges on %s = %v, want one", branch, merges)
+	}
+}

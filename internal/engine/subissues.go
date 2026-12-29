@@ -773,6 +773,13 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 			"not have been made. Call %s again to see what the work item's branch holds.", spawn.Branch, number,
 			mergeSubissueName)), nil
 	}
+	if err == nil && merge.Merge.SpawnLeft != "" {
+		if err := s.engine.cleanUp(ctx, factory.Cleanup{
+			Kind: factory.CleanupRemove, WorkItem: ref, Repo: s.run.Repo, RunID: s.run.ID, SpawnRunID: spawn.RunID,
+		}); err != nil {
+			return ToolResult{}, fmt.Errorf("store the removal of spawn %d's worktree: %w", spawn.RunID, err)
+		}
+	}
 	if err == nil && merge.Failure != "" {
 		err = errors.New(merge.Failure)
 	}
