@@ -2,6 +2,7 @@ package mcpauth_test
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,5 +196,55 @@ func TestRefuse_KeepsAccessStoredSinceTheRefusedToken(t *testing.T) {
 	token, err := source.Token(t.Context())
 	if err != nil || token != renewed {
 		t.Errorf("token is the renewed one %v, err %v; want the renewed token", token == renewed, err)
+	}
+}
+
+func TestToken_NeedsASignInOnlyWhenTheTokenEndpointRefusesTheGrantOrTheClient(t *testing.T) {
+	cases := []struct {
+		name        string
+		status      int
+		body        string
+		wantRefused bool
+	}{
+		{"invalid_request may pass", http.StatusBadRequest, `{"error":"invalid_request"}`, false},
+		{"invalid_grant", http.StatusBadRequest, `{"error":"invalid_grant"}`, true},
+		{"invalid_client", http.StatusUnauthorized, `{"error":"invalid_client"}`, true},
+		{"unauthorized_client", http.StatusBadRequest, `{"error":"unauthorized_client"}`, true},
+		{"401 without a code", http.StatusUnauthorized, "", true},
+		{"400 without a code may pass", http.StatusBadRequest, "", false},
+		{"server error may pass", http.StatusInternalServerError, `{"error":"invalid_grant"}`, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// Given stored access past its expiry, whose refresh the token endpoint answers with the case's refusal
+			server := mcpauthtest.New(t, mcpauthtest.Options{})
+			store, _, old := signedIn(t, server)
+			old.Expiry = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+			if err := store.Save("notes", old); err != nil {
+				t.Fatal(err)
+			}
+			server.RefuseRefreshWith(c.status, c.body)
+			source := store.Source("notes", server.MCPURL)
+
+			// When reading its token twice
+			token, err := source.Token(t.Context())
+			_, _ = source.Token(t.Context())
+
+			// Then it fails, with ErrRenewalRefused and the access marked refused only for a refused grant or client,
+			// and otherwise the second read tries the refresh again
+			stored, loadErr := store.Load("notes")
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			wantRefreshes := 2
+			if c.wantRefused {
+				wantRefreshes = 1
+			}
+			if token != "" || err == nil || errors.Is(err, mcpauth.ErrRenewalRefused) != c.wantRefused ||
+				stored.Refused != c.wantRefused || server.Refreshes() != wantRefreshes {
+				t.Errorf("token given %v, err %v, stored refused %v, %d refreshes; want refused %v and %d refreshes",
+					token != "", err, stored.Refused, server.Refreshes(), c.wantRefused, wantRefreshes)
+			}
+		})
 	}
 }

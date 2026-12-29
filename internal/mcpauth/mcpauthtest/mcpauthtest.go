@@ -60,8 +60,14 @@ type Server struct {
 	// expired are access tokens the MCP server refuses as run out, and spent refresh tokens already swapped.
 	expired, spent map[string]bool
 	expireAtCall   bool
-	refuseRefresh  bool
-	refreshes      int
+	// refusal is the token endpoint's answer to every refresh, when it refuses them.
+	refusal   *refusal
+	refreshes int
+}
+
+type refusal struct {
+	status int
+	body   string
 }
 
 // grant is what an authorization code was issued for.
@@ -135,11 +141,16 @@ func (s *Server) ExpireAtNextCall() {
 	s.expireAtCall = true
 }
 
-// RefuseRefresh makes the token endpoint refuse every refresh token from now on.
+// RefuseRefresh makes the token endpoint refuse every refresh token from now on, as an invalid grant.
 func (s *Server) RefuseRefresh() {
+	s.RefuseRefreshWith(http.StatusBadRequest, `{"error":"invalid_grant"}`)
+}
+
+// RefuseRefreshWith makes the token endpoint answer every refresh from now on with status and body.
+func (s *Server) RefuseRefreshWith(status int, body string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.refuseRefresh = true
+	s.refusal = &refusal{status: status, body: body}
 }
 
 // Refreshes is how many refresh requests the token endpoint got, refused ones too.
@@ -281,12 +292,19 @@ func (s *Server) refreshToken(w http.ResponseWriter, f url.Values) {
 	s.refreshes++
 	_, known := s.clients[f.Get("client_id")]
 	token := f.Get("refresh_token")
-	ok := !s.refuseRefresh && known && slices.Contains(s.refresh, token) && !s.spent[token] &&
+	refused := s.refusal
+	ok := refused == nil && known && slices.Contains(s.refresh, token) && !s.spent[token] &&
 		f.Get("resource") == s.MCPURL
 	if ok {
 		s.spent[token] = true
 	}
 	s.mu.Unlock()
+	if refused != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(refused.status)
+		_, _ = w.Write([]byte(refused.body))
+		return
+	}
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 		return
