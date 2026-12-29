@@ -61,10 +61,11 @@ func TestHandler_AcceptsAPushWithTheRunAuthorization(t *testing.T) {
 func TestHandler_RefusesAPushWithAnotherRunsAuthorization(t *testing.T) {
 	t.Parallel()
 
-	// Given a gateway and a runner's clone with a new commit
+	// Given a gateway with run 8 granted and a runner's clone with a new commit
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	handIn(t, g, work, url, 1, commit(t, work, "handed in"))
+	grantRun(t, g, 8)
 	head := commit(t, work, "next")
 	before := refsOf(t, copyOf(copies))
 

@@ -93,6 +93,13 @@ func (s *Server) refuseRun(w http.ResponseWriter, r *http.Request, runID int64, 
 	s.writeError(w, errorWire{Kind: kindNotGranted, Run: runID, Method: r.Method, Path: r.URL.Path, Message: missing})
 }
 
+// refuseUnknownRun answers that the gateway holds no grant for run runID and knows of no end of it, and logs it;
+// nothing of r reached GitHub.
+func (s *Server) refuseUnknownRun(w http.ResponseWriter, r *http.Request, runID int64) {
+	s.logger.Warn("gateway refused an action of an unknown run", "run", runID, "method", r.Method, "path", r.URL.Path)
+	s.writeError(w, errorWire{Kind: kindUnknownRun, Run: runID, Method: r.Method, Path: r.URL.Path})
+}
+
 // learn adds to the reach of the run that sent r with add; a request of the engine adds nothing.
 func (s *Server) learn(r *http.Request, add func(*runReach)) {
 	if c, ok := callerOfContext(r); ok && c.who == byRun && s.copies != nil {

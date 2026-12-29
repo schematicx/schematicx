@@ -228,7 +228,7 @@ func (r *Engine) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 	}
 	tools := ToolSet{run: rr, station: station, engine: r, servers: r.turnServers(rr.ID, hashToken(token))}
 	if r.ForRun != nil {
-		clients := r.ForRun(rr.ID, r.remote().RunAuthorization(rr.ID))
+		clients := r.ForRun(rr.ID, r.remote().RunAuthorization(rr.ID), r.regrant(rr.ID))
 		tools.clients = &clients
 	}
 	return tools, true, nil

@@ -26,9 +26,9 @@ const requestSlack = 1 << 20
 // handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/ of the repos Config.URL names a
 // place for, answering 404 for any other without reaching GitHub. It serves only a request whose caller
 // Server.ServeHTTP let in: a run whose live grant (GrantRun) is for the repo, or for a fetch the runner itself; any
-// other is answered 403 before anything reaches GitHub. A fetch first brings the copy up to date from GitHub and is
-// answered 503 when GitHub cannot be reached. A push may only create or move refs under refs/runs/<run id>/; anything
-// else is answered 403.
+// other is answered 403, or 428 for a run the gateway holds no grant for and knows of no end of, before anything reaches
+// GitHub. A fetch first brings the copy up to date from GitHub and is answered 503 when GitHub cannot be reached. A push
+// may only create or move refs under refs/runs/<run id>/; anything else is answered 403.
 func (g *Copies) handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }
@@ -47,8 +47,8 @@ func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 	service := r.URL.Query().Get("service")
 	switch {
 	case rest == "info/refs" && r.Method == http.MethodGet && service == "git-upload-pack":
-		if _, refusal := g.access(r, repo, "fetch"); refusal != "" {
-			http.Error(w, refusal, http.StatusForbidden)
+		if _, refusal, status := g.access(r, repo, "fetch"); refusal != "" {
+			http.Error(w, refusal, status)
 			return
 		}
 		if err := g.Update(r.Context(), repo); err != nil {
@@ -56,8 +56,8 @@ func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case rest == "git-upload-pack" && r.Method == http.MethodPost:
-		if _, refusal := g.access(r, repo, "fetch"); refusal != "" {
-			http.Error(w, refusal, http.StatusForbidden)
+		if _, refusal, status := g.access(r, repo, "fetch"); refusal != "" {
+			http.Error(w, refusal, status)
 			return
 		}
 		if !exists(path) {
@@ -70,8 +70,8 @@ func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		defer func() { _ = spooled.Close() }()
 	case rest == "info/refs" && r.Method == http.MethodGet && service == "git-receive-pack":
-		if _, refusal := g.access(r, repo, "push"); refusal != "" {
-			http.Error(w, refusal, http.StatusForbidden)
+		if _, refusal, status := g.access(r, repo, "push"); refusal != "" {
+			http.Error(w, refusal, status)
 			return
 		}
 		if err := g.ensure(r.Context(), repo); err != nil {
@@ -79,9 +79,9 @@ func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case rest == "git-receive-pack" && r.Method == http.MethodPost:
-		runID, refusal := g.access(r, repo, "push")
+		runID, refusal, status := g.access(r, repo, "push")
 		if refusal != "" {
-			http.Error(w, refusal, http.StatusForbidden)
+			http.Error(w, refusal, status)
 			return
 		}
 		if !exists(path) {
@@ -173,24 +173,30 @@ func (g *Copies) fail(w http.ResponseWriter, err error) {
 	}
 }
 
-// access is the run that sent r and why it may not do action ("fetch" or "push") on repo, "" when it may: the run's
-// grant must be live and for repo. The runner may fetch, as run 0.
-func (g *Copies) access(r *http.Request, repo, action string) (runID int64, refusal string) {
+// access is the run that sent r, and why it may not do action ("fetch" or "push") on repo with the status to answer,
+// "" when it may: the run's grant must be live and for repo. A run the gateway holds no grant for and knows of no end
+// of is answered 428, which git reports apart from a refusal, so its grant can be sent again. The runner may fetch, as
+// run 0.
+func (g *Copies) access(r *http.Request, repo, action string) (runID int64, refusal string, status int) {
 	c, ok := callerOfContext(r)
 	switch {
 	case ok && c.who == byRunner && action == "fetch":
-		return 0, ""
+		return 0, "", 0
 	case !ok || c.who != byRun:
-		return 0, "a " + action + " needs a run's id and key"
+		return 0, "a " + action + " needs a run's id and key", http.StatusForbidden
+	case g.grants.unknown(c.runID):
+		return 0, fmt.Sprintf("the gateway holds no grant for run %d and knows of no end of it", c.runID),
+			http.StatusPreconditionRequired
 	}
 	grant, ok := g.grants.live(c.runID)
 	if !ok {
-		return 0, fmt.Sprintf("run %d has ended or reached its time limit, so its key is refused", c.runID)
+		return 0, fmt.Sprintf("run %d has ended or reached its time limit, so its key is refused", c.runID),
+			http.StatusForbidden
 	}
 	if !strings.EqualFold(grant.Repo, repo) {
-		return 0, fmt.Sprintf("run %d may reach %s alone, not %s", c.runID, grant.Repo, repo)
+		return 0, fmt.Sprintf("run %d may reach %s alone, not %s", c.runID, grant.Repo, repo), http.StatusForbidden
 	}
-	return c.runID, ""
+	return c.runID, "", 0
 }
 
 // splitPath splits /<owner>/<repo>.git/<rest> into "owner/repo" and rest.

@@ -1,0 +1,255 @@
+package gateway_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/gateway"
+)
+
+// restartable is a gateway home folder and a stand-in GitHub, counting the requests reaching it, that gateways are
+// started over.
+type restartable struct {
+	home    string
+	standIn *httptest.Server
+	calls   *atomic.Int64
+}
+
+func newRestartable(t *testing.T) restartable {
+	t.Helper()
+	var calls atomic.Int64
+	standIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(standIn.Close)
+	return restartable{home: t.TempDir(), standIn: standIn, calls: &calls}
+}
+
+// start starts a gateway over the home folder, served over httptest, and answers it and its URL.
+func (r restartable) start(t *testing.T) (*gateway.Server, string) {
+	t.Helper()
+	server, err := r.new()
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := httptest.NewServer(server)
+	t.Cleanup(served.Close)
+	return server, served.URL
+}
+
+func (r restartable) new() (*gateway.Server, error) {
+	return gateway.New(gateway.Tokens{GitHubURL: r.standIn.URL, Main: staticTokenSource("ghp_main_secret")}, nil,
+		gateway.CopiesConfig{
+			Dir: r.home, URL: func(repo string) string { return r.standIn.URL + "/" + repo + ".git" },
+		}, slog.New(slog.DiscardHandler))
+}
+
+func (r restartable) secretFile() string { return filepath.Join(r.home, ".run-key-secret") }
+
+var commentGrant = factory.RunGrant{RunID: grantedRun, Repo: widgets, PR: grantedPR, Tools: []string{"comment_pr"}}
+
+func TestNew_KeepsTheRunAndEngineKeysOfTheGatewayBeforeItOverTheSameHome(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway over a home folder, its run 7's key and its engine's client
+	r := newRestartable(t)
+	before, _ := r.start(t)
+	key := before.Copies().RunAuthorization(grantedRun)
+
+	// When a new gateway starts over the same home folder
+	after, url := r.start(t)
+
+	// Then it makes the same key for run 7, and takes the engine's client of the first one
+	if got := after.Copies().RunAuthorization(grantedRun); got != key {
+		t.Errorf("run 7's key after the restart = %q, want the one before it, %q", got, key)
+	}
+	if err := before.Client(url, nil).GrantRun(t.Context(), commentGrant); err != nil {
+		t.Errorf("GrantRun with the engine's client of the gateway before = %v, want it taken", err)
+	}
+}
+
+func TestGateway_AnswersAnUnknownRunToARunsFirstActionAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 granted at a gateway, and a new gateway over the same home folder
+	r := newRestartable(t)
+	before, beforeURL := r.start(t)
+	if err := before.Client(beforeURL, nil).GrantRun(t.Context(), commentGrant); err != nil {
+		t.Fatal(err)
+	}
+	after, url := r.start(t)
+	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAuthorization(grantedRun))
+
+	// When the run comments on its PR through the new gateway
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway answers that it knows no such run, and GitHub got nothing
+	var unknown *factory.UnknownRunError
+	if !errors.As(err, &unknown) || unknown.RunID != grantedRun {
+		t.Errorf("err = %v, want an *factory.UnknownRunError of run %d", err, grantedRun)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestGateway_AnswersPreconditionRequiredToARunsFetchAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway, and a new one over the same home folder
+	r := newRestartable(t)
+	before, _ := r.start(t)
+	after, _ := r.start(t)
+
+	// When run 7 starts a fetch with its key from before at the new gateway
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://localhost"+gateway.GitPrefix+widgets+".git/info/refs?service=git-upload-pack", nil)
+	req.Header.Set("Authorization", before.Copies().RunAuthorization(grantedRun))
+	rec := httptest.NewRecorder()
+	after.ServeHTTP(rec, req)
+
+	// Then it answers 428, which git reports apart from a refusal, and GitHub got nothing
+	if rec.Code != http.StatusPreconditionRequired {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusPreconditionRequired)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestGateway_RefusesARunWhoseGrantEndedAsNotGrantedRatherThanUnknown(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 granted and then ended at a gateway
+	r := newRestartable(t)
+	server, url := r.start(t)
+	engine := server.Client(url, nil)
+	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.EndRun(t.Context(), grantedRun); err != nil {
+		t.Fatal(err)
+	}
+	run := engine.ForRun(grantedRun, server.Copies().RunAuthorization(grantedRun))
+
+	// When the run comments on its PR
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway refuses it as not granted, not as a run it never heard of
+	var refused *gateway.NotGrantedError
+	var unknown *factory.UnknownRunError
+	if !errors.As(err, &refused) || errors.As(err, &unknown) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError and no *factory.UnknownRunError", err)
+	}
+}
+
+func TestClient_GrantsTheRunAgainAndRetriesOnceOnAnUnknownRun(t *testing.T) {
+	t.Parallel()
+
+	// Given a run's client of a gateway that never heard of run 7, which grants the run again when asked
+	r := newRestartable(t)
+	server, url := r.start(t)
+	engine := server.Client(url, nil)
+	var regrants atomic.Int64
+	run := engine.ForRun(grantedRun, server.Copies().RunAuthorization(grantedRun)).
+		WithRegrant(func(ctx context.Context) error {
+			regrants.Add(1)
+			return engine.GrantRun(ctx, commentGrant)
+		})
+
+	// When the run comments on its PR
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+	// Then the comment reaches GitHub once
+	if err != nil {
+		t.Errorf("CreateComment = %v, want it done", err)
+	}
+	if n := r.calls.Load(); n != 1 {
+		t.Errorf("the stand-in GitHub got %d requests, want 1", n)
+	}
+}
+
+func TestClient_AnswersTheUnknownRunWhenTheRunCannotBeGrantedAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given a run's client of a gateway that never heard of run 7, whose engine no longer has the run
+	r := newRestartable(t)
+	server, url := r.start(t)
+	run := server.Client(url, nil).ForRun(grantedRun, server.Copies().RunAuthorization(grantedRun)).
+		WithRegrant(func(context.Context) error { return errors.New("the run has ended") })
+
+	// When the run comments on its PR
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the answer is the unknown run, and GitHub got nothing
+	var unknown *factory.UnknownRunError
+	if !errors.As(err, &unknown) {
+		t.Errorf("err = %v, want an *factory.UnknownRunError", err)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestNew_WritesTheRunKeySecretReadableByItsOwnerAlone(t *testing.T) {
+	t.Parallel()
+
+	// Given a home folder with no gateway started over it
+	r := newRestartable(t)
+
+	// When a gateway starts over it
+	r.start(t)
+
+	// Then the run-key secret is a file of mode 0600
+	info, err := os.Stat(r.secretFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("mode = %v, want 0600", mode)
+	}
+}
+
+func TestNew_RefusesToStartWithAMalformedRunKeySecret(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		content []byte
+		mode    os.FileMode
+	}{
+		{"of a wrong size", []byte("short"), 0o600},
+		{"readable by others", make([]byte, 32), 0o644},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Given a home folder whose run-key secret is tc.name
+			r := newRestartable(t)
+			if err := os.WriteFile(r.secretFile(), tc.content, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(r.secretFile(), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+
+			// When a gateway starts over it
+			_, err := r.new()
+
+			// Then it refuses, naming the file
+			if err == nil || !strings.Contains(err.Error(), r.secretFile()) {
+				t.Errorf("err = %v, want a refusal naming %s", err, r.secretFile())
+			}
+		})
+	}
+}

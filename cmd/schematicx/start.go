@@ -208,11 +208,12 @@ func identityClients(client *gateway.Client, names []string) map[string]*gateway
 	return clients
 }
 
-// runClients turns a run and its Authorization header into the gateway's clients its tools act with, in its name.
+// runClients turns a run and its Authorization header into the gateway's clients its tools act with, in its name,
+// sending the run's grant again with regrant when the gateway holds none for it.
 func runClients(client *gateway.Client, identities map[string]*gateway.Client,
-) func(runID int64, authorization string) agentrun.RunClients {
-	return func(runID int64, authorization string) agentrun.RunClients {
-		run := client.ForRun(runID, authorization)
+) func(runID int64, authorization string, regrant func(context.Context) error) agentrun.RunClients {
+	return func(runID int64, authorization string, regrant func(context.Context) error) agentrun.RunClients {
+		run := client.ForRun(runID, authorization).WithRegrant(regrant)
 		posters := make(map[string]agentrun.Poster, len(identities))
 		for name := range identities {
 			posters[name] = run.As(name)

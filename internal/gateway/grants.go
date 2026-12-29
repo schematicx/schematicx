@@ -15,6 +15,8 @@ type runGrants struct {
 	mu      sync.Mutex
 	byRun   map[int64]factory.RunGrant
 	reached map[int64]*runReach
+	// ended are the runs whose grant ended since the gateway started and that were not granted again since.
+	ended map[int64]bool
 }
 
 // runReach is what the gateway answered a run that its later actions may name: the PRs it opened or found on its
@@ -29,7 +31,10 @@ func newRunGrants(now func() time.Time) *runGrants {
 	if now == nil {
 		now = time.Now
 	}
-	return &runGrants{now: now, byRun: map[int64]factory.RunGrant{}, reached: map[int64]*runReach{}}
+	return &runGrants{
+		now: now, byRun: map[int64]factory.RunGrant{}, reached: map[int64]*runReach{},
+		ended: map[int64]bool{},
+	}
 }
 
 // grant replaces run grant.RunID's grant with grant, forgetting what the run learnt under the earlier one.
@@ -38,15 +43,26 @@ func (g *runGrants) grant(grant factory.RunGrant) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.byRun[grant.RunID] = grant
+	delete(g.ended, grant.RunID)
 	g.reached[grant.RunID] = &runReach{prs: map[int]bool{}, threads: map[string]bool{}, issues: map[int]bool{}}
 }
 
-// end removes run runID's grant; a run with none is left as it is.
+// end removes run runID's grant and notes that it ended.
 func (g *runGrants) end(runID int64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.byRun, runID)
 	delete(g.reached, runID)
+	g.ended[runID] = true
+}
+
+// unknown reports whether run runID has no grant, ended or not, and no end since the gateway started, as a run granted
+// before the gateway started again.
+func (g *runGrants) unknown(runID int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, granted := g.byRun[runID]
+	return !granted && !g.ended[runID]
 }
 
 // live is run runID's grant, unless it ended or its Until has passed.
