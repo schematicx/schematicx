@@ -31,8 +31,9 @@ git push origin v0.1.0
    jobs and `check` gate as a pull request.
 2. `web` builds the client once; every build below embeds that same `web/dist`.
 3. `snapshot` builds every archive with GoReleaser (`.goreleaser.yaml`) without publishing, and `smoke` unpacks each
-   on a runner of its own system with no Go or Node set up, runs `schematicx version`, makes a home from the minimal
-   example, starts it and fetches the client page from the address it prints (`scripts/release-smoke.sh`).
+   on a runner of its own system with no Go or Node set up, checks that `schematicx version` names a stamped version,
+   makes a home from the minimal example, starts it and fetches the client page from the address it prints
+   (`scripts/release-smoke.sh`).
 4. `release` runs only when all of the above passed. GoReleaser builds the archives again with the tag stamped in, so
    `schematicx version` prints it, and publishes them to a GitHub release with `checksums.txt` and notes from the
    merged pull requests' titles. Then the archives and the checksums file get a build provenance attestation.
@@ -52,9 +53,28 @@ sha256sum -c --ignore-missing checksums.txt   # on macOS: shasum -a 256 -c --ign
 gh attestation verify schematicx_0.1.0_linux_amd64.tar.gz --repo <owner>/<repo>
 ```
 
+## Run a download on macOS
+
+The macOS binaries are not signed or notarized. A browser marks a downloaded archive as quarantined, the unpacked
+`schematicx` inherits the mark, and Gatekeeper then refuses to open it. Remove the mark after unpacking:
+
+```sh
+xattr -d com.apple.quarantine schematicx
+```
+
+Or download with `curl -LO` or `gh release download`, which don't quarantine the file.
+
 ## Going back to an older version
 
 A newer version may migrate the database when it first opens it, and an older version refuses to open a database
 with a migration it doesn't know. So an older version can't use a database a newer one has opened: going back means
-restoring the backup of the database made before the update (see Migrations in [CLAUDE.md](../CLAUDE.md)). Back up
-the home's `schematicx.db` before updating.
+restoring the backup of the database made before the update (see Migrations in [CLAUDE.md](../CLAUDE.md)).
+
+Back up the home's database before updating. It runs in WAL mode, so committed writes can still sit in
+`schematicx.db-wal` next to it, and a copy of `schematicx.db` alone can miss them. Either stop `schematicx start`
+first (Ctrl-C, or `SIGTERM`), then copy `schematicx.db` together with any `schematicx.db-wal` and `schematicx.db-shm`
+beside it; or take a consistent copy, also while it runs, with SQLite's backup command:
+
+```sh
+sqlite3 schematicx.db ".backup schematicx-backup.db"
+```

@@ -36,6 +36,5 @@ changelog:
   use: github-native
 
 release:
-  # A tag with a pre-release part, such as v0.1.0-rc.1, gives a pre-release that is not marked latest.
+  # A tag with a pre-release part, such as v0.1.0-rc.1, gives a pre-release, which GitHub never marks latest.
   prerelease: auto
-  make_latest: auto

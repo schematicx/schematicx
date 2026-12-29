@@ -27,7 +27,14 @@ mkdir "$tmp/unpacked" "$tmp/repo"
 tar -xzf "$archive" -C "$tmp/unpacked"
 bin=$tmp/unpacked/schematicx
 
-"$bin" version
+# A release build is stamped with its version; an unstamped one says it was built from source.
+version_out=$("$bin" version)
+echo "$version_out"
+case $version_out in
+  "schematicx built from source"*) echo "the archive's program is not stamped with a version" >&2; exit 1 ;;
+  "schematicx "*) ;;
+  *) echo "unexpected version output" >&2; exit 1 ;;
+esac
 
 # init takes the working directory as the repo; --yes asks nothing.
 (cd "$tmp/repo" && "$bin" init --yes --example minimal --github "$github" --home "$tmp/sxhome")
