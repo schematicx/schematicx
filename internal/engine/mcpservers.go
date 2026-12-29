@@ -116,6 +116,9 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	tools, err := client.Tools(ctx)
 	if err != nil {
 		r.closeServers(client)
+		if signInErr, ok := errors.AsType[*mcpclient.SignInNeededError](err); ok {
+			return signInReason(signInErr.Server), signInErr.Server
+		}
 		return "Could not list the tools of the station's MCP servers: " + err.Error(), ""
 	}
 	rs := &runServers{client: client, tools: map[string]mcpclient.Tool{}}

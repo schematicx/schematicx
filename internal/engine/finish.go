@@ -51,7 +51,7 @@ type finishBox struct {
 	// signInResume the prompt the held run's session resumes with once signed in.
 	signIn       string
 	signInResume string
-	done   chan struct{}
+	done         chan struct{}
 	// body is the work item's issue body, where fetch_design finds the design files to fetch.
 	body string
 	// issue and title are the work item's issue number and title, which open_pr's PR closes and is titled.

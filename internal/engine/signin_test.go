@@ -28,11 +28,13 @@ import (
 const signInToken = "signed-in-access-token"
 
 // signInServer is the test MCP server reached by URL that takes only signInToken, and refuses tools/call too once
-// refuseCalls is set.
+// refuseCalls is set, and every tools/list after the first once refuseLaterLists is.
 type signInServer struct {
-	record      string
-	mu          sync.Mutex
-	refuseCalls bool
+	record           string
+	mu               sync.Mutex
+	refuseCalls      bool
+	refuseLaterLists bool
+	lists            int
 }
 
 func (s *signInServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +45,10 @@ func (s *signInServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	refuse := s.refuseCalls && msg.Method == "tools/call"
+	if msg.Method == "tools/list" {
+		s.lists++
+		refuse = refuse || s.refuseLaterLists && s.lists > 1
+	}
 	s.mu.Unlock()
 	if refuse || r.Header.Get("Authorization") != "Bearer "+signInToken {
 		http.Error(w, "sign in", http.StatusUnauthorized)
@@ -527,5 +533,30 @@ esac`)
 	runs := runsOfG1(t, f.fixture)
 	if len(runs) != 2 || runs[1].Station != "review" || runs[1].Status != factory.RunDone {
 		t.Errorf("runs = %+v, want build and a done review", runs)
+	}
+}
+
+func TestRunOnce_HoldsTheWorkItemForASignInWhenTheServerRefusesTheAccessAfterConnecting(t *testing.T) {
+	t.Parallel()
+
+	// Given sentry's access stored, which the server takes for its first tools/list and refuses after it, which
+	// cannot be renewed, and a claude that counts its calls
+	f := newSignInFixture(t)
+	f.access.store("sentry")
+	f.server.mu.Lock()
+	f.server.refuseLaterLists = true
+	f.server.mu.Unlock()
+	calls := claudeCalls(t, f.engine)
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the run is queued, G-1 waits for a sign-in to sentry, and claude never ran
+	wantRun(t, f.fixture, factory.RunQueued)
+	if diff := cmp.Diff([]string{"G-1 sentry"}, signInWaits(t, f.store)); diff != "" {
+		t.Errorf("sign-in waits (-want +got):\n%s", diff)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
 	}
 }
