@@ -1408,7 +1408,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
 		keepsWork := false
 		if start.spawn != nil && writesCode(station) {
-			answer, err := r.act(storeCtx, ref, runID, runner.ActionRequest{
+			// Asked under ctx, so a shutdown, after which no runner takes it, never waits for its answer: a failure keeps
+			// the work.
+			answer, err := r.act(ctx, ref, runID, runner.ActionRequest{
 				Kind: runner.ActionHasChanges, Ref: ref, SpawnRunID: spawnRunID,
 			})
 			keepsWork = answer.Bool || failed(answer, err) != nil

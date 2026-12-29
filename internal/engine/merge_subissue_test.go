@@ -759,3 +759,38 @@ func TestMergeSubissue_RemovesTheSpawnsWorktreeAtALaterTryWithoutMergingAgainWhe
 		t.Errorf("merges on %s = %v, want one", branch, merges)
 	}
 }
+
+func TestRunOnce_EndsPromptlyWhenTheEngineStopsDuringAWritingSpawnWhoseRunnerNoLongerAnswers(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issue #8, actions answered within 2 minutes, a runner that answers no check of a
+	// worktree for changes, as one that stopped taking actions, and an implement agent that signals once it runs
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	f.engine.ActionLimit = 2 * time.Minute
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionHasChanges }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	if out, err := exec.CommandContext(t.Context(), "mkfifo", started).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v\n%s", err, out)
+	}
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt\necho go > '"+started+"'\nsleep 60")
+
+	// When the engine runs once and is stopped once the implement agent runs
+	ctx, cancel := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	if _, err := os.ReadFile(started); err != nil {
+		t.Fatalf("read %s: %v", started, err)
+	}
+	cancel()
+
+	// Then the run ends within 30 s
+	select {
+	case <-ran:
+	case <-time.After(30 * time.Second):
+		t.Fatal("RunOnce did not end within 30 s of the stop")
+	}
+}
