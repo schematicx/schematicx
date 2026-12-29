@@ -272,12 +272,75 @@ function straight(pts: Pt[]): Pt[] {
   });
 }
 
-/** The route with each straight run that passes behind a card in `others` jogging around it; `rects` are all the cards. */
+const BEND_COST = 40;
+
+/**
+ * The shortest path with few bends from `start` to `end` over the lines DETOUR off each card's sides, leaving `start` towards
+ * `exit` and reaching `end` towards `entry` (unit steps), so it keeps the line's own ends; null when no path keeps clear.
+ */
+function searchAround(start: Pt, end: Pt, exit: Pt, entry: Pt, rects: Rect[]): Pt[] | null {
+  const s = { x: start.x + exit.x * DETOUR, y: start.y + exit.y * DETOUR };
+  const e = { x: end.x - entry.x * DETOUR, y: end.y - entry.y * DETOUR };
+  const inside = (p: Pt) => rects.some((n) => p.x > n.x && p.x < n.x + n.w && p.y > n.y && p.y < n.y + n.h);
+  if (inside(s) || inside(e)) return null;
+  const axis = (v: (p: Pt) => number, lo: (n: Rect) => number, size: (n: Rect) => number) =>
+    [...new Set([v(s), v(e), ...rects.flatMap((n) => [lo(n) - DETOUR, lo(n) + size(n) + DETOUR])])].sort((m, k) => m - k);
+  const xs = axis((p) => p.x, (n) => n.x, (n) => n.w);
+  const ys = axis((p) => p.y, (n) => n.y, (n) => n.h);
+  const steps: Pt[] = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+  const dirOf = (d: Pt) => steps.findIndex((t) => t.x === d.x && t.y === d.y);
+  const key = (i: number, j: number, d: number) => (i * ys.length + j) * 4 + d;
+  const cost = new Map<number, number>();
+  const prev = new Map<number, number>();
+  const open: { i: number; j: number; d: number; c: number }[] = [{ i: xs.indexOf(s.x), j: ys.indexOf(s.y), d: dirOf(exit), c: 0 }];
+  cost.set(key(open[0]!.i, open[0]!.j, open[0]!.d), 0);
+  const goal = { i: xs.indexOf(e.x), j: ys.indexOf(e.y) };
+  let best: { k: number; c: number } | null = null;
+  while (open.length > 0) {
+    open.sort((m, k) => k.c - m.c);
+    const at = open.pop()!;
+    const k0 = key(at.i, at.j, at.d);
+    if (at.c > cost.get(k0)! || (best && at.c >= best.c)) continue;
+    if (at.i === goal.i && at.j === goal.j) {
+      const c = at.c + (at.d === dirOf(entry) ? 0 : BEND_COST);
+      if (!best || c < best.c) best = { k: k0, c };
+    }
+    const p = { x: xs[at.i]!, y: ys[at.j]! };
+    for (const [d, t] of steps.entries()) {
+      const i = at.i + t.x;
+      const j = at.j + t.y;
+      if (i < 0 || j < 0 || i >= xs.length || j >= ys.length) continue;
+      const q = { x: xs[i]!, y: ys[j]! };
+      if (rects.some((n) => crossesRect(p, q, n))) continue;
+      const c = at.c + Math.abs(q.x - p.x) + Math.abs(q.y - p.y) + (d === at.d ? 0 : BEND_COST);
+      const k = key(i, j, d);
+      if (c >= (cost.get(k) ?? Infinity)) continue;
+      cost.set(k, c);
+      prev.set(k, k0);
+      open.push({ i, j, d, c });
+    }
+  }
+  if (!best) return null;
+  const path: Pt[] = [];
+  for (let k: number | undefined = best.k; k !== undefined; k = prev.get(k)) {
+    const cell = Math.floor(k / 4);
+    path.unshift({ x: xs[Math.floor(cell / ys.length)]!, y: ys[cell % ys.length]! });
+  }
+  return straight([start, ...path, end]);
+}
+
+const unit = (p: Pt, q: Pt): Pt => ({ x: Math.sign(q.x - p.x), y: Math.sign(q.y - p.y) });
+
+/**
+ * The route with each straight run that passes behind a card in `others` jogging around it; `rects` are all the cards. When a
+ * jog would still cross a card, the line between its first and last runs is searched again around every card.
+ */
 function clearOf(r: Route, others: Rect[], rects: Rect[]): Route {
   const pts = straight(pointsOf(r.d));
   const blocked = (p: Pt, q: Pt) => others.filter((n) => crossesRect(p, q, n));
-  if (!pts.slice(1).some((q, i) => blocked(pts[i]!, q).length > 0)) return r;
-  const out: Pt[] = [pts[0]!];
+  const crosses = (line: Pt[]) => line.slice(1).some((q, i) => blocked(line[i]!, q).length > 0);
+  if (!crosses(pts)) return r;
+  let out: Pt[] = [pts[0]!];
   for (const [i, q] of pts.slice(1).entries()) {
     const p = pts[i]!;
     const blockers = blocked(p, q);
@@ -285,13 +348,20 @@ function clearOf(r: Route, others: Rect[], rects: Rect[]): Route {
     else if (blockers.length > 0 && p.y === q.y) out.push(...aroundVertical(swap(p), swap(q), blockers.map(swapRect), rects.map(swapRect)).map(swap));
     out.push(q);
   }
-  const hidden = rects.some((n) => r.labelX > n.x && r.labelX < n.x + n.w && r.labelY > n.y && r.labelY < n.y + n.h);
+  out = straight(out);
+  if (crosses(out)) {
+    const searched = searchAround(pts[0]!, pts.at(-1)!, unit(pts[0]!, pts[1]!), unit(pts.at(-2)!, pts.at(-1)!), rects);
+    if (searched && !crosses(searched)) out = searched;
+  }
   const runs = out.slice(1).map((q, i) => ({ p: out[i]!, q, len: Math.abs(q.x - out[i]!.x) + Math.abs(q.y - out[i]!.y) }));
+  const hidden = rects.some((n) => r.labelX > n.x && r.labelX < n.x + n.w && r.labelY > n.y && r.labelY < n.y + n.h);
+  const onLine = runs.some(({ p, q }) => r.labelX >= Math.min(p.x, q.x) && r.labelX <= Math.max(p.x, q.x) && r.labelY >= Math.min(p.y, q.y) && r.labelY <= Math.max(p.y, q.y));
+  const moveLabel = hidden || !onLine;
   const longest = runs.reduce((m, k) => (k.len > m.len ? k : m));
   return {
     d: `M${out.map((p) => `${p.x},${p.y}`).join(" L")}`,
-    labelX: hidden ? Math.round((longest.p.x + longest.q.x) / 2) : r.labelX,
-    labelY: hidden ? Math.round((longest.p.y + longest.q.y) / 2) : r.labelY,
+    labelX: moveLabel ? Math.round((longest.p.x + longest.q.x) / 2) : r.labelX,
+    labelY: moveLabel ? Math.round((longest.p.y + longest.q.y) / 2) : r.labelY,
   };
 }
 
@@ -319,7 +389,8 @@ function plainRoute(from: string, to: string, ctx: ArrowContext): Route {
 
 /**
  * The map of a graph. With `live`, an edge that the live graph also has keeps the path the live layout gives it, while both its cards stay where they are live, and
- * any other edge between two cards gets an elbow path, so editing never reroutes the lines that already exist.
+ * any other edge between two cards gets an elbow path, so editing never reroutes the lines that already exist. The one exception is a line without a saved shape
+ * that a card it doesn't join now covers: it detours around that card.
  */
 export function stationMap(stations: StationInfo[], edges: StationEdge[], final: FinalStation, live?: LiveGraph, layout?: FactoryLayout): StationMap {
   const liveMap = live ? stationMap(live.stations, live.edges, live.final) : null;

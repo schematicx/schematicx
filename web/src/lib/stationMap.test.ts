@@ -373,6 +373,20 @@ describe("stationMap", () => {
       expect(crossed(map)).toEqual([]);
     });
 
+    it("Given fix saved just under build, over the bend of merge's line back to build When the core graph is laid out Then that line still enters build's bottom and crosses no other card", () => {
+      // Given
+      const layout: FactoryLayout = { pos: { fix: [720, 300] }, lines: {} };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      const build = card(map, "build");
+      const [before, last] = points(map.arrows.find((a) => a.from === "merge" && a.to === "build")!.d).slice(-2);
+      expect({ x: before!.x === last!.x, up: before!.y > last!.y, y: last!.y }).toEqual({ x: true, up: true, y: build.y + CARD_H });
+      expect(crossed(map)).toEqual([]);
+    });
+
     it("Given a three-row chain whose last station returns to the first When laid out Then the return line does not cross the card between them", () => {
       // Given
       const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
