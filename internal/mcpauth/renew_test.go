@@ -1,6 +1,7 @@
 package mcpauth_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,5 +129,25 @@ func TestRenew_FailsWithoutATokenWhenTheRefreshTokenIsRefused(t *testing.T) {
 	}
 	if stored, err := store.Load("notes"); err != nil || stored.RefreshToken != old.RefreshToken {
 		t.Errorf("stored access changed or unreadable: %v", err)
+	}
+}
+
+func TestToken_GivesNoTokenAfterARefusedRenewalUntilASignIn(t *testing.T) {
+	// Given stored access whose renewal the token endpoint refused
+	server := mcpauthtest.New(t, mcpauthtest.Options{})
+	store, _, old := signedIn(t, server)
+	server.Expire()
+	server.RefuseRefresh()
+	source := store.Source("notes", server.MCPURL)
+	if _, err := source.Renew(t.Context(), old.AccessToken); err == nil {
+		t.Fatal("renew succeeded, want it refused")
+	}
+
+	// When reading its token
+	token, err := source.Token(t.Context())
+
+	// Then no token is given, and the error is one only a sign-in ends
+	if token != "" || !errors.Is(err, mcpauth.ErrRenewalRefused) {
+		t.Errorf("token given %v, err %v; want no token and ErrRenewalRefused", token != "", err)
 	}
 }

@@ -29,6 +29,9 @@ type Access struct {
 	ServerURL string `json:"server_url"`
 	// RedirectURI is the address ClientID was registered to send the browser back to.
 	RedirectURI string `json:"redirect_uri,omitempty"`
+	// Refused is set once the token endpoint refused to renew the access: no server is given its token again, so
+	// only a sign-in, which replaces it, ends the refusal, though a server may still take the token for some requests.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // String names the client only, so printing access in a log or an error shows no secret.
@@ -190,11 +193,16 @@ func (s Store) Source(server, url string) Source {
 	}
 }
 
-// Token is the server's stored access token, renewed first when it is past its expiry.
+// Token is the server's stored access token, renewed first when it is past its expiry, and none once its renewal was
+// refused.
 func (s Source) Token(ctx context.Context) (string, error) {
 	a, err := s.store.LoadFor(s.server, s.url)
 	if err != nil {
 		return "", err
+	}
+	if a.Refused {
+		return "", fmt.Errorf("mcp server %s: %w; run `schematicx mcp connect %s`", s.server, ErrRenewalRefused,
+			s.server)
 	}
 	if a.AccessToken == "" {
 		return "", fmt.Errorf("mcp server %s: the stored access has no token", s.server)
@@ -207,7 +215,8 @@ func (s Source) Token(ctx context.Context) (string, error) {
 
 // Renew swaps the stored refresh token for new access at the token endpoint and stores it, when the stored access is
 // still refused, the token the server refused, or is past its expiry. Otherwise another renewal, maybe of another
-// process, came first, and its access is given. One renewal or save of a server's access runs at a time.
+// process, came first, and its access is given. A renewal the token endpoint refuses marks the stored access Refused.
+// One renewal or save of a server's access runs at a time.
 func (s Source) Renew(ctx context.Context, refused string) (string, error) {
 	var token string
 	err := s.store.locked(s.server, func() error {
@@ -215,11 +224,18 @@ func (s Source) Renew(ctx context.Context, refused string) (string, error) {
 		if err != nil {
 			return err
 		}
+		if a.Refused {
+			return fmt.Errorf("mcp server %s: renew its access: %w", s.server, ErrRenewalRefused)
+		}
 		if a.AccessToken != "" && a.AccessToken != refused && !a.expired(time.Now()) {
 			token = a.AccessToken
 			return nil
 		}
 		renewed, err := s.refresh(ctx, a)
+		if errors.Is(err, ErrRenewalRefused) {
+			a.Refused = true
+			err = errors.Join(err, s.store.save(s.server, a))
+		}
 		if err != nil {
 			return fmt.Errorf("mcp server %s: renew its access: %w", s.server, err)
 		}
