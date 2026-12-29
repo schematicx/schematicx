@@ -283,7 +283,7 @@ WHERE id = sqlc.arg(id) AND status = 'running';
 -- name: HoldWorkItemForSignIn :execrows
 UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_server = sqlc.arg(wait_server), wait_next = '',
     wait_outcome = '', wait_run_id = sqlc.arg(run_id), held_at = sqlc.arg(held_at), review_head = NULL
-WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND wait_for = '';
 
 -- name: QueueResumeOfRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head,
