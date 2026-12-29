@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -370,5 +371,28 @@ func TestAct_AnswersAnUnknownOutcomeWhenTheCallersDeadlineEndsAfterARunnerTookAC
 	// Then its outcome is unknown
 	if !errors.Is(err, engine.ErrOutcomeUnknown) {
 		t.Errorf("act = %v, want %v", err, engine.ErrOutcomeUnknown)
+	}
+}
+
+func TestAct_StoresASaveDesignFileRequestWithoutTheFilesContent(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner of one place, with actions answered within a minute
+	f, _, runID := actFixture(t, time.Minute, nil)
+
+	// When a design file is saved
+	content := []byte("a design file of its own content")
+	_, _ = f.engine.Act(t.Context(), "G-1", runID, runner.ActionRequest{
+		Kind: runner.ActionSaveDesignFile, Ref: "G-1", Name: "app.html", Content: content,
+	})
+
+	// Then the stored request holds no content
+	jobs, err := f.store.JobsOfRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored runner.ActionRequest
+	if len(jobs) != 1 || json.Unmarshal(jobs[0].Request, &stored) != nil || stored.Content != nil {
+		t.Errorf("jobs = %+v, want one whose request holds no content", jobs)
 	}
 }

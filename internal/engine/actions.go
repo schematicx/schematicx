@@ -265,8 +265,10 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 	runner.ActionAnswer, bool, error,
 ) {
 	stored := req
-	// The run's key for origin is handed to the runner from memory and never stored.
+	// The runner is handed the request from memory, so the run's key for origin is never stored, nor is a design
+	// file's content, which would grow the database by up to its size limit each time.
 	stored.HandOver.Authorization = ""
+	stored.Content = nil
 	request, err := json.Marshal(stored)
 	if err != nil {
 		return runner.ActionAnswer{}, false, fmt.Errorf("encode the action: %w", err)
@@ -384,7 +386,10 @@ func (r *Engine) AnswerAction(ctx context.Context, holder string, jobID int64, a
 	if w == nil {
 		return fmt.Errorf("answer action %d: %w: no one waits on the action", jobID, factory.ErrJobRefused)
 	}
-	encoded, err := json.Marshal(answer)
+	stored := answer
+	// The caller is handed the answer from memory; a whole diff kept for good would only grow the database.
+	stored.Bytes = nil
+	encoded, err := json.Marshal(stored)
 	if err != nil {
 		return fmt.Errorf("encode the answer of action %d: %w", jobID, err)
 	}
