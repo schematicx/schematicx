@@ -16,9 +16,10 @@ repositories and your network.
 [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) runs an agent in a small virtual machine of its own, with
 its own disk, and lets it reach only the hosts its network policy allows. Its command is `sbx`. The kit in
 [sandbox/kit](../sandbox/kit/kit.yaml) sets up such a sandbox for Schematicx: it installs the system packages, Node.js
-and Go, builds Schematicx from source into `~/.local/bin`, installs Codex beside Claude Code, opens the network to
-GitHub, the package servers and the providers, and relays a port so the page can be reached from your machine. The kit
-installs in about 75 seconds.
+and Go, builds Schematicx from source into `~/.local/bin`, installs Codex beside Claude Code, and relays a port so
+the page can be reached from your machine. Its network policy has two lists: while the kit installs, it opens GitHub and
+the Debian, Go, Node.js and npm package servers; once installed, it opens only GitHub and the providers, so the package
+servers are closed to the agents. The kit installs in about 75 seconds.
 
 You need `sbx` installed and signed in, a GitHub key that can work on your repository, and a Claude account for the
 agents. A ChatGPT account is optional: Codex runs read-only, and only for stations whose definition names
@@ -60,7 +61,8 @@ loopback address on that port, so a different published port, such as `-p 127.0.
 Inside the sandbox, the kit relays port 17243, which the sandbox publishes, to Schematicx on `127.0.0.1:7243`.
 
 The kit installs only what Schematicx needs. The tools a project's tests need, such as a JDK or Python packages, can go
-in a kit of your own, added with a second `--kit` in step 1:
+in a kit of your own, added with a second `--kit` in step 1. When the tests fetch packages as they run, such as
+`npm ci` or `go mod download`, that kit must allow the registries they need under `runtime`, not only under `install`:
 
 ```sh
 DOCKER_SANDBOXES_ROOT_SIZE=50g sbx create --name schematicx -m 8g -p 127.0.0.1:7243:17243 \
