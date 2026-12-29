@@ -44,8 +44,10 @@ type fakeJobs struct {
 	end     *runner.TurnEnd
 	refused []int64
 	// announced are the announcements, as holder:places; takenAfter those made before the first take.
-	announced  []string
-	takenAfter []string
+	announced []string
+	// unavailable is the Unavailable of each announcement.
+	unavailable []map[string]string
+	takenAfter  []string
 	// givenActions counts the actions handed out; answers are the answers stored, by job id, and answered gets a
 	// value as each arrives.
 	givenActions int
@@ -83,10 +85,11 @@ func (f *fakeJobs) AnswerAction(_ context.Context, _ string, jobID int64, answer
 	return nil
 }
 
-func (f *fakeJobs) Announce(_ context.Context, holder string, places int) error {
+func (f *fakeJobs) Announce(_ context.Context, holder string, a runner.Announcement) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.announced = append(f.announced, fmt.Sprintf("%s:%d", holder, places))
+	f.announced = append(f.announced, fmt.Sprintf("%s:%d", holder, a.Places))
+	f.unavailable = append(f.unavailable, a.Unavailable)
 	return nil
 }
 
@@ -180,6 +183,30 @@ func TestLocal_AnnouncesItsHolderAndPlacesBeforeItTakesAJob(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"laptop:3"}, jobs.announced); diff != "" {
 		t.Errorf("announced (-want +got):\n%s", diff)
+	}
+}
+
+func TestLocal_AnnouncesWhyAProvidersProgramCannotBeStarted(t *testing.T) {
+	// Given a local runner whose claude is a program that exists and whose codex names none
+	claude, _ := fakeProgram(t, "")
+	missing := filepath.Join(t.TempDir(), "codex")
+	jobs := &fakeJobs{given: true}
+	local := &runner.Local{Jobs: jobs, Work: &runner.Work{Home: t.TempDir(), ClaudeCommand: claude, CodexCommand: missing}}
+
+	// When the local runner runs until Jobs have no job for it
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then its announcement names codex alone as unavailable, with why it cannot be started
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if len(jobs.unavailable) != 1 {
+		t.Fatalf("announcements = %d, want 1", len(jobs.unavailable))
+	}
+	got := jobs.unavailable[0]
+	if _, ok := got["claude"]; ok || len(got) != 1 || !strings.HasPrefix(got["codex"], "cannot start codex: ") {
+		t.Errorf("unavailable = %q, want codex alone, starting %q", got, "cannot start codex: ")
 	}
 }
 

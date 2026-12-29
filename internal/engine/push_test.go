@@ -79,7 +79,7 @@ func TestPushBranch_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *test
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	bare := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now,
 		Pulls: f.engine.Pulls,
 	}
@@ -119,7 +119,7 @@ func TestOpenPR_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	bare := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now,
 		Pulls: f.engine.Pulls,
 	}

@@ -233,7 +233,47 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 	}
 }
 
-func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
+func TestRecover_LetsARetryGoOnFromTheUnrecordedBranchOnceARunnerIsAnnouncedAfterIt(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running whose worktree committed on the branch before the branch was recorded, no
+	// runner announced, and a claude that notes the commit it starts on
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	startRunningRun(t, f)
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
+	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "stopped run")
+	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
+	seen := filepath.Join(t.TempDir(), "seen")
+	fakeClaudeScript(t, f.engine, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the engine recovers, a runner is announced, G-1 is retried and the engine runs once
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	runJobs(t, f.engine, config.DefaultMaxWorking)
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retry started on the stopped run's commit and ended done
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("read the commit the retry saw: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != stopped {
+		t.Errorf("retry started on %s, want the stopped run's commit %s", got, stopped)
+	}
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Errorf("retry run = %+v, want done", d.Run)
+	}
+}
+
+func TestRecover_KeepsTheWorktreeAndOwesItsRemovalWhenRecordingTheBranchFails(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 with a run left running whose worktree is on its branch, and a store that fails to record branches
@@ -244,21 +284,26 @@ func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
 	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 
-	// When the engine recovers
-	err := f.engine.Recover(t.Context())
+	// When the engine recovers and runs once
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
 
-	// Then Recover fails and the run is still running with no failed entry
-	if err == nil {
-		t.Fatal("Recover = nil, want an error")
+	// Then the worktree is still there, and its removal is owed with the failure
+	if _, err := os.Stat(worktree); err != nil {
+		t.Errorf("worktree: %v, want it kept", err)
 	}
-	d := detail(t, f.store)
-	if d.Run.Status != factory.RunRunning {
-		t.Errorf("run = %+v, want running", d.Run)
-	}
-	for _, e := range d.Entries {
-		if e.Kind == factory.KindFailed {
-			t.Errorf("entries hold a failed entry %+v, want none", e)
+	var owed []string
+	for _, c := range cleanupsLeft(t, f) {
+		if c.Kind == factory.CleanupRemove {
+			owed = append(owed, c.LastError)
 		}
+	}
+	if len(owed) != 1 || !strings.Contains(owed[0], "disk full") {
+		t.Errorf("owed removals' errors = %q, want one with %q", owed, "disk full")
 	}
 }
 
@@ -299,7 +344,7 @@ func restartedEngineWithPlaces(t *testing.T, f fixture, places int) *engine.Engi
 	t.Helper()
 	eng := &engine.Engine{
 		Remote:     f.engine.Remote,
-		Work:       f.engine.Work,
+		Repos:      f.engine.Repos,
 		Store:      f.store,
 		Definition: f.engine.Definition,
 		Logger:     f.engine.Logger,

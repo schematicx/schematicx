@@ -53,22 +53,23 @@ linters:
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the engine.
             - pkg: github.com/schematicx/schematicx/internal/workitem
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the engine.
-        # In the engine, git, processes and the agents' programs are internal/runner's, reached through engine.Work,
-        # which runner.Work implements. Tests are left out: they build git fixtures and fake binaries with os/exec, and
-        # serve internal/gateway as engine.Remote with local stand-ins for GitHub.
+        # In the engine, git, processes and the agents' programs are internal/runner's, reached only through actions
+        # and turns given to runners as jobs; forbidigo keeps runner.Work and its parts out too. Tests are left out:
+        # they build git fixtures and fake binaries with os/exec, and serve internal/gateway as engine.Remote with
+        # local stand-ins for GitHub.
         engine:
           files:
             - "**/internal/engine/*.go"
             - "!$test"
           deny:
             - pkg: github.com/schematicx/schematicx/internal/agentcli
-              desc: internal/runner starts the agents' programs; internal/engine asks it through engine.Work.
+              desc: internal/runner starts the agents' programs; internal/engine asks it through actions and jobs.
             - pkg: github.com/schematicx/schematicx/internal/process
-              desc: internal/runner owns processes; internal/engine asks it through engine.Work.
+              desc: internal/runner owns processes; internal/engine asks it through actions and jobs.
             - pkg: github.com/schematicx/schematicx/internal/worktree
-              desc: internal/runner runs git in clones and worktrees; internal/engine asks it through engine.Work.
+              desc: internal/runner runs git in clones and worktrees; internal/engine asks it through actions and jobs.
             - pkg: os/exec
-              desc: internal/runner starts every program; internal/engine asks it through engine.Work.
+              desc: internal/runner starts every program; internal/engine asks it through actions and jobs.
             - pkg: github.com/schematicx/schematicx/internal/gitremote
               desc: internal/engine reaches origin only through engine.Remote, which cmd/schematicx sets to the gateway.
             - pkg: github.com/schematicx/schematicx/internal/mcpauth
@@ -204,6 +205,10 @@ linters:
           pkg: ^github\.com/schematicx/schematicx/internal/github$
           # analyze-types also matches fields named like these, such as IssueTracker's Client: use NewIssueTracker.
           msg: only internal/gateway reads GitHub tokens; name an identity with gateway.Client.As instead.
+        # Limited by the exclusions below to internal/engine's non-test files.
+        - pattern: ^runner\.(Work|Local|Folders|Agents)\b
+          pkg: ^github\.com/schematicx/schematicx/internal/runner$
+          msg: internal/engine reaches a runner only through engine actions (Engine.act) and turn jobs, never runner.Work.
     errcheck:
       # A failed write to stdout or stderr leaves nowhere to report it.
       exclude-functions:
@@ -234,6 +239,13 @@ linters:
       - path: _test\.go$
         linters: [forbidigo]
         text: only internal/gateway reads GitHub tokens
+      # The runner ban applies only to internal/engine's non-test files.
+      - path-except: ^internal/engine/[^/]+\.go$
+        linters: [forbidigo]
+        text: internal/engine reaches a runner only
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: internal/engine reaches a runner only
       # Tests write fixtures under t.TempDir(), start git and fake binaries themselves, and hold test-only secrets.
       - path: _test\.go$
         linters: [gosec]

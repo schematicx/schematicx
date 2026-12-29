@@ -311,9 +311,8 @@ const RestartReason = "stopped by a restart"
 type Engine struct {
 	Store      Store
 	Definition *definition.Holder
-	// Work prepares the runs' folders, acts in them and runs the agents' turns there; its Repos are the repos runs
-	// may work on.
-	Work Work
+	// Repos are the owner/repo names of the repos runs may work on, in the config's order.
+	Repos []string
 	// Interval is the time between looks for work; zero means DefaultInterval.
 	Interval time.Duration
 	Logger   *slog.Logger
@@ -914,9 +913,7 @@ func (r *Engine) Recover(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
-			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
-		}
+		r.cleanups.claimBefore(rr.ID)
 		if err := r.cleanUp(ctx, factory.Cleanup{
 			Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID,
 		}); err != nil {
@@ -939,15 +936,6 @@ func (r *Engine) Recover(ctx context.Context) error {
 		return fmt.Errorf("recover clean-ups: %w", err)
 	}
 	return nil
-}
-
-// claimBranch records the work item ref's branch as made when its leftover worktree has a branch with ref's prefix
-// checked out: a run stopped between making the branch and recording it would otherwise leave every retry refusing it.
-func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) error {
-	if !r.Work.OnBranchWithPrefix(ctx, ref, factory.BranchPrefix(ref)) {
-		return nil
-	}
-	return r.Store.MarkBranchMade(ctx, runID)
 }
 
 func (r *Engine) workingCount() int {
@@ -1360,7 +1348,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if _, ok := r.repo(w.Repo); !ok {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
-	if reason := r.Work.Unavailable(provider); reason != "" {
+	if reason := r.unavailable(runID, provider); reason != "" {
 		return reason, nil, nil
 	}
 	ref := w.Ref()
@@ -1577,6 +1565,13 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	log *slog.Logger,
 ) (string, error) {
 	storeCtx := context.WithoutCancel(ctx)
+	// A recovered run's clean-up may record the branch as made (claimBranch) before it removes the worktree.
+	if err := r.cleanups.waitRef(runCtx, w.Ref()); err != nil {
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil
+		}
+		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
+	}
 	branchMade, err := r.Store.BranchMade(storeCtx, runID)
 	if err != nil {
 		return "", err

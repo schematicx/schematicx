@@ -183,7 +183,7 @@ func TestUsage_ListsAMeasuredPRWithItsChangedLinesAndWeightedTokensPerStation(t 
 	// and measured there
 	f := newServerWith(t, usageSettings)
 	insertBuiltAndReviewed(t, f)
-	workOf(t, f.engine).Clones = []runner.Clone{{Repo: "acme/widgets", URL: squashMergedOrigin(t)}}
+	serveRepos(t, f.engine, runner.Clone{Repo: "acme/widgets", URL: squashMergedOrigin(t)})
 	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 12); err != nil {
 		t.Fatalf("measure #12: %v", err)
 	}

@@ -426,7 +426,7 @@ fi`)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work, Tickets: tracker,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Tickets: tracker,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now,
 		Remote: f.engine.Remote,
 	}

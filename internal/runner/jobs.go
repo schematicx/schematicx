@@ -12,8 +12,8 @@ import (
 // last carrying the turn's end. The answers to extensions and reports carry the job's stop once the turn is to end. It
 // also hands out actions in the runner's folders as jobs, each answered once.
 type Jobs interface {
-	// Announce tells that holder takes jobs, for at most places runs at once; a later announcement replaces the places.
-	Announce(ctx context.Context, holder string, places int) error
+	// Announce tells that holder takes jobs as its announcement says; a later announcement replaces the earlier one.
+	Announce(ctx context.Context, holder string, a Announcement) error
 	// TakeJob gives holder a job no runner took, waiting for one until ctx ends: its id and its turn's request, or
 	// false when ctx ended first.
 	TakeJob(ctx context.Context, holder string) (jobID int64, req TurnRequest, ok bool, err error)
@@ -32,6 +32,14 @@ type Jobs interface {
 	// AnswerAction stores answer as the answer of the action jobID that holder took and ends it; an answer from
 	// another holder, or to an action that has ended or whose deadline passed, is refused.
 	AnswerAction(ctx context.Context, holder string, jobID int64, answer ActionAnswer) error
+}
+
+// Announcement is what a runner tells of itself when it starts taking jobs.
+type Announcement struct {
+	// Places is how many runs it works for at once.
+	Places int
+	// Unavailable is, by provider, why that provider's program cannot be found; a provider not in it can be started.
+	Unavailable map[string]string
 }
 
 // TurnStop is why the turn of a held job is to end. Its runner ends the turn's program and still sends its last
@@ -97,7 +105,7 @@ func (l *Local) Run(ctx context.Context) error {
 	if places <= 0 {
 		places = 1
 	}
-	if err := l.Jobs.Announce(ctx, l.holder(), places); err != nil {
+	if err := l.Jobs.Announce(ctx, l.holder(), l.Work.Announcement(places)); err != nil {
 		return fmt.Errorf("announce runner %s: %w", l.holder(), err)
 	}
 	var turns sync.WaitGroup

@@ -120,7 +120,7 @@ func (r *Engine) MeasurePullRequest(ctx context.Context, repo string, number int
 // squash commit reached the default branch. Failures are logged and swallowed per repo and per PR. Recreates
 // PullRequestSizes.backfill of the old engine at 723c29a5, sizes only.
 func (r *Engine) MeasureUnmeasured(ctx context.Context) {
-	unmeasured, err := r.Store.UnmeasuredPullRequests(ctx, r.repos())
+	unmeasured, err := r.Store.UnmeasuredPullRequests(ctx, r.Repos)
 	if err != nil {
 		if ctx.Err() == nil {
 			r.Logger.Error("list unmeasured pull requests", "err", err)
