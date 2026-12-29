@@ -577,6 +577,33 @@ func TestListWorkItems_ShowsAWorkItemHeldForASignInAsWaitingOnTheSignInOfItsServ
 	}
 }
 
+func TestListWorkItems_GivesNoWaitingPRForASignInHoldOfAWorkItemWithAPR(t *testing.T) {
+	t.Parallel()
+
+	// Given a session and G-1 with PR #12 whose run at implement is held until a sign-in to the MCP server sentry
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+		t.Fatalf("set PR: %v", err)
+	}
+	event := entry(t, factory.KindEvent, factory.EventData{Event: factory.EventSignInNeeded, Server: "sentry"}, start)
+	if _, _, err := f.store.HoldRunForSignIn(t.Context(), runID, event, "sentry", "", start); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 waits on the sign-in with no waitingPr
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	items := decodeWorkItems(t, body).Items
+	if len(items) != 1 || items[0].WaitingOn != "sign_in" || items[0].WaitingPR != 0 {
+		t.Errorf("items = %+v, want G-1 waiting on sign_in with no waitingPr", items)
+	}
+}
+
 func TestGetWorkItem_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *testing.T) {
 	t.Parallel()
 

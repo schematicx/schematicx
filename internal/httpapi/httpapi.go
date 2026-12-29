@@ -379,8 +379,12 @@ func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *sq
 		wire.ElapsedSeconds = &elapsed
 	}
 	if wait.For != "" {
-		wire.WaitingOn, wire.WaitingFor, wire.WaitingPR = factory.WaitingOn(wait.For), wait.For, wait.PR
-		wire.WaitingServer = wait.Server
+		wire.WaitingOn, wire.WaitingFor = factory.WaitingOn(wait.For), wait.For
+		if wait.For == factory.WaitMCPSignIn {
+			wire.WaitingServer = wait.Server
+		} else {
+			wire.WaitingPR = wait.PR
+		}
 		if wait.Asking != nil && (wait.For == factory.WaitPersonApproval || wait.For == factory.WaitGitHubApprovals) {
 			wire.ReviewerSilent = wait.Asking.SilentReviewer(now)
 		}
