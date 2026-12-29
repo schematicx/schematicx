@@ -93,26 +93,30 @@ func (r *Engine) configuredServers() map[string]config.MCPServer {
 }
 
 // connectServers connects run runID to the servers of configured that station's tools name and keeps their allowed
-// tools for it, and returns why it could not. A station naming none connects nothing.
+// tools for it, and returns why it could not, with the server named when that is a missing sign-in. A station naming
+// none connects nothing.
 func (r *Engine) connectServers(ctx context.Context, runID int64, station factory.Station,
 	configured map[string]config.MCPServer,
-) string {
+) (reason, signIn string) {
 	servers, reason := stationServers(station, configured)
 	if reason != "" || len(servers) == 0 {
-		return reason
+		return reason, ""
 	}
 	if r.ToolServers == nil {
-		return fmt.Sprintf("station %s names MCP servers, but this engine cannot connect to any", station.Name)
+		return fmt.Sprintf("station %s names MCP servers, but this engine cannot connect to any", station.Name), ""
 	}
 	// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
 	client, err := r.ToolServers.Connect(ctx, servers)
+	if signInErr, ok := errors.AsType[*mcpclient.SignInNeededError](err); ok {
+		return signInReason(signInErr.Server), signInErr.Server
+	}
 	if err != nil {
-		return "Could not connect to the station's MCP servers: " + err.Error()
+		return "Could not connect to the station's MCP servers: " + err.Error(), ""
 	}
 	tools, err := client.Tools(ctx)
 	if err != nil {
 		r.closeServers(client)
-		return "Could not list the tools of the station's MCP servers: " + err.Error()
+		return "Could not list the tools of the station's MCP servers: " + err.Error(), ""
 	}
 	rs := &runServers{client: client, tools: map[string]mcpclient.Tool{}}
 	for _, s := range servers {
@@ -124,7 +128,7 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 		if !safeToolName.MatchString(mcpToolPrefix + name) {
 			r.closeServers(client)
 			return fmt.Sprintf("The MCP server %s has the tool %q, whose name the agent cannot be given: only letters, "+
-				"digits, _ and -, at most 64 with its prefix %s", t.Server, cutName(t.Name), mcpToolPrefix+t.Server+"__")
+				"digits, _ and -, at most 64 with its prefix %s", t.Server, cutName(t.Name), mcpToolPrefix+t.Server+"__"), ""
 		}
 		rs.tools[name] = t
 		rs.order = append(rs.order, name)
@@ -135,7 +139,12 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 	}
 	r.servers[runID] = rs
 	r.mu.Unlock()
-	return ""
+	return "", ""
+}
+
+// signInReason says that server's access must be signed in to, and the command that does it.
+func signInReason(server string) string {
+	return fmt.Sprintf("The MCP server %s needs a sign-in: run schematicx mcp connect %s.", server, server)
 }
 
 // maxNameInReason is how much of a server's own tool name a failure reason quotes.
@@ -208,8 +217,9 @@ func (rs *runServers) list() []mcpclient.Tool {
 }
 
 // callServerTool calls rs's tool the agent knows as name, and false when rs has no such tool. A call once their turn is
-// over answers turnEnded. A failed call is an error result holding the error and what the server said. The server's
-// secrets are hidden in any answer, and a structured-only answer is given as its JSON.
+// over answers turnEnded. A failed call is an error result holding the error and what the server said, and the command
+// that signs in when the server's access must be signed in to again. The server's secrets are hidden in any answer, and
+// a structured-only answer is given as its JSON.
 func callServerTool(ctx context.Context, rs *runServers, name string, args json.RawMessage) (ToolResult, bool) {
 	if rs == nil {
 		return ToolResult{}, false
@@ -230,6 +240,9 @@ func callServerTool(ctx context.Context, rs *runServers, name string, args json.
 		text := err.Error()
 		if serverErr, ok := errors.AsType[*mcpclient.ServerError](err); ok && serverErr.Detail != "" {
 			text += ": " + serverErr.Detail
+		}
+		if errors.Is(err, mcpclient.ErrSignInNeeded) {
+			text += ". " + signInReason(tool.Server)
 		}
 		return ToolResult{Text: hideValues(text, secrets), IsError: true}, true
 	}

@@ -296,7 +296,8 @@ type toolServers struct {
 }
 
 // Connect connects to servers with mcpclient.Connect, giving a server at a URL without token_env its stored access
-// when it was signed in to.
+// when it was signed in to. Such a server that refuses its access, or has none, answers a *mcpclient.SignInNeededError
+// naming it, which the engine holds the run for.
 func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (agentrun.ToolClient, error) {
 	servers = slices.Clone(servers)
 	for i, s := range servers {

@@ -143,7 +143,7 @@ func (q *Queries) LatestScheduledAtEnd(ctx context.Context, arg LatestScheduledA
 }
 
 const listWorkItems = `-- name: ListWorkItems :many
-SELECT work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
+SELECT work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server, CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM work_items ORDER BY created_at DESC, id DESC
@@ -194,6 +194,7 @@ func (q *Queries) ListWorkItems(ctx context.Context) ([]ListWorkItemsRow, error)
 			&i.WorkItem.ReviewHead,
 			&i.WorkItem.PrReviews,
 			&i.WorkItem.PrReviewsFinal,
+			&i.WorkItem.WaitServer,
 			&i.Ticket,
 		); err != nil {
 			return nil, err

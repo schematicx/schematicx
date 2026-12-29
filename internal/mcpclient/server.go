@@ -49,6 +49,18 @@ type Access interface {
 // ErrSignInNeeded is the error of a request to a server that refused its access, which could not be renewed.
 var ErrSignInNeeded = errors.New("its access must be signed in to again")
 
+// SignInNeededError names the server whose access must be signed in to: one at a URL without TokenEnv that refused a
+// request sent without access, or refused its access, which could not be renewed. errors.Is matches it to
+// ErrSignInNeeded.
+type SignInNeededError struct {
+	Server string
+	err    error
+}
+
+func (e *SignInNeededError) Error() string { return e.err.Error() }
+
+func (e *SignInNeededError) Unwrap() error { return e.err }
+
 func (s Server) connectTimeout() time.Duration {
 	if s.ConnectTimeout > 0 {
 		return s.ConnectTimeout

@@ -479,6 +479,37 @@ test("Given a run's no_sub_tasks event entry When shown as a chat Then it reads 
   expect(chat).toEqual([{ kind: "event", event: "no_sub_tasks", text: "The tracker cannot create sub-tasks", label: "14:30" }]);
 });
 
+test("Given a run's sign_in_needed event entry When shown as a chat Then it reads the command that signs in", () => {
+  // Given
+  const run = {
+    ...DETAIL.run,
+    entries: [{ kind: "event", event: "sign_in_needed", server: "sentry", at: "2026-12-03T14:30:00Z" } as const],
+  };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([{
+    kind: "event", event: "sign_in_needed", server: "sentry",
+    text: "Waiting for a sign-in to MCP server sentry: run schematicx mcp connect sentry", label: "14:30",
+  }]);
+});
+
+test("Given a run's signed_in event entry When shown as a chat Then it reads that the server is signed in", () => {
+  // Given
+  const run = {
+    ...DETAIL.run,
+    entries: [{ kind: "event", event: "signed_in", server: "sentry", at: "2026-12-03T14:30:00Z" } as const],
+  };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat).toEqual([{ kind: "event", event: "signed_in", server: "sentry", text: "Signed in to MCP server sentry", label: "14:30" }]);
+});
+
 test("Given a run's skipped event entry When shown as a chat Then it reads that the station was skipped", () => {
   // Given
   const entry = { kind: "event", event: "skipped", station: "review-altair", at: "2026-12-03T14:30:00Z" } as const;

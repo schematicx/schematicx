@@ -112,6 +112,10 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
             ? skippedText(entry.station ?? "the station")
           : entry.event === "branch_updated"
             ? branchUpdatedText(entry.pr)
+          : entry.event === "sign_in_needed"
+            ? `Waiting for a sign-in to MCP server ${entry.server ?? ""}: run schematicx mcp connect ${entry.server ?? ""}`
+          : entry.event === "signed_in"
+            ? `Signed in to MCP server ${entry.server ?? ""}`
           : entry.event === "settled" && entry.unreported === true
             ? unreportedText(entry.pr)
             : `${EVENT_VERBS[entry.event]} ${entry.pr === undefined ? "the PR" : `PR #${entry.pr}`}`;

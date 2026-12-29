@@ -181,6 +181,13 @@ type Store interface {
 	// ids, in one change. A work item no longer held by the run answers an error and nothing changes.
 	ResumeHeldRun(ctx context.Context, runID int64, event factory.Entry, prompt string, answered []string, at time.Time) (
 		eventSeq, endSeq int64, err error)
+	// HoldRunForSignIn queues the running run runID again without its agent, appends event to it and holds its work
+	// item until a sign-in to server, in one change. A run no longer running answers an error and nothing changes.
+	HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server string, at time.Time) (
+		eventSeq, endSeq int64, err error)
+	// ReleaseSignInWait clears the sign-in wait of the work item held by run runID, so its queued run starts, and
+	// appends event to the run, in one change. A work item no longer held by the run answers an error.
+	ReleaseSignInWait(ctx context.Context, runID int64, event factory.Entry) (eventSeq, endSeq int64, err error)
 	// QueuedResume returns how the work item's queued run resumes its agent's session, zero for a fresh start.
 	QueuedResume(ctx context.Context, letter string, number int) (factory.QueuedResume, error)
 	// EarlierSession returns the session of the work item's latest done main-line run at station, and the issue text of
@@ -1028,6 +1035,10 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
 		}
+		if server := box.signInServer(); server != "" && err == nil {
+			endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, server)
+			return endErr
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return err
@@ -1271,7 +1282,12 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
-	if reason := r.connectServers(runCtx, runID, station, configured); reason != "" {
+	reason, signIn := r.connectServers(runCtx, runID, station, configured)
+	if signIn != "" && start.spawn == nil {
+		box.holdForSignIn(signIn)
+		return "", nil, nil
+	}
+	if reason != "" {
 		return orStopped(runCtx, reason), nil, nil
 	}
 	defer r.releaseServers(runID)
