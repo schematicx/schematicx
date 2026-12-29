@@ -303,6 +303,20 @@ func TestGateway_RefusesARunsPostThatLeavesOutTheIdentityItsGrantPostsAs(t *test
 	g.wantRefused(t, err, "identity altair")
 }
 
+func TestGateway_RefusesARunsMergeThatNamesTheIdentityItsGrantPostsAs(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted PR #5 with the review and merge tools, posting as altair
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "altair", "review_pr", "merge_pr")
+
+	// When the run merges PR #5 naming altair, whose token is only for its posts
+	_, err := run.As("altair").MergePullRequest(t.Context(), widgets, grantedPR, "abc")
+
+	// Then the gateway refuses it, naming altair, and GitHub got nothing
+	g.wantRefused(t, err, "identity altair")
+}
+
 func TestGateway_RefusesARunsLookupOfItsBranchInAnotherOwnersFork(t *testing.T) {
 	t.Parallel()
 

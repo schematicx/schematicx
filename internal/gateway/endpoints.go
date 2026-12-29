@@ -41,7 +41,8 @@ const (
 	onBranch
 	// onThread is a {thread} the gateway answered the run among its PR's review threads.
 	onThread
-	// postsAs is a request that names the grant's identity, or none when the grant names none.
+	// postsAs is a request that names the grant's identity, or none when the grant names none. A request of a scope
+	// without it names no identity.
 	postsAs
 	// withCreatedID is a body whose id is GitHub's id of an issue the run created.
 	withCreatedID

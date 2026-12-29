@@ -50,7 +50,10 @@ func (s *Server) notGranted(r *http.Request, e endpoint, runID int64) string {
 // scopeNotGranted is what of grant r misses to stay in sc, "" when it stays in it.
 func (s *Server) scopeNotGranted(r *http.Request, sc scope, grant factory.RunGrant) string {
 	name := r.Header.Get(identityHeader)
+	// Only a post goes out as the grant's identity; every other call keeps the main token.
 	switch {
+	case sc&postsAs == 0 && name != "":
+		return "the identity " + name + ", which only its posts name"
 	case name != "" && name != grant.Identity:
 		return "the identity " + name
 	case sc&postsAs != 0 && name != grant.Identity:
