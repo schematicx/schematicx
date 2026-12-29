@@ -7,6 +7,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
@@ -26,6 +27,59 @@ func (q *Queries) AdvanceJobReport(ctx context.Context, arg AdvanceJobReportPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const answerActionJob = `-- name: AnswerActionJob :execrows
+UPDATE jobs SET answer = ?1, ended = 1
+WHERE id = ?2 AND kind = 'action' AND holder = ?3 AND holder <> '' AND ended = 0
+    AND deadline > ?4
+`
+
+type AnswerActionJobParams struct {
+	Answer sql.NullString
+	ID     int64
+	Holder string
+	At     string
+}
+
+func (q *Queries) AnswerActionJob(ctx context.Context, arg AnswerActionJobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, answerActionJob,
+		arg.Answer,
+		arg.ID,
+		arg.Holder,
+		arg.At,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const createActionJob = `-- name: CreateActionJob :one
+INSERT INTO jobs (run_id, kind, work_item, request, deadline, created_at)
+VALUES (?1, 'action', ?2, ?3, ?4, ?5)
+RETURNING id
+`
+
+type CreateActionJobParams struct {
+	RunID     int64
+	WorkItem  string
+	Request   string
+	Deadline  string
+	CreatedAt string
+}
+
+func (q *Queries) CreateActionJob(ctx context.Context, arg CreateActionJobParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, createActionJob,
+		arg.RunID,
+		arg.WorkItem,
+		arg.Request,
+		arg.Deadline,
+		arg.CreatedAt,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const createJob = `-- name: CreateJob :one
@@ -84,7 +138,7 @@ func (q *Queries) ExtendJobLease(ctx context.Context, arg ExtendJobLeaseParams) 
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs WHERE id = ?1
+SELECT id, run_id, kind, work_item, request, answer, deadline, holder, lease_until, last_report, ended, created_at FROM jobs WHERE id = ?1
 `
 
 func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
@@ -93,7 +147,11 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 	err := row.Scan(
 		&i.ID,
 		&i.RunID,
+		&i.Kind,
+		&i.WorkItem,
 		&i.Request,
+		&i.Answer,
+		&i.Deadline,
 		&i.Holder,
 		&i.LeaseUntil,
 		&i.LastReport,
@@ -104,7 +162,7 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 }
 
 const listJobsOfRun = `-- name: ListJobsOfRun :many
-SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs
+SELECT id, run_id, kind, work_item, request, answer, deadline, holder, lease_until, last_report, ended, created_at FROM jobs
 WHERE run_id = ?1 ORDER BY id
 `
 
@@ -120,7 +178,11 @@ func (q *Queries) ListJobsOfRun(ctx context.Context, runID int64) ([]Job, error)
 		if err := rows.Scan(
 			&i.ID,
 			&i.RunID,
+			&i.Kind,
+			&i.WorkItem,
 			&i.Request,
+			&i.Answer,
+			&i.Deadline,
 			&i.Holder,
 			&i.LeaseUntil,
 			&i.LastReport,
@@ -140,10 +202,69 @@ func (q *Queries) ListJobsOfRun(ctx context.Context, runID int64) ([]Job, error)
 	return items, nil
 }
 
+const runEnded = `-- name: RunEnded :one
+SELECT CAST(status IN ('done', 'failed') AS INTEGER) AS ended FROM runs WHERE id = ?1
+`
+
+func (q *Queries) RunEnded(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, runEnded, id)
+	var ended int64
+	err := row.Scan(&ended)
+	return ended, err
+}
+
+const takeActionJob = `-- name: TakeActionJob :one
+UPDATE jobs SET holder = ?1
+WHERE id = (
+    SELECT o.id FROM jobs o
+    WHERE o.kind = 'action' AND o.holder = '' AND o.ended = 0 AND o.work_item IN (/*SLICE:work_items*/?)
+    ORDER BY o.id LIMIT 1
+)
+RETURNING id, run_id, work_item, request, deadline
+`
+
+type TakeActionJobParams struct {
+	Holder    string
+	WorkItems []string
+}
+
+type TakeActionJobRow struct {
+	ID       int64
+	RunID    int64
+	WorkItem string
+	Request  string
+	Deadline string
+}
+
+func (q *Queries) TakeActionJob(ctx context.Context, arg TakeActionJobParams) (TakeActionJobRow, error) {
+	query := takeActionJob
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Holder)
+	if len(arg.WorkItems) > 0 {
+		for _, v := range arg.WorkItems {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:work_items*/?", strings.Repeat(",?", len(arg.WorkItems))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:work_items*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var i TakeActionJobRow
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.WorkItem,
+		&i.Request,
+		&i.Deadline,
+	)
+	return i, err
+}
+
 const takeJob = `-- name: TakeJob :one
 UPDATE jobs SET holder = ?1, lease_until = ?2
 WHERE id = (
-    SELECT o.id FROM jobs o WHERE o.holder = '' AND o.ended = 0 AND o.run_id IN (/*SLICE:run_ids*/?) ORDER BY o.id LIMIT 1
+    SELECT o.id FROM jobs o
+    WHERE o.kind = 'turn' AND o.holder = '' AND o.ended = 0 AND o.run_id IN (/*SLICE:run_ids*/?) ORDER BY o.id LIMIT 1
 )
 RETURNING id, run_id, request
 `

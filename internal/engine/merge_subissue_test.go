@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -9,11 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 func mergeFixture(t *testing.T, gh *subIssuesGitHub) (fixture, *fakeLabeler) {
@@ -631,5 +635,67 @@ func TestMergeSubissue_MergesASpawnMadeWithoutASubissueUnderTheNumberGiven(t *te
 	want := []string{"add factory:subissue-done to acme/widgets#9"}
 	if diff := cmp.Diff(want, labelsOf(labels, 9)); diff != "" {
 		t.Errorf("labels of #9 (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergeSubissue_IsAnsweredWhileTheBuildTurnHoldsTheRunnersOnlyPlace(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner of one place, issue #7 with open sub-issue #8, and a build agent that spawns implement, waits and,
+	// resumed in the only place, merges its branch for #8
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	f.setPlaces(t, 1)
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch))
+
+	// When the engine runs once, within a minute
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := f.engine.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the merge is answered as merged
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	if answer.IsError || !strings.HasPrefix(answer.Content[0].Text, "Merged ") {
+		t.Errorf("answer = %+v, want Merged …", answer)
+	}
+}
+
+func TestMergeSubissue_AnswersAnUnknownOutcomeWhenTheMergesAnswerIsLostAndAlreadyMergedWhenCalledAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issue #8, a runner that loses every merge's answer, actions answered within 5 s, and
+	// a build agent that merges its implement spawn's branch for #8 twice
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	f.engine.ActionLimit = 5 * time.Second
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionMergeSpawn }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch), mergeArgs(8, implementBranch))
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the first merge answers that its outcome is unknown, the second that #8 is already merged, the runner
+	// merged once, and the branch holds the spawn's merge once
+	first := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	if !first.IsError || !strings.Contains(first.Content[0].Text, "outcome is unknown") {
+		t.Errorf("first answer = %+v, want that the outcome is unknown", first)
+	}
+	second := readToolAnswer(t, filepath.Join(dir, "merge-1"))
+	if second.IsError || !strings.Contains(second.Content[0].Text, "#8 is already merged") {
+		t.Errorf("second answer = %+v, want that #8 is already merged", second)
+	}
+	if n := gate.takes(runner.ActionMergeSpawn); n != 1 {
+		t.Errorf("the runner merged %d times, want once", n)
+	}
+	count := strings.TrimSpace(gitIn(t, f.clone, "rev-list", "--count", "--merges", "refs/heads/"+branch))
+	if count != "1" {
+		t.Errorf("merges on %s = %s, want 1", branch, count)
 	}
 }

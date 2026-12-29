@@ -1,0 +1,361 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
+)
+
+// DefaultActionLimit is how long an action's runner has to answer it when Engine.ActionLimit is zero.
+const DefaultActionLimit = 10 * time.Minute
+
+// ErrOutcomeUnknown is the error of a changing action whose runner did not answer in time.
+var ErrOutcomeUnknown = errors.New("no answer came in time, so the action may or may not have been carried out")
+
+var (
+	errRunEnded = errors.New("the run has ended")
+	errNoAnswer = errors.New("no runner answered the action in time")
+)
+
+// readOnly reports whether an action of kind only reads, so asking it again changes nothing.
+func readOnly(kind runner.ActionKind) bool {
+	switch kind {
+	case runner.ActionExists, runner.ActionHead, runner.ActionHasChanges, runner.ActionPushFacts, runner.ActionDiff,
+		runner.ActionDiffStat, runner.ActionMergedSubtasks, runner.ActionFindBranch, runner.ActionOnBranchWithPrefix,
+		runner.ActionMeasureMerged, runner.ActionSummarize:
+		return true
+	case runner.ActionPrepareTmp, runner.ActionReleaseTmp, runner.ActionRemoveLeftovers, runner.ActionPrepare,
+		runner.ActionDiscard, runner.ActionRelease, runner.ActionRemove, runner.ActionPrune, runner.ActionHandOver,
+		runner.ActionPushed, runner.ActionMergeSpawn, runner.ActionPrepareDesignFolder, runner.ActionSaveDesignFile:
+		return false
+	}
+	return false
+}
+
+// actionBoard holds the actions waiting for their answers, by job id, and one queue per work item ref, so a work
+// item's actions are asked one at a time in the order asked. Its zero value is ready.
+type actionBoard struct {
+	mu      sync.Mutex
+	waiting map[int64]*actionWait
+	// changed is closed, and replaced, each time an action is added or where actions go may have changed.
+	changed chan struct{}
+	queues  map[string]chan struct{}
+}
+
+// actionWait is an action waiting for its answer. req keeps what the stored request leaves out.
+type actionWait struct {
+	id       int64
+	ref      string
+	req      runner.ActionRequest
+	deadline time.Time
+	// taken is guarded by the board's mu.
+	taken bool
+
+	// mu is held while the action is taken, answered or closed, so no answer is stored once it closed.
+	mu     sync.Mutex
+	holder string
+	closed bool
+	answer runner.ActionAnswer
+	// answered is closed once answer is set.
+	answered chan struct{}
+}
+
+func (b *actionBoard) nextChange() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.changed == nil {
+		b.changed = make(chan struct{})
+	}
+	return b.changed
+}
+
+// notify wakes the runners waiting in TakeAction.
+func (b *actionBoard) notify() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.notifyLocked()
+}
+
+func (b *actionBoard) notifyLocked() {
+	if b.changed != nil {
+		close(b.changed)
+	}
+	b.changed = make(chan struct{})
+}
+
+// lockRef waits until ref's earlier actions have ended, or ctx ends, and returns the release of ref's queue.
+func (b *actionBoard) lockRef(ctx context.Context, ref string) (func(), error) {
+	b.mu.Lock()
+	if b.queues == nil {
+		b.queues = map[string]chan struct{}{}
+	}
+	q, ok := b.queues[ref]
+	if !ok {
+		q = make(chan struct{}, 1)
+		b.queues[ref] = q
+	}
+	b.mu.Unlock()
+	// Senders blocked on a channel are let through in the order they came, which keeps the actions in order.
+	select {
+	case q <- struct{}{}:
+		return func() { <-q }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
+
+// add stores w's job with create, w waiting on it, and wakes the runners.
+func (b *actionBoard) add(w *actionWait, create func() (int64, error)) error {
+	// Held while the job is created, so a runner taking it at once finds its wait.
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	id, err := create()
+	if err != nil {
+		return err
+	}
+	w.id = id
+	if b.waiting == nil {
+		b.waiting = map[int64]*actionWait{}
+	}
+	b.waiting[id] = w
+	b.notifyLocked()
+	return nil
+}
+
+// untakenRefs are the refs of the actions no runner took.
+func (b *actionBoard) untakenRefs() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var refs []string
+	for _, w := range b.waiting {
+		if !w.taken {
+			refs = append(refs, w.ref)
+		}
+	}
+	return refs
+}
+
+// take marks the action id taken by holder and returns its wait, or nil when no open action waits on it.
+func (b *actionBoard) take(id int64, holder string) *actionWait {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	w := b.waiting[id]
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return nil
+	}
+	w.taken = true
+	w.holder = holder
+	return w
+}
+
+func (b *actionBoard) find(id int64) *actionWait {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.waiting[id]
+}
+
+func (b *actionBoard) remove(id int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.waiting, id)
+}
+
+func (r *Engine) actionLimit() time.Duration {
+	if r.ActionLimit <= 0 {
+		return DefaultActionLimit
+	}
+	return r.ActionLimit
+}
+
+// act has the runner holding the work item ref's folder carry out req for run runID and answers what it answered,
+// after ref's earlier actions ended. It refuses with errRunEnded once the run has ended. An action not answered by its
+// deadline, ActionLimit after it was asked, is ended; a read-only one is asked once more, and a changing one answers
+// ErrOutcomeUnknown, as it may have been carried out.
+func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (runner.ActionAnswer,
+	error,
+) {
+	if r.afterActionAsked != nil {
+		r.afterActionAsked(ref)
+	}
+	release, err := r.actions.lockRef(ctx, ref)
+	if err != nil {
+		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
+	}
+	defer release()
+	tries := 1
+	if readOnly(req.Kind) {
+		tries = 2
+	}
+	for range tries {
+		answer, answered, err := r.actOnce(ctx, ref, runID, req)
+		if err != nil {
+			return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
+		}
+		if answered {
+			return answer, nil
+		}
+		r.logger().Warn("an action was not answered in time", "work_item", ref, "run", runID, "action", req.Kind)
+	}
+	if readOnly(req.Kind) {
+		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, errNoAnswer)
+	}
+	return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, ErrOutcomeUnknown)
+}
+
+// actOnce asks req once and waits for its answer until its deadline or ctx ends, then ends its job. It reports
+// whether the action was answered.
+func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
+	runner.ActionAnswer, bool, error,
+) {
+	ended, err := r.Store.RunEnded(ctx, runID)
+	if err != nil {
+		return runner.ActionAnswer{}, false, err
+	}
+	if ended {
+		return runner.ActionAnswer{}, false, fmt.Errorf("run %d: %w", runID, errRunEnded)
+	}
+	stored := req
+	// The run's key for origin is handed to the runner from memory and never stored.
+	stored.HandOver.Authorization = ""
+	request, err := json.Marshal(stored)
+	if err != nil {
+		return runner.ActionAnswer{}, false, fmt.Errorf("encode the action: %w", err)
+	}
+	limit := r.actionLimit()
+	w := &actionWait{ref: ref, req: req, deadline: r.now().Add(limit), answered: make(chan struct{})}
+	if err := r.actions.add(w, func() (int64, error) {
+		return r.Store.CreateActionJob(ctx, runID, ref, request, w.deadline, r.now())
+	}); err != nil {
+		return runner.ActionAnswer{}, false, err
+	}
+	defer r.actions.remove(w.id)
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-w.answered:
+		return w.answer, true, nil
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	answer, answered, err := r.closeAction(context.WithoutCancel(ctx), w)
+	if err != nil || answered {
+		return answer, answered, err
+	}
+	if ctx.Err() != nil {
+		return runner.ActionAnswer{}, false, context.Cause(ctx)
+	}
+	return runner.ActionAnswer{}, false, nil
+}
+
+// closeAction ends w's job unless it was answered, so no answer is taken after, and answers the answer when it was.
+func (r *Engine) closeAction(ctx context.Context, w *actionWait) (runner.ActionAnswer, bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return w.answer, true, nil
+	}
+	w.closed = true
+	return runner.ActionAnswer{}, false, r.Store.EndJob(ctx, w.id)
+}
+
+// actionHolder is the runner an action of ref goes to: the one where a run of ref last took a place, which has its
+// folder, or else the announced runner with the most places, the first by name among equal ones; "" without any.
+func (r *Engine) actionHolder(ref string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if holder, ok := r.refHolders[ref]; ok {
+		return holder
+	}
+	var holder string
+	best := 0
+	for name, p := range r.runners {
+		if p.offered > best || (p.offered == best && name < holder) {
+			holder, best = name, p.offered
+		}
+	}
+	return holder
+}
+
+// TakeAction gives holder the oldest action no runner took of a work item whose actions go to holder, waiting for
+// one until ctx ends: its job's id and its request, with the time left until its deadline as its TimeLimit, or false
+// when ctx ended first. An action no one waits on any more is ended instead of given.
+func (r *Engine) TakeAction(ctx context.Context, holder string) (int64, runner.ActionRequest, bool, error) {
+	for {
+		changed := r.actions.nextChange()
+		var refs []string
+		for _, ref := range r.actions.untakenRefs() {
+			if h := r.actionHolder(ref); h != "" && h == holder {
+				refs = append(refs, ref)
+			}
+		}
+		if len(refs) > 0 {
+			job, ok, err := r.Store.TakeActionJob(context.WithoutCancel(ctx), holder, refs)
+			if err != nil {
+				return 0, runner.ActionRequest{}, false, err
+			}
+			if ok {
+				w := r.actions.take(job.ID, holder)
+				left := time.Duration(0)
+				if w != nil {
+					left = w.deadline.Sub(r.now())
+				}
+				if left <= 0 {
+					if err := r.Store.EndJob(context.WithoutCancel(ctx), job.ID); err != nil {
+						return 0, runner.ActionRequest{}, false, err
+					}
+					continue
+				}
+				req := w.req
+				req.TimeLimit = left
+				return job.ID, req, true, nil
+			}
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return 0, runner.ActionRequest{}, false, nil
+		}
+	}
+}
+
+// AnswerAction stores answer as the answer of the action jobID that holder took, ends it and hands the answer to the
+// action's caller. An answer from a runner that did not take the action, or to an action that has ended or whose
+// deadline passed, answers factory.ErrJobRefused and stores nothing.
+func (r *Engine) AnswerAction(ctx context.Context, holder string, jobID int64, answer runner.ActionAnswer) error {
+	w := r.actions.find(jobID)
+	if w == nil {
+		return fmt.Errorf("answer action %d: %w: no one waits on the action", jobID, factory.ErrJobRefused)
+	}
+	encoded, err := json.Marshal(answer)
+	if err != nil {
+		return fmt.Errorf("encode the answer of action %d: %w", jobID, err)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case w.holder == "" || w.holder != holder:
+		return fmt.Errorf("answer action %d: %w: held by %q, not %q", jobID, factory.ErrJobRefused, w.holder, holder)
+	case w.closed:
+		return fmt.Errorf("answer action %d: %w: the action has ended", jobID, factory.ErrJobRefused)
+	case !r.now().Before(w.deadline):
+		return fmt.Errorf("answer action %d: %w: its deadline passed", jobID, factory.ErrJobRefused)
+	}
+	if err := r.Store.AnswerActionJob(context.WithoutCancel(ctx), jobID, holder, encoded, r.now()); err != nil {
+		return err
+	}
+	w.answer = answer
+	w.closed = true
+	close(w.answered)
+	return nil
+}

@@ -5,17 +5,34 @@ import (
 	"time"
 )
 
-// ErrJobRefused answers a report on or an extension of a job from a runner that is not its holder, or on a job that
-// has ended.
+// ErrJobRefused answers a report on, an extension of or an answer to a job from a runner that is not its holder, or on
+// a job that has ended or whose deadline passed.
 var ErrJobRefused = errors.New("job refused")
 
-// Job is one agent turn of run RunID, handed to a runner: Request is the turn's request as JSON. Holder is the runner
-// that took it, "" while untaken, and holds it until LeaseUntil unless it extends the lease. LastReport is the number
-// of the last report stored, 0 before the first; the job is Ended once its last report is stored or its lease lapsed.
+// JobKind is what a job carries out.
+type JobKind string
+
+// The kinds of job.
+const (
+	// JobTurn is one agent turn of a run, which reports its output.
+	JobTurn JobKind = "turn"
+	// JobAction is one folder or git action asked for by a run, which is answered once.
+	JobAction JobKind = "action"
+)
+
+// Job is one agent turn or one action of run RunID, handed to a runner: Request is the turn's or action's request as
+// JSON. Holder is the runner that took it, "" while untaken, and holds a turn until LeaseUntil unless it extends the
+// lease. LastReport is the number of a turn's last report stored, 0 before the first; a turn is Ended once its last
+// report is stored or its lease lapsed. An action is of the work item WorkItem, holds its answer as JSON in Answer,
+// nil until answered, and is Ended once answered or at Deadline.
 type Job struct {
 	ID         int64
 	RunID      int64
+	Kind       JobKind
+	WorkItem   string
 	Request    []byte
+	Answer     []byte
+	Deadline   time.Time
 	Holder     string
 	LeaseUntil time.Time
 	LastReport int64

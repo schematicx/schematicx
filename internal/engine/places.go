@@ -34,6 +34,7 @@ func (r *Engine) Announce(_ context.Context, holder string, places int) error {
 	}
 	p.offered = places
 	r.mu.Unlock()
+	r.actions.notify()
 	r.Wake()
 	return nil
 }
@@ -50,10 +51,11 @@ func (r *Engine) placeFree() bool {
 	return false
 }
 
-// takePlace gives run runID a place on the runner with the most free places, the first by name among equal ones, and
-// returns the function that frees it. Its turns' jobs go to that runner only. Without any runner announced the run
-// holds no place and its jobs go to none.
-func (r *Engine) takePlace(runID int64) (release func()) {
+// takePlace gives run runID of the work item ref a place on the runner with the most free places, the first by name
+// among equal ones, and returns the function that frees it. Its turns' jobs go to that runner only, and so do ref's
+// actions from now on. Without any runner announced the run holds no place and its jobs go to none.
+func (r *Engine) takePlace(runID int64, ref string) (release func()) {
+	defer r.actions.notify()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.working++
@@ -72,6 +74,10 @@ func (r *Engine) takePlace(runID int64) (release func()) {
 	place := &heldPlace{holder: holder}
 	if best != nil {
 		best.held++
+		if r.refHolders == nil {
+			r.refHolders = map[string]string{}
+		}
+		r.refHolders[ref] = holder
 	}
 	if r.placesHeld == nil {
 		r.placesHeld = map[int64]*heldPlace{}

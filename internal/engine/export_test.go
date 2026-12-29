@@ -5,7 +5,24 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/runner"
 )
+
+// ErrRunEnded is act's error for a run that has ended.
+var ErrRunEnded = errRunEnded
+
+// Act is act: it has the runner holding the work item ref's folder carry out req for run runID.
+func (r *Engine) Act(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (runner.ActionAnswer,
+	error,
+) {
+	return r.act(ctx, ref, runID, req)
+}
+
+// AfterActionAsked has act call f with the work item's ref each time an action is asked, before it waits for the
+// ref's earlier actions.
+func (r *Engine) AfterActionAsked(f func(ref string)) {
+	r.afterActionAsked = f
+}
 
 // AfterStopLands calls landed once a StopRun of run runID has cancelled the run's context; false when the run is not
 // stoppable.
