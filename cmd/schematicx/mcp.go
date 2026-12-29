@@ -280,8 +280,8 @@ func mcpRemove(name, flagHome string, stdout, stderr io.Writer) int {
 			"run mcp remove again once it can be: %v\n", name, accessErr)
 		return 1
 	case err != nil && accessDeleted:
-		fmt.Fprintf(stderr, "mcp server %s has no signed-in access left, but it is still in config.yaml; "+
-			"run mcp remove again to take it out: %v\n", name, err)
+		fmt.Fprintf(stderr, "the signed-in access of mcp server %s, if it had any, was deleted before writing config.yaml failed; "+
+			"the server is still in config.yaml, so run mcp remove again to take it out: %v\n", name, err)
 		return 1
 	case err != nil:
 		fmt.Fprintln(stderr, err)

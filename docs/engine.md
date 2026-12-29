@@ -451,8 +451,9 @@ comment lines above its key and after its last setting stay byte for byte. When 
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
 known. Its signed-in access is deleted once the edit of `config.yaml` is known to be allowed, just before the file is
 written: when the access cannot be deleted, or the edit is refused, such as for a flow-style `mcp_servers`, nothing is
-removed and `mcp remove` can be run again. When only the writing of the file fails, it says that no signed-in access
-is left and the server is still in `config.yaml`, so that `mcp remove` can be run again.
+removed and `mcp remove` can be run again. When only the writing of the file fails, it says that the signed-in access,
+if there was one, was deleted before the write failed and the server is still in `config.yaml`, so that `mcp remove`
+can be run again. A sign-in that `mcp connect` saves after that deletion is not deleted.
 
 ### Signing in to a server
 
