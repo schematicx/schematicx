@@ -373,9 +373,12 @@ describe("stationMap", () => {
       expect(crossed(map)).toEqual([]);
     });
 
-    it("Given fix saved just under build, over the bend of merge's line back to build When the core graph is laid out Then that line still enters build's bottom and crosses no other card", () => {
+    it.each([
+      ["18", 300],
+      ["12", 294],
+    ])("Given fix saved %s px under build, over the bend of merge's line back to build When the core graph is laid out Then that line still enters build's bottom and crosses no other card", (_gap, y) => {
       // Given
-      const layout: FactoryLayout = { pos: { fix: [720, 300] }, lines: {} };
+      const layout: FactoryLayout = { pos: { fix: [720, y] }, lines: {} };
 
       // When
       const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);

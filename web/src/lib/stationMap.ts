@@ -276,11 +276,18 @@ const BEND_COST = 40;
 
 /**
  * The shortest path with few bends from `start` to `end` over the lines DETOUR off each card's sides, leaving `start` towards
- * `exit` and reaching `end` towards `entry` (unit steps), so it keeps the line's own ends; null when no path keeps clear.
+ * `exit` and reaching `end` towards `entry` (unit steps), so it keeps the line's own ends; null when no path keeps clear. Each end
+ * leaves its card for DETOUR, or for half the gap to a nearer card.
  */
 function searchAround(start: Pt, end: Pt, exit: Pt, entry: Pt, rects: Rect[]): Pt[] | null {
-  const s = { x: start.x + exit.x * DETOUR, y: start.y + exit.y * DETOUR };
-  const e = { x: end.x - entry.x * DETOUR, y: end.y - entry.y * DETOUR };
+  const stub = (from: Pt, d: Pt) => {
+    const far = { x: from.x + d.x * DETOUR * 2, y: from.y + d.y * DETOUR * 2 };
+    const gaps = rects.filter((n) => crossesRect(from, far, n)).map((n) => (d.x > 0 ? n.x - from.x : d.x < 0 ? from.x - n.x - n.w : d.y > 0 ? n.y - from.y : from.y - n.y - n.h));
+    const room = Math.min(DETOUR * 2, ...gaps.filter((g) => g > 0));
+    return { x: from.x + d.x * Math.floor(room / 2), y: from.y + d.y * Math.floor(room / 2) };
+  };
+  const s = stub(start, exit);
+  const e = stub(end, { x: -entry.x, y: -entry.y });
   const inside = (p: Pt) => rects.some((n) => p.x > n.x && p.x < n.x + n.w && p.y > n.y && p.y < n.y + n.h);
   if (inside(s) || inside(e)) return null;
   const axis = (v: (p: Pt) => number, lo: (n: Rect) => number, size: (n: Rect) => number) =>
