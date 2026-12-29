@@ -67,7 +67,7 @@ func TestRunOnce_StopsAProcessInTheWorktreeThatLeftTheAgentsGroup(t *testing.T) 
 
 	// Given a claude that starts a sleep in its own session working in G-1's worktree, then finishes
 	f := newFixture(t, "")
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	fakeClaude(t, f.engine, startDetachedSleepScript(worktree, pidFile))
 
@@ -91,7 +91,7 @@ func TestRunOnce_LeavesAProcessInAFolderThatOnlySharesTheWorktreesNamePrefix(t *
 
 	// Given a claude that starts a sleep in its own session working in worktrees/G-10, beside G-1's worktree
 	f := newFixture(t, "")
-	sibling := filepath.Join(f.home, "worktrees", "G-10")
+	sibling := filepath.Join(f.home, "checkouts", "G-10")
 	if err := os.MkdirAll(sibling, 0o755); err != nil {
 		t.Fatal(err)
 	}

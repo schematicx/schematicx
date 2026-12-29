@@ -71,7 +71,7 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 	// Given G-1 with a run left running and its worktree still in the clone
 	f := newFixture(t, "")
 	startRunningRun(t, f)
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-B", branch, worktree)
 
 	// When the engine recovers
@@ -160,7 +160,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchOfARunStoppedBeforeItWasRecorded(t *
 	// before the branch was recorded, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
 	startRunningRun(t, f)
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
 		"-m", "stopped run")
@@ -200,7 +200,7 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 	gitIn(t, f.clone, "tag", branch)
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
 		"-m", "stopped run")
@@ -240,7 +240,7 @@ func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
 		fs.markBranchMade = func(context.Context, int64) error { return errors.New("disk full") }
 	})
 	startRunningRun(t, f)
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 
 	// When the engine recovers
@@ -267,7 +267,7 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 	// Given G-1 with a run left running whose worktree has a detached HEAD
 	f := newFixture(t, "")
 	startRunningRun(t, f)
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
 	runID := detail(t, f.store).Run.ID
 
@@ -317,7 +317,7 @@ func TestRecover_KeepsAWaitingRunWaitingWithItsWorktreeAndFailsTheRunningOne(t *
 	withAskPerson(f)
 	resumableClaude(t, f.engine, "finish_ok")
 	parkG1(t, f)
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	if _, err := os.Stat(worktree); err != nil {
 		t.Fatalf("G-1's worktree after parking: %v", err)
 	}
@@ -423,7 +423,7 @@ func spawnerWaitingOn(t *testing.T, f fixture, running bool) int64 {
 	t.Helper()
 	ctx := t.Context()
 	startRunningRun(t, f)
-	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, filepath.Join(f.home, "worktrees", "G-1"))
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, filepath.Join(f.home, "checkouts", "G-1"))
 	build := detail(t, f.store).Run.ID
 	if err := f.store.SetRunSession(ctx, build, sessionOfSuccess); err != nil {
 		t.Fatalf("set session: %v", err)
@@ -451,7 +451,7 @@ func TestRecover_FailsARunningSpawnSoTheNextPassResumesItsSpawnerOnceWithTheReas
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	review := spawnerWaitingOn(t, f, true)
-	worktree := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
+	worktree := filepath.Join(f.home, "checkouts", fmt.Sprintf("G-1-spawn-%d", review))
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
 	starts := waitingSpawner(t, f.engine, "finish_ok")
 
@@ -597,7 +597,7 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 	if d := detail(t, f.store); d.Run.Status != factory.RunWaiting {
 		t.Errorf("G-1 run = %+v, want waiting", d.Run)
 	}
-	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); err != nil {
+	if _, err := os.Stat(filepath.Join(f.home, "checkouts", "G-1")); err != nil {
 		t.Errorf("stat G-1's worktree = %v, want it there", err)
 	}
 }

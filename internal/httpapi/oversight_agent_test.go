@@ -173,7 +173,7 @@ func TestStopRunTool_EndsTheRunningRunAsFailedRemovesItsWorktreeAndLetsItBeRetri
 	if want := "stopped via My laptop: It loops on one test"; r.Status != factory.RunFailed || r.FailureReason != want {
 		t.Errorf("G-1's run = %s %q, want failed %q", r.Status, r.FailureReason, want)
 	}
-	if _, err := os.Stat(filepath.Join(workOf(t, eng).Home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(workOf(t, eng).Home, "checkouts", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("G-1's worktree: stat err = %v, want it gone", err)
 	}
 	wantHistory := []string{"via My laptop: stopped run — It loops on one test"}

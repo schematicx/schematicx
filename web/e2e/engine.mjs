@@ -65,14 +65,21 @@ export default async function globalSetup() {
   const binary = process.env.SCHEMATICX_E2E_BINARY;
   if (!binary || !existsSync(binary)) throw new Error("SCHEMATICX_E2E_BINARY names no binary; run the suite with node run.mjs");
   const dir = mkdtempSync(path.join(tmpdir(), "schematicx-e2e-"));
-  const [home, clone, origin] = ["home", "clone", "origin"].map((name) => path.join(dir, name));
+  // The gateway reaches each repo at <github>/<owner>/<repo>.git, so the origin stands in for GitHub's.
+  const [home, clone, github] = ["home", "clone", "github"].map((name) => path.join(dir, name));
+  const origin = path.join(github, `${seeded.repo}.git`);
   mkdirSync(clone);
-  mkdirSync(origin);
+  mkdirSync(origin, { recursive: true });
   let server;
   try {
     const claude = fakeClaude(dir);
     seedRepo(clone, origin);
-    const env = { ...process.env, ...offline, PATH: `${claude.bin}${path.delimiter}${process.env.PATH}` };
+    const env = {
+      ...process.env,
+      ...offline,
+      PATH: `${claude.bin}${path.delimiter}${process.env.PATH}`,
+      SCHEMATICX_GITHUB_GIT_ROOT: github,
+    };
     const token = init(binary, home, clone, env);
     // init checks claude with `claude -p ok` by design; only a start from the engine itself counts.
     rmSync(claude.marker, { force: true });

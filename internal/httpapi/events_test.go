@@ -118,13 +118,12 @@ func newStreamEngine(t *testing.T, f fixture) (eng *engine.Engine, gate string) 
 // newStreamEngineOf is newStreamEngine with stations as gizmo's stations, the first being implement.
 func newStreamEngineOf(t *testing.T, f fixture, stations ...factory.Station) (eng *engine.Engine, gate string) {
 	t.Helper()
-	clone, origin := t.TempDir(), t.TempDir()
+	seed, origin := t.TempDir(), t.TempDir()
 	for _, args := range [][]string{
 		{"-C", origin, "init", "--quiet", "--bare", "--initial-branch=main"},
-		{"-C", clone, "init", "--quiet", "--initial-branch=main"},
-		{"-C", clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
-		{"-C", clone, "remote", "add", "origin", origin},
-		{"-C", clone, "push", "--quiet", "origin", "main"},
+		{"-C", seed, "init", "--quiet", "--initial-branch=main"},
+		{"-C", seed, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", seed, "push", "--quiet", origin, "main"},
 	} {
 		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -152,7 +151,7 @@ func newStreamEngineOf(t *testing.T, f fixture, stations ...factory.Station) (en
 	eng.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
 	}}})
-	workOf(t, eng).Clones = []runner.Clone{{Path: clone, Repo: "acme/widgets"}}
+	workOf(t, eng).Clones = []runner.Clone{{Repo: "acme/widgets", URL: origin}}
 	eng.Now = time.Now
 	return eng, gate
 }

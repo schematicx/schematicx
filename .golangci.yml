@@ -55,7 +55,7 @@ linters:
               desc: internal/sqlite loads and saves the types in internal/factory; it does not depend on the engine.
         # In the engine, git, processes and the agents' programs are internal/runner's, reached through engine.Work,
         # which runner.Work implements. Tests are left out: they build git fixtures and fake binaries with os/exec, and
-        # set runner.RepoRemote on gitremote.Git as engine.Remote for local origins.
+        # serve internal/gateway as engine.Remote with local stand-ins for GitHub.
         engine:
           files:
             - "**/internal/engine/*.go"
@@ -71,6 +71,30 @@ linters:
               desc: internal/runner starts every program; internal/engine asks it through engine.Work.
             - pkg: github.com/schematicx/schematicx/internal/gitremote
               desc: internal/engine reaches origin only through engine.Remote, which cmd/schematicx sets to the gateway.
+            - pkg: github.com/schematicx/schematicx/internal/gateway
+              desc: internal/engine reaches the gateway only through engine.Remote and engine.Pulls.
+        workitem:
+          files:
+            - "**/internal/workitem/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/schematicx/schematicx/internal/gateway
+              desc: the engine side (internal/workitem) reaches the gateway only through the engine's interfaces.
+        # internal/gateway holds the key to GitHub and becomes its own program, so it knows no engine or runner. Its
+        # tests may check that its client fills the engine's interfaces.
+        gateway:
+          files:
+            - "**/internal/gateway/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/schematicx/schematicx/internal/engine
+              desc: the engine (internal/engine) asks the gateway; internal/gateway never depends back on it.
+            - pkg: github.com/schematicx/schematicx/internal/workitem
+              desc: the engine (internal/workitem) asks the gateway; internal/gateway never depends back on it.
+            - pkg: github.com/schematicx/schematicx/internal/runner
+              desc: runners fetch from and hand in to internal/gateway over HTTP; it never depends on internal/runner.
+            - pkg: github.com/schematicx/schematicx/internal/agentcli
+              desc: the agents' programs are internal/runner's; internal/gateway starts no agent.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
         # standard library below, internal/factory's plain data, internal/commandoutput, internal/worktree,
         # internal/process, internal/agentcli and internal/usage's pure line count only. It starts the agents' programs,

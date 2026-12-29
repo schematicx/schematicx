@@ -15,7 +15,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -28,11 +27,11 @@ import (
 // squashMergedAt is the committer date of the squash commits the tests push, two hours east of UTC.
 const squashMergedAt = "2026-12-15T10:30:00+02:00"
 
-// squashOrigin is the path of clone's origin, with origin/HEAD set in clone to its main.
-func squashOrigin(t *testing.T, clone string) string {
+// squashOrigin is the path of f's stand-in GitHub, with origin/HEAD set in f's clone to its main.
+func squashOrigin(t *testing.T, f fixture) string {
 	t.Helper()
-	gitIn(t, clone, "remote", "set-head", "origin", "main")
-	return strings.TrimSpace(gitIn(t, clone, "remote", "get-url", "origin"))
+	gitIn(t, f.clone, "remote", "set-head", "origin", "main")
+	return f.origin
 }
 
 // pushSquash commits files to origin's main in a clone of its own, with subject and the committer date
@@ -93,7 +92,7 @@ func TestEnd_StoresTheSizeOfTheSquashMergedPullRequest(t *testing.T) {
 
 	// Given G-1 with PR #7, squash-merged on origin's main as "Add x (#7)" with a lockfile among its changes
 	f := newFixture(t, "")
-	sha := pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	sha := pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
 	fakeClaude(t, f.engine, "")
 
@@ -120,7 +119,7 @@ func TestEnd_StoresNoSizeForAPullRequestWithoutASquashCommit(t *testing.T) {
 
 	// Given G-1 with PR #7, whose number no commit on origin's main names
 	f := newFixture(t, "")
-	pushSquash(t, squashOrigin(t, f.clone), "Add y (#8)", addXFiles)
+	pushSquash(t, squashOrigin(t, f), "Add y (#8)", addXFiles)
 	setPR(t, f, 7)
 	fakeClaude(t, f.engine, "")
 
@@ -139,7 +138,7 @@ func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *test
 
 	// Given G-1 ended with the size of PR #7 stored, after which origin's main got another "Add x (#7)" commit
 	f := newFixture(t, "")
-	origin := squashOrigin(t, f.clone)
+	origin := squashOrigin(t, f)
 	pushSquash(t, origin, "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
 	fakeClaude(t, f.engine, "")
@@ -167,7 +166,7 @@ func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
 
 	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, and an agent that removes origin
 	f := newFixture(t, "")
-	origin := squashOrigin(t, f.clone)
+	origin := squashOrigin(t, f)
 	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
 	gitIn(t, f.clone, "fetch", "--quiet", "origin")
 	setPR(t, f, 7)
@@ -193,7 +192,7 @@ func TestMeasureUnmeasured_StoresThePullRequestOnceItsSquashCommitIsOnMain(t *te
 
 	// Given G-1 ended with PR #7 before any commit on origin's main named it, so #7 has no size
 	f := newFixture(t, "")
-	origin := squashOrigin(t, f.clone)
+	origin := squashOrigin(t, f)
 	setPR(t, f, 7)
 	fakeClaude(t, f.engine, "")
 	runOnce(t, f.engine)
@@ -224,7 +223,7 @@ func TestMeasureUnmeasured_LeavesAMeasuredPullRequestAsItIs(t *testing.T) {
 
 	// Given G-1 with PR #7 measured by a sweep, after which origin's main got another "Add x (#7)" commit
 	f := newFixture(t, "")
-	origin := squashOrigin(t, f.clone)
+	origin := squashOrigin(t, f)
 	setPR(t, f, 7)
 	pushSquash(t, origin, "Add x (#7)", addXFiles)
 	f.engine.MeasureUnmeasured(t.Context())
@@ -254,7 +253,7 @@ func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T
 		Title:   "Label the button",
 		Station: "implement",
 	}, nil)
-	pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
 
 	// When sweeping the unmeasured pull requests
@@ -273,7 +272,7 @@ func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *tes
 
 	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, after which origin is gone
 	f := newFixture(t, "")
-	origin := squashOrigin(t, f.clone)
+	origin := squashOrigin(t, f)
 	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
 	gitIn(t, f.clone, "fetch", "--quiet", "origin")
 	setPR(t, f, 7)
@@ -298,21 +297,21 @@ func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *tes
 func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 held at review until PR #12 merges, PR #12 merged and squash-merged on origin's main, and an origin
-	// whose upload-pack blocks until released
+	// Given G-1 held at review until PR #12 merges, PR #12 merged and squash-merged on origin's main, and a gateway
+	// whose fetches block until released
 	gh := &prGitHub{}
 	f := newFixture(t, "")
 	review := station("review", to(factory.End))
 	review.WaitsFor = factory.WaitPRMerged
 	withStations(t, f, review)
 	startedAt(t, f, "review", "factory:ready")
-	pushSquash(t, squashOrigin(t, f.clone), "Add x (#12)", addXFiles)
+	pushSquash(t, squashOrigin(t, f), "Add x (#12)", addXFiles)
 	setPR(t, f, 12)
 	gh.set("open", false, 0)
 	f.engine.Pulls = githubClient(t, gh)
 	finishHeld(t, f)
 	gh.set("closed", true, 0)
-	release := blockUploadPack(t, f.clone)
+	release := f.gateway.blockFetches(t)
 
 	// When the waits are checked
 	checkWaits(t, f.engine)
@@ -328,46 +327,12 @@ func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
 	}
 }
 
-// blockUploadPack makes clone's fetches from origin wait until the returned release is called.
-func blockUploadPack(t *testing.T, clone string) func() {
-	t.Helper()
-	dir := t.TempDir()
-	fifo := filepath.Join(dir, "release")
-	if out, err := exec.CommandContext(t.Context(), "mkfifo", fifo).CombinedOutput(); err != nil {
-		t.Fatalf("mkfifo: %v\n%s", err, out)
-	}
-	script := filepath.Join(dir, "upload-pack")
-	body := "#!/bin/sh\ncat '" + fifo + "' >/dev/null\nexec git-upload-pack \"$@\"\n"
-	fakeclaude.WriteExecutable(t, script, body)
-	gitIn(t, clone, "config", "remote.origin.uploadpack", script)
-	var once bool
-	release := func() {
-		if once {
-			return
-		}
-		once = true
-		// Opening the FIFO blocks until upload-pack reads it, so release cannot race ahead of the fetch.
-		opened := make(chan error, 1)
-		go func() { opened <- os.WriteFile(fifo, nil, 0o600) }()
-		select {
-		case err := <-opened:
-			if err != nil {
-				t.Errorf("release the fetch: %v", err)
-			}
-		case <-time.After(30 * time.Second):
-			t.Error("the fetch never read the release fifo")
-		}
-	}
-	t.Cleanup(release)
-	return release
-}
-
 func TestMeasureUnmeasured_AWorkWithNoFetchMeasuresOnlyWhatTheCloneHas(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and a Work with no fetch
 	f := newFixture(t, "")
-	pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
 	workOf(t, f.engine).Fetch = nil
 	var logs bytes.Buffer
@@ -390,7 +355,7 @@ func TestMeasurePullRequest_MeasuresGitHubsDefaultBranchWhenOriginHEADIsUnset(t 
 
 	// Given PR #7 squash-merged on origin's main, a clone whose origin/HEAD was removed, and GitHub naming main
 	f := newFixture(t, "")
-	sha := pushSquash(t, squashOrigin(t, f.clone), "Add x (#7)", addXFiles)
+	sha := pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
 	gitIn(t, f.clone, "remote", "set-head", "origin", "-d")
 	f.engine.Pulls = githubClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"full_name":"acme/widgets","default_branch":"main"}`))
@@ -413,7 +378,7 @@ func TestMeasureUnmeasured_ReportsAPullRequestWhoseDiffFailsAndStoresTheOthers(t
 	// Given origin's main starting over at a root commit "Start (#2)", which has no parent to diff, then "Add x (#7)",
 	// with G-1 on PR #7 and G-2 on PR #2
 	f := newFixture(t, "")
-	origin := squashOrigin(t, f.clone)
+	origin := squashOrigin(t, f)
 	root := t.TempDir()
 	gitIn(t, root, "init", "--quiet", "-b", "main")
 	gitIn(t, root, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m",

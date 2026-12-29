@@ -38,8 +38,11 @@ type Tokens struct {
 
 // New returns a gateway calling GitHub at tokens' address with the main token, and as each of identities with the
 // token from its token_env or its token_command, under a new random key that only Client hands out. Each identity's
-// client reads each new token's login before posting with it, so an identity only ever posts as its first login.
-func New(tokens Tokens, identities map[string]config.Identity, logger *slog.Logger) (*Server, error) {
+// client reads each new token's login before posting with it, so an identity only ever posts as its first login. It
+// keeps the copies of the repos as copies says, reaching GitHub's git with the main token.
+func New(tokens Tokens, identities map[string]config.Identity, copies CopiesConfig, logger *slog.Logger) (*Server,
+	error,
+) {
 	main := tokens.Main
 	if main == nil {
 		main = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
@@ -59,7 +62,17 @@ func New(tokens Tokens, identities map[string]config.Identity, logger *slog.Logg
 		client.Identity = name
 		clients[name] = client
 	}
-	return newServer(tokens.client(main), clients, logger)
+	copies.Token = main
+	kept, err := NewCopies(copies)
+	if err != nil {
+		return nil, err
+	}
+	s, err := newServer(tokens.client(main), clients, logger)
+	if err != nil {
+		return nil, err
+	}
+	s.copies = kept
+	return s, nil
 }
 
 func (t Tokens) client(source github.TokenSource) *github.Client {

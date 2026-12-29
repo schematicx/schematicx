@@ -20,7 +20,7 @@ var runnerDataNames = map[string]bool{
 	"MergeRequest": true, "MergeResult": true, "PushRequest": true, "PushFacts": true, "SummaryRequest": true,
 	"TurnRequest": true, "Event": true, "Output": true, "ToolCall": true, "Kind": true, "TurnEnd": true,
 	"Text": true, "Report": true, "Tools": true, "End": true,
-	"MeasureRequest": true, "Measured": true,
+	"MeasureRequest": true, "Measured": true, "HandOverRequest": true, "HandedOver": true,
 	"TurnStop": true, "StopCause": true, "StopRequested": true, "StopTimeLimit": true, "StopFinished": true,
 	"StopAbandoned": true,
 }
