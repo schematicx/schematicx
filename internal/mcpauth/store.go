@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"time"
 )
 
@@ -20,6 +23,8 @@ type Access struct {
 	ClientID      string    `json:"client_id"`
 	ClientSecret  string    `json:"client_secret,omitempty"`
 	TokenEndpoint string    `json:"token_endpoint"`
+	// Resource is the MCP server the access is for, sent again when it is renewed.
+	Resource string `json:"resource,omitempty"`
 }
 
 // String names the client only, so printing access in a log or an error shows no secret.
@@ -51,17 +56,41 @@ func (s Store) path(server string) (string, error) {
 }
 
 // Save stores a as server's access, replacing any earlier one; the file is 0600 in a 0700 folder, and is replaced
-// whole, so it never holds part of an access.
+// whole, so it never holds part of an access. It waits for a renewal of the server's access under way.
 func (s Store) Save(server string, a Access) error {
+	return s.locked(server, func() error { return s.save(server, a) })
+}
+
+// locked runs fn holding the lock of server's access, a file beside it, so that across processes one renewal or save
+// of it runs at a time.
+func (s Store) locked(server string, fn func() error) error {
 	path, err := s.path(server)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return fmt.Errorf("save the access of mcp server %s: %w", server, err)
+		return fmt.Errorf("lock the access of mcp server %s: %w", server, err)
 	}
 	if err := os.Chmod(s.dir, 0o700); err != nil { //nolint:gosec // a folder needs x to be opened; 0700 is owner only
-		return fmt.Errorf("save the access of mcp server %s: %w", server, err)
+		return fmt.Errorf("lock the access of mcp server %s: %w", server, err)
+	}
+	lockPath := filepath.Join(s.dir, "."+filepath.Base(path)+".lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the store's folder and a checked name
+	if err != nil {
+		return fmt.Errorf("lock the access of mcp server %s: %w", server, err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("lock the access of mcp server %s: %w", server, err)
+	}
+	return fn()
+}
+
+// save is Save for a caller holding the lock.
+func (s Store) save(server string, a Access) error {
+	path, err := s.path(server)
+	if err != nil {
+		return err
 	}
 	data, err := json.Marshal(a) //nolint:gosec // the access goes only to its own 0600 file, which is the point
 	if err != nil {
@@ -98,15 +127,18 @@ func (s Store) Load(server string) (Access, error) {
 type Source struct {
 	store  Store
 	server string
+	client *http.Client
 }
 
 // Source gives server's access token, read from its file each time, so access stored later is used.
 func (s Store) Source(server string) Source {
-	return Source{store: s, server: server}
+	return Source{
+		store: s, server: server, client: &http.Client{CheckRedirect: refuseRedirect, Timeout: 30 * time.Second},
+	}
 }
 
-// Token is the server's stored access token.
-func (s Source) Token(context.Context) (string, error) {
+// Token is the server's stored access token, renewed first when it is past its expiry.
+func (s Source) Token(ctx context.Context) (string, error) {
 	a, err := s.store.Load(s.server)
 	if err != nil {
 		return "", err
@@ -114,7 +146,55 @@ func (s Source) Token(context.Context) (string, error) {
 	if a.AccessToken == "" {
 		return "", fmt.Errorf("mcp server %s: the stored access has no token", s.server)
 	}
+	if a.expired(time.Now()) {
+		return s.Renew(ctx, a.AccessToken)
+	}
 	return a.AccessToken, nil
+}
+
+// Renew swaps the stored refresh token for new access at the token endpoint and stores it, when the stored access is
+// still refused, the token the server refused, or is past its expiry. Otherwise another renewal, maybe of another
+// process, came first, and its access is given. One renewal or save of a server's access runs at a time.
+func (s Source) Renew(ctx context.Context, refused string) (string, error) {
+	var token string
+	err := s.store.locked(s.server, func() error {
+		a, err := s.store.Load(s.server)
+		if err != nil {
+			return err
+		}
+		if a.AccessToken != "" && a.AccessToken != refused && !a.expired(time.Now()) {
+			token = a.AccessToken
+			return nil
+		}
+		renewed, err := s.refresh(ctx, a)
+		if err != nil {
+			return fmt.Errorf("mcp server %s: renew its access: %w", s.server, err)
+		}
+		if err := s.store.save(s.server, renewed); err != nil {
+			return err
+		}
+		token = renewed.AccessToken
+		return nil
+	})
+	return token, err
+}
+
+func (s Source) refresh(ctx context.Context, a Access) (Access, error) {
+	if a.RefreshToken == "" {
+		return Access{}, errors.New("the stored access has no refresh token")
+	}
+	if _, err := checkURL("the token endpoint", a.TokenEndpoint); err != nil {
+		return Access{}, err
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {a.RefreshToken}, "client_id": {a.ClientID}}
+	if a.Resource != "" {
+		form.Set("resource", a.Resource)
+	}
+	return requestAccess(ctx, s.client, form, "the refresh token", a)
+}
+
+func (a Access) expired(now time.Time) bool {
+	return !a.Expiry.IsZero() && !now.Before(a.Expiry)
 }
 
 // writeAtomically puts data at path with the permissions perm by renaming a temporary file beside it into place.

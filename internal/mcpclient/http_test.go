@@ -65,6 +65,8 @@ type httpServer struct {
 	flood bool
 	// refuseInitialized is the session whose initialized notification is refused with 503.
 	refuseInitialized string
+	// token, when set, is the bearer token accepted in place of testToken.
+	token string
 
 	mu       sync.Mutex
 	requests []httpRequest
@@ -89,6 +91,13 @@ func (s *httpServer) expire(session string) {
 		s.expired = map[string]bool{}
 	}
 	s.expired[session] = true
+}
+
+// accept makes the server take only token from now on, as when the access it took ran out.
+func (s *httpServer) accept(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.token = token
 }
 
 func (s *httpServer) record() []httpRequest {
@@ -117,6 +126,10 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Version:       r.Header.Get("MCP-Protocol-Version"),
 	})
 	expired := s.expired[session]
+	accepted := testToken
+	if s.token != "" {
+		accepted = s.token
+	}
 	if s.pongs == nil {
 		s.pongs = make(chan pong, 2)
 	}
@@ -140,7 +153,7 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprint(r.Header), s.status)
 		return
 	}
-	if r.Header.Get("Authorization") != "Bearer "+testToken {
+	if r.Header.Get("Authorization") != "Bearer "+accepted {
 		http.Error(w, "bad token", http.StatusUnauthorized)
 		return
 	}
@@ -604,6 +617,110 @@ func TestHTTP_StartsAnotherSessionWhenTheRenewedOnesInitializedNotificationWasRe
 type fixedAccess string
 
 func (a fixedAccess) Token(context.Context) (string, error) { return string(a), nil }
+
+func (a fixedAccess) Renew(context.Context, string) (string, error) { return string(a), nil }
+
+// renewingAccess gives token, and renewed in its place once it is renewed, or fails the renewal with fail.
+type renewingAccess struct {
+	mu      sync.Mutex
+	token   string
+	renewed string
+	fail    error
+}
+
+func (a *renewingAccess) Token(context.Context) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.token, nil
+}
+
+func (a *renewingAccess) Renew(context.Context, string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.fail != nil {
+		return "", a.fail
+	}
+	a.token = a.renewed
+	return a.token, nil
+}
+
+func TestHTTP_RenewsAccessTheServerRefusesAndSendsTheCallAgain(t *testing.T) {
+	// Given a client connected with access tok-1 to a server that, after one call of echo, takes only tok-2
+	s := &httpServer{token: "tok-1"}
+	server := startHTTPServer(t, s, "echo")
+	server.TokenEnv = ""
+	server.Access = &renewingAccess{token: "tok-1", renewed: "tok-2"}
+	var logged lockedBuffer
+	client := connect(t, slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})), server)
+	if _, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`)); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	s.accept("tok-2")
+
+	// When calling echo again
+	result, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"y"}`))
+	// Then the call answers, sent with the renewed tok-2, which no log line holds
+	if err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if !strings.Contains(string(result.Content), "y") {
+		t.Errorf("result = %s, want the echo of y", result.Content)
+	}
+	var calls []string
+	for _, r := range s.record() {
+		if r.Method == "tools/call" {
+			calls = append(calls, r.Authorization)
+		}
+	}
+	if diff := cmp.Diff([]string{"Bearer tok-1", "Bearer tok-2"}, calls); diff != "" {
+		t.Errorf("tokens of the calls of echo (-want +got):\n%s", diff)
+	}
+	if strings.Contains(logged.String(), "tok-2") {
+		t.Errorf("the log holds the renewed token: %s", logged.String())
+	}
+}
+
+func TestHTTP_FailsWithErrSignInNeededWhenTheRenewalFails(t *testing.T) {
+	// Given a client connected with access tok-1, whose renewal fails, to a server that then refuses tok-1
+	s := &httpServer{token: "tok-1"}
+	server := startHTTPServer(t, s, "echo")
+	server.TokenEnv = ""
+	server.Access = &renewingAccess{token: "tok-1", fail: errors.New("the token endpoint refused the refresh token")}
+	client := connect(t, discard(), server)
+	s.accept("tok-2")
+
+	// When calling echo
+	_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`))
+
+	// Then the error is ErrSignInNeeded, naming the server and holding no token
+	if !errors.Is(err, mcpclient.ErrSignInNeeded) {
+		t.Fatalf("call error = %v, want ErrSignInNeeded", err)
+	}
+	if !strings.Contains(err.Error(), `"remote"`) || strings.Contains(err.Error(), "tok-") {
+		t.Errorf("error = %v, want one naming server remote without a token", err)
+	}
+}
+
+func TestHTTP_FailsWithErrSignInNeededWhenTheServerRefusesTheRenewedAccess(t *testing.T) {
+	// Given a client connected with access tok-1, renewed as tok-2, to a server that then takes only tok-3
+	s := &httpServer{token: "tok-1"}
+	server := startHTTPServer(t, s, "echo")
+	server.TokenEnv = ""
+	server.Access = &renewingAccess{token: "tok-1", renewed: "tok-2"}
+	client := connect(t, discard(), server)
+	s.accept("tok-3")
+
+	// When calling echo
+	_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{"text":"x"}`))
+
+	// Then the error is ErrSignInNeeded, holding no token
+	if !errors.Is(err, mcpclient.ErrSignInNeeded) {
+		t.Fatalf("call error = %v, want ErrSignInNeeded", err)
+	}
+	if strings.Contains(err.Error(), "tok-") {
+		t.Errorf("error = %v, holds a token", err)
+	}
+}
 
 func TestHTTP_SendsTheAccessSourcesTokenWhenThereIsNoTokenEnv(t *testing.T) {
 	// Given a server reached by URL without a token variable, whose access source gives the token

@@ -228,24 +228,64 @@ func (r *remote) bind(ctx context.Context) (context.Context, context.CancelFunc)
 	return ctx, func() { cancel(context.Canceled) }
 }
 
-// post sends msg, with the session's id and protocol version once s is initialized.
+// post sends msg, with the session's id and protocol version once s is initialized. When the server refuses the
+// access source's token, the access is renewed and msg sent once more.
 func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, error) {
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
 	}
+	token, err := r.bearer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.postOnce(ctx, body, s, token)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || r.access == nil {
+		return resp, err
+	}
+	_ = resp.Body.Close()
+	r.log.Info("mcp server refused its access, renewing it", "server", r.name)
+	if token, err = r.access.Renew(ctx, token); err != nil {
+		return nil, r.accessError("renew its access", ctx, err)
+	}
+	if resp, err = r.postOnce(ctx, body, s, token); err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("server %q refused its renewed access: %w", r.name, ErrSignInNeeded)
+	}
+	return resp, nil
+}
+
+// bearer is the token to send: the one from TokenEnv, the access source's, or none.
+func (r *remote) bearer(ctx context.Context) (string, error) {
+	if r.token != "" || r.access == nil {
+		return r.token, nil
+	}
+	token, err := r.access.Token(ctx)
+	if err != nil {
+		return "", r.accessError("read its access", ctx, err)
+	}
+	return token, nil
+}
+
+// accessError is err of the access source, which is ErrSignInNeeded unless ctx ended.
+func (r *remote) accessError(what string, ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("server %q: %s: %w", r.name, what, context.Cause(ctx))
+	}
+	return fmt.Errorf("server %q: %s: %w: %w", r.name, what, ErrSignInNeeded, err)
+}
+
+// postOnce posts body once with token as its bearer token.
+func (r *remote) postOnce(ctx context.Context, body []byte, s session, token string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("server %q: %w", r.name, malformed("the request could not be made", err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	token := r.token
-	if token == "" && r.access != nil {
-		if token, err = r.access.Token(ctx); err != nil {
-			return nil, fmt.Errorf("server %q: read its access: %w", r.name, err)
-		}
-	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
