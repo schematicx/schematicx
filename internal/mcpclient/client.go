@@ -144,10 +144,8 @@ func handshake(ctx context.Context, m messenger) error {
 		return fmt.Errorf("initialize: %w", malformed("the answer is not an initialize result", err))
 	}
 	if result.ProtocolVersion != protocolVersion {
-		return fmt.Errorf("initialize: %w", &ServerError{
-			Detail: limitDetail(result.ProtocolVersion),
-			what:   fmt.Sprintf("the server speaks another MCP version than %q", protocolVersion),
-		})
+		return fmt.Errorf("initialize: %w", serverError(
+			fmt.Sprintf("the server speaks another MCP version than %q", protocolVersion), result.ProtocolVersion))
 	}
 	return m.notify(ctx, "notifications/initialized")
 }
@@ -245,10 +243,10 @@ func (c *Client) Call(ctx context.Context, server, tool string, args json.RawMes
 		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, err)
 	}
 	var result Result
-	if err := json.Unmarshal([]byte(Hide(string(raw), bearers...)), &result); err != nil {
+	if err := json.Unmarshal(raw, &result); err != nil {
 		return Result{}, fmt.Errorf("call tool %q of server %q: %w", tool, server, malformed("the answer is not a tool result", err))
 	}
-	return result, nil
+	return hideInResult(result, bearers), nil
 }
 
 func hasTool(tools []Tool, name string) bool {

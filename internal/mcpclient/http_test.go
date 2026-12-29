@@ -1,6 +1,7 @@
 package mcpclient_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,10 @@ type httpServer struct {
 	leak bool
 	// echoAuth answers tools/call with the request's Authorization header as its text and its structured content.
 	echoAuth bool
+	// leakPadding is how many bytes of filler follow the Authorization header in leak's message.
+	leakPadding int
+	// escapeSlashes writes each / in an answer as \/, as JSON allows.
+	escapeSlashes bool
 	// ping makes tools/call ping the client on its event stream, with a string id and a numeric id, and answer only
 	// once both pings are answered with an empty result.
 	ping bool
@@ -205,7 +210,7 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	result, rpcErr := answer(msg.Method, msg.Params)
 	if s.leak && msg.Method == "tools/call" {
-		result, rpcErr = nil, map[string]any{"code": -32000, "message": "bad token " + r.Header.Get("Authorization")}
+		result, rpcErr = nil, map[string]any{"code": -32000, "message": "bad token " + r.Header.Get("Authorization") + strings.Repeat("z", s.leakPadding)}
 	}
 	if s.echoAuth && msg.Method == "tools/call" {
 		auth := r.Header.Get("Authorization")
@@ -221,6 +226,9 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if s.escapeSlashes {
+		body = bytes.ReplaceAll(body, []byte("/"), []byte(`\/`))
 	}
 	if msg.Method == "initialize" {
 		s.mu.Lock()
@@ -868,5 +876,62 @@ func TestHTTP_HidesTheAccessTokenInAToolErrorThatEchoesIt(t *testing.T) {
 	}
 	if want := "bad token Bearer [hidden]"; serverErr.Detail != want {
 		t.Errorf("detail = %q, want %q", serverErr.Detail, want)
+	}
+}
+
+func TestHTTP_HidesTheTokenInAToolAnswerThatEchoesItAndKeepsTheAnswerReadable(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		token string
+		s     *httpServer
+	}{
+		{"WithAnEscapedSlash", "tok/1", &httpServer{echoAuth: true, escapeSlashes: true}},
+		{"NamedLikeAField", "text", &httpServer{echoAuth: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a client connected with access token to a server whose tool echoes the Authorization header it got
+			tt.s.token = tt.token
+			server := startHTTPServer(t, tt.s, "echo")
+			server.TokenEnv = ""
+			server.Access = fixedAccess(tt.token)
+			client := connect(t, discard(), server)
+
+			// When calling the tool
+			result, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{}`))
+			if err != nil {
+				t.Fatalf("call: %v", err)
+			}
+
+			// Then its content and structured content hold the header with the token hidden
+			if diff := cmp.Diff([]textContent{{Type: "text", Text: "you sent Bearer [hidden]"}}, texts(t, result)); diff != "" {
+				t.Errorf("content (-want +got):\n%s", diff)
+			}
+			if want := `{"authorization":"Bearer [hidden]"}`; string(result.StructuredContent) != want {
+				t.Errorf("structured content = %s, want %s", result.StructuredContent, want)
+			}
+		})
+	}
+}
+
+func TestHTTP_HidesTheRestOfATokenThatTheCutOfALongToolErrorFallsInside(t *testing.T) {
+	// Given a server whose tool answers with an error holding the Authorization header and so much after it that only
+	// the second half of the token is in the last 4 KB
+	const token = "tok-0123456789abcdef"
+	padding := 4*1024 - len(token)/2
+	server := startHTTPServer(t, &httpServer{token: token, leak: true, leakPadding: padding}, "echo")
+	server.TokenEnv = ""
+	server.Access = fixedAccess(token)
+	client := connect(t, discard(), server)
+
+	// When calling the tool
+	_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{}`))
+
+	// Then the error's detail has the cut part of the token hidden
+	serverErr, ok := errors.AsType[*mcpclient.ServerError](err)
+	if !ok {
+		t.Fatalf("call error = %v, want a ServerError", err)
+	}
+	if want := mcpclient.Hidden + strings.Repeat("z", padding); serverErr.Detail != want {
+		t.Errorf("detail starts with %q, want %q", serverErr.Detail[:20], want[:20])
 	}
 }

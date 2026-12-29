@@ -240,7 +240,7 @@ func callServerTool(ctx context.Context, rs *runServers, name string, args json.
 	if err != nil {
 		text := err.Error()
 		if serverErr, ok := errors.AsType[*mcpclient.ServerError](err); ok && serverErr.Detail != "" {
-			text += ": " + serverErr.Detail
+			text += ": " + serverErr.HiddenDetail(secrets...)
 		}
 		if errors.Is(err, mcpclient.ErrSignInNeeded) {
 			text += ". " + signInReason(tool.Server) + " The run waits for it and goes on after it; end your turn."

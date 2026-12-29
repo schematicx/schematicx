@@ -61,7 +61,9 @@ type ServerError struct {
 	// a failed request or a malformed answer said. It may hold anything, also a token or a variable's value the server
 	// was given, so check it before showing or logging it. It is at most maxDetail bytes.
 	Detail string
-	what   string
+	// cut is whether Detail is the end of a longer text, so that it may start inside a secret.
+	cut  bool
+	what string
 	// cause is one that code checks for with errors.Is, such as ErrServerStopped or context.DeadlineExceeded, or nil.
 	cause error
 }
@@ -76,13 +78,23 @@ const maxMessage = 16 * 1024 * 1024
 // maxDetail bounds a ServerError's Detail.
 const maxDetail = 4 * 1024
 
+// serverError is the ServerError what with detail as its Detail, cut to maxDetail bytes.
+func serverError(what, detail string) *ServerError {
+	limited, cut := limitDetail(detail)
+	return &ServerError{Detail: limited, cut: cut, what: what}
+}
+
 func rpcFailure(e *rpcError) *ServerError {
-	return &ServerError{Code: e.Code, Detail: limitDetail(e.Message), what: fmt.Sprintf("JSON-RPC error %d", e.Code)}
+	failure := serverError(fmt.Sprintf("JSON-RPC error %d", e.Code), e.Message)
+	failure.Code = e.Code
+	return failure
 }
 
 // malformed is the error of an answer that could not be read, with what reading it said as the detail.
 func malformed(what string, err error) *ServerError {
-	return &ServerError{Detail: limitDetail(err.Error()), what: what, cause: checkedCause(err)}
+	failure := serverError(what, err.Error())
+	failure.cause = checkedCause(err)
+	return failure
 }
 
 // checkedCause is the cause of err that code checks for, or nil; any other is dropped, as its text may be the server's.
@@ -95,15 +107,15 @@ func checkedCause(err error) error {
 	return nil
 }
 
-// limitDetail is at most the last maxDetail bytes of s, starting at a whole character.
-func limitDetail(s string) string {
+// limitDetail is at most the last maxDetail bytes of s, starting at a whole character, and whether it is shorter than s.
+func limitDetail(s string) (string, bool) {
 	if len(s) <= maxDetail {
-		return s
+		return s, false
 	}
 	s = s[len(s)-maxDetail:]
 	for len(s) > 0 && !utf8.RuneStart(s[0]) {
 		s = s[1:]
 	}
 	// A copy, so that the detail does not keep the whole message in memory.
-	return strings.Clone(s)
+	return strings.Clone(s), true
 }

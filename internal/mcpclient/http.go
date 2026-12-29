@@ -349,7 +349,7 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 	contentType := resp.Header.Get("Content-Type")
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		return rpcMessage{}, &ServerError{Detail: limitDetail(contentType), what: "the content type does not parse"}
+		return rpcMessage{}, serverError("the content type does not parse", contentType)
 	}
 	switch mediaType {
 	case "application/json":
@@ -364,7 +364,7 @@ func (r *remote) readResponse(ctx context.Context, resp *http.Response, id int64
 	case "text/event-stream":
 		return r.readEventStream(ctx, resp.Body, id, s)
 	default:
-		return rpcMessage{}, &ServerError{Detail: limitDetail(contentType), what: "unexpected content type"}
+		return rpcMessage{}, serverError("unexpected content type", contentType)
 	}
 }
 
