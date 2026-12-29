@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -310,12 +311,26 @@ type toolServers struct {
 	hidden []string
 	// access holds the access of the servers signed in to with `schematicx mcp connect`.
 	access mcpauth.Store
+	// allows is nil when a run's live grant at the gateway names a server's tool, and logs a refusal.
+	allows func(runID int64, server, tool string) error
 }
 
 // Connect connects to servers with mcpclient.Connect, giving a server at a URL without token_env its stored access
 // when it was signed in to. Such a server that refuses its access, or has none, answers a *mcpclient.SignInNeededError
-// naming it, which the engine holds the run for.
-func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (agentrun.ToolClient, error) {
+// naming it, which the engine holds the run for. A tool the run's grant does not name is refused before anything is
+// connected, and the client checks each listing and call against the grant as it is then.
+func (t toolServers) Connect(ctx context.Context, runID int64, servers []mcpclient.Server) (agentrun.ToolClient,
+	error,
+) {
+	if runID != 0 {
+		for _, s := range servers {
+			for _, tool := range s.Tools {
+				if err := t.allows(runID, s.Name, tool); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	servers = slices.Clone(servers)
 	for i, s := range servers {
 		if s.URL == "" || s.TokenEnv != "" {
@@ -331,8 +346,35 @@ func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (a
 	if err != nil {
 		return nil, err
 	}
-	return client, nil
+	return grantedTools{client: client, runID: runID, allows: t.allows}, nil
 }
+
+// grantedTools lists and calls only the tools of client that run runID's grant names at the time, so a run that ended
+// loses them while still connected.
+type grantedTools struct {
+	client *mcpclient.Client
+	runID  int64
+	allows func(runID int64, server, tool string) error
+}
+
+func (g grantedTools) Tools(ctx context.Context) ([]mcpclient.Tool, error) {
+	tools, err := g.client.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(tools, func(tool mcpclient.Tool) bool {
+		return g.allows(g.runID, tool.Server, tool.Name) != nil
+	}), nil
+}
+
+func (g grantedTools) Call(ctx context.Context, server, tool string, args json.RawMessage) (mcpclient.Result, error) {
+	if err := g.allows(g.runID, server, tool); err != nil {
+		return mcpclient.Result{}, err
+	}
+	return g.client.Call(ctx, server, tool, args)
+}
+
+func (g grantedTools) Close() error { return g.client.Close() }
 
 func mcpServerNames(cfg config.Config) []string {
 	return mcpNames(cfg.MCPServers)
@@ -554,6 +596,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 		MCPServers: servers.Servers, ToolServers: toolServers{
 			log: logger, hidden: gateway.TokenEnvs(cfg.Identities), access: mcpauth.NewStore(home),
+			allows: gw.AllowsTool,
 		},
 	}
 	if err := engine.Recover(ctx); err != nil {

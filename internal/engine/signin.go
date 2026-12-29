@@ -71,7 +71,7 @@ func (r *Engine) checkSignIn(ctx context.Context, w factory.Wait) error {
 			log.Error("cannot check the sign-in: this engine cannot connect to MCP servers")
 			return nil
 		}
-		client, err := r.ToolServers.Connect(ctx, servers[i:i+1])
+		client, err := r.ToolServers.Connect(ctx, 0, servers[i:i+1])
 		if errors.Is(err, mcpclient.ErrSignInNeeded) {
 			return nil
 		}
