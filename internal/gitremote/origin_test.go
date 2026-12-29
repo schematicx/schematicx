@@ -19,7 +19,7 @@ func TestDefaultBranch_NamesTheBranchOriginsHeadPointsAt(t *testing.T) {
 	gitIn(t, origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
 
 	// When the clone reads origin's default branch
-	branch, err := gitremote.Git{}.DefaultBranch(t.Context(), clone)
+	branch, err := gitremote.Git{}.DefaultBranch(t.Context(), clone, "")
 	// Then it is trunk
 	if err != nil || branch != "trunk" {
 		t.Errorf("DefaultBranch = %q, %v; want trunk", branch, err)
@@ -34,7 +34,7 @@ func TestDefaultBranch_FailsWithGitsMessageWhenOriginCannotBeReached(t *testing.
 	gitIn(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
 
 	// When the clone reads origin's default branch
-	branch, err := gitremote.Git{}.DefaultBranch(t.Context(), clone)
+	branch, err := gitremote.Git{}.DefaultBranch(t.Context(), clone, "")
 
 	// Then it fails, with git's message naming the missing origin
 	if err == nil || !strings.Contains(err.Error(), "gone") {

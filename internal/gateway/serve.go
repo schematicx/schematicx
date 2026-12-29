@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"io"
@@ -24,10 +25,11 @@ const (
 const requestSlack = 1 << 20
 
 // Handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/ of the repos Config.URL names a
-// place for, answering 404 for any other without reaching GitHub. A fetch first brings the copy
-// up to date from GitHub and is answered 503 when GitHub cannot be reached. A push may only create or move refs under
-// refs/runs/<run id>/, with the run's id in RunHeader and its RunKey in RunKeyHeader, or RunAuthorization in the
-// Authorization header; anything else is answered 403.
+// place for, answering 404 for any other without reaching GitHub. A fetch or push needs a run's id in RunHeader and
+// its RunKey in RunKeyHeader, or RunAuthorization in the Authorization header, and the run's live grant for the repo
+// (GrantRun); a fetch may instead carry RunnerAuthorization. Without them it is answered 403 before anything reaches
+// GitHub. A fetch first brings the copy up to date from GitHub and is answered 503 when GitHub cannot be reached. A
+// push may only create or move refs under refs/runs/<run id>/; anything else is answered 403.
 func (g *Copies) Handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }
@@ -43,13 +45,22 @@ func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	service := r.URL.Query().Get("service")
 	switch {
-	case rest == "info/refs" && r.Method == http.MethodGet && r.URL.Query().Get("service") == "git-upload-pack":
+	case rest == "info/refs" && r.Method == http.MethodGet && service == "git-upload-pack":
+		if _, refusal := g.access(r, repo, "fetch"); refusal != "" {
+			http.Error(w, refusal, http.StatusForbidden)
+			return
+		}
 		if err := g.Update(r.Context(), repo); err != nil {
 			g.fail(w, err)
 			return
 		}
 	case rest == "git-upload-pack" && r.Method == http.MethodPost:
+		if _, refusal := g.access(r, repo, "fetch"); refusal != "" {
+			http.Error(w, refusal, http.StatusForbidden)
+			return
+		}
 		if !exists(path) {
 			http.NotFound(w, r)
 			return
@@ -59,9 +70,9 @@ func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer func() { _ = spooled.Close() }()
-	case rest == "info/refs" && r.Method == http.MethodGet && r.URL.Query().Get("service") == "git-receive-pack":
-		if _, ok := g.pushingRun(r); !ok {
-			http.Error(w, "a push needs the run's id and key", http.StatusForbidden)
+	case rest == "info/refs" && r.Method == http.MethodGet && service == "git-receive-pack":
+		if _, refusal := g.access(r, repo, "push"); refusal != "" {
+			http.Error(w, refusal, http.StatusForbidden)
 			return
 		}
 		if err := g.ensure(r.Context(), repo); err != nil {
@@ -69,9 +80,9 @@ func (g *Copies) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case rest == "git-receive-pack" && r.Method == http.MethodPost:
-		runID, ok := g.pushingRun(r)
-		if !ok {
-			http.Error(w, "a push needs the run's id and key", http.StatusForbidden)
+		runID, refusal := g.access(r, repo, "push")
+		if refusal != "" {
+			http.Error(w, refusal, http.StatusForbidden)
 			return
 		}
 		if !exists(path) {
@@ -163,16 +174,31 @@ func (g *Copies) fail(w http.ResponseWriter, err error) {
 	}
 }
 
-func (g *Copies) pushingRun(r *http.Request) (int64, bool) {
+// access is the run whose key r carries and why it may not do action ("fetch" or "push") on repo, "" when it may: the
+// run's key must be right and its grant live and for repo. A fetch with RunnerAuthorization may, as run 0.
+func (g *Copies) access(r *http.Request, repo, action string) (runID int64, refusal string) {
 	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
 	if user, password, ok := r.BasicAuth(); ok && id == "" {
 		id, key = user, password
 	}
-	runID, err := strconv.ParseInt(id, 10, 64)
-	if err != nil {
-		return 0, false
+	if id == "" && key == "" {
+		return 0, "a " + action + " needs the run's id and key"
 	}
-	return runID, g.runKeyValid(runID, key)
+	if action == "fetch" && id == runnerUser && hmac.Equal([]byte(key), []byte(g.runnerKey())) {
+		return 0, ""
+	}
+	runID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || !g.runKeyValid(runID, key) {
+		return 0, "the run's key is wrong"
+	}
+	grant, ok := g.grants.live(runID)
+	if !ok {
+		return 0, fmt.Sprintf("run %d has ended or reached its time limit, so its key is refused", runID)
+	}
+	if !strings.EqualFold(grant.Repo, repo) {
+		return 0, fmt.Sprintf("run %d may reach %s alone, not %s", runID, grant.Repo, repo)
+	}
+	return runID, ""
 }
 
 // splitPath splits /<owner>/<repo>.git/<rest> into "owner/repo" and rest.

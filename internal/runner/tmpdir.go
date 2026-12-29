@@ -60,6 +60,9 @@ type Folders struct {
 	// DefaultBranch names origin's default branch, which a new branch is made from; with nil, preparing a new branch
 	// fails with ErrNoDefaultBranch.
 	DefaultBranch DefaultBranch
+	// Authorization is the value of the Authorization header of the fetches from origin that no run's request names a
+	// key for: finding a work item's branch and measuring merged PRs.
+	Authorization string
 	// HiddenEnvs are the environment variables the git of a hand-over, and the pre-push hook it runs, do not get.
 	HiddenEnvs []string
 }

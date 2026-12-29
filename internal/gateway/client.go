@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -340,6 +341,31 @@ func (c *Client) ReopenIssue(ctx context.Context, repo string, number int) error
 		return fmt.Errorf("reopen %s#%d: %w", repo, number, err)
 	}
 	return nil
+}
+
+// GrantRun lets run grant.RunID fetch grant.Repo from the gateway's copies and hand commits in to it with its key until
+// EndRun or grant.Until, replacing an earlier grant of the run.
+func (c *Client) GrantRun(ctx context.Context, grant factory.RunGrant) error {
+	body := runGrantWire{
+		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Tools: grant.Tools, Identity: grant.Identity,
+		Until: grant.Until,
+	}
+	if err := c.send(ctx, http.MethodPut, runGrantPath(grant.RunID), body, &doneWire{}); err != nil {
+		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
+	}
+	return nil
+}
+
+// EndRun ends run runID's grant at the gateway, so its key fetches and hands in nothing more.
+func (c *Client) EndRun(ctx context.Context, runID int64) error {
+	if err := c.send(ctx, http.MethodDelete, runGrantPath(runID), nil, &doneWire{}); err != nil {
+		return fmt.Errorf("end run %d's grant: %w", runID, err)
+	}
+	return nil
+}
+
+func runGrantPath(runID int64) string {
+	return "/gateway/v1/runs/" + strconv.FormatInt(runID, 10) + "/grant"
 }
 
 func issuePath(number int, rest string) string { return "/issues/" + strconv.Itoa(number) + rest }

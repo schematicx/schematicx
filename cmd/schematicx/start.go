@@ -336,8 +336,8 @@ func servedRepos(cfg config.Config) []string {
 	return served
 }
 
-// gatewayListen is the gateway's address: only this machine may reach it. Its API answers only a holder of its key, but
-// a git fetch under gateway.GitPrefix needs no key.
+// gatewayListen is the gateway's address: only this machine may reach it. Its API answers only a holder of its key, and
+// a git fetch under gateway.GitPrefix only a granted run's key or the runner's own.
 const gatewayListen = "127.0.0.1:0"
 
 // gitHubGitURL gives the address of a repo on GitHub for git, <root>/<owner>/<repo>.git from its owner/repo and never
@@ -525,6 +525,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	identities := identityClients(throughGateway, gw.Identities())
 	work := localWork(home, cfg, throughGateway.BaseURL, logger)
 	work.CurrentHiddenEnvs = servers.HiddenEnvs
+	work.Authorization = gw.Copies().RunnerAuthorization()
 	for _, hook := range work.HooksLeftBehind(ctx) {
 		fmt.Fprintf(stderr, "warning: %s does not run before pushes; only a pre-push hook under a core.hooksPath inside "+
 			"the repo does\n", hook)

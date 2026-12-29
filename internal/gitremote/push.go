@@ -47,20 +47,22 @@ func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error
 	return nil
 }
 
-// Fetch runs git fetch --quiet origin with refspecs in the clone, within limit when it is positive, and returns git's
-// output.
-func (Git) Fetch(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error) {
+// Fetch runs git fetch --quiet origin with refspecs in the clone, within limit when it is positive, sending
+// authorization, when it is set, as each request's Authorization header, and returns git's output.
+func (Git) Fetch(ctx context.Context, clone, authorization string, limit time.Duration, refspecs ...string) (string,
+	error,
+) {
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	return worktree.Git(ctx, clone, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
+	return worktree.GitWithKey(ctx, clone, authorization, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
 }
 
-// DefaultBranch is the name of the branch origin's HEAD points at.
-func (Git) DefaultBranch(ctx context.Context, clone string) (string, error) {
-	out, err := worktree.Git(ctx, clone, "ls-remote", "--symref", "origin", "HEAD")
+// DefaultBranch is the name of the branch origin's HEAD points at, read sending authorization as Fetch does.
+func (Git) DefaultBranch(ctx context.Context, clone, authorization string) (string, error) {
+	out, err := worktree.GitWithKey(ctx, clone, authorization, "ls-remote", "--symref", "origin", "HEAD")
 	if err != nil {
 		return "", errors.New(commandoutput.FirstLine(out, err))
 	}

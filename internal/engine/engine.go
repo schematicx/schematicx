@@ -1316,6 +1316,14 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
+	grant, err := r.runGrant(runCtx, runID, w, station, limit)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := r.remote().GrantRun(runCtx, grant); err != nil {
+		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
+	}
+	defer r.endGrant(storeCtx, runID, log)
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
 	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
 		return "", nil, nil
@@ -1403,6 +1411,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	req := runner.TurnRequest{
 		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
 		Session: session, AllowedTools: allowedTools(station, r.serverTools(runID)), MCPURL: r.mcpURL(token), TimeLimit: limit,
+		Authorization: r.remote().RunAuthorization(runID),
 	}
 	var total factory.Usage
 	var fallback string
@@ -1485,6 +1494,40 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 }
 
+// runGrant is what run runID of w at station may reach at the gateway for limit from now: w's repo, branch and PR, the
+// station's tools and the identity it posts as. A branch that cannot be read yet is left out. Its error is only a
+// failing store.
+func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, station factory.Station,
+	limit time.Duration,
+) (factory.RunGrant, error) {
+	storeCtx := context.WithoutCancel(ctx)
+	pr, _, err := r.Store.PullRequest(storeCtx, runID)
+	if err != nil {
+		return factory.RunGrant{}, err
+	}
+	branchMade, err := r.Store.BranchMade(storeCtx, runID)
+	if err != nil {
+		return factory.RunGrant{}, err
+	}
+	branch, _ := r.branchOf(ctx, w, branchMade)
+	tools := make([]string, 0, len(station.Tools))
+	for _, tool := range station.Tools {
+		tools = append(tools, tool.Name)
+	}
+	return factory.RunGrant{
+		// The gateway ends the grant by its own clock, so Until is read from it and not from r.now.
+		RunID: runID, Repo: w.Repo, Branch: branch, PR: pr, Tools: tools, Identity: station.PostsAs,
+		Until: time.Now().Add(limit),
+	}, nil
+}
+
+// endGrant ends run runID's grant at the gateway, logging a failure, after which the grant still ends at its Until.
+func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
+	if err := r.remote().EndRun(ctx, runID); err != nil {
+		log.Error("end the run's grant at the gateway", "err", err)
+	}
+}
+
 // addRunWorktree checks the work item w's branch out at its worktree in its repo's clone under runCtx, making the
 // branch when no earlier run did and recording it, and returns why it could not. Its error is only a failing store.
 func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, limit time.Duration,
@@ -1503,7 +1546,10 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 		}
 		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
 	}
-	req := runner.FolderRequest{Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade}
+	req := runner.FolderRequest{
+		Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade,
+		Authorization: r.remote().RunAuthorization(runID),
+	}
 	prepared, err := r.Work.Prepare(runCtx, req)
 	if err != nil || prepared.Failure != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {

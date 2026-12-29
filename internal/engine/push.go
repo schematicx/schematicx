@@ -20,8 +20,13 @@ type Remote interface {
 	Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error
 	// DefaultBranch is the name of the branch origin's HEAD points at.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
-	// RunAuthorization is the Authorization header's value that lets run runID hand commits over.
+	// RunAuthorization is the Authorization header's value that lets run runID fetch from the gateway and hand commits
+	// over, while its grant lasts.
 	RunAuthorization(runID int64) string
+	// GrantRun lets run grant.RunID reach what grant names with its key until EndRun or grant.Until.
+	GrantRun(ctx context.Context, grant factory.RunGrant) error
+	// EndRun ends run runID's grant, so its key reaches nothing more.
+	EndRun(ctx context.Context, runID int64) error
 }
 
 // ErrNoRemote is the error of every call to origin by an Engine with no Remote.
@@ -37,6 +42,10 @@ func (noRemote) Push(context.Context, string, int64, string, string, string) err
 func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 
 func (noRemote) RunAuthorization(int64) string { return "" }
+
+func (noRemote) GrantRun(context.Context, factory.RunGrant) error { return nil }
+
+func (noRemote) EndRun(context.Context, int64) error { return nil }
 
 func (r *Engine) remote() Remote {
 	if r.Remote != nil {

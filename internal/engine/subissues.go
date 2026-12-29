@@ -727,7 +727,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	res, err := s.engine.Work.MergeSpawn(ctx, runner.MergeRequest{
 		Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
-		Number: number, Title: sub.Title,
+		Number: number, Title: sub.Title, Authorization: s.engine.remote().RunAuthorization(s.run.ID),
 	})
 	if err != nil {
 		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil

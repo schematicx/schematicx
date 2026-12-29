@@ -20,7 +20,7 @@ const GitMeasureLimit = 60 * time.Second
 // work item open before the runner had its own clone keeps its branch after a title edit, also one pushed since the
 // clone last fetched; "" is none. A failed fetch is its error, as a new name would leave the branch on origin behind.
 func (f *Folders) FindBranch(ctx context.Context, repo, ref string) (string, error) {
-	clone, err := f.readyClone(ctx, repo)
+	clone, err := f.readyClone(ctx, repo, f.Authorization)
 	if err != nil {
 		return "", err
 	}
@@ -35,7 +35,7 @@ func (f *Folders) FindBranch(ctx context.Context, repo, ref string) (string, err
 	if branch, err := worktree.FindBranch(ctx, clone, ref); err != nil || branch != "" {
 		return branch, err
 	}
-	if out, err := f.fetch()(ctx, clone, 0); err != nil {
+	if out, err := f.fetch()(ctx, clone, f.Authorization, 0); err != nil {
 		return "", fmt.Errorf("fetch to find the branch of %s: %s", ref, commandoutput.FirstLine(out, err))
 	}
 	return worktree.FindOriginBranch(ctx, clone, ref)
@@ -81,7 +81,7 @@ type MeasuredPullRequest struct {
 // within GitMeasureLimit, and counts their changed lines one diff at a time. A PR with no squash commit there is left
 // out of the answer.
 func (f *Folders) MeasureMerged(ctx context.Context, req MeasureRequest) (Measured, error) {
-	clone, err := f.readyClone(ctx, req.Repo)
+	clone, err := f.readyClone(ctx, req.Repo, f.Authorization)
 	if err != nil {
 		return Measured{}, err
 	}
@@ -124,7 +124,7 @@ func (f *Folders) squashesOnDefaultBranch(
 		measured.Branch = defaultBranch
 	}
 	remoteRef := "refs/remotes/origin/" + measured.Branch
-	if out, err := f.fetch()(ctx, clone, GitMeasureLimit, "+refs/heads/"+measured.Branch+":"+remoteRef); err != nil {
+	if out, err := f.fetch()(ctx, clone, f.Authorization, GitMeasureLimit, "+refs/heads/"+measured.Branch+":"+remoteRef); err != nil {
 		measured.FetchFailure = commandoutput.FirstLine(out, err)
 	}
 	history, err := worktree.GitStdout(ctx, clone, GitMeasureLimit, "log", "--first-parent",

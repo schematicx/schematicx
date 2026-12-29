@@ -43,7 +43,7 @@ func isFolderName(s string) bool {
 
 // readyClone is the runner's clone of repo, made first with git clone from the repo's URL when it is not there, with
 // origin set to the URL and the name and e-mail commits are made with set as the configured clone gives them now.
-func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
+func (f *Folders) readyClone(ctx context.Context, repo, authorization string) (string, error) {
 	c, ok := f.config(repo)
 	dir, hasPath := f.ClonePath(repo)
 	if !ok || !hasPath {
@@ -60,7 +60,7 @@ func (f *Folders) readyClone(ctx context.Context, repo string) (string, error) {
 	if isClone(dir) {
 		return dir, setAll(ctx, dir, stale(ctx, dir, cloneSettings(ctx, c, dir)))
 	}
-	if err := makeClone(ctx, c, dir); err != nil {
+	if err := makeClone(ctx, c, dir, authorization); err != nil {
 		return "", fmt.Errorf("make the clone of %s: %w", c.Repo, err)
 	}
 	return dir, nil
@@ -131,7 +131,7 @@ func isClone(dir string) bool {
 // never taken for one. Its fetches prune, so a branch deleted or renamed on GitHub is never taken for the work item's.
 // Of the old clone's settings only a core.hooksPath inside the repo and the name and e-mail commits are made with are
 // carried over.
-func makeClone(ctx context.Context, c Clone, dir string) error {
+func makeClone(ctx context.Context, c Clone, dir, authorization string) error {
 	if c.URL == "" {
 		return errors.New("no URL to clone from is set")
 	}
@@ -145,7 +145,7 @@ func makeClone(ctx context.Context, c Clone, dir string) error {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	into := filepath.Join(tmp, "clone")
-	if out, err := worktree.Git(ctx, tmp, "clone", "--quiet", "--", c.URL, into); err != nil {
+	if out, err := worktree.GitWithKey(ctx, tmp, authorization, "clone", "--quiet", "--", c.URL, into); err != nil {
 		return errors.New(commandoutput.FirstLine(out, err))
 	}
 	settings := [][2]string{{"remote.origin.prune", "true"}}
@@ -234,24 +234,26 @@ func repoHooksPath(ctx context.Context, oldClone string) string {
 
 // branchFromOrigin gives the runner's clone a local branch an earlier run made from origin's, when it has none, under
 // the clone's lock, so a work item open before the runner had its own clone goes on from its branch on GitHub.
-func (f *Folders) branchFromOrigin(ctx context.Context, clone, branch string) (string, error) {
+func (f *Folders) branchFromOrigin(ctx context.Context, clone, branch, authorization string) (string, error) {
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	return f.originBranch(ctx, clone, branch, true)
+	return f.originBranch(ctx, clone, branch, true, authorization)
 }
 
-// originBranch is branchFromOrigin for a caller that holds the clone's lock, fetching first when the clone has no copy
-// of origin's branch only when fetch is set.
-func (f *Folders) originBranch(ctx context.Context, clone, branch string, fetch bool) (string, error) {
+// originBranch is branchFromOrigin for a caller that holds the clone's lock, fetching first, sending authorization,
+// when the clone has no copy of origin's branch only when fetch is set.
+func (f *Folders) originBranch(ctx context.Context, clone, branch string, fetch bool, authorization string) (string,
+	error,
+) {
 	if has, err := worktree.HasBranch(ctx, clone, branch); err != nil || has {
 		return "", err
 	}
 	remote := "refs/remotes/origin/" + branch
 	if !hasRef(ctx, clone, remote) && fetch {
-		if out, err := f.fetch()(ctx, clone, 0); err != nil {
+		if out, err := f.fetch()(ctx, clone, authorization, 0); err != nil {
 			return out, err
 		}
 	}

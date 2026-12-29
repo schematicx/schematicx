@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -94,6 +95,16 @@ type closeIssueWire struct {
 	Reason string `json:"reason"`
 }
 
+// runGrantWire is the body of a GrantRun action; the run's id is in the path.
+type runGrantWire struct {
+	Repo     string    `json:"repo"`
+	Branch   string    `json:"branch"`
+	PR       int       `json:"pr"`
+	Tools    []string  `json:"tools"`
+	Identity string    `json:"identity"`
+	Until    time.Time `json:"until"`
+}
+
 // doneWire is the answer to a write that answers nothing but that it was done.
 type doneWire struct{}
 
@@ -151,6 +162,8 @@ func newServer(gh *github.Client, identities map[string]*github.Client, logger *
 	s.handle("GET /gateway/v1/review-threads/{thread}/comments", s.reviewThreadComments)
 	s.handle("POST /gateway/v1/review-threads/{thread}/replies", s.replyToReviewThread)
 	s.handle("POST /gateway/v1/review-threads/{thread}/resolve", s.resolveReviewThread)
+	s.handle("PUT /gateway/v1/runs/{run}/grant", s.grantRun)
+	s.handle("DELETE /gateway/v1/runs/{run}/grant", s.endRun)
 	s.handle("GET /gateway/v1/login", s.login)
 	s.handle("POST /gateway/v1/login/current", s.currentLogin)
 	s.handle("GET /gateway/v1/login/identity", s.identityLogin)
@@ -193,7 +206,8 @@ func (s *Server) Client(baseURL string, httpClient *http.Client) *Client {
 }
 
 // GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
-// <GitPrefix><owner>/<repo>.git/. A fetch there needs no key; a push needs its run's key, never the gateway's.
+// <GitPrefix><owner>/<repo>.git/. A fetch or push there needs a granted run's key, or a fetch the runner's own,
+// never the gateway's.
 const GitPrefix = "/git/"
 
 // Copies are s's copies of the repos.
@@ -271,6 +285,49 @@ func (s *Server) decode(w http.ResponseWriter, r *http.Request, action string, i
 		return false
 	}
 	return true
+}
+
+// runOf is the path's run id, or false after answering that it is none or that s keeps no copies to grant it.
+func (s *Server) runOf(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	runID, err := strconv.ParseInt(r.PathValue("run"), 10, 64)
+	if err != nil || runID <= 0 {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the run is not a run's id"})
+		return 0, false
+	}
+	if s.copies == nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: "the gateway keeps no copies of the repos"})
+		return 0, false
+	}
+	return runID, true
+}
+
+func (s *Server) grantRun(w http.ResponseWriter, r *http.Request) {
+	runID, ok := s.runOf(w, r)
+	var body runGrantWire
+	if !ok || !s.decode(w, r, "GrantRun", &body) {
+		return
+	}
+	grant := factory.RunGrant{
+		RunID: runID, Repo: body.Repo, Branch: body.Branch, PR: body.PR, Tools: body.Tools, Identity: body.Identity,
+		Until: body.Until,
+	}
+	if err := s.copies.GrantRun(r.Context(), grant); err != nil {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: err.Error()})
+		return
+	}
+	s.answerValue(w, "grant run", doneWire{})
+}
+
+func (s *Server) endRun(w http.ResponseWriter, r *http.Request) {
+	runID, ok := s.runOf(w, r)
+	if !ok {
+		return
+	}
+	if err := s.copies.EndRun(r.Context(), runID); err != nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: err.Error()})
+		return
+	}
+	s.answerValue(w, "end run", doneWire{})
 }
 
 func (s *Server) pullRequest(w http.ResponseWriter, r *http.Request) {
