@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // notGranted is what run runID's live grant misses to cover r at e, "" when it covers it: one of e's tools, r's repo,
@@ -111,4 +113,34 @@ type NotGrantedError struct {
 func (e *NotGrantedError) Error() string {
 	return fmt.Sprintf("the gateway refused %s %s for run %d: its grant does not cover %s", e.Method, e.Path, e.Run,
 		e.Missing)
+}
+
+// AllowsTool is nil when run runID's live grant names the tool of the MCP server, as <server>/<tool> or <server>/*,
+// and otherwise an error naming the run, server and tool, which it logs.
+func (s *Server) AllowsTool(runID int64, server, tool string) error {
+	missing := s.toolNotGranted(runID, server, tool)
+	if missing == "" {
+		return nil
+	}
+	s.logger.Warn("gateway refused an MCP tool", "run", runID, "server", server, "tool", tool, "missing", missing)
+	return fmt.Errorf("the gateway refused the tool %s of the MCP server %s for run %d: its grant does not cover %s",
+		tool, server, runID, missing)
+}
+
+// toolNotGranted is what run runID's live grant misses to cover the tool of the MCP server, "" when it covers it.
+func (s *Server) toolNotGranted(runID int64, server, tool string) string {
+	if s.copies == nil {
+		return "a live grant: the gateway keeps no grants"
+	}
+	grant, ok := s.copies.grants.live(runID)
+	if !ok {
+		return "a live grant: the run has ended or was never granted"
+	}
+	for _, name := range grant.Tools {
+		granted, grantedTool, ok := factory.Tool{Name: name}.MCPServer()
+		if ok && granted == server && (grantedTool == tool || grantedTool == "*") {
+			return ""
+		}
+	}
+	return "the tool " + server + "/" + tool
 }

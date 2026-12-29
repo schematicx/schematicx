@@ -202,10 +202,13 @@ func (s httpToolServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
-// connector connects with mcpclient, as cmd/schematicx does.
+// connector connects with mcpclient, as cmd/schematicx does, refusing a connection that names no run as its grant would.
 type connector struct{}
 
-func (connector) Connect(ctx context.Context, servers []mcpclient.Server) (engine.ToolClient, error) {
+func (connector) Connect(ctx context.Context, runID int64, servers []mcpclient.Server) (engine.ToolClient, error) {
+	if runID <= 0 {
+		return nil, errors.New("connect names no run")
+	}
 	client, err := mcpclient.Connect(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), servers)
 	if err != nil {
 		return nil, err

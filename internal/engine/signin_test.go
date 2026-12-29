@@ -170,7 +170,7 @@ type signInConnector struct {
 	access *storedAccess
 }
 
-func (c signInConnector) Connect(ctx context.Context, servers []mcpclient.Server) (engine.ToolClient, error) {
+func (c signInConnector) Connect(ctx context.Context, _ int64, servers []mcpclient.Server) (engine.ToolClient, error) {
 	servers = append([]mcpclient.Server(nil), servers...)
 	for i, s := range servers {
 		if _, ok := c.access.token(s.Name); ok && s.URL != "" && s.TokenEnv == "" {
