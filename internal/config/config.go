@@ -440,6 +440,8 @@ func checkMCPURL(raw string, hasToken bool) error {
 		return errors.New("url is not an http or https address")
 	case u.User != nil:
 		return errors.New("url holds a user or password; pass access with token_env")
+	case u.Fragment != "" || strings.Contains(raw, "#"):
+		return errors.New("url has a # part, which a server's address may not have; leave it out")
 	case hasToken && u.Scheme == "http" && !isLoopback(u.Hostname()):
 		return errors.New("url sends token_env's token over plain http; use https")
 	}
