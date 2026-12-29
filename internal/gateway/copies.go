@@ -138,10 +138,6 @@ func (g *Copies) RunAuthorization(runID int64) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.RunKey(runID)))
 }
 
-func (g *Copies) runKeyValid(runID int64, key string) bool {
-	return runID > 0 && hmac.Equal([]byte(key), []byte(g.RunKey(runID)))
-}
-
 // runnerUser is the user name of RunnerAuthorization, which no run's id can be.
 const runnerUser = "runner"
 

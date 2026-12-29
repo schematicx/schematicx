@@ -180,7 +180,7 @@ func TestHandler_FetchIsAnsweredWithARetryableErrorWhenGitHubIsGone(t *testing.T
 func TestHandler_AnswersNotFoundForARepoItDoesNotServe(t *testing.T) {
 	t.Parallel()
 
-	// Given a gateway serving only acme/widget, and a repo GitHub also has, with a copy of it already there
+	// Given a gateway serving only acme/widget to run 1, and a repo GitHub also has, with a copy of it already there
 	gh, work := newGitHub(t)
 	other := "acme/private"
 	if err := os.MkdirAll(gh.path(other), 0o700); err != nil {
@@ -188,16 +188,18 @@ func TestHandler_AnswersNotFoundForARepoItDoesNotServe(t *testing.T) {
 	}
 	gitIn(t, gh.path(other), "init", "--quiet", "--bare", "--initial-branch=main")
 	gitIn(t, work, "push", "--quiet", gh.path(other), "main")
-	_, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	grantRun(t, g, 1)
 	gitIn(t, copies, "clone", "--quiet", "--bare", gh.path(other), filepath.Join(copies, other+".git"))
 	otherURL := strings.TrimSuffix(url, repo+".git") + other + ".git"
 
-	// When a runner fetches the other repo, and asks for a pack of it
-	_, lsErr := gitTry(t, t.TempDir(), "ls-remote", otherURL)
+	// When run 1 fetches the other repo, and asks for a pack of it
+	_, lsErr := gitTry(t, t.TempDir(), append(asRun(g, 1), "ls-remote", otherURL)...)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, otherURL+"/git-upload-pack", strings.NewReader("0000"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Authorization", g.RunAuthorization(1))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

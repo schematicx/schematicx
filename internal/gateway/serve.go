@@ -3,7 +3,6 @@ package gateway
 import (
 	"bufio"
 	"bytes"
-	"crypto/hmac"
 	"errors"
 	"fmt"
 	"io"
@@ -24,13 +23,13 @@ const (
 // requestSlack is what a push's request may hold beyond the pack: the command list, read into memory, up to this size.
 const requestSlack = 1 << 20
 
-// Handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/ of the repos Config.URL names a
-// place for, answering 404 for any other without reaching GitHub. A fetch or push needs a run's id in RunHeader and
-// its RunKey in RunKeyHeader, or RunAuthorization in the Authorization header, and the run's live grant for the repo
-// (GrantRun); a fetch may instead carry RunnerAuthorization. Without them it is answered 403 before anything reaches
-// GitHub. A fetch first brings the copy up to date from GitHub and is answered 503 when GitHub cannot be reached. A
-// push may only create or move refs under refs/runs/<run id>/; anything else is answered 403.
-func (g *Copies) Handler() http.Handler {
+// handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/ of the repos Config.URL names a
+// place for, answering 404 for any other without reaching GitHub. It serves only a request whose caller
+// Server.ServeHTTP let in: a run whose live grant (GrantRun) is for the repo, or for a fetch the runner itself; any
+// other is answered 403 before anything reaches GitHub. A fetch first brings the copy up to date from GitHub and is
+// answered 503 when GitHub cannot be reached. A push may only create or move refs under refs/runs/<run id>/; anything
+// else is answered 403.
+func (g *Copies) handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }
 
@@ -174,31 +173,24 @@ func (g *Copies) fail(w http.ResponseWriter, err error) {
 	}
 }
 
-// access is the run whose key r carries and why it may not do action ("fetch" or "push") on repo, "" when it may: the
-// run's key must be right and its grant live and for repo. A fetch with RunnerAuthorization may, as run 0.
+// access is the run that sent r and why it may not do action ("fetch" or "push") on repo, "" when it may: the run's
+// grant must be live and for repo. The runner may fetch, as run 0.
 func (g *Copies) access(r *http.Request, repo, action string) (runID int64, refusal string) {
-	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
-	if user, password, ok := r.BasicAuth(); ok && id == "" {
-		id, key = user, password
-	}
-	if id == "" && key == "" {
-		return 0, "a " + action + " needs the run's id and key"
-	}
-	if action == "fetch" && id == runnerUser && hmac.Equal([]byte(key), []byte(g.runnerKey())) {
+	c, ok := callerOfContext(r)
+	switch {
+	case ok && c.who == byRunner && action == "fetch":
 		return 0, ""
+	case !ok || c.who != byRun:
+		return 0, "a " + action + " needs a run's id and key"
 	}
-	runID, err := strconv.ParseInt(id, 10, 64)
-	if err != nil || !g.runKeyValid(runID, key) {
-		return 0, "the run's key is wrong"
-	}
-	grant, ok := g.grants.live(runID)
+	grant, ok := g.grants.live(c.runID)
 	if !ok {
-		return 0, fmt.Sprintf("run %d has ended or reached its time limit, so its key is refused", runID)
+		return 0, fmt.Sprintf("run %d has ended or reached its time limit, so its key is refused", c.runID)
 	}
 	if !strings.EqualFold(grant.Repo, repo) {
-		return 0, fmt.Sprintf("run %d may reach %s alone, not %s", runID, grant.Repo, repo)
+		return 0, fmt.Sprintf("run %d may reach %s alone, not %s", c.runID, grant.Repo, repo)
 	}
-	return runID, ""
+	return c.runID, ""
 }
 
 // splitPath splits /<owner>/<repo>.git/<rest> into "owner/repo" and rest.

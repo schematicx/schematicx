@@ -306,13 +306,13 @@ func TestHandler_RefusesACommandListAboveTheLimitBeforeReadingItAll(t *testing.T
 	payload := zero + " " + one + " refs/runs/1/work\n"
 	command := fmt.Sprintf("%04x", len(payload)+4) + payload
 	body := &countingReader{r: strings.NewReader(strings.Repeat(command, (8<<20)/len(command)))}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/"+repo+".git/git-receive-pack", body)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+gateway.GitPrefix+repo+".git/git-receive-pack", body)
 	req.Header.Set(gateway.RunHeader, "1")
 	req.Header.Set(gateway.RunKeyHeader, g.RunKey(1))
 	rec := httptest.NewRecorder()
 
 	// When the gateway takes the request
-	g.Handler().ServeHTTP(rec, req)
+	gateway.ServerOf(g).ServeHTTP(rec, req)
 
 	// Then it is refused as too large, with no more than about 1 MiB of it read
 	if rec.Code != http.StatusRequestEntityTooLarge {
