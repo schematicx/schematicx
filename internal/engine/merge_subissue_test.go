@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -789,7 +790,10 @@ func TestRunOnce_EndsPromptlyWhenTheEngineStopsDuringAWritingSpawnWhoseRunnerNoL
 
 	// Then the run ends within 30 s
 	select {
-	case <-ran:
+	case err := <-ran:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("RunOnce: %v", err)
+		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("RunOnce did not end within 30 s of the stop")
 	}
@@ -815,7 +819,9 @@ func TestMergeSubissue_MergesASpawnWhenASecondRunnerHasAFreePlaceButNotTheWorkIt
 	}()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			t.Errorf("run the second runner's jobs: %v", err)
+		}
 	})
 	receive(t, jobs.announced, "announcement of the second runner")
 
