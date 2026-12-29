@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EDGES, FINAL, STATIONS } from "../fixtures/oldFloors";
+import { EDGES, FINAL, MINIMAL_EDGES, MINIMAL_STATIONS, STATIONS } from "../fixtures/oldFloors";
 import type { StationEdge, StationInfo } from "../issueTypes";
 import type { FactoryLayout } from "../types";
 import { CARD_H, CARD_W, stationMap } from "./stationMap";
@@ -77,7 +77,7 @@ describe("stationMap", () => {
     expect(map.arrows.map((a) => [a.from, a.to, a.d])).toEqual(plain.arrows.map((a) => [a.from, a.to, a.d]));
   });
 
-  it("Given a new station connected from triage When laid out with the live graph Then the new edge is an elbow and live paths are unchanged", () => {
+  it("Given a new station connected from triage When laid out with the live graph Then the new edge joins triage's bottom to the new card's top and live paths are unchanged", () => {
     // Given
     const live = { stations: STATIONS, edges: EDGES, final: FINAL };
     const plain = stationMap(STATIONS, EDGES, FINAL);
@@ -87,8 +87,10 @@ describe("stationMap", () => {
     const map = stationMap([...STATIONS, station("qa")], edges, FINAL, live);
 
     // Then
-    const added = map.arrows.find((a) => a.from === "triage" && a.to === "qa")!;
-    expect(added.d.match(/L/g)).toHaveLength(3);
+    const added = map.arrows.find((a) => a.from === "triage" && a.to === "qa")!.d.replace(/^M/, "").split(" L").map(point);
+    const [triage, qa] = ["triage", "qa"].map((n) => map.cards.find((c) => c.name === n)!);
+    expect(added[0]).toEqual([triage!.x + CARD_W / 2, triage!.y + CARD_H]);
+    expect(added.at(-1)).toEqual([qa!.x + CARD_W / 2, qa!.y]);
     for (const arrow of plain.arrows) {
       expect(map.arrows.find((a) => a.from === arrow.from && a.to === arrow.to)!.d).toBe(arrow.d);
     }
@@ -182,7 +184,7 @@ describe("stationMap", () => {
     const card = (map: ReturnType<typeof stationMap>, name: string) => map.cards.find((c) => c.name === name)!;
     const arrow = (map: ReturnType<typeof stationMap>, from: string, to: string) => map.arrows.find((a) => a.from === from && a.to === to)!;
 
-    it("Given a return edge between neighbours on the right-to-left row When laid out Then it loops under the map and enters the target from its right", () => {
+    it("Given a return edge between neighbours on the right-to-left row When laid out Then it runs under its row and enters the target's bottom", () => {
       // Given
       const edges = [...forwardEdges, { from: "end", to: "e", outcome: "retry" }];
 
@@ -191,13 +193,14 @@ describe("stationMap", () => {
 
       // Then
       const pts = points(arrow(map, "end", "e").d);
-      const lowest = Math.max(...map.cards.map((c) => c.y + CARD_H));
       const target = card(map, "e");
-      expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(lowest);
-      expect(pts.at(-1)!.x).toBe(target.x + CARD_W);
+      expect(pts.at(-1)!.y).toBe(target.y + CARD_H);
+      expect(pts.at(-1)!.x).toBeGreaterThan(target.x);
+      expect(pts.at(-1)!.x).toBeLessThan(target.x + CARD_W);
+      expect(pts.at(-2)!.y).toBeGreaterThan(target.y + CARD_H);
     });
 
-    it("Given a station off the main path placed on the same row as a path station When it points at that station Then the arrow loops under the map", () => {
+    it("Given a station off the main path placed on the same row as a path station When it points at that station Then the arrow runs in the gap under the row", () => {
       // Given
       const stations = [...chain, station("side")];
       const edges = [...forwardEdges, { from: "a", to: "side" }, { from: "side", to: "end" }];
@@ -207,8 +210,10 @@ describe("stationMap", () => {
 
       // Then
       const pts = points(arrow(map, "side", "end").d);
+      const rowBottom = card(map, "end").y + CARD_H;
       expect(card(map, "side").row).toBe(card(map, "end").row);
-      expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(Math.max(...map.cards.map((c) => c.y + CARD_H)));
+      expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(rowBottom);
+      expect(Math.max(...pts.map((p) => p.y))).toBeLessThan(rowBottom + 98);
     });
 
     it("Given an edge from the first row to a station on the next row in another column When laid out Then the arrow leaves the source bottom and enters the target top", () => {
@@ -226,7 +231,7 @@ describe("stationMap", () => {
       expect(pts.at(-1)!.y).toBe(target.y);
     });
 
-    it("Given a return edge pointing left on the same row When laid out Then it loops under the map and enters the target from its left", () => {
+    it("Given a return edge pointing left on the same row When laid out Then it ends going up into the target's bottom", () => {
       // Given
       const edges = [...forwardEdges, { from: "c", to: "a", outcome: "redo" }];
 
@@ -235,12 +240,13 @@ describe("stationMap", () => {
 
       // Then
       const pts = points(arrow(map, "c", "a").d);
-      const lowest = Math.max(...map.cards.map((c) => c.y + CARD_H));
-      const leftmost = Math.min(...map.cards.map((c) => c.x));
-      expect(card(map, "c").row).toBe(card(map, "a").row);
-      expect(Math.max(...pts.map((p) => p.y))).toBeGreaterThan(lowest);
-      expect(pts.map((p) => p.x)).toContain(leftmost - 40);
-      expect(pts.at(-1)!.x).toBe(card(map, "a").x);
+      const target = card(map, "a");
+      expect(card(map, "c").row).toBe(target.row);
+      expect(pts.at(-1)!.y).toBe(target.y + CARD_H);
+      expect(pts.at(-2)!.x).toBe(pts.at(-1)!.x);
+      expect(pts.at(-2)!.y).toBeGreaterThan(pts.at(-1)!.y);
+      expect(pts.at(-1)!.x).toBeGreaterThan(target.x);
+      expect(pts.at(-1)!.x).toBeLessThan(target.x + CARD_W);
     });
 
     it("Given a return edge from the second row to another column on the first row When laid out Then it leaves the source top and enters the target bottom", () => {
@@ -267,6 +273,216 @@ describe("stationMap", () => {
 
       // Then
       expect(map.arrows.map((a) => `${a.from}>${a.to}`).sort()).toEqual([...forwardEdges.map((e) => `${e.from}>${e.to}`), "c>ghost"].sort());
+    });
+  });
+
+  describe("backward lines on one row", () => {
+    type Pt = { x: number; y: number };
+    const points = (d: string): Pt[] => [...d.matchAll(/[ML](-?\d+),(-?\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+    const card = (map: ReturnType<typeof stationMap>, name: string) => map.cards.find((c) => c.name === name)!;
+    const backward = (map: ReturnType<typeof stationMap>) =>
+      map.arrows.filter((a) => {
+        const [from, to] = [card(map, a.from), card(map, a.to)];
+        return from.row === to.row && from.col !== to.col && (from.col < to.col) === (from.row % 2 === 1);
+      });
+    const crossesCard = (p: Pt, q: Pt, c: { x: number; y: number }) =>
+      Math.max(p.x, q.x) > c.x && Math.min(p.x, q.x) < c.x + CARD_W && Math.max(p.y, q.y) > c.y && Math.min(p.y, q.y) < c.y + CARD_H;
+    const crossed = (map: ReturnType<typeof stationMap>) =>
+      map.arrows.flatMap((a) => {
+        const pts = points(a.d);
+        const others = map.cards.filter((c) => c.name !== a.from && c.name !== a.to);
+        return pts.slice(1).flatMap((q, i) => others.filter((c) => crossesCard(pts[i]!, q, c)).map((c) => `${a.from}>${a.to} crosses ${c.name}`));
+      });
+
+    it("Given the minimal graph with review and merge sending work back to build When laid out Then each backward line ends going up into build's bottom edge", () => {
+      // Given
+      const edges = MINIMAL_EDGES;
+
+      // When
+      const map = stationMap(MINIMAL_STATIONS, edges, FINAL);
+
+      // Then
+      const lines = backward(map);
+      expect(lines.map((a) => `${a.from}>${a.to}`).sort()).toEqual(["merge>build", "review>build"]);
+      for (const line of lines) {
+        const target = card(map, line.to);
+        const [before, last] = points(line.d).slice(-2);
+        expect(before!.x).toBe(last!.x);
+        expect(before!.y).toBeGreaterThan(last!.y);
+        expect(last!.y).toBe(target.y + CARD_H);
+        expect(last!.x).toBeGreaterThan(target.x);
+        expect(last!.x).toBeLessThan(target.x + CARD_W);
+      }
+    });
+
+    it("Given the minimal graph When laid out Then the two backward lines into build enter at different x on different lanes", () => {
+      // Given
+      const edges = MINIMAL_EDGES;
+
+      // When
+      const map = stationMap(MINIMAL_STATIONS, edges, FINAL);
+
+      // Then
+      const [a, b] = backward(map).map((l) => points(l.d));
+      expect(a!.at(-1)!.x).not.toBe(b!.at(-1)!.x);
+      expect(a!.at(-2)!.y).not.toBe(b!.at(-2)!.y);
+    });
+
+    it.each([
+      ["minimal", MINIMAL_STATIONS, MINIMAL_EDGES],
+      ["core", STATIONS, EDGES],
+    ])("Given the %s graph When laid out Then no line crosses a card other than its own two", (_name, stations, edges) => {
+      // Given
+      const graph = { stations, edges };
+
+      // When
+      const map = stationMap(graph.stations, graph.edges, FINAL);
+
+      // Then
+      expect(crossed(map)).toEqual([]);
+    });
+
+    it("Given a card in a lower row under the target of a backward line When laid out Then the line does not cross it", () => {
+      // Given
+      const stations = ["a", "b", "c", "under"].map((n) => station(n));
+      const edges: StationEdge[] = [
+        { from: "a", to: "b" },
+        { from: "b", to: "c" },
+        { from: "c", to: "end" },
+        { from: "a", to: "under" },
+        { from: "c", to: "a", outcome: "redo" },
+      ];
+
+      // When
+      const map = stationMap(stations, edges, { name: "end", title: "End" });
+
+      // Then
+      expect(card(map, "under").col).toBe(card(map, "a").col);
+      expect(card(map, "under").row).toBe(card(map, "a").row + 1);
+      expect(crossed(map)).toEqual([]);
+    });
+
+    it("Given fix saved in the lane under merge and build When the core graph is laid out Then merge's line back to build does not cross fix", () => {
+      // Given
+      const layout: FactoryLayout = { pos: { fix: [500, 294] }, lines: {} };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      expect(crossed(map)).toEqual([]);
+    });
+
+    it.each([
+      ["18", 300],
+      ["12", 294],
+    ])("Given fix saved %s px under build, over the bend of merge's line back to build When the core graph is laid out Then that line still enters build's bottom and crosses no other card", (_gap, y) => {
+      // Given
+      const layout: FactoryLayout = { pos: { fix: [720, y] }, lines: {} };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      const build = card(map, "build");
+      const [before, last] = points(map.arrows.find((a) => a.from === "merge" && a.to === "build")!.d).slice(-2);
+      expect({ x: before!.x === last!.x, up: before!.y > last!.y, y: last!.y }).toEqual({ x: true, up: true, y: build.y + CARD_H });
+      expect(crossed(map)).toEqual([]);
+    });
+
+    it("Given a three-row chain whose last station returns to the first When laid out Then the return line does not cross the card between them", () => {
+      // Given
+      const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+      const edges: StationEdge[] = [...names.map((n, i) => ({ from: n, to: names[i + 1] ?? "end" })), { from: "i", to: "a", outcome: "retry" }];
+
+      // When
+      const map = stationMap(names.map((n) => station(n)), edges, { name: "end", title: "End" });
+
+      // Then
+      expect(card(map, "h").col).toBe(card(map, "a").col);
+      expect(crossed(map)).toEqual([]);
+    });
+
+    type Run = { line: string; from: string; p: Pt; q: Pt };
+    const runsOf = (lines: ReturnType<typeof stationMap>["arrows"]): Run[] =>
+      lines.flatMap((a) => {
+        const pts = points(a.d);
+        return pts.slice(1).map((q, i) => ({ line: `${a.from}>${a.to}`, from: a.from, p: pts[i]!, q }));
+      });
+    const sharedStretch = (r: Run, s: Run) => {
+      const span = (u: number, v: number) => [Math.min(u, v), Math.max(u, v)] as const;
+      if (r.p.y === r.q.y && s.p.y === s.q.y && r.p.y === s.p.y) {
+        const [a, b] = [span(r.p.x, r.q.x), span(s.p.x, s.q.x)];
+        return Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+      }
+      if (r.p.x === r.q.x && s.p.x === s.q.x && r.p.x === s.p.x && r.from !== s.from) {
+        const [a, b] = [span(r.p.y, r.q.y), span(s.p.y, s.q.y)];
+        return Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+      }
+      return 0;
+    };
+    const overlaps = (map: ReturnType<typeof stationMap>, lines = backward(map)) => {
+      const runs = runsOf(lines);
+      return runs.flatMap((r, i) => runs.slice(i + 1).filter((s) => s.line !== r.line && sharedStretch(r, s) > 0).map((s) => `${r.line} lies on ${s.line}`));
+    };
+    const rowOf = (...names: string[]) => names.map((n) => station(n));
+    const chain = (names: string[]): StationEdge[] => names.map((n, i) => ({ from: n, to: names[i + 1] ?? "done" }));
+
+    it.each([
+      ["review>build and merge>triage", [{ from: "review", to: "build", outcome: "changes" }, { from: "merge", to: "triage", outcome: "again" }]],
+      ["merge>build and merge>triage", [{ from: "merge", to: "build", outcome: "conflict" }, { from: "merge", to: "triage", outcome: "again" }]],
+    ])("Given a row of triage, build, review and merge with %s When laid out Then the two return lines share no stretch", (_name, back) => {
+      // Given
+      const names = ["triage", "build", "review", "merge"];
+      const edges: StationEdge[] = [...chain(names), ...back];
+
+      // When
+      const map = stationMap(rowOf(...names), edges, FINAL);
+
+      // Then
+      expect(namesInRow(map, 0)).toEqual(names);
+      expect(backward(map)).toHaveLength(2);
+      expect(overlaps(map)).toEqual([]);
+    });
+
+    it("Given a row of four where every station returns to every earlier one and a second row under it When laid out Then the return lines share no stretch, keep above the second row and end on their targets", () => {
+      // Given
+      const names = ["a", "b", "c", "d", "e", "f"];
+      const back: StationEdge[] = ["b", "c", "d"].flatMap((from, i) => names.slice(0, i + 1).map((to) => ({ from, to, outcome: `${from}${to}` })));
+      const edges: StationEdge[] = [...chain(names), ...back];
+
+      // When
+      const map = stationMap(rowOf(...names), edges, FINAL);
+
+      // Then
+      expect(backward(map)).toHaveLength(6);
+      expect(overlaps(map)).toEqual([]);
+      const nextRowTop = Math.min(...map.cards.filter((c) => c.row === 1).map((c) => c.y));
+      for (const line of backward(map)) {
+        const target = card(map, line.to);
+        const pts = points(line.d);
+        expect(Math.max(...pts.map((p) => p.y))).toBeLessThan(nextRowTop);
+        expect(pts.at(-1)!.y).toBe(target.y + CARD_H);
+        expect(pts.at(-1)!.x).toBeGreaterThan(target.x);
+        expect(pts.at(-1)!.x).toBeLessThan(target.x + CARD_W);
+      }
+      expect(crossed(map)).toEqual([]);
+    });
+
+    it("Given a row of u1, u2, u3 and u4 with u1, u3 and u4 returning to u2 When laid out Then the three return lines share no stretch", () => {
+      // Given
+      const names = ["a", "b", "c", "u1", "u2", "u3", "u4"];
+      const back: StationEdge[] = ["u1", "u3", "u4"].map((from) => ({ from, to: "u2", outcome: from }));
+      const edges: StationEdge[] = [...chain(["a", "b", "c"]), ...back];
+
+      // When
+      const map = stationMap(rowOf(...names), edges, FINAL);
+
+      // Then
+      expect(namesInRow(map, 1)).toEqual(["u1", "u2", "u3", "u4"]);
+      const lines = map.arrows.filter((a) => a.to === "u2");
+      expect(lines.map((a) => a.from).sort()).toEqual(["u1", "u3", "u4"]);
+      expect(overlaps(map, lines)).toEqual([]);
     });
   });
 
