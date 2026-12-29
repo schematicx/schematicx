@@ -348,3 +348,27 @@ func TestAct_AsksAChangingActionWhoseAnswerIsLostOnceAndAnswersAnUnknownOutcome(
 		t.Errorf("the runner took the action %d times, want 1", n)
 	}
 }
+
+func TestAct_AnswersAnUnknownOutcomeWhenTheCallersDeadlineEndsAfterARunnerTookAChangingAction(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner that holds every answer, with actions answered within a minute
+	held, release := releaser(t)
+	f, gate, runID := actFixture(t, time.Minute, func(g *gatedActions) {
+		g.hold = func(runner.ActionRequest) <-chan struct{} { return held }
+	})
+
+	// When a changing action is asked by a caller whose deadline ends once the runner took it
+	ctx, cancel := context.WithCancelCause(t.Context())
+	go func() {
+		receive(t, gate.taken, "taken action")
+		cancel(context.DeadlineExceeded)
+	}()
+	_, err := f.engine.Act(ctx, "G-1", runID, runner.ActionRequest{Kind: runner.ActionPrepareTmp, RunID: runID})
+	release()
+
+	// Then its outcome is unknown
+	if !errors.Is(err, engine.ErrOutcomeUnknown) {
+		t.Errorf("act = %v, want %v", err, engine.ErrOutcomeUnknown)
+	}
+}

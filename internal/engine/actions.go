@@ -165,6 +165,13 @@ func (b *actionBoard) take(id int64, holder string) *actionWait {
 	return w
 }
 
+// wasTaken reports whether a runner took w.
+func (b *actionBoard) wasTaken(w *actionWait) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return w.taken
+}
+
 func (b *actionBoard) find(id int64) *actionWait {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -274,6 +281,10 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 		return answer, answered, err
 	}
 	if ctx.Err() != nil {
+		// A changing action a runner took may be carried out after all, which its caller must be told.
+		if r.actions.wasTaken(w) && !readOnly(req.Kind) {
+			return runner.ActionAnswer{}, false, fmt.Errorf("%w: %w", ErrOutcomeUnknown, context.Cause(ctx))
+		}
 		return runner.ActionAnswer{}, false, context.Cause(ctx)
 	}
 	return runner.ActionAnswer{}, false, nil
