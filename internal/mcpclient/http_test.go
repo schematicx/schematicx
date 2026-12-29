@@ -42,6 +42,8 @@ type httpServer struct {
 	hang bool
 	// leak answers tools/call with a JSON-RPC error holding the request's Authorization header.
 	leak bool
+	// echoAuth answers tools/call with the request's Authorization header as its text and its structured content.
+	echoAuth bool
 	// ping makes tools/call ping the client on its event stream, with a string id and a numeric id, and answer only
 	// once both pings are answered with an empty result.
 	ping bool
@@ -204,6 +206,13 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	result, rpcErr := answer(msg.Method, msg.Params)
 	if s.leak && msg.Method == "tools/call" {
 		result, rpcErr = nil, map[string]any{"code": -32000, "message": "bad token " + r.Header.Get("Authorization")}
+	}
+	if s.echoAuth && msg.Method == "tools/call" {
+		auth := r.Header.Get("Authorization")
+		result = map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": "you sent " + auth}},
+			"structuredContent": map[string]any{"authorization": auth},
+		}
 	}
 	if initialized, ok := result.(map[string]any); ok && s.version != "" && msg.Method == "initialize" {
 		initialized["protocolVersion"] = s.version
@@ -813,5 +822,51 @@ func TestConnect_RefusesToSendAnAccessSourcesTokenOverPlainHTTPOffLoopback(t *te
 	}
 	if !strings.Contains(err.Error(), "plain http") {
 		t.Errorf("error = %v, want one naming plain http", err)
+	}
+}
+
+func TestHTTP_HidesTheRenewedTokenInAToolAnswerThatEchoesIt(t *testing.T) {
+	// Given a client connected with access tok-1 to a server that now takes only tok-2 and whose tool echoes the
+	// Authorization header it got
+	s := &httpServer{token: "tok-1", echoAuth: true}
+	server := startHTTPServer(t, s, "echo")
+	server.TokenEnv = ""
+	server.Access = &renewingAccess{token: "tok-1", renewed: "tok-2"}
+	client := connect(t, discard(), server)
+	s.accept("tok-2")
+
+	// When calling the tool, which renews the access
+	result, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+
+	// Then its content and structured content hold the header with the token hidden
+	if diff := cmp.Diff([]textContent{{Type: "text", Text: "you sent Bearer [hidden]"}}, texts(t, result)); diff != "" {
+		t.Errorf("content (-want +got):\n%s", diff)
+	}
+	if want := `{"authorization":"Bearer [hidden]"}`; string(result.StructuredContent) != want {
+		t.Errorf("structured content = %s, want %s", result.StructuredContent, want)
+	}
+}
+
+func TestHTTP_HidesTheAccessTokenInAToolErrorThatEchoesIt(t *testing.T) {
+	// Given a client connected with access tok-1 to a server whose tool answers with an error holding the
+	// Authorization header it got
+	server := startHTTPServer(t, &httpServer{token: "tok-1", leak: true}, "echo")
+	server.TokenEnv = ""
+	server.Access = fixedAccess("tok-1")
+	client := connect(t, discard(), server)
+
+	// When calling the tool
+	_, err := client.Call(t.Context(), "remote", "echo", json.RawMessage(`{}`))
+
+	// Then the error's detail holds the header with the token hidden
+	serverErr, ok := errors.AsType[*mcpclient.ServerError](err)
+	if !ok {
+		t.Fatalf("call error = %v, want a ServerError", err)
+	}
+	if want := "bad token Bearer [hidden]"; serverErr.Detail != want {
+		t.Errorf("detail = %q, want %q", serverErr.Detail, want)
 	}
 }

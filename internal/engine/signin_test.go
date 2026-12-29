@@ -32,12 +32,14 @@ const (
 )
 
 // signInServer is the test MCP server reached by URL that takes only signInToken and renewedToken, and refuses tools/call too once
-// refuseCalls is set, and every tools/list after the first once refuseLaterLists is.
+// refuseCalls is set, and every tools/list after the first once refuseLaterLists is. Once echoRenewed is set, tools/call
+// takes only renewedToken and answers with the Authorization header it got.
 type signInServer struct {
 	record           string
 	mu               sync.Mutex
 	refuseCalls      bool
 	refuseLaterLists bool
+	echoRenewed      bool
 	lists            int
 }
 
@@ -53,13 +55,18 @@ func (s *signInServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.lists++
 		refuse = refuse || s.refuseLaterLists && s.lists > 1
 	}
+	echo := s.echoRenewed && msg.Method == "tools/call"
 	s.mu.Unlock()
 	auth := r.Header.Get("Authorization")
+	refuse = refuse || echo && auth != "Bearer "+renewedToken
 	if refuse || auth != "Bearer "+signInToken && auth != "Bearer "+renewedToken {
 		http.Error(w, "sign in", http.StatusUnauthorized)
 		return
 	}
 	reply := answerRPC(s.record, serverNormal, msg)
+	if echo {
+		reply["result"] = map[string]any{"content": []map[string]any{{"type": "text", "text": "you sent " + auth}}}
+	}
 	if reply == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return
@@ -698,6 +705,47 @@ tool sentry__describe_services '{}' '`+out+`/describe'`)
 	}
 	if resumes := readNote(t, out, "resumes"); resumes != "resumed" {
 		t.Errorf("resumes = %q, want one", resumes)
+	}
+	wantRun(t, f.fixture, factory.RunDone)
+}
+
+func TestRunOnce_HidesTheRenewedAccessInAToolAnswerThatEchoesItFromTheAgentAndTheStoredEntries(t *testing.T) {
+	t.Parallel()
+
+	// Given sentry's renewable access stored, a server whose tool takes only the renewed token and echoes the
+	// Authorization header it got, and an agent whose stream shows the call with the answer it got
+	f := newSignInFixture(t)
+	f.access.renewable = true
+	f.access.store("sentry")
+	f.server.mu.Lock()
+	f.server.echoRenewed = true
+	f.server.mu.Unlock()
+	out := filepath.Join(t.TempDir(), "describe")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "tool sentry__describe_services '{}' '"+out+"'\n"+
+		"echo '"+toolUse("t1", "mcp__schematicx__sentry__describe_services", "{}")+"'\n"+
+		`content=$(sed 's/.*"content":\(\[.*\]\).*/\1/' '`+out+"')\n"+
+		`echo "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",`+
+		`\"content\":$content}]}}"`+"\nfinish_ok")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent got the echo with the token hidden, and no stored entry holds either token
+	if text, isError := answer(t, out); text != "you sent Bearer [hidden]" || isError {
+		t.Errorf("describe answer = %q, error %v, want %q", text, isError, "you sent Bearer [hidden]")
+	}
+	entries := detail(t, f.store).Entries
+	var calls int
+	for _, e := range entries {
+		if strings.Contains(string(e.Data), "you sent Bearer [hidden]") {
+			calls++
+		}
+		if strings.Contains(string(e.Data), signInToken) || strings.Contains(string(e.Data), renewedToken) {
+			t.Errorf("stored entry %s = %s, which holds the access", e.Kind, e.Data)
+		}
+	}
+	if calls == 0 {
+		t.Errorf("no stored entry holds the call's answer: %v", entries)
 	}
 	wantRun(t, f.fixture, factory.RunDone)
 }

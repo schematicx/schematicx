@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -35,6 +36,8 @@ type remote struct {
 	mu      sync.Mutex
 	nextID  int64
 	session session
+	// sent are the bearer tokens sent so far, also those of the access source renewed since.
+	sent []string
 }
 
 // session is the state of an MCP session that requests are sent in.
@@ -120,7 +123,7 @@ func (r *remote) exchange(ctx context.Context, s session, method string, params 
 	id := r.nextID
 	r.mu.Unlock()
 	msg := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
-	resp, err := r.post(ctx, msg, s)
+	resp, err := r.post(ctx, method, msg, s)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", method, err)
 	}
@@ -198,7 +201,7 @@ func (r *remote) notify(ctx context.Context, method string) error {
 
 // send sends the notification method in s.
 func (r *remote) send(ctx context.Context, s session, method string) error {
-	resp, err := r.post(ctx, map[string]any{"jsonrpc": "2.0", "method": method}, s)
+	resp, err := r.post(ctx, method, map[string]any{"jsonrpc": "2.0", "method": method}, s)
 	if err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -228,9 +231,9 @@ func (r *remote) bind(ctx context.Context) (context.Context, context.CancelFunc)
 	return ctx, func() { cancel(context.Canceled) }
 }
 
-// post sends msg, with the session's id and protocol version once s is initialized. When the server refuses the
-// access source's token, the access is renewed and msg sent once more.
-func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, error) {
+// post sends msg, what in this client's own words, with the session's id and protocol version once s is initialized.
+// When the server refuses the access source's token, the access is renewed and msg sent once more.
+func (r *remote) post(ctx context.Context, what string, msg any, s session) (*http.Response, error) {
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
@@ -257,6 +260,7 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		_ = resp.Body.Close()
+		r.log.Warn("mcp server refused its renewed access", "server", r.name, "request", what)
 		if err := r.access.Refuse(ctx, token); err != nil {
 			r.log.Error("mcp server refused its renewed access, which could not be ended", "server", r.name, "err", err)
 		}
@@ -304,6 +308,11 @@ func (r *remote) postOnce(ctx context.Context, body []byte, s session, token str
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+		r.mu.Lock()
+		if !slices.Contains(r.sent, token) {
+			r.sent = append(r.sent, token)
+		}
+		r.mu.Unlock()
 	}
 	if s.initialized {
 		req.Header.Set("MCP-Protocol-Version", protocolVersion)
@@ -316,6 +325,12 @@ func (r *remote) postOnce(ctx context.Context, body []byte, s session, token str
 		return nil, fmt.Errorf("server %q: %w", r.name, malformed("the request failed", err))
 	}
 	return resp, nil
+}
+
+func (r *remote) bearers() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.sent)
 }
 
 // refused is an error for a non-2xx answer to what, this client's own words for what it sent. It has the status code
@@ -432,7 +447,7 @@ func (e *eventLines) split(data []byte, atEOF bool) (advance int, token []byte, 
 // answer posts this client's answer to a server's request in s; a failure is logged, as the request it came with goes
 // on.
 func (r *remote) answer(ctx context.Context, request rpcMessage, s session) {
-	resp, err := r.post(ctx, answer(request), s)
+	resp, err := r.post(ctx, "an answer to a request of the server", answer(request), s)
 	if err != nil {
 		r.log.Warn("mcp server: answer its request", "server", r.name, "error", err)
 		return

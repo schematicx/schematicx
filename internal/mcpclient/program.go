@@ -394,6 +394,9 @@ func (p *program) write(ctx context.Context, msg any) error {
 
 // close kills the program's process group and waits for it; being killed is how it is meant to end. It is called
 // once; requests under way fail with ErrClosed unless the program had already stopped.
+// bearers is nil: a program is given no bearer token, and the values of its env are hidden by whoever names them.
+func (p *program) bearers() []string { return nil }
+
 func (p *program) close() error {
 	p.stop(ErrClosed)
 	killErr := process.KillGroup(p.cmd)

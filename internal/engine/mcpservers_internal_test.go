@@ -3,6 +3,8 @@ package engine
 import (
 	"strings"
 	"testing"
+
+	"github.com/schematicx/schematicx/internal/mcpclient"
 )
 
 func TestHideValues_HidesALongerSecretWholeWhenAShorterOneIsPartOfIt(t *testing.T) {
@@ -11,7 +13,7 @@ func TestHideValues_HidesALongerSecretWholeWhenAShorterOneIsPartOfIt(t *testing.
 	t.Setenv("ENGINE_TEST_TOKEN", "tok-prod-eu-1-9f8e7d")
 
 	// When a text holding the token is hidden
-	text := hideValues("token tok-prod-eu-1-9f8e7d", secretForms([]string{"ENGINE_TEST_PROFILE", "ENGINE_TEST_TOKEN"}))
+	text := mcpclient.Hide("token tok-prod-eu-1-9f8e7d", secretValues([]string{"ENGINE_TEST_PROFILE", "ENGINE_TEST_TOKEN"})...)
 
 	// Then the whole token is hidden
 	if text != "token [hidden]" {
@@ -24,7 +26,7 @@ func TestHideValues_HidesASecretAsAJSONStringWritesIt(t *testing.T) {
 	t.Setenv("ENGINE_TEST_PASSWORD", `pass"word\d`)
 
 	// When a text holding it inside JSON is hidden
-	text := hideValues(`{"pw":"pass\"word\\d"}`, secretForms([]string{"ENGINE_TEST_PASSWORD"}))
+	text := mcpclient.Hide(`{"pw":"pass\"word\\d"}`, secretValues([]string{"ENGINE_TEST_PASSWORD"})...)
 
 	// Then the escaped password is hidden
 	if want := `{"pw":"[hidden]"}`; text != want {

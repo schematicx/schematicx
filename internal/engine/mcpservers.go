@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,9 +32,6 @@ type ToolClient interface {
 
 // safeToolName is a tool name Claude's API takes.
 var safeToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
-// hiddenValue replaces the value of a server's env or token_env variable in what a server said.
-const hiddenValue = "[hidden]"
 
 // runServers are the MCP servers one turn of a run is connected to and their allowed tools, by the name the agent
 // knows them by.
@@ -239,7 +235,7 @@ func callServerTool(ctx context.Context, rs *runServers, name string, args json.
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	secrets := secretForms(rs.hidden)
+	secrets := secretValues(rs.hidden)
 	called, err := rs.client.Call(ctx, tool.Server, tool.Name, args)
 	if err != nil {
 		text := err.Error()
@@ -250,13 +246,13 @@ func callServerTool(ctx context.Context, rs *runServers, name string, args json.
 			text += ". " + signInReason(tool.Server) + " The run waits for it and goes on after it; end your turn."
 			signIn = tool.Server
 		}
-		return ToolResult{Text: hideValues(text, secrets), IsError: true}, signIn, true
+		return ToolResult{Text: mcpclient.Hide(text, secrets...), IsError: true}, signIn, true
 	}
 	text := resultText(called.Content)
 	if text == "" && len(called.StructuredContent) > 0 {
 		text = string(called.StructuredContent)
 	}
-	return ToolResult{Text: hideValues(text, secrets), IsError: called.IsError}, "", true
+	return ToolResult{Text: mcpclient.Hide(text, secrets...), IsError: called.IsError}, "", true
 }
 
 var turnEnded = ToolResult{Text: "the turn this call came in has ended; end your turn", IsError: true}
@@ -264,41 +260,15 @@ var turnEnded = ToolResult{Text: "the turn this call came in has ended; end your
 // minHiddenLength is the shortest value hidden: shorter ones, such as the profile default, are words an answer holds.
 const minHiddenLength = 8
 
-// secretForms are the values of at least minHiddenLength characters of the variables envs, each as it is and as it is
-// written inside a JSON string, longest first, so a shorter value that is part of a longer one cannot leave the rest of
-// it showing. Other forms, such as \u0026 for &, are not covered.
-func secretForms(envs []string) []string {
-	var forms []string
+// secretValues are the values of at least minHiddenLength characters of the variables envs.
+func secretValues(envs []string) []string {
+	var values []string
 	for _, value := range mcpclient.AccessValues(envs) {
-		if utf8.RuneCountInString(value) < minHiddenLength {
-			continue
-		}
-		forms = append(forms, value)
-		if escaped := jsonStringBody(value); escaped != value {
-			forms = append(forms, escaped)
+		if utf8.RuneCountInString(value) >= minHiddenLength {
+			values = append(values, value)
 		}
 	}
-	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
-	return slices.Compact(forms)
-}
-
-// jsonStringBody is s as JSON writes it between a string's quotes, leaving &, < and > as they are.
-func jsonStringBody(s string) string {
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(s); err != nil {
-		return s
-	}
-	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(out.String(), "\n"), `"`), `"`)
-}
-
-// hideValues replaces each of secrets in text with hiddenValue, in their order.
-func hideValues(text string, secrets []string) string {
-	for _, s := range secrets {
-		text = strings.ReplaceAll(text, s, hiddenValue)
-	}
-	return text
+	return values
 }
 
 // resultText is a tool result's content as one text: each text block's text, and each other block as its JSON as
