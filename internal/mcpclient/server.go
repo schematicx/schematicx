@@ -78,6 +78,12 @@ func (s Server) allows(tool string) bool {
 // gitHubTokenEnvs are the variables GitHub's tools read the main token from.
 var gitHubTokenEnvs = []string{"GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"}
 
+// HoldsGitHubToken is whether name is one of GitHub's main token variables or among hidden, which Connect refuses a
+// server to name. It reads no variable.
+func HoldsGitHubToken(name string, hidden []string) bool {
+	return slices.Contains(gitHubTokenEnvs, name) || slices.Contains(hidden, name)
+}
+
 func validate(servers []Server, hidden []string) error {
 	seen := map[string]bool{}
 	var errs []error

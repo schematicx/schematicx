@@ -33,7 +33,7 @@ func (a *Agents) Summarize(ctx context.Context, req SummaryRequest) (string, err
 	cmd := exec.CommandContext(ctx, claude, "-p", string(req.Prompt), "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
 		"--tools", "", "--strict-mcp-config")
 	cmd.Dir = a.Folders.Path(req.Ref, 0)
-	cmd.Env = agentcli.WithoutEnv(os.Environ(), a.HiddenEnvs...)
+	cmd.Env = agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden(), a.HiddenEnvs...)...)
 	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = process.DrainDelay
 	out, err := cmd.Output()

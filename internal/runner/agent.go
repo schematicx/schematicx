@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
@@ -21,6 +22,9 @@ type Agents struct {
 	CodexCommand string
 	// HiddenEnvs are the environment variables no agent's program gets.
 	HiddenEnvs []string
+	// CurrentHiddenEnvs, when set, gives more such variables, read as each program starts, so variables named after
+	// start are hidden too.
+	CurrentHiddenEnvs func() []string
 	// Folders names the runs' worktrees and temporary folders.
 	Folders *Folders
 	// Logger receives the output lines a turn skips; nil discards them.
@@ -162,7 +166,7 @@ func (a *Agents) turn(program string, req TurnRequest) (agentcli.Turn, error) {
 	}
 	if req.Provider == factory.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		t.Env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"OPENAI_API_KEY", "TMPDIR"}, a.HiddenEnvs...)...),
+		t.Env = append(agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden("OPENAI_API_KEY", "TMPDIR"), a.HiddenEnvs...)...),
 			"TMPDIR="+tmp)
 		t.Stdin = req.Prompt
 		t.Args = agentcli.CodexArgs(req.MCPURL, req.TimeLimit, req.Model, req.Session)
@@ -173,10 +177,18 @@ func (a *Agents) turn(program string, req TurnRequest) (agentcli.Turn, error) {
 		return agentcli.Turn{}, err
 	}
 	// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-	t.Env = append(agentcli.WithoutEnv(os.Environ(), append([]string{"TMPDIR"}, a.HiddenEnvs...)...),
+	t.Env = append(agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden("TMPDIR"), a.HiddenEnvs...)...),
 		fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", req.TimeLimit.Milliseconds()), "TMPDIR="+tmp)
 	t.Args = agentcli.ClaudeArgs(req.Prompt, req.AllowedTools, mcpConfig, req.Model, req.Session)
 	return t, nil
+}
+
+// alsoHidden are names and the CurrentHiddenEnvs of now, the variables an agent's program misses besides HiddenEnvs.
+func (a *Agents) alsoHidden(names ...string) []string {
+	if a.CurrentHiddenEnvs == nil {
+		return names
+	}
+	return slices.Concat(names, a.CurrentHiddenEnvs())
 }
 
 // mcpConfig is claude's --mcp-config naming one server, the run's endpoint at url.

@@ -93,6 +93,15 @@ func TestRunOnce_EndsTheRunFailedWithoutAResultWhenAChildOfASilentClaudeKeepsIts
 	}
 }
 
+// failJobReports is a StoreJobReport that fails every report with err.
+func failJobReports(err error) func(context.Context, int64, string, int64, []factory.Entry, string, bool) (
+	factory.JobReceipt, error,
+) {
+	return func(context.Context, int64, string, int64, []factory.Entry, string, bool) (factory.JobReceipt, error) {
+		return factory.JobReceipt{}, err
+	}
+}
+
 func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
 	t.Parallel()
 
@@ -100,6 +109,7 @@ func TestRunOnce_EndsTheRunFailedWhenAnEntryCannotBeStored(t *testing.T) {
 	injected := errors.New("disk I/O error")
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) { return 0, injected }
+		fs.storeJobReport = failJobReports(injected)
 	})
 	fakeClaude(t, f.engine, "")
 
@@ -127,6 +137,7 @@ func TestRunOnce_StopsClaudeAndItsChildrenAtOnceWhenAnEntryCannotBeStored(t *tes
 	injected := errors.New("disk I/O error")
 	f := newFaultFixture(t, func(fs *faultStore) {
 		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) { return 0, injected }
+		fs.storeJobReport = failJobReports(injected)
 	})
 	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Minute
 	pidFile := filepath.Join(t.TempDir(), "child")
@@ -168,6 +179,7 @@ func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 		fs.addRunEntry = func(context.Context, int64, factory.Entry) (int64, error) {
 			return 0, errors.New("disk I/O error")
 		}
+		fs.storeJobReport = failJobReports(errors.New("disk I/O error"))
 		fs.endRunWithEntry = func(context.Context, int64, factory.Entry, factory.Status, string, factory.Finish, time.Time) (
 			int64, int64, error,
 		) {

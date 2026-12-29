@@ -305,7 +305,7 @@ func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (a
 }
 
 func mcpServerNames(cfg config.Config) []string {
-	return slices.Sorted(maps.Keys(cfg.MCPServers))
+	return mcpNames(cfg.MCPServers)
 }
 
 func outsideReviewerNames(cfg config.Config) []string {
@@ -502,22 +502,26 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("stop the gateway", "err", err)
 		}
 	}()
+	workItems := workItemsSettings(cfg, def)
+	readThroughGateway(&workItems, cfg, throughGateway)
+	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
 	tracker := github.NewIssueTracker(throughGateway)
 	identities := identityClients(throughGateway, gw.Identities())
 	work := localWork(home, cfg, throughGateway.BaseURL, logger)
+	work.CurrentHiddenEnvs = servers.HiddenEnvs
 	for _, hook := range work.HooksLeftBehind(ctx) {
 		fmt.Fprintf(stderr, "warning: %s does not run before pushes; only a pre-push hook under a core.hooksPath inside "+
 			"the repo does\n", hook)
 	}
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
-		MaxWorking: cfg.MaxWorking, Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
+		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
 		Remote: gw.Copies(), Trust: trust,
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
-		MCPServers: cfg.MCPServers, ToolServers: toolServers{log: logger, hidden: gateway.TokenEnvs(cfg.Identities)},
+		MCPServers: servers.Servers, ToolServers: toolServers{log: logger, hidden: gateway.TokenEnvs(cfg.Identities)},
 	}
 	if err := engine.Recover(ctx); err != nil {
 		_ = listener.Close()
@@ -533,12 +537,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	poller.Admit = engine.Admit
 	poller.ProblemChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {
+		servers.Servers()
 		if err := engine.CheckWaits(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("check waits", "err", err)
 		}
 	}
-	workItems := workItemsSettings(cfg, def)
-	readThroughGateway(&workItems, cfg, throughGateway)
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	server := &http.Server{
 		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
@@ -610,6 +613,18 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
+	local := &runner.Local{Jobs: engine, Work: work, Places: cfg.MaxWorking, Logger: logger}
+	tookJobs := make(chan struct{})
+	go func() {
+		defer close(tookJobs)
+		if err := local.Run(runCtx); err != nil {
+			logger.Error("run the engine's jobs", "err", err)
+		}
+	}()
+	defer func() {
+		stopRunning()
+		<-tookJobs
+	}()
 	measured := make(chan struct{})
 	go func() {
 		defer close(measured)
@@ -645,7 +660,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 
 // localWork is the runner's Work on this machine: its own clones of cfg's repos, whose origin is the gateway's copies
 // at gatewayURL, with the configured clones only read for work an earlier version left, and worktrees and temporary
-// folders under home. No agent's program, git or hook gets the GitHub tokens or the MCP servers' access.
+// folders under home. No agent's program, git or hook gets the GitHub tokens or the access of the MCP servers in cfg;
+// those config.yaml gains later are hidden through its CurrentHiddenEnvs.
 func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {

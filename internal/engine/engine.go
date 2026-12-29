@@ -190,6 +190,26 @@ type Store interface {
 		error)
 	// ListRunningRuns returns every running run, oldest first.
 	ListRunningRuns(ctx context.Context) ([]factory.RunningRun, error)
+	// CreateJob stores an untaken job for a turn of run runID, request being the turn's request as JSON.
+	CreateJob(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error)
+	// TakeJob gives the oldest untaken job of one of the runs runIDs to holder until leaseUntil, or answers false when
+	// there is none.
+	TakeJob(ctx context.Context, holder string, runIDs []int64, leaseUntil time.Time) (factory.Job, bool, error)
+	// Job returns the job id.
+	Job(ctx context.Context, id int64) (factory.Job, error)
+	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
+	EndJob(ctx context.Context, id int64) error
+	// EndUnendedJobs marks every job that has not ended as ended, taken or not.
+	EndUnendedJobs(ctx context.Context) error
+	// ExtendJobLease moves the lease of job jobID to until when holder holds it and it has not ended, and reports
+	// whether it did.
+	ExtendJobLease(ctx context.Context, jobID int64, holder string, until time.Time) (bool, error)
+	// StoreJobReport stores report number of job jobID from its holder in one change: session unless "", entries in
+	// order and, when last, the job's end. A number at or below the last stored is confirmed and stores nothing; one
+	// past the next is refused with the next. A new report from another runner or on an ended job answers
+	// factory.ErrJobRefused.
+	StoreJobReport(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry, session string,
+		last bool) (factory.JobReceipt, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
 	SetRunSession(ctx context.Context, runID int64, session string) error
 	// ParkRun moves the running run to waiting with text as its question and appends the question entry in one
@@ -254,7 +274,8 @@ type Store interface {
 const RestartReason = "stopped by a restart"
 
 // Engine starts a run for each work item that has none or whose latest run is queued: a worktree of its repo's
-// clone, `claude -p` in it, and the output stream stored as entries. At most MaxWorking runs go at once.
+// clone, `claude -p` in it, and the output stream stored as entries. A run starts only while a runner that announced
+// itself has a free place, and holds that place until it ends.
 type Engine struct {
 	Store      Store
 	Definition *definition.Holder
@@ -263,14 +284,14 @@ type Engine struct {
 	Work Work
 	// Interval is the time between looks for work; zero means DefaultInterval.
 	Interval time.Duration
-	// MaxWorking is how many runs may go at once; zero means config.DefaultMaxWorking.
-	MaxWorking int
-	Logger     *slog.Logger
-	Now        func() time.Time
+	Logger   *slog.Logger
+	Now      func() time.Time
 	// Events gets each stored entry and status change; nil publishes nothing.
 	Events *Events
 	// Listen is the host:port the HTTP server listens on, where each run's claude reaches its MCP endpoint.
 	Listen string
+	// JobLease is how long a runner holds a job it took or extended; zero means DefaultJobLease.
+	JobLease time.Duration
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
@@ -298,9 +319,9 @@ type Engine struct {
 	// PostersChecked, when set, must report true before anything is posted as an identity: until then an identity's
 	// login may still turn out to repeat the main login or another identity's, which refuses the start.
 	PostersChecked func() bool
-	// MCPServers are the MCP servers a station's tools may name as <server>/<tool>, by name. Work must keep the
-	// variables each names in env and token_env from every agent's program.
-	MCPServers map[string]config.MCPServer
+	// MCPServers gives the MCP servers a station's tools may name as <server>/<tool>, by name, read once per run; nil
+	// means none. Work must keep the variables each names in env and token_env from every agent's program.
+	MCPServers func() map[string]config.MCPServer
 	// ToolServers connects a run to the MCP servers its station names; nil fails a run at a station naming any.
 	ToolServers ToolServers
 	// Trust tells whose review comments read_pr shows; nil trusts nobody.
@@ -325,10 +346,17 @@ type Engine struct {
 	wakeOnce sync.Once
 	wake     chan struct{}
 
-	mu       sync.Mutex
-	working  int
-	started  int
-	finishes map[int64]*finishBox
+	jobs jobBoard
+	// afterRunsOn, when set, is called in TakeJob between reading the holder's runs and looking for their jobs.
+	afterRunsOn func()
+
+	mu      sync.Mutex
+	working int
+	started int
+	// runners are the announced runners' places, by holder; placesHeld the place each going run holds, by run.
+	runners    map[string]*runnerPlaces
+	placesHeld map[int64]*heldPlace
+	finishes   map[int64]*finishBox
 	// servers are the MCP servers each running run is connected to, by run ID.
 	servers map[int64]*runServers
 	stops   map[int64]*runStop
@@ -405,7 +433,7 @@ func (r *Engine) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce runs every work item that has never had a run or has a queued one, at most MaxWorking at once, highest
+// RunOnce runs every work item that has never had a run or has a queued one, as the runners' places allow, highest
 // station priority first and oldest work item first among equal ones, and returns when they have all ended and the PRs
 // they ended are measured. A run that cannot start or fails is stored as failed;
 // only a failing store ends RunOnce early, after the runs already going have ended.
@@ -445,7 +473,7 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 }
 
 // startWaiting starts runs for replied agents, spawners whose spawns have all ended, queued spawns and work items
-// without a run or with a queued one, while fewer than MaxWorking are going. They start highest station priority first,
+// without a run or with a queued one, while a runner has a free place. They start highest station priority first,
 // a spawned run with its own station's priority; equal ones in that order of kinds, replies by reply time, spawners and
 // queued spawns by run, visits by work item age. A running agent is never stopped for a higher priority. Each run goes
 // on in runs, reports a failing store to failed and wakes the engine when it ends. left says whether work may be
@@ -455,7 +483,7 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
 // engine, can start it.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
-	if r.workingCount() >= r.maxWorking() {
+	if !r.placeFree() {
 		return true, nil
 	}
 	starts, err := r.waitingStarts(ctx, runs, failed)
@@ -467,7 +495,7 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		return cmp.Compare(priority(b.factory, b.station), priority(a.factory, a.station))
 	})
 	for _, w := range starts {
-		if r.workingCount() >= r.maxWorking() {
+		if !r.placeFree() {
 			return true, startErr
 		}
 		if err := ctx.Err(); err != nil {
@@ -564,10 +592,10 @@ func (r *Engine) startReplied(ctx context.Context, rr factory.RepliedRun, runs *
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(rr.ID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		start := agentStart{spawn: rr.Spawn, resume: &resumeTurn{
 			session: rr.Session, prompt: replyPrompt(rr.Reply), usage: rr.Usage, inPlace: true,
 		}}
@@ -587,10 +615,10 @@ func (r *Engine) startCollecting(ctx context.Context, ws factory.WaitingSpawner,
 	if err != nil {
 		return started, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(ws.ID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		start := agentStart{spawn: ws.Spawn, resume: &resumeTurn{
 			session: c.Session, prompt: spawnResultsPrompt(c.Results), usage: c.Usage, inPlace: true,
 		}}
@@ -606,10 +634,10 @@ func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, r
 	if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
 		return started, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(sp.ID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		if err := r.runStarted(ctx, sp.ID, sp.Item, agentStart{spawn: &sp}); err != nil {
 			failed(err)
 		}
@@ -628,10 +656,10 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, runs *sync.
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	r.addWorking(1)
+	release := r.takePlace(runID)
 	runs.Go(func() {
 		defer r.Wake()
-		defer r.addWorking(-1)
+		defer release()
 		if err := r.runStarted(ctx, runID, w, start); err != nil {
 			failed(err)
 		}
@@ -794,13 +822,16 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 	return changed, nil
 }
 
-// Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
-// it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
+// Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
+// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
 // <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run keeps anything there. Waiting
 // runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them from the
 // stored session with a new TMPDIR. Call it before Run or RunOnce: a run they started would be failed too. Its error is
 // only a failing store; a worktree or temporary folder that will not go is logged.
 func (r *Engine) Recover(ctx context.Context) error {
+	if err := r.Store.EndUnendedJobs(ctx); err != nil {
+		return fmt.Errorf("recover jobs: %w", err)
+	}
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("recover running runs: %w", err)
@@ -841,33 +872,17 @@ func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) error
 	return r.Store.MarkBranchMade(ctx, runID)
 }
 
-func (r *Engine) maxWorking() int {
-	if r.MaxWorking <= 0 {
-		return config.DefaultMaxWorking
-	}
-	return r.MaxWorking
-}
-
 func (r *Engine) workingCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.working
 }
 
-// startedCount is how many times addWorking has counted a run starting.
+// startedCount is how many times a run has taken a place.
 func (r *Engine) startedCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.started
-}
-
-func (r *Engine) addWorking(n int) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.working += n
-	if n > 0 {
-		r.started += n
-	}
 }
 
 // startRun stores a new running run of w that opens with its issue entry and, when w had an earlier agent, the
@@ -994,6 +1009,8 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 	if start.spawn != nil {
 		stationName = start.spawn.Station
 	}
+	// Read first: a change of the servers' names reloads the definition, and the station must be read after it.
+	configured := r.configuredServers()
 	fac, station, found := r.findStation(w.Factory, stationName)
 	if start.spawn != nil {
 		station = spawnedStation(station)
@@ -1021,7 +1038,7 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", stationName, w.Factory)
 	} else {
 		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, box, log)
+		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, configured, box, log)
 		if box.hasAsked() {
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
@@ -1233,7 +1250,8 @@ type resumeTurn struct {
 // output; it returns why the run failed, or "" and what the agent handed in through finish, which box receives. Its
 // error is only a failing store, which the caller turns into a failed run when the store still accepts it.
 func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, start agentStart,
-	fac factory.Factory, station factory.Station, box *finishBox, log *slog.Logger,
+	fac factory.Factory, station factory.Station, configured map[string]config.MCPServer, box *finishBox,
+	log *slog.Logger,
 ) (string, *factory.Finish, error) {
 	if station.IsWaitStation() {
 		return fmt.Sprintf("station %s is a wait station: no agent runs there", station.Name), nil, nil
@@ -1268,7 +1286,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
-	if reason := r.connectServers(runCtx, runID, station); reason != "" {
+	if reason := r.connectServers(runCtx, runID, station, configured); reason != "" {
 		return orStopped(runCtx, reason), nil, nil
 	}
 	defer r.releaseServers(runID)
@@ -1361,6 +1379,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return "", nil, err
 		}
 		if end.StartFailure != "" {
+			if errors.Is(context.Cause(runCtx), errTimeLimit) {
+				return "stopped at the time limit of " + formatLimit(limit), nil, nil
+			}
 			return orStopped(runCtx, end.StartFailure), nil, nil
 		}
 		if box.hasAsked() {
@@ -1501,29 +1522,32 @@ type sessionStore struct {
 	stored bool
 }
 
-// runTurn starts the agent's turn req under procCtx, stores its stream as run entries until it exits and adds its
-// result's tokens to total, storing the sum. The result's own done entry is not stored: a run's done entry holds the
-// summary finish handed in. Its error is only a failing store, which stops the program.
+// runTurn hands the agent's turn req to a runner as a job under procCtx and waits for the job's last report, whose
+// entries ReportJob stores, then adds its result's tokens to total, storing the sum. Once procCtx ends, its cause
+// reaches the runner as the job's stop. The result's own done entry is not stored: a run's done entry holds the
+// summary finish handed in. Its error is only a failing store, which stops
+// the program.
 func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
 ) (runner.TurnEnd, error) {
 	storeCtx := context.WithoutCancel(ctx)
 	turnCtx, stopTurn := context.WithCancelCause(procCtx)
 	defer stopTurn(nil)
-	started := r.Work.Start(turnCtx, req)
-	var storeErr error
-	for e := range started.Events() {
-		if storeErr != nil {
-			continue
-		}
-		if storeErr = r.storeOutputs(storeCtx, t, e.Outputs, e.Session); storeErr != nil {
-			// Nobody stores the program's outputs any more, so it is stopped rather than left until the time limit.
-			stopTurn(storeErr)
-		}
+	job, err := r.addJob(storeCtx, t, req)
+	if err != nil {
+		return runner.TurnEnd{}, err
 	}
-	end := started.End()
-	if storeErr != nil {
-		return runner.TurnEnd{}, storeErr
+	defer r.jobs.remove(job.id)
+	got, failure, err := r.waitForJob(storeCtx, turnCtx, job)
+	if err != nil {
+		return runner.TurnEnd{}, err
 	}
+	if failure != "" {
+		return runner.TurnEnd{StartFailure: failure}, nil
+	}
+	if got.err != nil {
+		return runner.TurnEnd{}, got.err
+	}
+	end := got.end
 	if end.SawResult {
 		total.InputTokens += end.Usage.InputTokens
 		total.OutputTokens += end.Usage.OutputTokens
@@ -1534,30 +1558,6 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 		}
 	}
 	return end, nil
-}
-
-// storeOutputs stores outputs of one line of t's stream as run entries, and session once the stream names it unless
-// t's run has it already.
-func (r *Engine) storeOutputs(ctx context.Context, t turn, outputs []runner.Output, session string) error {
-	if session != "" && !t.session.stored {
-		if err := r.Store.SetRunSession(ctx, t.runID, session); err != nil {
-			return err
-		}
-		t.session.stored = true
-	}
-	for _, o := range outputs {
-		if o.Kind == runner.End {
-			continue
-		}
-		e, err := OutputEntry(o)
-		if err != nil {
-			return fmt.Errorf("read output of run %d: %w", t.runID, err)
-		}
-		if err := r.addRunEntry(ctx, t.runID, t.ref, e, t.agent); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.

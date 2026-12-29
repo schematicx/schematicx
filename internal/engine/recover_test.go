@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
@@ -289,6 +290,12 @@ func TestRecover_DoesNotClaimTheBranchOfADetachedWorktree(t *testing.T) {
 // process after a restart makes it.
 func restartedEngine(t *testing.T, f fixture) *engine.Engine {
 	t.Helper()
+	return restartedEngineWithPlaces(t, f, config.DefaultMaxWorking)
+}
+
+// restartedEngineWithPlaces is restartedEngine whose runner announces places places.
+func restartedEngineWithPlaces(t *testing.T, f fixture, places int) *engine.Engine {
+	t.Helper()
 	eng := &engine.Engine{
 		Remote:     f.engine.Remote,
 		Work:       f.engine.Work,
@@ -298,6 +305,7 @@ func restartedEngine(t *testing.T, f fixture) *engine.Engine {
 		Now:        f.engine.Now,
 	}
 	serveMCP(t, f.store, eng)
+	restartJobs(t, f, eng, places)
 	return eng
 }
 
@@ -485,7 +493,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 	// claude that records the order of its starts
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	spawnerWaitingOn(t, f, false)
 	_, err := f.store.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
@@ -504,8 +512,7 @@ func TestRecover_KeepsAQueuedSpawnQueuedAndStartsItBeforeAWorkItemAdmittedEarlie
 *'# Another'*) echo item >> '`+order+`'; finish_ok ;;
 *) echo spawner >> '`+order+`'; finish_ok ;;
 esac`)
-	restarted := restartedEngine(t, f)
-	restarted.MaxWorking = 1
+	restarted := restartedEngineWithPlaces(t, f, 1)
 
 	// When a restarted engine recovers and runs once
 	if err := restarted.Recover(t.Context()); err != nil {
@@ -692,5 +699,40 @@ func TestRecover_LeavesTheTargetOfAHomeTmpThatIsALink(t *testing.T) {
 	assertContent(t, filepath.Join(inner, "file"), "keep")
 	if info, err := os.Stat(inner); err != nil || info.Mode().Perm() != 0o555 {
 		t.Errorf("stat %s: %v, %v, want mode 555 kept", inner, info, err)
+	}
+}
+
+func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running and two jobs of it left by an earlier process, one taken and one untaken
+	f := newFixture(t, "")
+	startRunningRun(t, f)
+	runID := detail(t, f.store).Run.ID
+	for range 2 {
+		if _, err := f.store.CreateJob(t.Context(), runID, []byte(`{}`), now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := f.store.TakeJob(t.Context(), "local", []int64{runID}, now.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("take = %t, %v", ok, err)
+	}
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then both jobs have ended
+	jobs, err := f.store.JobsOfRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ended []bool
+	for _, j := range jobs {
+		ended = append(ended, j.Ended)
+	}
+	if diff := cmp.Diff([]bool{true, true}, ended); diff != "" {
+		t.Errorf("ended (-want +got):\n%s", diff)
 	}
 }

@@ -63,7 +63,7 @@ func TestRun_GivesTwoRunsAtOnceTheirOwnTmpdirUnderHomeReadableByTheEngineOnly(t 
 	if err != nil {
 		t.Fatalf("insert work item: %v", err)
 	}
-	f.engine.MaxWorking = 2
+	f.setPlaces(t, 2)
 	f.engine.Interval = time.Hour
 	tmpdirs := recordTmpdirs(t)
 	release := filepath.Join(t.TempDir(), "release")

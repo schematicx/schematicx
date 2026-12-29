@@ -9,7 +9,8 @@ Each time a work item enters a station is one visit, and each visit is one agent
 process and its own entries. A visit's agent has a number, 1, 2, … per station on the work item, so a work item sent
 back to `build` a second time gets `build`'s agent 2.
 
-A new work item's first visit starts when a working slot is free (`max_working` in the config). A visit queued by a move
+A new work item's first visit starts when a working slot is free: a place on a runner that announced itself (see
+[Runners and places](runner.md#runners-and-places)); the program's own runner offers `max_working` places. A visit queued by a move
 waits for a slot the same way, oldest work item first, so moving on never jumps ahead of other work items' runs at
 stations of equal priority; at a station with a higher `priority` it does, as the next paragraph says. A work item a
 station's schedule started takes a working slot like any other, in the same order.
@@ -19,8 +20,8 @@ When a slot is free, the waiting run of the station with the highest `priority` 
 counts: replied agents, spawners whose spawns have all ended, queued spawns and visits; a spawned run counts with its
 own station's priority, not its spawner's. Equal priorities start in that order of kinds: replied agents in the order of
 their replies, spawners and queued spawns in the order their runs were made, and visits oldest work item first, so a
-definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and
-`max_working` is never passed. A station with a low priority can wait long when there is always a run waiting at one
+definition without any `priority` starts runs as it always did. A running agent is never stopped to make room, and no
+runner is given more runs than its places. A station with a low priority can wait long when there is always a run waiting at one
 with a higher priority.
 
 The agent works in a git worktree under `<home>/checkouts/<ref>` on the work item's branch `schematicx/<ref>-<slug>`, the
@@ -300,8 +301,9 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    clone records `origin/<branch>` at the commit. A ref whose push failed stays, so the push can be tried again, until
    the gateway's next start removes every run ref left in its copies.
 
-`internal/engine` runs no git at all: it reaches the runs' folders, the agents' turns and the git work between them only
-through `Work` (`internal/engine/work.go`), whose requests and answers are plain data. `runner.Work` is the one.
+`internal/engine` runs no git at all: it reaches the runs' folders and the git work between turns only through `Work`
+(`internal/engine/work.go`), and the agents' turns only as jobs ([Jobs and reports](runner.md#jobs-and-reports)); the requests
+and answers of both are plain data. `runner.Work` is the one.
 `Work.Prepare` fetches before it makes a work item's new branch from the default branch, passing the fetch to
 `worktree.Add`, and without a `Fetch` it makes no new branch. `Work.MeasureMerged` (`internal/runner/measure.go`)
 fetches the default branch before it reads the squash commits of merged pull requests, and without a `Fetch` measures
@@ -378,6 +380,65 @@ servers' access.
   never logged or put in a run's failure reason.
 
 `claude` and `codex` stations work the same way here: both reach the servers only through the factory's endpoint.
+
+## Managing MCP servers
+
+`schematicx mcp` adds, lists and removes the servers under `mcp_servers` in the home's `config.yaml` (see
+[definition.md](definition.md#mcp-server-tools)). Each takes `--home <dir>`, by default `$SCHEMATICX_HOME`, then
+`~/.schematicx`. A running engine picks up a change from its next run, without a restart: a run that has started
+keeps the servers it started with.
+
+`mcp add` has two forms, one for a server reached over HTTP and one for a program speaking MCP on its standard input
+and output:
+
+```
+schematicx mcp add sentry --url https://mcp.sentry.dev/mcp --token-env SENTRY_TOKEN
+schematicx mcp add aws --env AWS_PROFILE --env AWS_REGION -- uvx awslabs.aws-api-mcp-server
+```
+
+It first connects to the server, with the variables named, and lists its tools, and only then writes the entry,
+printing the tool names one per line. Only the new entry's lines are added; the file's comments, blank lines and other
+settings stay as they were. It is refused, and `config.yaml` left as it was, when the home has no `config.yaml`, the
+name is taken or breaks the name rule, a `--env` or `--token-env` is not the name of a set variable, the entry breaks
+a rule of `config.yaml`, `mcp_servers` is written in flow style (`{…}`), or the server cannot be reached or does not
+list its tools. `--env` and `--token-env` take names, never values: the value of a variable is never printed, also not
+when a value was given where a name belongs, and of a server that fails only the error is printed, not what it said.
+
+The variables are read where the server is used: `mcp add` and `mcp list` connect with the shell's environment, but
+a running engine's runs use the environment `start` was started with. A variable exported after `start`, such as a
+new token, is unknown to that engine until it is restarted with it set. Until then a run naming a server whose
+`token_env` the engine lacks fails, while a program server's `env` variable the engine lacks is left out of the
+program's environment, so the program starts without it and may fall back to a default, such as a default profile.
+After a successful add, `mcp add` says which of the two applies on stderr, naming the server's variables. A variable that holds a GitHub
+token, the main one or an identity's, is refused before any variable is read, without saying whether it is set.
+
+`mcp list` prints each server in name order: how it is reached, its `url` or its program and arguments, never a
+variable's value; whether it answers, connecting as `mcp add` does, one server at a time, each within the same time
+limit; and the stations, as `<factory>/<station>`, whose `tools` name it.
+
+```
+$ schematicx mcp list
+aws: program uvx awslabs.aws-api-mcp-server
+  answers: yes, 12 tools
+  stations: ops/build
+sentry: url https://mcp.sentry.dev/mcp
+  answers: no: <the connect error>
+  stations: no station
+```
+
+When the definition does not read, the servers are still listed, each with `stations: the definition could not be
+read`, and the reason goes to stderr.
+
+`mcp remove` takes a server out:
+
+```
+schematicx mcp remove sentry
+```
+
+Only the entry's own lines go, from its key to its last setting, with the comments inside it, inline ones too; the
+comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
+name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
+known.
 
 ## Running a codex station
 

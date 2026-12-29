@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -124,6 +125,63 @@ func localWork(home string, logger *slog.Logger, now func() time.Time, clones ..
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
+}
+
+// runJobs runs the runner's Local on eng's Work as the binary does, with places places, taking eng's turns as jobs and
+// extending their leases three times a JobLease, until the test ends or the returned stop is called, which waits for
+// its turns to end. It returns once the runner has announced itself.
+func runJobs(t *testing.T, eng *engine.Engine, places int) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	jobs := &announcing{Jobs: eng, announced: make(chan struct{})}
+	local := &runner.Local{
+		Jobs: jobs, Work: workOf(t, eng), Places: places, Logger: eng.Logger, ExtendEvery: eng.JobLease / 3,
+	}
+	done := make(chan error, 1)
+	go func() { done <- local.Run(ctx) }()
+	stop = sync.OnceFunc(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run jobs: %v", err)
+		}
+	})
+	t.Cleanup(stop)
+	select {
+	case <-jobs.announced:
+	case err := <-done:
+		t.Fatalf("the runner ended before it announced itself: %v", err)
+	}
+	return stop
+}
+
+// announcing are Jobs that close announced once an announcement was taken.
+type announcing struct {
+	runner.Jobs
+	announced chan struct{}
+	once      sync.Once
+}
+
+func (a *announcing) Announce(ctx context.Context, holder string, places int) error {
+	err := a.Jobs.Announce(ctx, holder, places)
+	if err == nil {
+		a.once.Do(func() { close(a.announced) })
+	}
+	return err
+}
+
+// setPlaces runs f's runner again with places places, which replace those it announced, as max_working would.
+func (f *fixture) setPlaces(t *testing.T, places int) {
+	t.Helper()
+	f.stopJobs()
+	f.stopJobs = runJobs(t, f.engine, places)
+}
+
+// restartJobs stops the runner of f's engine, as a restart ends the process it ran in, and runs one of places places
+// for restarted.
+func restartJobs(t *testing.T, f fixture, restarted *engine.Engine, places int) {
+	t.Helper()
+	f.stopJobs()
+	runJobs(t, restarted, places)
 }
 
 // workOf is eng's Work, which the test fixtures set to a *runner.Work.
