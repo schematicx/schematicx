@@ -77,7 +77,7 @@ describe("stationMap", () => {
     expect(map.arrows.map((a) => [a.from, a.to, a.d])).toEqual(plain.arrows.map((a) => [a.from, a.to, a.d]));
   });
 
-  it("Given a new station connected from triage When laid out with the live graph Then the new edge is an elbow and live paths are unchanged", () => {
+  it("Given a new station connected from triage When laid out with the live graph Then the new edge joins triage's bottom to the new card's top and live paths are unchanged", () => {
     // Given
     const live = { stations: STATIONS, edges: EDGES, final: FINAL };
     const plain = stationMap(STATIONS, EDGES, FINAL);
@@ -87,8 +87,10 @@ describe("stationMap", () => {
     const map = stationMap([...STATIONS, station("qa")], edges, FINAL, live);
 
     // Then
-    const added = map.arrows.find((a) => a.from === "triage" && a.to === "qa")!;
-    expect(added.d.match(/L/g)).toHaveLength(3);
+    const added = map.arrows.find((a) => a.from === "triage" && a.to === "qa")!.d.replace(/^M/, "").split(" L").map(point);
+    const [triage, qa] = ["triage", "qa"].map((n) => map.cards.find((c) => c.name === n)!);
+    expect(added[0]).toEqual([triage!.x + CARD_W / 2, triage!.y + CARD_H]);
+    expect(added.at(-1)).toEqual([qa!.x + CARD_W / 2, qa!.y]);
     for (const arrow of plain.arrows) {
       expect(map.arrows.find((a) => a.from === arrow.from && a.to === arrow.to)!.d).toBe(arrow.d);
     }
@@ -357,6 +359,30 @@ describe("stationMap", () => {
       // Then
       expect(card(map, "under").col).toBe(card(map, "a").col);
       expect(card(map, "under").row).toBe(card(map, "a").row + 1);
+      expect(crossed(map)).toEqual([]);
+    });
+
+    it("Given fix saved in the lane under merge and build When the core graph is laid out Then merge's line back to build does not cross fix", () => {
+      // Given
+      const layout: FactoryLayout = { pos: { fix: [500, 294] }, lines: {} };
+
+      // When
+      const map = stationMap(STATIONS, EDGES, FINAL, undefined, layout);
+
+      // Then
+      expect(crossed(map)).toEqual([]);
+    });
+
+    it("Given a three-row chain whose last station returns to the first When laid out Then the return line does not cross the card between them", () => {
+      // Given
+      const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+      const edges: StationEdge[] = [...names.map((n, i) => ({ from: n, to: names[i + 1] ?? "end" })), { from: "i", to: "a", outcome: "retry" }];
+
+      // When
+      const map = stationMap(names.map((n) => station(n)), edges, { name: "end", title: "End" });
+
+      // Then
+      expect(card(map, "h").col).toBe(card(map, "a").col);
       expect(crossed(map)).toEqual([]);
     });
   });

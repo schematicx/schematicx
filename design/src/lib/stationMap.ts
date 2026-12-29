@@ -1,5 +1,5 @@
 import type { FactoryLayout, FinalStation, LineShape, StationEdge, StationInfo } from "../types";
-import { elbowLine, type Rect } from "./mapLines";
+import { dedupe, elbowLine, pointsOf, type Pt, type Rect } from "./mapLines";
 
 export const CARD_W = 150;
 export const CARD_H = 62;
@@ -155,7 +155,7 @@ function backRoute(a: MapCard, b: MapCard, rank: number): Route {
   return { d: `M${ax},${a.y + CARD_H} L${ax},${lane} L${entry},${lane} L${entry},${b.y + CARD_H}`, labelX: Math.round((ax + entry) / 2), labelY: lane };
 }
 
-function route(a: MapCard, b: MapCard, order: (name: string) => number, hasReverse: boolean, backRank: number): Route {
+function route(a: MapCard, b: MapCard, order: (name: string) => number, hasReverse: boolean, backRank: (from: string, to: string) => number): Route {
   const mid = (p: number, q: number) => Math.round((p + q) / 2);
   const { cx: ax } = at(a);
   const { cx: bx } = at(b);
@@ -180,7 +180,7 @@ function route(a: MapCard, b: MapCard, order: (name: string) => number, hasRever
       const top = a.y - 40;
       return { d: `M${ax},${a.y} L${ax},${top} L${bx},${top} L${bx},${b.y}`, labelX: mid(ax, bx), labelY: top };
     }
-    return backRoute(a, b, backRank);
+    return backRoute(a, b, backRank(a.name, b.name));
   }
   if (b.row > a.row) {
     const turn = a.y + CARD_H + 44;
@@ -221,7 +221,86 @@ function openEndRoute(source: MapCard, index: number): Route {
   return { d: `M${x},${source.y + CARD_H} L${x},${source.y + CARD_H + 40}`, labelX: x, labelY: source.y + CARD_H + 50 };
 }
 
+const DETOUR = 14;
+
+const crossesRect = (p: Pt, q: Pt, n: Rect) =>
+  Math.max(p.x, q.x) > n.x && Math.min(p.x, q.x) < n.x + n.w && Math.max(p.y, q.y) > n.y && Math.min(p.y, q.y) < n.y + n.h;
+
+const swap = (p: Pt): Pt => ({ x: p.y, y: p.x });
+const swapRect = (n: Rect): Rect => ({ x: n.y, y: n.x, w: n.h, h: n.w });
+
+/** A vertical run from p to q, jogging sideways around each run of `blockers` it meets; `rects` are the cards the jogs keep clear of. */
+function aroundVertical(p: Pt, q: Pt, blockers: Rect[], rects: Rect[]): Pt[] {
+  const dir = Math.sign(q.y - p.y);
+  const near = (n: Rect) => (dir > 0 ? n.y : n.y + n.h);
+  const groups: Rect[] = [];
+  for (const n of [...blockers].sort((m, k) => (near(m) - near(k)) * dir)) {
+    const last = groups.at(-1);
+    const overlaps = last !== undefined && (dir > 0 ? n.y - DETOUR < last.y + last.h + DETOUR : n.y + n.h + DETOUR > last.y - DETOUR);
+    if (!overlaps) {
+      groups.push({ ...n });
+      continue;
+    }
+    const x0 = Math.min(last.x, n.x);
+    const y0 = Math.min(last.y, n.y);
+    groups[groups.length - 1] = { x: x0, y: y0, w: Math.max(last.x + last.w, n.x + n.w) - x0, h: Math.max(last.y + last.h, n.y + n.h) - y0 };
+  }
+  const clampY = (y: number) => Math.min(Math.max(y, Math.min(p.y, q.y)), Math.max(p.y, q.y));
+  const pts: Pt[] = [];
+  for (const g of groups) {
+    const y1 = clampY(dir > 0 ? g.y - DETOUR : g.y + g.h + DETOUR);
+    const y2 = clampY(dir > 0 ? g.y + g.h + DETOUR : g.y - DETOUR);
+    const sides = [g.x - DETOUR, g.x + g.w + DETOUR].sort((m, k) => Math.abs(m - p.x) - Math.abs(k - p.x));
+    const clear = (x: number) => {
+      const jog = [{ x: p.x, y: y1 }, { x, y: y1 }, { x, y: y2 }, { x: p.x, y: y2 }];
+      return !jog.slice(1).some((b, i) => rects.some((n) => crossesRect(jog[i]!, b, n)));
+    };
+    const x = sides.find(clear) ?? sides[0]!;
+    pts.push({ x: p.x, y: y1 }, { x, y: y1 }, { x, y: y2 }, { x: p.x, y: y2 });
+  }
+  return pts;
+}
+
+/** The points without repeats and without the middle points of a straight run. */
+function straight(pts: Pt[]): Pt[] {
+  const kept = dedupe(pts);
+  return kept.filter((q, i) => {
+    const p = kept[i - 1];
+    const n = kept[i + 1];
+    return !p || !n || !((p.x === q.x && q.x === n.x) || (p.y === q.y && q.y === n.y));
+  });
+}
+
+/** The route with each straight run that passes behind a card in `others` jogging around it; `rects` are all the cards. */
+function clearOf(r: Route, others: Rect[], rects: Rect[]): Route {
+  const pts = straight(pointsOf(r.d));
+  const blocked = (p: Pt, q: Pt) => others.filter((n) => crossesRect(p, q, n));
+  if (!pts.slice(1).some((q, i) => blocked(pts[i]!, q).length > 0)) return r;
+  const out: Pt[] = [pts[0]!];
+  for (const [i, q] of pts.slice(1).entries()) {
+    const p = pts[i]!;
+    const blockers = blocked(p, q);
+    if (blockers.length > 0 && p.x === q.x) out.push(...aroundVertical(p, q, blockers, rects));
+    else if (blockers.length > 0 && p.y === q.y) out.push(...aroundVertical(swap(p), swap(q), blockers.map(swapRect), rects.map(swapRect)).map(swap));
+    out.push(q);
+  }
+  const hidden = rects.some((n) => r.labelX > n.x && r.labelX < n.x + n.w && r.labelY > n.y && r.labelY < n.y + n.h);
+  const runs = out.slice(1).map((q, i) => ({ p: out[i]!, q, len: Math.abs(q.x - out[i]!.x) + Math.abs(q.y - out[i]!.y) }));
+  const longest = runs.reduce((m, k) => (k.len > m.len ? k : m));
+  return {
+    d: `M${out.map((p) => `${p.x},${p.y}`).join(" L")}`,
+    labelX: hidden ? Math.round((longest.p.x + longest.q.x) / 2) : r.labelX,
+    labelY: hidden ? Math.round((longest.p.y + longest.q.y) / 2) : r.labelY,
+  };
+}
+
 function arrowRoute(from: string, to: string, ctx: ArrowContext): Route {
+  if (ctx.savedShape(from, to) || !ctx.byName.has(to)) return plainRoute(from, to, ctx);
+  const ends = new Set([ctx.rectOf(from), ctx.rectOf(to)]);
+  return clearOf(plainRoute(from, to, ctx), ctx.rects.filter((n) => !ends.has(n)), ctx.rects);
+}
+
+function plainRoute(from: string, to: string, ctx: ArrowContext): Route {
   const target = ctx.byName.get(to);
   if (!target) {
     const index = ctx.openCount.get(from) ?? 0;
@@ -234,7 +313,7 @@ function arrowRoute(from: string, to: string, ctx: ArrowContext): Route {
   if (kept && !shaped && sameSpot(ctx.byName.get(from)!, ctx.liveCards!.get(from)) && sameSpot(target, ctx.liveCards!.get(to))) return { d: kept.d, labelX: kept.labelX, labelY: kept.labelY };
   if (shaped) return elbowLine(from, to, ctx.rectOf(from), ctx.rectOf(to), ctx.rects, shape, ctx.grouped.has(pairKey(to, from)));
   if (ctx.liveArrows) return elbow(ctx.byName.get(from)!, target);
-  return route(ctx.byName.get(from)!, target, ctx.order, ctx.grouped.has(pairKey(to, from)), ctx.backRank(from, to));
+  return route(ctx.byName.get(from)!, target, ctx.order, ctx.grouped.has(pairKey(to, from)), ctx.backRank);
 }
 
 /**
