@@ -644,12 +644,12 @@ func (a *renewingAccess) Renew(context.Context, string) (string, error) {
 	return a.token, nil
 }
 
-// refusedRenewal is the error of a renewal that only a sign-in ends.
-type refusedRenewal struct{}
+// refusedRenewalError is the error of a renewal that only a sign-in ends.
+type refusedRenewalError struct{}
 
-func (refusedRenewal) Error() string { return "the token endpoint refused the refresh token" }
+func (refusedRenewalError) Error() string { return "the token endpoint refused the refresh token" }
 
-func (refusedRenewal) SignInNeeded() bool { return true }
+func (refusedRenewalError) SignInNeeded() bool { return true }
 
 func TestHTTP_ARenewalThatFailsForAWhileNeedsNoSignIn(t *testing.T) {
 	// Given a client connected with access tok-1, whose token endpoint cannot be reached, to a server that then refuses
@@ -711,7 +711,7 @@ func TestHTTP_FailsWithErrSignInNeededWhenTheRenewalFails(t *testing.T) {
 	s := &httpServer{token: "tok-1"}
 	server := startHTTPServer(t, s, "echo")
 	server.TokenEnv = ""
-	server.Access = &renewingAccess{token: "tok-1", fail: refusedRenewal{}}
+	server.Access = &renewingAccess{token: "tok-1", fail: refusedRenewalError{}}
 	client := connect(t, discard(), server)
 	s.accept("tok-2")
 

@@ -83,14 +83,14 @@ type fixedToken string
 
 func (t fixedToken) Token(context.Context) (string, error) { return string(t), nil }
 
-func (fixedToken) Renew(context.Context, string) (string, error) { return "", refusedRenewal{} }
+func (fixedToken) Renew(context.Context, string) (string, error) { return "", refusedRenewalError{} }
 
-// refusedRenewal is the error of a renewal that only a sign-in ends, as mcpauth gives it.
-type refusedRenewal struct{}
+// refusedRenewalError is the error of a renewal that only a sign-in ends, as mcpauth gives it.
+type refusedRenewalError struct{}
 
-func (refusedRenewal) Error() string { return "the refresh token was refused" }
+func (refusedRenewalError) Error() string { return "the refresh token was refused" }
 
-func (refusedRenewal) SignInNeeded() bool { return true }
+func (refusedRenewalError) SignInNeeded() bool { return true }
 
 // signInConnector connects with mcpclient as cmd/schematicx does, giving a URL server without a token variable its
 // stored access when it has some.

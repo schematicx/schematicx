@@ -216,14 +216,14 @@ func (s ToolSet) List() []ToolInfo {
 // finished answer an error result; the error is only a failing store.
 func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (ToolResult, error) {
 	box, hasBox := s.engine.finishBox(s.run.ID)
-	if hasBox && box.finished() {
+	switch {
+	case hasBox && box.finished():
 		return runEnded, nil
-	} else if hasBox && box.signInServer() != "" {
+	case hasBox && box.signInServer() != "":
 		return waitsForSignIn, nil
-	} else if hasBox && box.hasAsked() {
-		if name == askPersonName {
-			return alreadyAsked, nil
-		}
+	case hasBox && box.hasAsked() && name == askPersonName:
+		return alreadyAsked, nil
+	case hasBox && box.hasAsked():
 		return runEnded, nil
 	}
 	for _, t := range offeredAt(s.station) {
