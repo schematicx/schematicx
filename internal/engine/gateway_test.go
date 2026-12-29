@@ -353,3 +353,30 @@ func TestPushBranch_PushesARebasedCommitInTheSameRunAfterGitHubRefusedThePushBef
 		t.Errorf("GitHub's %s = %q, want the rebased commit %s", branch, got, want)
 	}
 }
+
+func TestPushBranch_AnswersThatItCanBeTriedAgainNamingTheRepoWhenTheGatewayCannotTakeTheHandOver(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and a pre-push hook during which GitHub goes down and the gateway's copy is deleted, so the
+	// gateway answers the hand-over 503
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	down := filepath.Join(t.TempDir(), "down")
+	f.gateway.setStandIn("Acme/Widgets", serveStandIn(t, f.origin, testGitHubKey, down))
+	withPrePushHook(t, f, "rm -rf '"+filepath.Join(f.home, "gateway", "Acme", "Widgets.git")+"' && touch '"+down+"'")
+	out := filepath.Join(t.TempDir(), "answer")
+
+	// When the agent commits and calls push_branch
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+out+"' ]; then\n"+commitScript("/dev/null")+
+		"\ntool push_branch '{}' '"+out+"'\nfi")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the answer names the repo and says that the push can be tried again, not that it was rejected
+	answer := readToolAnswer(t, out)
+	text := answer.Content[0].Text
+	if !answer.IsError || !strings.Contains(text, "Acme/Widgets") || !strings.Contains(text, "try again") ||
+		strings.Contains(text, "rejected") {
+		t.Errorf("answer = %+v, want an error naming Acme/Widgets that says to try again", answer)
+	}
+}

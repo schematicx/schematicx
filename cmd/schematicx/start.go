@@ -360,6 +360,9 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if err := gw.Copies().DropRunRefs(ctx); err != nil {
+		return nil, nil, nil, fmt.Errorf("start the gateway: %w", err)
+	}
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", gatewayListen)
 	if err != nil {

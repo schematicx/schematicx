@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -954,28 +951,5 @@ func TestMergeSpawn_MergesASpawnBranchTheClonesOriginRefsAlreadyHold(t *testing.
 	}
 	if _, err := os.Stat(filepath.Join(s.f.Path("G-5", 0), "spawn.txt")); err != nil {
 		t.Errorf("spawn.txt after the merge: %v", err)
-	}
-}
-
-func TestHandOver_AnswersThatThePushCanBeTriedAgainWhenTheGatewayAnswers503(t *testing.T) {
-	t.Parallel()
-
-	// Given G-5's worktree with a commit, and then a gateway that answers 503 to every request
-	s, commit := hookSetup(t, "true")
-	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "GitHub cannot be reached", http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(down.Close)
-	s.f.Clones[0].URL = down.URL + "/o/r.git"
-
-	// When the run's commit is handed over
-	handed, err := s.f.HandOver(t.Context(), runner.HandOverRequest{
-		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: commit, Authorization: "Bearer k",
-	})
-
-	// Then the error says that GitHub cannot be reached for o/r, so it can be tried again
-	var unreachable *factory.UnreachableError
-	if !errors.As(err, &unreachable) || unreachable.Repo != "o/r" {
-		t.Errorf("hand over = %+v, %v, want a *factory.UnreachableError for o/r", handed, err)
 	}
 }

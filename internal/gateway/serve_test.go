@@ -398,7 +398,7 @@ func TestHandler_ListsNoRunRefsToAFetch(t *testing.T) {
 	}
 }
 
-func TestNewCopies_RemovesTheRunRefsAnEarlierStartLeft(t *testing.T) {
+func TestDropRunRefs_RemovesTheRunRefsAnEarlierStartLeft(t *testing.T) {
 	t.Parallel()
 
 	// Given a copy with a commit run 1 handed in
@@ -406,8 +406,11 @@ func TestNewCopies_RemovesTheRunRefsAnEarlierStartLeft(t *testing.T) {
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	handIn(t, g, work, url, 1, commit(t, work, "work"))
 
-	// When the gateway starts again on the same copies
-	newGateway(t, gateway.CopiesConfig{Dir: copies, URL: func(string) string { return gh.path(repo) }})
+	// When the gateway starts again on the same copies and drops the run refs
+	again := newGateway(t, gateway.CopiesConfig{Dir: copies, URL: func(string) string { return gh.path(repo) }})
+	if err := again.DropRunRefs(t.Context()); err != nil {
+		t.Fatalf("DropRunRefs() = %v", err)
+	}
 
 	// Then the copy has no run refs
 	if refs := gitIn(t, copyOf(copies), "for-each-ref", "refs/runs/"); refs != "" {

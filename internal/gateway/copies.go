@@ -88,21 +88,17 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 		dir: dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
 		hooks: hooks, making: making, locks: map[string]chan struct{}{},
 	}
-	if err := g.dropRunRefs(); err != nil {
-		return nil, fmt.Errorf("new gateway: %w", err)
-	}
 	return g, nil
 }
 
-// dropRunRefs removes what earlier runs handed in from every copy: a run hands its commit in just before the gateway
-// pushes it, and its key was made from an earlier secret, so no such ref is pushed or moved again.
-func (g *Copies) dropRunRefs() error {
+// DropRunRefs removes from every copy what runs handed in before g was made: a run hands its commit in just before
+// the gateway pushes it, and its key was made from another secret, so no such ref is pushed or moved again.
+func (g *Copies) DropRunRefs(ctx context.Context) error {
 	copies, err := filepath.Glob(filepath.Join(g.dir, "*", "*.git"))
 	if err != nil {
-		return err
+		return fmt.Errorf("find the gateway's copies: %w", err)
 	}
 	for _, path := range copies {
-		ctx := context.Background()
 		out, err := g.git(ctx, path, "", "for-each-ref", "--format=delete %(refname)", "refs/runs/")
 		if err != nil {
 			return fmt.Errorf("read the run refs of %s: %s", path, commandoutput.FirstLine(out, err))

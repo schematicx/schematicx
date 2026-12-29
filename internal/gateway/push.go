@@ -52,7 +52,7 @@ func (g *Copies) Push(ctx context.Context, repo string, runID int64, ref, branch
 		return fmt.Errorf("push %s: move the copy's branch: %s", branch, commandoutput.FirstLine(out, err))
 	}
 	for _, r := range handed {
-		// The push is done, so a ref left behind costs only space, and NewCopies removes it at the next start.
+		// The push is done, so a ref left behind costs only space, and DropRunRefs removes it at the next start.
 		_, _ = g.git(ctx, path, "", "update-ref", "-d", r, commit)
 	}
 	return nil
