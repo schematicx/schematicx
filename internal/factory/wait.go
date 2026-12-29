@@ -24,6 +24,11 @@ const WaitGitHubApprovals = "github_approvals"
 // person replies on an unresolved review thread of its PR.
 const WaitPersonReply = "person_reply"
 
+// WaitMCPSignIn is the waits_for value the engine holds a work item with, its run queued again without an agent
+// started, until the MCP server the wait names has usable access, which `schematicx mcp connect` stores. Engine-only,
+// no station's waits_for.
+const WaitMCPSignIn = "mcp_sign_in"
+
 // WaitingOn is who a work item waiting for waitFor waits on, as the web API names it: "github" for a PR wait, "" for a
 // value it does not know.
 func WaitingOn(waitFor string) string {
@@ -48,6 +53,8 @@ type Wait struct {
 	HeldAt time.Time
 	// Answered holds the ids of the review comments a person_reply wait already resumed the agent for.
 	Answered []string
+	// Server is the MCP server an mcp_sign_in wait waits for a sign-in to.
+	Server string
 }
 
 // ReviewRequestPost is a review request posted, or tried, at At in Repo on the hold that began at HeldAt, with the

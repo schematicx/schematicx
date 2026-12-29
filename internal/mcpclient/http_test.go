@@ -696,8 +696,32 @@ func TestHTTP_FailsWithErrSignInNeededWhenTheRenewalFails(t *testing.T) {
 	if !errors.Is(err, mcpclient.ErrSignInNeeded) {
 		t.Fatalf("call error = %v, want ErrSignInNeeded", err)
 	}
+	if signIn, ok := errors.AsType[*mcpclient.SignInNeededError](err); !ok || signIn.Server != "remote" {
+		t.Errorf("call error = %v, want a SignInNeededError of server remote", err)
+	}
 	if !strings.Contains(err.Error(), `"remote"`) || strings.Contains(err.Error(), "tok-") {
 		t.Errorf("error = %v, want one naming server remote without a token", err)
+	}
+}
+
+func TestHTTP_NamesTheServerNeedingASignInWhenItRefusesAConnectionWithoutAccess(t *testing.T) {
+	// Given a server reached by URL without a token variable or access, which takes only a token
+	s := &httpServer{}
+	server := startHTTPServer(t, s, "echo")
+	server.TokenEnv = ""
+
+	// When connecting to it
+	client, err := mcpclient.Connect(t.Context(), discard(), []mcpclient.Server{server})
+	if err == nil {
+		_ = client.Close()
+	}
+
+	// Then the error is ErrSignInNeeded, naming the server remote
+	if !errors.Is(err, mcpclient.ErrSignInNeeded) {
+		t.Fatalf("connect error = %v, want ErrSignInNeeded", err)
+	}
+	if signIn, ok := errors.AsType[*mcpclient.SignInNeededError](err); !ok || signIn.Server != "remote" {
+		t.Errorf("connect error = %v, want a SignInNeededError of server remote", err)
 	}
 }
 

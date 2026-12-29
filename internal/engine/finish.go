@@ -47,6 +47,8 @@ type finishBox struct {
 	// asking is set while an ask_person call parks the run, asked once it has.
 	asking bool
 	asked  bool
+	// signIn is the MCP server whose missing access holds the run before its agent starts.
+	signIn string
 	done   chan struct{}
 	// body is the work item's issue body, where fetch_design finds the design files to fetch.
 	body string
@@ -155,6 +157,20 @@ func (b *finishBox) hasAsked() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.asked
+}
+
+// holdForSignIn marks the run as held, its agent not started, until a sign-in to server.
+func (b *finishBox) holdForSignIn(server string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.signIn = server
+}
+
+// signInServer is the server holdForSignIn holds the run for, "" when it does not.
+func (b *finishBox) signInServer() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.signIn
 }
 
 func (b *finishBox) finished() bool {

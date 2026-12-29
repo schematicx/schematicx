@@ -240,8 +240,12 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 		return nil, err
 	}
 	resp, err := r.postOnce(ctx, body, s, token)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized || r.access == nil {
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || r.token != "" {
 		return resp, err
+	}
+	if r.access == nil {
+		_ = resp.Body.Close()
+		return nil, r.signInNeeded(fmt.Errorf("server %q refused a request without access: %w", r.name, ErrSignInNeeded))
 	}
 	_ = resp.Body.Close()
 	r.log.Info("mcp server refused its access, renewing it", "server", r.name)
@@ -253,7 +257,7 @@ func (r *remote) post(ctx context.Context, msg any, s session) (*http.Response, 
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("server %q refused its renewed access: %w", r.name, ErrSignInNeeded)
+		return nil, r.signInNeeded(fmt.Errorf("server %q refused its renewed access: %w", r.name, ErrSignInNeeded))
 	}
 	return resp, nil
 }
@@ -275,7 +279,12 @@ func (r *remote) accessError(what string, ctx context.Context, err error) error 
 	if ctx.Err() != nil {
 		return fmt.Errorf("server %q: %s: %w", r.name, what, context.Cause(ctx))
 	}
-	return fmt.Errorf("server %q: %s: %w: %w", r.name, what, ErrSignInNeeded, err)
+	return r.signInNeeded(fmt.Errorf("server %q: %s: %w: %w", r.name, what, ErrSignInNeeded, err))
+}
+
+// signInNeeded is err as the SignInNeededError of r's server.
+func (r *remote) signInNeeded(err error) error {
+	return &SignInNeededError{Server: r.name, err: err}
 }
 
 // postOnce posts body once with token as its bearer token.

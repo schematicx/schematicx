@@ -1,0 +1,314 @@
+package engine_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/mcpclient"
+	"github.com/schematicx/schematicx/internal/sqlite"
+	"github.com/schematicx/schematicx/internal/ticket/trackertest"
+)
+
+// signInToken is the only token the sign-in server takes.
+const signInToken = "signed-in-access-token"
+
+// signInServer is the test MCP server reached by URL that takes only signInToken, and refuses tools/call too once
+// refuseCalls is set.
+type signInServer struct {
+	record      string
+	mu          sync.Mutex
+	refuseCalls bool
+}
+
+func (s *signInServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var msg rpcMessage
+	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	refuse := s.refuseCalls && msg.Method == "tools/call"
+	s.mu.Unlock()
+	if refuse || r.Header.Get("Authorization") != "Bearer "+signInToken {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	reply := answerRPC(s.record, serverNormal, msg)
+	if reply == nil {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(reply)
+}
+
+// storedAccess is the access `schematicx mcp connect` stored, signInToken by server, which cannot be renewed.
+type storedAccess struct {
+	mu     sync.Mutex
+	tokens map[string]string
+}
+
+func (a *storedAccess) store(server string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tokens == nil {
+		a.tokens = map[string]string{}
+	}
+	a.tokens[server] = signInToken
+}
+
+func (a *storedAccess) token(server string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	token, ok := a.tokens[server]
+	return token, ok
+}
+
+type fixedToken string
+
+func (t fixedToken) Token(context.Context) (string, error) { return string(t), nil }
+
+func (fixedToken) Renew(context.Context, string) (string, error) {
+	return "", errors.New("the refresh token was refused")
+}
+
+// signInConnector connects with mcpclient as cmd/schematicx does, giving a URL server without a token variable its
+// stored access when it has some.
+type signInConnector struct {
+	access *storedAccess
+}
+
+func (c signInConnector) Connect(ctx context.Context, servers []mcpclient.Server) (engine.ToolClient, error) {
+	servers = append([]mcpclient.Server(nil), servers...)
+	for i, s := range servers {
+		if token, ok := c.access.token(s.Name); ok && s.URL != "" && s.TokenEnv == "" {
+			servers[i].Access = fixedToken(token)
+		}
+	}
+	client, err := mcpclient.Connect(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), servers)
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
+// signInFixture is f with its station naming sentry/describe_services of a server that needs a sign-in, which has no
+// stored access, and G-1's ticket in a memory tracker.
+type signInFixture struct {
+	fixture
+	server  *signInServer
+	access  *storedAccess
+	tracker *trackertest.Memory
+	key     string
+}
+
+func newSignInFixture(t *testing.T) signInFixture {
+	t.Helper()
+	f := newFixture(t, "")
+	server := &signInServer{record: t.TempDir()}
+	httpServer := httptest.NewServer(server)
+	t.Cleanup(httpServer.Close)
+	withServer(t, f, "sentry", config.MCPServer{URL: httpServer.URL}, "describe_services")
+	access := &storedAccess{}
+	f.engine.ToolServers = signInConnector{access: access}
+	tracker := &trackertest.Memory{}
+	key := detail(t, f.store).Item.Ticket.Key
+	if err := tracker.Put(factory.Ticket{Key: key, Title: "Label the button", State: factory.ToDo}, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.Tickets = tracker
+	return signInFixture{fixture: f, server: server, access: access, tracker: tracker, key: key}
+}
+
+// signInWaits are the work items waiting for a sign-in, as server names.
+func signInWaits(t *testing.T, s *sqlite.Store) []string {
+	t.Helper()
+	waits, err := s.ListGitHubWaits(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var servers []string
+	for _, w := range waits {
+		if w.WaitFor == factory.WaitMCPSignIn {
+			servers = append(servers, w.Item.Ref()+" "+w.Server)
+		}
+	}
+	return servers
+}
+
+func TestRunOnce_HoldsTheWorkItemForASignInWhenTheServerHasNoAccess(t *testing.T) {
+	t.Parallel()
+
+	// Given a station naming a tool of sentry, which has no stored access, and a claude that counts its calls
+	f := newSignInFixture(t)
+	calls := claudeCalls(t, f.engine)
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the run is neither failed nor done but queued, G-1 waits for a sign-in to sentry, the run's entries show
+	// it, the ticket got one comment naming the command, and claude never ran
+	run := wantRun(t, f.fixture, factory.RunQueued)
+	if diff := cmp.Diff([]string{"G-1 sentry"}, signInWaits(t, f.store)); diff != "" {
+		t.Errorf("sign-in waits (-want +got):\n%s", diff)
+	}
+	if !hasSignInEvent(t, f.store, run.ID, factory.EventSignInNeeded) {
+		t.Errorf("the run has no sign_in_needed event of sentry")
+	}
+	comments := f.tracker.Comments(f.key)
+	if len(comments) != 1 || !strings.Contains(comments[0], "schematicx mcp connect sentry") {
+		t.Errorf("ticket comments = %q, want one naming schematicx mcp connect sentry", comments)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+}
+
+func hasSignInEvent(t *testing.T, s *sqlite.Store, runID int64, event string) bool {
+	t.Helper()
+	entries, err := s.RunEntries(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		var data factory.EventData
+		if e.Kind == factory.KindEvent && json.Unmarshal(e.Data, &data) == nil && data.Event == event &&
+			data.Server == "sentry" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCheckWaits_StartsTheHeldRunByItselfOnceTheServersAccessIsStored(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held for a sign-in to sentry by a run of an agent that calls sentry__describe_services
+	f := newSignInFixture(t)
+	out := t.TempDir()
+	fakeClaude(t, f.engine, "tool sentry__describe_services '{}' '"+out+"/describe'")
+	runOnce(t, f.engine)
+	wantRun(t, f.fixture, factory.RunQueued)
+
+	// When the access is stored, and the engine checks its waits and runs once
+	f.access.store("sentry")
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then the wait is over, the agent got the server's answer, which the server recorded, and the run is done
+	if waits := signInWaits(t, f.store); len(waits) != 0 {
+		t.Errorf("sign-in waits = %q, want none", waits)
+	}
+	if text, isError := answer(t, filepath.Join(out, "describe")); text != describeAnswer || isError {
+		t.Errorf("describe answer = %q, error %v, want %q", text, isError, describeAnswer)
+	}
+	if diff := cmp.Diff([]string{"describe_services"}, toolServer{record: f.server.record}.calls(t)); diff != "" {
+		t.Errorf("calls the server received (-want +got):\n%s", diff)
+	}
+	wantRun(t, f.fixture, factory.RunDone)
+}
+
+func TestCheckWaits_KeepsTheWorkItemWaitingWhenAnotherServerIsSignedIn(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held for a sign-in to sentry, and a claude that counts its calls
+	f := newSignInFixture(t)
+	calls := claudeCalls(t, f.engine)
+	runOnce(t, f.engine)
+
+	// When access to linear is stored, and the engine checks its waits and runs once
+	f.access.store("linear")
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then G-1 still waits for sentry with its run queued, the ticket got no second comment, and claude never ran
+	if diff := cmp.Diff([]string{"G-1 sentry"}, signInWaits(t, f.store)); diff != "" {
+		t.Errorf("sign-in waits (-want +got):\n%s", diff)
+	}
+	wantRun(t, f.fixture, factory.RunQueued)
+	if comments := f.tracker.Comments(f.key); len(comments) != 1 {
+		t.Errorf("ticket comments = %q, want the one", comments)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+}
+
+func TestCheckWaits_ARestartedEngineKeepsTheSignInWaitAndEndsItOnceSignedIn(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held for a sign-in to sentry by one engine
+	f := newSignInFixture(t)
+	claudeCalls(t, f.engine)
+	runOnce(t, f.engine)
+
+	// When a new engine on a newly opened store of the same database recovers and checks its waits, before and after
+	// the access is stored
+	s, err := sqlite.Open(t.Context(), f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	restarted := &engine.Engine{
+		Store: s, Definition: f.engine.Definition, Work: f.engine.Work, Logger: f.engine.Logger, Now: f.engine.Now,
+		Remote: f.engine.Remote, MCPServers: f.engine.MCPServers, ToolServers: f.engine.ToolServers,
+	}
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	checkWaits(t, restarted)
+	before := signInWaits(t, s)
+	f.access.store("sentry")
+	checkWaits(t, restarted)
+
+	// Then G-1 still waited for sentry before, and after it waits no more, its run queued to start
+	if diff := cmp.Diff([]string{"G-1 sentry"}, before); diff != "" {
+		t.Errorf("sign-in waits after the restart (-want +got):\n%s", diff)
+	}
+	if after := signInWaits(t, s); len(after) != 0 {
+		t.Errorf("sign-in waits once signed in = %q, want none", after)
+	}
+	items, err := s.ListWaitingWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Ref() != "G-1" {
+		t.Errorf("work items with a run to start = %+v, want G-1", items)
+	}
+}
+
+func TestRunOnce_GivesTheCommandThatSignsInWhenTheServerRefusesTheAccessMidRun(t *testing.T) {
+	t.Parallel()
+
+	// Given sentry's access stored, and an agent that calls sentry__describe_services after the server begins to
+	// refuse that access, which cannot be renewed
+	f := newSignInFixture(t)
+	f.access.store("sentry")
+	out := t.TempDir()
+	f.server.refuseCalls = true
+	fakeClaude(t, f.engine, "tool sentry__describe_services '{}' '"+out+"/describe'")
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then the agent got an error result naming the command that signs in
+	text, isError := answer(t, filepath.Join(out, "describe"))
+	if !isError || !strings.Contains(text, "schematicx mcp connect sentry") {
+		t.Errorf("describe answer = %q, error %v, want an error naming schematicx mcp connect sentry", text, isError)
+	}
+}

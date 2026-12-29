@@ -74,8 +74,8 @@ func (q *Queries) CarryRunSession(ctx context.Context, arg CarryRunSessionParams
 }
 
 const clearWaitOfRun = `-- name: ClearWaitOfRun :execrows
-UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL,
-    review_head = NULL
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_server = '', wait_run_id = NULL,
+    held_at = NULL, review_head = NULL
 WHERE wait_run_id = ?1 AND wait_for != ''
 `
 
@@ -311,7 +311,7 @@ func (q *Queries) EndWorkItemForRun(ctx context.Context, id int64) error {
 }
 
 const getWorkItemByRef = `-- name: GetWorkItemByRef :one
-SELECT work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
+SELECT work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server, CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM work_items WHERE letter = ? AND number = ?
@@ -361,6 +361,7 @@ func (q *Queries) GetWorkItemByRef(ctx context.Context, arg GetWorkItemByRefPara
 		&i.WorkItem.ReviewHead,
 		&i.WorkItem.PrReviews,
 		&i.WorkItem.PrReviewsFinal,
+		&i.WorkItem.WaitServer,
 		&i.Ticket,
 	)
 	return i, err
@@ -386,6 +387,32 @@ func (q *Queries) HoldWorkItemForRun(ctx context.Context, arg HoldWorkItemForRun
 		arg.WaitFor,
 		arg.WaitNext,
 		arg.WaitOutcome,
+		arg.RunID,
+		arg.HeldAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const holdWorkItemForSignIn = `-- name: HoldWorkItemForSignIn :execrows
+UPDATE work_items SET wait_for = ?1, wait_server = ?2, wait_next = '',
+    wait_outcome = '', wait_run_id = ?3, held_at = ?4, review_head = NULL
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?3)
+`
+
+type HoldWorkItemForSignInParams struct {
+	WaitFor    string
+	WaitServer string
+	RunID      sql.NullInt64
+	HeldAt     sql.NullString
+}
+
+func (q *Queries) HoldWorkItemForSignIn(ctx context.Context, arg HoldWorkItemForSignInParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, holdWorkItemForSignIn,
+		arg.WaitFor,
+		arg.WaitServer,
 		arg.RunID,
 		arg.HeldAt,
 	)
@@ -758,7 +785,7 @@ func (q *Queries) ListAskingSpawnStations(ctx context.Context) ([]ListAskingSpaw
 
 const listCollectableSpawners = `-- name: ListCollectableSpawners :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
-    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final,
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -836,6 +863,7 @@ func (q *Queries) ListCollectableSpawners(ctx context.Context) ([]ListCollectabl
 			&i.WorkItem.ReviewHead,
 			&i.WorkItem.PrReviews,
 			&i.WorkItem.PrReviewsFinal,
+			&i.WorkItem.WaitServer,
 			&i.Ticket,
 		); err != nil {
 			return nil, err
@@ -1039,7 +1067,7 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 
 const listQueuedSpawns = `-- name: ListQueuedSpawns :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(runs.parent_run_id AS INTEGER) AS parent_run_id,
-    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final,
+    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -1112,6 +1140,7 @@ func (q *Queries) ListQueuedSpawns(ctx context.Context) ([]ListQueuedSpawnsRow, 
 			&i.WorkItem.ReviewHead,
 			&i.WorkItem.PrReviews,
 			&i.WorkItem.PrReviewsFinal,
+			&i.WorkItem.WaitServer,
 			&i.Ticket,
 		); err != nil {
 			return nil, err
@@ -1132,7 +1161,7 @@ SELECT runs.id AS run_id, runs.session_id, runs.reply, runs.input_tokens, runs.o
     runs.cache_creation_tokens,
     runs.station AS run_station,
     runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id, runs.parent_station,
-    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final,
+    runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -1217,6 +1246,7 @@ func (q *Queries) ListRepliedRuns(ctx context.Context) ([]ListRepliedRunsRow, er
 			&i.WorkItem.ReviewHead,
 			&i.WorkItem.PrReviews,
 			&i.WorkItem.PrReviewsFinal,
+			&i.WorkItem.WaitServer,
 			&i.Ticket,
 		); err != nil {
 			return nil, err
@@ -1512,13 +1542,14 @@ func (q *Queries) ListUnwaitedPullRequests(ctx context.Context) ([]ListUnwaitedP
 }
 
 const listWaitingWorkItems = `-- name: ListWaitingWorkItems :many
-SELECT work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
+SELECT work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server, CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM work_items
-WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
+WHERE work_items.wait_for = ''
+    AND (NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
     OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL
-        ORDER BY runs.id DESC LIMIT 1) = 'queued'
+        ORDER BY runs.id DESC LIMIT 1) = 'queued')
 ORDER BY created_at, id
 `
 
@@ -1567,6 +1598,7 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]ListWaitingWorkIt
 			&i.WorkItem.ReviewHead,
 			&i.WorkItem.PrReviews,
 			&i.WorkItem.PrReviewsFinal,
+			&i.WorkItem.WaitServer,
 			&i.Ticket,
 		); err != nil {
 			return nil, err
@@ -1584,7 +1616,7 @@ func (q *Queries) ListWaitingWorkItems(ctx context.Context) ([]ListWaitingWorkIt
 
 const listWaits = `-- name: ListWaits :many
 SELECT letter, number, repo, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
-    CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
+    wait_server, CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -1604,6 +1636,7 @@ type ListWaitsRow struct {
 	WaitFor      string
 	WaitNext     string
 	WaitOutcome  string
+	WaitServer   string
 	WaitRunID    int64
 	HeldAt       sql.NullString
 	Ticket       string
@@ -1629,6 +1662,7 @@ func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 			&i.WaitFor,
 			&i.WaitNext,
 			&i.WaitOutcome,
+			&i.WaitServer,
 			&i.WaitRunID,
 			&i.HeldAt,
 			&i.Ticket,
@@ -1884,6 +1918,18 @@ type ReplyToRunParams struct {
 
 func (q *Queries) ReplyToRun(ctx context.Context, arg ReplyToRunParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, replyToRun, arg.Reply, arg.RepliedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const requeueRunningRun = `-- name: RequeueRunningRun :execrows
+UPDATE runs SET status = 'queued' WHERE id = ? AND status = 'running'
+`
+
+func (q *Queries) RequeueRunningRun(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requeueRunningRun, id)
 	if err != nil {
 		return 0, err
 	}

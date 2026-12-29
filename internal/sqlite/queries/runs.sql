@@ -3,9 +3,10 @@ SELECT sqlc.embed(work_items), CAST(COALESCE((SELECT json_object('tracker', t.tr
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
 FROM work_items
-WHERE NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
+WHERE work_items.wait_for = ''
+    AND (NOT EXISTS (SELECT 1 FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL)
     OR (SELECT runs.status FROM runs WHERE runs.work_item_id = work_items.id AND runs.parent_run_id IS NULL
-        ORDER BY runs.id DESC LIMIT 1) = 'queued'
+        ORDER BY runs.id DESC LIMIT 1) = 'queued')
 ORDER BY created_at, id;
 
 -- name: WorkItemIDByRef :one
@@ -257,7 +258,7 @@ WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: ListWaits :many
 SELECT letter, number, repo, factory, station, start_station, pr_number, wait_for, wait_next, wait_outcome,
-    CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
+    wait_server, CAST(wait_run_id AS INTEGER) AS wait_run_id, held_at,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -266,9 +267,17 @@ WHERE wait_for != '' AND wait_run_id IS NOT NULL
 ORDER BY id;
 
 -- name: ClearWaitOfRun :execrows
-UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_run_id = NULL, held_at = NULL,
-    review_head = NULL
+UPDATE work_items SET wait_for = '', wait_next = '', wait_outcome = '', wait_server = '', wait_run_id = NULL,
+    held_at = NULL, review_head = NULL
 WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
+
+-- name: RequeueRunningRun :execrows
+UPDATE runs SET status = 'queued' WHERE id = ? AND status = 'running';
+
+-- name: HoldWorkItemForSignIn :execrows
+UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_server = sqlc.arg(wait_server), wait_next = '',
+    wait_outcome = '', wait_run_id = sqlc.arg(run_id), held_at = sqlc.arg(held_at), review_head = NULL
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
 
 -- name: QueueResumeOfRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head,

@@ -85,6 +85,7 @@ func (s *Store) ListGitHubWaits(ctx context.Context) ([]factory.Wait, error) {
 				Ticket: t, Station: row.Station, StartStation: row.StartStation.String,
 			},
 			WaitFor: row.WaitFor, Next: row.WaitNext, Outcome: row.WaitOutcome, PR: int(row.PrNumber.Int64),
+			Server: row.WaitServer,
 		})
 	}
 	return waits, nil
@@ -148,6 +149,91 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event factory.Entr
 		return 0, 0, nil, fmt.Errorf("move to %s: %w", to.Station, err)
 	}
 	return eventSeq, endSeq, moved, nil
+}
+
+// HoldRunForSignIn queues the running run runID again, its agent not started, appends event to it and holds its work
+// item at its station until the MCP server has usable access, in one transaction. The held work item's queued run
+// starts only once ReleaseSignInWait ends the wait. It returns the event's seq and the seq after the whole change. A
+// run no longer running answers ErrNotFound and nothing changes.
+func (s *Store) HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server string, at time.Time) (
+	eventSeq, endSeq int64, err error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		eventSeq, endSeq, err = holdRunForSignIn(ctx, New(tx), runID, event, server, at)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return eventSeq, endSeq, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("hold run %d for a sign-in to %s: %w", runID, server, err)
+}
+
+func holdRunForSignIn(ctx context.Context, q *Queries, runID int64, event factory.Entry, server string, at time.Time) (
+	eventSeq, endSeq int64, err error,
+) {
+	n, err := q.RequeueRunningRun(ctx, runID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("queue: %w", err)
+	}
+	if n == 0 {
+		return 0, 0, ErrNotFound
+	}
+	eventSeq, err = addEntry(ctx, q, runID, event)
+	if err != nil {
+		return 0, 0, fmt.Errorf("add %s entry: %w", event.Kind, err)
+	}
+	if _, err := q.HoldWorkItemForSignIn(ctx, HoldWorkItemForSignInParams{
+		WaitFor: factory.WaitMCPSignIn, WaitServer: server, RunID: sql.NullInt64{Int64: runID, Valid: true},
+		HeldAt: sql.NullString{String: formatPreciseTime(at), Valid: true},
+	}); err != nil {
+		return 0, 0, fmt.Errorf("hold: %w", err)
+	}
+	endSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return eventSeq, endSeq, nil
+}
+
+// ReleaseSignInWait ends the mcp_sign_in wait of the work item held by run runID, in one transaction: it clears the
+// wait and appends event to the run, which is queued, so the engine starts it. It returns the event's seq and the seq
+// after the whole change. A work item no longer held by the run answers ErrNotFound and nothing changes.
+func (s *Store) ReleaseSignInWait(ctx context.Context, runID int64, event factory.Entry) (eventSeq, endSeq int64,
+	err error,
+) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err == nil {
+		eventSeq, endSeq, err = releaseSignInWait(ctx, New(tx), runID, event)
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		} else if err = tx.Commit(); err == nil {
+			return eventSeq, endSeq, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("release the sign-in wait of run %d: %w", runID, err)
+}
+
+func releaseSignInWait(ctx context.Context, q *Queries, runID int64, event factory.Entry) (eventSeq, endSeq int64,
+	err error,
+) {
+	n, err := q.ClearWaitOfRun(ctx, sql.NullInt64{Int64: runID, Valid: true})
+	if err != nil {
+		return 0, 0, fmt.Errorf("clear: %w", err)
+	}
+	if n == 0 {
+		return 0, 0, ErrNotFound
+	}
+	eventSeq, err = addEntry(ctx, q, runID, event)
+	if err != nil {
+		return 0, 0, fmt.Errorf("add %s entry: %w", event.Kind, err)
+	}
+	endSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("bump seq: %w", err)
+	}
+	return eventSeq, endSeq, nil
 }
 
 // ResumeHeldRun ends the wait of the work item held by run runID without moving it, in one transaction: it clears the

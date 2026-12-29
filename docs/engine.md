@@ -397,6 +397,16 @@ never in the database, `config.yaml` or a log, and never given to an agent. From
 to the server as its bearer token. Running `mcp connect` again replaces it. Access that runs out is not renewed yet:
 sign in again.
 
+A run whose station names a tool of such a server that has no access, or whose access the server refuses and that
+cannot be renewed, neither fails nor ends: before its agent starts, the run is queued again and the work item is held
+at its station, waiting for `mcp_sign_in` to that server. The wait is stored, so a restarted engine keeps it. The run
+gets a `sign_in_needed` event entry naming the server, and the work item's ticket one comment: `Waiting for a sign-in
+to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects to that server alone,
+with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the queued run starts by
+itself; a sign-in to another server leaves it waiting. A spawned run is not held: it fails naming the command. When
+the access ends during a run and cannot be renewed, the agent's call of the server's tool answers an error naming
+`schematicx mcp connect <server>`; the station's next run then waits as above.
+
 Agents act as whoever signed in: a station's calls of the server can do whatever that account can. Sign in with an
 account of the factory's own, with only the rights its stations need, rather than a person's.
 

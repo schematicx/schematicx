@@ -16,7 +16,9 @@ import (
 // CheckWaits looks once at every work item held at its station and settles each whose wait is over: it stores and
 // publishes the event entry, then moves the work item to the exit its agent chose, with its issue's station label. A
 // person's reply at an agent's own station instead queues that agent again, resuming its claude session with the reply.
-// The reviewer a repo's review_request names is then asked again on the PRs still held for approval.
+// A work item waiting for a sign-in to an MCP server is released, so its queued run starts, once that server's access is
+// usable (see checkSignIn). The reviewer a repo's review_request names is then asked again on the PRs still held for
+// approval.
 // A wait that is not over, a PR closed without merging, or a GitHub call that fails leaves the work item waiting for
 // the next pass, logged. The PRs of work items without a wait are read too, for their reviewers. Waits live only in the store, so a restarted server picks them up on its first pass. The PRs
 // of the work items it moved to End are measured in the background; WaitMeasures joins them. Its error is only a
@@ -35,6 +37,12 @@ func (r *Engine) CheckWaits(ctx context.Context) error {
 	for _, w := range waits {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if w.WaitFor == factory.WaitMCPSignIn {
+			if err := r.checkSignIn(ctx, w); err != nil {
+				return fmt.Errorf("check waits: %w", err)
+			}
+			continue
 		}
 		event, threads, over := r.waitOver(ctx, w)
 		if !over || !r.waitStationExitAllows(ctx, w) {
