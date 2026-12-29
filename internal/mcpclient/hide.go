@@ -86,8 +86,8 @@ func hideInError(err error, values []string) {
 // leaves the block readable.
 var contentTypes = []string{"text", "image", "audio", "resource_link", "resource"}
 
-// blockFields are the field names MCP gives a content block and the objects in it, left as they are in a block for the
-// same reason.
+// blockFields are the field names MCP gives a content block, left as they are in the block's own keys for the same
+// reason.
 var blockFields = []string{
 	"type", "text", "data", "mimeType", "uri", "name", "title", "description", "size", "resource", "blob",
 	"annotations", "audience", "priority", "lastModified", "icons", "src", "sizes", "theme", "_meta",
@@ -95,7 +95,7 @@ var blockFields = []string{
 
 // hideInResult is result with values hidden in each string of its content, structured content and meta as decoded,
 // object keys included, so that an escape such as \/ cannot keep a value whole; a content block's MCP field names and
-// type stay as they are.
+// type stay as they are, but not the keys of the objects in a block.
 func hideInResult(result Result, values []string) Result {
 	if len(values) == 0 {
 		return result
@@ -123,12 +123,12 @@ func hideInJSON(raw json.RawMessage, values []string, blocks bool) json.RawMessa
 		for i, item := range list {
 			block, ok := item.(map[string]any)
 			if !ok {
-				list[i] = h.hide(item, nil)
+				list[i] = h.hide(item)
 				continue
 			}
 			kind, _ := block["type"].(string)
 			if !slices.Contains(contentTypes, kind) {
-				list[i] = h.hide(block, blockFields)
+				list[i] = h.hideObject(block, blockFields)
 				continue
 			}
 			delete(block, "type")
@@ -137,7 +137,7 @@ func hideInJSON(raw json.RawMessage, values []string, blocks bool) json.RawMessa
 			list[i] = hidden
 		}
 	} else {
-		v = h.hide(v, nil)
+		v = h.hide(v)
 	}
 	if !h.changed {
 		return raw
@@ -156,29 +156,30 @@ type hider struct {
 	changed bool
 }
 
-// hide is v with values hidden in each of its strings and in each object key that is not one of keep, changing v's
-// arrays in place.
-func (h *hider) hide(v any, keep []string) any {
+// hide is v with values hidden in each of its strings and object keys, changing v's arrays in place.
+func (h *hider) hide(v any) any {
 	switch v := v.(type) {
 	case string:
 		return h.hideString(v)
 	case []any:
 		for i, item := range v {
-			v[i] = h.hide(item, keep)
+			v[i] = h.hide(item)
 		}
 	case map[string]any:
-		return h.hideObject(v, keep)
+		return h.hideObject(v, nil)
 	}
 	return v
 }
 
+// hideObject is object with values hidden as hide does, except in its own keys that are one of keep; the objects in it
+// get no keep, since a key there that is also an MCP field name may still be a secret.
 func (h *hider) hideObject(object map[string]any, keep []string) map[string]any {
 	hidden := make(map[string]any, len(object))
 	for key, item := range object {
 		if !slices.Contains(keep, key) {
 			key = h.hideString(key)
 		}
-		hidden[key] = h.hide(item, keep)
+		hidden[key] = h.hide(item)
 	}
 	return hidden
 }
