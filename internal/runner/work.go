@@ -24,6 +24,8 @@ type Work struct {
 	CodexCommand string
 	// HiddenEnvs are the environment variables no agent's program gets.
 	HiddenEnvs []string
+	// CurrentHiddenEnvs, when set, gives more such variables, read as each agent's program starts.
+	CurrentHiddenEnvs func() []string
 	// WorktreeRemoveLimit bounds each git step of removing a worktree; zero means DefaultWorktreeRemoveLimit.
 	WorktreeRemoveLimit time.Duration
 	// RemoveTree removes a folder directly under <home>/tmp; nil means RemoveTmpDir.
@@ -59,8 +61,8 @@ func (w *Work) folders() *Folders {
 
 func (w *Work) agents() *Agents {
 	return &Agents{
-		ClaudeCommand: w.ClaudeCommand, CodexCommand: w.CodexCommand, HiddenEnvs: w.HiddenEnvs, Folders: w.folders(),
-		Logger: w.Logger, Now: w.Now,
+		ClaudeCommand: w.ClaudeCommand, CodexCommand: w.CodexCommand, HiddenEnvs: w.HiddenEnvs,
+		CurrentHiddenEnvs: w.CurrentHiddenEnvs, Folders: w.folders(), Logger: w.Logger, Now: w.Now,
 	}
 }
 

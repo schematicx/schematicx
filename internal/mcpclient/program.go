@@ -57,6 +57,12 @@ func environment(allowed []string) []string {
 	return env
 }
 
+// IsSet is whether the variable name is set, without reading its value.
+func IsSet(name string) bool {
+	_, ok := os.LookupEnv(name)
+	return ok
+}
+
 // AccessValues are the values of the set variables of names, for hiding a server's access in its answers. It never
 // reads one of GitHub's main token variables; the caller passes no identity's token_env, which Connect refuses.
 func AccessValues(names []string) []string {
