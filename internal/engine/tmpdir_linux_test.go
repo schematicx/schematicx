@@ -32,10 +32,11 @@ func TestRecover_StopsAProcessLeftWorkingInALeftoverTmpFolder(t *testing.T) {
 		stateAtRemoval = processState(t, sleep.Process.Pid)
 	})
 
-	// When the engine recovers
+	// When the engine recovers and its clean-ups have been tried
 	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
+	f.engine.WaitForCleanups()
 
 	// Then the sleep had exited when the folder was removed, and the folder is gone
 	if stateAtRemoval != "Z" {

@@ -203,24 +203,27 @@ func (f *Folders) PrepareTmp(runID int64) (string, error) {
 	return dir, nil
 }
 
-// ReleaseTmp kills the processes working inside the run runID's temporary folder, then removes it, logging a failure
-// with the work item ref. A <home>/tmp that is a link or no folder is refused before any process is killed.
-func (f *Folders) ReleaseTmp(ref string, runID int64) {
+// ReleaseTmp kills the processes working inside the run runID's temporary folder, then removes it, logging and
+// returning a failure, logged with the work item ref. A <home>/tmp that is a link or no folder is refused before any
+// process is killed.
+func (f *Folders) ReleaseTmp(ref string, runID int64) error {
 	log := f.logger().With("work_item", ref, "run", runID)
 	dir := f.tmpPath(runID)
 	root, err := openTmpRoot(f.Home)
 	if err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
-		return
+		return fmt.Errorf("remove run temporary folder %s: %w", dir, err)
 	}
 	if root == nil {
-		return
+		return nil
 	}
 	_ = root.Close()
 	killTmpProcesses(f.Home, filepath.Base(dir), log)
 	if err := f.removeRunTmp(dir); err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
+		return err
 	}
+	return nil
 }
 
 // killTmpProcesses kills the processes working in <home>/tmp/<name>. Only home is resolved: resolving tmp as well

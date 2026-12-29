@@ -224,6 +224,15 @@ type Store interface {
 	AnswerActionJob(ctx context.Context, jobID int64, holder string, answer []byte, at time.Time) error
 	// RunEnded reports whether run runID is done or failed.
 	RunEnded(ctx context.Context, runID int64) (bool, error)
+	// AddCleanup stores the clean-up c, due at at, and returns its id.
+	AddCleanup(ctx context.Context, c factory.Cleanup, at time.Time) (int64, error)
+	// DueCleanups returns the clean-ups whose next try is at or before now, oldest first.
+	DueCleanups(ctx context.Context, now time.Time) ([]factory.Cleanup, error)
+	// DeleteCleanup removes the clean-up id; FailCleanup records a try of it that failed and makes it due at nextTry.
+	DeleteCleanup(ctx context.Context, id int64) error
+	FailCleanup(ctx context.Context, id int64, failure string, nextTry time.Time) error
+	// CleanupSuperseded reports whether the folder the clean-up id would remove is in use again.
+	CleanupSuperseded(ctx context.Context, id int64) (bool, error)
 	// ExtendJobLease moves the lease of job jobID to until when holder holds it and it has not ended, and reports
 	// whether it did.
 	ExtendJobLease(ctx context.Context, jobID int64, holder string, until time.Time) (bool, error)
@@ -371,8 +380,9 @@ type Engine struct {
 	wakeOnce sync.Once
 	wake     chan struct{}
 
-	jobs    jobBoard
-	actions actionBoard
+	jobs     jobBoard
+	actions  actionBoard
+	cleanups cleanupBoard
 	// afterRunsOn, when set, is called in TakeJob between reading the holder's runs and looking for their jobs.
 	afterRunsOn func()
 	// afterActionAsked, when set, is called in act with the work item's ref before it waits for the ref's queue.
@@ -436,8 +446,9 @@ func (r *Engine) wakeChan() chan struct{} {
 	return r.wake
 }
 
-// Run looks for work at once, then on every tick, Wake or end of a run, until ctx is done, logging each failure. It
-// returns once the runs it started and the measuring of the PRs they ended have stopped.
+// Run sends the due clean-ups and looks for work at once, then on every tick, Wake or end of a run, until ctx is done,
+// logging each failure. It returns once the runs it started, the clean-ups it sent and the measuring of the PRs they
+// ended have stopped.
 func (r *Engine) Run(ctx context.Context) {
 	interval := r.Interval
 	if interval <= 0 {
@@ -447,6 +458,7 @@ func (r *Engine) Run(ctx context.Context) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	defer r.StopMeasures()
+	defer r.cleanups.wait()
 	var runs sync.WaitGroup
 	defer runs.Wait()
 	logFailure := func(err error) {
@@ -455,6 +467,9 @@ func (r *Engine) Run(ctx context.Context) {
 		}
 	}
 	for {
+		if err := r.sendDueCleanups(ctx); err != nil {
+			logFailure(err)
+		}
 		if _, err := r.startWaiting(ctx, &runs, logFailure); err != nil {
 			logFailure(err)
 		}
@@ -468,8 +483,9 @@ func (r *Engine) Run(ctx context.Context) {
 }
 
 // RunOnce runs every work item that has never had a run or has a queued one, as the runners' places allow, highest
-// station priority first and oldest work item first among equal ones, and returns when they have all ended and the PRs
-// they ended are measured. A run that cannot start or fails is stored as failed;
+// station priority first and oldest work item first among equal ones, and returns when they have all ended, the due
+// clean-ups it sent have been tried and the PRs they ended are measured. A run that cannot start or fails is stored as
+// failed;
 // only a failing store ends RunOnce early, after the runs already going have ended.
 func (r *Engine) RunOnce(ctx context.Context) error {
 	var runs sync.WaitGroup
@@ -490,15 +506,20 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 		// A run that ends while startWaiting reads the store is missed by those reads; its Wake brings another pass. A run
 		// startWaiting starts can end before it returns, so idle alone does not prove that no such Wake is pending.
 		idle, started := r.workingCount() == 0, r.startedCount()
+		if err := r.sendDueCleanups(ctx); err != nil {
+			failed(err)
+		}
 		left, err := r.startWaiting(ctx, &runs, failed)
 		if err != nil || failedErr() != nil || (!left && idle && r.startedCount() == started && r.workingCount() == 0) {
 			runs.Wait()
+			r.cleanups.wait()
 			r.measures.Wait()
 			return errors.Join(err, failedErr())
 		}
 		select {
 		case <-ctx.Done():
 			runs.Wait()
+			r.cleanups.wait()
 			r.measures.Wait()
 			return errors.Join(ctx.Err(), failedErr())
 		case <-wake:
@@ -517,7 +538,8 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
 // engine, can start it.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
-	if !r.placeFree() {
+	// Removing every temporary folder would remove a new run's TMPDIR; its end wakes the engine.
+	if !r.placeFree() || r.cleanups.clearingTmp() {
 		return true, nil
 	}
 	starts, err := r.waitingStarts(ctx, runs, failed)
@@ -863,11 +885,13 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 }
 
 // Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
-// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
-// <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run keeps anything there. Waiting
-// runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them from the
-// stored session with a new TMPDIR. Call it before Run or RunOnce: a run they started would be failed too. Its error is
-// only a failing store; a worktree or temporary folder that will not go is logged.
+// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, and
+// stores the removal of those runs' worktrees and a prune of each clone's worktree list as clean-ups. It also stores
+// the removal of everything under <home>/tmp, whether or not any run was left running: no turn runs yet, and no
+// waiting run keeps anything there. Waiting runs, and their worktrees, are left as they are: no process of theirs was
+// lost, and a reply resumes them from the stored session with a new TMPDIR. It then sends the due clean-ups, those left
+// from before the restart too, without waiting for them: with no runner announced yet, they go once one is. Call it
+// before Run or RunOnce: a run they started would be failed too. Its error is only a failing store.
 func (r *Engine) Recover(ctx context.Context) error {
 	if err := r.Store.EndUnendedJobs(ctx); err != nil {
 		return fmt.Errorf("recover jobs: %w", err)
@@ -879,7 +903,11 @@ func (r *Engine) Recover(ctx context.Context) error {
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
 		if rr.ParentRunID != 0 {
-			r.Work.Remove(ctx, rr.Repo, ref, rr.ID)
+			if err := r.cleanUp(ctx, factory.Cleanup{
+				Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, SpawnRunID: rr.ID,
+			}); err != nil {
+				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
+			}
 			// Nothing subscribes before the engine starts, so the ended run's agent need not be named.
 			if err := r.endSpawned(ctx, rr.ID, ref, nil, RestartReason, nil); err != nil {
 				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
@@ -889,17 +917,27 @@ func (r *Engine) Recover(ctx context.Context) error {
 		if err := r.claimBranch(ctx, rr.ID, ref); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
-		r.Work.Remove(ctx, rr.Repo, ref, 0)
+		if err := r.cleanUp(ctx, factory.Cleanup{
+			Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID,
+		}); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
 		w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
 		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 		}
 	}
-	r.Work.RemoveLeftovers()
-	if len(running) == 0 {
-		return nil
+	if err := r.cleanUp(ctx, factory.Cleanup{Kind: factory.CleanupRemoveLeftovers}); err != nil {
+		return fmt.Errorf("recover temporary folders: %w", err)
 	}
-	r.Work.Prune(ctx)
+	if len(running) > 0 {
+		if err := r.cleanUp(ctx, factory.Cleanup{Kind: factory.CleanupPrune}); err != nil {
+			return fmt.Errorf("recover worktree lists: %w", err)
+		}
+	}
+	if err := r.sendDueCleanups(ctx); err != nil {
+		return fmt.Errorf("recover clean-ups: %w", err)
+	}
 	return nil
 }
 
@@ -1390,9 +1428,18 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		}
 		// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
 		heldInPlace := box.signInServer() != ""
-		r.Work.Release(ctx, runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: spawnRunID},
-			box.hasAsked() || keepsWork || heldInPlace)
-		r.Work.ReleaseTmp(ref, runID)
+		// Not asked through act, so a removal that fails is tried again later and never holds the run's end up.
+		for _, c := range []factory.Cleanup{
+			{
+				Kind: factory.CleanupRelease, WorkItem: ref, Repo: w.Repo, RunID: runID, SpawnRunID: spawnRunID,
+				KeepWork: box.hasAsked() || keepsWork || heldInPlace,
+			},
+			{Kind: factory.CleanupReleaseTmp, WorkItem: ref, RunID: runID},
+		} {
+			if err := r.cleanUpNow(ctx, storeCtx, c); err != nil {
+				log.Error("store a clean-up of the run's folders", "kind", c.Kind, "err", err)
+			}
+		}
 	}()
 	answer, err := r.act(runCtx, ref, runID, runner.ActionRequest{Kind: runner.ActionPrepareTmp, Ref: ref, RunID: runID})
 	if err := failed(answer, err); err != nil {

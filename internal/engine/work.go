@@ -16,8 +16,8 @@ type Work interface {
 
 	// PrepareTmp makes the run runID's temporary folder, its TMPDIR, empty.
 	PrepareTmp(runID int64) error
-	// ReleaseTmp kills what works in the run runID's temporary folder and removes it, logging a failure with ref.
-	ReleaseTmp(ref string, runID int64)
+	// ReleaseTmp kills what works in the run runID's temporary folder and removes it; its error is a failed removal.
+	ReleaseTmp(ref string, runID int64) error
 	// RemoveLeftovers removes every run's temporary folder.
 	RemoveLeftovers()
 	// Exists reports whether the run's worktree is there and not empty.
@@ -26,10 +26,10 @@ type Work interface {
 	Prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error)
 	// Discard undoes what Prepare did for req, keeping what prepared says was there.
 	Discard(ctx context.Context, req runner.FolderRequest, prepared runner.Prepared)
-	// Release ends the run's use of its worktree, removing it unless keepWork.
-	Release(ctx context.Context, req runner.FolderRequest, keepWork bool)
-	// Remove removes the run's worktree.
-	Remove(ctx context.Context, repo, ref string, spawnRunID int64)
+	// Release ends the run's use of its worktree, removing it unless keepWork; its error is a failed removal.
+	Release(ctx context.Context, req runner.FolderRequest, keepWork bool) error
+	// Remove removes the run's worktree; its error is a failed removal.
+	Remove(ctx context.Context, repo, ref string, spawnRunID int64) error
 	// Prune prunes each clone's worktree list.
 	Prune(ctx context.Context)
 

@@ -74,10 +74,11 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-B", branch, worktree)
 
-	// When the engine recovers
+	// When the engine recovers and its clean-ups have been tried
 	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
+	f.engine.WaitForCleanups()
 
 	// Then the worktree folder is gone and the clone's worktree list no longer names it
 	if _, err := os.Stat(worktree); !errors.Is(err, fs.ErrNotExist) {
@@ -586,10 +587,12 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 	waitingDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
 	runningDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(startG2Running(t, f), 10))
 
-	// When a restarted engine recovers
-	if err := restartedEngine(t, f).Recover(t.Context()); err != nil {
+	// When a restarted engine recovers and its clean-ups have been tried
+	restarted := restartedEngine(t, f)
+	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
+	restarted.WaitForCleanups()
 
 	// Then both folders are gone, and G-1 is still waiting with its worktree in place
 	assertGone(t, waitingDir)
@@ -643,10 +646,11 @@ func TestRecover_RemovesALeftoverTmpFolderWhenNoRunWasRunning(t *testing.T) {
 	f := newFixture(t, "")
 	dir := leaveReadOnlyTmpFolder(t, f, "7")
 
-	// When the engine recovers
+	// When the engine recovers and its clean-ups have been tried
 	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
+	f.engine.WaitForCleanups()
 
 	// Then the folder is gone
 	assertGone(t, dir)
@@ -662,8 +666,9 @@ func TestRecover_LogsATmpFolderItCannotRemoveAndRemovesTheOthers(t *testing.T) {
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	workOf(t, f.engine).Logger = f.engine.Logger
 
-	// When the engine recovers
+	// When the engine recovers and its clean-ups have been tried
 	err := f.engine.Recover(t.Context())
+	f.engine.WaitForCleanups()
 	// Then it returns nil, logs the failed removal of 2 and removes 1 and 3
 	if err != nil {
 		t.Fatalf("Recover: %v, want nil", err)

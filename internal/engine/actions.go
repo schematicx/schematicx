@@ -185,7 +185,7 @@ func (r *Engine) actionLimit() time.Duration {
 }
 
 // act has the runner holding the work item ref's folder carry out req for run runID and answers what it answered,
-// after ref's earlier actions ended. It refuses with errRunEnded once the run has ended, except for the read-only
+// after ref's earlier actions and the clean-ups of ref going ended. It refuses with errRunEnded once the run has ended, except for the read-only
 // MeasureMerged, which is asked after a work item's end with its latest run (usedAfterEnd). An action not answered by
 // its deadline, ActionLimit after it was asked or ctx's deadline when that comes sooner, is ended; a read-only one is
 // asked once more, and a changing one answers ErrOutcomeUnknown, as it may have been carried out.
@@ -200,6 +200,9 @@ func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.Ac
 		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
 	}
 	defer release()
+	if err := r.cleanups.waitRef(ctx, ref); err != nil {
+		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
+	}
 	tries := 1
 	if readOnly(req.Kind) {
 		tries = 2
@@ -220,8 +223,7 @@ func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.Ac
 	return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, ErrOutcomeUnknown)
 }
 
-// actOnce asks req once and waits for its answer until its deadline or ctx ends, then ends its job. It reports
-// whether the action was answered.
+// actOnce asks req once, as ask does, unless run runID has ended.
 func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
 	runner.ActionAnswer, bool, error,
 ) {
@@ -232,6 +234,14 @@ func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runne
 	if ended && !usedAfterEnd(req.Kind) {
 		return runner.ActionAnswer{}, false, fmt.Errorf("run %d: %w", runID, errRunEnded)
 	}
+	return r.ask(ctx, ref, runID, req)
+}
+
+// ask stores req as an action of run runID, 0 for none, on the work item ref and waits for its answer until its
+// deadline or ctx ends, then ends its job. It reports whether the action was answered.
+func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
+	runner.ActionAnswer, bool, error,
+) {
 	stored := req
 	// The run's key for origin is handed to the runner from memory and never stored.
 	stored.HandOver.Authorization = ""

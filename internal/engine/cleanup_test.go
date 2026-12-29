@@ -1,0 +1,221 @@
+package engine_test
+
+import (
+	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
+)
+
+// failFirstTmpRemoval makes eng's first removal of a folder that exists under <home>/tmp fail with err; every removal
+// after it, of that folder too, works as usual.
+func failFirstTmpRemoval(t *testing.T, eng *engine.Engine, err error) {
+	t.Helper()
+	var once sync.Once
+	failTmpRemoval(t, eng, func(string) bool {
+		refused := false
+		once.Do(func() { refused = true })
+		return refused
+	}, err)
+}
+
+// keepFailingFirstTmpRemoval makes eng's removal of the first folder that exists under <home>/tmp it removes fail with
+// err every time; other folders are removed as usual.
+func keepFailingFirstTmpRemoval(t *testing.T, eng *engine.Engine, err error) {
+	t.Helper()
+	var mu sync.Mutex
+	first := ""
+	failTmpRemoval(t, eng, func(dir string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if first == "" {
+			first = dir
+		}
+		return dir == first
+	}, err)
+}
+
+func cleanupsLeft(t *testing.T, f fixture) []factory.Cleanup {
+	t.Helper()
+	left, err := f.store.Cleanups(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left
+}
+
+func TestCleanup_RemovesATmpFolderWhoseRemovalFailedAtTheRunsEndOnTheNextTry(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run, done, whose temporary folder's removal failed once at its end
+	f := newFixture(t, "")
+	clock := &testClock{at: now}
+	f.engine.Now = clock.now
+	fakeClaude(t, f.engine, "")
+	failFirstTmpRemoval(t, f.engine, errors.New("device busy"))
+	runOnce(t, f.engine)
+	dir := filepath.Join(f.home, "tmp", strconv.FormatInt(detail(t, f.store).Run.ID, 10))
+	if left := cleanupsLeft(t, f); len(left) != 1 || left[0].Kind != factory.CleanupReleaseTmp {
+		t.Fatalf("clean-ups after the run = %+v, want its temporary folder's removal", left)
+	}
+
+	// When the engine's clock moves past the next try and the engine wakes
+	clock.set(now.Add(engine.FirstCleanupRetry + time.Second))
+	runOnce(t, f.engine)
+
+	// Then the folder is gone and no clean-up is left
+	assertGone(t, dir)
+	if left := cleanupsLeft(t, f); len(left) != 0 {
+		t.Errorf("clean-ups = %+v, want none", left)
+	}
+}
+
+func TestCleanup_KeepsAFailingRemovalUntilItsNextTry(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run, done, whose temporary folder's removal failed at its end
+	f := newFixture(t, "")
+	clock := &testClock{at: now}
+	f.engine.Now = clock.now
+	fakeClaude(t, f.engine, "")
+	failFirstTmpRemoval(t, f.engine, errors.New("device busy"))
+	runOnce(t, f.engine)
+
+	// When the engine wakes before the next try
+	clock.set(now.Add(engine.FirstCleanupRetry - time.Second))
+	runOnce(t, f.engine)
+
+	// Then the removal is still owed, with the one failure
+	left := cleanupsLeft(t, f)
+	if len(left) != 1 || left[0].Attempts != 1 || !strings.Contains(left[0].LastError, "device busy") ||
+		!left[0].NextTry.Equal(now.Add(engine.FirstCleanupRetry)) {
+		t.Errorf("clean-ups = %+v, want the removal with 1 failed attempt due at %v", left,
+			now.Add(engine.FirstCleanupRetry))
+	}
+}
+
+func TestCleanup_DoublesTheWaitAfterEachFailureUpToAnHour(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run, done, whose temporary folder's removal keeps failing
+	f := newFixture(t, "")
+	clock := &testClock{at: now}
+	f.engine.Now = clock.now
+	fakeClaude(t, f.engine, "")
+	keepFailingFirstTmpRemoval(t, f.engine, errors.New("device busy"))
+	runOnce(t, f.engine)
+
+	// When the engine wakes at each next try eight times
+	var waits []time.Duration
+	for range 8 {
+		at := cleanupsLeft(t, f)[0].NextTry
+		clock.set(at)
+		runOnce(t, f.engine)
+		waits = append(waits, cleanupsLeft(t, f)[0].NextTry.Sub(at))
+	}
+
+	// Then each wait doubles from two minutes and stops at an hour
+	want := []time.Duration{
+		2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour,
+		time.Hour,
+	}
+	if diff := cmp.Diff(want, waits); diff != "" {
+		t.Errorf("waits (-want +got):\n%s", diff)
+	}
+}
+
+func TestCleanup_LetsTheWorkItemMoveOnWhileARemovalKeepsFailing(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a, leading to b, and the removal of a's run's temporary folder failing every time
+	f := newFixture(t, "")
+	withStations(t, f, station("a", to("b")), station("b", to(factory.End)))
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
+	keepFailingFirstTmpRemoval(t, f.engine, errors.New("device busy"))
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then b's agent ran, its folder's actions answered, and its run is done, while a's removal is still owed
+	want := []visit{
+		{Station: "a", Number: 1, Status: factory.RunDone, Next: "b"},
+		{Station: "b", Number: 1, Status: factory.RunDone, Next: factory.End},
+	}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("visits (-want +got):\n%s", diff)
+	}
+	left := cleanupsLeft(t, f)
+	if len(left) != 1 || left[0].RunID != firstRunID(t, f) || !strings.Contains(left[0].LastError, "device busy") {
+		t.Errorf("clean-ups = %+v, want a's failing removal", left)
+	}
+}
+
+func firstRunID(t *testing.T, f fixture) int64 {
+	t.Helper()
+	runs, err := f.store.Runs(t.Context(), "G", 1)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("runs of G-1 = %v, %v", runs, err)
+	}
+	return runs[0].ID
+}
+
+func TestRecover_CarriesOutACleanupLeftFromBeforeTheRestart(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run, done, whose temporary folder's removal failed at its end, and a restart past its next try
+	f := newFixture(t, "")
+	clock := &testClock{at: now}
+	f.engine.Now = clock.now
+	fakeClaude(t, f.engine, "")
+	failFirstTmpRemoval(t, f.engine, errors.New("device busy"))
+	runOnce(t, f.engine)
+	dir := filepath.Join(f.home, "tmp", strconv.FormatInt(detail(t, f.store).Run.ID, 10))
+	if left := cleanupsLeft(t, f); len(left) != 1 {
+		t.Fatalf("clean-ups before the restart = %+v, want the failed removal", left)
+	}
+	clock.set(now.Add(engine.FirstCleanupRetry + time.Second))
+	restarted := restartedEngine(t, f)
+
+	// When the restarted engine recovers and its clean-ups have been tried
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	restarted.WaitForCleanups()
+
+	// Then the folder is gone and no clean-up is left
+	assertGone(t, dir)
+	if left := cleanupsLeft(t, f); len(left) != 0 {
+		t.Errorf("clean-ups = %+v, want none", left)
+	}
+}
+
+func TestRecover_KeepsItsCleanupsUntilARunnerIsAnnounced(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running and an engine with no runner announced
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	startRunningRun(t, f)
+
+	// When the engine recovers
+	err := f.engine.Recover(t.Context())
+	// Then it returns at once, owing the run's worktree removal, the prune and the temporary folders' removal
+	if err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	var kinds []factory.CleanupKind
+	for _, c := range cleanupsLeft(t, f) {
+		kinds = append(kinds, c.Kind)
+	}
+	want := []factory.CleanupKind{factory.CleanupRemove, factory.CleanupRemoveLeftovers, factory.CleanupPrune}
+	if diff := cmp.Diff(want, kinds); diff != "" {
+		t.Errorf("clean-ups (-want +got):\n%s", diff)
+	}
+}

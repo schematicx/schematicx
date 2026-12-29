@@ -129,7 +129,9 @@ func TestPrepare_MakesTheRunnersCloneAgainAfterItWasDeleted(t *testing.T) {
 	// Given a runner's clone that a run made and that was deleted after the run removed its worktree
 	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
 	req := s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
-	s.f.Release(t.Context(), req, false)
+	if err := s.f.Release(t.Context(), req, false); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.RemoveAll(s.clonePath(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +299,9 @@ func TestRun_LeavesTheOldCloneAsItWas(t *testing.T) {
 	if err != nil || handed.Refused {
 		t.Fatalf("hand over = %+v, %v", handed, err)
 	}
-	s.f.Release(t.Context(), req, false)
+	if err := s.f.Release(t.Context(), req, false); err != nil {
+		t.Fatal(err)
+	}
 
 	// Then the old clone's refs, worktrees and settings are as they were
 	if diff := cmp.Diff(before, state(t, s.old)); diff != "" {
@@ -620,7 +624,9 @@ func TestPrepare_IgnoresTheOldClonesBranchOnceTheRunnersCloneHasTheWorkItemsBran
 	// old clone that origin lacks
 	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
 	branch := "schematicx/G-5-work"
-	s.f.Release(t.Context(), s.prepare(t, "G-5", 1, branch, false), false)
+	if err := s.f.Release(t.Context(), s.prepare(t, "G-5", 1, branch, false), false); err != nil {
+		t.Fatal(err)
+	}
 	gitIn(t, s.old, []string{"checkout", "--quiet", "-b", branch}, append(commitArgs, "the person's own"))
 
 	// When the work item's next run prepares its worktree on the branch it made
