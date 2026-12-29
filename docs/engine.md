@@ -374,9 +374,12 @@ servers' access.
   replaced by `[hidden]`, each as it is and as it is written inside a JSON string, the longest first, so neither the
   agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers and
   are left as they are. Every bearer token sent to a server reached by URL, whatever its length, also one renewed during
-  the call, is hidden too, in the answer and in what the server said in an error. Only answers to calls are changed: a
-  tool list reaches the agent as the server sends it, and any other form, such as `\u0026` for `&`, base64 or a value
-  split in two, is not hidden either.
+  the call, is hidden too, in the answer and in what the server said in an error. A tool list keeps the access
+  variables' values, but leaves out a tool whose name holds a bearer token, which can then not be called and is no
+  missing tool when the station names it exactly, and has every
+  bearer token hidden in each other tool's description and input schema, its keys included; a number that holds one
+  becomes the string `[hidden]`. The schema is sent on as decoded, so a duplicate member cannot keep one. Any other
+  form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden.
 - **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
   is over, it lists none of them and a call answers an error, also when a reply has resumed the run with new tools.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
@@ -446,7 +449,11 @@ schematicx mcp remove sentry
 Only the entry's own lines go, from its key to its last setting, with the comments inside it, inline ones too; the
 comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
-known.
+known. Its signed-in access is deleted once the edit of `config.yaml` is known to be allowed, just before the file is
+written: when the access cannot be deleted, or the edit is refused, such as for a flow-style `mcp_servers`, nothing is
+removed and `mcp remove` can be run again. When only the writing of the file fails, it says that the signed-in access,
+if there was one, was deleted before the write failed and the server is still in `config.yaml`, so that `mcp remove`
+can be run again. A sign-in that `mcp connect` saves after that deletion is not deleted.
 
 ### Signing in to a server
 
@@ -498,7 +505,12 @@ gets a `sign_in_needed` event entry naming the server, and the work item's ticke
 to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects to that server alone,
 with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the queued run starts by
 itself; a sign-in to another server leaves it waiting. A spawned run is held the same way, and its queued spawns with
-it; its spawner keeps waiting and collects it once it ends. When the access ends during a run and cannot be renewed,
+it; its spawner keeps waiting and collects it once it ends. A work item waits for one server at a time: a second agent
+of it that needs another server while it waits is queued again with its own `sign_in_needed` entry, but the wait, and
+the one comment, stay the first server's; once that wait ends, the second agent starts again and, when it still needs
+its server, is held for it, with a comment then. A spawned agent that needs a sign-in while the work item waits
+for something else, such as its pull request's merge, is queued again the same way, keeps that wait, and starts again
+once it ends. When the access ends during a run and cannot be renewed,
 the agent's call of the server's tool answers an error naming `schematicx mcp connect <server>` and telling it to end
 its turn, and the run is held as above: once signed in, the run, main-line or spawned, resumes its agent's session in
 the worktree it left. A turn held before its agent starts keeps what it was resuming with, such as the person's reply

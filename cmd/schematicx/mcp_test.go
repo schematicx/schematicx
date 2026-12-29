@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -264,6 +265,31 @@ func TestMCPAdd_RefusesAServerThatDoesNotAnswerAndLeavesTheConfig(t *testing.T) 
 	}
 	if !strings.Contains(stderr, "could not connect") {
 		t.Errorf("stderr %q does not say it could not connect", stderr)
+	}
+	if diff := cmp.Diff(mcpHomeConfig, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestMCPAdd_RefusesAURLWithAHashPartBeforeConnecting(t *testing.T) {
+	// Given a home and a server counting its requests
+	home, configPath := mcpHome(t, mcpHomeConfig)
+	var requests atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(ts.Close)
+
+	// When adding it with a url that has a # part
+	code, _, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", ts.URL+"/x#y")
+
+	// Then it exits 1 saying the url has a # part, the server got no request, and config.yaml is unchanged
+	if code != 1 {
+		t.Errorf("mcp add = %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "url has a # part") {
+		t.Errorf("stderr %q does not say the url has a # part", stderr)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("server got %d requests, want none", n)
 	}
 	if diff := cmp.Diff(mcpHomeConfig, readBytes(t, configPath)); diff != "" {
 		t.Errorf("config.yaml (-before +after):\n%s", diff)

@@ -220,9 +220,20 @@ func checkOnlyAdded(before Config, updated []byte, name string, server MCPServer
 // it was. The entry is its key's line to its last setting's line, with the comments within them, inline ones too:
 // they are about the server. Comment lines above the key and after the last setting stay. Removing the last server
 // leaves mcp_servers empty. It refuses a flow-style mcp_servers. The result must load with Load's rules and read the
-// same as before besides the server, or nothing is written.
-func RemoveMCPServer(path, name string) error {
-	if err := editFile(path, func(data []byte) ([]byte, error) { return spliceOutMCPServer(data, name) }); err != nil {
+// same as before besides the server, or nothing is written. beforeWrite runs once the edit is known to be allowed, just
+// before the file is written; when it fails, nothing is written.
+func RemoveMCPServer(path, name string, beforeWrite func() error) error {
+	err := editFile(path, func(data []byte) ([]byte, error) {
+		updated, err := spliceOutMCPServer(data, name)
+		if err != nil {
+			return nil, err
+		}
+		if err := beforeWrite(); err != nil {
+			return nil, err
+		}
+		return updated, nil
+	})
+	if err != nil {
 		return fmt.Errorf("remove mcp server %s from %s: %w", name, path, err)
 	}
 	return nil
