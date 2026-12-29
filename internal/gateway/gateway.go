@@ -195,7 +195,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reason = "a key of a caller the endpoint does not let in"
 	}
 	if reason != "" {
-		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path, "reason", reason)
+		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path, "run", c.runID,
+			"reason", reason)
 		if strings.HasPrefix(r.URL.Path, GitPrefix) {
 			http.Error(w, "the gateway refused the key: "+reason, http.StatusForbidden)
 			return
@@ -242,7 +243,8 @@ type caller struct {
 type callerKey struct{}
 
 // callerOf is the caller whose key r carries, or why it carries none that is right: the gateway's key as a bearer
-// token, a run's id and RunKey in RunHeader and RunKeyHeader or as Basic authorization, or RunnerAuthorization.
+// token, a run's id and its RunKey or API key in RunHeader and RunKeyHeader or as Basic authorization, or
+// RunnerAuthorization.
 func (s *Server) callerOf(r *http.Request) (caller, string) {
 	if given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		if subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
@@ -267,10 +269,15 @@ func (s *Server) callerOf(r *http.Request) (caller, string) {
 		return caller{who: byRunner}, ""
 	}
 	runID, err := strconv.ParseInt(id, 10, 64)
-	if err != nil || runID <= 0 || !hmac.Equal([]byte(key), []byte(s.copies.RunKey(runID))) {
+	switch {
+	case err != nil || runID <= 0:
 		return caller{}, "wrong key"
+	case hmac.Equal([]byte(key), []byte(s.copies.runAPIKey(runID))):
+		return caller{who: byRun, runID: runID}, ""
+	case hmac.Equal([]byte(key), []byte(s.copies.RunKey(runID))):
+		return caller{who: byRunGit, runID: runID}, ""
 	}
-	return caller{who: byRun, runID: runID}, ""
+	return caller{}, "wrong key"
 }
 
 // callerOfContext is the caller ServeHTTP let in, or false outside it.
@@ -534,7 +541,10 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := s.githubOf(r).CreateIssue(r.Context(), repoOf(r), body.Title, body.Body)
 	if err == nil {
-		s.learn(r, func(reach *runReach) { reach.issues[created.Number] = true })
+		s.learn(r, func(reach *runReach) {
+			reach.created[created.Number] = true
+			reach.createdIDs[created.ID] = true
+		})
 	}
 	s.answerWrite(w, r, "create issue", created, err)
 }
@@ -584,8 +594,9 @@ func (s *Server) listSubIssues(w http.ResponseWriter, r *http.Request) {
 	subs, err := s.githubOf(r).ListSubIssues(r.Context(), repoOf(r), number)
 	s.learn(r, func(reach *runReach) {
 		for _, sub := range subs {
+			reach.listedIDs[sub.ID] = true
 			if strings.EqualFold(sub.Repo, repoOf(r)) {
-				reach.issues[sub.Number] = true
+				reach.listed[sub.Number] = true
 			}
 		}
 	})

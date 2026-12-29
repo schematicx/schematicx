@@ -158,7 +158,8 @@ func pushAs(t *testing.T, clone, url string, run int64, key, src, dst string) (s
 // grantRun grants run repo with no time limit.
 func grantRun(t *testing.T, g *gateway.Copies, run int64) {
 	t.Helper()
-	if err := g.GrantRun(t.Context(), factory.RunGrant{RunID: run, Repo: repo}); err != nil {
+	grant := factory.RunGrant{RunID: run, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}}
+	if err := g.GrantRun(t.Context(), grant); err != nil {
 		t.Fatalf("grant run %d: %v", run, err)
 	}
 }

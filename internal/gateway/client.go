@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -431,9 +432,12 @@ func (c *Client) sendOnce(ctx context.Context, method, action string, body, into
 	// net/http sends a GET again on its own when a reused connection breaks before the answer; a fresh connection
 	// each time keeps every action sent once.
 	req.Close = true
-	if c.authorization != "" {
+	switch {
+	case c.runID != 0 && authorizedRun(c.authorization) != c.runID:
+		return &RunKeyError{Run: c.runID, Method: method, Path: action}
+	case c.authorization != "":
 		req.Header.Set("Authorization", c.authorization)
-	} else {
+	default:
 		req.Header.Set("Authorization", "Bearer "+c.key)
 	}
 	req.Header.Set("Accept", "application/json")
@@ -473,4 +477,33 @@ func (c *Client) sendOnce(ctx context.Context, method, action string, body, into
 		return &OutcomeUnknownError{Method: method, Path: action, Err: err}
 	}
 	return nil
+}
+
+// RunKeyError is a run's client whose authorization is missing or names another run, so it sent nothing.
+type RunKeyError struct {
+	Run          int64
+	Method, Path string
+}
+
+func (e *RunKeyError) Error() string {
+	return fmt.Sprintf("%s %s for run %d: the client holds no key of run %d, so nothing was sent", e.Method, e.Path,
+		e.Run, e.Run)
+}
+
+// authorizedRun is the run whose id Basic authorization names as its user, 0 for none.
+func authorizedRun(authorization string) int64 {
+	encoded, ok := strings.CutPrefix(authorization, "Basic ")
+	if !ok {
+		return 0
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return 0
+	}
+	user, _, _ := strings.Cut(string(decoded), ":")
+	runID, err := strconv.ParseInt(user, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return runID
 }

@@ -250,15 +250,23 @@ configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from 
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
-and `git-upload-pack`, and a push both need a run's key (`Copies.RunAuthorization`) and that run's grant for the repo;
-the gateway's own key opens neither. The engine grants a run when it starts, before its first turn, naming the work
+and `git-upload-pack`, and a push both need a run's git key (`Copies.RunAuthorization`) and that run's grant for the
+repo; the gateway's own key opens neither. Each run has a second key, for the gateway's API (`Copies.RunAPIAuthorization`),
+which the engine alone holds and calls the run's tools with; git's copies refuse it, and the API refuses the git key,
+so an agent that reads its git key from its environment cannot call GitHub's API with it. The engine grants a run when it starts, before its first turn, naming the work
 item's repo, branch and PR, the station's tools, its `posts_as` identity and the end of its time limit, and ends the
 grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or
 push without a key, with a wrong one, after the run's grant ended or its time limit passed, or of another repo than the
-run's is answered 403, saying which, before anything reaches GitHub. The grants are kept in memory only, so a restart
-ends them. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
-runner's key (`Copies.RunnerAuthorization`), which fetches but never pushes. The agent's program gets its run's key
-in its git's environment, so a `git fetch` in its worktree works while the run lasts. A request whose `Host` is not `localhost` or a loopback
+run's is answered 403, saying which, before anything reaches GitHub, and the refusal is logged with the run. The gateway
+keeps the grants, what each run learnt through it (the PRs it opened or found, the review threads it read, the issues it
+created or listed) and the runs that ended in `<home>/gateway/.run-grants.json`, so a gateway that starts again goes on
+with them: running agents' fetches and tool calls work again with no step of their own, and an ended run stays
+refused. A run the gateway holds no grant and no end of, as when that file is lost, is answered 428 at git's copies and
+an unknown run at the API; the engine's run clients and its hand-over then send the run's grant again and try once
+more, unless the run has ended. A grant sent again that reaches the gateway after the run ended is ended again. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
+runner's key (`Copies.RunnerAuthorization`), which fetches but never pushes. The agent's program gets its run's git key
+in its git's environment, as a header for its worktree's origin alone, so a `git fetch` in its worktree works while the
+run lasts and no other server it fetches from gets the key. A request whose `Host` is not `localhost` or a loopback
 address is answered 421 before anything is read or fetched, so a web page that points its own name at this machine
 cannot read the repos. It serves the configured repos alone: a request for any other is answered 404, without
 reaching GitHub, also when a copy of it is there. The key is given to the gateway's git only through its environment, as
@@ -301,8 +309,9 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    reaches GitHub. The gateway takes a push only to refs under the run's own `refs/runs/<run id>/`, and never a
    deletion. Fetches from the gateway do not list `refs/runs`.
 2. The engine asks the gateway to push the commit, naming the run. Before it sends anything, the gateway checks that the
-   branch is the work item's own (not `main`, not another work item's, not a spawn's) and that the commit is the tip of
-   a ref the same run handed over; then it pushes to GitHub, never forced, and runs no hook. A refusal is the tool's
+   branch is the work item's own (not `main`, not another work item's, not a spawn's), that the run's grant is live
+   and covers the repo and the branch with `open_pr` or `push_branch`, and that the commit is the tip of a ref the same
+   run handed over; then it pushes to GitHub, never forced, and runs no hook. A refusal is the tool's
    answer: not the work item's branch, a commit another run handed over, a push GitHub rejected with git's message,
    GitHub not reachable (the answer says it can be tried again), or no access to the repo (the answer names it), also
    when the GitHub key cannot be read. After a push, the gateway removes the run's ref of the commit, and the runner's

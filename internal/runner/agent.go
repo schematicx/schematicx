@@ -145,7 +145,7 @@ func (a *Agents) Start(ctx context.Context, req TurnRequest) *Turn {
 		t.finish(TurnEnd{StartFailure: reason})
 		return t
 	}
-	run, err := a.turn(program, req)
+	run, err := a.turn(ctx, program, req)
 	if err != nil {
 		t.finish(TurnEnd{StartFailure: fmt.Sprintf("Could not write the MCP config: %v", err)})
 		return t
@@ -161,15 +161,20 @@ func (a *Agents) Start(ctx context.Context, req TurnRequest) *Turn {
 	return t
 }
 
-func (a *Agents) turn(program string, req TurnRequest) (agentcli.Turn, error) {
+func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (agentcli.Turn, error) {
 	tmp := a.Folders.tmpPath(req.RunID)
+	dir := a.Folders.Path(req.Ref, req.SpawnRunID)
+	origin := ""
+	if req.Authorization != "" {
+		origin = worktree.OriginURL(ctx, dir)
+	}
 	t := agentcli.Turn{
-		Program: program, Provider: req.Provider, Dir: a.Folders.Path(req.Ref, req.SpawnRunID), Now: a.now,
+		Program: program, Provider: req.Provider, Dir: dir, Now: a.now,
 		Log: a.logger().With("work_item", req.Ref, "run", req.RunID),
 	}
 	if req.Provider == factory.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		t.Env = append(a.env(req, "OPENAI_API_KEY", "TMPDIR"), "TMPDIR="+tmp)
+		t.Env = append(a.env(req, origin, "OPENAI_API_KEY", "TMPDIR"), "TMPDIR="+tmp)
 		t.Stdin = req.Prompt
 		t.Args = agentcli.CodexArgs(req.MCPURL, req.TimeLimit, req.Model, req.Session)
 		return t, nil
@@ -179,18 +184,20 @@ func (a *Agents) turn(program string, req TurnRequest) (agentcli.Turn, error) {
 		return agentcli.Turn{}, err
 	}
 	// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-	t.Env = append(a.env(req, "TMPDIR"), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", req.TimeLimit.Milliseconds()), "TMPDIR="+tmp)
+	t.Env = append(a.env(req, origin, "TMPDIR"), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", req.TimeLimit.Milliseconds()),
+		"TMPDIR="+tmp)
 	t.Args = agentcli.ClaudeArgs(req.Prompt, req.AllowedTools, mcpConfig, req.Model, req.Session)
 	return t, nil
 }
 
-// env is the agent's program's environment without hidden and the hidden variables, and with req's key for git.
-func (a *Agents) env(req TurnRequest, hidden ...string) []string {
+// env is the agent's program's environment without hidden and the hidden variables, and with req's key for git's
+// requests to origin.
+func (a *Agents) env(req TurnRequest, origin string, hidden ...string) []string {
 	env := agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden(hidden...), a.HiddenEnvs...)...)
 	if req.Authorization == "" {
 		return env
 	}
-	return worktree.KeyEnv(env, req.Authorization)
+	return worktree.KeyEnv(env, origin, req.Authorization)
 }
 
 // alsoHidden are names and the CurrentHiddenEnvs of now, the variables an agent's program misses besides HiddenEnvs.

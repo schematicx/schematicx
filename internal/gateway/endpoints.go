@@ -3,6 +3,7 @@ package gateway
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -12,44 +13,68 @@ type who uint8
 const (
 	// byEngine is the engine, with the gateway's key as a bearer token.
 	byEngine who = 1 << iota
-	// byRun is a run, with its id and RunKey.
+	// byRun is the engine acting in a run's name, with the run's id and its RunAPIAuthorization key.
 	byRun
+	// byRunGit is a run's git, with the run's id and its RunKey, which the agent holds.
+	byRunGit
 	// byRunner is the runner itself, with RunnerAuthorization, for the fetches no run makes.
 	byRunner
 )
 
 func (w who) allows(caller who) bool { return w&caller != 0 }
 
-// scope is what of a run's grant an endpoint's request must stay in, beyond its repo and its identity.
-type scope uint8
+// scope is what of a run's grant an endpoint's request must stay in, beyond its repo, for a run to use it with a tool.
+type scope uint16
 
 const (
 	// onPR is a {number} that is the grant's PR or one the run opened or found on its branch.
 	onPR scope = 1 << iota
 	// onTicket is a {number} that is the grant's issue.
 	onTicket
-	// onIssue is a {number} that is an issue the gateway answered the run: one it created or a sub-issue it listed.
-	onIssue
+	// onListed is a {number} that is a sub-issue of the grant's issue the gateway listed for the run.
+	onListed
+	// onCreated is a {number} that is an issue the run created.
+	onCreated
 	// onHead is a body whose head is the grant's branch.
 	onHead
-	// onBranch is a query whose branch is the grant's branch.
+	// onBranch is a query whose owner is the grant's repo's and whose branch is the grant's branch.
 	onBranch
 	// onThread is a {thread} the gateway answered the run among its PR's review threads.
 	onThread
+	// postsAs is a request that names the grant's identity, or none when the grant names none.
+	postsAs
+	// withCreatedID is a body whose id is GitHub's id of an issue the run created.
+	withCreatedID
+	// withListedID is a body whose id is GitHub's id of a sub-issue of the grant's issue the gateway listed for the run.
+	withListedID
 )
 
-// numbers are the scopes that name a {number}; a request in any one of an endpoint's stays in it.
-const numbers = onPR | onTicket | onIssue
+// numbers are the scopes that name a {number}; a request in any one of an access's stays in it.
+const numbers = onPR | onTicket | onListed | onCreated
+
+// access is a station tool that lets a run use an endpoint, and what of the grant its request must then stay in.
+type access struct {
+	tool  string
+	scope scope
+}
+
+// anyOf lets each of tools use an endpoint within sc.
+func anyOf(sc scope, tools ...string) []access {
+	list := make([]access, len(tools))
+	for i, tool := range tools {
+		list[i] = access{tool: tool, scope: sc}
+	}
+	return list
+}
 
 // endpoint is one thing the gateway answers: its method and pattern as http.ServeMux takes them, the service git's
-// info/refs names in its query ("" for any other endpoint), who may use it, and its handler. For a run, tools are the
-// station tools that cover it, any one of which its grant must hold, and scope what of the grant it must stay in.
+// info/refs names in its query ("" for any other endpoint), who may use it, and its handler. For a run, by are the
+// station tools that cover it, one of which its grant must hold, each with what of the grant it must stay in.
 type endpoint struct {
 	pattern string
 	service string
 	who     who
-	tools   []string
-	scope   scope
+	by      []access
 	handle  http.HandlerFunc
 }
 
@@ -78,64 +103,64 @@ var subissueTools = []string{
 
 // endpoints are every endpoint the gateway answers. The engine alone reads tickets, issues and PRs for scheduling and
 // waiting, sets labels, closes and reopens issues, reads logins and grants runs; what a run's tools do is open to runs
-// too, each within the tools and scope its grant covers, and git's copies to runs alone, but for the runner's own
-// fetches.
+// too, in a run's name, each within the tools and scope its grant covers, and git's copies to a run's git key alone,
+// but for the runner's own fetches.
 func (s *Server) endpoints() []endpoint {
 	const repo = "/gateway/v1/repos/{owner}/{repo}"
 	const git = GitPrefix + "{owner}/{repo}"
 	both := byEngine | byRun
-	prReaders := []string{toolReadPR, toolCommentPR, toolReviewPR, toolAnswerThread, toolMergePR}
+	prReaders := anyOf(onPR, toolReadPR, toolCommentPR, toolReviewPR, toolAnswerThread, toolMergePR)
 	return []endpoint{
-		{pattern: "GET " + repo + "/pulls/{number}", who: both, tools: prReaders, scope: onPR, handle: s.pullRequest},
+		{pattern: "GET " + repo + "/pulls/{number}", who: both, by: prReaders, handle: s.pullRequest},
 		{pattern: "GET " + repo + "/pulls", who: byEngine, handle: s.listOpenPullRequests},
 		{
-			pattern: "POST " + repo + "/pulls", who: both, tools: []string{toolOpenPR}, scope: onHead,
+			pattern: "POST " + repo + "/pulls", who: both, by: anyOf(onHead, toolOpenPR),
 			handle: s.openPullRequest,
 		},
 		{pattern: "GET " + repo + "/commits/{sha}/checks", who: byEngine, handle: s.checks},
-		{pattern: "GET " + repo + "/default-branch", who: both, tools: []string{toolMergePR}, handle: s.defaultBranch},
+		{pattern: "GET " + repo + "/default-branch", who: both, by: anyOf(0, toolMergePR), handle: s.defaultBranch},
 		{
-			pattern: "GET " + repo + "/branch-pull", who: both, tools: []string{toolOpenPR, toolPushBranch},
-			scope: onBranch, handle: s.findPullRequest,
+			pattern: "GET " + repo + "/branch-pull", who: both, by: anyOf(onBranch, toolOpenPR, toolPushBranch),
+			handle: s.findPullRequest,
 		},
-		{pattern: "GET " + repo + "/file", who: both, tools: []string{toolMergePR}, handle: s.fileAt},
+		{pattern: "GET " + repo + "/file", who: both, by: anyOf(0, toolMergePR), handle: s.fileAt},
 		{
-			pattern: "GET " + repo + "/compare", who: both, tools: []string{toolReadPR, toolReviewPR},
+			pattern: "GET " + repo + "/compare", who: both, by: anyOf(0, toolReadPR, toolReviewPR),
 			handle: s.compareDiff,
 		},
 		{pattern: "GET " + repo + "/commits/{sha}/tree", who: byEngine, handle: s.commitTree},
 		{
 			pattern: "GET " + repo + "/pulls/{number}/review-threads", who: both,
-			tools: []string{toolReadPR, toolAnswerThread}, scope: onPR, handle: s.reviewThreads,
+			by: anyOf(onPR, toolReadPR, toolAnswerThread), handle: s.reviewThreads,
 		},
 		{
 			pattern: "GET " + repo + "/pulls/{number}/reviews", who: both,
-			tools: []string{toolReadPR, toolReviewPR, toolMergePR}, scope: onPR, handle: s.reviews,
+			by: anyOf(onPR, toolReadPR, toolReviewPR, toolMergePR), handle: s.reviews,
 		},
 		{
-			pattern: "POST " + repo + "/pulls/{number}/reviews", who: both, tools: []string{toolReviewPR}, scope: onPR,
+			pattern: "POST " + repo + "/pulls/{number}/reviews", who: both, by: anyOf(onPR|postsAs, toolReviewPR),
 			handle: s.createReview,
 		},
 		{
-			pattern: "GET " + repo + "/pulls/{number}/files", who: both, tools: []string{toolMergePR}, scope: onPR,
+			pattern: "GET " + repo + "/pulls/{number}/files", who: both, by: anyOf(onPR, toolMergePR),
 			handle: s.pullRequestFiles,
 		},
 		{
-			pattern: "PUT " + repo + "/pulls/{number}/merge", who: both, tools: []string{toolMergePR}, scope: onPR,
+			pattern: "PUT " + repo + "/pulls/{number}/merge", who: both, by: anyOf(onPR, toolMergePR),
 			handle: s.mergePullRequest,
 		},
 		{
-			pattern: "PUT " + repo + "/pulls/{number}/update-branch", who: both, tools: []string{toolMergePR},
-			scope: onPR, handle: s.updatePullRequestBranch,
+			pattern: "PUT " + repo + "/pulls/{number}/update-branch", who: both, by: anyOf(onPR, toolMergePR),
+			handle: s.updatePullRequestBranch,
 		},
 		{
 			pattern: "POST " + repo + "/issues/{number}/comments", who: both,
-			tools: []string{toolCommentPR, toolSkipSubissue}, scope: onPR | onIssue, handle: s.createComment,
+			by: slices.Concat(anyOf(onPR|postsAs, toolCommentPR), anyOf(onListed, toolSkipSubissue)), handle: s.createComment,
 		},
 		{pattern: "GET " + repo + "/open-issues", who: byEngine, handle: s.listOpenIssues},
-		{pattern: "GET " + repo + "/issues", who: both, tools: []string{toolListIssues}, handle: s.listIssues},
+		{pattern: "GET " + repo + "/issues", who: both, by: anyOf(0, toolListIssues), handle: s.listIssues},
 		{
-			pattern: "POST " + repo + "/issues", who: both, tools: []string{toolCreateSubissue},
+			pattern: "POST " + repo + "/issues", who: both, by: anyOf(0, toolCreateSubissue),
 			handle: s.createIssue,
 		},
 		{pattern: "GET " + repo + "/issues/{number}", who: byEngine, handle: s.issue},
@@ -143,34 +168,34 @@ func (s *Server) endpoints() []endpoint {
 		{pattern: "POST " + repo + "/issues/{number}/labels", who: byEngine, handle: s.addLabels},
 		{pattern: "DELETE " + repo + "/issues/{number}/labels/{label}", who: byEngine, handle: s.removeLabel},
 		{
-			pattern: "GET " + repo + "/issues/{number}/sub-issues", who: both, tools: subissueTools, scope: onTicket,
+			pattern: "GET " + repo + "/issues/{number}/sub-issues", who: both, by: anyOf(onTicket, subissueTools...),
 			handle: s.listSubIssues,
 		},
 		{
-			pattern: "POST " + repo + "/issues/{number}/sub-issues", who: both, tools: []string{toolCreateSubissue},
-			scope: onTicket, handle: s.addSubIssue,
+			pattern: "POST " + repo + "/issues/{number}/sub-issues", who: both,
+			by: anyOf(onTicket|withCreatedID, toolCreateSubissue), handle: s.addSubIssue,
 		},
 		{
 			pattern: "GET " + repo + "/issues/{number}/blocked-by", who: both,
-			tools: []string{toolListSubissues, toolStartSubissue}, scope: onIssue, handle: s.listBlockedBy,
+			by: anyOf(onListed, toolListSubissues, toolStartSubissue), handle: s.listBlockedBy,
 		},
 		{
-			pattern: "POST " + repo + "/issues/{number}/blocked-by", who: both, tools: []string{toolCreateSubissue},
-			scope: onIssue, handle: s.addBlockedBy,
+			pattern: "POST " + repo + "/issues/{number}/blocked-by", who: both,
+			by: anyOf(onCreated|withListedID, toolCreateSubissue), handle: s.addBlockedBy,
 		},
 		{pattern: "POST " + repo + "/issues/{number}/close", who: byEngine, handle: s.closeIssue},
 		{pattern: "POST " + repo + "/issues/{number}/reopen", who: byEngine, handle: s.reopenIssue},
 		{
-			pattern: "GET /gateway/v1/review-threads/{thread}/comments", who: both, tools: []string{toolAnswerThread},
-			scope: onThread, handle: s.reviewThreadComments,
+			pattern: "GET /gateway/v1/review-threads/{thread}/comments", who: both,
+			by: anyOf(onThread, toolAnswerThread), handle: s.reviewThreadComments,
 		},
 		{
-			pattern: "POST /gateway/v1/review-threads/{thread}/replies", who: both, tools: []string{toolAnswerThread},
-			scope: onThread, handle: s.replyToReviewThread,
+			pattern: "POST /gateway/v1/review-threads/{thread}/replies", who: both,
+			by: anyOf(onThread|postsAs, toolAnswerThread), handle: s.replyToReviewThread,
 		},
 		{
-			pattern: "POST /gateway/v1/review-threads/{thread}/resolve", who: both, tools: []string{toolAnswerThread},
-			scope: onThread, handle: s.resolveReviewThread,
+			pattern: "POST /gateway/v1/review-threads/{thread}/resolve", who: both,
+			by: anyOf(onThread|postsAs, toolAnswerThread), handle: s.resolveReviewThread,
 		},
 		{pattern: "PUT /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.grantRun},
 		{pattern: "DELETE /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.endRun},
@@ -178,10 +203,13 @@ func (s *Server) endpoints() []endpoint {
 		{pattern: "POST /gateway/v1/login/current", who: byEngine, handle: s.currentLogin},
 		{pattern: "GET /gateway/v1/login/identity", who: byEngine, handle: s.identityLogin},
 		{pattern: "GET /gateway/v1/login/kept-identity", who: byEngine, handle: s.keptIdentityLogin},
-		{pattern: "GET " + git + "/info/refs", service: "git-upload-pack", who: byRun | byRunner, handle: s.serveCopies},
-		{pattern: "POST " + git + "/git-upload-pack", who: byRun | byRunner, handle: s.serveCopies},
-		{pattern: "GET " + git + "/info/refs", service: "git-receive-pack", who: byRun, handle: s.serveCopies},
-		{pattern: "POST " + git + "/git-receive-pack", who: byRun, handle: s.serveCopies},
+		{
+			pattern: "GET " + git + "/info/refs", service: "git-upload-pack", who: byRunGit | byRunner,
+			handle: s.serveCopies,
+		},
+		{pattern: "POST " + git + "/git-upload-pack", who: byRunGit | byRunner, handle: s.serveCopies},
+		{pattern: "GET " + git + "/info/refs", service: "git-receive-pack", who: byRunGit, handle: s.serveCopies},
+		{pattern: "POST " + git + "/git-receive-pack", who: byRunGit, handle: s.serveCopies},
 	}
 }
 
@@ -220,9 +248,13 @@ func (s *Server) serveEndpoints(list []endpoint) (*http.ServeMux, routes, error)
 			return nil, nil, fmt.Errorf("the gateway's endpoint %s (service %q) does not say who may use it",
 				e.pattern, e.service)
 		}
-		if e.who.allows(byRun) && !isGit(e.pattern) && len(e.tools) == 0 {
+		if e.who.allows(byRun) && !isGit(e.pattern) && len(e.by) == 0 {
 			return nil, nil, fmt.Errorf("the gateway's endpoint %s lets runs in but names no tool that covers it",
 				e.pattern)
+		}
+		if isGit(e.pattern) && e.who.allows(byEngine|byRun) || !isGit(e.pattern) && e.who.allows(byRunGit|byRunner) {
+			return nil, nil, fmt.Errorf("the gateway's endpoint %s lets in a key of the other side: git's copies take "+
+				"a run's git key or the runner's, the API the engine's or a run's", e.pattern)
 		}
 		if rs[e.pattern] == nil {
 			rs[e.pattern] = map[string]endpoint{}

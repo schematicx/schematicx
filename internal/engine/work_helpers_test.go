@@ -70,6 +70,14 @@ func (g *testGateway) restart(t *testing.T) {
 	g.server = gw
 }
 
+// forgetGrants removes the file the gateway keeps the runs' grants in, so the next restart knows none of them.
+func (g *testGateway) forgetGrants(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(g.home, "gateway", ".run-grants.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (g *testGateway) current() *gateway.Server {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -87,6 +95,10 @@ func (g *testGateway) DefaultBranch(ctx context.Context, repo string) (string, e
 }
 
 func (g *testGateway) RunAuthorization(runID int64) string { return g.copies().RunAuthorization(runID) }
+
+func (g *testGateway) RunAPIAuthorization(runID int64) string {
+	return g.copies().RunAPIAuthorization(runID)
+}
 
 func (g *testGateway) RunnerAuthorization() string { return g.copies().RunnerAuthorization() }
 

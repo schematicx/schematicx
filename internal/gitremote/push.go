@@ -57,12 +57,14 @@ func (Git) Fetch(ctx context.Context, clone, authorization string, limit time.Du
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	return worktree.GitWithKey(ctx, clone, authorization, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
+	args := append([]string{"fetch", "--quiet", "origin"}, refspecs...)
+	return worktree.GitWithKey(ctx, clone, worktree.OriginURL(ctx, clone), authorization, args...)
 }
 
 // DefaultBranch is the name of the branch origin's HEAD points at, read sending authorization as Fetch does.
 func (Git) DefaultBranch(ctx context.Context, clone, authorization string) (string, error) {
-	out, err := worktree.GitWithKey(ctx, clone, authorization, "ls-remote", "--symref", "origin", "HEAD")
+	out, err := worktree.GitWithKey(ctx, clone, worktree.OriginURL(ctx, clone), authorization, "ls-remote", "--symref",
+		"origin", "HEAD")
 	if err != nil {
 		return "", errors.New(commandoutput.FirstLine(out, err))
 	}

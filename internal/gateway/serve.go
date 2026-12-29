@@ -178,11 +178,20 @@ func (g *Copies) fail(w http.ResponseWriter, err error) {
 // of is answered 428, which git reports apart from a refusal, so its grant can be sent again. The runner may fetch, as
 // run 0.
 func (g *Copies) access(r *http.Request, repo, action string) (runID int64, refusal string, status int) {
+	runID, refusal, status = g.checkAccess(r, repo, action)
+	if refusal != "" {
+		c, _ := callerOfContext(r)
+		g.logger.Warn("gateway refused a git "+action, "run", c.runID, "repo", repo, "reason", refusal)
+	}
+	return runID, refusal, status
+}
+
+func (g *Copies) checkAccess(r *http.Request, repo, action string) (runID int64, refusal string, status int) {
 	c, ok := callerOfContext(r)
 	switch {
 	case ok && c.who == byRunner && action == "fetch":
 		return 0, "", 0
-	case !ok || c.who != byRun:
+	case !ok || c.who != byRunGit:
 		return 0, "a " + action + " needs a run's id and key", http.StatusForbidden
 	case g.grants.unknown(c.runID):
 		return 0, fmt.Sprintf("the gateway holds no grant for run %d and knows of no end of it", c.runID),

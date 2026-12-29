@@ -2,12 +2,15 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -74,5 +77,55 @@ func TestCommentPR_AnswersTheGatewaysRefusalWhenTheRunsGrantDoesNotCoverThePR(t 
 	}
 	if got := gh.posted(); len(got) != 0 {
 		t.Errorf("comments = %q, want none", got)
+	}
+}
+
+// pausingRemote is a Remote whose first GrantRun waits for release once it has told renewing that it began.
+type pausingRemote struct {
+	engine.Remote
+	renewing, release chan struct{}
+	once              *sync.Once
+}
+
+func (p pausingRemote) GrantRun(ctx context.Context, grant factory.RunGrant) error {
+	p.once.Do(func() {
+		close(p.renewing)
+		<-p.release
+	})
+	return p.Remote.GrantRun(ctx, grant)
+}
+
+func TestRegrant_LeavesARunThatEndedWhileItsGrantWasOnTheWayEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given run 1 granted PR #12 with comment_pr, its grant held, and a renewal of it paused on its way to the gateway
+	f := newFixture(t, "")
+	grant := factory.RunGrant{RunID: 1, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}}
+	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.HoldGrant(grant)
+	paused := pausingRemote{
+		Remote: f.engine.Remote, renewing: make(chan struct{}), release: make(chan struct{}), once: &sync.Once{},
+	}
+	f.engine.Remote = paused
+	renewed := make(chan struct{})
+	go func() {
+		_ = f.engine.Regrant(context.Background(), 1)
+		close(renewed)
+	}()
+	<-paused.renewing
+
+	// When the run ends, and then the renewal reaches the gateway
+	f.engine.EndGrant(t.Context(), 1)
+	close(paused.release)
+	<-renewed
+
+	// Then the run's key stays refused at the gateway
+	err := f.gateway.engineClient().ForRun(1, f.gateway.RunAPIAuthorization(1)).
+		CreateComment(t.Context(), "acme/widgets", 12, "late")
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
 	}
 }

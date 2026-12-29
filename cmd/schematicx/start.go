@@ -347,18 +347,24 @@ func (t toolServers) Connect(ctx context.Context, runID int64, servers []mcpclie
 	if err != nil {
 		return nil, err
 	}
-	return grantedTools{client: client, runID: runID, allows: t.allows}, nil
+	return grantedTools{client: client, runID: runID, servers: servers, allows: t.allows}, nil
 }
 
 // grantedTools lists and calls only the tools of client that run runID's grant names at the time, so a run that ended
 // loses them while still connected.
 type grantedTools struct {
-	client *mcpclient.Client
-	runID  int64
-	allows func(runID int64, server, tool string) error
+	client  *mcpclient.Client
+	runID   int64
+	servers []mcpclient.Server
+	allows  func(runID int64, server, tool string) error
 }
 
+// Tools lists nothing, without asking any server, once run runID's grant no longer names every tool it connected to,
+// as after the run ended.
 func (g grantedTools) Tools(ctx context.Context) ([]mcpclient.Tool, error) {
+	if !g.stillGranted() {
+		return nil, nil
+	}
 	tools, err := g.client.Tools(ctx)
 	if err != nil {
 		return nil, err
@@ -366,6 +372,21 @@ func (g grantedTools) Tools(ctx context.Context) ([]mcpclient.Tool, error) {
 	return slices.DeleteFunc(tools, func(tool mcpclient.Tool) bool {
 		return g.allows(g.runID, tool.Server, tool.Name) != nil
 	}), nil
+}
+
+// stillGranted reports whether run runID's grant still names every tool it connected to; true outside a run.
+func (g grantedTools) stillGranted() bool {
+	if g.runID == 0 {
+		return true
+	}
+	for _, s := range g.servers {
+		for _, tool := range s.Tools {
+			if g.allows(g.runID, s.Name, tool) != nil {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (g grantedTools) Call(ctx context.Context, server, tool string, args json.RawMessage) (mcpclient.Result, error) {

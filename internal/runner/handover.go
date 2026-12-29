@@ -77,7 +77,8 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	}
 	env := agentcli.WithoutEnv(os.Environ(), f.HiddenEnvs...)
 	refspec := "+" + req.Commit + ":" + ref
-	out, err := gitWithEnv(ctx, dir, worktree.KeyEnv(env, req.Authorization), "-c", "core.abbrev=no", "push", "--dry-run",
+	keyed := worktree.KeyEnv(env, c.URL, req.Authorization)
+	out, err := gitWithEnv(ctx, dir, keyed, "-c", "core.abbrev=no", "push", "--dry-run",
 		"--porcelain", "--no-verify", "origin", refspec)
 	if err != nil {
 		return pushFailed(ctx, req, out, err)
@@ -86,7 +87,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	if err != nil {
 		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
 	}
-	out, err = f.runPrePush(ctx, dir, req.Commit, ref, tip, worktree.KeyEnv(env, ""))
+	out, err = f.runPrePush(ctx, dir, req.Commit, ref, tip, worktree.KeyEnv(env, "", ""))
 	if err != nil {
 		var exitErr *exec.ExitError
 		if ctx.Err() != nil || !errors.As(err, &exitErr) {
@@ -96,7 +97,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
 	}
 	// The hook ran above, without the key, so the git that holds the key runs none.
-	out, err = gitWithEnv(ctx, dir, worktree.KeyEnv(env, req.Authorization), "push", "--no-verify", "origin", refspec)
+	out, err = gitWithEnv(ctx, dir, keyed, "push", "--no-verify", "origin", refspec)
 	if err != nil {
 		return pushFailed(ctx, req, out, err)
 	}

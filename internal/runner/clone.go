@@ -145,7 +145,7 @@ func makeClone(ctx context.Context, c Clone, dir, authorization string) error {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	into := filepath.Join(tmp, "clone")
-	if out, err := worktree.GitWithKey(ctx, tmp, authorization, "clone", "--quiet", "--", c.URL, into); err != nil {
+	if out, err := worktree.GitWithKey(ctx, tmp, c.URL, authorization, "clone", "--quiet", "--", c.URL, into); err != nil {
 		return errors.New(commandoutput.FirstLine(out, err))
 	}
 	settings := [][2]string{{"remote.origin.prune", "true"}}

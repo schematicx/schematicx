@@ -56,10 +56,10 @@ func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// KeyEnv is env with git's settings from the environment replaced by an Authorization header of key, when it is set,
-// sent with each HTTP request; git reads GIT_CONFIG_COUNT's settings as if they were given with -c, so the key is in no
-// file and on no command line.
-func KeyEnv(env []string, key string) []string {
+// KeyEnv is env with git's settings from the environment replaced by an Authorization header of key, when key and url
+// are set, sent with each HTTP request to url and the addresses under it, and to no other server; git reads
+// GIT_CONFIG_COUNT's settings as if they were given with -c, so the key is in no file and on no command line.
+func KeyEnv(env []string, url, key string) []string {
 	kept := make([]string, 0, len(env)+4)
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
@@ -70,22 +70,31 @@ func KeyEnv(env []string, key string) []string {
 		kept = append(kept, kv)
 	}
 	kept = append(kept, "GIT_TERMINAL_PROMPT=0")
-	if key == "" {
+	if key == "" || url == "" {
 		return kept
 	}
-	return append(kept, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader",
+	return append(kept, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http."+url+".extraHeader",
 		"GIT_CONFIG_VALUE_0=Authorization: "+key)
 }
 
+// OriginURL is the URL of the origin of the repo at dir, "" when it has none.
+func OriginURL(ctx context.Context, dir string) string {
+	out, err := Git(ctx, dir, "config", "--get", "remote.origin.url")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // GitWithKey runs git as Git does, with authorization, when it is set, as the Authorization header of each HTTP request
-// (KeyEnv).
-func GitWithKey(ctx context.Context, dir, authorization string, args ...string) (string, error) {
+// to url (KeyEnv).
+func GitWithKey(ctx context.Context, dir, url, authorization string, args ...string) (string, error) {
 	if authorization == "" {
 		return Git(ctx, dir, args...)
 	}
 	cmd := Command(ctx, dir, args...)
 	hidden, _ := ctx.Value(hiddenEnvKey{}).(hiddenEnv)
-	cmd.Env = KeyEnv(agentcli.WithoutEnv(os.Environ(), hidden.HiddenEnvs...), authorization)
+	cmd.Env = KeyEnv(agentcli.WithoutEnv(os.Environ(), hidden.HiddenEnvs...), url, authorization)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w", strings.Join(args, " "), err)

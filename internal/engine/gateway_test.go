@@ -335,9 +335,13 @@ func TestRemotePush_RefusesACommitAnotherRunHandedOverAndLeavesGitHubAsItWas(t *
 	if err != nil || handed.Refused {
 		t.Fatalf("HandOver = %+v, %v", handed, err)
 	}
+	grant := factory.RunGrant{RunID: 2, Repo: "Acme/Widgets", Branch: branch, Tools: []string{"push_branch"}}
+	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
 	before := refsOf(t, f.origin)
 
-	// When the engine's remote is asked to push that commit for run 2
+	// When the engine's remote is asked to push that commit for run 2, granted the branch with push_branch
 	err = f.engine.Remote.Push(t.Context(), "Acme/Widgets", 2, "G-1", branch, commit)
 
 	// Then it is refused as not run 2's, and the stand-in's refs are as they were
@@ -573,12 +577,13 @@ func TestGatewayRestart_ARunThatEndedBeforeItIsNotGrantedAgain(t *testing.T) {
 	t.Parallel()
 
 	// Given a run at a station listing comment_pr that commented on PR #12 and ended, and then a gateway that started
-	// again over the same home folder
+	// again over the same home folder having lost its file of grants, so it knows nothing of the run
 	gh := &commentPRGitHub{state: "open"}
 	f := grantedCommentFixture(t, gh)
 	setPR(t, f, 12)
 	lastRun := restartingBeforeFirstTool(t, f)
 	commentPRRun(t, f, textArgs(t, "first"))
+	f.gateway.forgetGrants(t)
 	f.gateway.restart(t)
 	runID, key, regrant := lastRun()
 

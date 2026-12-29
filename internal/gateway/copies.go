@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,8 @@ type CopiesConfig struct {
 	MaxPushSize int64
 	// Now is the clock the runs' grants end by; nil is time.Now.
 	Now func() time.Time
+	// Logger logs what the copies refuse a run; nil logs nothing.
+	Logger *slog.Logger
 }
 
 // Copies are the gateway's bare copies of GitHub's repos, which runners fetch from and hand their commits in to over
@@ -54,13 +57,14 @@ type Copies struct {
 	hooks       string
 	making      string
 	grants      *runGrants
+	logger      *slog.Logger
 
 	mu    sync.Mutex
 	locks map[string]chan struct{}
 }
 
-// NewCopies makes the copies, with their home folder and the secret of the run keys they give out, kept in the home
-// folder so the keys of running runs stay valid when the gateway starts again.
+// NewCopies makes the copies, with their home folder, the secret of the run keys they give out and the runs' grants,
+// both kept in the home folder so running runs' keys and grants stay valid when the gateway starts again.
 func NewCopies(c CopiesConfig) (*Copies, error) {
 	if c.Dir == "" || c.URL == nil {
 		return nil, errors.New("new gateway: a home folder and a URL for each repo are needed")
@@ -85,13 +89,21 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	if err != nil {
 		return nil, fmt.Errorf("new gateway: %w", err)
 	}
+	grants, err := newRunGrants(c.Now, filepath.Join(dir, ".run-grants.json"))
+	if err != nil {
+		return nil, fmt.Errorf("new gateway: %w", err)
+	}
+	logger := c.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	limit := c.MaxPushSize
 	if limit <= 0 {
 		limit = DefaultMaxPushSize
 	}
 	g := &Copies{
 		dir: dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
-		hooks: hooks, making: making, grants: newRunGrants(c.Now), locks: map[string]chan struct{}{},
+		hooks: hooks, making: making, grants: grants, logger: logger, locks: map[string]chan struct{}{},
 	}
 	return g, nil
 }
@@ -176,10 +188,26 @@ func (g *Copies) RunKey(runID int64) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// RunAuthorization is the value of an Authorization header that lets run runID hand in commits as RunKey does: Basic,
-// with the run's id as the user and its RunKey as the password.
+// RunAuthorization is the value of an Authorization header that lets run runID fetch and hand in commits as RunKey
+// does: Basic, with the run's id as the user and its RunKey as the password. The gateway's API refuses it, so the
+// agent's git may hold it.
 func (g *Copies) RunAuthorization(runID int64) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.RunKey(runID)))
+}
+
+// apiKeyLabel sets a run's API key apart from its RunKey, so neither can be made from the other.
+const apiKeyLabel = "api:"
+
+func (g *Copies) runAPIKey(runID int64) string {
+	mac := hmac.New(sha256.New, g.secret)
+	mac.Write([]byte(apiKeyLabel + strconv.FormatInt(runID, 10)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// RunAPIAuthorization is the value of an Authorization header that lets the engine call the gateway's API in run
+// runID's name, within its grant; git's copies refuse it. It never goes to the run's agent.
+func (g *Copies) RunAPIAuthorization(runID int64) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.runAPIKey(runID)))
 }
 
 // runnerUser is the user name of RunnerAuthorization, which no run's id can be.
@@ -216,13 +244,17 @@ func (g *Copies) GrantRun(_ context.Context, grant factory.RunGrant) error {
 	if _, err := g.copyPath(grant.Repo); err != nil {
 		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
 	}
-	g.grants.grant(grant)
+	if err := g.grants.grant(grant); err != nil {
+		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
+	}
 	return nil
 }
 
 // EndRun ends run runID's grant, so its key fetches and hands in nothing more; a run with none is left as it is.
 func (g *Copies) EndRun(_ context.Context, runID int64) error {
-	g.grants.end(runID)
+	if err := g.grants.end(runID); err != nil {
+		return fmt.Errorf("end run %d: %w", runID, err)
+	}
 	return nil
 }
 

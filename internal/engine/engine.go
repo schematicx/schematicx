@@ -1561,7 +1561,8 @@ func (r *Engine) holdGrant(grant factory.RunGrant) {
 var errNotRunning = errors.New("the run is not running, so its grant is not sent again")
 
 // regrant sends run runID's grant to the gateway again, as it was given at the start of the run's turn, and fails with
-// errNotRunning when the run has no grant the engine keeps, so an ended run is never granted again.
+// errNotRunning when the run has no grant the engine keeps, so an ended run is never granted again. A run that ended
+// while its grant was on the way is ended at the gateway again.
 func (r *Engine) regrant(runID int64) func(context.Context) error {
 	return func(ctx context.Context) error {
 		r.mu.Lock()
@@ -1570,8 +1571,25 @@ func (r *Engine) regrant(runID int64) func(context.Context) error {
 		if !ok {
 			return errNotRunning
 		}
-		return r.remote().GrantRun(ctx, grant)
+		if err := r.remote().GrantRun(ctx, grant); err != nil {
+			return err
+		}
+		if !r.holdsGrant(runID) {
+			if err := r.remote().EndRun(context.WithoutCancel(ctx), runID); err != nil {
+				return fmt.Errorf("end run %d's grant again: %w", runID, err)
+			}
+			return errNotRunning
+		}
+		return nil
 	}
+}
+
+// holdsGrant reports whether the engine keeps run runID's grant, as it does while the run runs.
+func (r *Engine) holdsGrant(runID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.grants[runID]
+	return ok
 }
 
 // addRunWorktree checks the work item w's branch out at its worktree in its repo's clone under runCtx, making the

@@ -13,9 +13,8 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// notGranted is what run runID's live grant misses to cover r at e, "" when it covers it: one of e's tools, r's repo,
-// the identity r names, and what of the grant e's scope keeps r in. It reads nothing from GitHub, and leaves r's body
-// to be read again.
+// notGranted is what run runID's live grant misses to cover r at e, "" when it covers it: its repo, then one of e's
+// tools and what of the grant that tool keeps r in. It reads nothing from GitHub, and leaves r's body to be read again.
 func (s *Server) notGranted(r *http.Request, e endpoint, runID int64) string {
 	if s.copies == nil {
 		return "a live grant: the gateway keeps no grants"
@@ -24,51 +23,93 @@ func (s *Server) notGranted(r *http.Request, e endpoint, runID int64) string {
 	if !ok {
 		return "a live grant: the run has ended or was never granted"
 	}
-	if !slices.ContainsFunc(e.tools, func(tool string) bool { return slices.Contains(grant.Tools, tool) }) {
-		return "the tool " + strings.Join(e.tools, " or ")
-	}
 	if repo := repoOf(r); repo != "" && !strings.EqualFold(repo, grant.Repo) {
 		return "the repo " + repo
 	}
-	if name := r.Header.Get(identityHeader); name != "" && name != grant.Identity {
-		return "the identity " + name
+	var tools []string
+	missing := ""
+	for _, a := range e.by {
+		tools = append(tools, a.tool)
+		if !slices.Contains(grant.Tools, a.tool) {
+			continue
+		}
+		m := s.scopeNotGranted(r, a.scope, grant)
+		if m == "" {
+			return ""
+		}
+		if missing == "" {
+			missing = m
+		}
 	}
-	if e.scope&numbers != 0 {
-		if missing := s.numberNotGranted(r, e.scope, runID, grant.PR, grant.Issue); missing != "" {
+	if missing == "" {
+		return "the tool " + strings.Join(tools, " or ")
+	}
+	return missing
+}
+
+// scopeNotGranted is what of grant r misses to stay in sc, "" when it stays in it.
+func (s *Server) scopeNotGranted(r *http.Request, sc scope, grant factory.RunGrant) string {
+	name := r.Header.Get(identityHeader)
+	switch {
+	case name != "" && name != grant.Identity:
+		return "the identity " + name
+	case sc&postsAs != 0 && name != grant.Identity:
+		return "the identity " + grant.Identity + " it posts as, which the request does not name"
+	}
+	if sc&numbers != 0 {
+		if missing := s.numberNotGranted(r, sc, grant); missing != "" {
 			return missing
 		}
 	}
-	if e.scope&onThread != 0 {
+	runID := grant.RunID
+	if sc&onThread != 0 {
 		thread := r.PathValue("thread")
 		if !s.copies.grants.knows(runID, func(reach *runReach) bool { return reach.threads[thread] }) {
 			return "the review thread " + thread + ", which is none of its PR's threads it read"
 		}
 	}
-	if e.scope&onBranch != 0 {
-		if branch := r.URL.Query().Get("branch"); grant.Branch == "" || branch != grant.Branch {
+	if sc&onBranch != 0 {
+		query := r.URL.Query()
+		if owner, _, _ := strings.Cut(grant.Repo, "/"); !strings.EqualFold(query.Get("owner"), owner) {
+			return "the owner " + query.Get("owner") + " of the branch"
+		}
+		if branch := query.Get("branch"); grant.Branch == "" || branch != grant.Branch {
 			return "the branch " + branch
 		}
 	}
-	if e.scope&onHead != 0 {
+	if sc&onHead != 0 {
 		if head := headOf(r); grant.Branch == "" || head != grant.Branch {
 			return "the branch " + head
+		}
+	}
+	if sc&withCreatedID != 0 {
+		id := idOf(r)
+		if !s.copies.grants.knows(runID, func(reach *runReach) bool { return reach.createdIDs[id] }) {
+			return fmt.Sprintf("the issue of id %d, which it did not create", id)
+		}
+	}
+	if sc&withListedID != 0 {
+		id := idOf(r)
+		if !s.copies.grants.knows(runID, func(reach *runReach) bool { return reach.listedIDs[id] }) {
+			return fmt.Sprintf("the issue of id %d, which is none of its ticket's sub-issues it listed", id)
 		}
 	}
 	return ""
 }
 
-// numberNotGranted is what the grant of run runID, with its pr and issue, misses to cover r's {number} in scope, ""
-// when it covers it.
-func (s *Server) numberNotGranted(r *http.Request, sc scope, runID int64, pr, issue int) string {
+// numberNotGranted is what grant misses to cover r's {number} in any of sc's numbers, "" when it covers it.
+func (s *Server) numberNotGranted(r *http.Request, sc scope, grant factory.RunGrant) string {
 	number, err := strconv.Atoi(r.PathValue("number"))
 	if err != nil {
 		return "the number " + r.PathValue("number")
 	}
+	knows := func(what func(*runReach) bool) bool { return s.copies.grants.knows(grant.RunID, what) }
 	switch {
-	case sc&onPR != 0 && pr != 0 && number == pr:
-	case sc&onPR != 0 && s.copies.grants.knows(runID, func(reach *runReach) bool { return reach.prs[number] }):
-	case sc&onTicket != 0 && issue != 0 && number == issue:
-	case sc&onIssue != 0 && s.copies.grants.knows(runID, func(reach *runReach) bool { return reach.issues[number] }):
+	case sc&onPR != 0 && grant.PR != 0 && number == grant.PR:
+	case sc&onPR != 0 && knows(func(reach *runReach) bool { return reach.prs[number] }):
+	case sc&onTicket != 0 && grant.Issue != 0 && number == grant.Issue:
+	case sc&onListed != 0 && knows(func(reach *runReach) bool { return reach.listed[number] }):
+	case sc&onCreated != 0 && knows(func(reach *runReach) bool { return reach.created[number] }):
 	case sc&onPR != 0:
 		return fmt.Sprintf("the PR #%d", number)
 	default:
@@ -77,15 +118,29 @@ func (s *Server) numberNotGranted(r *http.Request, sc scope, runID int64, pr, is
 	return ""
 }
 
+// idOf is the id of r's issueIDWire body, 0 when it has none, putting the body back to be read again.
+func idOf(r *http.Request) int64 {
+	var wire issueIDWire
+	if !peekBody(r, &wire) {
+		return 0
+	}
+	return wire.ID
+}
+
 // headOf is the head of r's OpenPullRequest body, "" when it has none, putting the body back to be read again.
 func headOf(r *http.Request) string {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody))
-	r.Body = io.NopCloser(bytes.NewReader(body))
 	var wire openPullRequestWire
-	if err != nil || json.Unmarshal(body, &wire) != nil {
+	if !peekBody(r, &wire) {
 		return ""
 	}
 	return wire.Head
+}
+
+// peekBody decodes r's JSON body into into, reporting whether it could, and puts the body back to be read again.
+func peekBody(r *http.Request, into any) bool {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return err == nil && json.Unmarshal(body, into) == nil
 }
 
 // refuseRun answers that run runID's grant misses missing to cover r, and logs it; nothing of r reached GitHub.
@@ -105,7 +160,9 @@ func (s *Server) refuseUnknownRun(w http.ResponseWriter, r *http.Request, runID 
 // learn adds to the reach of the run that sent r with add; a request of the engine adds nothing.
 func (s *Server) learn(r *http.Request, add func(*runReach)) {
 	if c, ok := callerOfContext(r); ok && c.who == byRun && s.copies != nil {
-		s.copies.grants.learn(c.runID, add)
+		if err := s.copies.grants.learn(c.runID, add); err != nil {
+			s.logger.Error("gateway could not keep what a run learnt", "run", c.runID, "path", r.URL.Path, "err", err)
+		}
 	}
 }
 

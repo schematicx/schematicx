@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,6 +22,12 @@ const (
 	grantedPR     = 5
 	grantedBranch = "schematicx/G-1-add-login"
 	widgets       = "acme/widgets"
+	grantedIssue  = 3
+	listedSub     = 21
+	listedSubID   = 2100
+	createdSub    = 30
+	createdSubID  = 3000
+	unrelatedID   = 9900
 )
 
 // granted is a gateway in front of a stand-in GitHub that counts the requests reaching it, holding identities altair
@@ -31,8 +38,8 @@ type granted struct {
 	calls  *atomic.Int64
 }
 
-// grantedGateway is a gateway logging to logs whose stand-in GitHub answers a new PR as #12 from grantedBranch, and
-// anything else with an empty object.
+// grantedGateway is a gateway logging to logs whose stand-in GitHub answers a new PR as #12 from grantedBranch, a new
+// issue as createdSub, any issue's sub-issues as listedSub alone, and anything else with an empty object.
 func grantedGateway(t *testing.T, logs io.Writer) granted {
 	t.Helper()
 	var calls atomic.Int64
@@ -45,7 +52,15 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 				`"base":{"ref":"main","sha":"def"}}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{}`)
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sub_issues"):
+			_, _ = io.WriteString(w, `[{"number":`+strconv.Itoa(listedSub)+`,"id":`+strconv.Itoa(listedSubID)+`}]`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues"):
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"number":`+strconv.Itoa(createdSub)+`,"id":`+strconv.Itoa(createdSubID)+`}`)
+		default:
+			_, _ = io.WriteString(w, `{}`)
+		}
 	}))
 	t.Cleanup(standIn.Close)
 	identities := map[string]config.Identity{
@@ -64,16 +79,18 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 	return granted{server: server, engine: server.Client(served.URL, served.Client()), calls: &calls}
 }
 
-// grant grants grantedRun widgets with grantedBranch, grantedPR, tools and identity, and answers its client.
+// grant grants grantedRun widgets with grantedBranch, grantedPR, grantedIssue, tools and identity, and answers its
+// client.
 func (g granted) grant(t *testing.T, identity string, tools ...string) *gateway.Client {
 	t.Helper()
 	err := g.engine.GrantRun(t.Context(), factory.RunGrant{
-		RunID: grantedRun, Repo: widgets, Branch: grantedBranch, PR: grantedPR, Tools: tools, Identity: identity,
+		RunID: grantedRun, Repo: widgets, Branch: grantedBranch, PR: grantedPR, Issue: grantedIssue, Tools: tools,
+		Identity: identity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return g.engine.ForRun(grantedRun, g.server.Copies().RunAuthorization(grantedRun))
+	return g.engine.ForRun(grantedRun, g.server.Copies().RunAPIAuthorization(grantedRun))
 }
 
 // wantRefused fails t unless err is the gateway's refusal of grantedRun naming missing and GitHub got nothing.
@@ -220,7 +237,7 @@ func TestGateway_LetsARunCommentOnThePRItOpenedFromItsBranch(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	run := g.engine.ForRun(grantedRun, g.server.Copies().RunAuthorization(grantedRun))
+	run := g.engine.ForRun(grantedRun, g.server.Copies().RunAPIAuthorization(grantedRun))
 	if _, err := run.OpenPullRequest(t.Context(), widgets, "Add login", grantedBranch, "main", "Body"); err != nil {
 		t.Fatal(err)
 	}
@@ -269,5 +286,166 @@ func TestGateway_LogsARefusalWithTheRunTheActionAndWhatWasMissing(t *testing.T) 
 		if !strings.Contains(logged, want) {
 			t.Errorf("log %q does not hold %q", logged, want)
 		}
+	}
+}
+
+func TestGateway_RefusesARunsPostThatLeavesOutTheIdentityItsGrantPostsAs(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted PR #5 with the comment tool, posting as altair
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "altair", "comment_pr")
+
+	// When the run comments on PR #5 naming no identity, which would post with the main token
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway refuses it, naming altair, and GitHub got nothing
+	g.wantRefused(t, err, "identity altair")
+}
+
+func TestGateway_RefusesARunsLookupOfItsBranchInAnotherOwnersFork(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted grantedBranch of acme/widgets with the open_pr tool
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "open_pr")
+
+	// When the run looks up the PR of a branch of that name owned by a fork's owner
+	_, err := run.FindPullRequest(t.Context(), widgets, "forker", grantedBranch)
+
+	// Then the gateway refuses it, naming the owner, and GitHub got nothing
+	g.wantRefused(t, err, "owner forker")
+}
+
+func TestGateway_RefusesACommentOnThePRByARunWhoseOnlyCommentToolIsSkipSubissue(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted PR #5 with skip_subissue alone
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "skip_subissue")
+
+	// When the run comments on PR #5
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway refuses it, naming #5 as none of the sub-issues it listed, and GitHub got nothing
+	g.wantRefused(t, err, "issue #5")
+}
+
+func TestGateway_RefusesACommentOnASubIssueByARunWithCommentPRAndListSubissues(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted comment_pr and list_subissues that listed its ticket's sub-issue
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "comment_pr", "list_subissues")
+	if _, err := run.ListSubIssues(t.Context(), widgets, grantedIssue); err != nil {
+		t.Fatal(err)
+	}
+	g.calls.Store(0)
+
+	// When the run comments on that sub-issue
+	err := run.CreateComment(t.Context(), widgets, listedSub, "Skipped")
+
+	// Then the gateway refuses it, naming the sub-issue as no PR of the run's, and GitHub got nothing
+	g.wantRefused(t, err, "PR #21")
+}
+
+func TestGateway_RefusesAttachingAnIssueTheRunDidNotCreateAsASubIssue(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted create_subissue that created an issue
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "create_subissue")
+	if _, err := run.CreateIssue(t.Context(), widgets, "Task", "Text"); err != nil {
+		t.Fatal(err)
+	}
+	g.calls.Store(0)
+
+	// When the run attaches an unrelated existing issue to its ticket by GitHub's id
+	err := run.AddSubIssue(t.Context(), widgets, grantedIssue, unrelatedID)
+
+	// Then the gateway refuses it, naming that id, and GitHub got nothing
+	g.wantRefused(t, err, "id 9900")
+}
+
+func TestGateway_RefusesBlockingAListedSubIssueTheRunDidNotCreate(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted create_subissue that listed its ticket's sub-issue and created an issue
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "create_subissue")
+	if _, err := run.ListSubIssues(t.Context(), widgets, grantedIssue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.CreateIssue(t.Context(), widgets, "Task", "Text"); err != nil {
+		t.Fatal(err)
+	}
+	g.calls.Store(0)
+
+	// When the run marks the listed sub-issue, which it did not create, blocked by the issue it created
+	err := run.AddBlockedBy(t.Context(), widgets, listedSub, createdSubID)
+
+	// Then the gateway refuses it, naming the sub-issue, and GitHub got nothing
+	g.wantRefused(t, err, "issue #21")
+}
+
+func TestGateway_LetsARunCreateASubIssueBlockedByAListedOne(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted create_subissue that listed its ticket's sub-issue and created an issue
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "create_subissue")
+	if _, err := run.ListSubIssues(t.Context(), widgets, grantedIssue); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.CreateIssue(t.Context(), widgets, "Task", "Text"); err != nil {
+		t.Fatal(err)
+	}
+	g.calls.Store(0)
+
+	// When the run marks the created issue blocked by the listed one and attaches it to its ticket
+	blockErr := run.AddBlockedBy(t.Context(), widgets, createdSub, listedSubID)
+	addErr := run.AddSubIssue(t.Context(), widgets, grantedIssue, createdSubID)
+
+	// Then both reach GitHub
+	if blockErr != nil || addErr != nil || g.calls.Load() != 2 {
+		t.Errorf("AddBlockedBy = %v, AddSubIssue = %v with %d requests to GitHub, want nil, nil and 2", blockErr,
+			addErr, g.calls.Load())
+	}
+}
+
+func TestClient_SendsNothingForARunWithoutItsOwnKey(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		authorization func(*gateway.Copies) string
+	}{
+		{"with no key", func(*gateway.Copies) string { return "" }},
+		{"with another run's key", func(c *gateway.Copies) string { return c.RunAPIAuthorization(grantedRun + 1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Given a gateway with two runs granted PR #5 with the comment tool, and the engine's client of run 7
+			// made with tc's key
+			g := grantedGateway(t, io.Discard)
+			for _, id := range []int64{grantedRun, grantedRun + 1} {
+				grant := factory.RunGrant{RunID: id, Repo: widgets, PR: grantedPR, Tools: []string{"comment_pr"}}
+				if err := g.engine.GrantRun(t.Context(), grant); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := g.engine.ForRun(grantedRun, tc.authorization(g.server.Copies()))
+
+			// When run 7's client comments on PR #5
+			err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+			// Then it sends nothing and says it holds no key of run 7
+			var noKey *gateway.RunKeyError
+			if !errors.As(err, &noKey) || noKey.Run != grantedRun {
+				t.Errorf("err = %v, want a *gateway.RunKeyError of run %d", err, grantedRun)
+			}
+			if n := g.calls.Load(); n != 0 {
+				t.Errorf("the stand-in GitHub got %d requests, want none", n)
+			}
+		})
 	}
 }

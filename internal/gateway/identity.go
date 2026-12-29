@@ -64,6 +64,9 @@ func New(tokens Tokens, identities map[string]config.Identity, copies CopiesConf
 		clients[name] = client
 	}
 	copies.Token = main
+	if copies.Logger == nil {
+		copies.Logger = logger
+	}
 	kept, err := NewCopies(copies)
 	if err != nil {
 		return nil, err
@@ -91,10 +94,12 @@ func (c *Client) As(identity string) *Client {
 	return &as
 }
 
-// ForRun is c acting in the name of run runID, sending authorization, the run's Authorization header, instead of the
-// engine's key, so the gateway refuses what the run's grant does not cover; the identity c names stays.
+// ForRun is c acting in the name of run runID, sending authorization, the run's RunAPIAuthorization, instead of the
+// engine's key, so the gateway refuses what the run's grant does not cover; the identity c names stays. It holds no
+// engine key: a call with an authorization that is not run runID's sends nothing and fails with a *RunKeyError.
 func (c *Client) ForRun(runID int64, authorization string) *Client {
 	run := *c
+	run.key = ""
 	run.runID, run.authorization = runID, authorization
 	return &run
 }

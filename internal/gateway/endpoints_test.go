@@ -46,7 +46,7 @@ func requestTo(t *testing.T, e gateway.Endpoint) *http.Request {
 }
 
 func lets(e gateway.Endpoint, kind string) bool {
-	return map[string]bool{"engine": e.Engine, "run": e.Run, "runner": e.Runner}[kind]
+	return map[string]bool{"engine": e.Engine, "run": e.Run, "git": e.Git, "runner": e.Runner}[kind]
 }
 
 // wrongKeyFor is a wrong key of a kind of caller e lets in.
@@ -60,7 +60,8 @@ func wrongKeyFor(e gateway.Endpoint) string {
 func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
 	t.Parallel()
 
-	// Given a gateway whose stand-in GitHub, git's included, counts its requests, with run 1 granted acme/widget
+	// Given a gateway whose stand-in GitHub, git's included, counts its requests, with run 1 granted acme/widget, and
+	// the keys of the engine, of run 1's API, of run 1's git and of the runner
 	var calls atomic.Int64
 	standIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
@@ -77,16 +78,16 @@ func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
 	grantRun(t, s.Copies(), 1)
 	keys := map[string]string{
 		"engine": gateway.EngineAuthorization(s),
-		"run":    s.Copies().RunAuthorization(1),
+		"run":    s.Copies().RunAPIAuthorization(1),
+		"git":    s.Copies().RunAuthorization(1),
 		"runner": s.Copies().RunnerAuthorization(),
 	}
 
 	for _, e := range gateway.Endpoints() {
 		refused := map[string]string{"no key": "", "a wrong key": wrongKeyFor(e)}
-		for _, kind := range []string{"engine", "run", "runner"} {
+		for _, kind := range []string{"engine", "run", "git", "runner"} {
 			if !lets(e, kind) {
 				refused["the key of the "+kind] = keys[kind]
-				break
 			}
 		}
 		for name, authorization := range refused {

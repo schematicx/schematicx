@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,7 +33,7 @@ func newRestartable(t *testing.T) restartable {
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{"number":`+strconv.Itoa(openedPR)+`}`)
 	}))
 	t.Cleanup(standIn.Close)
 	return restartable{home: t.TempDir(), standIn: standIn, calls: &calls}
@@ -59,6 +60,9 @@ func (r restartable) new() (*gateway.Server, error) {
 
 func (r restartable) secretFile() string { return filepath.Join(r.home, ".run-key-secret") }
 
+// openedPR is the number of every PR the stand-in GitHub opens.
+const openedPR = 12
+
 var commentGrant = factory.RunGrant{RunID: grantedRun, Repo: widgets, PR: grantedPR, Tools: []string{"comment_pr"}}
 
 func TestNew_KeepsTheRunAndEngineKeysOfTheGatewayBeforeItOverTheSameHome(t *testing.T) {
@@ -81,17 +85,53 @@ func TestNew_KeepsTheRunAndEngineKeysOfTheGatewayBeforeItOverTheSameHome(t *test
 	}
 }
 
-func TestGateway_AnswersAnUnknownRunToARunsFirstActionAfterARestart(t *testing.T) {
+func TestGateway_KeepsARunsGrantAndThePRItOpenedAcrossARestart(t *testing.T) {
 	t.Parallel()
 
-	// Given run 7 granted at a gateway, and a new gateway over the same home folder
+	// Given run 7, granted at a gateway with no PR, that opened PR #12 from its branch, and a new gateway over the same
+	// home folder
+	r := newRestartable(t)
+	before, beforeURL := r.start(t)
+	engine := before.Client(beforeURL, nil)
+	grant := factory.RunGrant{
+		RunID: grantedRun, Repo: widgets, Branch: grantedBranch, Tools: []string{"open_pr", "comment_pr"},
+	}
+	if err := engine.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := engine.ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun)).
+		OpenPullRequest(t.Context(), widgets, "Add login", grantedBranch, "main", "")
+	if err != nil || opened.Number != openedPR {
+		t.Fatalf("OpenPullRequest = #%d, %v, want #%d", opened.Number, err, openedPR)
+	}
+	after, url := r.start(t)
+	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
+
+	// When the run comments on the PR it opened through the new gateway
+	err = run.CreateComment(t.Context(), widgets, openedPR, "Looks good")
+	// Then the comment reaches GitHub
+	if err != nil {
+		t.Errorf("CreateComment = %v, want it done", err)
+	}
+	if n := r.calls.Load(); n != 2 {
+		t.Errorf("the stand-in GitHub got %d requests, want 2", n)
+	}
+}
+
+func TestGateway_AnswersAnUnknownRunToARunGrantedBeforeItsGrantsWereLost(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 granted at a gateway, and a new gateway over the same home folder whose file of grants is gone
 	r := newRestartable(t)
 	before, beforeURL := r.start(t)
 	if err := before.Client(beforeURL, nil).GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(r.home, ".run-grants.json")); err != nil {
+		t.Fatal(err)
+	}
 	after, url := r.start(t)
-	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAuthorization(grantedRun))
+	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
 
 	// When the run comments on its PR through the new gateway
 	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
@@ -100,6 +140,35 @@ func TestGateway_AnswersAnUnknownRunToARunsFirstActionAfterARestart(t *testing.T
 	var unknown *factory.UnknownRunError
 	if !errors.As(err, &unknown) || unknown.RunID != grantedRun {
 		t.Errorf("err = %v, want an *factory.UnknownRunError of run %d", err, grantedRun)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestGateway_RefusesAnEndedRunAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 granted and then ended at a gateway, and a new gateway over the same home folder
+	r := newRestartable(t)
+	before, beforeURL := r.start(t)
+	engine := before.Client(beforeURL, nil)
+	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.EndRun(t.Context(), grantedRun); err != nil {
+		t.Fatal(err)
+	}
+	after, url := r.start(t)
+	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
+
+	// When the run comments on its PR through the new gateway
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway refuses it as not granted, and GitHub got nothing
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
 	}
 	if n := r.calls.Load(); n != 0 {
 		t.Errorf("the stand-in GitHub got %d requests, want none", n)
@@ -143,7 +212,7 @@ func TestGateway_RefusesARunWhoseGrantEndedAsNotGrantedRatherThanUnknown(t *test
 	if err := engine.EndRun(t.Context(), grantedRun); err != nil {
 		t.Fatal(err)
 	}
-	run := engine.ForRun(grantedRun, server.Copies().RunAuthorization(grantedRun))
+	run := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun))
 
 	// When the run comments on its PR
 	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
@@ -164,7 +233,7 @@ func TestClient_GrantsTheRunAgainAndRetriesOnceOnAnUnknownRun(t *testing.T) {
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
 	var regrants atomic.Int64
-	run := engine.ForRun(grantedRun, server.Copies().RunAuthorization(grantedRun)).
+	run := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
 		WithRegrant(func(ctx context.Context) error {
 			regrants.Add(1)
 			return engine.GrantRun(ctx, commentGrant)
@@ -187,7 +256,7 @@ func TestClient_AnswersTheUnknownRunWhenTheRunCannotBeGrantedAgain(t *testing.T)
 	// Given a run's client of a gateway that never heard of run 7, whose engine no longer has the run
 	r := newRestartable(t)
 	server, url := r.start(t)
-	run := server.Client(url, nil).ForRun(grantedRun, server.Copies().RunAuthorization(grantedRun)).
+	run := server.Client(url, nil).ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
 		WithRegrant(func(context.Context) error { return errors.New("the run has ended") })
 
 	// When the run comments on its PR
@@ -251,5 +320,24 @@ func TestNew_RefusesToStartWithAMalformedRunKeySecret(t *testing.T) {
 				t.Errorf("err = %v, want a refusal naming %s", err, r.secretFile())
 			}
 		})
+	}
+}
+
+func TestHandler_LetsARunsGitFetchInFirstAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given run 1 granted repo at copies over a home folder, and new copies over the same home folder
+	gh, _ := newGitHub(t)
+	config := gateway.CopiesConfig{Dir: t.TempDir(), URL: func(string) string { return gh.path(repo) }}
+	before := newGateway(t, config)
+	grantRun(t, before, 1)
+	after := newGateway(t, config)
+
+	// When run 1's git starts a fetch with its key at the new copies, before any other action of the run
+	rec := fetchStart(t, after, repo, before.RunAuthorization(1))
+
+	// Then the fetch is served
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d %q, want 200", rec.Code, rec.Body.String())
 	}
 }

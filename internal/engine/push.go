@@ -23,6 +23,9 @@ type Remote interface {
 	// RunAuthorization is the Authorization header's value that lets run runID fetch from the gateway and hand commits
 	// over, while its grant lasts.
 	RunAuthorization(runID int64) string
+	// RunAPIAuthorization is the Authorization header's value that lets the engine call the gateway's API in run runID's
+	// name, within its grant; it never goes to the run's agent or its git.
+	RunAPIAuthorization(runID int64) string
 	// GrantRun lets run grant.RunID reach what grant names with its key until EndRun or grant.Until.
 	GrantRun(ctx context.Context, grant factory.RunGrant) error
 	// EndRun ends run runID's grant, so its key reaches nothing more.
@@ -42,6 +45,8 @@ func (noRemote) Push(context.Context, string, int64, string, string, string) err
 func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 
 func (noRemote) RunAuthorization(int64) string { return "" }
+
+func (noRemote) RunAPIAuthorization(int64) string { return "" }
 
 func (noRemote) GrantRun(context.Context, factory.RunGrant) error { return nil }
 

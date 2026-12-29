@@ -8,8 +8,8 @@ import (
 
 // Endpoint is an entry of the gateway's list of endpoints, as its tests see it.
 type Endpoint struct {
-	Method, Path, Service string
-	Engine, Run, Runner   bool
+	Method, Path, Service    string
+	Engine, Run, Git, Runner bool
 }
 
 // Endpoints are the gateway's list of endpoints.
@@ -19,7 +19,8 @@ func Endpoints() []Endpoint {
 		method, path, _ := strings.Cut(e.pattern, " ")
 		list = append(list, Endpoint{
 			Method: method, Path: path, Service: e.service,
-			Engine: e.who.allows(byEngine), Run: e.who.allows(byRun), Runner: e.who.allows(byRunner),
+			Engine: e.who.allows(byEngine), Run: e.who.allows(byRun), Git: e.who.allows(byRunGit),
+			Runner: e.who.allows(byRunner),
 		})
 	}
 	return list
@@ -36,6 +37,9 @@ func NewServerListing(list []Endpoint) (*Server, error) {
 			}
 			if e.Run {
 				w |= byRun
+			}
+			if e.Git {
+				w |= byRunGit
 			}
 			if e.Runner {
 				w |= byRunner

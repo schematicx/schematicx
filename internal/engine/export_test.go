@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
@@ -33,4 +34,15 @@ func (r *Engine) ReviewersOf(ctx context.Context, pr github.PullRequest, reviews
 // jobs.
 func (r *Engine) AfterRunsOn(f func()) {
 	r.afterRunsOn = f
+}
+
+// HoldGrant keeps grant as given to the gateway at the start of its run's turn.
+func (r *Engine) HoldGrant(grant factory.RunGrant) { r.holdGrant(grant) }
+
+// Regrant sends run runID's held grant to the gateway again.
+func (r *Engine) Regrant(ctx context.Context, runID int64) error { return r.regrant(runID)(ctx) }
+
+// EndGrant ends run runID's grant as the end of its run's turn does.
+func (r *Engine) EndGrant(ctx context.Context, runID int64) {
+	r.endGrant(ctx, runID, slog.New(slog.DiscardHandler))
 }

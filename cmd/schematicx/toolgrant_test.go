@@ -156,12 +156,13 @@ func TestToolServersConnect_RefusesTheCallsOfARunThatEnded(t *testing.T) {
 	if err := copies.EndRun(t.Context(), toolRun); err != nil {
 		t.Fatal(err)
 	}
+	methodsBefore, _ := srv.seen()
 
 	// When it calls read and lists its tools
 	_, callErr := client.Call(t.Context(), "srv", "read", json.RawMessage(`{}`))
 	tools, listErr := client.Tools(t.Context())
 
-	// Then the call is refused without reaching srv, the listing holds nothing, and the refusal is logged
+	// Then the call is refused and the listing holds nothing, neither reaching srv, and the refusal is logged
 	if callErr == nil {
 		t.Error("Call = nil error, want a refusal")
 	}
@@ -170,6 +171,9 @@ func TestToolServersConnect_RefusesTheCallsOfARunThatEnded(t *testing.T) {
 	}
 	if listErr != nil || len(tools) != 0 {
 		t.Errorf("Tools = %v, %v; want none", tools, listErr)
+	}
+	if methods, _ := srv.seen(); len(methods) != len(methodsBefore) {
+		t.Errorf("srv got %v after the run ended, want nothing new after %v", methods, methodsBefore)
 	}
 	if log := logs.String(); !strings.Contains(log, "run=41") || !strings.Contains(log, "tool=read") {
 		t.Errorf("log %q does not name run 41 and the tool read", log)
