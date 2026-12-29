@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -198,9 +199,15 @@ const GitPrefix = "/git/"
 // Copies are s's copies of the repos.
 func (s *Server) Copies() *Copies { return s.copies }
 
-// ServeHTTP serves the copies under GitPrefix, and answers 401 to any other request without s's key before anything
-// reaches GitHub.
+// ServeHTTP answers 421 to a request whose Host is not localhost or a loopback address, serves the copies under
+// GitPrefix, and answers 401 to any other request without s's key before anything reaches GitHub.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A web page that rebinds its own name to this machine would otherwise read the repos through it.
+	if !isLoopbackHost(r.Host) {
+		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path, "reason", "not a local host")
+		http.Error(w, "the gateway answers only requests to localhost or a loopback address", http.StatusMisdirectedRequest)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, GitPrefix) {
 		if s.copies == nil {
 			http.NotFound(w, r)
@@ -564,4 +571,17 @@ func (s *Server) writeError(w http.ResponseWriter, wire errorWire) {
 	if err := json.NewEncoder(w).Encode(wire); err != nil {
 		s.logger.Warn("gateway error not written", "kind", wire.Kind, "err", err)
 	}
+}
+
+// isLoopbackHost reports whether a request's Host, with or without its port, is localhost or a loopback IP.
+func isLoopbackHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

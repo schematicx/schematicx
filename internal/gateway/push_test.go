@@ -1,8 +1,10 @@
 package gateway_test
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/factory"
@@ -126,5 +128,60 @@ func TestPush_GivesTheRetryableErrorWhenGitHubIsGone(t *testing.T) {
 	var unreachable *gateway.UnreachableError
 	if !errors.As(err, &unreachable) {
 		t.Errorf("Push() = %v, want a *gateway.UnreachableError", err)
+	}
+}
+
+func TestPush_RemovesTheRunsRefOnceGitHubHasTheCommit(t *testing.T) {
+	t.Parallel()
+
+	// Given a commit run 1 handed in
+	gh, work := newGitHub(t)
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	head := commit(t, work, "work")
+	handIn(t, g, work, url, 1, head)
+
+	// When the gateway pushes it to the work item's branch
+	err := g.Push(t.Context(), repo, 1, ref, branch, head)
+	// Then the copy no longer has the run's ref
+	if err != nil {
+		t.Fatalf("Push() = %v", err)
+	}
+	if refs := gitIn(t, copyOf(copies), "for-each-ref", gateway.RunPlace(1)); refs != "" {
+		t.Errorf("run 1's refs = %q, want none", refs)
+	}
+}
+
+// failingLater is a token source that gives key until fail is set, and an error after.
+type failingLater struct {
+	key  string
+	fail atomic.Bool
+}
+
+func (f *failingLater) Token(context.Context) (string, error) {
+	if f.fail.Load() {
+		return "", errors.New("the token file is gone")
+	}
+	return f.key, nil
+}
+
+func TestPush_AnswersNoAccessNamingTheRepoWhenTheKeyCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	// Given a commit run 1 handed in, and then the GitHub key no longer readable
+	gh, work := newGitHub(t)
+	server := gh.serve(t, "key")
+	token := &failingLater{key: "key"}
+	g := newGateway(t, gateway.CopiesConfig{URL: func(r string) string { return server.URL + "/" + r + ".git" }, Token: token})
+	head := commit(t, work, "work")
+	handIn(t, g, work, newServer(t, g)+"/"+repo+".git", 1, head)
+	token.fail.Store(true)
+
+	// When the gateway pushes it
+	err := g.Push(t.Context(), repo, 1, ref, branch, head)
+
+	// Then the error is no access to the repo
+	var noAccess *gateway.NoAccessError
+	if !errors.As(err, &noAccess) || noAccess.Repo != repo {
+		t.Errorf("Push() = %v, want a *gateway.NoAccessError for %s", err, repo)
 	}
 }

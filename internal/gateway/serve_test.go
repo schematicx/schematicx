@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -340,5 +341,76 @@ func TestServer_ServesItsCopiesUnderGitToARunWithoutTheGatewaysKey(t *testing.T)
 	// Then the copy takes it
 	if err != nil {
 		t.Fatalf("push: %v\n%s", err, out)
+	}
+}
+
+func TestServer_RefusesARequestForAHostThatIsNotLocalBeforeMakingACopy(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway serving repo, which has no copy of it yet
+	gh, _ := newGitHub(t)
+	copies := t.TempDir()
+	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1"}, nil, gateway.CopiesConfig{
+		Dir: copies, URL: func(string) string { return gh.path(repo) },
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := httptest.NewServer(server)
+	t.Cleanup(served.Close)
+
+	// When a fetch's first request names another host, as a web page rebound to this machine sends it
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		served.URL+gateway.GitPrefix+repo+".git/info/refs?service=git-upload-pack", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "evil.example"
+	resp, err := served.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	// Then it is answered 421 and no copy is made
+	if resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("status = %d, want 421", resp.StatusCode)
+	}
+	if _, err := os.Stat(copyOf(copies)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the copy is there (%v), want none", err)
+	}
+}
+
+func TestHandler_ListsNoRunRefsToAFetch(t *testing.T) {
+	t.Parallel()
+
+	// Given a commit run 1 handed in
+	gh, work := newGitHub(t)
+	g, _, url := localGateway(t, gh, gateway.CopiesConfig{})
+	handIn(t, g, work, url, 1, commit(t, work, "work"))
+
+	// When a runner lists the gateway's refs
+	out := gitIn(t, work, "ls-remote", url)
+
+	// Then no run's ref is among them
+	if strings.Contains(out, "refs/runs/") {
+		t.Errorf("ls-remote lists run refs:\n%s", out)
+	}
+}
+
+func TestNewCopies_RemovesTheRunRefsAnEarlierStartLeft(t *testing.T) {
+	t.Parallel()
+
+	// Given a copy with a commit run 1 handed in
+	gh, work := newGitHub(t)
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	handIn(t, g, work, url, 1, commit(t, work, "work"))
+
+	// When the gateway starts again on the same copies
+	newGateway(t, gateway.CopiesConfig{Dir: copies, URL: func(string) string { return gh.path(repo) }})
+
+	// Then the copy has no run refs
+	if refs := gitIn(t, copyOf(copies), "for-each-ref", "refs/runs/"); refs != "" {
+		t.Errorf("run refs = %q, want none", refs)
 	}
 }

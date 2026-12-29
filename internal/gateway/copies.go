@@ -84,10 +84,45 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	if limit <= 0 {
 		limit = DefaultMaxPushSize
 	}
-	return &Copies{
+	g := &Copies{
 		dir: dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
 		hooks: hooks, making: making, locks: map[string]chan struct{}{},
-	}, nil
+	}
+	if err := g.dropRunRefs(); err != nil {
+		return nil, fmt.Errorf("new gateway: %w", err)
+	}
+	return g, nil
+}
+
+// dropRunRefs removes what earlier runs handed in from every copy: a run hands its commit in just before the gateway
+// pushes it, and its key was made from an earlier secret, so no such ref is pushed or moved again.
+func (g *Copies) dropRunRefs() error {
+	copies, err := filepath.Glob(filepath.Join(g.dir, "*", "*.git"))
+	if err != nil {
+		return err
+	}
+	for _, path := range copies {
+		ctx := context.Background()
+		out, err := g.git(ctx, path, "", "for-each-ref", "--format=delete %(refname)", "refs/runs/")
+		if err != nil {
+			return fmt.Errorf("read the run refs of %s: %s", path, commandoutput.FirstLine(out, err))
+		}
+		if out == "" {
+			continue
+		}
+		cmd := append(append([]string{"-C", path}, g.hardening()...), "update-ref", "--stdin")
+		update := exec.CommandContext(ctx, g.gitPath, cmd...) //nolint:gosec // git with arguments the gateway builds, no shell
+		env, err := g.env(ctx, "")
+		if err != nil {
+			return err
+		}
+		update.Env = env
+		update.Stdin = strings.NewReader(out)
+		if out, err := update.CombinedOutput(); err != nil {
+			return fmt.Errorf("remove the run refs of %s: %s", path, commandoutput.FirstLine(string(out), err))
+		}
+	}
+	return nil
 }
 
 // RunKey is the key that lets run runID hand in commits under refs/runs/<runID>/, sent in RunKeyHeader.
@@ -186,6 +221,7 @@ func (g *Copies) hardening() []string {
 		"-c", "receive.maxInputSize=" + strconv.FormatInt(g.maxPushSize, 10),
 		"-c", "receive.denyDeletes=true",
 		"-c", "receive.advertisePushOptions=false",
+		"-c", "uploadpack.hideRefs=refs/runs",
 		"-c", "http.receivepack=true",
 	}
 }

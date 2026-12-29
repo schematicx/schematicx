@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -34,11 +35,12 @@ func (g *Copies) Push(ctx context.Context, repo string, runID int64, ref, branch
 	if _, err := os.Stat(path); err != nil {
 		return &NotRunCommitError{RunID: runID, Commit: commit}
 	}
-	out, err := g.git(ctx, path, "", "for-each-ref", "--format=%(objectname)", RunPlace(runID))
+	out, err := g.git(ctx, path, "", "for-each-ref", "--format=%(objectname) %(refname)", RunPlace(runID))
 	if err != nil {
 		return fmt.Errorf("push %s: read run %d's refs: %s", branch, runID, commandoutput.FirstLine(out, err))
 	}
-	if !lineIn(out, commit) {
+	handed := refsAt(out, commit)
+	if len(handed) == 0 {
 		return &NotRunCommitError{RunID: runID, Commit: commit}
 	}
 	head := "refs/heads/" + branch
@@ -49,6 +51,10 @@ func (g *Copies) Push(ctx context.Context, repo string, runID int64, ref, branch
 	if out, err := g.git(ctx, path, "", "update-ref", head, commit); err != nil {
 		return fmt.Errorf("push %s: move the copy's branch: %s", branch, commandoutput.FirstLine(out, err))
 	}
+	for _, r := range handed {
+		// The push is done, so a ref left behind costs only space, and NewCopies removes it at the next start.
+		_, _ = g.git(ctx, path, "", "update-ref", "-d", r, commit)
+	}
 	return nil
 }
 
@@ -57,6 +63,8 @@ func pushError(ctx context.Context, repo, branch, out string, err error) error {
 	switch {
 	case ctx.Err() != nil:
 		return fmt.Errorf("push %s: %w", branch, ctx.Err())
+	case errors.As(err, new(*keyError)):
+		return reachError(ctx, repo, out, err)
 	case strings.Contains(out, "[rejected]") || strings.Contains(out, "[remote rejected]"):
 		return &factory.PushError{Branch: branch, Output: strings.TrimSpace(out)}
 	case containsAny(out, noAccessSigns), containsAny(out, unreachableSigns):
@@ -66,14 +74,17 @@ func pushError(ctx context.Context, repo, branch, out string, err error) error {
 	}
 }
 
-func lineIn(out, want string) bool {
-	if want == "" {
-		return false
+// refsAt is the refs of for-each-ref's "<object> <ref>" lines in out whose object is commit.
+func refsAt(out, commit string) []string {
+	var refs []string
+	if commit == "" {
+		return nil
 	}
 	for line := range strings.SplitSeq(out, "\n") {
-		if strings.TrimSpace(line) == want {
-			return true
+		object, name, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if ok && object == commit {
+			refs = append(refs, name)
 		}
 	}
-	return false
+	return refs
 }
