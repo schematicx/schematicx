@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FilterRow, type FilterPicker, type FilterSort } from "./FilterRow";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const picker: FilterPicker = { id: "x-status", label: "Status", value: "Open", open: false, onOpen: () => {}, options: [] };
 const sort: FilterSort = { id: "x-sort", label: "Newest", open: false, onOpen: () => {}, options: [] };
@@ -149,5 +152,17 @@ describe("FilterRow", () => {
 
     // Then
     expect(screen.queryByTestId("x-kind-menu")).toBeNull();
+  });
+
+  it("Given a browser without ResizeObserver When a picker is open Then its menu is shown", () => {
+    // Given
+    vi.stubGlobal("ResizeObserver", undefined);
+    const single: FilterPicker = { ...picker, open: true, options: [{ key: "open", label: "Open", checked: true, onChoose: () => {} }] };
+
+    // When
+    render(<FilterRow searchId="x-search" query="" onQuery={() => {}} placeholder="Search" pickers={[single]} />);
+
+    // Then
+    expect(screen.getByTestId("x-status-open")).toBeTruthy();
   });
 });

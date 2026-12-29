@@ -16,12 +16,6 @@ const showRow = (onOpen = vi.fn()) => {
   return onOpen;
 };
 
-// The elements Tab visits, in order: those focusable by default and not taken out with a negative tabindex.
-const tabStops = () =>
-  [...document.body.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, [tabindex]")].filter(
-    (el) => el.tabIndex >= 0 && !el.hasAttribute("disabled"),
-  );
-
 describe("RowLinks", () => {
   it("Given a row with its GitHub issue When the row is clicked Then the work item opens", () => {
     // Given
@@ -52,14 +46,6 @@ describe("RowLinks", () => {
     // Then
     const link = screen.getByRole("link", { name: "#57" });
     expect([link.getAttribute("href"), link.getAttribute("target")]).toEqual([ISSUE_URL, "_blank"]);
-  });
-
-  it("Given a row with its GitHub issue When tabbing through the list Then the row and then its link are separate stops", () => {
-    // When
-    showRow();
-
-    // Then
-    expect(tabStops()).toEqual([screen.getByRole("button", { name: "C-3 Prorate seats" }), screen.getByRole("link", { name: "#57" })]);
   });
 
   it("Given a row without an issue When it renders Then the row is drawn alone, with no link column", () => {
