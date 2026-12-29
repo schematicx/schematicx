@@ -35,8 +35,13 @@ type fixture struct {
 	store  *sqlite.Store
 	engine *engine.Engine
 	clone  string
-	home   string
-	dbPath string
+	// personClone is the clone that path in config.yaml names, which the runner's clone takes its git identity from.
+	personClone string
+	home        string
+	dbPath      string
+	// origin is acme/widgets' stand-in GitHub, a bare repo the gateway reaches as its place on GitHub.
+	origin  string
+	gateway *testGateway
 	// stopJobs stops the runner taking engine's jobs; it does nothing without one or once stopped.
 	stopJobs func()
 }
@@ -51,15 +56,35 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 }
 
 // cloneWithOrigin makes a clone with one commit on main, which a bare origin in t.TempDir() also has as its main.
-func cloneWithOrigin(t *testing.T) string {
+func cloneWithOrigin(t *testing.T) (clone, origin string) {
 	t.Helper()
-	origin := t.TempDir()
+	origin = t.TempDir()
 	gitIn(t, origin, "init", "--quiet", "--bare", "--initial-branch=main")
-	clone := t.TempDir()
+	clone = t.TempDir()
 	gitIn(t, clone, "init", "--quiet", "--initial-branch=main")
 	gitIn(t, clone, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "init")
 	gitIn(t, clone, "remote", "add", "origin", origin)
 	gitIn(t, clone, "push", "--quiet", "-u", "origin", "main")
+	return clone, origin
+}
+
+// runnerClone makes the runner's own clone of repo in work, a git clone of its URL, and gives its folder.
+func runnerClone(t *testing.T, work *runner.Work, repo string) string {
+	t.Helper()
+	clone, ok := work.ClonePath(repo)
+	if !ok {
+		t.Fatalf("no clone path for %s", repo)
+	}
+	var url string
+	for _, c := range work.Clones {
+		if strings.EqualFold(c.Repo, repo) {
+			url = c.URL
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(clone), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, filepath.Dir(clone), "clone", "--quiet", url, clone)
 	return clone
 }
 
@@ -124,7 +149,7 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 	wrap func(*sqlite.Store) engine.Store,
 ) fixture {
 	t.Helper()
-	clone := cloneWithOrigin(t)
+	old, origin := cloneWithOrigin(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -155,9 +180,11 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := func() time.Time { return now }
-	work := localWork(home, logger, clock, runner.Clone{Repo: "Acme/Widgets", Path: clone})
+	gw := newTestGateway(t, home)
+	work := localWork(home, logger, clock, gw.clone("Acme/Widgets", origin, old))
+	clone := runnerClone(t, work, "Acme/Widgets")
 	eng := &engine.Engine{
-		Remote:     localRemote(work),
+		Remote:     gw,
 		Work:       work,
 		Store:      runStore,
 		Definition: definition.Fixed(def),
@@ -166,7 +193,10 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 	}
 	serveMCP(t, s, eng)
 	t.Cleanup(eng.WaitMeasures)
-	return fixture{store: s, engine: eng, clone: clone, home: home, dbPath: dbPath, stopJobs: func() {}}
+	return fixture{
+		store: s, engine: eng, clone: clone, personClone: old, home: home, dbPath: dbPath, origin: origin, gateway: gw,
+		stopJobs: func() {},
+	}
 }
 
 // fakeClaude makes eng's claude a script that runs script, then calls finish with fakeclaude.OKFinishArgs and prints
@@ -266,7 +296,7 @@ func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
 	}
 
 	// Then the worktree folder is gone and the clone has the branch the branch
-	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(f.home, "checkouts", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat worktree: %v, want it gone", err)
 	}
 	gitIn(t, f.clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
@@ -332,7 +362,7 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 
 	// Then claude ran in the worktree, streaming verbose JSON, with the station's tools, model and prompt
 	call := called()
-	if want := filepath.Join(f.home, "worktrees", "G-1"); call.dir != want {
+	if want := filepath.Join(f.home, "checkouts", "G-1"); call.dir != want {
 		t.Errorf("claude ran in %q, want %q", call.dir, want)
 	}
 	if got := flagValue(t, call.args, "--output-format"); got != "stream-json" {
@@ -484,7 +514,7 @@ func TestRunOnce_EndsTheRunFailedWithTheErrorClaudePrintedWhenItExitsNonZero(t *
 	if diff := cmp.Diff(wantEntries, entriesOfKind(t, d, factory.KindFailed)); diff != "" {
 		t.Errorf("failed entries (-want +got):\n%s", diff)
 	}
-	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(f.home, "checkouts", "G-1")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("stat worktree: %v, want it gone", err)
 	}
 }

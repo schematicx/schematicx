@@ -272,7 +272,7 @@ func TestAskPerson_RemovesTheTmpdirOfTheParkedRunAndKeepsItsWorktree(t *testing.
 		t.Fatalf("run = %+v, want waiting", d.Run)
 	}
 	assertGone(t, runTmpdir(t, f))
-	if _, err := os.Stat(filepath.Join(f.home, "worktrees", "G-1")); err != nil {
+	if _, err := os.Stat(filepath.Join(f.home, "checkouts", "G-1")); err != nil {
 		t.Errorf("worktree: %v, want it kept", err)
 	}
 }

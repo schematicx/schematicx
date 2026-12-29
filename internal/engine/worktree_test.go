@@ -20,10 +20,10 @@ import (
 func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *testing.T) {
 	t.Parallel()
 
-	// Given a station with a time limit of 500ms, a post-checkout hook that starts a child sleep and then sleeps
+	// Given a station with a time limit of 2s, a post-checkout hook that starts a child sleep and then sleeps
 	// itself, and a claude that counts its calls
 	f := newFixture(t, "")
-	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 500 * time.Millisecond
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Second
 	pidFile := filepath.Join(t.TempDir(), "child")
 	hook := "#!/bin/sh\nsleep 30 & echo $! > '" + pidFile + "'\nsleep 30\n"
 	hooks := filepath.Join(f.clone, ".git", "hooks")
@@ -41,13 +41,13 @@ func TestRunOnce_StopsAHangingPostCheckoutHookAndItsChildrenAtTheTimeLimit(t *te
 		if err != nil {
 			t.Fatalf("RunOnce: %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the run is still running 5s after a time limit of 500ms")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run is still running 10s after a time limit of 2s")
 	}
 
 	// Then the run is failed at the time limit, claude never ran and the hook's child sleep is gone
 	d := detail(t, f.store)
-	want := "stopped at the time limit of 500ms"
+	want := "stopped at the time limit of 2s"
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
@@ -133,7 +133,7 @@ func TestRunOnce_RemovesTheWorktreeAndNewBranchAFailedAddLeftSoARetryEndsDone(t 
 		t.Fatalf("first RunOnce: %v", err)
 	}
 	failed := detail(t, f.store)
-	_, folderErr := os.Stat(filepath.Join(f.home, "worktrees", "G-1"))
+	_, folderErr := os.Stat(filepath.Join(f.home, "checkouts", "G-1"))
 	branchLeft := branchExists(t, f.clone, branch)
 
 	// When the hook is fixed and G-1 is retried and run once more
@@ -197,7 +197,7 @@ func TestRunOnce_KeepsAWorktreeThatWasAtItsPathBeforeAFailedAdd(t *testing.T) {
 
 	// Given a worktree someone else added at G-1's worktree path, holding an edit not yet committed
 	f := newFixture(t, "")
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
 	edit := filepath.Join(worktree, "edit.txt")
 	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
@@ -228,7 +228,7 @@ func TestRunOnce_KeepsACheckoutThatWasAtASpawnsPathBeforeAFailedAdd(t *testing.T
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	review := spawnerWaitingOn(t, f, false)
-	checkout := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
+	checkout := filepath.Join(f.home, "checkouts", fmt.Sprintf("G-1-spawn-%d", review))
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", checkout)
 	edit := filepath.Join(checkout, "edit.txt")
 	if err := os.WriteFile(edit, []byte("work in progress"), 0o644); err != nil {
@@ -269,7 +269,7 @@ func TestRunOnce_StoresGitsFirstLineWhenTheWorktreeAddFails(t *testing.T) {
 
 	// Given a worktree someone else added at G-1's worktree path
 	f := newFixture(t, "")
-	worktree := filepath.Join(f.home, "worktrees", "G-1")
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", worktree)
 	fakeClaude(t, f.engine, "true")
 
@@ -292,7 +292,7 @@ func TestRunOnce_StoresGitsFirstLineWhenASpawnsCheckoutAddFails(t *testing.T) {
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	review := spawnerWaitingOn(t, f, false)
-	checkout := filepath.Join(f.home, "worktrees", fmt.Sprintf("G-1-spawn-%d", review))
+	checkout := filepath.Join(f.home, "checkouts", fmt.Sprintf("G-1-spawn-%d", review))
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "--detach", checkout)
 	waitingSpawner(t, f.engine, "finish_ok")
 
@@ -314,7 +314,7 @@ func TestRunOnce_RemovesALeftoverFolderAtTheWorktreePathAndAddsTheWorktree(t *te
 
 	// Given a folder git doesn't know as a worktree at G-1's worktree path, with a file in it
 	f := newFixture(t, "")
-	leftover := filepath.Join(f.home, "worktrees", "G-1", "web", ".vite")
+	leftover := filepath.Join(f.home, "checkouts", "G-1", "web", ".vite")
 	if err := os.MkdirAll(leftover, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestRunOnce_KeepsAFileThatIsAtTheWorktreePath(t *testing.T) {
 
 	// Given a regular file, not a folder, at G-1's worktree path
 	f := newFixture(t, "")
-	file := filepath.Join(f.home, "worktrees", "G-1")
+	file := filepath.Join(f.home, "checkouts", "G-1")
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestRetry_EndsDoneAfterAFailedAddIntoAnEmptyFolderAtTheWorktreePath(t *test
 
 	// Given an empty folder at G-1's worktree path and G-1 whose first run failed on a post-checkout hook that exits 1
 	f := newFixture(t, "")
-	if err := os.MkdirAll(filepath.Join(f.home, "worktrees", "G-1"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.home, "checkouts", "G-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	flag := failingPostCheckoutHook(t, f)

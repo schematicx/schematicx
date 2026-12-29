@@ -111,6 +111,15 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 				Head: "abc1234", HeadError: "fatal: bad HEAD",
 			})
 		},
+		"HandOverRequest": func(t *testing.T) {
+			roundTrip(t, runner.HandOverRequest{
+				Repo: "acme/widgets", Ref: "G-1", SpawnRunID: 8, RunID: 7, Branch: "schematicx/G-1-work",
+				Commit: "abc1234", Authorization: "Bearer run-key",
+			})
+		},
+		"HandedOver": func(t *testing.T) {
+			roundTrip(t, runner.HandedOver{Ref: "refs/runs/7/schematicx/G-1-work", Refused: true, Output: "blocked"})
+		},
 		"MeasureRequest": func(t *testing.T) {
 			roundTrip(t, runner.MeasureRequest{Repo: "acme/widgets", Numbers: []int{7, 9}, DefaultBranch: "main"})
 		},

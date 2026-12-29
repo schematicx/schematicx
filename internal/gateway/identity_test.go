@@ -132,7 +132,7 @@ func identityGateway(t *testing.T, standIn *httptest.Server, main github.TokenSo
 	identities map[string]config.Identity, logs io.Writer,
 ) *gateway.Client {
 	t.Helper()
-	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: main}, identities,
+	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: main}, identities, noCopies(t),
 		slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)

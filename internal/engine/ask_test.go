@@ -108,7 +108,7 @@ func TestAskPerson_KeepsTheWorktreeOfTheWaitingRun(t *testing.T) {
 	}
 
 	// Then the worktree is still there with the uncommitted file
-	if data, err := os.ReadFile(filepath.Join(f.home, "worktrees", "G-1", "notes.txt")); err != nil ||
+	if data, err := os.ReadFile(filepath.Join(f.home, "checkouts", "G-1", "notes.txt")); err != nil ||
 		string(data) != "draft\n" {
 		t.Errorf("notes.txt = %q, %v; want the draft kept in the worktree", data, err)
 	}

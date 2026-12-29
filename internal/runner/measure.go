@@ -16,13 +16,29 @@ import (
 // runs also wait on, for long.
 const GitMeasureLimit = 60 * time.Second
 
-// FindBranch is repo's clone's branch of the work item ref that is not a spawn's, or "" when it has none.
+// FindBranch is repo's clone's branch of the work item ref that is not a spawn's, else origin's after a fetch, so a
+// work item open before the runner had its own clone keeps its branch after a title edit, also one pushed since the
+// clone last fetched; "" is none. A failed fetch is its error, as a new name would leave the branch on origin behind.
 func (f *Folders) FindBranch(ctx context.Context, repo, ref string) (string, error) {
-	clone, err := f.configuredClone(repo)
+	clone, err := f.readyClone(ctx, repo)
 	if err != nil {
 		return "", err
 	}
-	return worktree.FindBranch(ctx, clone, ref)
+	if branch, err := worktree.FindBranch(ctx, clone, ref); err != nil || branch != "" {
+		return branch, err
+	}
+	unlock, err := worktree.LockClone(ctx, clone)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if branch, err := worktree.FindBranch(ctx, clone, ref); err != nil || branch != "" {
+		return branch, err
+	}
+	if out, err := f.fetch()(ctx, clone, 0); err != nil {
+		return "", fmt.Errorf("fetch to find the branch of %s: %s", ref, commandoutput.FirstLine(out, err))
+	}
+	return worktree.FindOriginBranch(ctx, clone, ref)
 }
 
 // MeasureRequest asks for the squash commits of a repo's merged PRs.
@@ -65,7 +81,7 @@ type MeasuredPullRequest struct {
 // within GitMeasureLimit, and counts their changed lines one diff at a time. A PR with no squash commit there is left
 // out of the answer.
 func (f *Folders) MeasureMerged(ctx context.Context, req MeasureRequest) (Measured, error) {
-	clone, err := f.configuredClone(req.Repo)
+	clone, err := f.readyClone(ctx, req.Repo)
 	if err != nil {
 		return Measured{}, err
 	}
@@ -181,12 +197,4 @@ func squashSubject(subject string) (title string, number int, ok bool) {
 func commitDiff(ctx context.Context, clone, commit string) (string, error) {
 	return worktree.GitStdout(ctx, clone, GitMeasureLimit, "-c", "core.quotePath=false", "diff", "-w", "-U0", "-M",
 		"--no-color", "--no-ext-diff", "--no-textconv", commit+"^", commit)
-}
-
-func (f *Folders) configuredClone(repo string) (string, error) {
-	clone, ok := f.clone(repo)
-	if !ok {
-		return "", fmt.Errorf("no clone of %s is in the config", repo)
-	}
-	return clone, nil
 }

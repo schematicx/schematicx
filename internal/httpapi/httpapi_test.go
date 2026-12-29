@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
@@ -102,8 +103,20 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
+	// The gateway reaches each repo's place on GitHub at its clone's URL, which the tests set to a local stand-in.
+	gw, err := gateway.NewCopies(gateway.CopiesConfig{Dir: t.TempDir(), URL: func(repo string) string {
+		for _, clone := range work.Clones {
+			if strings.EqualFold(clone.Repo, repo) {
+				return clone.URL
+			}
+		}
+		return ""
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	eng := &engine.Engine{
-		Store: s, Work: work, Remote: runner.RepoRemote{Work: work, Remote: gitremote.Git{}}, Logger: logger, Now: c.now,
+		Store: s, Work: work, Remote: gw, Logger: logger, Now: c.now,
 		Events: events, Listen: listen,
 	}
 	runJobs(t, eng, work)

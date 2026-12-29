@@ -61,3 +61,28 @@ func TestRunOnce_KeepsTheIdentitiesTokenEnvOutOfTheAgentsEnvironment(t *testing.
 		})
 	}
 }
+
+func TestRunOnce_GivesTheAgentNoMainGitHubToken(t *testing.T) {
+	// Given GITHUB_TOKEN and GH_TOKEN set in the engine's environment, and an agent that records its environment
+	t.Setenv("GITHUB_TOKEN", "main-token")
+	t.Setenv("GH_TOKEN", "gh-token")
+	f := newFixture(t, "")
+	out := filepath.Join(t.TempDir(), "env")
+	fakeClaude(t, f.engine, "env > '"+out+"'")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the agent's environment holds neither token
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("claude did not run: %v", err)
+	}
+	for _, token := range []string{"main-token", "gh-token"} {
+		if strings.Contains(string(data), token) {
+			t.Errorf("agent env holds %q", token)
+		}
+	}
+}

@@ -14,14 +14,15 @@ import (
 
 // prepareSpawn adds the checkout of the spawned run req.SpawnRunID in clone. A spawn with a Branch gets that local
 // branch, started at the HEAD of its source's worktree, or at the head of the work item's branch when that worktree is
-// gone; a branch an earlier turn made is checked out as it is. A spawn without one gets that commit detached.
+// gone; a branch an earlier turn made, or one only the clone's copy of origin has, is checked out as it is. A spawn
+// without one gets that commit detached.
 func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequest, log *slog.Logger,
 ) (Prepared, error) {
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
 	var branchExisted bool
 	if req.Branch != "" {
 		var err error
-		if branchExisted, err = worktree.HasBranch(ctx, clone, req.Branch); err != nil {
+		if branchExisted, err = f.lockedSpawnBranch(ctx, clone, req.Branch); err != nil {
 			return Prepared{}, &PrepareError{Step: StepSource, FirstLine: err.Error(), Err: err}
 		}
 	}
@@ -44,6 +45,20 @@ func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequ
 		return Prepared{}, &PrepareError{Step: StepAdd, FirstLine: commandoutput.FirstLine(out, err), Err: err}
 	}
 	return prepared, nil
+}
+
+// lockedSpawnBranch reports whether clone has the spawn's branch, made first from the clone's copy of origin's when it
+// has only that, as for a branch pushed by hand, holding the clone's lock.
+func (f *Folders) lockedSpawnBranch(ctx context.Context, clone, branch string) (bool, error) {
+	unlock, err := worktree.LockClone(ctx, clone)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if out, err := f.originBranch(ctx, clone, branch, false); err != nil {
+		return false, fmt.Errorf("make %s from origin's: %s", branch, commandoutput.FirstLine(out, err))
+	}
+	return worktree.HasBranch(ctx, clone, branch)
 }
 
 // lockedSpawnSource is spawnSource holding the clone's lock, which the source's run holds while removing its worktree.

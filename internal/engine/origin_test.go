@@ -13,12 +13,6 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// originOf is the path of the clone's origin.
-func originOf(t *testing.T, clone string) string {
-	t.Helper()
-	return strings.TrimSpace(gitIn(t, clone, "remote", "get-url", "origin"))
-}
-
 // noteHead is a claude script line that appends its HEAD's commit and branch to the file seen.
 func noteHead(seen string) string {
 	return "echo \"$(git rev-parse HEAD) $(git symbolic-ref --short HEAD)\" >> '" + seen + "'"
@@ -52,7 +46,7 @@ func TestRunOnce_BranchesTheFirstVisitFromOriginsDefaultBranchNotTheClonesHead(t
 	// local commit of its own, and a claude that notes the commit it starts on
 	f := newFixture(t, "")
 	other := t.TempDir()
-	gitIn(t, other, "clone", "--quiet", originOf(t, f.clone), ".")
+	gitIn(t, other, "clone", "--quiet", f.origin, ".")
 	gitIn(t, other, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty", "-m", "pushed")
 	gitIn(t, other, "push", "--quiet", "origin", "main")
 	pushed := strings.TrimSpace(gitIn(t, other, "rev-parse", "HEAD"))
@@ -117,7 +111,7 @@ func TestRunOnce_FailsTheFirstVisitWithGitsReasonAndLeavesNoBranchWhenOriginIsGo
 
 	// Given a clone whose origin is no longer there
 	f := newFixture(t, "")
-	if err := os.RemoveAll(originOf(t, f.clone)); err != nil {
+	if err := os.RemoveAll(f.origin); err != nil {
 		t.Fatal(err)
 	}
 	fakeClaude(t, f.engine, "")
