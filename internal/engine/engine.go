@@ -381,6 +381,9 @@ type Engine struct {
 	// granting is held around giving a run its grant and around ending again grants that did not end, so an end sent
 	// again never lands on the grant of the same run's next turn.
 	granting sync.Mutex
+	// grantLocks serializes, per run, sending its grant again with ending it, so a renewal never brings back a grant
+	// that ended while the gateway could not be told.
+	grantLocks map[int64]*grantLock
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -1574,6 +1577,7 @@ func (r *Engine) holdGrant(grant factory.RunGrant) {
 
 // endGrant ends run runID's grant at the gateway. A failure is logged and the end is sent again by endUnended.
 func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
+	defer r.lockGrant(runID)()
 	r.mu.Lock()
 	delete(r.grants, runID)
 	r.mu.Unlock()
@@ -1619,11 +1623,53 @@ func (r *Engine) renewHeld(ctx context.Context) {
 	r.granting.Lock()
 	defer r.granting.Unlock()
 	r.mu.Lock()
-	grants := slices.Collect(maps.Values(r.grants))
+	ids := slices.Sorted(maps.Keys(r.grants))
 	r.mu.Unlock()
-	for _, grant := range grants {
-		if err := r.remote().RenewRun(ctx, grant); err != nil {
-			r.Logger.Error("renew the run's grant at the gateway", "run", grant.RunID, "err", err)
+	for _, id := range ids {
+		if err := r.renewGrant(ctx, id); err != nil && !errors.Is(err, errNotRunning) {
+			r.Logger.Error("renew the run's grant at the gateway", "run", id, "err", err)
+		}
+	}
+}
+
+// renewGrant renews run runID's grant at the gateway, as it was given at the start of the run's turn, and fails with
+// errNotRunning when the engine keeps no grant of the run. An end of the run waits for it, and it for an end.
+func (r *Engine) renewGrant(ctx context.Context, runID int64) error {
+	defer r.lockGrant(runID)()
+	r.mu.Lock()
+	grant, ok := r.grants[runID]
+	r.mu.Unlock()
+	if !ok {
+		return errNotRunning
+	}
+	return r.remote().RenewRun(ctx, grant)
+}
+
+type grantLock struct {
+	sync.Mutex
+	users int
+}
+
+// lockGrant locks run runID's grant lock and returns its unlock, which drops the lock once nobody waits for it.
+func (r *Engine) lockGrant(runID int64) (unlock func()) {
+	r.mu.Lock()
+	if r.grantLocks == nil {
+		r.grantLocks = map[int64]*grantLock{}
+	}
+	l := r.grantLocks[runID]
+	if l == nil {
+		l = &grantLock{}
+		r.grantLocks[runID] = l
+	}
+	l.users++
+	r.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if l.users--; l.users == 0 {
+			delete(r.grantLocks, runID)
 		}
 	}
 }
@@ -1631,37 +1677,10 @@ func (r *Engine) renewHeld(ctx context.Context) {
 // errNotRunning is a grant not sent again because its run is not running.
 var errNotRunning = errors.New("the run is not running, so its grant is not sent again")
 
-// regrant renews run runID's grant at the gateway, as it was given at the start of the run's turn, and fails with
-// errNotRunning when the run has no grant the engine keeps. The gateway refuses the renewal of a run it saw end; a run
-// that ended while its grant was on the way and that the gateway did not see end is ended there again.
+// regrant renews run runID's grant at the gateway, as renewGrant does. The gateway refuses the renewal of a run it saw
+// end.
 func (r *Engine) regrant(runID int64) func(context.Context) error {
-	return func(ctx context.Context) error {
-		r.mu.Lock()
-		grant, ok := r.grants[runID]
-		r.mu.Unlock()
-		if !ok {
-			return errNotRunning
-		}
-		if err := r.remote().RenewRun(ctx, grant); err != nil {
-			return err
-		}
-		if !r.holdsGrant(runID) {
-			if err := r.remote().EndRun(context.WithoutCancel(ctx), runID); err != nil {
-				r.noteUnended(runID)
-				return fmt.Errorf("end run %d's grant again: %w", runID, err)
-			}
-			return errNotRunning
-		}
-		return nil
-	}
-}
-
-// holdsGrant reports whether the engine keeps run runID's grant, as it does while the run runs.
-func (r *Engine) holdsGrant(runID int64) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	_, ok := r.grants[runID]
-	return ok
+	return func(ctx context.Context) error { return r.renewGrant(ctx, runID) }
 }
 
 // addRunWorktree checks the work item w's branch out at its worktree in its repo's clone under runCtx, making the

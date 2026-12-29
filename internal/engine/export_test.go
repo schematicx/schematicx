@@ -42,6 +42,9 @@ func (r *Engine) HoldGrant(grant factory.RunGrant) { r.holdGrant(grant) }
 // Regrant sends run runID's held grant to the gateway again.
 func (r *Engine) Regrant(ctx context.Context, runID int64) error { return r.regrant(runID)(ctx) }
 
+// RenewHeld renews the grant of each run going on, as each pass does.
+func (r *Engine) RenewHeld(ctx context.Context) { r.renewHeld(ctx) }
+
 // EndGrant ends run runID's grant as the end of its run's turn does.
 func (r *Engine) EndGrant(ctx context.Context, runID int64) {
 	r.endGrant(ctx, runID, slog.New(slog.DiscardHandler))
