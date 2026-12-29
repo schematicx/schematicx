@@ -128,6 +128,32 @@ func TestHTTP_HidesTheTokenInTheNestedFieldNamesOfAToolAnswer(t *testing.T) {
 	}
 }
 
+func TestHTTP_HidesAnAllDigitTokenInANumberOfAToolsInputSchemaAndKeepsOtherNumbers(t *testing.T) {
+	// Given a server whose all-digit token is a number default in a tool's input schema, next to another large number
+	const token = "839274615023"
+	const other = "123456789012345678901234567890"
+	server := startHTTPServer(t, &httpServer{token: token, listTools: func(string) []map[string]any {
+		return []map[string]any{{"name": "num", "inputSchema": json.RawMessage(
+			`{"type":"object","properties":{"id":{"type":"integer","default":` + token +
+				`},"n":{"type":"integer","default":` + other + `}}}`)}}
+	}}, mcpclient.AllTools)
+	server.TokenEnv = ""
+	server.Access = fixedAccess(token)
+	client := connect(t, discard(), server)
+
+	// When getting the tools
+	tools, err := client.Tools(t.Context())
+	if err != nil {
+		t.Fatalf("tools: %v", err)
+	}
+
+	// Then the schema's bytes do not hold the token, and the other number is kept as written
+	if len(tools) != 1 || strings.Contains(string(tools[0].InputSchema), token) ||
+		!strings.Contains(string(tools[0].InputSchema), `"default":`+other) {
+		t.Errorf("tools = %+v, want one whose schema lacks the token and keeps %s", tools, other)
+	}
+}
+
 func TestHTTP_HidesTheTokenInADuplicateMemberOfAToolsInputSchema(t *testing.T) {
 	// Given a server that lists a tool whose input schema has the token in the first of two description members
 	const token = "tok-in-a-duplicate"

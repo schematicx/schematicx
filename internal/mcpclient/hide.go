@@ -106,7 +106,7 @@ func hideInResult(result Result, values []string) Result {
 	return result
 }
 
-// hideInJSON is raw decoded, with values hidden in its strings and object keys, and encoded again even when none held
+// hideInJSON is raw decoded, with values hidden in its strings, numbers and object keys, and encoded again even when none held
 // one: raw itself may hold a value in a duplicate member that decoding drops. With blocks,
 // each object in a top-level array keeps its MCP field names, and its type when it is one of contentTypes.
 func hideInJSON(raw json.RawMessage, values []string, blocks bool) json.RawMessage {
@@ -153,11 +153,16 @@ type hider struct {
 	values []string
 }
 
-// hide is v with values hidden in each of its strings and object keys, changing v's arrays in place.
+// hide is v with values hidden in each of its strings, numbers and object keys, changing v's arrays in place. A number
+// that holds a value becomes the string Hidden, as no number can stand for it.
 func (h *hider) hide(v any) any {
 	switch v := v.(type) {
 	case string:
 		return h.hideString(v)
+	case json.Number:
+		if h.hideString(v.String()) != v.String() {
+			return Hidden
+		}
 	case []any:
 		for i, item := range v {
 			v[i] = h.hide(item)

@@ -149,17 +149,16 @@ func (s *SignIn) Exchange(ctx context.Context, code string) (Access, error) {
 	})
 }
 
-// refusalError is a token endpoint's answer other than 200. coded is whether it had an error code at all, also one of
-// a form code leaves out.
+// refusalError is a token endpoint's answer other than 200. code is its OAuth error code as the server sent it, which
+// only a code of the plain form may show in Error, as the server chooses it.
 type refusalError struct {
 	what   string
 	status int
 	code   string
-	coded  bool
 }
 
 func (e *refusalError) Error() string {
-	if e.code == "" {
+	if !errorCode.MatchString(e.code) {
 		return fmt.Sprintf("the token endpoint refused %s with status %d", e.what, e.status)
 	}
 	return fmt.Sprintf("the token endpoint refused %s with status %d (%s)", e.what, e.status, e.code)
@@ -173,7 +172,7 @@ func (e *refusalError) grantRefused() bool {
 		case "invalid_grant", "invalid_client", "unauthorized_client":
 			return true
 		case "":
-			return e.status == http.StatusUnauthorized && !e.coded
+			return e.status == http.StatusUnauthorized
 		}
 	}
 	return false
@@ -205,9 +204,7 @@ func requestAccess(ctx context.Context, httpClient *http.Client, form url.Values
 		return Access{}, errors.New("the token endpoint's answer could not be read")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Access{}, &refusalError{
-			what: what, status: resp.StatusCode, code: oauthError(body), coded: hasOAuthError(body),
-		}
+		return Access{}, &refusalError{what: what, status: resp.StatusCode, code: rawOAuthError(body)}
 	}
 	var answer struct {
 		AccessToken  string `json:"access_token"`
@@ -244,21 +241,21 @@ func oauthErrorCode(body []byte) string {
 // oauthError is the OAuth error code of a refusal, and "" when there is none of the plain form; the rest of the body is
 // never quoted, as the server chooses it.
 func oauthError(body []byte) string {
+	if code := rawOAuthError(body); errorCode.MatchString(code) {
+		return code
+	}
+	return ""
+}
+
+// rawOAuthError is the OAuth error code of a refusal as the server sent it, of any form, and "" when there is none.
+func rawOAuthError(body []byte) string {
 	var refusal struct {
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(body, &refusal) != nil || !errorCode.MatchString(refusal.Error) {
+	if json.Unmarshal(body, &refusal) != nil {
 		return ""
 	}
 	return refusal.Error
-}
-
-// hasOAuthError reports whether a refusal's body has an OAuth error code, of any form.
-func hasOAuthError(body []byte) bool {
-	var refusal struct {
-		Error string `json:"error"`
-	}
-	return json.Unmarshal(body, &refusal) == nil && refusal.Error != ""
 }
 
 // resourceMetadata is a server's protected resource metadata (RFC 9728).

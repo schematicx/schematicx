@@ -376,7 +376,8 @@ servers' access.
   are left as they are. Every bearer token sent to a server reached by URL, whatever its length, also one renewed during
   the call, is hidden too, in the answer and in what the server said in an error. A tool list keeps the access
   variables' values, but has every bearer token hidden in each tool's name, description and input schema, its keys
-  included, and the schema is sent on as decoded, so a duplicate member cannot keep one; a tool whose name held one
+  included; a number that holds one becomes the string `[hidden]`. The schema is sent on as decoded, so a duplicate
+  member cannot keep one; a tool whose name held one
   cannot be called by its real name. Any other form, such as `\u0026` for `&`, base64 or a value split in two, is not
   hidden.
 - **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
