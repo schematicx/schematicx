@@ -499,7 +499,10 @@ gets a `sign_in_needed` event entry naming the server, and the work item's ticke
 to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects to that server alone,
 with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the queued run starts by
 itself; a sign-in to another server leaves it waiting. A spawned run is held the same way, and its queued spawns with
-it; its spawner keeps waiting and collects it once it ends. When the access ends during a run and cannot be renewed,
+it; its spawner keeps waiting and collects it once it ends. A work item waits for one server at a time: a second agent
+of it that needs another server while it waits is queued again with its own `sign_in_needed` entry, but the wait, and
+the one comment, stay the first server's; once that wait ends, the second agent starts again and, when it still needs
+its server, is held for it, with a comment then. When the access ends during a run and cannot be renewed,
 the agent's call of the server's tool answers an error naming `schematicx mcp connect <server>` and telling it to end
 its turn, and the run is held as above: once signed in, the run, main-line or spawned, resumes its agent's session in
 the worktree it left. A turn held before its agent starts keeps what it was resuming with, such as the person's reply

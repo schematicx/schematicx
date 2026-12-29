@@ -838,3 +838,131 @@ func TestPushBranch_GivesTheRunnersGitAndThePrePushHookNoAccessHeldForASignIn(t 
 		t.Errorf("the hook saw the access: %s", data)
 	}
 }
+
+// meetingConnector is next, whose first two connections to any server each wait until both are asked for, so two
+// agents find their servers need a sign-in at the same time.
+type meetingConnector struct {
+	next  engine.ToolServers
+	mu    sync.Mutex
+	asked int
+	met   chan struct{}
+}
+
+func (c *meetingConnector) Connect(ctx context.Context, servers []mcpclient.Server) (engine.ToolClient, error) {
+	c.mu.Lock()
+	c.asked++
+	if c.asked == 2 {
+		close(c.met)
+	}
+	c.mu.Unlock()
+	select {
+	case <-c.met:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return c.next.Connect(ctx, servers)
+}
+
+func TestCheckWaits_HoldsTheWorkItemForOneSignInAtATimeWhenTwoAgentsNeedDifferentServers(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build, whose agent spawns a review that calls sentry__describe_services and a check that calls
+	// linear__describe_services, neither server with stored access, and waits for both
+	f := newSignInFixture(t)
+	withSpawns(t, f.fixture)
+	stations := &f.engine.Definition.Current().Factories[0].Stations
+	(*stations)[0].Spawns = []string{"review", "check"}
+	(*stations)[1].Tools = append((*stations)[1].Tools, factory.Tool{Name: "sentry/describe_services"})
+	check := (*stations)[1]
+	check.Name, check.Prompt = "check", "At station check."
+	check.Tools = []factory.Tool{{Name: "linear/describe_services"}}
+	*stations = append(*stations, check)
+	linear := httptest.NewServer(&signInServer{record: t.TempDir()})
+	t.Cleanup(linear.Close)
+	f.engine.MCPServers()["linear"] = config.MCPServer{URL: linear.URL}
+	f.engine.ToolServers = &meetingConnector{next: f.engine.ToolServers, met: make(chan struct{})}
+	out := t.TempDir()
+	fakeClaudeStream(t, f.engine, "success.jsonl", `case "$prompt" in
+*'<spawn_message>'*'Check the label.'*)
+tool sentry__describe_services '{}' '`+out+`/sentry'
+finish '`+approvedArgs+`' ;;
+*'<spawn_message>'*)
+tool linear__describe_services '{}' '`+out+`/linear'
+finish '`+approvedArgs+`' ;;
+*)
+if [ -z "$resume" ]; then
+tool spawn '`+labelSpawnArgs+`'
+tool spawn '{"station":"check","title":"Check the links","message":"Check the links."}'
+tool wait '{}'
+else
+printf '%s' "$prompt" >> '`+out+`/collected'
+finish_ok
+fi ;;
+esac`)
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then G-1 waits for one of the two servers, the ticket has one comment for it, and neither spawned agent ran
+	first := signInWaits(t, f.store)
+	if len(first) != 1 {
+		t.Fatalf("sign-in waits = %q, want one", first)
+	}
+	firstServer, secondServer := strings.TrimPrefix(first[0], "G-1 "), "linear"
+	if firstServer == "linear" {
+		secondServer = "sentry"
+	}
+	comments := f.tracker.Comments(f.key)
+	if len(comments) != 1 || !strings.Contains(comments[0], "schematicx mcp connect "+firstServer) {
+		t.Errorf("ticket comments = %q, want one naming schematicx mcp connect %s", comments, firstServer)
+	}
+	for _, server := range []string{"sentry", "linear"} {
+		if _, err := os.Stat(filepath.Join(out, server)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("answer of %s: %v, want its agent not run", server, err)
+		}
+	}
+
+	// When the first server is signed in, and the engine checks its waits and runs once
+	f.access.store(firstServer)
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then the agent of the first server got its answer, G-1 waits for the second server, and the ticket has one comment
+	// more, for it
+	if text, isError := answer(t, filepath.Join(out, firstServer)); text != describeAnswer || isError {
+		t.Errorf("%s answer = %q, error %v, want %q", firstServer, text, isError, describeAnswer)
+	}
+	if diff := cmp.Diff([]string{"G-1 " + secondServer}, signInWaits(t, f.store)); diff != "" {
+		t.Errorf("sign-in waits after the first sign-in (-want +got):\n%s", diff)
+	}
+	comments = f.tracker.Comments(f.key)
+	if len(comments) != 2 || !strings.Contains(comments[1], "schematicx mcp connect "+secondServer) {
+		t.Errorf("ticket comments = %q, want a second naming schematicx mcp connect %s", comments, secondServer)
+	}
+
+	// When the second server is signed in, and the engine checks its waits and runs once
+	f.access.store(secondServer)
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then nothing waits, both spawned agents and build are done, and build collected both approved results once
+	if waits := signInWaits(t, f.store); len(waits) != 0 {
+		t.Errorf("sign-in waits = %q, want none", waits)
+	}
+	if text, isError := answer(t, filepath.Join(out, secondServer)); text != describeAnswer || isError {
+		t.Errorf("%s answer = %q, error %v, want %q", secondServer, text, isError, describeAnswer)
+	}
+	done := map[string]bool{}
+	for _, r := range runsOfG1(t, f.fixture) {
+		if r.Status != factory.RunDone {
+			t.Errorf("run %d at %s is %s, want done", r.ID, r.Station, r.Status)
+		}
+		done[r.Station] = true
+	}
+	if diff := cmp.Diff(map[string]bool{"build": true, "review": true, "check": true}, done); diff != "" {
+		t.Errorf("stations with runs (-want +got):\n%s", diff)
+	}
+	if collected := readNote(t, out, "collected"); strings.Count(collected, "Outcome: approved") != 2 {
+		t.Errorf("build collected %q, want both approved results once", collected)
+	}
+}

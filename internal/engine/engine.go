@@ -183,9 +183,10 @@ type Store interface {
 		eventSeq, endSeq int64, err error)
 	// HoldRunForSignIn queues the running run runID again, to resume its session with resumePrompt when it has one and
 	// resumePrompt is not "", appends event to it and holds its work item, with its queued spawns, until a sign-in to
-	// server, in one change. A run no longer running answers an error and nothing changes.
+	// server, in one change. A work item already waiting keeps its wait, the run stays queued until that wait ends, and
+	// held is false. A run no longer running answers an error and nothing changes.
 	HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server, resumePrompt string, at time.Time) (
-		eventSeq, endSeq int64, err error)
+		eventSeq, endSeq int64, held bool, err error)
 	// ReleaseSignInWait clears the sign-in wait of the work item held by run runID, so its queued run starts, and
 	// appends event to the run, in one change. A work item no longer held by the run answers an error.
 	ReleaseSignInWait(ctx context.Context, runID int64, event factory.Entry) (eventSeq, endSeq int64, err error)

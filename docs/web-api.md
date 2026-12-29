@@ -15,7 +15,7 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
   work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
   (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item held until a sign-in
   to an MCP server (see [engine.md](engine.md)) has `waitingOn: "sign_in"`, `waitingFor: "mcp_sign_in"` and
-  `waitingServer`, the server's name in `config.yaml`, and no `waitingPr`; the client shows `Waiting for a sign-in to
+  `waitingServer`, the server's name in `config.yaml`, one server at a time, and no `waitingPr`; the client shows `Waiting for a sign-in to
   MCP server <server>: run schematicx mcp connect <server>` in the inbox, the issue list and the status card, and lists
   it under Blocked rather than as a question. `waitingServer` is left out otherwise. A work item held for approval
   whose reviewer the factory asked all of `review_request`'s `tries`, the last at least `every` ago, without the

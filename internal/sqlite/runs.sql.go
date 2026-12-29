@@ -399,7 +399,7 @@ func (q *Queries) HoldWorkItemForRun(ctx context.Context, arg HoldWorkItemForRun
 const holdWorkItemForSignIn = `-- name: HoldWorkItemForSignIn :execrows
 UPDATE work_items SET wait_for = ?1, wait_server = ?2, wait_next = '',
     wait_outcome = '', wait_run_id = ?3, held_at = ?4, review_head = NULL
-WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?3)
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?3) AND wait_for = ''
 `
 
 type HoldWorkItemForSignInParams struct {
