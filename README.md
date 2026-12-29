@@ -29,6 +29,7 @@ Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
 
 Releases come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
 commit a program was built from, or, for a build from source, that it was built from source and its commit.
+[docs/releasing.md](docs/releasing.md) says how a release is made and how to verify a download.
 
 ## Definitions
 
@@ -91,6 +92,8 @@ The tools, the access levels and what each override checks are in [docs/factory-
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
 - [docs/factory-mcp.md](docs/factory-mcp.md): the factory's MCP endpoint, signing in, its tools and what each
   override checks.
+- [docs/releasing.md](docs/releasing.md): picking a version, pushing its tag, what the release workflow does and
+  verifying a download.
 - [docs/providers/](docs/providers/): how to install and sign in to each provider's CLI, and the provider's terms.
 
 ## Licence

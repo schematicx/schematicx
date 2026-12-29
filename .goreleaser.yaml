@@ -1,0 +1,41 @@
+# Builds the release downloads; docs/releasing.md says how a tag becomes a release. The client in web/dist, which
+# web/embed.go embeds, is built before this runs (release.yml downloads it from its web job), so there is no before hook.
+version: 2
+
+project_name: schematicx
+
+builds:
+  - id: schematicx
+    main: ./cmd/schematicx
+    binary: schematicx
+    # modernc.org/sqlite is pure Go, so the binary needs no C toolchain and cross-compiles.
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    # A snapshot has no tag of its own, so it names its snapshot version instead.
+    ldflags:
+      - -s -w -X main.version={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }} -X main.commit={{.FullCommit}}
+
+archives:
+  - id: schematicx
+    ids: [schematicx]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: github-native
+
+release:
+  # A tag with a pre-release part, such as v0.1.0-rc.1, gives a pre-release that is not marked latest.
+  prerelease: auto
+  make_latest: auto
