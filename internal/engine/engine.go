@@ -123,6 +123,9 @@ type Store interface {
 	RecordPullRequestSize(ctx context.Context, size usage.PullRequestSize) error
 	// UnmeasuredPullRequests lists the numbers of the work items' pull requests in repos that have no stored size.
 	UnmeasuredPullRequests(ctx context.Context, repos []string) (map[string][]int, error)
+	// LatestRunOfPullRequest returns the latest run of the work item whose pull request is repo's number, and the
+	// work item's ref, or an error when it has none.
+	LatestRunOfPullRequest(ctx context.Context, repo string, number int) (runID int64, ref string, err error)
 	// Runs returns every run of the work item letter-number, oldest first.
 	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
 	// RunEntries returns the entries of run runID in the order they were added.
@@ -398,6 +401,10 @@ type Engine struct {
 	admit sync.RWMutex
 
 	measures background
+	// measuresStopped is closed by StopMeasures, which ends the measures going on in the background.
+	measuresStopped chan struct{}
+	stopMeasures    sync.Once
+	measuringOnce   sync.Once
 }
 
 // lockRef locks the work item ref's state changes and returns the unlock.
@@ -439,7 +446,7 @@ func (r *Engine) Run(ctx context.Context) {
 	wake := r.wakeChan()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	defer r.measures.Wait()
+	defer r.StopMeasures()
 	var runs sync.WaitGroup
 	defer runs.Wait()
 	logFailure := func(err error) {

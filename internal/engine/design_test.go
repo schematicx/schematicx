@@ -76,10 +76,23 @@ type designRun struct {
 // that calls fetch_design with args, notes what the worktree then holds and calls finish.
 func fetchDesignRun(t *testing.T, body, args string, setup func(*engine.Engine)) designRun {
 	t.Helper()
+	return runFetchDesign(t, fetchDesignFixture(t, body, setup), args)
+}
+
+// fetchDesignFixture is a fixture of G-1 with body at a station that lists fetch_design, with the engine set by setup.
+func fetchDesignFixture(t *testing.T, body string, setup func(*engine.Engine)) fixture {
+	t.Helper()
 	f := newFixtureWithBody(t, "", body)
 	station := &f.engine.Definition.Current().Factories[0].Stations[0]
 	station.Tools = append(station.Tools, factory.Tool{Name: "fetch_design"})
 	setup(f.engine)
+	return f
+}
+
+// runFetchDesign runs f's G-1 with a claude that calls fetch_design with args, notes what the worktree then holds and
+// calls finish.
+func runFetchDesign(t *testing.T, f fixture, args string) designRun {
+	t.Helper()
 	out := t.TempDir()
 	fakeClaude(t, f.engine, `tool fetch_design '`+args+`' '`+out+`/answer'
 git status --porcelain > '`+out+`/status'
@@ -150,6 +163,26 @@ func TestFetchDesign_WritesAFileFromAListedHostWithTheRightHashIntoTheGitIgnored
 	}
 	if got.run == nil || got.run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", got.run)
+	}
+}
+
+func TestFetchDesign_SavesTheFileWhileTheTurnHoldsTheRunnersOnlyPlace(t *testing.T) {
+	t.Parallel()
+
+	// Given an issue naming mock.png on a listed host with its sha256, and a runner of one place
+	server := newDesignHost(t)
+	f := fetchDesignFixture(t, designLine(server.URL+"/files/mock.png", mockPNG)+"\n", serving(server))
+	f.setPlaces(t, 1)
+
+	// When the agent, in the only place, calls fetch_design
+	got := runFetchDesign(t, f, "{}")
+
+	// Then the answer names the file written and design/mock.png holds it
+	if text := got.answer.Content[0].Text; got.answer.IsError || text != "wrote design/mock.png" {
+		t.Errorf("answer = %q (isError %v), want wrote design/mock.png", text, got.answer.IsError)
+	}
+	if diff := cmp.Diff(map[string][]byte{"mock.png": mockPNG}, got.files); diff != "" {
+		t.Errorf("design folder (-want +got):\n%s", diff)
 	}
 }
 

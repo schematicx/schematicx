@@ -571,8 +571,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures.
-	defer engine.WaitMeasures()
+	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures, whose actions no
+	// runner answers any more by then.
+	defer engine.StopMeasures()
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
 	refused := make(chan error, 1)

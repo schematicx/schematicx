@@ -38,6 +38,12 @@ func readOnly(kind runner.ActionKind) bool {
 	return false
 }
 
+// usedAfterEnd reports whether an action of kind is asked for a work item whose run may have ended, as measuring a
+// merged PR is, so act takes it for an ended run.
+func usedAfterEnd(kind runner.ActionKind) bool {
+	return kind == runner.ActionMeasureMerged
+}
+
 // actionBoard holds the actions waiting for their answers, by job id, and one queue per work item ref, so a work
 // item's actions are asked one at a time in the order asked. Its zero value is ready.
 type actionBoard struct {
@@ -179,9 +185,10 @@ func (r *Engine) actionLimit() time.Duration {
 }
 
 // act has the runner holding the work item ref's folder carry out req for run runID and answers what it answered,
-// after ref's earlier actions ended. It refuses with errRunEnded once the run has ended. An action not answered by its
-// deadline, ActionLimit after it was asked, is ended; a read-only one is asked once more, and a changing one answers
-// ErrOutcomeUnknown, as it may have been carried out.
+// after ref's earlier actions ended. It refuses with errRunEnded once the run has ended, except for the read-only
+// MeasureMerged, which is asked after a work item's end with its latest run (usedAfterEnd). An action not answered by
+// its deadline, ActionLimit after it was asked, is ended; a read-only one is asked once more, and a changing one
+// answers ErrOutcomeUnknown, as it may have been carried out.
 func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (runner.ActionAnswer,
 	error,
 ) {
@@ -222,7 +229,7 @@ func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runne
 	if err != nil {
 		return runner.ActionAnswer{}, false, err
 	}
-	if ended {
+	if ended && !usedAfterEnd(req.Kind) {
 		return runner.ActionAnswer{}, false, fmt.Errorf("run %d: %w", runID, errRunEnded)
 	}
 	stored := req
