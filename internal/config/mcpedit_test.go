@@ -223,6 +223,57 @@ func TestRemoveMCPServer_KeepsTheCommentsBetweenMCPServersAndItsFirstServer(t *t
 	}
 }
 
+func TestRemoveMCPServer_KeepsTheCommentLinesInsideTheEntry(t *testing.T) {
+	// Given a config.yaml whose server aws holds a comment line under its key
+	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    # All servers must use staging profiles\n"+
+		"    command: [aws-mcp]\n  sentry:\n    url: https://mcp.example.com/sentry\n")
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the comment line stays where it was
+	want := "mcp_servers:\n    # All servers must use staging profiles\n  sentry:\n    url: https://mcp.example.com/sentry\n"
+	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
+func TestRemoveMCPServer_KeepsAnInlineCommentOfTheEntryAsALineOfItsOwn(t *testing.T) {
+	// Given a config.yaml whose server aws has an inline comment and a quoted value holding a #
+	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    command: [aws-mcp, \"--tag=#1\"]  # managed by ops\n"+
+		"  sentry:\n    url: https://mcp.example.com/sentry\n")
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the inline comment stays as a line of its own, and nothing of the quoted value does
+	want := "mcp_servers:\n    # managed by ops\n  sentry:\n    url: https://mcp.example.com/sentry\n"
+	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
+func TestRemoveMCPServer_KeepsNoDataLineOfABlockScalarThatLooksLikeAComment(t *testing.T) {
+	// Given a config.yaml whose server aws has a block scalar with a line starting with #
+	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    command:\n      - aws-mcp\n      - |\n        # not a comment\n"+
+		"  sentry:\n    url: https://mcp.example.com/sentry\n")
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then the whole entry goes
+	want := "mcp_servers:\n  sentry:\n    url: https://mcp.example.com/sentry\n"
+	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
 func TestRemoveMCPServer_LeavesAnEmptyMCPServersThatLoadsWhenTheLastServerGoes(t *testing.T) {
 	// Given a config.yaml whose only server is sentry, followed by another setting
 	head := "repos: []\nmcp_servers:\n"

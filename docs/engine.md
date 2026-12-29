@@ -331,8 +331,10 @@ when a value was given where a name belongs, and of a server that fails only the
 
 The variables are read where the server is used: `mcp add` and `mcp list` connect with the shell's environment, but
 a running engine's runs use the environment `start` was started with. A variable exported after `start`, such as a
-new token, is unknown to that engine, and a run naming the server fails until the engine is restarted with it set.
-After a successful add, `mcp add` says so on stderr, naming the server's variables. A variable that holds a GitHub
+new token, is unknown to that engine until it is restarted with it set. Until then a run naming a server whose
+`token_env` the engine lacks fails, while a program server's `env` variable the engine lacks is left out of the
+program's environment, so the program starts without it and may fall back to a default, such as a default profile.
+After a successful add, `mcp add` says which of the two applies on stderr, naming the server's variables. A variable that holds a GitHub
 token, the main one or an identity's, is refused before any variable is read, without saying whether it is set.
 
 `mcp list` prints each server in name order: how it is reached, its `url` or its program and arguments, never a
@@ -358,8 +360,8 @@ read`, and the reason goes to stderr.
 schematicx mcp remove sentry
 ```
 
-Only the entry's own lines go, its key and what is under it; every comment stays, also one right above it, so a
-comment about the server is left for you to delete. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
+Only the entry's own lines go, its key and what is under it; every comment stays, also one right above it or inside
+it, an inline comment as a line of its own, so a comment about the server is left for you to delete. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
 known.
 

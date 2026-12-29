@@ -161,6 +161,25 @@ func TestMCPAdd_TellsThatTheRunningEngineReadsTheVariablesFromItsOwnEnvironment(
 	}
 }
 
+func TestMCPAdd_TellsThatAProgramStartsWithoutAVariableTheRunningEngineLacks(t *testing.T) {
+	// Given a home and AWS_PROFILE set
+	home, _ := mcpHome(t, mcpHomeConfig)
+	t.Setenv("AWS_PROFILE", "dev")
+
+	// When adding the fake MCP program as aws, given AWS_PROFILE
+	code, _, stderr := runCommand("mcp", "add", "aws", "--home", home, "--env", "AWS_PROFILE", "--",
+		os.Args[0], fakeMCPProgramArg)
+
+	// Then it exits 0, and stderr says the program starts without AWS_PROFILE when the engine lacks it, not that runs fail
+	if code != 0 {
+		t.Fatalf("mcp add = %d, stderr %q; want 0", code, stderr)
+	}
+	if !strings.Contains(stderr, "AWS_PROFILE") || !strings.Contains(stderr, "starts without") ||
+		strings.Contains(stderr, "fails") {
+		t.Errorf("stderr %q, want a note that the program starts without AWS_PROFILE if the engine lacks it", stderr)
+	}
+}
+
 func TestMCPAdd_AddsAProgramServerWithItsEnv(t *testing.T) {
 	// Given a home and AWS_PROFILE set
 	home, configPath := mcpHome(t, mcpHomeConfig)

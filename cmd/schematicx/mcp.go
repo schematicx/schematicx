@@ -119,11 +119,29 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 	for _, tool := range tools {
 		fmt.Fprintln(stdout, tool)
 	}
-	if names := server.AccessEnv(); len(names) > 0 {
-		fmt.Fprintf(stderr, "a running engine reads %s from the environment it was started with; restart it if it "+
-			"was started without them\n", strings.Join(names, ", "))
-	}
+	writeEngineEnvNote(stderr, opts.name, server)
 	return 0
+}
+
+// writeEngineEnvNote tells what a running engine does with the server's variables when it was started without them.
+func writeEngineEnvNote(stderr io.Writer, name string, server config.MCPServer) {
+	var token, env []string
+	for _, v := range server.AccessEnv() {
+		if v == server.TokenEnv {
+			token = append(token, v)
+		} else {
+			env = append(env, v)
+		}
+	}
+	if len(token) > 0 {
+		fmt.Fprintf(stderr, "a running engine reads %s from the environment it was started with; when it was unset "+
+			"then, a run naming %s fails until the engine is restarted with it set\n", strings.Join(token, ", "), name)
+	}
+	if len(env) > 0 {
+		fmt.Fprintf(stderr, "a running engine gives %s's program %s from the environment it was started with; a "+
+			"variable unset then is left out, so the program starts without it until the engine is restarted with it "+
+			"set\n", name, strings.Join(env, ", "))
+	}
 }
 
 // loadHomeConfig loads the config.yaml of the home flagHome or the default names, giving its path.
