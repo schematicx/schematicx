@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/cgi" //nolint:gosec // httpoxy is fixed since Go 1.6.3, which drops the Proxy header
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +49,26 @@ func serveStandIn(t *testing.T, bare, key, down string) string {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL + "/" + filepath.Base(bare)
+}
+
+// losingAccess serves the stand-in at standIn, answering 404 as GitHub does for a key without access while the file
+// lost exists. It answers the repo's URL.
+func losingAccess(t *testing.T, standIn, lost string) string {
+	t.Helper()
+	target, err := url.Parse(standIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: target.Scheme, Host: target.Host})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat(lost); err == nil {
+			http.Error(w, "Repository not found", http.StatusNotFound)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + target.Path
 }
 
 // refsOf is every ref of the git repo at dir with its commit.
@@ -378,5 +400,31 @@ func TestPushBranch_AnswersThatItCanBeTriedAgainNamingTheRepoWhenTheGatewayCanno
 	if !answer.IsError || !strings.Contains(text, "Acme/Widgets") || !strings.Contains(text, "try again") ||
 		strings.Contains(text, "rejected") {
 		t.Errorf("answer = %+v, want an error naming Acme/Widgets that says to try again", answer)
+	}
+}
+
+func TestPushBranch_AnswersThatTheKeyHasNoAccessNamingTheRepoWhenTheGatewayCannotRemakeItsCopy(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and a pre-push hook during which the key loses its access to the repo and the gateway's copy is
+	// deleted, so the gateway answers the hand-over 502
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	lost := filepath.Join(t.TempDir(), "lost")
+	f.gateway.setStandIn("Acme/Widgets", losingAccess(t, serveStandIn(t, f.origin, testGitHubKey, ""), lost))
+	withPrePushHook(t, f, "rm -rf '"+filepath.Join(f.home, "gateway", "Acme", "Widgets.git")+"' && touch '"+lost+"'")
+	out := filepath.Join(t.TempDir(), "answer")
+
+	// When the agent commits and calls push_branch
+	fakeClaudeStream(t, f.engine, "success.jsonl", "if [ ! -e '"+out+"' ]; then\n"+commitScript("/dev/null")+
+		"\ntool push_branch '{}' '"+out+"'\nfi")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the answer says the key has no access to the repo, and not that the push can be tried again
+	answer := readToolAnswer(t, out)
+	text := answer.Content[0].Text
+	if !answer.IsError || !strings.Contains(text, "no access to Acme/Widgets") || strings.Contains(text, "try again") {
+		t.Errorf("answer = %+v, want an error saying the key has no access to Acme/Widgets", answer)
 	}
 }

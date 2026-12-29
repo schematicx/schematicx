@@ -386,6 +386,61 @@ func TestHandOver_RunsAPassingHookOnceAndPutsTheCommitAtTheRunsRef(t *testing.T)
 	}
 }
 
+func TestHandOver_AnswersAFailingHooksWholeOutputAlsoWhenItNamesAGatewayError(t *testing.T) {
+	t.Parallel()
+
+	// Given the repo's pre-push hook, which prints an HTTP 503 line and a reason, and fails
+	s, commit := hookSetup(t, "echo 'The requested URL returned error: 503'\necho 'dependency check failed'\nexit 1")
+
+	// When the run's commit is handed over
+	handed, err := s.f.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: commit, Authorization: "Bearer k",
+	})
+	// Then the answer is refused with both lines of the hook's output, and origin has no ref of the run
+	if err != nil {
+		t.Fatalf("hand over: %v", err)
+	}
+	if !handed.Refused || !strings.Contains(handed.Output, "returned error: 503") ||
+		!strings.Contains(handed.Output, "dependency check failed") {
+		t.Errorf("handed over = %+v, want refused with the hook's two lines", handed)
+	}
+	if refs := gitIn(t, s.origin, []string{"for-each-ref", "refs/runs/"}); refs != "" {
+		t.Errorf("origin's run refs = %q, want none", refs)
+	}
+}
+
+func TestHandOver_TellsThePrePushHookTheCommitOriginsRunRefIsAlreadyAt(t *testing.T) {
+	t.Parallel()
+
+	// Given the repo's pre-push hook, which writes its input down, and the run's first commit handed over and left at
+	// origin's run ref, as after GitHub refused it
+	input := filepath.Join(t.TempDir(), "input")
+	s, first := hookSetup(t, "cat > '"+input+"'")
+	req := runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: first, Authorization: "Bearer k",
+	}
+	if handed, err := s.f.HandOver(t.Context(), req); err != nil || handed.Refused {
+		t.Fatalf("first hand over = %+v, %v", handed, err)
+	}
+	second := gitIn(t, s.f.Path("G-5", 0), append(commitArgs, "the run's second"), []string{"rev-parse", "HEAD"})
+
+	// When the run's second commit is handed over
+	req.Commit = second
+	if handed, err := s.f.HandOver(t.Context(), req); err != nil || handed.Refused {
+		t.Fatalf("second hand over = %+v, %v", handed, err)
+	}
+
+	// Then the hook's input names the first commit as the run ref's present one
+	data, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatalf("read the hook's input: %v", err)
+	}
+	want := second + " " + second + " refs/runs/7/schematicx/G-5-work " + first + "\n"
+	if got := string(data); got != want {
+		t.Errorf("hook input = %q, want %q", got, want)
+	}
+}
+
 // work is the runner's Work on s's home and repo, with ALTAIR_TOKEN hidden.
 func (s oldSetup) work() *runner.Work {
 	return &runner.Work{

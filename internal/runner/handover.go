@@ -46,7 +46,8 @@ func isCommitName(s string) bool {
 // key nor HiddenEnvs in its environment; when it passes, it pushes req's commit from there to its clone's origin as
 // refs/runs/<RunID>/<Branch>, with the key given to that git alone, through its environment, and written nowhere. The
 // push may move the run's own ref to a commit that does not descend from it, as after a rebase. A gateway answering
-// 502 or 503 is a *factory.UnreachableError; any other error is that of a request that could not be tried.
+// 503 is a *factory.UnreachableError and 502 a *factory.NoAccessError; any other error is that of a request that could
+// not be tried.
 func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver, error) {
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
@@ -75,32 +76,79 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		return HandedOver{}, fmt.Errorf("hand over %s: %q is no ref name: %s", req.Ref, ref, strings.TrimSpace(out))
 	}
 	env := agentcli.WithoutEnv(os.Environ(), f.HiddenEnvs...)
-	out, err := f.runPrePush(ctx, dir, req.Commit, ref, keyEnv(env, ""))
-	if err == nil {
-		// The hook ran above, without the key, so the git that holds the key runs none.
-		out, err = gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "push", "--no-verify", "origin",
-			"+"+req.Commit+":"+ref)
-	}
+	refspec := "+" + req.Commit + ":" + ref
+	out, err := gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "-c", "core.abbrev=no", "push", "--dry-run",
+		"--porcelain", "--no-verify", "origin", refspec)
 	if err != nil {
-		if ctx.Err() != nil {
-			return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, context.Cause(ctx))
-		}
+		return pushFailed(ctx, req, out, err)
+	}
+	old, err := previousTip(out, ref)
+	if err != nil {
+		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
+	}
+	out, err = f.runPrePush(ctx, dir, req.Commit, ref, old, keyEnv(env, ""))
+	if err != nil {
 		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
-		}
-		if strings.Contains(out, "returned error: 502") || strings.Contains(out, "returned error: 503") {
-			return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref,
-				&factory.UnreachableError{Repo: req.Repo, Output: commandoutput.FirstLine(out, err)})
+		if ctx.Err() != nil || !errors.As(err, &exitErr) {
+			return HandedOver{}, fmt.Errorf("hand over %s: run the pre-push hook: %w", req.Ref, errors.Join(err,
+				context.Cause(ctx)))
 		}
 		return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
+	}
+	// The hook ran above, without the key, so the git that holds the key runs none.
+	out, err = gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "push", "--no-verify", "origin", refspec)
+	if err != nil {
+		return pushFailed(ctx, req, out, err)
 	}
 	return HandedOver{Ref: ref}, nil
 }
 
+// pushFailed is the answer to a git push to the gateway that failed with out: the gateway's 503 is GitHub not
+// reachable, its 502 a key with no access to the repo, and any other refusal git's output.
+func pushFailed(ctx context.Context, req HandOverRequest, out string, err error) (HandedOver, error) {
+	if ctx.Err() != nil {
+		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, context.Cause(ctx))
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
+	}
+	switch {
+	case strings.Contains(out, "returned error: 503"):
+		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref,
+			&factory.UnreachableError{Repo: req.Repo, Output: commandoutput.FirstLine(out, err)})
+	case strings.Contains(out, "returned error: 502"):
+		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref,
+			&factory.NoAccessError{Repo: req.Repo, Output: commandoutput.FirstLine(out, err)})
+	}
+	return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
+}
+
+// previousTip reads the object name origin's ref is at from a porcelain dry-run push of it with full object names:
+// "" when the ref is new, or when it already is at the commit and so is no update the hook is told of.
+func previousTip(porcelain, ref string) (string, error) {
+	for line := range strings.SplitSeq(porcelain, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 || !strings.HasSuffix(fields[1], ":"+ref) {
+			continue
+		}
+		switch fields[0] {
+		case "*", "=":
+			return "", nil
+		case " ", "+":
+			old, _, ok := strings.Cut(fields[2], "..")
+			if ok && isCommitName(old) {
+				return old, nil
+			}
+		}
+		return "", fmt.Errorf("read origin's %s from %q", ref, line)
+	}
+	return "", fmt.Errorf("read origin's %s: the dry run named no such ref: %s", ref, strings.TrimSpace(porcelain))
+}
+
 // runPrePush runs the pre-push hook in dir, if there is one, with the arguments and input git push gives it for a push
-// of commit to origin's ref, where it is new.
-func (f *Folders) runPrePush(ctx context.Context, dir, commit, ref string, env []string) (string, error) {
+// of commit to origin's ref, which is at old, "" when it is new.
+func (f *Folders) runPrePush(ctx context.Context, dir, commit, ref, old string, env []string) (string, error) {
 	url, err := worktree.Git(ctx, dir, "remote", "get-url", "--push", "origin")
 	if err != nil {
 		return "", fmt.Errorf("read origin's URL: %s", commandoutput.FirstLine(url, err))
@@ -115,7 +163,10 @@ func (f *Folders) runPrePush(ctx context.Context, dir, commit, ref string, env [
 	}
 	defer func() { _ = os.Remove(input.Name()) }()
 	object := strings.TrimSpace(full)
-	_, err = fmt.Fprintf(input, "%s %s %s %s\n", commit, object, ref, strings.Repeat("0", len(object)))
+	if old == "" {
+		old = strings.Repeat("0", len(object))
+	}
+	_, err = fmt.Fprintf(input, "%s %s %s %s\n", commit, object, ref, old)
 	if closeErr := input.Close(); err == nil {
 		err = closeErr
 	}
