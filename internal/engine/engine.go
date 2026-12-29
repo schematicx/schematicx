@@ -207,8 +207,20 @@ type Store interface {
 	Job(ctx context.Context, id int64) (factory.Job, error)
 	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
 	EndJob(ctx context.Context, id int64) error
-	// EndUnendedJobs marks every job that has not ended as ended, taken or not.
+	// EndUnendedJobs marks every job that has not ended as ended, taken or not, turn or action.
 	EndUnendedJobs(ctx context.Context) error
+	// CreateActionJob stores an untaken action of run runID on the work item ref, request being the action's request
+	// as JSON, answered by deadline at the latest.
+	CreateActionJob(ctx context.Context, runID int64, ref string, request []byte, deadline, at time.Time) (int64, error)
+	// TakeActionJob gives holder the oldest untaken action of one of the work items refs, or answers false when there
+	// is none.
+	TakeActionJob(ctx context.Context, holder string, refs []string) (factory.Job, bool, error)
+	// AnswerActionJob stores answer as the answer of the action jobID that holder holds and ends it, in one change; an
+	// action held by another runner, one that has ended or one whose deadline is not after at answers
+	// factory.ErrJobRefused.
+	AnswerActionJob(ctx context.Context, jobID int64, holder string, answer []byte, at time.Time) error
+	// RunEnded reports whether run runID is done or failed.
+	RunEnded(ctx context.Context, runID int64) (bool, error)
 	// ExtendJobLease moves the lease of job jobID to until when holder holds it and it has not ended, and reports
 	// whether it did.
 	ExtendJobLease(ctx context.Context, jobID int64, holder string, until time.Time) (bool, error)
@@ -300,6 +312,8 @@ type Engine struct {
 	Listen string
 	// JobLease is how long a runner holds a job it took or extended; zero means DefaultJobLease.
 	JobLease time.Duration
+	// ActionLimit is how long a runner has to answer an action; zero means DefaultActionLimit.
+	ActionLimit time.Duration
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
 	// DesignHosts are the hosts fetch_design may download from; DesignClient downloads, nil meaning a plain client.
@@ -354,9 +368,12 @@ type Engine struct {
 	wakeOnce sync.Once
 	wake     chan struct{}
 
-	jobs jobBoard
+	jobs    jobBoard
+	actions actionBoard
 	// afterRunsOn, when set, is called in TakeJob between reading the holder's runs and looking for their jobs.
 	afterRunsOn func()
+	// afterActionAsked, when set, is called in act with the work item's ref before it waits for the ref's queue.
+	afterActionAsked func(ref string)
 
 	mu      sync.Mutex
 	working int
@@ -364,6 +381,8 @@ type Engine struct {
 	// runners are the announced runners' places, by holder; placesHeld the place each going run holds, by run.
 	runners    map[string]*runnerPlaces
 	placesHeld map[int64]*heldPlace
+	// refHolders are the runners where a run of each work item ref last took a place, which its actions go to.
+	refHolders map[string]string
 	finishes   map[int64]*finishBox
 	// servers are the MCP servers each running run is connected to, by run ID.
 	servers map[int64]*runServers
@@ -600,7 +619,7 @@ func (r *Engine) startReplied(ctx context.Context, rr factory.RepliedRun, runs *
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	release := r.takePlace(rr.ID)
+	release := r.takePlace(rr.ID, rr.Item.Ref())
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()
@@ -623,7 +642,7 @@ func (r *Engine) startCollecting(ctx context.Context, ws factory.WaitingSpawner,
 	if err != nil {
 		return started, err
 	}
-	release := r.takePlace(ws.ID)
+	release := r.takePlace(ws.ID, ws.Item.Ref())
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()
@@ -642,7 +661,7 @@ func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, r
 	if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
 		return started, err
 	}
-	release := r.takePlace(sp.ID)
+	release := r.takePlace(sp.ID, sp.Item.Ref())
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()
@@ -670,7 +689,7 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, runs *sync.
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	release := r.takePlace(runID)
+	release := r.takePlace(runID, w.Ref())
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()

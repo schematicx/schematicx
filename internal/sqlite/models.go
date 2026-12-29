@@ -52,7 +52,11 @@ type FactoryLayout struct {
 type Job struct {
 	ID         int64
 	RunID      int64
+	Kind       string
+	WorkItem   string
 	Request    string
+	Answer     sql.NullString
+	Deadline   string
 	Holder     string
 	LeaseUntil string
 	LastReport int64

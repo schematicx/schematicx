@@ -132,8 +132,14 @@ func localWork(home string, logger *slog.Logger, now func() time.Time, clones ..
 // its turns to end. It returns once the runner has announced itself.
 func runJobs(t *testing.T, eng *engine.Engine, places int) (stop func()) {
 	t.Helper()
+	return runJobsThrough(t, eng, places, eng)
+}
+
+// runJobsThrough is runJobs with the runner reaching eng through through, which wraps eng.
+func runJobsThrough(t *testing.T, eng *engine.Engine, places int, through runner.Jobs) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
-	jobs := &announcing{Jobs: eng, announced: make(chan struct{})}
+	jobs := &announcing{Jobs: through, announced: make(chan struct{})}
 	local := &runner.Local{
 		Jobs: jobs, Work: workOf(t, eng), Places: places, Logger: eng.Logger, ExtendEvery: eng.JobLease / 3,
 	}

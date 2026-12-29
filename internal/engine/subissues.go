@@ -692,10 +692,17 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refusal, nil
 	}
 	number := keyNumber(sub.Key)
-	merged, err := s.mergedSubtasks(ctx)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
+	read, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionMergedSubtasks, Repo: s.run.Repo, Ref: ref, SpawnRunID: s.spawnRunID(),
+	})
+	if err == nil && read.Failure != "" {
+		err = errors.New(read.Failure)
+	}
 	if err != nil {
 		return refused(mergeSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
+	merged := read.Merged
 	spawn, problem, err := s.ownSpawn(ctx, in.Branch)
 	if err != nil {
 		return refused(problem), err
@@ -718,20 +725,37 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if problem != "" {
 		return refused(problem), nil
 	}
-	ref := factory.Ref(s.run.Letter, s.run.Number)
-	if !s.engine.Work.Exists(ref, s.spawnRunID()) {
+	exists, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionExists, Ref: ref, SpawnRunID: s.spawnRunID(),
+	})
+	if err != nil {
+		return refused(mergeSubissueName + " could not look for the work item's worktree: " +
+			commandoutput.FirstLine(err.Error(), err)), nil
+	}
+	if !exists.Bool {
 		return refused(mergeSubissueName + " needs the work item's worktree, which is not there."), nil
 	}
 	if _, ok := s.engine.repo(s.run.Repo); !ok {
 		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
 	}
-	res, err := s.engine.Work.MergeSpawn(ctx, runner.MergeRequest{
-		Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
-		Number: number, Title: sub.Title,
+	merge, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionMergeSpawn, Merge: runner.MergeRequest{
+			Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
+			Number: number, Title: sub.Title,
+		},
 	})
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return refused(fmt.Sprintf("The merge of %s for #%d was asked for, but its outcome is unknown: it may or may "+
+			"not have been made. Call %s again to see what the work item's branch holds.", spawn.Branch, number,
+			mergeSubissueName)), nil
+	}
+	if err == nil && merge.Failure != "" {
+		err = errors.New(merge.Failure)
+	}
 	if err != nil {
 		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil
 	}
+	res := merge.Merge
 	if res.NothingNew {
 		return refused(fmt.Sprintf("%s holds nothing that is not already on the work item's branch, so #%d is not "+
 			"merged. Spawn implement for it again, or skip it.", spawn.Branch, number)), nil
