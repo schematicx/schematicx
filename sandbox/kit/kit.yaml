@@ -11,16 +11,16 @@ args:
 capabilities:
     - type: com.docker.sandbox/network-policy@1
       config:
-        runtime:
+        # While the install commands run, only the install list counts; afterwards only the runtime list.
+        install:
             allow:
-                # GitHub
+                # Building Schematicx: its source, and Debian, Go and npm packages
                 - github.com:443
                 - api.github.com:443
                 - codeload.github.com:443
                 - raw.githubusercontent.com:443
                 - objects.githubusercontent.com:443
                 - release-assets.githubusercontent.com:443
-                # Building Schematicx: Debian, Go and npm packages
                 - deb.debian.org:80
                 - deb.debian.org:443
                 - security.debian.org:80
@@ -32,6 +32,15 @@ capabilities:
                 - storage.googleapis.com:443
                 - nodejs.org:443
                 - registry.npmjs.org:443
+        runtime:
+            allow:
+                # GitHub
+                - github.com:443
+                - api.github.com:443
+                - codeload.github.com:443
+                - raw.githubusercontent.com:443
+                - objects.githubusercontent.com:443
+                - release-assets.githubusercontent.com:443
                 # Codex: signing in and running
                 - auth.openai.com:443
                 - chatgpt.com:443
@@ -48,7 +57,9 @@ capabilities:
               description: Install the few system packages Schematicx needs
             - command: |
                 set -e
-                command -v node > /dev/null 2>&1 && command -v npm > /dev/null 2>&1 && exit 0
+                if command -v node > /dev/null 2>&1 && command -v npm > /dev/null 2>&1; then
+                  [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ] && exit 0
+                fi
                 case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=x64 ;; esac
                 url=https://nodejs.org/dist/latest-v24.x
                 tmp=$(mktemp -d)
@@ -62,7 +73,7 @@ capabilities:
                 ln -sf /usr/local/node/bin/node /usr/local/node/bin/npm /usr/local/node/bin/npx /usr/local/bin/
                 cd / && rm -rf "$tmp"
               user: "0"
-              description: Install Node.js 24, unless the sandbox has Node
+              description: Install Node.js 24, unless the sandbox has that or a newer one
             - command: |
                 set -e
                 case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac

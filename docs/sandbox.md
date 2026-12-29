@@ -35,7 +35,7 @@ read -rs KEY
 sbx secret set-custom --sandbox schematicx --host api.github.com --host github.com --placeholder github-key --value "$KEY"
 unset KEY
 
-# 3. Open a shell in it, sign in to claude or codex, clone the repository and set up the factory.
+# 3. Open a shell in it, sign in to claude (and codex, optionally), clone the repository and set up the factory.
 sbx exec -it schematicx bash -l
 export GITHUB_TOKEN=github-key
 git clone https://github.com/<owner>/<repo>.git && cd <repo>
