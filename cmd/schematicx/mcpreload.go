@@ -7,12 +7,13 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"syscall"
 
 	"github.com/schematicx/schematicx/internal/config"
 )
 
 // mcpReloader is config.yaml's mcp_servers as the file is now, safe for concurrent use. It loads the file again when
-// its size or modification time changes, and keeps the last good servers when the file does not load.
+// its inode, size or modification time changes, and keeps the last good servers when the file does not load.
 type mcpReloader struct {
 	path   string
 	logger *slog.Logger
@@ -47,13 +48,18 @@ func (r *mcpReloader) keepHidden() {
 	}
 }
 
-// fileStamp is path's size and modification time, or why it has none.
+// fileStamp is path's inode, size and modification time, or why it has none. The inode tells apart a file renamed
+// over path within the modification time's resolution, as every config.yaml edit is.
 func fileStamp(path string) string {
 	info, err := os.Stat(path)
 	if err != nil {
 		return "stat: " + err.Error()
 	}
-	return fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
+	var inode uint64
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		inode = st.Ino
+	}
+	return fmt.Sprintf("%d %d %d", inode, info.Size(), info.ModTime().UnixNano())
 }
 
 // Servers are the servers of config.yaml as it is now, or the last good ones when it does not load. The map is shared

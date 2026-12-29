@@ -64,6 +64,33 @@ func TestMCPReloader_GivesTheServersOfConfigYAMLAsRewrittenSinceTheLastRead(t *t
 	}
 }
 
+func TestMCPReloader_GivesTheServersOfAFileRenamedOverConfigYAMLWithItsSizeAndTime(t *testing.T) {
+	// Given a reloader of a config.yaml naming aws, read once, and a file of the same size and modification time
+	// naming kms instead renamed over it
+	path, r := startedReloader(t, awsOnly, &bytes.Buffer{})
+	r.Servers()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := filepath.Join(filepath.Dir(path), "next.yaml")
+	writeText(t, next, strings.Replace(awsOnly, "aws:", "kms:", 1))
+	if err := os.Chtimes(next, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+
+	// When its servers are read again
+	servers := r.Servers()
+
+	// Then they are the renamed file's
+	if diff := cmp.Diff([]string{"kms"}, mcpNames(servers)); diff != "" {
+		t.Errorf("servers (-want +got):\n%s", diff)
+	}
+}
+
 func TestMCPReloader_KeepsHidingTheVariableOfAServerRemovedSinceItWasRead(t *testing.T) {
 	// Given a reloader of a config.yaml naming aws and sentry, read once, and config.yaml rewritten to name aws alone
 	path, r := startedReloader(t, awsAndSentry, &bytes.Buffer{})
