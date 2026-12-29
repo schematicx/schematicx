@@ -404,8 +404,8 @@ describe("stationMap", () => {
     });
 
     type Run = { line: string; from: string; p: Pt; q: Pt };
-    const runsOf = (map: ReturnType<typeof stationMap>): Run[] =>
-      backward(map).flatMap((a) => {
+    const runsOf = (lines: ReturnType<typeof stationMap>["arrows"]): Run[] =>
+      lines.flatMap((a) => {
         const pts = points(a.d);
         return pts.slice(1).map((q, i) => ({ line: `${a.from}>${a.to}`, from: a.from, p: pts[i]!, q }));
       });
@@ -421,8 +421,8 @@ describe("stationMap", () => {
       }
       return 0;
     };
-    const overlaps = (map: ReturnType<typeof stationMap>) => {
-      const runs = runsOf(map);
+    const overlaps = (map: ReturnType<typeof stationMap>, lines = backward(map)) => {
+      const runs = runsOf(lines);
       return runs.flatMap((r, i) => runs.slice(i + 1).filter((s) => s.line !== r.line && sharedStretch(r, s) > 0).map((s) => `${r.line} lies on ${s.line}`));
     };
     const rowOf = (...names: string[]) => names.map((n) => station(n));
@@ -467,6 +467,22 @@ describe("stationMap", () => {
         expect(pts.at(-1)!.x).toBeLessThan(target.x + CARD_W);
       }
       expect(crossed(map)).toEqual([]);
+    });
+
+    it("Given a row of u1, u2, u3 and u4 with u1, u3 and u4 returning to u2 When laid out Then the three return lines share no stretch", () => {
+      // Given
+      const names = ["a", "b", "c", "u1", "u2", "u3", "u4"];
+      const back: StationEdge[] = ["u1", "u3", "u4"].map((from) => ({ from, to: "u2", outcome: from }));
+      const edges: StationEdge[] = [...chain(["a", "b", "c"]), ...back];
+
+      // When
+      const map = stationMap(rowOf(...names), edges, FINAL);
+
+      // Then
+      expect(namesInRow(map, 1)).toEqual(["u1", "u2", "u3", "u4"]);
+      const lines = map.arrows.filter((a) => a.to === "u2");
+      expect(lines.map((a) => a.from).sort()).toEqual(["u1", "u3", "u4"]);
+      expect(overlaps(map, lines)).toEqual([]);
     });
   });
 

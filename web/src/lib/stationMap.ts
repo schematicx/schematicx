@@ -164,7 +164,7 @@ function backRoute(a: MapCard, b: MapCard, slot: BackSlot): Route {
   return { d: `M${ax},${a.y + CARD_H} L${ax},${lane} L${entry},${lane} L${entry},${b.y + CARD_H}`, labelX: Math.round((ax + entry) / 2), labelY: lane };
 }
 
-// Overlapping runs get lanes of their own; shorter runs lie nearer the cards so longer ones pass outside them.
+// Overlapping runs get lanes of their own, and the shortest run lies nearest the cards.
 function backSlots(lines: { from: MapCard; to: MapCard }[]): Map<string, BackSlot> {
   const entries = new Map<string, number>();
   for (const line of lines) {
@@ -172,9 +172,8 @@ function backSlots(lines: { from: MapCard; to: MapCard }[]): Map<string, BackSlo
     const side = lines.filter((l) => l.to === line.to && l.from.x < l.to.x === fromLeft);
     const gap = (card: MapCard) => Math.abs(card.col - line.to.col);
     const rank = side.filter((l) => gap(l.from) < gap(line.from)).length;
-    const step = spreadStep(Math.ceil(side.length / 2), ENTRY_ROOM);
-    const spread = step * Math.floor(rank / 2);
-    const entry = BACK_ENTRIES[fromLeft ? rank % 2 : 1 - (rank % 2)]! + (fromLeft ? spread : -spread);
+    const spread = spreadStep(side.length, ENTRY_ROOM) * rank;
+    const entry = fromLeft ? BACK_ENTRIES[0]! + spread : BACK_ENTRIES[1]! - spread;
     entries.set(pairKey(line.from.name, line.to.name), Math.round(entry));
   }
   const runs = lines.map((line) => {
