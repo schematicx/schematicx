@@ -499,3 +499,27 @@ func TestReportJob_RefusesALastReportSentAfterTheLeasePassedBeforeItsTimerRan(t 
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
 }
+
+func TestRunOnce_FailsTheRunWithAnUnreadableRequestAsItsReason(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose turn's job is stored with a request that is JSON but not an object
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.createJob = func(ctx context.Context, runID int64, _ []byte, at time.Time) (int64, error) {
+			return fs.Store.CreateJob(ctx, runID, []byte(`["not a request"]`), at)
+		}
+	})
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed saying the turn's request could not be read
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed ||
+		!strings.HasPrefix(d.Run.FailureReason, "Could not read the turn's request: ") {
+		t.Errorf("run = %+v, want failed because the turn's request could not be read", d.Run)
+	}
+}

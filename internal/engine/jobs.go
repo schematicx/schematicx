@@ -276,8 +276,7 @@ func (r *Engine) extendWait() time.Duration {
 
 // TakeJob gives holder the oldest job no runner took of a run holding a place on holder, waiting for one of a turn of
 // this engine until ctx ends: the job's id and its turn's request, or false when ctx ended first. The holder holds the job for the engine's JobLease
-// unless it extends it with ExtendJob. A job no turn waits on any more, as one left from before a restart, is ended
-// instead of given.
+// unless it extends it with ExtendJob. A job no turn waits on any more is ended instead of given.
 func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.TurnRequest, bool, error) {
 	for {
 		// Taken before the runs, so a job added for a run that gets a place after runsOn still wakes this loop.
@@ -312,7 +311,7 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 		}
 		var req runner.TurnRequest
 		if err := json.Unmarshal(job.Request, &req); err != nil {
-			w.end(jobEnd{err: fmt.Errorf("read the turn of job %d: %w", job.ID, err)})
+			w.end(jobEnd{end: runner.TurnEnd{StartFailure: "Could not read the turn's request: " + err.Error()}})
 			if err := r.Store.EndJob(context.WithoutCancel(ctx), job.ID); err != nil {
 				return 0, runner.TurnRequest{}, false, err
 			}

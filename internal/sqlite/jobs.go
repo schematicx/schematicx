@@ -79,17 +79,12 @@ func (s *Store) ExtendJobLease(ctx context.Context, jobID int64, holder string, 
 	return n == 1, nil
 }
 
-// LapsedJobs returns the taken jobs that have not ended and whose lease ended before at, oldest first.
-func (s *Store) LapsedJobs(ctx context.Context, at time.Time) ([]factory.Job, error) {
-	rows, err := New(s.reader).ListLapsedJobs(ctx, formatLease(at))
-	if err != nil {
-		return nil, fmt.Errorf("list lapsed jobs: %w", err)
+// EndUnendedJobs marks every job that has not ended as ended, taken or not.
+func (s *Store) EndUnendedJobs(ctx context.Context) error {
+	if err := New(s.writer).EndUnendedJobs(ctx); err != nil {
+		return fmt.Errorf("end unended jobs: %w", err)
 	}
-	jobs := make([]factory.Job, 0, len(rows))
-	for _, j := range rows {
-		jobs = append(jobs, jobOf(j))
-	}
-	return jobs, nil
+	return nil
 }
 
 // EndJob marks the job id ended, so no runner takes it and no report is stored on it.

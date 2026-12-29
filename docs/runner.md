@@ -39,7 +39,7 @@ extends each job it holds at most every `ExtendEvery` (10 s by default, a third 
 does not lose the job) and stops the turn when an extension is refused. While the turn waits for the job's last report, the
 engine watches the lease; once it has passed without an extension, the job is ended and the run fails with the reason
 `runner <holder> did not extend its job in time`. The holder's later reports and extensions are refused and change
-nothing. `Store.LapsedJobs` lists the taken jobs whose lease has passed. Lease ends are stored to the millisecond.
+nothing. Lease ends are stored to the millisecond.
 
 The runner sends the turn's output back through `Engine.ReportJob` as reports numbered from 1: one for each line's
 outputs, with the session named so far, and a last one carrying the turn's end. Each report is stored in one write: its
@@ -50,5 +50,5 @@ number the job waits for, and the runner sends again from there. A new report fr
 holder, or on a job that has ended, is refused with `factory.ErrJobRefused` and stores nothing. A failing store fails
 the report and the run, and the runner stops the turn.
 
-A turn whose job no runner took when the turn is stopped ends the job untaken and starts no agent. A job no turn waits
-on, as one left from before a restart, is ended when a runner would take it.
+A turn whose job no runner took when the turn is stopped ends the job untaken and starts no agent. `Engine.Recover`
+ends every job left by an earlier process, taken or not, before any runner can take one: no turn waits on it any more.

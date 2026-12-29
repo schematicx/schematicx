@@ -199,6 +199,8 @@ type Store interface {
 	Job(ctx context.Context, id int64) (factory.Job, error)
 	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
 	EndJob(ctx context.Context, id int64) error
+	// EndUnendedJobs marks every job that has not ended as ended, taken or not.
+	EndUnendedJobs(ctx context.Context) error
 	// ExtendJobLease moves the lease of job jobID to until when holder holds it and it has not ended, and reports
 	// whether it did.
 	ExtendJobLease(ctx context.Context, jobID int64, holder string, until time.Time) (bool, error)
@@ -820,13 +822,16 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 	return changed, nil
 }
 
-// Recover ends every run left running by an earlier process as failed with RestartReason and a failed entry saying
-// it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
+// Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
+// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
 // <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run keeps anything there. Waiting
 // runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them from the
 // stored session with a new TMPDIR. Call it before Run or RunOnce: a run they started would be failed too. Its error is
 // only a failing store; a worktree or temporary folder that will not go is logged.
 func (r *Engine) Recover(ctx context.Context) error {
+	if err := r.Store.EndUnendedJobs(ctx); err != nil {
+		return fmt.Errorf("recover jobs: %w", err)
+	}
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("recover running runs: %w", err)

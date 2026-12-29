@@ -701,3 +701,38 @@ func TestRecover_LeavesTheTargetOfAHomeTmpThatIsALink(t *testing.T) {
 		t.Errorf("stat %s: %v, %v, want mode 555 kept", inner, info, err)
 	}
 }
+
+func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running and two jobs of it left by an earlier process, one taken and one untaken
+	f := newFixture(t, "")
+	startRunningRun(t, f)
+	runID := detail(t, f.store).Run.ID
+	for range 2 {
+		if _, err := f.store.CreateJob(t.Context(), runID, []byte(`{}`), now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok, err := f.store.TakeJob(t.Context(), "local", []int64{runID}, now.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("take = %t, %v", ok, err)
+	}
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then both jobs have ended
+	jobs, err := f.store.JobsOfRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ended []bool
+	for _, j := range jobs {
+		ended = append(ended, j.Ended)
+	}
+	if diff := cmp.Diff([]bool{true, true}, ended); diff != "" {
+		t.Errorf("ended (-want +got):\n%s", diff)
+	}
+}

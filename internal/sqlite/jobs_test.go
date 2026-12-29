@@ -233,47 +233,6 @@ func TestExtendJobLease_RefusesAnotherHolderOrAnEndedJobAndLeavesTheJobAsItWas(t
 	}
 }
 
-func TestLapsedJobs_ListsTheTakenJobsWhoseLeasePassed(t *testing.T) {
-	// Given four jobs of a run: one taken until admitted, one taken until a minute later, one taken until admitted
-	// and ended, and one untaken
-	s := openRunStore(t)
-	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []int64
-	for range 4 {
-		id, err := s.CreateJob(t.Context(), runID, []byte(`{}`), admitted)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, id)
-	}
-	for _, until := range []time.Time{admitted, admitted.Add(time.Minute), admitted} {
-		if _, ok, err := s.TakeJob(t.Context(), "local", []int64{runID}, until); err != nil || !ok {
-			t.Fatalf("take = %t, %v", ok, err)
-		}
-	}
-	if err := s.EndJob(t.Context(), ids[2]); err != nil {
-		t.Fatal(err)
-	}
-
-	// When the lapsed jobs are listed half a second after admitted
-	jobs, err := s.LapsedJobs(t.Context(), admitted.Add(500*time.Millisecond))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Then only the first is listed
-	var got []int64
-	for _, j := range jobs {
-		got = append(got, j.ID)
-	}
-	if diff := cmp.Diff(ids[:1], got); diff != "" {
-		t.Errorf("lapsed (-want +got):\n%s", diff)
-	}
-}
-
 func TestTakeJob_TakesTheOldestUntakenJobOnce(t *testing.T) {
 	// Given two jobs of a run, the second created after the first
 	s := openRunStore(t)
