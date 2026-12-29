@@ -108,6 +108,19 @@ describe("issueWorkItems", () => {
     expect([pillOf(row!.workItem), row?.workItem.waitingOn, row?.workItem.waitingPr]).toEqual(["need", "github", 40]);
   });
 
+  it("Given a work item held for a sign-in to an MCP server When adapted Then it needs the person and its line names the command", () => {
+    // Given
+    const items = [wire("4", { status: "needs-input", waitingOn: "sign_in", waitingFor: "mcp_sign_in", waitingServer: "sentry" })];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect([pillOf(row!.workItem), issueReason(row!.workItem)]).toEqual([
+      "need", "Waiting for a sign-in to MCP server sentry: run schematicx mcp connect sentry",
+    ]);
+  });
+
   it("Given a work item held while its PR's checks run When adapted Then nobody is asked and its line names the checks", () => {
     // Given
     const items = [wire("4", { status: "needs-input", waitingOn: "github", waitingFor: "pr_settled", waitingPr: 40 })];

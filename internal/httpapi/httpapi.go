@@ -280,10 +280,12 @@ type workItemWire struct {
 	Status         string `json:"status"`
 	StartedAt      string `json:"startedAt"`
 	ElapsedSeconds *int64 `json:"elapsedSeconds,omitempty"`
-	// WaitingOn, WaitingFor and WaitingPR say what a work item held at its station after its agent finished waits for.
-	WaitingOn  string `json:"waitingOn,omitempty"`
-	WaitingFor string `json:"waitingFor,omitempty"`
-	WaitingPR  int    `json:"waitingPr,omitempty"`
+	// WaitingOn, WaitingFor and WaitingPR say what a work item held at its station after its agent finished waits for;
+	// WaitingServer is the MCP server a work item held for a sign-in waits on.
+	WaitingOn     string `json:"waitingOn,omitempty"`
+	WaitingFor    string `json:"waitingFor,omitempty"`
+	WaitingPR     int    `json:"waitingPr,omitempty"`
+	WaitingServer string `json:"waitingServer,omitempty"`
 	// ReviewerSilent is the reviewer's login while the work item waits for a person because the factory asked the
 	// reviewer its tries without a verdict on the PR's head; absent otherwise.
 	ReviewerSilent string  `json:"reviewerSilent,omitempty"`
@@ -311,6 +313,8 @@ type heldWait struct {
 	For    string
 	PR     int
 	Asking *factory.ReviewAsking
+	// Server is the MCP server an mcp_sign_in hold waits for a sign-in to.
+	Server string
 }
 
 type workItemsResponse struct {
@@ -376,6 +380,7 @@ func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *sq
 	}
 	if wait.For != "" {
 		wire.WaitingOn, wire.WaitingFor, wire.WaitingPR = factory.WaitingOn(wait.For), wait.For, wait.PR
+		wire.WaitingServer = wait.Server
 		if wait.Asking != nil && (wait.For == factory.WaitPersonApproval || wait.For == factory.WaitGitHubApprovals) {
 			wire.ReviewerSilent = wait.Asking.SilentReviewer(now)
 		}
@@ -415,7 +420,9 @@ func (a *api) workItemsSnapshot(ctx context.Context, factoryKey string) (workIte
 		if factoryKey != "" && item.Item.Factory != factoryKey {
 			continue
 		}
-		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking}, item.PR, now)
+		wire := toWorkItemWire(item.Item, item.Run, heldWait{
+			For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking, Server: item.WaitServer,
+		}, item.PR, now)
 		wire.AskingStation, wire.Replied, wire.SpawnStations = item.AskingStation, item.Replied, item.SpawnStations
 		wire.PullRequests = toPullRequestsWire(item.PR)
 		items = append(items, wire)
@@ -565,7 +572,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	wait := heldWait{For: d.WaitFor, Asking: d.ReviewAsking}
+	wait := heldWait{For: d.WaitFor, Asking: d.ReviewAsking, Server: d.WaitServer}
 	if d.PR != nil {
 		wait.PR = d.PR.Number
 	}

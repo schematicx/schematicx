@@ -548,6 +548,35 @@ func TestListWorkItems_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *
 	}
 }
 
+func TestListWorkItems_ShowsAWorkItemHeldForASignInAsWaitingOnTheSignInOfItsServer(t *testing.T) {
+	t.Parallel()
+
+	// Given a session and G-1 whose run at implement is held until a sign-in to the MCP server sentry
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	event := entry(t, factory.KindEvent, factory.EventData{Event: factory.EventSignInNeeded, Server: "sentry"}, start)
+	if _, _, err := f.store.HoldRunForSignIn(t.Context(), runID, event, "sentry", "", start); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+
+	// When getting the work items
+	code, body := getWorkItems(t, f)
+
+	// Then G-1 needs input, waiting on the sign-in to sentry
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+	}
+	items := decodeWorkItems(t, body).Items
+	if len(items) != 1 {
+		t.Fatalf("items = %+v, want G-1", items)
+	}
+	got := items[0]
+	want := [4]string{"needs-input", "sign_in", "mcp_sign_in", "sentry"}
+	if diff := cmp.Diff(want, [4]string{got.Status, got.WaitingOn, got.WaitingFor, got.WaitingServer}); diff != "" {
+		t.Errorf("status, waitingOn, waitingFor, waitingServer (-want +got):\n%s", diff)
+	}
+}
+
 func TestGetWorkItem_ShowsAWorkItemHeldForItsPRAsNeedsInputWaitingOnGitHub(t *testing.T) {
 	t.Parallel()
 

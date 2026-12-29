@@ -98,8 +98,9 @@ export function toPageWorkItem(wire: WorkItemDetailResponse, factory: FactoryWir
   if (wire.openedBy !== undefined) workItem.openedBy = wire.openedBy;
   if (wire.openedAt !== undefined) workItem.openedAt = Date.parse(wire.openedAt);
   if (status === "needs-input") workItem.waitingOn = wire.waitingOn ?? "person";
-  if (wire.waitingFor !== undefined) workItem.waitingFor = wire.waitingFor;
+  if (wire.waitingFor !== undefined && wire.waitingFor !== "mcp_sign_in") workItem.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
+  if (wire.waitingServer !== undefined) workItem.waitingServer = wire.waitingServer;
   if (wire.reviewerSilent !== undefined) workItem.reviewerSilent = wire.reviewerSilent;
   if (wire.askingStation !== undefined) workItem.askingStation = wire.askingStation;
   if (wire.askingAgent !== undefined) workItem.askingAgent = wire.askingAgent;

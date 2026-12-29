@@ -13,7 +13,11 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
   agent finished there or at a wait station, where no agent runs and `agents` has none (see
   [engine.md](engine.md)); like done and failed, it then has no `elapsedSeconds`. A held
   work item also has `waitingOn`, who it waits on (`github`), `waitingFor`, the station's `waits_for` value
-  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item held for approval
+  (`pr_merged`), and `waitingPr`, its PR's number; the three are left out otherwise. A work item held until a sign-in
+  to an MCP server (see [engine.md](engine.md)) has `waitingOn: "sign_in"`, `waitingFor: "mcp_sign_in"` and
+  `waitingServer`, the server's name in `config.yaml`, and no `waitingPr`; the client shows `Waiting for a sign-in to
+  MCP server <server>: run schematicx mcp connect <server>` in the inbox, the issue list and the status card, and lists
+  it under Blocked rather than as a question. `waitingServer` is left out otherwise. A work item held for approval
   whose reviewer the factory asked all of `review_request`'s `tries`, the last at least `every` ago, without the
   reviewer giving an approval or a request for changes on the PR's head since, waits for a person: it has
   `reviewerSilent`, the reviewer's login as `.factory/repo.yaml` names it; the key is left out otherwise. A work item whose latest run
@@ -283,7 +287,7 @@ be reached the stored text is kept and the run still starts. A work item whose l
 Each entry of `run.entries` is a `RunEntryWire` with its `kind`. A codex agent's `report` call is `{ kind: "report", text }`: its progress sentence. A question the agent asked the person is
 `{ kind: "question", text, at }`: what it asked, and when. The run waits after it until the reply, which is
 `{ kind: "reply", text, at }`: what the person replied, and when. A held work item's run, done, gets one more entry when what it
-waited for happens: `{ kind: "event", event: "merged" | "approved" | "changes_requested" | "threads_open" | "conflict" | "replied" | "issue_updated" | "session_not_resumed" | "skipped" | "no_sub_tasks" | "branch_updated" | "settled", pr?, station?, head?, unreported?, at }`: what
+waited for happens: `{ kind: "event", event: "merged" | "approved" | "changes_requested" | "threads_open" | "conflict" | "replied" | "issue_updated" | "session_not_resumed" | "skipped" | "no_sub_tasks" | "branch_updated" | "settled" | "sign_in_needed" | "signed_in", pr?, station?, head?, server?, unreported?, at }`: what
 happened, the PR's number for a PR event, and when the engine saw it. A `replied` event at an agent station is instead
 the first entry of the run that resumes the same agent. A `conflict` event ends a hold of `merge_pr` for an approval
 when the PR has conflicts with its base, and leads back to the merge station. An `issue_updated` event, without a PR, is the entry after
@@ -298,7 +302,11 @@ a run of `merge_pr` that asked GitHub to merge the base into a behind PR's branc
 recorded once GitHub accepted the request, before the new head is seen; the client shows it as "Requested a branch
 update of PR #5 with its base". A `settled` event ends a hold for GitHub to finish with the PR's head, shown as "GitHub
 finished the checks on PR #5"; `unreported: true` says the hold ran out of time before GitHub reported all it waits for (a new head, its merge state,
-checks), shown as "Timed out waiting for GitHub on PR #5".
+checks), shown as "Timed out waiting for GitHub on PR #5". A `sign_in_needed` event, with the MCP `server` it names
+and without a PR, is in a run held until a sign-in to that server, before its agent started or once its access ended
+mid-run; the client shows it as "Waiting for a sign-in to MCP server sentry: run schematicx mcp connect sentry". A
+`signed_in` event ends that hold, shown as "Signed in to MCP server sentry"; the run is then queued to start, or to
+resume its agent's session. A spawned run's events of either kind carry its `agent`.
 
 ## The event stream
 
@@ -310,7 +318,8 @@ sends its `reply` entry, then `status: running` once the run resumes. A work ite
 agent finished sends the `done` entry, then `status: waiting`, and stays open; a stream opened on it sends `waiting`
 after its entries too. When the wait ends it sends the `event` entry, then the `moved` event, or `status: done` at
 `end`. A move into a wait station, where no agent runs, sends `moved` with `number: 0`, then `status: waiting`, and
-stays open. Only `done` and `failed` end the stream.
+stays open. A hold until a sign-in sends the `sign_in_needed` entry, then `status: queued`, the run's stored status;
+its end sends the `signed_in` entry, then `status: queued` again, and the run's `running` once it starts. Only `done` and `failed` end the stream.
 
 A spawned agent's entries and statuses arrive on the same stream, each with `agent: { station, number }` naming it;
 events of the main line have no `agent`. A spawned agent's `done` or `failed` status ends only that agent's run, so the

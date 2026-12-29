@@ -353,6 +353,10 @@ sentry: url https://mcp.sentry.dev/mcp
   stations: no station
 ```
 
+A server at a `url` without `token_env` also has a `sign-in:` line: `signed in` when it answers with its stored
+access, and `needed; run schematicx mcp connect <server>` when it answers that it needs a sign-in, which it does
+without access or when its access cannot be renewed. A server that answers without any access has no such line.
+
 When the definition does not read, the servers are still listed, each with `stations: the definition could not be
 read`, and the reason goes to stderr.
 
@@ -393,9 +397,20 @@ when the sign-in runs out or is interrupted, or when the token endpoint refuses 
 token. Plain `http` is refused for any host but loopback.
 
 The access is kept in `<home>/mcp-access/<server>.json`, readable only by the owner in a folder only the owner opens,
-never in the database, `config.yaml` or a log, and never given to an agent. From the next run on, the engine sends it
-to the server as its bearer token. Running `mcp connect` again replaces it. Access that runs out is not renewed yet:
-sign in again.
+never in the database, `config.yaml` or a log, and never given to an agent. It is bound to the server's `url` at the
+sign-in: when `config.yaml` gives the name another `url`, the access is sent nowhere and the server needs a sign-in
+again, and `mcp remove` deletes it. From the next run on, the engine sends it to the server as its bearer token.
+Running `mcp connect` again replaces it. Access that runs out, or that the server refuses, is renewed with its refresh
+token, also during a run and without the agent noticing; a sign-in is needed only when the token endpoint refuses the
+renewal or there is no refresh token. A token endpoint that cannot be reached, or answers 5xx, fails the call as any
+error does and asks for no sign-in.
+
+`mcp add --url` without `--token-env` keeps a server that answers that it needs a sign-in, without listing its tools,
+and says to run `schematicx mcp connect <server>`. `mcp connect` refuses a server whose metadata names another server
+as its resource, and authorization server metadata whose `issuer` is not the authorization server it was looked up
+for. It asks for the scope the server's 401 names, else every scope its resource metadata lists, and registers a new
+client when `listen` changed since the last sign-in. A sign-in declined in the browser ends `mcp connect` at once with
+exit 1, naming the OAuth error.
 
 A run whose station names a tool of such a server that has no access, or whose access the server refuses and that
 cannot be renewed, neither fails nor ends: before its agent starts, the run is queued again and the work item is held
@@ -403,9 +418,11 @@ at its station, waiting for `mcp_sign_in` to that server. The wait is stored, so
 gets a `sign_in_needed` event entry naming the server, and the work item's ticket one comment: `Waiting for a sign-in
 to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects to that server alone,
 with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the queued run starts by
-itself; a sign-in to another server leaves it waiting. A spawned run is not held: it fails naming the command. When
-the access ends during a run and cannot be renewed, the agent's call of the server's tool answers an error naming
-`schematicx mcp connect <server>`; the station's next run then waits as above.
+itself; a sign-in to another server leaves it waiting. A spawned run is held the same way, and its queued spawns with
+it; its spawner keeps waiting and collects it once it ends. When the access ends during a run and cannot be renewed,
+the agent's call of the server's tool answers an error naming `schematicx mcp connect <server>` and telling it to end
+its turn, and the run is held as above: once signed in, a main-line run resumes its agent's session in the worktree it
+left, and a spawned run starts afresh.
 
 Agents act as whoever signed in: a station's calls of the server can do whatever that account can. Sign in with an
 account of the factory's own, with only the rights its stations need, rather than a person's.

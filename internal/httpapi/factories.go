@@ -120,7 +120,9 @@ func (a *api) factoryMap(w http.ResponseWriter, r *http.Request) {
 		if factory.NormalLetter(item.Item.Letter) != factory.NormalLetter(found.Letter) {
 			continue
 		}
-		wire := toWorkItemWire(item.Item, item.Run, heldWait{For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking}, item.PR, now)
+		wire := toWorkItemWire(item.Item, item.Run, heldWait{
+			For: item.WaitFor, PR: item.WaitPR, Asking: item.ReviewAsking, Server: item.WaitServer,
+		}, item.PR, now)
 		if wire.Status != string(factory.RunDone) {
 			items = append(items, wire)
 		}

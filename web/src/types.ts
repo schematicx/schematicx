@@ -59,10 +59,12 @@ export interface WorkItemWire {
   startedAt: string;
   /** Seconds the current station has run; only for running items. */
   elapsedSeconds?: number;
-  /** Who a work item held at its station waits on; absent unless it is held. */
-  waitingOn?: "github";
-  /** The held station's `waits_for` value. */
-  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals";
+  /** Who a work item held at its station waits on: GitHub, or a sign-in to an MCP server; absent unless it is held. */
+  waitingOn?: "github" | "sign_in";
+  /** The held station's `waits_for` value, or `mcp_sign_in` for a hold until a sign-in. */
+  waitingFor?: "pr_merged" | "person_approval" | "person_reply" | "pr_settled" | "github_approvals" | "mcp_sign_in";
+  /** The MCP server a work item held for a sign-in waits on. */
+  waitingServer?: string;
   /** The number of the PR a held work item waits on. */
   waitingPr?: number;
   /**

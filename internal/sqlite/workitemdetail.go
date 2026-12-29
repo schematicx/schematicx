@@ -24,6 +24,8 @@ type WorkItemDetail struct {
 	PR *PullRequest
 	// WaitFor is what the work item is held at its station for, "" when it is not held.
 	WaitFor string
+	// WaitServer is the MCP server an mcp_sign_in hold waits for a sign-in to, "" for any other.
+	WaitServer string
 	// WaitingOnSpawns is how many spawns of Run it has not collected while it waits on them, else 0.
 	WaitingOnSpawns int
 	// AskingStation and AskingNumber are the station and agent number of a spawned run that waits for the person's reply
@@ -143,7 +145,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
-	detail := WorkItemDetail{Item: w, Seq: row.Seq, WaitFor: row.WaitFor}
+	detail := WorkItemDetail{Item: w, Seq: row.Seq, WaitFor: row.WaitFor, WaitServer: row.WaitServer}
 	if row.PrNumber.Valid {
 		merged, err := q.IsPullRequestMerged(ctx, IsPullRequestMergedParams{Repo: row.Repo, Number: row.PrNumber.Int64})
 		if err != nil {

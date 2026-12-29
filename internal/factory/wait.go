@@ -29,12 +29,14 @@ const WaitPersonReply = "person_reply"
 // usable access, which `schematicx mcp connect` stores. Engine-only, no station's waits_for.
 const WaitMCPSignIn = "mcp_sign_in"
 
-// WaitingOn is who a work item waiting for waitFor waits on, as the web API names it: "github" for a PR wait, "" for a
-// value it does not know.
+// WaitingOn is who a work item waiting for waitFor waits on, as the web API names it: "github" for a PR wait,
+// "sign_in" for a sign-in to an MCP server, "" for a value it does not know.
 func WaitingOn(waitFor string) string {
 	switch waitFor {
 	case WaitPRMerged, WaitPersonApproval, WaitPersonReply, WaitPRSettled, WaitGitHubApprovals:
 		return "github"
+	case WaitMCPSignIn:
+		return "sign_in"
 	}
 	return ""
 }

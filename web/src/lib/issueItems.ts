@@ -113,8 +113,9 @@ function toWorkItem(wire: WorkItemWire, factory: FactoryWire | undefined): WorkI
   if (wire.issue !== 0) workItem.number = wire.issue;
   if (status === "needs-input") workItem.waitingOn = wire.askingStation === undefined ? wire.waitingOn ?? "person" : "person";
   if (status === "needs-input" && wire.askingStation !== undefined) Object.assign(workItem, askingSpawn(wire, wire.askingStation, since));
-  if (wire.waitingFor !== undefined) workItem.waitingFor = wire.waitingFor;
+  if (wire.waitingFor !== undefined && wire.waitingFor !== "mcp_sign_in") workItem.waitingFor = wire.waitingFor;
   if (wire.waitingPr !== undefined) workItem.waitingPr = wire.waitingPr;
+  if (wire.waitingServer !== undefined) workItem.waitingServer = wire.waitingServer;
   if (wire.failReason !== undefined) workItem.failReason = wire.failReason;
   if (wire.spawnStations !== undefined) workItem.waitingOnSpawns = wire.spawnStations;
   if (held) workItem.blockers = wire.blockers ?? [];
