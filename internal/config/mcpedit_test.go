@@ -257,6 +257,23 @@ func TestRemoveMCPServer_KeepsAnInlineCommentOfTheEntryAsALineOfItsOwn(t *testin
 	}
 }
 
+func TestRemoveMCPServer_KeepsBothInlineCommentsOfAFlowListStartingOnTheKeysLine(t *testing.T) {
+	// Given a config.yaml whose server aws has a flow list over two lines with an inline comment on each
+	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    command: [aws-mcp, # use the wrapper\n      --verbose] # managed by ops\n"+
+		"  sentry:\n    url: https://mcp.example.com/sentry\n")
+
+	// When removing aws
+	if err := RemoveMCPServer(path, "aws"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	// Then both comments stay as lines of their own, in their order
+	want := "mcp_servers:\n    # use the wrapper\n    # managed by ops\n  sentry:\n    url: https://mcp.example.com/sentry\n"
+	if diff := cmp.Diff(want, readFile(t, path)); diff != "" {
+		t.Errorf("config.yaml (-want +got):\n%s", diff)
+	}
+}
+
 func TestRemoveMCPServer_KeepsNoDataLineOfABlockScalarThatLooksLikeAComment(t *testing.T) {
 	// Given a config.yaml whose server aws has a block scalar with a line starting with #
 	path := writeConfigFile(t, "mcp_servers:\n  aws:\n    command:\n      - aws-mcp\n      - |\n        # not a comment\n"+

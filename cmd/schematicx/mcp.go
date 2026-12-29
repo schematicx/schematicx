@@ -125,22 +125,14 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 
 // writeEngineEnvNote tells what a running engine does with the server's variables when it was started without them.
 func writeEngineEnvNote(stderr io.Writer, name string, server config.MCPServer) {
-	var token, env []string
-	for _, v := range server.AccessEnv() {
-		if v == server.TokenEnv {
-			token = append(token, v)
-		} else {
-			env = append(env, v)
-		}
-	}
-	if len(token) > 0 {
+	if server.TokenEnv != "" {
 		fmt.Fprintf(stderr, "a running engine reads %s from the environment it was started with; when it was unset "+
-			"then, a run naming %s fails until the engine is restarted with it set\n", strings.Join(token, ", "), name)
+			"then, a run naming %s fails until the engine is restarted with it set\n", server.TokenEnv, name)
 	}
-	if len(env) > 0 {
+	if len(server.Env) > 0 {
 		fmt.Fprintf(stderr, "a running engine gives %s's program %s from the environment it was started with; a "+
 			"variable unset then is left out, so the program starts without it until the engine is restarted with it "+
-			"set\n", name, strings.Join(env, ", "))
+			"set\n", name, strings.Join(server.Env, ", "))
 	}
 }
 

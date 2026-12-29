@@ -180,6 +180,24 @@ func TestMCPAdd_TellsThatAProgramStartsWithoutAVariableTheRunningEngineLacks(t *
 	}
 }
 
+func TestMCPAdd_TellsThatAProgramStartsWithoutAProxyVariableTheRunningEngineLacks(t *testing.T) {
+	// Given a home and HTTPS_PROXY set
+	home, _ := mcpHome(t, mcpHomeConfig)
+	t.Setenv("HTTPS_PROXY", "http://proxy.example.com:3128")
+
+	// When adding the fake MCP program as aws, given only HTTPS_PROXY
+	code, _, stderr := runCommand("mcp", "add", "aws", "--home", home, "--env", "HTTPS_PROXY", "--",
+		os.Args[0], fakeMCPProgramArg)
+
+	// Then it exits 0, and stderr says the program starts without HTTPS_PROXY when the engine lacks it
+	if code != 0 {
+		t.Fatalf("mcp add = %d, stderr %q; want 0", code, stderr)
+	}
+	if !strings.Contains(stderr, "HTTPS_PROXY") || !strings.Contains(stderr, "starts without") {
+		t.Errorf("stderr %q, want a note that the program starts without HTTPS_PROXY if the engine lacks it", stderr)
+	}
+}
+
 func TestMCPAdd_AddsAProgramServerWithItsEnv(t *testing.T) {
 	// Given a home and AWS_PROFILE set
 	home, configPath := mcpHome(t, mcpHomeConfig)

@@ -327,7 +327,7 @@ func nextSibling(root, key *yaml.Node) *yaml.Node {
 // keptComments gives, of the removed lines from line start, the comment lines and each inline comment of the entry as
 // a line of its own at its line's indentation.
 func keptComments(removed []string, start int, comments map[string]bool, key, value *yaml.Node) string {
-	inline := map[int]string{}
+	inline := map[int][]string{}
 	for _, n := range []*yaml.Node{key, value} {
 		lineComments(n, inline)
 	}
@@ -336,20 +336,24 @@ func keptComments(removed []string, start int, comments map[string]bool, key, va
 		switch {
 		case isComment(line, comments):
 			out.WriteString(line)
-		case inline[start+i+1] != "":
+		case len(inline[start+i+1]) > 0:
 			indent := line[:len(line)-len(strings.TrimLeft(line, " "))]
-			out.WriteString(indent + inline[start+i+1] + "\n")
+			for _, c := range inline[start+i+1] {
+				out.WriteString(indent + c + "\n")
+			}
 		}
 	}
 	return out.String()
 }
 
-func lineComments(n *yaml.Node, byLine map[int]string) {
-	if n.LineComment != "" && byLine[n.Line] == "" {
-		byLine[n.Line] = n.LineComment
-	}
+// lineComments adds each inline comment under n to its node's line in source order. A flow collection's comment
+// follows its closing bracket, so it goes after its children's, which can share its first line.
+func lineComments(n *yaml.Node, byLine map[int][]string) {
 	for _, c := range n.Content {
 		lineComments(c, byLine)
+	}
+	if n.LineComment != "" {
+		byLine[n.Line] = append(byLine[n.Line], n.LineComment)
 	}
 }
 
