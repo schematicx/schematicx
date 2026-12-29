@@ -618,7 +618,13 @@ func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, r
 	runs.Go(func() {
 		defer r.Wake()
 		defer r.addWorking(-1)
-		if err := r.runStarted(ctx, sp.ID, sp.Item, agentStart{spawn: &sp}); err != nil {
+		start := agentStart{spawn: &sp}
+		if sp.Resume.Prompt != "" {
+			start.resume = &resumeTurn{
+				session: sp.Resume.Session, prompt: sp.Resume.Prompt, usage: sp.Resume.Usage, inPlace: true,
+			}
+		}
+		if err := r.runStarted(ctx, sp.ID, sp.Item, start); err != nil {
 			failed(err)
 		}
 	})
@@ -945,7 +951,9 @@ func (r *Engine) startRun(ctx context.Context, w factory.WorkItem) (int64, agent
 	switch {
 	case resume.Prompt != "":
 		// In place: a run held mid-run for a sign-in left its worktree; any other's is gone, so it gets a fresh one.
-		return runID, agentStart{resume: &resumeTurn{session: resume.Session, prompt: resume.Prompt, inPlace: true}}, nil
+		return runID, agentStart{resume: &resumeTurn{
+			session: resume.Session, prompt: resume.Prompt, usage: resume.Usage, inPlace: true,
+		}}, nil
 	case returning != nil:
 		var handoff *factory.HandoffData
 		if hasHandoff {
@@ -1037,8 +1045,8 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 			// The run waits for the person's reply; returning frees its working slot.
 			return err
 		}
-		if server := box.signInServer(); server != "" && err == nil {
-			endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, spawnAgent(start.spawn), server)
+		if server, resume := box.signInHold(); server != "" && err == nil {
+			endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, spawnAgent(start.spawn), server, resume)
 			return endErr
 		}
 		if err != nil {
@@ -1233,6 +1241,15 @@ func (r *Engine) storeStationPrompt(ctx context.Context, runID int64, resume *re
 	return nil
 }
 
+// turnPrompt is the prompt start resumes a session with, "" when it starts one afresh: a turn held before its agent
+// starts keeps it, so the reply or spawn results it carries reach the agent after the hold.
+func turnPrompt(start agentStart) string {
+	if start.resume == nil || start.resume.fallback != "" {
+		return ""
+	}
+	return start.resume.prompt
+}
+
 // resumeTurn resumes claude's session with prompt, adding to usage, the tokens the run used so far. inPlace goes on
 // in the worktree the run's earlier turn left, as a waiting run does; else the turn gets a fresh worktree. A fallback
 // other than "" is the prompt of a fresh session the run starts instead when claude cannot resume session.
@@ -1285,7 +1302,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
-	if signIn != "" && box.holdForSignIn(signIn) {
+	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
 		return "", nil, nil
 	}
 	if reason != "" {

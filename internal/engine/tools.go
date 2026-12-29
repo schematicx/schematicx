@@ -233,7 +233,7 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 	}
 	if result, signIn, ok := callServerTool(ctx, s.servers, name, args); ok {
 		if signIn != "" && hasBox {
-			box.holdForSignIn(signIn)
+			box.holdForSignIn(signIn, signedInPrompt(signIn))
 		}
 		return result, nil
 	}

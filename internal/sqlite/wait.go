@@ -291,8 +291,8 @@ func resumeHeldRun(ctx context.Context, q *Queries, runID int64, event factory.E
 }
 
 // QueuedResume returns how the queued run of the work item letter-number resumes its agent's session: its session and
-// resume prompt, a session without a prompt for a codex retry, zero when it starts fresh or there is no queued run, and
-// the note of the retry that queued it.
+// resume prompt, a session without a prompt for a codex retry, zero when it starts fresh or there is no queued run, the
+// tokens it used so far, and the note of the retry that queued it.
 func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (factory.QueuedResume, error) {
 	row, err := New(s.reader).QueuedRunResume(ctx, QueuedRunResumeParams{
 		Letter: factory.NormalLetter(letter), Number: int64(number),
@@ -305,6 +305,10 @@ func (s *Store) QueuedResume(ctx context.Context, letter string, number int) (fa
 	}
 	return factory.QueuedResume{
 		Session: row.SessionID, Prompt: row.ResumePrompt, IssueUpdated: row.IssueUpdated != 0, Note: row.RetryNote,
+		Usage: factory.Usage{
+			InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+			CacheCreationTokens: row.CacheCreationTokens,
+		},
 	}, nil
 }
 

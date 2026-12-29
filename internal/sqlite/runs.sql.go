@@ -1067,7 +1067,9 @@ func (q *Queries) ListLatestRuns(ctx context.Context) ([]Run, error) {
 
 const listQueuedSpawns = `-- name: ListQueuedSpawns :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(runs.parent_run_id AS INTEGER) AS parent_run_id,
-    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server,
+    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, runs.session_id,
+    runs.resume_prompt, runs.input_tokens, runs.output_tokens, runs.cache_read_tokens, runs.cache_creation_tokens,
+    work_items.id, work_items.factory, work_items.letter, work_items.number, work_items.repo, work_items.ticket_id, work_items.title, work_items.body, work_items.station, work_items.created_at, work_items.seq, work_items.branch_made, work_items.pr_number, work_items.pr_url, work_items.wait_for, work_items.wait_next, work_items.wait_outcome, work_items.wait_run_id, work_items.scheduled_by, work_items.ended, work_items.origin_factory, work_items.origin_station, work_items.start_station, work_items.pr_title, work_items.pr_additions, work_items.pr_deletions, work_items.held_at, work_items.review_head, work_items.pr_reviews, work_items.pr_reviews_final, work_items.wait_server,
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
@@ -1078,17 +1080,23 @@ ORDER BY runs.id
 `
 
 type ListQueuedSpawnsRow struct {
-	RunID         int64
-	RunStation    string
-	AgentNumber   int64
-	ParentRunID   int64
-	ParentStation string
-	ParentNumber  int64
-	SpawnTitle    string
-	SpawnMessage  string
-	Depth         int64
-	WorkItem      WorkItem
-	Ticket        string
+	RunID               int64
+	RunStation          string
+	AgentNumber         int64
+	ParentRunID         int64
+	ParentStation       string
+	ParentNumber        int64
+	SpawnTitle          string
+	SpawnMessage        string
+	Depth               int64
+	SessionID           string
+	ResumePrompt        string
+	InputTokens         int64
+	OutputTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+	WorkItem            WorkItem
+	Ticket              string
 }
 
 func (q *Queries) ListQueuedSpawns(ctx context.Context) ([]ListQueuedSpawnsRow, error) {
@@ -1110,6 +1118,12 @@ func (q *Queries) ListQueuedSpawns(ctx context.Context) ([]ListQueuedSpawnsRow, 
 			&i.SpawnTitle,
 			&i.SpawnMessage,
 			&i.Depth,
+			&i.SessionID,
+			&i.ResumePrompt,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheCreationTokens,
 			&i.WorkItem.ID,
 			&i.WorkItem.Factory,
 			&i.WorkItem.Letter,
@@ -1883,7 +1897,8 @@ func (q *Queries) QueueResumeOfRun(ctx context.Context, arg QueueResumeOfRunPara
 }
 
 const queuedRunResume = `-- name: QueuedRunResume :one
-SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note FROM runs
+SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note, runs.input_tokens,
+    runs.output_tokens, runs.cache_read_tokens, runs.cache_creation_tokens FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
 ORDER BY runs.id DESC LIMIT 1
@@ -1895,10 +1910,14 @@ type QueuedRunResumeParams struct {
 }
 
 type QueuedRunResumeRow struct {
-	SessionID    string
-	ResumePrompt string
-	IssueUpdated int64
-	RetryNote    string
+	SessionID           string
+	ResumePrompt        string
+	IssueUpdated        int64
+	RetryNote           string
+	InputTokens         int64
+	OutputTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
 }
 
 func (q *Queries) QueuedRunResume(ctx context.Context, arg QueuedRunResumeParams) (QueuedRunResumeRow, error) {
@@ -1909,6 +1928,10 @@ func (q *Queries) QueuedRunResume(ctx context.Context, arg QueuedRunResumeParams
 		&i.ResumePrompt,
 		&i.IssueUpdated,
 		&i.RetryNote,
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CacheReadTokens,
+		&i.CacheCreationTokens,
 	)
 	return i, err
 }

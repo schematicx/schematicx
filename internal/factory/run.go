@@ -171,6 +171,8 @@ type QueuedResume struct {
 	IssueUpdated bool
 	// Note is the person's note on the Retry that queued the run, "" without one.
 	Note string
+	// Usage is the tokens the run used before it was queued again, which a resumed session adds to.
+	Usage Usage
 }
 
 // EarlierSession is the claude session of a work item's latest done main-line run at a station on an earlier visit, the

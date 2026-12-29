@@ -18,10 +18,10 @@ func signedInPrompt(server string) string {
 
 // holdForSignIn queues run runID of w again and holds w at its station until server has usable access, publishing the
 // sign_in_needed entry and the queued status, as agent's when the run is a spawned one, then comments on w's ticket
-// with the command that signs in. A main-line run whose agent has a session resumes it once signed in; any other run
-// starts afresh. A failing comment is logged, not returned.
+// with the command that signs in. A run whose agent has a session resumes it with resume once signed in, in the
+// worktree it left; any other run starts afresh. A failing comment is logged, not returned.
 func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkItem, agent *AgentRef,
-	server string,
+	server, resume string,
 ) error {
 	at := r.now()
 	entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{
@@ -29,10 +29,6 @@ func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkI
 	}, at)
 	if err != nil {
 		return fmt.Errorf("hold run %d for a sign-in: %w", runID, err)
-	}
-	resume := ""
-	if agent == nil {
-		resume = signedInPrompt(server)
 	}
 	ref := w.Ref()
 	unlock := r.lockRef(ref)

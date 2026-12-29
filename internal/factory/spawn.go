@@ -18,6 +18,9 @@ type QueuedSpawn struct {
 	Title     string
 	Message   string
 	Depth     int
+	// Resume is how a spawned run queued again, held for a sign-in, resumes its session; its Prompt is "" for a run
+	// that starts afresh.
+	Resume QueuedResume
 }
 
 // SpawnTally counts the spawns of every run of one agent: those whose results are not collected yet, and all of them

@@ -60,7 +60,8 @@ func notFound(err error) error {
 	return err
 }
 
-// ListQueuedSpawns returns the queued spawned runs with their work items, oldest first.
+// ListQueuedSpawns returns the queued spawned runs with their work items and, for one queued again to resume its
+// session, that resume, oldest first.
 func (s *Store) ListQueuedSpawns(ctx context.Context) ([]factory.QueuedSpawn, error) {
 	rows, err := New(s.reader).ListQueuedSpawns(ctx)
 	if err != nil {
@@ -78,6 +79,13 @@ func (s *Store) ListQueuedSpawns(ctx context.Context) ([]factory.QueuedSpawn, er
 				RunID: row.ParentRunID, Station: row.ParentStation, Number: int(row.ParentNumber),
 			},
 			Title: row.SpawnTitle, Message: row.SpawnMessage, Depth: int(row.Depth),
+			Resume: factory.QueuedResume{
+				Session: row.SessionID, Prompt: row.ResumePrompt,
+				Usage: factory.Usage{
+					InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+					CacheCreationTokens: row.CacheCreationTokens,
+				},
+			},
 		})
 	}
 	return spawns, nil

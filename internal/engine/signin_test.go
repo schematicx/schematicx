@@ -72,6 +72,12 @@ func (a *storedAccess) store(server string) {
 	a.tokens[server] = signInToken
 }
 
+func (a *storedAccess) forget(server string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.tokens, server)
+}
+
 func (a *storedAccess) token(server string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -414,5 +420,112 @@ esac`)
 	}
 	if collected := readNote(t, out, "collected"); strings.Count(collected, "Outcome: approved") != 1 {
 		t.Errorf("build collected %q, want the approved review once", collected)
+	}
+}
+
+// holdRepliedTurn has G-1's agent, at a station naming a tool of sentry, ask the person while sentry has access and
+// end with claude script when resumed; then the access ends and the person's reply holds the resumed turn for a
+// sign-in before the agent starts. It returns the sign-in waits after the hold.
+func holdRepliedTurn(t *testing.T, f signInFixture, script string) []string {
+	t.Helper()
+	withAskPerson(f.fixture)
+	f.access.store("sentry")
+	resumableClaude(t, f.engine, script)
+	parkG1(t, f.fixture)
+	f.access.forget("sentry")
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Blue.", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	runOnce(t, f.engine)
+	return signInWaits(t, f.store)
+}
+
+func TestCheckWaits_GivesARepliedRunHeldBeforeItsTurnThePersonsReplyOnceSignedIn(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's resumed turn with the person's reply held for a sign-in to sentry before its agent started
+	f := newSignInFixture(t)
+	out := t.TempDir()
+	held := holdRepliedTurn(t, f, `printf '%s' "$prompt" > '`+out+`/resumed'
+finish_ok`)
+
+	// When the access is stored, and the engine checks its waits and runs once
+	f.access.store("sentry")
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then the turn waited for the sign-in, then resumed the session with the person's reply, and the run is done
+	if diff := cmp.Diff([]string{"G-1 sentry"}, held); diff != "" {
+		t.Errorf("sign-in waits before the sign-in (-want +got):\n%s", diff)
+	}
+	if prompt := readNote(t, out, "resumed"); !strings.Contains(prompt, "Blue.") {
+		t.Errorf("resumed prompt = %q, want the reply Blue.", prompt)
+	}
+	wantRun(t, f.fixture, factory.RunDone)
+}
+
+func TestCheckWaits_AddsTheTurnAfterASignInHoldToTheRunsEarlierTokens(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's resumed turn held for a sign-in to sentry before its agent started, after a first turn of 120 input
+	// tokens, and a resumed turn of 120 more
+	f := newSignInFixture(t)
+	holdRepliedTurn(t, f, "finish_ok")
+
+	// When the access is stored, and the engine checks its waits and runs once
+	f.access.store("sentry")
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then the run's input tokens are both turns'
+	if r := wantRun(t, f.fixture, factory.RunDone); r.InputTokens != 2*120 {
+		t.Errorf("run input tokens = %d, want %d", r.InputTokens, 2*120)
+	}
+}
+
+func TestCheckWaits_ResumesASpawnHeldMidRunInItsSessionOnceSignedIn(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build, whose agent spawns a review and waits for it, and the review's call of
+	// sentry__describe_services refused mid-run by a server that no longer takes the stored access
+	f := newSignInFixture(t)
+	withSpawns(t, f.fixture)
+	review := &f.engine.Definition.Current().Factories[0].Stations[1]
+	review.Tools = append(review.Tools, factory.Tool{Name: "sentry/describe_services"})
+	f.access.store("sentry")
+	f.server.mu.Lock()
+	f.server.refuseCalls = true
+	f.server.mu.Unlock()
+	out := t.TempDir()
+	fakeClaudeStream(t, f.engine, "success.jsonl", `case "$prompt" in
+*'<spawn_message>'*)
+tool sentry__describe_services '{}' '`+out+`/describe' ;;
+*'signed in again'*)
+printf '%s' "$resume" > '`+out+`/resumed'
+finish '`+approvedArgs+`' ;;
+*)
+if [ -z "$resume" ]; then
+tool spawn '`+labelSpawnArgs+`'
+tool wait '{}'
+else
+finish_ok
+fi ;;
+esac`)
+	runOnce(t, f.engine)
+
+	// When the server takes the access again, and the engine checks its waits and runs once
+	f.server.mu.Lock()
+	f.server.refuseCalls = false
+	f.server.mu.Unlock()
+	checkWaits(t, f.engine)
+	runOnce(t, f.engine)
+
+	// Then the review resumed its own session and was done
+	if readNote(t, out, "resumed") == "" {
+		t.Errorf("the review was not resumed in its session")
+	}
+	runs := runsOfG1(t, f.fixture)
+	if len(runs) != 2 || runs[1].Station != "review" || runs[1].Status != factory.RunDone {
+		t.Errorf("runs = %+v, want build and a done review", runs)
 	}
 }

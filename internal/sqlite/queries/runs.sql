@@ -303,7 +303,8 @@ WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run
 ORDER BY comment_id;
 
 -- name: QueuedRunResume :one
-SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note FROM runs
+SELECT runs.session_id, runs.resume_prompt, runs.issue_updated, runs.retry_note, runs.input_tokens,
+    runs.output_tokens, runs.cache_read_tokens, runs.cache_creation_tokens FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE work_items.letter = ? AND work_items.number = ? AND runs.status = 'queued' AND runs.parent_run_id IS NULL
 ORDER BY runs.id DESC LIMIT 1;
@@ -337,7 +338,9 @@ RETURNING id;
 
 -- name: ListQueuedSpawns :many
 SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(runs.parent_run_id AS INTEGER) AS parent_run_id,
-    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, sqlc.embed(work_items),
+    runs.parent_station, runs.parent_number, runs.spawn_title, runs.spawn_message, runs.depth, runs.session_id,
+    runs.resume_prompt, runs.input_tokens, runs.output_tokens, runs.cache_read_tokens, runs.cache_creation_tokens,
+    sqlc.embed(work_items),
     CAST(COALESCE((SELECT json_object('tracker', t.tracker, 'key', t.key, 'tracker_id', t.tracker_id, 'url', t.url,
     'title', t.title, 'text', t.text, 'author', t.author, 'created_at', t.created_at, 'state', t.state)
     FROM tickets t WHERE t.id = work_items.ticket_id), '') AS TEXT) AS ticket
