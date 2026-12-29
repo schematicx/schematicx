@@ -455,7 +455,7 @@ func TestRunOnce_ARepliedRunAtARemovedStationDoesNotStopTheOthers(t *testing.T) 
 // start fails while its handoff is written.
 func breakG2sHandoff(t *testing.T, f fixture) {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

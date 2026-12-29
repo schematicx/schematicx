@@ -458,7 +458,7 @@ func TestMeasureUnmeasured_ReportsAPullRequestWhoseDiffFailsAndStoresTheOthers(t
 // setPROf records PR number as the work item's of the given number in SQL.
 func setPROf(t *testing.T, f fixture, workItem, number int) {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -263,7 +263,7 @@ func TestCreateSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) 
 	// Given a plan station and a work item without a ticket
 	gh := newSubIssuesGitHub()
 	f := planFixture(t, gh)
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

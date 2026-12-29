@@ -547,7 +547,7 @@ func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testC
 // holdForApproval sets G-number's PR to item's and holds it at implement for a person's approval from item.heldAt.
 func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

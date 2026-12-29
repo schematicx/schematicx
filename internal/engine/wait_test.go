@@ -92,7 +92,7 @@ func githubClient(t *testing.T, gh http.Handler) *github.Client {
 // setPR records PR number as G-1's in SQL.
 func setPR(t *testing.T, f fixture, number int) {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}
