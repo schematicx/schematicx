@@ -175,18 +175,20 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 }
 
 // approvalsOver reports whether w, a hold for the approvals on GitHub its exit requires, is over: pr conflicts with its
-// base, which no approval, failed read or unknown login hides, every one of them is in, or one requested changes on
-// pr's head. An exit that no longer requires any ends it too, so its agent decides again. Unknown mergeability and a
-// failed read are not over.
+// base, which no approval, failed read or unknown login hides, one requested changes on pr's head, the exit requires
+// answered threads and a trusted reviewer left one open, or every approval is in. An exit that no longer requires any
+// ends it too, so its agent decides again. Unknown mergeability, an unknown token login and a failed read, of the
+// reviews or of the threads, are not over, also with every approval in.
 func (r *Engine) approvalsOver(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
 	// GitHub will not merge a conflicting PR, so no approval can help the hold.
 	if hasConflicts(pr) {
 		return r.event(factory.EventConflict, w), true
 	}
 	var approved []string
+	threadsAnswered := false
 	if _, st, found := r.findStation(w.Item.Factory, w.Item.Station); found {
 		if requires := st.Next.ExitRequires(w.Outcome); requires != nil {
-			approved = requires.Approved
+			approved, threadsAnswered = requires.Approved, requires.ThreadsAnswered
 		}
 	}
 	names := r.githubApprovers(approved)
@@ -194,7 +196,7 @@ func (r *Engine) approvalsOver(ctx context.Context, w factory.Wait, pr github.Pu
 		return r.event(factory.EventApproved, w), true
 	}
 	var trust *github.Trust
-	if slices.Contains(names, factory.PersonApprover) {
+	if threadsAnswered || slices.Contains(names, factory.PersonApprover) {
 		var known bool
 		if trust, known = r.resolvedTrust(ctx, log); !known {
 			return factory.EventData{}, false
@@ -206,10 +208,20 @@ func (r *Engine) approvalsOver(ctx context.Context, w factory.Wait, pr github.Pu
 		return factory.EventData{}, false
 	}
 	missing, changed := r.judgeApprovals(reviews, pr.HeadSHA, names, trust)
-	switch {
-	case len(changed) > 0:
+	if len(changed) > 0 {
 		return r.event(factory.EventChangesRequested, w), true
-	case len(missing) == 0:
+	}
+	if threadsAnswered {
+		open, err := r.threadsOpen(ctx, w, trust)
+		if err != nil {
+			log.Error("check review threads of a waiting work item's PR", "err", err)
+			return factory.EventData{}, false
+		}
+		if open {
+			return r.event(factory.EventThreadsOpen, w), true
+		}
+	}
+	if len(missing) == 0 {
 		return r.event(factory.EventApproved, w), true
 	}
 	return factory.EventData{}, false
