@@ -2,7 +2,7 @@ check: [make, check]
 review: none
 merge: factory
 review_request:
-  comment: "@coderabbitai review"
-  reviewer: coderabbitai[bot]
+  comment: "/agentic_review"
+  reviewer: qodo-code-review[bot]
   every: 1h
-  tries: 6
+  tries: 2
