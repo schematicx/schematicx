@@ -288,7 +288,7 @@ func TestWait_FreesTheSpawnersSlotSoAQueuedSpawnStarts(t *testing.T) {
 	// a review agent that finishes approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
-	f.engine.MaxWorking = 1
+	f.setPlaces(t, 1)
 	starts := waitingSpawner(t, f.engine, reviewByMessage, labelSpawnArgs)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
