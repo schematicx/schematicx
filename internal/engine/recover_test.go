@@ -796,3 +796,25 @@ func TestRecover_EndsTheGrantOfARunningSpawnThatTheGatewayKeptAcrossTheRestart(t
 		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
 	}
 }
+
+func TestRecover_EndsAGrantTheGatewayKeptForARunThatIsNoLongerRunning(t *testing.T) {
+	t.Parallel()
+
+	// Given a run that is not running, whose grant the restarted gateway kept as its end could not be kept before
+	f := newFixture(t, "")
+	const ended = 99
+	grantAcrossRestart(t, f, ended)
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the run's key is refused at the gateway
+	err := f.gateway.engineClient().ForRun(ended, f.gateway.RunAPIAuthorization(ended)).
+		CreateComment(t.Context(), "acme/widgets", 12, "late")
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
+	}
+}

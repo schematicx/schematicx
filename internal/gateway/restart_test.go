@@ -58,6 +58,8 @@ func (r restartable) new() (*gateway.Server, error) {
 		}, slog.New(slog.DiscardHandler))
 }
 
+func (r restartable) grantsDir() string { return filepath.Join(r.home, ".run-grants") }
+
 func (r restartable) secretFile() string { return filepath.Join(r.home, ".run-key-secret") }
 
 // openedPR is the number of every PR the stand-in GitHub opens.
@@ -127,7 +129,7 @@ func TestGateway_AnswersAnUnknownRunToARunGrantedBeforeItsGrantsWereLost(t *test
 	if err := before.Client(beforeURL, nil).GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(r.home, ".run-grants.json")); err != nil {
+	if err := os.RemoveAll(r.grantsDir()); err != nil {
 		t.Fatal(err)
 	}
 	after, url := r.start(t)
@@ -334,7 +336,7 @@ func TestHandler_LetsARunsGitFetchInFirstAfterARestart(t *testing.T) {
 	after := newGateway(t, config)
 
 	// When run 1's git starts a fetch with its key at the new copies, before any other action of the run
-	rec := fetchStart(t, after, repo, before.RunAuthorization(1))
+	rec := fetchStart(t, after, before.RunAuthorization(1))
 
 	// Then the fetch is served
 	if rec.Code != http.StatusOK {
@@ -342,13 +344,13 @@ func TestHandler_LetsARunsGitFetchInFirstAfterARestart(t *testing.T) {
 	}
 }
 
-// readOnly makes dir read-only until the test ends, so nothing new can be written in it.
-func readOnly(t *testing.T, dir string) {
+// readOnly makes path read-only until the test ends, so nothing new can be written in it.
+func readOnly(t *testing.T, path string) {
 	t.Helper()
-	if err := os.Chmod(dir, 0o500); err != nil {
+	if err := os.Chmod(path, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
 }
 
 func TestGateway_RefusesARunWhoseGrantCouldNotBeKept(t *testing.T) {
@@ -358,7 +360,7 @@ func TestGateway_RefusesARunWhoseGrantCouldNotBeKept(t *testing.T) {
 	r := newRestartable(t)
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
-	readOnly(t, r.home)
+	readOnly(t, r.grantsDir())
 	grantErr := engine.GrantRun(t.Context(), commentGrant)
 
 	// When the run comments on its PR
@@ -377,22 +379,22 @@ func TestGateway_RefusesARunWhoseGrantCouldNotBeKept(t *testing.T) {
 	}
 }
 
-func TestGateway_RefusesARunWhoseEndCouldNotBeKeptAfterARestart(t *testing.T) {
+func TestGateway_RefusesAnEndedRunAfterARestartWhenItsGrantsFolderCouldNotBeWritten(t *testing.T) {
 	t.Parallel()
 
-	// Given run 7 granted at a gateway, ended there while its home folder could not be written, and a new gateway over
-	// the same home folder once it can
+	// Given run 7 granted at a gateway, ended there while its folder of grants could not be written, and a new gateway
+	// over the same home folder once it can
 	r := newRestartable(t)
 	before, beforeURL := r.start(t)
 	engine := before.Client(beforeURL, nil)
 	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(r.home, 0o500); err != nil {
+	if err := os.Chmod(r.grantsDir(), 0o500); err != nil {
 		t.Fatal(err)
 	}
 	endErr := engine.EndRun(t.Context(), grantedRun)
-	if err := os.Chmod(r.home, 0o700); err != nil {
+	if err := os.Chmod(r.grantsDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	after, url := r.start(t)
@@ -401,12 +403,109 @@ func TestGateway_RefusesARunWhoseEndCouldNotBeKeptAfterARestart(t *testing.T) {
 	err := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun)).
 		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 
-	// Then the end failed, and the comment is refused before reaching GitHub
+	// Then the end was kept, and the comment is refused as not granted before reaching GitHub
+	if endErr != nil {
+		t.Errorf("EndRun = %v, want nil", endErr)
+	}
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestHandler_LetsAnotherRunsGitFetchInFirstAfterARestartThatFollowedAnEndThatCouldNotBeWritten(t *testing.T) {
+	t.Parallel()
+
+	// Given runs 1 and 2 granted repo at copies, run 1 ended while the folder of grants could not be written, and new
+	// copies over the same home folder once it can
+	gh, _ := newGitHub(t)
+	config := gateway.CopiesConfig{Dir: t.TempDir(), URL: func(string) string { return gh.path(repo) }}
+	before := newGateway(t, config)
+	grantRun(t, before, 1)
+	grantRun(t, before, 2)
+	grants := filepath.Join(config.Dir, ".run-grants")
+	if err := os.Chmod(grants, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	_ = before.EndRun(t.Context(), 1)
+	if err := os.Chmod(grants, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	after := newGateway(t, config)
+
+	// When run 2's git starts a fetch with its key at the new copies, before any other action of the run
+	rec := fetchStart(t, after, before.RunAuthorization(2))
+
+	// Then the fetch is served
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d %q, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGateway_RefusesARunWhoseEndCouldNotBeKept(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 granted at a gateway, and ended there while neither its file nor its folder of grants can be written
+	r := newRestartable(t)
+	server, url := r.start(t)
+	engine := server.Client(url, nil)
+	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+		t.Fatal(err)
+	}
+	readOnly(t, filepath.Join(r.grantsDir(), strconv.FormatInt(grantedRun, 10)+".json"))
+	readOnly(t, r.grantsDir())
+	endErr := engine.EndRun(t.Context(), grantedRun)
+
+	// When the run comments on its PR
+	err := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
+		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the end failed to be kept, and the comment is refused as not granted before reaching GitHub
 	if endErr == nil {
 		t.Error("EndRun = nil, want the failure to keep the end")
 	}
-	if err == nil {
-		t.Error("CreateComment = nil, want it refused")
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestClient_EndAllRunsRefusesEveryRunTheGatewayKeptAcrossARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given runs 7 and 8 granted at a gateway, and a new gateway over the same home folder
+	r := newRestartable(t)
+	before, beforeURL := r.start(t)
+	for _, id := range []int64{grantedRun, grantedRun + 1} {
+		grant := commentGrant
+		grant.RunID = id
+		if err := before.Client(beforeURL, nil).GrantRun(t.Context(), grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, url := r.start(t)
+	engine := after.Client(url, nil)
+
+	// When the engine ends every run at the new gateway
+	endErr := engine.EndAllRuns(t.Context())
+
+	// Then both runs' comments are refused as not granted before reaching GitHub
+	if endErr != nil {
+		t.Fatalf("EndAllRuns = %v", endErr)
+	}
+	for _, id := range []int64{grantedRun, grantedRun + 1} {
+		err := engine.ForRun(id, before.Copies().RunAPIAuthorization(id)).
+			CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+		var refused *gateway.NotGrantedError
+		if !errors.As(err, &refused) {
+			t.Errorf("run %d: err = %v, want a *gateway.NotGrantedError", id, err)
+		}
 	}
 	if n := r.calls.Load(); n != 0 {
 		t.Errorf("the stand-in GitHub got %d requests, want none", n)

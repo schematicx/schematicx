@@ -200,6 +200,7 @@ func (s *Server) endpoints() []endpoint {
 		},
 		{pattern: "PUT /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.grantRun},
 		{pattern: "DELETE /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.endRun},
+		{pattern: "DELETE /gateway/v1/runs/grants", who: byEngine, handle: s.endAllRuns},
 		{pattern: "GET /gateway/v1/login", who: byEngine, handle: s.login},
 		{pattern: "POST /gateway/v1/login/current", who: byEngine, handle: s.currentLogin},
 		{pattern: "GET /gateway/v1/login/identity", who: byEngine, handle: s.identityLogin},

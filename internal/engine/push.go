@@ -33,6 +33,8 @@ type Remote interface {
 	RenewRun(ctx context.Context, grant factory.RunGrant) error
 	// EndRun ends run runID's grant, so its key reaches nothing more.
 	EndRun(ctx context.Context, runID int64) error
+	// EndAllRuns ends every run's grant the gateway holds.
+	EndAllRuns(ctx context.Context) error
 }
 
 // ErrNoRemote is the error of every call to origin by an Engine with no Remote.
@@ -56,6 +58,8 @@ func (noRemote) GrantRun(context.Context, factory.RunGrant) error { return nil }
 func (noRemote) RenewRun(context.Context, factory.RunGrant) error { return nil }
 
 func (noRemote) EndRun(context.Context, int64) error { return nil }
+
+func (noRemote) EndAllRuns(context.Context) error { return nil }
 
 func (r *Engine) remote() Remote {
 	if r.Remote != nil {

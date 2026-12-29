@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,11 +18,11 @@ import (
 )
 
 // runGrants are the grants of the runs that are running, by run id, with what each run learnt through the gateway
-// since its grant, and the runs that ended. They are kept in a file of the gateway's home folder, so a gateway that
-// starts again over it goes on with them.
+// since its grant, and the runs that ended. Each run is kept in a file of its own in dir, so a gateway that starts again
+// over dir goes on with them, and what is written for one run never touches another's.
 type runGrants struct {
-	now  func() time.Time
-	path string
+	now func() time.Time
+	dir string
 
 	mu      sync.Mutex
 	byRun   map[int64]factory.RunGrant
@@ -48,12 +50,8 @@ func newRunReach() *runReach {
 	}
 }
 
-// grantsFile is how runGrants are kept on disk.
-type grantsFile struct {
-	Grants []keptGrant `json:"grants"`
-	Ended  []int64     `json:"ended"`
-}
-
+// keptGrant is how a run's grant is kept in its file. An empty file is a run whose grant ended: emptying a file needs
+// no free space and no write access to its folder, so an end is kept where a new file could not be written.
 type keptGrant struct {
 	Grant      factory.RunGrant `json:"grant"`
 	PRs        []int            `json:"prs"`
@@ -64,32 +62,41 @@ type keptGrant struct {
 	ListedIDs  []int64          `json:"listedIDs"`
 }
 
-// newRunGrants are the grants kept at path, none when it is missing.
-func newRunGrants(now func() time.Time, path string) (*runGrants, error) {
+// newRunGrants are the grants kept in dir, made when it is missing.
+func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 	if now == nil {
 		now = time.Now
 	}
 	g := &runGrants{
-		now: now, path: path, byRun: map[int64]factory.RunGrant{}, reached: map[int64]*runReach{},
+		now: now, dir: dir, byRun: map[int64]factory.RunGrant{}, reached: map[int64]*runReach{},
 		ended: map[int64]bool{},
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // the path is the gateway's own file in its home folder
-	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(data) == 0) {
-		return g, nil
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("read the runs' grants: %w", err)
 	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read the runs' grants: %w", err)
 	}
-	var kept grantsFile
-	if err := json.Unmarshal(data, &kept); err != nil {
-		return nil, fmt.Errorf("read the runs' grants %s: %w", path, err)
-	}
-	for _, id := range kept.Ended {
-		g.ended[id] = true
-	}
-	for _, k := range kept.Grants {
-		g.byRun[k.Grant.RunID] = k.Grant
-		g.reached[k.Grant.RunID] = &runReach{
+	for _, e := range entries {
+		id, err := strconv.ParseInt(strings.TrimSuffix(e.Name(), ".json"), 10, 64)
+		if err != nil || id <= 0 || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // the gateway's own file in its home folder
+		if err != nil {
+			return nil, fmt.Errorf("read the runs' grants: %w", err)
+		}
+		if len(data) == 0 {
+			g.ended[id] = true
+			continue
+		}
+		var k keptGrant
+		if err := json.Unmarshal(data, &k); err != nil {
+			return nil, fmt.Errorf("read the grant of run %d: %w", id, err)
+		}
+		g.byRun[id] = k.Grant
+		g.reached[id] = &runReach{
 			prs: setOf(k.PRs), threads: setOf(k.Threads), created: setOf(k.Created), createdIDs: setOf(k.CreatedIDs),
 			listed: setOf(k.Listed), listedIDs: setOf(k.ListedIDs),
 		}
@@ -107,38 +114,34 @@ func setOf[K comparable](list []K) map[K]bool {
 
 func sortedKeys[K int | int64 | string](set map[K]bool) []K { return slices.Sorted(maps.Keys(set)) }
 
-// save writes g to its file, replacing it whole; g.mu is held.
-func (g *runGrants) save() error { return g.write(g.byRun, g.reached, g.ended) }
+func (g *runGrants) path(runID int64) string {
+	return filepath.Join(g.dir, strconv.FormatInt(runID, 10)+".json")
+}
 
-// write writes byRun, reached and ended to g's file, replacing it whole; g.mu is held.
-func (g *runGrants) write(byRun map[int64]factory.RunGrant, reached map[int64]*runReach, ended map[int64]bool) error {
-	kept := grantsFile{Grants: []keptGrant{}, Ended: sortedKeys(ended)}
-	for _, id := range slices.Sorted(maps.Keys(byRun)) {
-		reach := reached[id]
-		kept.Grants = append(kept.Grants, keptGrant{
-			Grant: byRun[id], PRs: sortedKeys(reach.prs), Threads: sortedKeys(reach.threads),
-			Created: sortedKeys(reach.created), CreatedIDs: sortedKeys(reach.createdIDs),
-			Listed: sortedKeys(reach.listed), ListedIDs: sortedKeys(reach.listedIDs),
-		})
-	}
-	data, err := json.Marshal(kept)
+// write writes grant and reach to the file of run grant.RunID, replacing it whole.
+func (g *runGrants) write(grant factory.RunGrant, reach *runReach) error {
+	data, err := json.Marshal(keptGrant{
+		Grant: grant, PRs: sortedKeys(reach.prs), Threads: sortedKeys(reach.threads),
+		Created: sortedKeys(reach.created), CreatedIDs: sortedKeys(reach.createdIDs),
+		Listed: sortedKeys(reach.listed), ListedIDs: sortedKeys(reach.listedIDs),
+	})
 	if err != nil {
-		return fmt.Errorf("keep the runs' grants: %w", err)
+		return fmt.Errorf("keep the grant of run %d: %w", grant.RunID, err)
 	}
-	f, err := os.CreateTemp(filepath.Dir(g.path), ".grants-*")
+	f, err := os.CreateTemp(g.dir, ".grant-*")
 	if err != nil {
-		return fmt.Errorf("keep the runs' grants: %w", err)
+		return fmt.Errorf("keep the grant of run %d: %w", grant.RunID, err)
 	}
 	_, err = f.Write(data)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), g.path)
+		err = os.Rename(f.Name(), g.path(grant.RunID))
 	}
 	if err != nil {
 		_ = os.Remove(f.Name())
-		return fmt.Errorf("keep the runs' grants: %w", err)
+		return fmt.Errorf("keep the grant of run %d: %w", grant.RunID, err)
 	}
 	return nil
 }
@@ -147,7 +150,7 @@ func (g *runGrants) write(byRun map[int64]factory.RunGrant, reached map[int64]*r
 var errRunEnded = errors.New("the run's grant ended, so it is not renewed")
 
 // grant replaces run grant.RunID's grant with grant, forgetting what the run learnt under the earlier one, once it is
-// kept in g's file.
+// kept in its file.
 func (g *runGrants) grant(grant factory.RunGrant) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -168,37 +171,51 @@ func (g *runGrants) renew(grant factory.RunGrant) error {
 	return g.publish(grant)
 }
 
-// publish puts grant in g, once it is kept in g's file; g.mu is held.
+// publish puts grant in g, once it is kept in its file; g.mu is held.
 func (g *runGrants) publish(grant factory.RunGrant) error {
 	grant.Tools = append([]string(nil), grant.Tools...)
-	byRun, reached, ended := maps.Clone(g.byRun), maps.Clone(g.reached), maps.Clone(g.ended)
-	byRun[grant.RunID] = grant
-	reached[grant.RunID] = newRunReach()
-	delete(ended, grant.RunID)
-	if err := g.write(byRun, reached, ended); err != nil {
+	reach := newRunReach()
+	if err := g.write(grant, reach); err != nil {
 		return err
 	}
-	g.byRun, g.reached, g.ended = byRun, reached, ended
+	g.byRun[grant.RunID] = grant
+	g.reached[grant.RunID] = reach
+	delete(g.ended, grant.RunID)
 	return nil
 }
 
-// end removes run runID's grant and notes that it ended. When that cannot be kept in g's file, the file is emptied,
-// so a gateway that starts over it knows no grant at all rather than the ended one.
+// end removes run runID's grant and notes that it ended, emptying the run's file; a run with no file gets an empty one.
+// The run's grant is refused from then on also when its file cannot be emptied, until the gateway starts again.
 func (g *runGrants) end(runID int64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.endLocked(runID)
+}
+
+// endAll ends every grant g holds as end does.
+func (g *runGrants) endAll() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var errs []error
+	for _, id := range slices.Sorted(maps.Keys(g.byRun)) {
+		errs = append(errs, g.endLocked(id))
+	}
+	return errors.Join(errs...)
+}
+
+// endLocked is end with g.mu held.
+func (g *runGrants) endLocked(runID int64) error {
 	delete(g.byRun, runID)
 	delete(g.reached, runID)
 	g.ended[runID] = true
-	err := g.save()
-	if err == nil {
-		return nil
+	err := os.Truncate(g.path(runID), 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = os.WriteFile(g.path(runID), nil, 0o600)
 	}
-	// Truncating needs no free space and no write access to the folder, unlike replacing the file.
-	if truncErr := os.Truncate(g.path, 0); truncErr != nil && !errors.Is(truncErr, fs.ErrNotExist) {
-		return errors.Join(err, fmt.Errorf("forget the runs' grants: %w", truncErr))
+	if err != nil {
+		return fmt.Errorf("keep the end of run %d: %w", runID, err)
 	}
-	return err
+	return nil
 }
 
 // unknown reports whether run runID has no grant, ended or not, and no end, as a run granted before the gateway's file
@@ -238,5 +255,5 @@ func (g *runGrants) learn(runID int64, add func(*runReach)) error {
 		return nil
 	}
 	add(reach)
-	return g.save()
+	return g.write(g.byRun[runID], reach)
 }

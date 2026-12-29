@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -375,6 +376,11 @@ type Engine struct {
 	// grants are the grants the gateway was given for the runs that are running, by run ID, to send again when it
 	// answers that it holds none, as after it started again.
 	grants map[int64]factory.RunGrant
+	// unended are the runs whose grant the gateway did not answer ended, to end again on each pass until it does.
+	unended map[int64]bool
+	// granting is held around giving a run its grant and around ending again grants that did not end, so an end sent
+	// again never lands on the grant of the same run's next turn.
+	granting sync.Mutex
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -496,8 +502,9 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // others from starting; its error is returned after them. While paused, only the work of agents still running starts:
 // their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
-// engine, can start it.
+// engine, can start it. First it ends again the grants whose end the gateway failed, with endUnended.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
+	r.endUnended(ctx)
 	if !r.placeFree() {
 		return true, nil
 	}
@@ -844,8 +851,8 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 }
 
 // Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
-// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, after
-// ending its grant at the gateway, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
+// It ends every grant the gateway holds, then every run left running by an earlier process as failed with RestartReason
+// and a failed entry saying it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
 // <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run keeps anything there. Waiting
 // runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them from the
 // stored session with a new TMPDIR. Call it before Run or RunOnce: a run they started would be failed too. Its error is
@@ -858,10 +865,12 @@ func (r *Engine) Recover(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("recover running runs: %w", err)
 	}
+	// No run of an earlier process goes on, so every grant the gateway kept is ended, also one whose end it could not keep.
+	if err := r.remote().EndAllRuns(ctx); err != nil {
+		r.Logger.Error("end every run's grant at the gateway", "err", err)
+	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
-		// The gateway keeps grants across restarts, so a run cut off by one keeps its grant until it is ended here.
-		r.endGrant(ctx, rr.ID, r.Logger.With("work_item", ref, "run", rr.ID))
 		if rr.ParentRunID != 0 {
 			r.Work.Remove(ctx, rr.Repo, ref, rr.ID)
 			// Nothing subscribes before the engine starts, so the ended run's agent need not be named.
@@ -1330,10 +1339,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err != nil {
 		return "", nil, err
 	}
-	if err := r.remote().GrantRun(runCtx, grant); err != nil {
+	if err := r.giveGrant(runCtx, grant); err != nil {
 		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 	}
-	r.holdGrant(grant)
 	defer r.endGrant(storeCtx, runID, log)
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
 	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
@@ -1540,14 +1548,15 @@ func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, 
 	}, nil
 }
 
-// endGrant ends run runID's grant at the gateway, logging a failure, after which the grant still ends at its Until.
-func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
-	r.mu.Lock()
-	delete(r.grants, runID)
-	r.mu.Unlock()
-	if err := r.remote().EndRun(ctx, runID); err != nil {
-		log.Error("end the run's grant at the gateway", "err", err)
+// giveGrant grants grant at the gateway and keeps it until endGrant, so regrant can send it again.
+func (r *Engine) giveGrant(ctx context.Context, grant factory.RunGrant) error {
+	r.granting.Lock()
+	defer r.granting.Unlock()
+	if err := r.remote().GrantRun(ctx, grant); err != nil {
+		return err
 	}
+	r.holdGrant(grant)
+	return nil
 }
 
 // holdGrant keeps grant, given to the gateway, until endGrant, so regrant can send it again.
@@ -1558,6 +1567,42 @@ func (r *Engine) holdGrant(grant factory.RunGrant) {
 		r.grants = map[int64]factory.RunGrant{}
 	}
 	r.grants[grant.RunID] = grant
+	delete(r.unended, grant.RunID)
+}
+
+// endGrant ends run runID's grant at the gateway. A failure is logged and the end is sent again by endUnended.
+func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
+	r.mu.Lock()
+	delete(r.grants, runID)
+	r.mu.Unlock()
+	if err := r.remote().EndRun(ctx, runID); err != nil {
+		log.Error("end the run's grant at the gateway", "err", err)
+		r.mu.Lock()
+		if r.unended == nil {
+			r.unended = map[int64]bool{}
+		}
+		r.unended[runID] = true
+		r.mu.Unlock()
+	}
+}
+
+// endUnended ends again at the gateway the grants of runs whose end failed, keeping those that fail again for the next
+// pass: a gateway that could not keep an end, and started again since, would otherwise hold the grant until its Until.
+func (r *Engine) endUnended(ctx context.Context) {
+	r.granting.Lock()
+	defer r.granting.Unlock()
+	r.mu.Lock()
+	ids := slices.Sorted(maps.Keys(r.unended))
+	r.mu.Unlock()
+	for _, id := range ids {
+		if err := r.remote().EndRun(ctx, id); err != nil {
+			r.Logger.Error("end the run's grant at the gateway again", "run", id, "err", err)
+			continue
+		}
+		r.mu.Lock()
+		delete(r.unended, id)
+		r.mu.Unlock()
+	}
 }
 
 // errNotRunning is a grant not sent again because its run is not running.

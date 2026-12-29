@@ -70,10 +70,10 @@ func (g *testGateway) restart(t *testing.T) {
 	g.server = gw
 }
 
-// forgetGrants removes the file the gateway keeps the runs' grants in, so the next restart knows none of them.
+// forgetGrants removes the folder the gateway keeps the runs' grants in, so the next restart knows none of them.
 func (g *testGateway) forgetGrants(t *testing.T) {
 	t.Helper()
-	if err := os.Remove(filepath.Join(g.home, "gateway", ".run-grants.json")); err != nil {
+	if err := os.RemoveAll(filepath.Join(g.home, "gateway", ".run-grants")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -113,6 +113,8 @@ func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) erro
 func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
 	return g.copies().EndRun(ctx, runID)
 }
+
+func (g *testGateway) EndAllRuns(ctx context.Context) error { return g.copies().EndAllRuns(ctx) }
 
 // toGitHub passes a request of the gateway to the stand-in GitHub API set with setGitHub, answering 502 without one.
 func (g *testGateway) toGitHub(w http.ResponseWriter, r *http.Request) {

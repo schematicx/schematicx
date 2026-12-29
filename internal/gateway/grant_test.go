@@ -57,11 +57,11 @@ func countedGateway(t *testing.T, clock *fakeClock) (*gateway.Copies, *atomic.In
 	return g, &calls
 }
 
-// fetchStart sends the first request of a fetch of name to g with authorization, "" for none.
-func fetchStart(t *testing.T, g *gateway.Copies, name, authorization string) *httptest.ResponseRecorder {
+// fetchStart sends the first request of a fetch of repo to g with authorization, "" for none.
+func fetchStart(t *testing.T, g *gateway.Copies, authorization string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"http://localhost"+gateway.GitPrefix+name+".git/info/refs?service=git-upload-pack", nil)
+		"http://localhost"+gateway.GitPrefix+repo+".git/info/refs?service=git-upload-pack", nil)
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}
@@ -145,7 +145,7 @@ func TestHandler_RefusesAFetchWithoutAGrantedRunsKey(t *testing.T) {
 			authorization := tt.given(t, g, clock)
 
 			// When a runner starts a fetch of repo with it
-			rec := fetchStart(t, g, repo, authorization)
+			rec := fetchStart(t, g, authorization)
 
 			// Then it is answered 403 saying why, and GitHub got no request
 			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), tt.reason) {
@@ -210,7 +210,7 @@ func TestHandler_ServesAFetchWithTheRunnersKey(t *testing.T) {
 	g, _ := countedGateway(t, &fakeClock{now: time.Now()})
 
 	// When the runner starts a fetch of repo with its own key
-	rec := fetchStart(t, g, repo, g.RunnerAuthorization())
+	rec := fetchStart(t, g, g.RunnerAuthorization())
 
 	// Then it is served
 	if rec.Code != http.StatusOK {

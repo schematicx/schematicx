@@ -89,7 +89,7 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	if err != nil {
 		return nil, fmt.Errorf("new gateway: %w", err)
 	}
-	grants, err := newRunGrants(c.Now, filepath.Join(dir, ".run-grants.json"))
+	grants, err := newRunGrants(c.Now, filepath.Join(dir, ".run-grants"))
 	if err != nil {
 		return nil, fmt.Errorf("new gateway: %w", err)
 	}
@@ -269,6 +269,14 @@ func (g *Copies) RenewRun(_ context.Context, grant factory.RunGrant) error {
 func (g *Copies) EndRun(_ context.Context, runID int64) error {
 	if err := g.grants.end(runID); err != nil {
 		return fmt.Errorf("end run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// EndAllRuns ends every run's grant the gateway holds, as EndRun does for each.
+func (g *Copies) EndAllRuns(_ context.Context) error {
+	if err := g.grants.endAll(); err != nil {
+		return fmt.Errorf("end every run: %w", err)
 	}
 	return nil
 }

@@ -384,6 +384,14 @@ func (c *Client) EndRun(ctx context.Context, runID int64) error {
 	return nil
 }
 
+// EndAllRuns ends every run's grant the gateway holds, as EndRun does for each.
+func (c *Client) EndAllRuns(ctx context.Context) error {
+	if err := c.send(ctx, http.MethodDelete, "/gateway/v1/runs/grants", nil, &doneWire{}); err != nil {
+		return fmt.Errorf("end every run's grant: %w", err)
+	}
+	return nil
+}
+
 func runGrantPath(runID int64) string {
 	return "/gateway/v1/runs/" + strconv.FormatInt(runID, 10) + "/grant"
 }

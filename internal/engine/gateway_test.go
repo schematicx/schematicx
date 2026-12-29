@@ -466,6 +466,48 @@ func TestRunOnce_EndsTheRunsGrantSoItsKeyFetchesNothingAfterTheRun(t *testing.T)
 	}
 }
 
+// failingFirstEnd is a Remote whose first EndRun fails without reaching the gateway, as an end a gateway could not keep
+// before it started again.
+type failingFirstEnd struct {
+	engine.Remote
+	once *sync.Once
+}
+
+func (f failingFirstEnd) EndRun(ctx context.Context, runID int64) error {
+	failed := false
+	f.once.Do(func() { failed = true })
+	if failed {
+		return errors.New("the gateway answered: read-only file system")
+	}
+	return f.Remote.EndRun(ctx, runID)
+}
+
+func TestRunOnce_EndsAgainARunsGrantWhoseEndFailedSoItsKeyFetchesNothing(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a claude that finishes, and a gateway whose first end of a grant fails
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "")
+	f.engine.Remote = failingFirstEnd{Remote: f.engine.Remote, once: &sync.Once{}}
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then a fetch with the run's key is answered 403
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	key := "http.extraHeader=Authorization: " + f.engine.Remote.RunAuthorization(d.Run.ID)
+	out, err := exec.CommandContext(t.Context(), "git", "-C", f.clone, "-c", key, "fetch", "--quiet", "origin").
+		CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "403") {
+		t.Errorf("fetch after the run = %v\n%s, want it answered 403", err, out)
+	}
+}
+
 // refusingGrants is a Remote whose gateway refuses every grant.
 type refusingGrants struct{ engine.Remote }
 

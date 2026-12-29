@@ -370,6 +370,18 @@ func (s *Server) endRun(w http.ResponseWriter, r *http.Request) {
 	s.answerValue(w, "end run", doneWire{})
 }
 
+func (s *Server) endAllRuns(w http.ResponseWriter, r *http.Request) {
+	if s.copies == nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: "the gateway keeps no copies of the repos"})
+		return
+	}
+	if err := s.copies.EndAllRuns(r.Context()); err != nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: err.Error()})
+		return
+	}
+	s.answerValue(w, "end every run", doneWire{})
+}
+
 func (s *Server) pullRequest(w http.ResponseWriter, r *http.Request) {
 	number, ok := s.numberOf(w, r)
 	if !ok {

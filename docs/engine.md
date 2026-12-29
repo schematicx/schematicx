@@ -258,12 +258,13 @@ item's repo, branch and PR, the station's tools, its `posts_as` identity and the
 grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or
 push without a key, with a wrong one, after the run's grant ended or its time limit passed, or of another repo than the
 run's is answered 403, saying which, before anything reaches GitHub, and the refusal is logged with the run. The gateway
-keeps the grants, what each run learnt through it (the PRs it opened or found, the review threads it read, the issues it
-created or listed) and the runs that ended in `<home>/gateway/.run-grants.json`, so a gateway that starts again goes on
-with them: running agents' fetches and tool calls work again with no step of their own, and an ended run stays
-refused. A grant is used only once it is kept in that file; an end that cannot be kept there empties the file, so a
-gateway that starts over it knows no grant rather than the ended one. When it starts, the engine ends the grant of
-every run a restart cut off. A run the gateway holds no grant and no end of, as when that file is lost, is answered
+keeps each run's grant, what the run learnt through it (the PRs it opened or found, the review threads it read, the
+issues it created or listed) and its end in a file of its own under `<home>/gateway/.run-grants/`, so a gateway that
+starts again goes on with them: running agents' fetches and tool calls work again with no step of their own, and an
+ended run stays refused. A grant is used only once it is kept in its file. An end empties the run's file, which needs
+no free space and no write access to the folder, and never touches another run's. An end the gateway answers with an
+error is sent again by the engine on each pass until the gateway keeps it, and when it starts, the engine ends every
+grant the gateway holds: no run of an earlier process goes on. A run the gateway holds no grant and no end of, as when its file is lost, is answered
 428 at git's copies and an unknown run at the API; the engine's run clients and its hand-over then renew the run's
 grant and try once more, unless the run has ended. The gateway refuses the renewal of a run it saw end and keeps a
 grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
