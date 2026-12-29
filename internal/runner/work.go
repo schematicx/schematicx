@@ -28,7 +28,7 @@ type Work struct {
 	CodexCommand string
 	// HiddenEnvs are the environment variables, beside GitHubKeyEnvs, that no agent's program, git or hook gets.
 	HiddenEnvs []string
-	// CurrentHiddenEnvs, when set, gives more such variables, read as each agent's program starts.
+	// CurrentHiddenEnvs, when set, gives more such variables, read at each call.
 	CurrentHiddenEnvs func() []string
 	// WorktreeRemoveLimit bounds each git step of removing a worktree; zero means DefaultWorktreeRemoveLimit.
 	WorktreeRemoveLimit time.Duration
@@ -55,7 +55,13 @@ type PrepareFailure struct {
 // GitHubKeyEnvs are the environment variables that may hold the main GitHub key, which only the gateway uses.
 var GitHubKeyEnvs = []string{"GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"}
 
-func (w *Work) hiddenEnvs() []string { return append(slices.Clip(GitHubKeyEnvs), w.HiddenEnvs...) }
+func (w *Work) hiddenEnvs() []string {
+	hidden := slices.Concat(GitHubKeyEnvs, w.HiddenEnvs)
+	if w.CurrentHiddenEnvs != nil {
+		hidden = append(hidden, w.CurrentHiddenEnvs()...)
+	}
+	return hidden
+}
 
 // gitContext is ctx under which the runner's git, and the hooks it runs, get none of the hidden variables.
 func (w *Work) gitContext(ctx context.Context) context.Context {

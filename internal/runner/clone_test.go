@@ -370,6 +370,28 @@ func TestPrepare_GivesTheReposHooksNoGitHubKeyFromTheProgramsEnvironment(t *test
 	assertNoKey(t, envFile, keys)
 }
 
+func TestPrepare_GivesTheReposHooksNoVariableHiddenAfterStart(t *testing.T) {
+	// Given a variable in the program's environment that only the Work's CurrentHiddenEnvs names, and the repo's
+	// post-checkout hook, which writes its environment down
+	t.Setenv("LATER_KEY", "later-key-7c2a")
+	envFile := filepath.Join(t.TempDir(), "env")
+	s := newOldSetup(t, map[string]string{".githooks/post-checkout": "#!/bin/sh\nenv > '" + envFile + "'\n"})
+	gitIn(t, s.old, []string{"config", "core.hooksPath", ".githooks"})
+	work := s.work()
+	work.CurrentHiddenEnvs = func() []string { return []string{"LATER_KEY"} }
+
+	// When a run prepares its worktree through the runner's Work
+	prepared, err := work.Prepare(t.Context(), runner.FolderRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 1, Branch: "schematicx/G-5-work",
+	})
+
+	// Then the hook ran and its environment holds no value of the variable
+	if err != nil || prepared.Failure != nil {
+		t.Fatalf("prepare = %+v, %v", prepared, err)
+	}
+	assertNoKey(t, envFile, []string{"later-key-7c2a"})
+}
+
 func TestPrepare_FetchesFromTheURLWhenTheClonesOriginNamedAnother(t *testing.T) {
 	t.Parallel()
 

@@ -239,3 +239,25 @@ func TestHandOver_RunsThePrePushHookOnceWithNoInputWhenTheRunRefIsAlreadyAtTheCo
 		t.Errorf("hook log = %q, want %q", got, want)
 	}
 }
+
+func TestHandOver_GivesAFailingHookNoVariableHiddenAfterStart(t *testing.T) {
+	// Given a variable in the program's environment that only the Work's CurrentHiddenEnvs names, and the repo's
+	// pre-push hook, which prints it and fails
+	t.Setenv("LATER_KEY", "later-key-7c2a")
+	s, commit := hookSetup(t, "echo \"key=$LATER_KEY\"\nexit 1")
+	work := s.work()
+	work.CurrentHiddenEnvs = func() []string { return []string{"LATER_KEY"} }
+
+	// When the run's commit is handed over through the runner's Work
+	handed, err := work.HandOver(t.Context(), runner.HandOverRequest{
+		Repo: "o/r", Ref: "G-5", RunID: 7, Branch: "schematicx/G-5-work", Commit: commit, Authorization: "Bearer k",
+	})
+
+	// Then the hook's output, which the agent gets, holds no value of the variable
+	if err != nil || !handed.Refused {
+		t.Fatalf("hand over = %+v, %v; want refused", handed, err)
+	}
+	if strings.Contains(handed.Output, "later-key-7c2a") || !strings.Contains(handed.Output, "key=") {
+		t.Errorf("hook output = %q, want key= without the value", handed.Output)
+	}
+}
