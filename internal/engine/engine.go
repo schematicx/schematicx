@@ -319,6 +319,9 @@ type Engine struct {
 	// branch; with nil, open_pr and push_branch are refused and every fetch and default-branch read fails with
 	// ErrNoRemote.
 	Remote Remote
+	// ForRun turns run runID and its Authorization header into the GitHub clients its tools act with, in its name;
+	// nil acts with Pulls, Posters, Tickets and Issues, in the engine's.
+	ForRun func(runID int64, authorization string) RunClients
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
 	// IdentityOrder are the names of Posters in config.yaml's order, which a PR's reviewers are listed in; names it
@@ -1514,10 +1517,18 @@ func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, 
 	for _, tool := range station.Tools {
 		tools = append(tools, tool.Name)
 	}
+	if len(station.Spawns) > 0 {
+		for _, tool := range offeredTools {
+			if tool.spawning {
+				tools = append(tools, tool.name)
+			}
+		}
+	}
 	return factory.RunGrant{
 		// The gateway ends the grant by its own clock, so Until is read from it and not from r.now.
-		RunID: runID, Repo: w.Repo, Branch: branch, PR: pr, Tools: tools, Identity: station.PostsAs,
-		Until: time.Now().Add(limit),
+		RunID: runID, Repo: w.Repo, Branch: branch, PR: pr, Issue: github.IssueNumber(w.Ticket), Tools: tools,
+		Identity: station.PostsAs,
+		Until:    time.Now().Add(limit),
 	}, nil
 }
 

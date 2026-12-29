@@ -102,6 +102,7 @@ type runGrantWire struct {
 	Repo     string    `json:"repo"`
 	Branch   string    `json:"branch"`
 	PR       int       `json:"pr"`
+	Issue    int       `json:"issue"`
 	Tools    []string  `json:"tools"`
 	Identity string    `json:"identity"`
 	Until    time.Time `json:"until"`
@@ -334,8 +335,8 @@ func (s *Server) grantRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant := factory.RunGrant{
-		RunID: runID, Repo: body.Repo, Branch: body.Branch, PR: body.PR, Tools: body.Tools, Identity: body.Identity,
-		Until: body.Until,
+		RunID: runID, Repo: body.Repo, Branch: body.Branch, PR: body.PR, Issue: body.Issue, Tools: body.Tools,
+		Identity: body.Identity, Until: body.Until,
 	}
 	if err := s.copies.GrantRun(r.Context(), grant); err != nil {
 		s.writeError(w, errorWire{Kind: kindBadRequest, Message: err.Error()})
@@ -376,6 +377,9 @@ func (s *Server) openPullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr, err := s.githubOf(r).OpenPullRequest(r.Context(), repoOf(r), body.Title, body.Head, body.Base, body.Body)
+	if err == nil {
+		s.learn(r, func(reach *runReach) { reach.prs[pr.Number] = true })
+	}
 	s.answerWrite(w, r, "open pull request", pr, err)
 }
 
@@ -392,6 +396,9 @@ func (s *Server) defaultBranch(w http.ResponseWriter, r *http.Request) {
 func (s *Server) findPullRequest(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	pr, err := s.githubOf(r).FindPullRequest(r.Context(), repoOf(r), query.Get("owner"), query.Get("branch"))
+	if err == nil && pr != nil {
+		s.learn(r, func(reach *runReach) { reach.prs[pr.Number] = true })
+	}
 	s.answer(w, r, "find pull request", pr, err)
 }
 
@@ -418,6 +425,11 @@ func (s *Server) reviewThreads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	threads, err := s.githubOf(r).ReviewThreads(r.Context(), repoOf(r), number)
+	s.learn(r, func(reach *runReach) {
+		for _, thread := range threads {
+			reach.threads[thread.ID] = true
+		}
+	})
 	s.answer(w, r, "review threads", threads, err)
 }
 
@@ -521,6 +533,9 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created, err := s.githubOf(r).CreateIssue(r.Context(), repoOf(r), body.Title, body.Body)
+	if err == nil {
+		s.learn(r, func(reach *runReach) { reach.issues[created.Number] = true })
+	}
 	s.answerWrite(w, r, "create issue", created, err)
 }
 
@@ -567,6 +582,13 @@ func (s *Server) listSubIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subs, err := s.githubOf(r).ListSubIssues(r.Context(), repoOf(r), number)
+	s.learn(r, func(reach *runReach) {
+		for _, sub := range subs {
+			if strings.EqualFold(sub.Repo, repoOf(r)) {
+				reach.issues[sub.Number] = true
+			}
+		}
+	})
 	s.answer(w, r, "list sub-issues", subs, err)
 }
 

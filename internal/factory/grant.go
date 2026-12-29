@@ -11,7 +11,9 @@ type RunGrant struct {
 	// Branch is the work item's branch, "" when no run has made it yet.
 	Branch string
 	// PR is the number of the work item's pull request, 0 when it has none.
-	PR       int
+	PR int
+	// Issue is the number of the work item's GitHub issue, 0 when its ticket is none.
+	Issue    int
 	Tools    []string
 	Identity string
 	// Until is when the run's time limit ends; the zero time sets no limit.

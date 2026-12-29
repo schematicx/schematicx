@@ -25,6 +25,9 @@ type Client struct {
 	HTTP     *http.Client
 	key      string
 	identity string
+	// runID and authorization, when set, are the run c acts for and its Authorization header, sent instead of the key.
+	runID         int64
+	authorization string
 }
 
 // PullRequest returns pull request number of repo (owner/repo); one GitHub does not have is an error wrapping
@@ -347,8 +350,8 @@ func (c *Client) ReopenIssue(ctx context.Context, repo string, number int) error
 // EndRun or grant.Until, replacing an earlier grant of the run.
 func (c *Client) GrantRun(ctx context.Context, grant factory.RunGrant) error {
 	body := runGrantWire{
-		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Tools: grant.Tools, Identity: grant.Identity,
-		Until: grant.Until,
+		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
+		Identity: grant.Identity, Until: grant.Until,
 	}
 	if err := c.send(ctx, http.MethodPut, runGrantPath(grant.RunID), body, &doneWire{}); err != nil {
 		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
@@ -409,7 +412,11 @@ func (c *Client) send(ctx context.Context, method, action string, body, into any
 	// net/http sends a GET again on its own when a reused connection breaks before the answer; a fresh connection
 	// each time keeps every action sent once.
 	req.Close = true
-	req.Header.Set("Authorization", "Bearer "+c.key)
+	if c.authorization != "" {
+		req.Header.Set("Authorization", c.authorization)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
 	req.Header.Set("Accept", "application/json")
 	if c.identity != "" {
 		req.Header.Set(identityHeader, c.identity)

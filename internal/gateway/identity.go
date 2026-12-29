@@ -90,6 +90,14 @@ func (c *Client) As(identity string) *Client {
 	return &as
 }
 
+// ForRun is c acting in the name of run runID, sending authorization, the run's Authorization header, instead of the
+// engine's key, so the gateway refuses what the run's grant does not cover; the identity c names stays.
+func (c *Client) ForRun(runID int64, authorization string) *Client {
+	run := *c
+	run.runID, run.authorization = runID, authorization
+	return &run
+}
+
 // Identity is the identity c names, "" for the main token.
 func (c *Client) Identity() string { return c.identity }
 
