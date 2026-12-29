@@ -283,7 +283,7 @@ WHERE id = sqlc.arg(id) AND status = 'running';
 -- name: HoldWorkItemForSignIn :execrows
 UPDATE work_items SET wait_for = sqlc.arg(wait_for), wait_server = sqlc.arg(wait_server), wait_next = '',
     wait_outcome = '', wait_run_id = sqlc.arg(run_id), held_at = sqlc.arg(held_at), review_head = NULL
-WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id));
+WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND wait_for = '';
 
 -- name: QueueResumeOfRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number, session_id, resume_prompt, read_head,
@@ -347,6 +347,10 @@ SELECT runs.id AS run_id, runs.station AS run_station, runs.agent_number, CAST(r
 FROM runs
 JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'queued' AND runs.parent_run_id IS NOT NULL AND work_items.wait_for != 'mcp_sign_in'
+    -- A spawn held for a sign-in while its work item had another wait starts once that wait ends.
+    AND NOT (work_items.wait_for != '' AND COALESCE((SELECT e.kind = 'event'
+        AND json_extract(e.data, '$.event') = 'sign_in_needed' FROM run_entries e WHERE e.run_id = runs.id
+        ORDER BY e.seq DESC, e.id DESC LIMIT 1), 0))
 ORDER BY runs.id;
 
 -- name: StartQueuedSpawn :execrows
