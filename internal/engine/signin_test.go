@@ -342,9 +342,10 @@ func TestCheckWaits_ARestartedEngineKeepsTheSignInWaitAndEndsItOnceSignedIn(t *t
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work, Logger: f.engine.Logger, Now: f.engine.Now,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Logger: f.engine.Logger, Now: f.engine.Now,
 		Remote: f.engine.Remote, MCPServers: f.engine.MCPServers, ToolServers: f.engine.ToolServers,
 	}
+	restartJobs(t, f.fixture, restarted, config.DefaultMaxWorking)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}

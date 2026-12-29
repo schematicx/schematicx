@@ -35,7 +35,10 @@ type cleanupBoard struct {
 	idle map[string]chan struct{}
 	// leftovers counts the removals of every temporary folder going.
 	leftovers int
-	all       sync.WaitGroup
+	// claims are the runs Recover found running whose leftover worktree is read for an unrecorded branch before the
+	// worktree's removal.
+	claims map[int64]bool
+	all    sync.WaitGroup
 	// sending is held from storing or reading clean-ups to marking them going, so a clean-up a run's end sends at once
 	// is never also taken by sendDueCleanups.
 	sending sync.Mutex
@@ -79,6 +82,29 @@ func (b *cleanupBoard) finish(c factory.Cleanup) {
 		b.leftovers--
 	}
 	b.all.Done()
+}
+
+// claimBefore has the removal of run runID's worktree read it for an unrecorded branch first (claimBranch).
+func (b *cleanupBoard) claimBefore(runID int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.claims == nil {
+		b.claims = map[int64]bool{}
+	}
+	b.claims[runID] = true
+}
+
+// claimPending reports whether c removes a worktree that is to be read for an unrecorded branch first.
+func (b *cleanupBoard) claimPending(c factory.Cleanup) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return c.Kind == factory.CleanupRemove && c.SpawnRunID == 0 && b.claims[c.RunID]
+}
+
+func (b *cleanupBoard) claimDone(runID int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.claims, runID)
 }
 
 // waitRef waits until no clean-up of ref is going, or ctx ends.
@@ -177,16 +203,17 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 			return
 		}
 	}
-	if !superseded {
-		answer, answered, err := r.ask(ctx, c.WorkItem, c.RunID, cleanupRequest(c))
+	if superseded {
+		r.cleanups.claimDone(c.RunID)
+	} else {
 		var failure string
-		switch {
-		case err != nil:
-			failure = err.Error()
-		case !answered:
-			failure = errNoAnswer.Error()
-		default:
-			failure = answer.Failure
+		if r.cleanups.claimPending(c) {
+			if failure = r.claimBranch(ctx, c.RunID, c.WorkItem); failure == "" {
+				r.cleanups.claimDone(c.RunID)
+			}
+		}
+		if failure == "" {
+			failure = r.askFailure(ctx, c.WorkItem, c.RunID, cleanupRequest(c))
 		}
 		if failure != "" {
 			next := r.now().Add(cleanupBackoff(c.Attempts + 1))
@@ -200,6 +227,43 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 	if err := r.Store.DeleteCleanup(storeCtx, c.ID); err != nil {
 		log.Error("delete a clean-up", "err", err)
 	}
+}
+
+// askFailure asks req of the runner of ref for run runID, as ask does, and answers why it failed or was not
+// answered, "" when it was carried out.
+func (r *Engine) askFailure(ctx context.Context, ref string, runID int64, req runner.ActionRequest) string {
+	answer, answered, err := r.ask(ctx, ref, runID, req)
+	switch {
+	case err != nil:
+		return err.Error()
+	case !answered:
+		return errNoAnswer.Error()
+	}
+	return answer.Failure
+}
+
+// claimBranch records the work item ref's branch as made by run runID when ref's leftover worktree has a branch with
+// ref's prefix checked out: a run stopped between making the branch and recording it would otherwise leave every
+// retry refusing it. It answers why the worktree could not be read, "" when it was.
+func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) string {
+	answer, answered, err := r.ask(ctx, ref, runID, runner.ActionRequest{
+		Kind: runner.ActionOnBranchWithPrefix, Ref: ref, Prefix: factory.BranchPrefix(ref),
+	})
+	switch {
+	case err != nil:
+		return err.Error()
+	case !answered:
+		return errNoAnswer.Error()
+	case answer.Failure != "":
+		return answer.Failure
+	}
+	if !answer.Bool {
+		return ""
+	}
+	if err := r.Store.MarkBranchMade(context.WithoutCancel(ctx), runID); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 func cleanupRequest(c factory.Cleanup) runner.ActionRequest {

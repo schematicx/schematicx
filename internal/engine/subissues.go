@@ -508,7 +508,14 @@ func (s ToolSet) subissueDoneLabel() string {
 // mergedSubtasks is the numbers that commits of the work item's branch name in a `Subtask: #<n>` trailer; none when
 // the branch is not there yet.
 func (s ToolSet) mergedSubtasks(ctx context.Context) (map[int]bool, error) {
-	return s.engine.Work.MergedSubtasks(ctx, s.run.Repo, factory.Ref(s.run.Letter, s.run.Number), s.spawnRunID())
+	ref := factory.Ref(s.run.Letter, s.run.Number)
+	read, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionMergedSubtasks, Repo: s.run.Repo, Ref: ref, SpawnRunID: s.spawnRunID(),
+	})
+	if err == nil && read.Failure != "" {
+		err = errors.New(read.Failure)
+	}
+	return read.Merged, err
 }
 
 // Recreates start_subissue and its finish check of BuildSubIssues of the old engine at 723c29a5.
@@ -693,16 +700,10 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	number := keyNumber(sub.Key)
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	read, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
-		Kind: runner.ActionMergedSubtasks, Repo: s.run.Repo, Ref: ref, SpawnRunID: s.spawnRunID(),
-	})
-	if err == nil && read.Failure != "" {
-		err = errors.New(read.Failure)
-	}
+	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
 		return refused(mergeSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
-	merged := read.Merged
 	spawn, problem, err := s.ownSpawn(ctx, in.Branch)
 	if err != nil {
 		return refused(problem), err

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -229,6 +230,21 @@ func (w *Work) SaveDesignFile(ref string, spawnRunID int64, name string, content
 
 // Unavailable is why provider's program cannot be found, "" when it can.
 func (w *Work) Unavailable(provider string) string { return w.agents().Unavailable(provider) }
+
+// Announcement is the announcement of a runner on w with places places: why each provider's program that cannot be
+// found cannot, as found now.
+func (w *Work) Announcement(places int) Announcement {
+	a := Announcement{Places: places}
+	for _, provider := range []string{agentcli.ProviderClaude, agentcli.ProviderCodex} {
+		if reason := w.Unavailable(provider); reason != "" {
+			if a.Unavailable == nil {
+				a.Unavailable = map[string]string{}
+			}
+			a.Unavailable[provider] = reason
+		}
+	}
+	return a
+}
 
 // Start starts the turn req under ctx, as Agents.Start does.
 func (w *Work) Start(ctx context.Context, req TurnRequest) *Turn {

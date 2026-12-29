@@ -24,7 +24,7 @@ var runnerDataNames = map[string]bool{
 	"MeasureRequest": true, "Measured": true, "HandOverRequest": true, "HandedOver": true,
 	"TurnStop": true, "StopCause": true, "StopRequested": true, "StopTimeLimit": true, "StopFinished": true,
 	"StopAbandoned": true,
-	"ActionRequest": true, "ActionAnswer": true, "ActionKind": true,
+	"ActionRequest": true, "ActionAnswer": true, "ActionKind": true, "Announcement": true,
 	"ActionPrepareTmp": true, "ActionReleaseTmp": true, "ActionRemoveLeftovers": true, "ActionExists": true,
 	"ActionPrepare": true, "ActionDiscard": true, "ActionRelease": true, "ActionRemove": true, "ActionPrune": true,
 	"ActionHasChanges": true, "ActionHead": true, "ActionPushFacts": true, "ActionHandOver": true,

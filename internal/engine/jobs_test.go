@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -324,12 +325,17 @@ func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnsw
 	}
 }
 
-// announce announces the runner holder of 1 place to eng, as a runner taking no job by itself.
 // announce announces holder as a runner of 1 place that carries out the actions given to it on eng's Work until the
 // test ends, and takes no turn by itself.
 func announce(t *testing.T, eng *engine.Engine, holder string) {
 	t.Helper()
-	if err := eng.Announce(t.Context(), holder, 1); err != nil {
+	announceAs(t, eng, holder, runner.Announcement{Places: 1})
+}
+
+// announceAs is announce with a as holder's announcement.
+func announceAs(t *testing.T, eng *engine.Engine, holder string, a runner.Announcement) {
+	t.Helper()
+	if err := eng.Announce(t.Context(), holder, a); err != nil {
 		t.Fatalf("announce %s: %v", holder, err)
 	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
@@ -365,6 +371,65 @@ func turnJobsOf(t *testing.T, s *sqlite.Store, runID int64) []factory.Job {
 		}
 	}
 	return turns
+}
+
+func TestRunOnce_FailsAClaudeRunBeforeItStartsWhenItsRunnerAnnouncedClaudeUnavailable(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a claude station, a claude that counts its calls, and the only runner announcing claude unavailable
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	calls := claudeCalls(t, f.engine)
+	reason := "claude is not on PATH."
+	announceAs(t, f.engine, "remote-1", runner.Announcement{Places: 1, Unavailable: map[string]string{"claude": reason}})
+
+	// When the engine runs once; a run that started would wait for a turn no runner takes
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := f.engine.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed with the runner's reason, no turn was given to the runner and claude never ran
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != reason {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, reason)
+	}
+	if turns := turnJobsOf(t, f.store, d.Run.ID); len(turns) != 0 {
+		t.Errorf("turn jobs = %+v, want none", turns)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude's calls: %v, want none recorded", err)
+	}
+}
+
+// unavailableCodex are Jobs whose runners announce codex unavailable.
+type unavailableCodex struct {
+	runner.Jobs
+}
+
+func (u unavailableCodex) Announce(ctx context.Context, holder string, a runner.Announcement) error {
+	a.Unavailable = map[string]string{"codex": "cannot start codex: not found"}
+	return u.Jobs.Announce(ctx, holder, a)
+}
+
+func TestRunOnce_StartsAClaudeRunWhenItsRunnerAnnouncedOnlyCodexUnavailable(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a claude station, a claude that succeeds, and the only runner announcing codex alone unavailable
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	fakeClaude(t, f.engine, "")
+	stop := runJobsThrough(t, f.engine, 1, unavailableCodex{f.engine})
+	defer stop()
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run is done
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
 }
 
 func TestRunOnce_StartsNoRunAndLeavesTheWorkItemWaitingWhileNoRunnerIsAnnounced(t *testing.T) {

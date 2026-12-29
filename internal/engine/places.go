@@ -4,11 +4,15 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // runnerPlaces is what one runner announced and how many of its places runs hold.
 type runnerPlaces struct {
 	offered, held int
+	// unavailable is, by provider, why the runner cannot start that provider's program.
+	unavailable map[string]string
 }
 
 // heldPlace is the place one run holds on a runner, from its start to its end.
@@ -16,12 +20,13 @@ type heldPlace struct {
 	holder string
 }
 
-// Announce records that the runner holder takes runs' turns as jobs, at most places runs at once, and wakes the engine
-// so waiting work can start on them. A later announcement of holder replaces its places; runs already holding more
-// keep them until they end. Places below 1 are refused.
-func (r *Engine) Announce(_ context.Context, holder string, places int) error {
-	if places < 1 {
-		return fmt.Errorf("announce runner %s: %d places, want at least 1", holder, places)
+// Announce records that the runner holder takes runs' turns as jobs, at most a.Places runs at once, and cannot start
+// the programs of a.Unavailable's providers, and wakes the engine so waiting work can start on it. A later
+// announcement of holder replaces the earlier one; runs already holding more places keep them until they end. Places
+// below 1 are refused.
+func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcement) error {
+	if a.Places < 1 {
+		return fmt.Errorf("announce runner %s: %d places, want at least 1", holder, a.Places)
 	}
 	r.mu.Lock()
 	if r.runners == nil {
@@ -32,7 +37,8 @@ func (r *Engine) Announce(_ context.Context, holder string, places int) error {
 		p = &runnerPlaces{}
 		r.runners[holder] = p
 	}
-	p.offered = places
+	p.offered = a.Places
+	p.unavailable = a.Unavailable
 	r.mu.Unlock()
 	r.actions.notify()
 	r.Wake()
@@ -95,6 +101,21 @@ func (r *Engine) takePlace(runID int64, ref string) (release func()) {
 			delete(r.placesHeld, runID)
 		}
 	}
+}
+
+// unavailable is why the runner where run runID holds its place cannot start provider's program, as it announced; ""
+// when it can or the run holds no runner's place.
+func (r *Engine) unavailable(runID int64, provider string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	place := r.placesHeld[runID]
+	if place == nil {
+		return ""
+	}
+	if p := r.runners[place.holder]; p != nil {
+		return p.unavailable[provider]
+	}
+	return ""
 }
 
 // runsOn returns the ids of the runs holding a place on the runner holder.
