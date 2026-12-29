@@ -502,9 +502,11 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // others from starting; its error is returned after them. While paused, only the work of agents still running starts:
 // their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
-// engine, can start it. First it ends again the grants whose end the gateway failed, with endUnended.
+// engine, can start it. First it ends again the grants whose end the gateway failed, with endUnended, and renews those
+// of the runs going on, with renewHeld.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
 	r.endUnended(ctx)
+	r.renewHeld(ctx)
 	if !r.placeFree() {
 		return true, nil
 	}
@@ -1577,13 +1579,18 @@ func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
 	r.mu.Unlock()
 	if err := r.remote().EndRun(ctx, runID); err != nil {
 		log.Error("end the run's grant at the gateway", "err", err)
-		r.mu.Lock()
-		if r.unended == nil {
-			r.unended = map[int64]bool{}
-		}
-		r.unended[runID] = true
-		r.mu.Unlock()
+		r.noteUnended(runID)
 	}
+}
+
+// noteUnended keeps run runID for endUnended to end its grant again.
+func (r *Engine) noteUnended(runID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unended == nil {
+		r.unended = map[int64]bool{}
+	}
+	r.unended[runID] = true
 }
 
 // endUnended ends again at the gateway the grants of runs whose end failed, keeping those that fail again for the next
@@ -1602,6 +1609,22 @@ func (r *Engine) endUnended(ctx context.Context) {
 		r.mu.Lock()
 		delete(r.unended, id)
 		r.mu.Unlock()
+	}
+}
+
+// renewHeld renews at the gateway the grant of each run going on. A gateway that started again uses a grant it read
+// from its files only once renewed, as the file may hold a grant whose end it could not write, and a run's git cannot
+// send its grant again itself.
+func (r *Engine) renewHeld(ctx context.Context) {
+	r.granting.Lock()
+	defer r.granting.Unlock()
+	r.mu.Lock()
+	grants := slices.Collect(maps.Values(r.grants))
+	r.mu.Unlock()
+	for _, grant := range grants {
+		if err := r.remote().RenewRun(ctx, grant); err != nil {
+			r.Logger.Error("renew the run's grant at the gateway", "run", grant.RunID, "err", err)
+		}
 	}
 }
 
@@ -1624,6 +1647,7 @@ func (r *Engine) regrant(runID int64) func(context.Context) error {
 		}
 		if !r.holdsGrant(runID) {
 			if err := r.remote().EndRun(context.WithoutCancel(ctx), runID); err != nil {
+				r.noteUnended(runID)
 				return fmt.Errorf("end run %d's grant again: %w", runID, err)
 			}
 			return errNotRunning

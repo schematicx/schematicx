@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
@@ -91,7 +92,7 @@ func TestGateway_KeepsARunsGrantAndThePRItOpenedAcrossARestart(t *testing.T) {
 	t.Parallel()
 
 	// Given run 7, granted at a gateway with no PR, that opened PR #12 from its branch, and a new gateway over the same
-	// home folder
+	// home folder where the engine renewed the run's grant
 	r := newRestartable(t)
 	before, beforeURL := r.start(t)
 	engine := before.Client(beforeURL, nil)
@@ -107,6 +108,9 @@ func TestGateway_KeepsARunsGrantAndThePRItOpenedAcrossARestart(t *testing.T) {
 		t.Fatalf("OpenPullRequest = #%d, %v, want #%d", opened.Number, err, openedPR)
 	}
 	after, url := r.start(t)
+	if err := after.Client(url, nil).RenewRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
 	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
 
 	// When the run comments on the PR it opened through the new gateway
@@ -335,13 +339,33 @@ func TestHandler_LetsARunsGitFetchInFirstAfterARestart(t *testing.T) {
 	grantRun(t, before, 1)
 	after := newGateway(t, config)
 
-	// When run 1's git starts a fetch with its key at the new copies, before any other action of the run
-	rec := fetchStart(t, after, before.RunAuthorization(1))
+	// When run 1's git starts a fetch with its key at the new copies, before any other action of the run, and the
+	// engine renews the run's grant while it waits
+	rec := fetchStartRenewedMeanwhile(t, after, before.RunAuthorization(1), 1)
 
 	// Then the fetch is served
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d %q, want 200", rec.Code, rec.Body.String())
 	}
+}
+
+// fetchStartRenewedMeanwhile starts a fetch at g with authorization, and renews run's grant once the fetch waits for it.
+func fetchStartRenewedMeanwhile(t *testing.T, g *gateway.Copies, authorization string, run int64) *httptest.ResponseRecorder {
+	t.Helper()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- fetchStart(t, g, authorization) }()
+	for gateway.WaitingOnRestored(g) == 0 {
+		select {
+		case rec := <-done:
+			return rec
+		case <-time.After(time.Millisecond):
+		}
+	}
+	grant := factory.RunGrant{RunID: run, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}}
+	if err := g.RenewRun(t.Context(), grant); err != nil {
+		t.Fatalf("renew run %d: %v", run, err)
+	}
+	return <-done
 }
 
 // readOnly makes path read-only until the test ends, so nothing new can be written in it.
@@ -436,8 +460,9 @@ func TestHandler_LetsAnotherRunsGitFetchInFirstAfterARestartThatFollowedAnEndTha
 	}
 	after := newGateway(t, config)
 
-	// When run 2's git starts a fetch with its key at the new copies, before any other action of the run
-	rec := fetchStart(t, after, before.RunAuthorization(2))
+	// When run 2's git starts a fetch with its key at the new copies, before any other action of the run, and the
+	// engine renews the run's grant while it waits
+	rec := fetchStartRenewedMeanwhile(t, after, before.RunAuthorization(2), 2)
 
 	// Then the fetch is served
 	if rec.Code != http.StatusOK {
@@ -535,5 +560,84 @@ func TestClient_RenewRunKeepsTheGrantTheGatewayHolds(t *testing.T) {
 		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 	if err != nil {
 		t.Errorf("CreateComment = %v, want it done", err)
+	}
+}
+
+// endUnkept grants run 7 at a gateway over r and ends it there while neither its file nor its folder of grants can be
+// written, then lets both be written again.
+func endUnkept(t *testing.T, r restartable) *gateway.Server {
+	t.Helper()
+	server, url := r.start(t)
+	engine := server.Client(url, nil)
+	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(r.grantsDir(), strconv.FormatInt(grantedRun, 10)+".json")
+	for _, p := range []string{file, r.grantsDir()} {
+		if err := os.Chmod(p, 0o500); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := engine.EndRun(t.Context(), grantedRun); err == nil {
+		t.Fatal("EndRun = nil, want the failure to keep the end")
+	}
+	for _, p := range []string{r.grantsDir(), file} {
+		if err := os.Chmod(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return server
+}
+
+func TestGateway_RefusesTheFirstCommentOfARunWhoseEndCouldNotBeKeptAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 ended at a gateway that could write neither its file nor its folder of grants, and a new gateway over
+	// the same home folder, before the engine sends the end again
+	r := newRestartable(t)
+	before := endUnkept(t, r)
+	after, url := r.start(t)
+
+	// When the run's old key comments on its PR, as the new gateway's first request
+	err := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun)).
+		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the comment is refused before reaching GitHub
+	if err == nil {
+		t.Error("CreateComment = nil, want it refused")
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestGateway_RefusesTheFirstFetchOfARunWhoseEndCouldNotBeKeptAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 ended at a gateway that could write neither its file nor its folder of grants, and new copies over
+	// the same home folder that wait briefly for the engine's renewal, which does not come
+	r := newRestartable(t)
+	before := endUnkept(t, r)
+	after, err := gateway.NewCopies(gateway.CopiesConfig{
+		Dir: r.home, URL: func(repo string) string { return r.standIn.URL + "/" + repo + ".git" },
+		RestoredWait: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When the run's git starts a fetch with its old key, as the new copies' first request
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://localhost"+gateway.GitPrefix+widgets+".git/info/refs?service=git-upload-pack", nil)
+	req.Header.Set("Authorization", before.Copies().RunAuthorization(grantedRun))
+	rec := httptest.NewRecorder()
+	gateway.ServerOf(after).ServeHTTP(rec, req)
+
+	// Then it is not served, and GitHub got nothing
+	if rec.Code == http.StatusOK {
+		t.Errorf("status = %d, want a refusal", rec.Code)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
 	}
 }

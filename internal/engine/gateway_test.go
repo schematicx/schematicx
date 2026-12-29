@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
@@ -640,5 +641,44 @@ func TestGatewayRestart_ARunThatEndedBeforeItIsNotGrantedAgain(t *testing.T) {
 	}
 	if got := gh.posted(); len(got) != 1 || got[0] != "first" {
 		t.Errorf("comments = %q, want the first alone", got)
+	}
+}
+
+func TestRunOnce_RenewsAGoingRunsGrantSoItsGitFetchesAfterTheGatewayStartsAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, and a claude that waits while the gateway starts again, then fetches from origin, failing when it
+	// cannot
+	f := newFixture(t, "")
+	waiting := filepath.Join(t.TempDir(), "waiting")
+	restarted := filepath.Join(t.TempDir(), "restarted")
+	fakeClaude(t, f.engine, "touch '"+waiting+"'\nwhile [ ! -e '"+restarted+"' ]; do sleep 0.01; done\n"+
+		"git fetch --quiet origin || exit 1")
+	done := make(chan error, 1)
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
+	for {
+		if _, err := os.Stat(waiting); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("RunOnce ended before the claude waited: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	// When the gateway starts again over its home folder, and the engine makes another pass
+	f.gateway.restart(t)
+	if err := os.WriteFile(restarted, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.Wake()
+
+	// Then the run, which fetched with its key, is done
+	if err := <-done; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
 	}
 }

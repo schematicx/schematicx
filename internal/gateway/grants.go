@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +30,13 @@ type runGrants struct {
 	reached map[int64]*runReach
 	// ended are the runs whose grant ended and that were not granted again since.
 	ended map[int64]bool
+	// restored is what each run whose grant was read from dir learnt, until the engine renews or ends it. A file can
+	// hold a grant whose end could not be written, so a read grant is used only once the engine says the run goes on.
+	restored map[int64]*runReach
+	// changed is closed and replaced each time a restored run is renewed or ended.
+	changed chan struct{}
+	// waiting counts the requests waiting on a restored run.
+	waiting int
 }
 
 // runReach is what the gateway answered a run that its later actions may name: the PRs it opened or found on its
@@ -69,7 +77,7 @@ func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 	}
 	g := &runGrants{
 		now: now, dir: dir, byRun: map[int64]factory.RunGrant{}, reached: map[int64]*runReach{},
-		ended: map[int64]bool{},
+		ended: map[int64]bool{}, restored: map[int64]*runReach{}, changed: make(chan struct{}),
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("read the runs' grants: %w", err)
@@ -95,8 +103,7 @@ func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 		if err := json.Unmarshal(data, &k); err != nil {
 			return nil, fmt.Errorf("read the grant of run %d: %w", id, err)
 		}
-		g.byRun[id] = k.Grant
-		g.reached[id] = &runReach{
+		g.restored[id] = &runReach{
 			prs: setOf(k.PRs), threads: setOf(k.Threads), created: setOf(k.Created), createdIDs: setOf(k.CreatedIDs),
 			listed: setOf(k.Listed), listedIDs: setOf(k.ListedIDs),
 		}
@@ -158,7 +165,8 @@ func (g *runGrants) grant(grant factory.RunGrant) error {
 }
 
 // renew grants run grant.RunID grant as grant does when g holds no grant of it and knows of no end of it, keeps a
-// grant it holds, and fails with errRunEnded for a run whose grant ended.
+// grant it holds, and fails with errRunEnded for a run whose grant ended. A run whose grant was read from dir gets
+// grant with what it learnt before.
 func (g *runGrants) renew(grant factory.RunGrant) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -168,20 +176,76 @@ func (g *runGrants) renew(grant factory.RunGrant) error {
 	if _, ok := g.byRun[grant.RunID]; ok {
 		return nil
 	}
-	return g.publish(grant)
+	reach, ok := g.restored[grant.RunID]
+	if !ok {
+		reach = newRunReach()
+	}
+	return g.publishWith(grant, reach)
 }
 
-// publish puts grant in g, once it is kept in its file; g.mu is held.
+// publish puts grant in g with nothing learnt, once it is kept in its file; g.mu is held.
 func (g *runGrants) publish(grant factory.RunGrant) error {
+	return g.publishWith(grant, newRunReach())
+}
+
+// publishWith puts grant in g with reach, once it is kept in its file; g.mu is held.
+func (g *runGrants) publishWith(grant factory.RunGrant, reach *runReach) error {
 	grant.Tools = append([]string(nil), grant.Tools...)
-	reach := newRunReach()
 	if err := g.write(grant, reach); err != nil {
 		return err
 	}
 	g.byRun[grant.RunID] = grant
 	g.reached[grant.RunID] = reach
 	delete(g.ended, grant.RunID)
+	g.settle(grant.RunID)
 	return nil
+}
+
+// settle forgets run runID's restored grant and wakes the requests waiting on it; g.mu is held.
+func (g *runGrants) settle(runID int64) {
+	if _, ok := g.restored[runID]; !ok {
+		return
+	}
+	delete(g.restored, runID)
+	close(g.changed)
+	g.changed = make(chan struct{})
+}
+
+// awaitRestored waits, up to limit or until ctx ends, while run runID's grant was read from dir and the engine has
+// neither renewed nor ended it.
+func (g *runGrants) awaitRestored(ctx context.Context, runID int64, limit time.Duration) {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	g.mu.Lock()
+	g.waiting++
+	defer func() {
+		g.mu.Lock()
+		g.waiting--
+		g.mu.Unlock()
+	}()
+	for {
+		_, restored := g.restored[runID]
+		changed := g.changed
+		g.mu.Unlock()
+		if !restored {
+			return
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return
+		case <-ctx.Done():
+			return
+		}
+		g.mu.Lock()
+	}
+}
+
+// waitingOnRestored is the number of requests waiting in awaitRestored.
+func (g *runGrants) waitingOnRestored() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.waiting
 }
 
 // end removes run runID's grant and notes that it ended, emptying the run's file; a run with no file gets an empty one.
@@ -197,7 +261,9 @@ func (g *runGrants) endAll() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var errs []error
-	for _, id := range slices.Sorted(maps.Keys(g.byRun)) {
+	ids := slices.Collect(maps.Keys(g.byRun))
+	ids = append(ids, slices.Collect(maps.Keys(g.restored))...)
+	for _, id := range slices.Sorted(slices.Values(ids)) {
 		errs = append(errs, g.endLocked(id))
 	}
 	return errors.Join(errs...)
@@ -208,6 +274,7 @@ func (g *runGrants) endLocked(runID int64) error {
 	delete(g.byRun, runID)
 	delete(g.reached, runID)
 	g.ended[runID] = true
+	g.settle(runID)
 	err := os.Truncate(g.path(runID), 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		err = os.WriteFile(g.path(runID), nil, 0o600)

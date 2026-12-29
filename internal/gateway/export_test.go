@@ -65,3 +65,6 @@ func ServerOf(copies *Copies) *Server {
 
 // EngineAuthorization is the Authorization header that carries s's key, as the engine's client sends it.
 func EngineAuthorization(s *Server) string { return "Bearer " + s.key }
+
+// WaitingOnRestored is the number of g's requests waiting for the engine to renew a grant read at g's start.
+func WaitingOnRestored(g *Copies) int { return g.grants.waitingOnRestored() }

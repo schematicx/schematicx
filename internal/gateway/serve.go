@@ -193,7 +193,10 @@ func (g *Copies) checkAccess(r *http.Request, repo, action string) (runID int64,
 		return 0, "", 0
 	case !ok || c.who != byRunGit:
 		return 0, "a " + action + " needs a run's id and key", http.StatusForbidden
-	case g.grants.unknown(c.runID):
+	}
+	// A run's git cannot send its grant again, so its first fetch after a restart waits for the engine's renewal.
+	g.grants.awaitRestored(r.Context(), c.runID, g.restoredWait)
+	if g.grants.unknown(c.runID) {
 		return 0, fmt.Sprintf("the gateway holds no grant for run %d and knows of no end of it", c.runID),
 			http.StatusPreconditionRequired
 	}

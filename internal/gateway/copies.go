@@ -43,7 +43,13 @@ type CopiesConfig struct {
 	Now func() time.Time
 	// Logger logs what the copies refuse a run; nil logs nothing.
 	Logger *slog.Logger
+	// RestoredWait is how long a run's git waits for the engine to renew a grant read at the gateway's start;
+	// 0 is DefaultRestoredWait.
+	RestoredWait time.Duration
 }
+
+// DefaultRestoredWait is long enough for a few of the engine's passes, each of which renews the grants it keeps.
+const DefaultRestoredWait = 30 * time.Second
 
 // Copies are the gateway's bare copies of GitHub's repos, which runners fetch from and hand their commits in to over
 // git's HTTP protocol, each under its run's place, and the pushes of those commits to GitHub.
@@ -58,6 +64,8 @@ type Copies struct {
 	making      string
 	grants      *runGrants
 	logger      *slog.Logger
+	// restoredWait is CopiesConfig.RestoredWait.
+	restoredWait time.Duration
 
 	mu    sync.Mutex
 	locks map[string]chan struct{}
@@ -101,8 +109,13 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	if limit <= 0 {
 		limit = DefaultMaxPushSize
 	}
+	wait := c.RestoredWait
+	if wait <= 0 {
+		wait = DefaultRestoredWait
+	}
 	g := &Copies{
-		dir: dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
+		restoredWait: wait,
+		dir:          dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
 		hooks: hooks, making: making, grants: grants, logger: logger, locks: map[string]chan struct{}{},
 	}
 	return g, nil
