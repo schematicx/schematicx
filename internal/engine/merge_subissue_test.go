@@ -699,3 +699,28 @@ func TestMergeSubissue_AnswersAnUnknownOutcomeWhenTheMergesAnswerIsLostAndAlread
 		t.Errorf("merges on %s = %s, want 1", branch, count)
 	}
 }
+
+func TestMergeSubissue_RecordsTheSubIssueAsMergedWhenCalledAgainAfterTheMergesAnswerWasLost(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issue #8, a runner that loses every merge's answer, actions answered within 5 s, and
+	// a build agent that merges its implement spawn's branch for #8 twice
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	f.engine.ActionLimit = 5 * time.Second
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionMergeSpawn }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(8, implementBranch), mergeArgs(8, implementBranch))
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run records #8 as merged once
+	if got := subissueEntries(t, f); len(got) != 1 || got[0].Action != "merged" || got[0].Number != 8 {
+		t.Errorf("subissue entries = %+v, want #8 merged once", got)
+	}
+}

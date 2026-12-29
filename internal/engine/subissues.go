@@ -391,6 +391,21 @@ func (s ToolSet) trackerCannotCreateSubTasks(ctx context.Context) (bool, error) 
 	}), nil
 }
 
+// recordedMerged reports whether the run recorded sub-issue number as merged.
+func (s ToolSet) recordedMerged(ctx context.Context, number int) (bool, error) {
+	entries, err := s.engine.Store.RunEntries(ctx, s.run.ID)
+	if err != nil {
+		return false, fmt.Errorf("read the entries of run %d: %w", s.run.ID, err)
+	}
+	return slices.ContainsFunc(entries, func(e factory.Entry) bool {
+		if e.Kind != factory.KindSubissue {
+			return false
+		}
+		var data factory.SubissueData
+		return json.Unmarshal(e.Data, &data) == nil && data.Action == factory.SubissueMerged && data.Number == number
+	}), nil
+}
+
 // Recreates SubIssue.progress and list_subissues of the old engine at 723c29a5.
 
 const listSubissuesName = "list_subissues"
@@ -720,6 +735,14 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		text := fmt.Sprintf("#%d is already merged; nothing more to merge.", number)
 		if !slices.Contains(sub.Labels, doneLabel) {
 			text += s.addDoneLabel(ctx, sub, doneLabel)
+		}
+		// A merge whose answer was lost was made but never recorded, which the work item page reads it from.
+		recorded, err := s.recordedMerged(ctx, number)
+		if err == nil && !recorded {
+			err = s.recordSubissue(ctx, factory.SubissueMerged, sub)
+		}
+		if err != nil {
+			return ToolResult{}, err
 		}
 		return ToolResult{Text: text}, nil
 	}
