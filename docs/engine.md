@@ -306,6 +306,65 @@ servers' access.
 
 `claude` and `codex` stations work the same way here: both reach the servers only through the factory's endpoint.
 
+## Managing MCP servers
+
+`schematicx mcp` adds, lists and removes the servers under `mcp_servers` in the home's `config.yaml` (see
+[definition.md](definition.md#mcp-server-tools)). Each takes `--home <dir>`, by default `$SCHEMATICX_HOME`, then
+`~/.schematicx`. A running engine picks up a change from its next run, without a restart: a run that has started
+keeps the servers it started with.
+
+`mcp add` has two forms, one for a server reached over HTTP and one for a program speaking MCP on its standard input
+and output:
+
+```
+schematicx mcp add sentry --url https://mcp.sentry.dev/mcp --token-env SENTRY_TOKEN
+schematicx mcp add aws --env AWS_PROFILE --env AWS_REGION -- uvx awslabs.aws-api-mcp-server
+```
+
+It first connects to the server, with the variables named, and lists its tools, and only then writes the entry,
+printing the tool names one per line. Only the new entry's lines are added; the file's comments, blank lines and other
+settings stay as they were. It is refused, and `config.yaml` left as it was, when the home has no `config.yaml`, the
+name is taken or breaks the name rule, a `--env` or `--token-env` is not the name of a set variable, the entry breaks
+a rule of `config.yaml`, `mcp_servers` is written in flow style (`{…}`), or the server cannot be reached or does not
+list its tools. `--env` and `--token-env` take names, never values: the value of a variable is never printed, also not
+when a value was given where a name belongs, and of a server that fails only the error is printed, not what it said.
+
+The variables are read where the server is used: `mcp add` and `mcp list` connect with the shell's environment, but
+a running engine's runs use the environment `start` was started with. A variable exported after `start`, such as a
+new token, is unknown to that engine until it is restarted with it set. Until then a run naming a server whose
+`token_env` the engine lacks fails, while a program server's `env` variable the engine lacks is left out of the
+program's environment, so the program starts without it and may fall back to a default, such as a default profile.
+After a successful add, `mcp add` says which of the two applies on stderr, naming the server's variables. A variable that holds a GitHub
+token, the main one or an identity's, is refused before any variable is read, without saying whether it is set.
+
+`mcp list` prints each server in name order: how it is reached, its `url` or its program and arguments, never a
+variable's value; whether it answers, connecting as `mcp add` does, one server at a time, each within the same time
+limit; and the stations, as `<factory>/<station>`, whose `tools` name it.
+
+```
+$ schematicx mcp list
+aws: program uvx awslabs.aws-api-mcp-server
+  answers: yes, 12 tools
+  stations: ops/build
+sentry: url https://mcp.sentry.dev/mcp
+  answers: no: <the connect error>
+  stations: no station
+```
+
+When the definition does not read, the servers are still listed, each with `stations: the definition could not be
+read`, and the reason goes to stderr.
+
+`mcp remove` takes a server out:
+
+```
+schematicx mcp remove sentry
+```
+
+Only the entry's own lines go, from its key to its last setting, with the comments inside it, inline ones too; the
+comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
+name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
+known.
+
 ## Running a codex station
 
 A station with `provider: codex` runs OpenAI's Codex CLI instead of `claude`, read-only. There is no fallback: when

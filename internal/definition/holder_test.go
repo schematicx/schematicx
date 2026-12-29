@@ -265,3 +265,26 @@ func TestHolderReload_KeepsTheLastGoodDefinitionWhenAToolNamesAnUnknownMCPServer
 		t.Errorf("logs = %q, want a not reloaded line naming MCP server aws", logs.String())
 	}
 }
+
+func TestHolderSetMCPServers_TakesADefinitionRefusedForAnUnknownServerOnceConfigNamesIt(t *testing.T) {
+	// Given a holder of the minimal example with config naming only sentry, whose station was changed to use a tool of
+	// aws and refused on the next pass
+	dir, station := minimalCopy(t)
+	h, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("NewHolder: %v", err)
+	}
+	write(t, station, awsStation)
+	h.ReloadIfChanged()
+	if got := answerPrompt(h); got != "Read the issue and answer it in a short summary.\n" {
+		t.Fatalf("prompt = %q, want the example's while aws is unknown", got)
+	}
+
+	// When config's MCP server names become sentry and aws, with the folder unchanged since
+	h.SetMCPServers([]string{"sentry", "aws"})
+
+	// Then the holder takes the station that uses aws
+	if got := answerPrompt(h); got != "Answer briefly.\n" {
+		t.Errorf("prompt = %q, want the changed station's", got)
+	}
+}
