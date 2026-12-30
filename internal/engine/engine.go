@@ -570,10 +570,14 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
 // engine, can start it. First it ends again the grants whose end the gateway failed, with endUnended, and renews those
-// of the runs going on, with renewHeld.
+// of the runs going on, with renewHeld. While ending every grant of the earlier process still fails, nothing starts, as
+// no grant could be given; a later pass tries again.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
 	r.endUnended(ctx)
 	r.renewHeld(ctx)
+	if r.endAllStillOwed() {
+		return false, nil
+	}
 	// Removing every temporary folder would remove a new run's TMPDIR; its end wakes the engine.
 	if r.cleanups.clearingTmp() {
 		return true, nil
@@ -1781,13 +1785,17 @@ func (r *Engine) endUnended(ctx context.Context) {
 	}
 }
 
+// endAllStillOwed says that ending every grant at Recover failed and has not worked since.
+func (r *Engine) endAllStillOwed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.endAllOwed
+}
+
 // endAllIfOwed ends every grant at the gateway again when ending them at Recover failed. Hold granting around it: once
 // a grant of this process is given, ending every grant would end that one too, so none is given while it is owed.
 func (r *Engine) endAllIfOwed(ctx context.Context) error {
-	r.mu.Lock()
-	owed := r.endAllOwed
-	r.mu.Unlock()
-	if !owed {
+	if !r.endAllStillOwed() {
 		return nil
 	}
 	if err := r.remote().EndAllRuns(ctx); err != nil {

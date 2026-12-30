@@ -958,6 +958,28 @@ func TestRecover_EndsEveryGrantAgainOnTheNextPassWhenItFailedAndThenNoMore(t *te
 	}
 }
 
+func TestRunOnce_LeavesAWorkItemWaitingWhileEndingEveryGrantAgainStillFails(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a claude that finishes, and a gateway whose end of every grant fails ten times
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "")
+	f.engine.Remote = failingEndAll{Remote: f.engine.Remote, fails: 10, calls: &atomic.Int64{}}
+
+	// When the engine recovers and runs once, while ending every grant fails again
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-1 has no run yet, so it starts once ending every grant works
+	if d := detail(t, f.store); d.Run != nil {
+		t.Errorf("run = %+v, want none", d.Run)
+	}
+}
+
 func TestRecover_RefusesAnEarlierRunsKeyOnceEndingEveryGrantAgainWorked(t *testing.T) {
 	t.Parallel()
 
