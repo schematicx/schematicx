@@ -3,6 +3,7 @@ package runner_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -183,5 +184,32 @@ func TestMergedSubtasks_IsNoneWhenTheBranchIsNotThere(t *testing.T) {
 	// Then there are none
 	if err != nil || got != nil {
 		t.Errorf("merged subtasks = %v, %v, want nil, nil", got, err)
+	}
+}
+
+func TestDiff_IsTheChangeSinceTheRemoteBaseWhenALocalBranchShadowsIt(t *testing.T) {
+	t.Parallel()
+
+	// Given the work item's worktree with a commit changing a.txt beyond origin/main, and a local branch origin/main at it
+	f, dir := checkoutWithOrigin(t, "G-27")
+	writeFile(t, filepath.Join(dir, "a.txt"), "a\nb\n")
+	gitIn(t, dir, []string{"add", "a.txt"}, append(commitArgs, "add b"), []string{"branch", "origin/main"})
+
+	// When reading the diff and its stat against main
+	diff, err := f.Diff(t.Context(), "G-27", 0, "main")
+	if err != nil {
+		t.Fatalf("diff: %v", err)
+	}
+	stat, err := f.DiffStat(t.Context(), "G-27", 0, "main")
+	if err != nil {
+		t.Fatalf("diff stat: %v", err)
+	}
+
+	// Then they show the change against the remote main
+	if !strings.Contains(diff, "\n+b\n") {
+		t.Errorf("diff = %q, want it to add the line b", diff)
+	}
+	if !strings.Contains(stat, "a.txt | 1 +") {
+		t.Errorf("stat = %q, want a.txt with one line added", stat)
 	}
 }
