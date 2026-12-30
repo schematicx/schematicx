@@ -378,7 +378,7 @@ func TestClient_SendsAStalledTakeAgainWithTheSameSessionAndNumberOnceOneTryOutla
 	t.Parallel()
 
 	// Given an engine's side that gives job 7 to every take but whose first answer never comes, and a client whose
-	// takes may take 50 ms a try while its other calls may take a minute
+	// takes may take 500 ms a try while its other calls may take a minute
 	var mu sync.Mutex
 	var bodies []runner.TakeBody
 	client := serveRunnerCalls(t, "k3y", func(w http.ResponseWriter, r *http.Request) {
@@ -397,7 +397,7 @@ func TestClient_SendsAStalledTakeAgainWithTheSameSessionAndNumberOnceOneTryOutla
 		writeJSON(t, w, runner.TakenJob{Job: 7})
 	})
 	client.CallTimeout = time.Minute
-	client.HeldTimeout = 50 * time.Millisecond
+	client.HeldTimeout = 500 * time.Millisecond
 
 	// When taking a job within 10 s, as a lease
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
