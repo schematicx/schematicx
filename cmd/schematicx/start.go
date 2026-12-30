@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -641,14 +642,22 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
+	runnerKey := rand.Text()
+	mux := http.NewServeMux()
+	mux.Handle(runner.ProtocolPath, httpapi.NewRunner(engine, runnerKey, logger))
+	mux.Handle("/", httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
+		workItems, engine, engine, engine))
+	unused := newConns{conns: map[net.Conn]struct{}{}}
 	server := &http.Server{
-		Handler: httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-			workItems, engine, engine, engine),
+		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Requests end with ctx, so open event streams do not hold Shutdown until its timeout.
 		BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnState:   unused.track,
 	}
+	// The runner's client may leave a connection that sent nothing, which Shutdown would wait 5 seconds on.
+	server.RegisterOnShutdown(unused.closeAll)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures, whose actions no
@@ -712,7 +721,16 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
-	local := &runner.Local{Jobs: engine, Work: work, Places: cfg.MaxWorking, Logger: logger}
+	// The runner calls this server directly, so neither its calls nor the key go through a proxy.
+	direct := &http.Transport{
+		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
+	}
+	jobs := &runner.Client{
+		BaseURL: strings.TrimSuffix(browserURL(listener.Addr()), "/"), Key: runnerKey,
+		HTTP: &http.Client{Transport: direct},
+	}
+	local := &runner.Local{Jobs: jobs, Work: work, Places: cfg.MaxWorking, Logger: logger}
 	tookJobs := make(chan struct{})
 	go func() {
 		defer close(tookJobs)
@@ -744,6 +762,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		code = 1
 	case <-ctx.Done():
 	}
+	// The runner reaches the engine through the server, so it sends its turns' ends before the server stops.
+	stopRunning()
+	<-tookJobs
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
