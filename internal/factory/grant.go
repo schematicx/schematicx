@@ -8,7 +8,7 @@ import "time"
 type RunGrant struct {
 	RunID int64
 	Repo  string
-	// Branch is the work item's branch, "" when no run has made it yet.
+	// Branch is the work item's branch, the one its runs push to.
 	Branch string
 	// PR is the number of the work item's pull request, 0 when it has none.
 	PR int
