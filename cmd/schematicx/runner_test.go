@@ -46,12 +46,12 @@ func serveRunnerArgs(ctx context.Context, args []string, stderr io.Writer) int {
 	if !ok {
 		return 2
 	}
-	return serveRunner(ctx, opts, stderr, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return serveRunner(ctx, nil, opts, stderr, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 // placeClone clones origin into the runner's folder dir as its clone of acme/widgets, with a name and e-mail to
 // commit with.
-func placeClone(t *testing.T, origin, dir string) string {
+func placeClone(t *testing.T, origin, dir string) {
 	t.Helper()
 	clone := filepath.Join(dir, "clones", "acme", "widgets")
 	for _, args := range [][]string{
@@ -63,7 +63,6 @@ func placeClone(t *testing.T, origin, dir string) string {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	return clone
 }
 
 func gitOutput(t *testing.T, dir string, args ...string) string {

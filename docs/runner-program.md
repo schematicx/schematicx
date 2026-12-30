@@ -15,7 +15,8 @@ SCHEMATICX_RUNNER_KEY=<key> schematicx runner start --engine http://<engine-host
   variable.
 - `--dir` is the runner's folder, `$SCHEMATICX_RUNNER_HOME` when not given, then `~/.schematicx-runner`. It holds the
   clones under `clones/<owner>/<repo>`, the worktrees under `checkouts/` and the runs' temporary folders under `tmp/`.
-  The runner takes an exclusive lock in it (`.runner.lock`), so a second `runner start` on the same folder is refused.
+  The runner takes an exclusive lock in it (`.runner.lock`), so a second `runner start` on the same folder is refused,
+  and writes its pid into the lock file.
 - `--name` is the holder it announces itself and takes jobs as, the host name when not given.
 - `--max-agents` is how many places it announces, how many agents it runs at once; 1 when not given.
 
@@ -44,7 +45,24 @@ Neither the engine's address nor the runner's key reaches an agent's environment
 programs, their git and the hooks it runs get none of `SCHEMATICX_RUNNER_KEY`, `SCHEMATICX_RUNNER_HOME`, any variable
 whose value names the engine's host and port, and the GitHub key variables (`GITHUB_TOKEN`, `GH_TOKEN`, …).
 
+## Stopping
+
+```sh
+schematicx runner stop [--dir <folder>]
+```
+
+The first Ctrl-C (SIGINT) or SIGTERM drains the runner: it announces itself draining, so the engine gives it no new
+run, and the tickets waiting for a place stay waiting. The running agents finish, and the runner goes on taking the
+turns and actions of the runs that hold its places, until no run holds one. Then it exits 0.
+
+A second Ctrl-C during the drain stops the running agents at once, as a run's stop does: each agent's program and its
+children are killed with their process group, the turns' ends are sent to the engine, and the runner exits. Either
+way every run's temporary folder is cleaned as after any turn, and no process the runner started is left.
+
+`runner stop` does the first Ctrl-C for a runner in another terminal: it reads the pid from the folder's
+`.runner.lock`, sends it SIGTERM, and waits until the runner has let go of the lock, printing that it stopped. `--dir`
+is found as for `runner start`. With no runner on the folder it exits 1 saying so.
+
 ## Not yet
 
-Stopping a runner with `runner stop` or Ctrl-C draining, fetching with the runner's own key, and making a clone from
-nothing through the gateway follow later.
+Fetching with the runner's own key and making a clone from nothing through the gateway follow later.

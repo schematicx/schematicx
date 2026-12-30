@@ -849,3 +849,214 @@ func TestLocal_WithARelayGivesTheAgentOnlyTheRelaysAddressAndNoneOfItsHiddenVari
 		})
 	}
 }
+
+// drainingJobs hands out one job of turn req, then waits for the context of each take to end, stores its reports in
+// order, and answers that held runs hold the runner's places.
+type drainingJobs struct {
+	req runner.TurnRequest
+
+	mu        sync.Mutex
+	held      int
+	takes     int
+	draining  bool
+	texts     []string
+	end       *runner.TurnEnd
+	ended     chan struct{}
+	askedHeld chan struct{}
+}
+
+func newDrainingJobs(req runner.TurnRequest) *drainingJobs {
+	return &drainingJobs{req: req, held: 1, ended: make(chan struct{}), askedHeld: make(chan struct{}, 1)}
+}
+
+func (d *drainingJobs) Announce(_ context.Context, _ string, a runner.Announcement) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.draining = a.Draining
+	return nil
+}
+
+func (d *drainingJobs) HeldPlaces(context.Context, string) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.end != nil {
+		select {
+		case d.askedHeld <- struct{}{}:
+		default:
+		}
+	}
+	return d.held, nil
+}
+
+func (d *drainingJobs) setHeld(n int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.held = n
+}
+
+func (d *drainingJobs) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
+	d.mu.Lock()
+	d.takes++
+	first := d.takes == 1
+	d.mu.Unlock()
+	if first {
+		return 1, d.req, true, nil
+	}
+	<-ctx.Done()
+	return 0, runner.TurnRequest{}, false, nil
+}
+
+func (d *drainingJobs) ExtendJob(context.Context, string, int64) (time.Time, bool, *runner.TurnStop, error) {
+	return time.Now().Add(time.Minute), true, nil, nil
+}
+
+func (d *drainingJobs) ReportJob(_ context.Context, _ string, _, _ int64, outputs []runner.Output, _ string,
+	end *runner.TurnEnd,
+) (bool, int64, *runner.TurnStop, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, o := range outputs {
+		if o.Kind == runner.Text {
+			d.texts = append(d.texts, o.Text)
+		}
+	}
+	if end != nil {
+		d.end = end
+		close(d.ended)
+	}
+	return true, 0, nil, nil
+}
+
+func (d *drainingJobs) TakeAction(ctx context.Context, _ string) (int64, runner.ActionRequest, bool, error) {
+	<-ctx.Done()
+	return 0, runner.ActionRequest{}, false, nil
+}
+
+func (d *drainingJobs) AnswerAction(context.Context, string, int64, runner.ActionAnswer) error {
+	return nil
+}
+
+func (d *drainingJobs) isDraining() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.draining
+}
+
+// gatedClaude is Work for G-1's run 1 whose claude says one, touches started, waits for release to exist, then says
+// two.
+func gatedClaude(t *testing.T, started, release string) *runner.Work {
+	t.Helper()
+	program := filepath.Join(t.TempDir(), "agent")
+	script := "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + claudeSaying("one") + "EOF\ntouch '" + started +
+		"'\nwhile [ ! -e '" + release + "' ]; do sleep 0.01; done\ncat <<'EOF'\n" + claudeSaying("two") + "EOF\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	return work
+}
+
+func waitUntil(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not happen in 10 s", what)
+		}
+	}
+}
+
+func TestLocal_DrainLetsTheRunningTurnFinishAndReturnsOnceNoPlaceIsHeld(t *testing.T) {
+	// Given a local runner running a job of G-1's run 1 whose claude says one and waits to be released, and Jobs that
+	// count one place held
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	jobs := newDrainingJobs(runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."})
+	drain := make(chan struct{})
+	local := &runner.Local{
+		Jobs: jobs, Work: gatedClaude(t, started, release), Drain: drain, DrainPoll: 5 * time.Millisecond,
+	}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	waitForFile(t, started)
+
+	// When it drains, claude is released, and Jobs count no place held only after the turn's end was reported
+	close(drain)
+	waitUntil(t, "the draining announcement", jobs.isDraining)
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	<-jobs.ended
+	for range 2 {
+		select {
+		case <-jobs.askedHeld:
+		case err := <-returned:
+			t.Fatalf("Run returned %v while a place was still held", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the draining runner stopped asking how many places are held while one was")
+		}
+	}
+	jobs.setHeld(0)
+
+	// Then the turn said both lines and reported its end, Run returns without error, and no other job was taken
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return once no place was held")
+	}
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one", "two"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil || jobs.end.StartFailure != "" {
+		t.Errorf("the turn's end = %+v, want one that started", jobs.end)
+	}
+}
+
+func TestLocal_CancelDuringADrainStopsTheTurn(t *testing.T) {
+	// Given a draining local runner whose job of G-1's run 1 has a claude that said one and waits 20 s before two
+	jobs := newDrainingJobs(runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."})
+	drain := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(ctx) }()
+	waitUntil(t, "claude saying one", func() bool {
+		jobs.mu.Lock()
+		defer jobs.mu.Unlock()
+		return len(jobs.texts) == 1
+	})
+	close(drain)
+	waitUntil(t, "the draining announcement", jobs.isDraining)
+
+	// When Run's context is cancelled
+	cancel()
+
+	// Then Run returns well inside claude's 20 s pause, having reported the turn's end without two
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the cancel")
+	}
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+	if jobs.end == nil {
+		t.Error("no last report with the turn's end was sent")
+	}
+}

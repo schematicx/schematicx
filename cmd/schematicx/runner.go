@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -53,18 +56,40 @@ func parseRunnerStart(args []string, stderr io.Writer) (runnerOptions, bool) {
 	return opts, true
 }
 
-// runnerStart takes the engine's jobs as a runner of its own until SIGINT or SIGTERM.
+// runnerStart takes the engine's jobs as a runner of its own. The first SIGINT or SIGTERM drains it: the running
+// agents finish and no new run starts on it. A second stops the agents at once.
 func runnerStart(opts runnerOptions, stderr io.Writer, logger *slog.Logger) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return serveRunner(ctx, opts, stderr, logger)
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drain := make(chan struct{})
+	go func() {
+		select {
+		case <-signals:
+		case <-ctx.Done():
+			return
+		}
+		logger.Info("stopping once the running agents finish; interrupt again to stop them now")
+		close(drain)
+		select {
+		case <-signals:
+			logger.Info("stopping the running agents")
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return serveRunner(ctx, drain, opts, stderr, logger)
 }
 
 // serveRunner announces a runner of opts.maxAgents places to the engine at opts.engine and takes its jobs in the folder
-// until ctx ends. It reads no config, definition or database: the engine names the repos, which are cloned into the
-// folder from the relay, the runner's address for its agents. It returns 1 when the key, the engine or the folder is
-// missing or the engine refuses the announcement.
-func serveRunner(ctx context.Context, opts runnerOptions, stderr io.Writer, logger *slog.Logger) int {
+// until ctx ends, or until its drain, which drain's closing starts, is over. It reads no config, definition or
+// database: the engine names the repos, which are cloned into the folder from the relay, the runner's address for its
+// agents. It returns 1 when the key, the engine or the folder is missing or the engine refuses the announcement.
+func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions, stderr io.Writer,
+	logger *slog.Logger,
+) int {
 	key := os.Getenv(runnerKeyEnv)
 	if key == "" {
 		fmt.Fprintf(stderr, "runner start needs the engine's runner key in %s, which is empty or unset\n", runnerKeyEnv)
@@ -84,13 +109,17 @@ func serveRunner(ctx context.Context, opts runnerOptions, stderr io.Writer, logg
 		fmt.Fprintf(stderr, "make the runner's folder %s: %v\n", dir, err)
 		return 1
 	}
-	unlock, err := lockFolder(filepath.Join(dir, ".runner.lock"),
-		fmt.Sprintf("folder %s is already used by another schematicx runner", dir))
+	lock := runnerLockPath(dir)
+	unlock, err := lockFolder(lock, fmt.Sprintf("folder %s is already used by another schematicx runner", dir))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	defer unlock()
+	if err := os.WriteFile(lock, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		fmt.Fprintf(stderr, "write the runner's pid into %s: %v\n", lock, err)
+		return 1
+	}
 	name := opts.name
 	if name == "" {
 		if name, err = os.Hostname(); err != nil {
@@ -115,12 +144,81 @@ func serveRunner(ctx context.Context, opts runnerOptions, stderr io.Writer, logg
 	jobs := &runner.Client{BaseURL: engine.String(), Key: key, HTTP: &http.Client{Transport: direct}, Logger: logger}
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Holder: name, Places: opts.maxAgents, Logger: logger,
-		Relay: &runner.Relay{Engine: engine.String(), Logger: logger},
+		Relay: &runner.Relay{Engine: engine.String(), Logger: logger}, Drain: drain,
 	}
 	if err := local.Run(ctx); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	return 0
+}
+
+// runnerLockPath is the lock file of the runner's folder dir, which holds the pid of the runner on it.
+func runnerLockPath(dir string) string { return filepath.Join(dir, ".runner.lock") }
+
+// parseRunnerStop reads runner stop's flags, printing the usage on stderr and answering false when they are wrong.
+func parseRunnerStop(args []string, stderr io.Writer) (dir string, ok bool) {
+	flags := flag.NewFlagSet("runner stop", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, usage) }
+	flags.StringVar(&dir, "dir", "", "the runner's folder (default $SCHEMATICX_RUNNER_HOME, then ~/.schematicx-runner)")
+	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+		if err == nil {
+			fmt.Fprint(stderr, usage)
+		}
+		return "", false
+	}
+	return dir, true
+}
+
+// runnerStop sends SIGTERM to the runner on the folder dir, as a first Ctrl-C, and waits until it has let go of the
+// folder's lock. It returns 1 when no runner holds the lock.
+func runnerStop(dir string, stdout, stderr io.Writer) int {
+	dir, err := runnerDir(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	noRunner := fmt.Sprintf("no schematicx runner runs on folder %s", dir)
+	path := runnerLockPath(dir)
+	f, err := os.Open(path) //nolint:gosec // the lock file sits in the folder the operator names
+	if errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintln(stderr, noRunner)
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "open lock %s: %v\n", path, err)
+		return 1
+	}
+	defer func() { _ = f.Close() }()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		fmt.Fprintln(stderr, noRunner)
+		return 1
+	} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+		fmt.Fprintf(stderr, "lock %s: %v\n", path, err)
+		return 1
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		fmt.Fprintf(stderr, "read the runner's pid from %s: %v\n", path, err)
+		return 1
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		fmt.Fprintf(stderr, "%s holds no runner's pid but %q; is the runner still starting?\n", path, data)
+		return 1
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		fmt.Fprintf(stderr, "stop the runner on folder %s (pid %d): %v\n", dir, pid, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "stopping the runner on folder %s (pid %d) once its running agents finish\n", dir, pid)
+	// Blocks until the runner's lock is released, which it is when the runner exits.
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		fmt.Fprintf(stderr, "wait for the runner on folder %s to stop: %v\n", dir, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "the runner on folder %s stopped\n", dir)
 	return 0
 }
 
