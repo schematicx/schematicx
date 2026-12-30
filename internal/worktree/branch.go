@@ -39,7 +39,12 @@ func findBranchUnder(ctx context.Context, clone, ref, namespace string) (string,
 
 // HasBranch reports whether branch exists in clone; its error means git could not tell.
 func HasBranch(ctx context.Context, clone, branch string) (bool, error) {
-	out, err := Git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return HasRef(ctx, clone, "refs/heads/"+branch)
+}
+
+// HasRef reports whether the full ref name ref exists in clone; its error means git could not tell.
+func HasRef(ctx context.Context, clone, ref string) (bool, error) {
+	out, err := Git(ctx, clone, "rev-parse", "--verify", "--quiet", ref)
 	if err == nil {
 		return true, nil
 	}

@@ -232,19 +232,9 @@ func repoHooksPath(ctx context.Context, oldClone string) string {
 	return filepath.ToSlash(hooks)
 }
 
-// branchFromOrigin gives the runner's clone a local branch an earlier run made from origin's, when it has none, under
-// the clone's lock, so a work item open before the runner had its own clone goes on from its branch on GitHub.
-func (f *Folders) branchFromOrigin(ctx context.Context, clone, branch, authorization string) (string, error) {
-	unlock, err := worktree.LockClone(ctx, clone)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-	return f.originBranch(ctx, clone, branch, true, authorization)
-}
-
-// originBranch is branchFromOrigin for a caller that holds the clone's lock, fetching first, sending authorization,
-// when the clone has no copy of origin's branch only when fetch is set.
+// originBranch gives clone a local branch made from origin's, when it has none and origin's is there, for a caller that
+// holds the clone's lock, fetching first, sending authorization, when the clone has no copy of origin's branch only
+// when fetch is set.
 func (f *Folders) originBranch(ctx context.Context, clone, branch string, fetch bool, authorization string) (string,
 	error,
 ) {
@@ -252,18 +242,20 @@ func (f *Folders) originBranch(ctx context.Context, clone, branch string, fetch 
 		return "", err
 	}
 	remote := "refs/remotes/origin/" + branch
-	if !hasRef(ctx, clone, remote) && fetch {
+	has, err := worktree.HasRef(ctx, clone, remote)
+	if err != nil {
+		return "", err
+	}
+	if !has && fetch {
 		if out, err := f.fetch()(ctx, clone, authorization, 0); err != nil {
 			return out, err
 		}
+		if has, err = worktree.HasRef(ctx, clone, remote); err != nil {
+			return "", err
+		}
 	}
-	if !hasRef(ctx, clone, remote) {
+	if !has {
 		return "", nil
 	}
 	return worktree.Git(ctx, clone, "branch", "--no-track", branch, remote)
-}
-
-func hasRef(ctx context.Context, clone, ref string) bool {
-	_, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", ref)
-	return err == nil
 }

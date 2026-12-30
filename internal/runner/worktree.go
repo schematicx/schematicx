@@ -50,8 +50,6 @@ const (
 	StepClone PrepareStep = "clone"
 	// StepOldWork is finding work an earlier version left in an old worktree or the old clone, as an *OldWorkError.
 	StepOldWork PrepareStep = "old work"
-	// StepOrigin is making a branch an earlier run made from origin's, in a clone that does not have it.
-	StepOrigin PrepareStep = "origin"
 )
 
 // PrepareError is why Prepare could not check the branch out.
@@ -154,12 +152,6 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		return f.prepareSpawn(ctx, clone, req, log)
 	}
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
-	if req.BranchMade {
-		if out, err := f.branchFromOrigin(ctx, clone, req.Branch, req.Authorization); err != nil {
-			log.Error("make the branch from origin's", "err", err, "output", out)
-			return Prepared{}, &PrepareError{Step: StepOrigin, FirstLine: commandoutput.FirstLine(out, err), Err: err}
-		}
-	}
 	branchExisted, err := worktree.HasBranch(ctx, clone, req.Branch)
 	if err != nil {
 		branchExisted = true

@@ -43,10 +43,12 @@ type Addition struct {
 	BranchExisted, WorktreeExisted bool
 }
 
-// Add checks branch out at worktreeDir. When an earlier run of the work item made the branch, it keeps its commits so
-// a retry goes on from them; else the branch is made new from origin's default branch, brought up to date first with
-// fetch and named by defaultBranch, and git refuses a branch of that name that is already there, as it is not this work
-// item's. It returns git's output, or fetch's when the fetch fails.
+// Add checks branch out at worktreeDir. When an earlier run of the work item made the branch and the clone has it, it
+// is checked out as it is, keeping its commits, with no fetch. Otherwise fetch runs first, always, since the clone's
+// copy of origin's branch may be stale: a made branch is then made from origin's copy when origin has it, so a retry
+// goes on from its latest commit there; else the branch is made new from origin's default branch, named by
+// defaultBranch, and git refuses a branch of that name that is already there, as it is not this work item's. It
+// returns git's output, or fetch's when the fetch fails, in which case it makes no branch or worktree.
 func Add(ctx context.Context, clone, branch, worktreeDir string, branchMade bool,
 	fetch func(ctx context.Context, clone string) (string, error),
 	defaultBranch func(ctx context.Context, clone string) (string, error),
@@ -58,12 +60,26 @@ func Add(ctx context.Context, clone, branch, worktreeDir string, branchMade bool
 	}
 	defer unlock()
 	if branchMade {
-		if _, err := Git(ctx, clone, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		has, err := HasBranch(ctx, clone, branch)
+		if err != nil {
+			return "", err
+		}
+		if has {
 			return Git(ctx, clone, "worktree", "add", worktreeDir, branch)
 		}
 	}
 	if out, err := fetch(ctx, clone); err != nil {
 		return out, err
+	}
+	if branchMade {
+		remote := "refs/remotes/origin/" + branch
+		has, err := HasRef(ctx, clone, remote)
+		if err != nil {
+			return "", err
+		}
+		if has {
+			return Git(ctx, clone, "worktree", "add", "--no-track", "-b", branch, worktreeDir, remote)
+		}
 	}
 	base, err := defaultBranch(ctx, clone)
 	if err != nil {
