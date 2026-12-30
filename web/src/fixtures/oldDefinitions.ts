@@ -36,7 +36,7 @@ const MINIMAL_STATION_FILES: StationFile[] = [
 
 /** The answer to `GET /api/factories/{key}/stations`, or null for a key the fixture world does not serve. */
 export function stationFiles(key: string): FactoryStationsResponse | null {
-  const answer = (stations: StationFile[]): FactoryStationsResponse => ({ saveBy: "pull_request", model: "claude-sonnet-5-5", stations });
+  const answer = (stations: StationFile[]): FactoryStationsResponse => ({ saveBy: "pull_request", model: "claude-sonnet-5-5", stations, broken: [] });
   if (key === "core") return answer(CORE_STATION_FILES);
   if (key === "minimal") return answer(MINIMAL_STATION_FILES);
   return null;

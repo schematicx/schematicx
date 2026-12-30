@@ -525,7 +525,8 @@ func TestSpawn_PreparesTheWorktreeOfASpawnWithAPlaceWhileEveryPlaceIsTakenByATur
 	hold := "while [ ! -e '" + release + "' ]; do sleep 0.01; done\n"
 	spawningClaude(t, f.engine,
 		"tool spawn '"+implementSpawnArgs+"' '"+dir+"/spawn'\n"+hold+"finish_ok",
-		"git symbolic-ref --short HEAD > '"+dir+"/implement-start'\n"+hold+"finish_ok")
+		"git symbolic-ref --short HEAD > '"+dir+"/implement-start.part'\n"+
+			"mv '"+dir+"/implement-start.part' '"+dir+"/implement-start'\n"+hold+"finish_ok")
 
 	// When the engine runs until the implement agent has started
 	ran := make(chan error, 1)

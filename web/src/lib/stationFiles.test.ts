@@ -4,13 +4,16 @@ import { stationFiles } from "../fixtures/oldDefinitions";
 import { strictFetch } from "./strictFetch";
 import { fetchStationFiles } from "./stationFiles";
 
+const TORN = { name: "build", path: "factories/torn/stations/build.md", raw: "---\nnext: end\n", problem: "front matter has no closing --- line" };
+
 const server = () =>
   createApi(
     strictFetch({
       "GET /api/factories/core/stations": { status: 200, body: { ...stationFiles("core"), saveBy: "pull_request" } },
       "GET /api/factories/minimal/stations": { status: 200, body: { ...stationFiles("minimal"), saveBy: "folder" } },
       "GET /api/factories/docs/stations": { status: 404, body: { error: "no factory docs in the definition" } },
-      "GET /api/factories/a%2Fb/stations": { status: 200, body: { stations: [], saveBy: "folder" } },
+      "GET /api/factories/a%2Fb/stations": { status: 200, body: { stations: [], broken: [], saveBy: "folder" } },
+      "GET /api/factories/torn/stations": { status: 200, body: { stations: [], broken: [TORN], saveBy: "folder" } },
     }),
   );
 
@@ -58,5 +61,16 @@ describe("fetchStationFiles", () => {
 
     // Then
     expect(files.stations).toEqual([]);
+  });
+
+  it("Given a factory with a broken station file When fetching its stations Then it returns the broken file with its text and problem", async () => {
+    // Given
+    const api = server();
+
+    // When
+    const { broken } = await fetchStationFiles("torn", api);
+
+    // Then
+    expect(broken).toEqual([TORN]);
   });
 });

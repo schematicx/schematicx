@@ -22,6 +22,7 @@ const FACTORIES: FactoryWire[] = [{ key: "full", name: "Full", letter: "F", colo
 
 const STATIONS: FactoryStationsResponse = {
   saveBy: "folder",
+  broken: [],
   stations: [{ name: "build", path: BUILD_PATH, frontMatter: { starts_on: { label: "factory:ready" }, priority: 10, max_visits: 3, next: "end" }, prompt: "Build it.\n", raw: BUILD_TEXT }],
 };
 
