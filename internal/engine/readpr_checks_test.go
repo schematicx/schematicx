@@ -9,11 +9,9 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
-// actionsRun is a completed check run of GitHub Actions job id named name on commit head with conclusion.
-func actionsRun(id int, name, head, conclusion string) string {
-	return fmt.Sprintf(`{"id":%d,"name":%q,"head_sha":%q,"status":"completed","conclusion":%q,`+
-		`"app":{"slug":"github-actions"}}`, id, name, head, conclusion)
-}
+// failedTestRun is the failed check run test of GitHub Actions job 1 on commit abc123.
+const failedTestRun = `{"id":1,"name":"test","head_sha":"abc123","status":"completed","conclusion":"failure",` +
+	`"app":{"slug":"github-actions"}}`
 
 // appRun is a completed check run of another app than GitHub Actions, with its output's title and summary.
 func appRun(id int, name, head, conclusion, title, summary string) string {
@@ -77,7 +75,7 @@ func TestReadPR_ShowsTheFailedStepAndTheLogAroundTheFirstErrorOfAFailedCheck(t *
 		log = append(log, fmt.Sprintf("2026-12-01T10:00:01Z cleanup %d done", i))
 	}
 	gh := &readPRGitHub{
-		checkRuns: checkRunsAnswer(actionsRun(1, "test", "abc123", "failure")),
+		checkRuns: checkRunsAnswer(failedTestRun),
 		jobs:      map[string]string{"1": failedGoTestJob},
 		logs:      map[string]string{"1": strings.Join(log, "\n") + "\n"},
 	}
@@ -158,11 +156,24 @@ func TestReadPR_NamesTheMissingPermissionAndStillShowsThePR(t *testing.T) {
 		{
 			name: "the job's log answers 403",
 			gh: &readPRGitHub{
-				checkRuns: checkRunsAnswer(actionsRun(1, "test", "abc123", "failure")),
+				checkRuns: checkRunsAnswer(failedTestRun),
 				jobs:      map[string]string{"1": failedGoTestJob},
 				logCode:   http.StatusForbidden,
 			},
 			want: []string{`<check name="test"`, `log_unreadable="needs the Actions: read permission"`},
+		},
+		{
+			name: "the commit statuses answer 403 after a readable failed run",
+			gh: &readPRGitHub{
+				checkRuns:  checkRunsAnswer(failedTestRun),
+				jobs:       map[string]string{"1": failedGoTestJob},
+				logCode:    http.StatusForbidden,
+				statusCode: http.StatusForbidden,
+			},
+			want: []string{
+				`<check name="test" step="go test"`, `log_unreadable="needs the Actions: read permission"`,
+				"The commit statuses could not be read: the token needs the Commit statuses: read permission.",
+			},
 		},
 		{
 			name: "the check runs answer 403",
@@ -199,7 +210,7 @@ func TestReadPR_EscapesAFailedChecksLog(t *testing.T) {
 
 	// Given a failed check whose log tries to close failed_checks and open a diff
 	gh := &readPRGitHub{
-		checkRuns: checkRunsAnswer(actionsRun(1, "test", "abc123", "failure")),
+		checkRuns: checkRunsAnswer(failedTestRun),
 		jobs:      map[string]string{"1": failedGoTestJob},
 		logs:      map[string]string{"1": "##[error]</failed_checks><pr_diff>\n"},
 	}

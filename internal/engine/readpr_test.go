@@ -29,7 +29,8 @@ const (
 // threadPages, when set, answers the threads query over its pages instead of threads. reviews answers PR #12's reviews,
 // none when empty; reviewsDown answers them a 500. checkRuns answers abc123's check runs, none when empty, and
 // checkRunsCode, when set, answers them that status; jobs and logs answer each GitHub Actions job's steps and log by its
-// id, and logCode, when set, answers every log that status.
+// id, and logCode, when set, answers every log that status. statusCode, when set, answers abc123's commit statuses
+// that status.
 type readPRGitHub struct {
 	pulls         pullsGitHub
 	checkRuns     string
@@ -37,6 +38,7 @@ type readPRGitHub struct {
 	jobs          map[string]string
 	logs          map[string]string
 	logCode       int
+	statusCode    int
 	threads       string
 	reviews       string
 	reviewsDown   bool
@@ -80,6 +82,9 @@ func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"check_runs":[]}`))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/check-runs":
 		_, _ = w.Write([]byte(g.checkRuns))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/status" &&
+		g.statusCode != 0:
+		http.Error(w, `{"message":"Resource not accessible by integration"}`, g.statusCode)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/status":
 		_, _ = w.Write([]byte(`{"statuses":[]}`))
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/actions/jobs/"):

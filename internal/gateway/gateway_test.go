@@ -384,7 +384,7 @@ var pullCases = []gatewayCase{
 	{
 		name: "FailedChecks answers the failed check runs with their output",
 		call: func(ctx context.Context, p pulls) (any, error) { return p.FailedChecks(ctx, "acme/widgets", "abc") },
-		want: []github.CheckFailure{{Name: "test", Summary: "1 failed\n\nTestFoo"}},
+		want: github.FailedCheckList{Checks: []github.CheckFailure{{Name: "test", Summary: "1 failed\n\nTestFoo"}}},
 	},
 	{
 		name: "ListOpenPullRequests answers the open pull requests",
@@ -627,7 +627,7 @@ var pullCases = []gatewayCase{
 	{
 		name: "a 403 on the check runs is the Checks: read permission missing",
 		call: func(ctx context.Context, p pulls) (any, error) { return p.FailedChecks(ctx, "acme/sealed", "abc") },
-		want: []github.CheckFailure(nil),
+		want: github.FailedCheckList{},
 		wantErr: &errorKind{
 			Type: "status", Code: 403, Method: "GET", Path: "/repos/acme/sealed/commits/abc/check-runs",
 			Permission: "Checks: read",

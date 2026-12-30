@@ -166,6 +166,8 @@ type StatusError struct {
 	Status   string
 	Detail   string
 	Messages string
+	// Redirected says the answer came from another host than the request was sent to, after a redirect.
+	Redirected bool
 }
 
 func orGET(method string) string {
@@ -466,6 +468,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 		status := &StatusError{
 			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: withoutToken(resp.Status, token),
 			Detail: detail, Messages: refusalMessages(body, token),
+			Redirected: resp.Request != nil && resp.Request.URL.Host != req.URL.Host,
 		}
 		if isRateLimited(resp) {
 			return "", token, &RateLimitError{Wait: rateLimitWait(resp.Header), Status: status}
@@ -648,7 +651,9 @@ func tokenFree(err error, method, path, token string) error {
 	case errors.As(err, &limited) && limited.Status != nil:
 		return &RateLimitError{Wait: limited.Wait, Status: freeStatus(limited.Status.Code)}
 	case errors.As(err, &status):
-		return freeStatus(status.Code)
+		free := freeStatus(status.Code)
+		free.Redirected = status.Redirected
+		return free
 	case errors.As(err, &unauthorized):
 		return &UnauthorizedError{Source: unauthorized.Source, Detail: cause.Error()}
 	}

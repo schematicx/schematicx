@@ -52,18 +52,38 @@ func TestExcerptLog_KeepsTheLinesAroundTheFirstErrorWithinTheCap(t *testing.T) {
 		},
 		{
 			name: "a log over the line cap cuts the clean-up at its end",
-			log:  append([]string{"##[error]Process completed with exit code 1."}, numbered(1, 300)...),
+			log:  append([]string{"##[error]boom"}, numbered(1, 300)...),
 			want: github.LogExcerpt{
-				Text:     "##[error]Process completed with exit code 1.\n" + strings.Join(numberedPlain(1, 199), "\n"),
+				Text:     "##[error]boom\n" + strings.Join(numberedPlain(1, 199), "\n"),
 				CutAfter: 101,
 			},
 		},
 		{
-			name: "a log over the character cap cuts the end first and then the start",
+			name: "an exit code as the first error keeps the lines that say what failed",
+			log: append(append(numbered(1, 10), "2026-12-01T10:00:00Z ##[error]Process completed with exit code 1."),
+				numbered(11, 12)...),
+			want: github.LogExcerpt{
+				Text:     strings.Join(numberedPlain(1, 10), "\n") + "\n##[error]Process completed with exit code 1.",
+				CutAfter: 2,
+			},
+		},
+		{
+			name: "an oversized line before the failure is cut before the failure's message",
+			log: []string{
+				strings.Repeat("j", github.MaxExcerptChars), "--- FAIL: TestFoo (0.01s)",
+				"    foo_test.go:12: want 2, got 3", "line 1",
+			},
+			want: github.LogExcerpt{
+				Text:      "--- FAIL: TestFoo (0.01s)\n    foo_test.go:12: want 2, got 3\nline 1",
+				CutBefore: 1,
+			},
+		},
+		{
+			name: "a log over the character cap keeps the line after the error before the lines before it",
 			log:  []string{long, long, long, long, long, "panic: boom", long, long, long},
 			want: github.LogExcerpt{
-				Text:      strings.Join([]string{long, long, long, "panic: boom"}, "\n"),
-				CutBefore: 2, CutAfter: 3,
+				Text:      strings.Join([]string{long, long, "panic: boom", long}, "\n"),
+				CutBefore: 3, CutAfter: 2,
 			},
 		},
 	}
@@ -98,11 +118,12 @@ func numberedPlain(from, to int) []string {
 }
 
 // checksGitHub is a fake GitHub with commit abc's check runs runs and statuses statuses, a GitHub Actions job 1 whose
-// step "go test" failed, and whose log redirects to the logs server.
+// step "go test" failed, and whose log redirects to the logs server. jobCode and statusCode, when set, answer the job
+// and the statuses that status.
 type checksGitHub struct {
-	runs, statuses string
-	jobCode        int
-	logs           *httptest.Server
+	runs, statuses      string
+	jobCode, statusCode int
+	logs                *httptest.Server
 }
 
 func (g checksGitHub) serve(t *testing.T) *httptest.Server {
@@ -112,6 +133,10 @@ func (g checksGitHub) serve(t *testing.T) *httptest.Server {
 		_, _ = io.WriteString(w, g.runs)
 	})
 	mux.HandleFunc("GET /repos/acme/widgets/commits/abc/status", func(w http.ResponseWriter, _ *http.Request) {
+		if g.statusCode != 0 {
+			http.Error(w, `{"message":"Resource not accessible by integration"}`, g.statusCode)
+			return
+		}
 		_, _ = io.WriteString(w, `{"statuses":[`+g.statuses+`]}`)
 	})
 	mux.HandleFunc("GET /repos/acme/widgets/actions/jobs/1", func(w http.ResponseWriter, _ *http.Request) {
@@ -152,6 +177,30 @@ func logServer(t *testing.T, log string) (*httptest.Server, func() []string) {
 	}
 }
 
+func TestFailedChecks_SaysHowManyCharactersOfALongSummaryWereCut(t *testing.T) {
+	t.Parallel()
+	// Given a failed check of another app whose summary is 10 characters over the cap
+	summary := strings.Repeat("s", github.MaxExcerptChars+10)
+	api := checksGitHub{
+		runs: `{"check_runs":[{"id":2,"name":"scan","head_sha":"abc","status":"completed","conclusion":"failure",` +
+			`"app":{"slug":"scanner"},"output":{"summary":"` + summary + `"}}]}`,
+	}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the summary keeps the cap's characters and says 10 were cut
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.CheckFailure{{
+		Name: "scan", Summary: strings.Repeat("s", github.MaxExcerptChars) + "\n… (10 characters cut)",
+	}}
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
+
 func TestFailedChecks_FollowsTheLogsRedirectWithoutTheToken(t *testing.T) {
 	t.Parallel()
 	// Given a failed GitHub Actions check whose log redirects to another server
@@ -169,7 +218,7 @@ func TestFailedChecks_FollowsTheLogsRedirectWithoutTheToken(t *testing.T) {
 		Name: "test", URL: "https://github.com/acme/widgets/runs/1", Step: "go test",
 		Log: "--- FAIL: TestFoo (0.01s)\nfoo_test.go:12: want 2, got 3",
 	}}
-	if diff := cmp.Diff(want, failures); diff != "" {
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
 		t.Errorf("failures (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{""}, auth()); diff != "" {
@@ -177,7 +226,7 @@ func TestFailedChecks_FollowsTheLogsRedirectWithoutTheToken(t *testing.T) {
 	}
 }
 
-func TestFailedChecks_IsABodyReadErrorWhenTheLogBreaksOff(t *testing.T) {
+func TestFailedChecks_SaysTheLogCouldNotBeReadWhenItBreaksOff(t *testing.T) {
 	t.Parallel()
 	// Given a failed GitHub Actions check whose log's answer closes mid-body
 	logs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -196,12 +245,95 @@ func TestFailedChecks_IsABodyReadErrorWhenTheLogBreaksOff(t *testing.T) {
 	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
 
 	// When reading the failed checks of abc
-	_, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the check is still answered with its step, saying its log could not be read
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.CheckFailure{{
+		Name: "test", URL: "https://github.com/acme/widgets/runs/1", Step: "go test",
+		LogUnreadable: "the log could not be read",
+	}}
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
 
-	// Then the error is a *BodyReadError
-	var unreadable *github.BodyReadError
-	if !errors.As(err, &unreadable) {
-		t.Errorf("err = %v, want a *github.BodyReadError", err)
+func TestFailedChecks_KeepsEveryCheckAndLeavesOutTheURLWhenTheLogsHostCannotBeReached(t *testing.T) {
+	t.Parallel()
+	// Given a failed GitHub Actions check whose log redirects to a closed server, and a failed check of another app
+	logs := httptest.NewServer(http.NotFoundHandler())
+	logs.Close()
+	api := checksGitHub{
+		runs: `{"check_runs":[{"id":1,"name":"test","head_sha":"abc","status":"completed","conclusion":"failure",` +
+			`"app":{"slug":"github-actions"}},{"id":2,"name":"lint","head_sha":"abc","status":"completed",` +
+			`"conclusion":"failure","app":{"slug":"linter"},"output":{"title":"1 finding"}}]}`,
+		logs: logs,
+	}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then both checks are answered, the first saying its log could not be read, without the signed URL
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.CheckFailure{
+		{Name: "test", Step: "go test", LogUnreadable: "the log could not be read"},
+		{Name: "lint", Summary: "1 finding"},
+	}
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
+
+func TestFailedChecks_SaysTheLogsHostRefusedWhenARedirectedLogAnswers403(t *testing.T) {
+	t.Parallel()
+	// Given a failed GitHub Actions check whose log redirects to a server that answers 403
+	logs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "signature expired", http.StatusForbidden)
+	}))
+	t.Cleanup(logs.Close)
+	api := checksGitHub{runs: actionsRun, logs: logs}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the check says the log's host refused it, and names no permission
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.CheckFailure{{
+		Name: "test", URL: "https://github.com/acme/widgets/runs/1", Step: "go test",
+		LogUnreadable: "the log's host answered 403 Forbidden; the gateway must reach it",
+	}}
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
+
+func TestFailedChecks_KeepsTheFailedRunsWhenTheCommitStatusesAreRefused(t *testing.T) {
+	t.Parallel()
+	// Given a failed check of another app, and a GitHub that answers the commit statuses 403
+	api := checksGitHub{
+		runs: `{"check_runs":[{"id":2,"name":"scan","head_sha":"abc","status":"completed","conclusion":"failure",` +
+			`"app":{"slug":"scanner"},"output":{"title":"2 issues"}}]}`,
+		statusCode: http.StatusForbidden,
+	}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the failed run is answered, and the statuses are said to need Commit statuses: read
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := github.FailedCheckList{
+		Checks:             []github.CheckFailure{{Name: "scan", Summary: "2 issues"}},
+		StatusesUnreadable: "the token needs the Commit statuses: read permission",
+	}
+	if diff := cmp.Diff(want, failures); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
 	}
 }
 
@@ -226,7 +358,7 @@ func TestFailedChecks_AnswersAFailedCheckWithoutALogWithItsOutput(t *testing.T) 
 		{Name: "scan", Summary: "2 issues\n\nSecret in a.go"},
 		{Name: "ci/deploy", URL: "https://ci.example.com/1", Summary: "Deploy failed"},
 	}
-	if diff := cmp.Diff(want, failures); diff != "" {
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
 		t.Errorf("failures (-want +got):\n%s", diff)
 	}
 }
@@ -247,7 +379,7 @@ func TestFailedChecks_LeavesOutPassedRunsAndRunsOfAnotherCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(failures) != 0 {
+	if len(failures.Checks) != 0 {
 		t.Errorf("failures = %+v, want none", failures)
 	}
 }
@@ -268,7 +400,7 @@ func TestFailedChecks_SaysALogNeedsTheActionsPermissionWhenTheJobIsRefused(t *te
 		Name: "test", URL: "https://github.com/acme/widgets/runs/1",
 		LogUnreadable: "needs the Actions: read permission",
 	}}
-	if diff := cmp.Diff(want, failures); diff != "" {
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
 		t.Errorf("failures (-want +got):\n%s", diff)
 	}
 }

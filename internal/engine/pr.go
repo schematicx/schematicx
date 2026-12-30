@@ -49,7 +49,7 @@ type Pulls interface {
 	Checks(ctx context.Context, repo, sha string) ([]github.Check, error)
 	// FailedChecks returns the failed check runs and commit statuses of commit sha in repo with why each failed; a
 	// refusal for want of a permission is a *github.PermissionError.
-	FailedChecks(ctx context.Context, repo, sha string) ([]github.CheckFailure, error)
+	FailedChecks(ctx context.Context, repo, sha string) (github.FailedCheckList, error)
 	// CommitTree returns the SHA of the tree of commit sha in repo.
 	CommitTree(ctx context.Context, repo, sha string) (string, error)
 	// CreateComment posts body as a comment on issue or PR number in repo.
@@ -881,7 +881,7 @@ func writeReviews(b *strings.Builder, r reviewsReading) {
 
 // checksReading is the failed checks of a PR's head, or why they could not be read when unread is set.
 type checksReading struct {
-	failures []github.CheckFailure
+	failures github.FailedCheckList
 	unread   string
 }
 
@@ -906,10 +906,17 @@ func writeFailedChecks(b *strings.Builder, r checksReading) {
 	switch {
 	case r.unread != "":
 		fmt.Fprintf(b, "The failed checks could not be read: %s.\n", tagEscaper.Replace(r.unread))
-	case len(r.failures) == 0:
-		b.WriteString("No check on the head commit failed.\n")
+	case r.failures.StatusesUnreadable != "":
+		fmt.Fprintf(b, "The commit statuses could not be read: %s.\n", tagEscaper.Replace(r.failures.StatusesUnreadable))
 	}
-	for _, f := range r.failures {
+	if r.unread == "" && len(r.failures.Checks) == 0 {
+		if r.failures.StatusesUnreadable != "" {
+			b.WriteString("No check run on the head commit failed.\n")
+		} else {
+			b.WriteString("No check on the head commit failed.\n")
+		}
+	}
+	for _, f := range r.failures.Checks {
 		fmt.Fprintf(b, "<check name=\"%s\"", attrEscaper.Replace(f.Name))
 		if f.Step != "" {
 			fmt.Fprintf(b, " step=\"%s\"", attrEscaper.Replace(f.Step))

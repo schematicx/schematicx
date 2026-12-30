@@ -29,6 +29,13 @@ type CheckFailure struct {
 	LogUnreadable string
 }
 
+// FailedCheckList is the failed checks of a commit, and why its commit statuses could not be read.
+type FailedCheckList struct {
+	Checks []CheckFailure
+	// StatusesUnreadable says why the commit statuses could not be read, "" when they were.
+	StatusesUnreadable string
+}
+
 // PermissionError is GitHub refusing a read with a 403 that is not a rate limit: the token lacks Permission.
 type PermissionError struct {
 	Permission string
@@ -103,16 +110,16 @@ type jobWire struct {
 
 // FailedChecks returns the failed check runs of commit sha in repo (owner/repo) and then its failed commit statuses,
 // following GitHub's pages. A run of another commit is left out. A GitHub Actions run carries its failed step and an
-// excerpt of its log, any other its output. A job or log GitHub refuses is a check whose LogUnreadable says why; a
-// 403 on the list of runs or statuses is a *PermissionError.
-func (c *Client) FailedChecks(ctx context.Context, repo, sha string) ([]CheckFailure, error) {
+// excerpt of its log, any other its output. A job or log that cannot be read is a check whose LogUnreadable says why.
+// A 403 on the list of runs is a *PermissionError; on the list of statuses it is the list's StatusesUnreadable.
+func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedCheckList, error) {
 	var failures []CheckFailure
 	next := c.base() + "/repos/" + repo + "/commits/" + sha + "/check-runs?per_page=100"
 	for next != "" {
 		var page failedRunsWire
 		link, err := c.get(ctx, next, &page)
 		if err != nil {
-			return nil, fmt.Errorf("read check runs of %s in %s: %w", sha, repo, NeedsPermission(err, PermissionChecks))
+			return FailedCheckList{}, fmt.Errorf("read check runs of %s in %s: %w", sha, repo, NeedsPermission(err, PermissionChecks))
 		}
 		for _, run := range page.CheckRuns {
 			if run.Status != "completed" || passedConclusions[run.Conclusion] || run.HeadSHA != sha {
@@ -123,7 +130,7 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) ([]CheckFai
 			}
 			if run.App.Slug == "github-actions" {
 				if err := c.readJob(ctx, repo, run.ID, &failure); err != nil {
-					return nil, fmt.Errorf("read job of check %s of %s in %s: %w", run.Name, sha, repo, err)
+					return FailedCheckList{}, fmt.Errorf("read job of check %s of %s in %s: %w", run.Name, sha, repo, err)
 				}
 			}
 			failures = append(failures, failure)
@@ -135,8 +142,13 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) ([]CheckFai
 		var page failedStatusesWire
 		link, err := c.get(ctx, next, &page)
 		if err != nil {
-			return nil, fmt.Errorf("read commit statuses of %s in %s: %w", sha, repo,
-				NeedsPermission(err, PermissionCommitStatuses))
+			var permission *PermissionError
+			if errors.As(NeedsPermission(err, PermissionCommitStatuses), &permission) {
+				return FailedCheckList{
+					Checks: failures, StatusesUnreadable: "the token needs the " + PermissionCommitStatuses + " permission",
+				}, nil
+			}
+			return FailedCheckList{}, fmt.Errorf("read commit statuses of %s in %s: %w", sha, repo, err)
 		}
 		for _, status := range page.Statuses {
 			if status.State == "failure" || status.State == "error" {
@@ -147,11 +159,11 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) ([]CheckFai
 		}
 		next = nextLink(link)
 	}
-	return failures, nil
+	return FailedCheckList{Checks: failures}, nil
 }
 
-// readJob sets failure's step and log from GitHub Actions job id, whose id is its check run's. A refusal of either
-// read sets LogUnreadable; any other failure is the error.
+// readJob sets failure's step and log from GitHub Actions job id, whose id is its check run's. A refusal of the job, or
+// any failure to read its log other than a rate limit or ctx ending, sets LogUnreadable; any other failure is the error.
 func (c *Client) readJob(ctx context.Context, repo string, id int64, failure *CheckFailure) error {
 	jobURL := c.base() + "/repos/" + repo + "/actions/jobs/" + strconv.FormatInt(id, 10)
 	var job jobWire
@@ -166,7 +178,7 @@ func (c *Client) readJob(ctx context.Context, repo string, id int64, failure *Ch
 	}
 	log, err := c.getRawOffHost(ctx, jobURL+"/logs", "application/vnd.github+json")
 	if err != nil {
-		return unreadableLog(err, failure)
+		return unreadableLogOffHost(ctx, err, failure)
 	}
 	excerpt := ExcerptLog(log)
 	failure.Log, failure.CutBefore, failure.CutAfter = excerpt.Text, excerpt.CutBefore, excerpt.CutAfter
@@ -186,6 +198,25 @@ func unreadableLog(err error, failure *CheckFailure) error {
 		return err
 	default:
 		failure.LogUnreadable = "GitHub answered " + status.Status
+	}
+	return nil
+}
+
+// unreadableLogOffHost is unreadableLog for the log's read, which may fail at the host GitHub redirects to. That
+// host's failure is no missing permission, since the job was just read with it, and its error is left out of
+// LogUnreadable, since it may hold the signed URL.
+func unreadableLogOffHost(ctx context.Context, err error, failure *CheckFailure) error {
+	var limited *RateLimitError
+	var status *StatusError
+	switch {
+	case errors.As(err, &limited) || ctx.Err() != nil:
+		return err
+	case errors.As(err, &status) && status.Redirected:
+		failure.LogUnreadable = "the log's host answered " + status.Status + "; the gateway must reach it"
+	case errors.As(err, &status):
+		return unreadableLog(err, failure)
+	default:
+		failure.LogUnreadable = "the log could not be read"
 	}
 	return nil
 }
@@ -229,9 +260,15 @@ var (
 	errorPrefixes    = []string{"panic:", "FAIL\t"}
 )
 
+// exitCodeError is the error line Actions adds when a step's command fails. A tool that marks no line of its own as an
+// error, such as a linter, has it as the first error line, after the lines that say what failed.
+const exitCodeError = "##[error]Process completed with exit code"
+
 // ExcerptLog answers the part of a GitHub Actions log around its first error line, without the lines' timestamps:
-// linesBeforeError lines before it and what follows, at most MaxExcerptLines lines and MaxExcerptChars characters,
-// cutting the end first. A log with no error line answers its last lines.
+// linesBeforeError lines before it and what follows, at most MaxExcerptLines lines and MaxExcerptChars characters.
+// Over the character cap it cuts the end down to the line after the error, then the lines before the error, then
+// keeps what fits of the end again. A log whose first error line is Actions' exit code answers the lines up to it, and
+// one with no error line its last lines.
 func ExcerptLog(log string) LogExcerpt {
 	log = strings.TrimSuffix(strings.ReplaceAll(log, "\r\n", "\n"), "\n")
 	if log == "" {
@@ -242,25 +279,36 @@ func ExcerptLog(log string) LogExcerpt {
 		lines[i] = actionsTimestamp.ReplaceAllString(line, "")
 	}
 	first := firstErrorLine(lines)
-	var start, end int
 	if first < 0 {
-		end = len(lines)
-		start = max(0, end-MaxExcerptLines)
-		for start < end-1 && charsOf(lines[start:end]) > MaxExcerptChars {
-			start++
-		}
-		return LogExcerpt{Text: cutCharsFromEnd(strings.Join(lines[start:end], "\n")), CutBefore: start}
+		return lastLines(lines, len(lines))
 	}
-	start = max(0, first-linesBeforeError)
-	end = min(len(lines), start+MaxExcerptLines)
-	for end > first+1 && charsOf(lines[start:end]) > MaxExcerptChars {
+	if strings.Contains(lines[first], exitCodeError) {
+		return lastLines(lines, first+1)
+	}
+	start := max(0, first-linesBeforeError)
+	end := min(len(lines), start+MaxExcerptLines)
+	for end > min(first+2, end) && charsOf(lines[start:end]) > MaxExcerptChars {
 		end--
 	}
 	for start < first && charsOf(lines[start:end]) > MaxExcerptChars {
 		start++
 	}
+	for end < min(len(lines), start+MaxExcerptLines) && charsOf(lines[start:end+1]) <= MaxExcerptChars {
+		end++
+	}
 	return LogExcerpt{
 		Text: cutChars(strings.Join(lines[start:end], "\n")), CutBefore: start, CutAfter: len(lines) - end,
+	}
+}
+
+// lastLines is the excerpt of lines that ends at end, keeping as many lines before it as the caps allow.
+func lastLines(lines []string, end int) LogExcerpt {
+	start := max(0, end-MaxExcerptLines)
+	for start < end-1 && charsOf(lines[start:end]) > MaxExcerptChars {
+		start++
+	}
+	return LogExcerpt{
+		Text: cutCharsFromEnd(strings.Join(lines[start:end], "\n")), CutBefore: start, CutAfter: len(lines) - end,
 	}
 }
 
@@ -290,22 +338,22 @@ func charsOf(lines []string) int {
 	return n
 }
 
-// cutChars answers text's first MaxExcerptChars characters.
+// cutChars answers text's first MaxExcerptChars characters, and a last line saying how many it left out.
 func cutChars(text string) string {
 	runes := []rune(text)
 	if len(runes) <= MaxExcerptChars {
 		return text
 	}
-	return string(runes[:MaxExcerptChars])
+	return string(runes[:MaxExcerptChars]) + fmt.Sprintf("\n… (%d characters cut)", len(runes)-MaxExcerptChars)
 }
 
-// cutCharsFromEnd answers text's last MaxExcerptChars characters.
+// cutCharsFromEnd answers text's last MaxExcerptChars characters, and a first line saying how many it left out.
 func cutCharsFromEnd(text string) string {
 	runes := []rune(text)
 	if len(runes) <= MaxExcerptChars {
 		return text
 	}
-	return string(runes[len(runes)-MaxExcerptChars:])
+	return fmt.Sprintf("(%d characters cut) …\n", len(runes)-MaxExcerptChars) + string(runes[len(runes)-MaxExcerptChars:])
 }
 
 func joinNonEmpty(parts ...string) string {
