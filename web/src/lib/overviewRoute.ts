@@ -107,11 +107,11 @@ export function workItemFromOverviewHash(id: string, from: "building" | "floor")
   return `#work-item/${encodeURIComponent(id)}/back=${from}`;
 }
 
-/** How many stations differ between a draft and the files as loaded: changed, added or removed ones. */
+/** How many stations differ between a draft and the files as loaded: changed, added or removed ones, and broken files it deletes. */
 export function changedStationCount(draft: StationFiles | undefined, loaded: StationFiles | undefined): number {
   if (!draft || !loaded) return 0;
   const names = new Set([...draft.stations.map((s) => s.name), ...loaded.stations.map((s) => s.name)]);
-  let changed = 0;
+  let changed = draft.brokenDeletes?.length ?? 0;
   for (const name of names) {
     const a = draft.stations.find((s) => s.name === name);
     const b = loaded.stations.find((s) => s.name === name);

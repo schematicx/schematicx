@@ -9,14 +9,14 @@ interface EditBody {
   deletes: string[];
 }
 
-/** The files that differ from the loaded ones and the paths of the stations removed; null when nothing changed. */
+/** The files that differ from the loaded ones and the paths of the stations and broken files removed; null when nothing changed. */
 export function editBody(draft: StationFiles, loaded: StationFiles): EditBody | null {
   const before = new Map(loaded.stations.map((f) => [f.name, f]));
   const kept = new Set(draft.stations.map((f) => f.name));
   const changes = draft.stations
     .filter((f) => JSON.stringify({ ...f, raw: "" }) !== JSON.stringify({ ...before.get(f.name), raw: "" }))
     .map((f) => ({ path: f.path, content: serializeStation({ frontMatter: f.frontMatter, prompt: f.prompt }) }));
-  const deletes = loaded.stations.filter((f) => !kept.has(f.name)).map((f) => f.path);
+  const deletes = [...loaded.stations.filter((f) => !kept.has(f.name)).map((f) => f.path), ...(draft.brokenDeletes ?? [])];
   return changes.length === 0 && deletes.length === 0 ? null : { changes, deletes };
 }
 

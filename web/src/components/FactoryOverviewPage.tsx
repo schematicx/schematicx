@@ -204,8 +204,12 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         setChecked(factoryKey);
         const held = draftsRef.current[factoryKey];
         const heldBase = loadedRef.current[factoryKey];
+        const brokenNames = new Set(brokenFiles.map((b) => b.name));
+        const brokenPaths = new Set(brokenFiles.map((b) => b.path));
+        // A draft station named as a broken file would be written over that file, unread.
+        const collides = (draft: StationFiles) => draft.stations.some((s) => brokenNames.has(s.name));
         // A draft built on older files, held or kept, would quietly undo the upstream changes in the next pull request.
-        const heldStale = held !== undefined && heldBase !== undefined && !sameFiles(heldBase, files);
+        const heldStale = held !== undefined && heldBase !== undefined && (!sameFiles(heldBase, files) || collides(held));
         setLoaded((all) => ({ ...all, [factoryKey]: files }));
         setSaveBy((all) => ({ ...all, [factoryKey]: by }));
         setBroken((all) => ({ ...all, [factoryKey]: brokenFiles }));
@@ -218,12 +222,13 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
           return;
         }
         const kept = held ? null : readKeptDraft(factoryKey);
-        const stale = kept !== null && !sameFiles(kept.base, files);
+        const stale = kept !== null && (!sameFiles(kept.base, files) || collides(kept.draft));
         if (stale) {
           clearKeptDraft(factoryKey);
           setDroppedNotice(factoryKey);
         }
-        const restored = kept !== null && !stale ? kept.draft : null;
+        const restored =
+          kept !== null && !stale ? { ...kept.draft, brokenDeletes: (kept.draft.brokenDeletes ?? []).filter((p) => brokenPaths.has(p)) } : null;
         if (kept !== null && restored !== null) {
           const draftNames = new Set(restored.stations.map((s) => s.name));
           const positions = Object.fromEntries(
@@ -234,7 +239,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         setDrafts((all) => {
           if (all[factoryKey]) return all;
           const start = restored ?? copyOf(files);
-          return { ...all, [factoryKey]: boot.draftAdd ? addStation(start, factoryKey) : start };
+          return { ...all, [factoryKey]: boot.draftAdd ? addStation(start, factoryKey, brokenNames) : start };
         });
         setLoadError(null);
       },
@@ -568,7 +573,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const selectedWorkItems = selectedCard ? (openAt.get(selectedCard.name) ?? []) : [];
   const addNewStation = () => {
     if (!draft || draftLocked()) return;
-    const added = addStation(draft, factoryKey);
+    const added = addStation(draft, factoryKey, (broken[factoryKey] ?? []).map((b) => b.name));
     setDrafts((all) => ({ ...all, [factoryKey]: added }));
     choose(added.stations[added.stations.length - 1]!.name);
   };
@@ -732,17 +737,34 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         </div>
         {editing && (broken[factoryKey]?.length ?? 0) > 0 && (
           <div className="fe-broken" data-testid="fe-broken" role="region" aria-label="Station files that cannot be read">
-            {broken[factoryKey]!.map((b) => (
-              <div className="fe-broken-file" key={b.path} data-testid={`fe-broken-${b.name}`}>
-                <span className="fe-broken-head">
-                  <b>{cleanText(b.path)}</b>
-                  <span className="fe-broken-problem">{cleanText(b.problem)}</span>
-                </span>
-                <pre className="fe-broken-raw" tabIndex={0} aria-label={`Text of ${cleanText(b.path)}`}>
-                  {b.raw}
-                </pre>
-              </div>
-            ))}
+            {broken[factoryKey]!.map((b) => {
+              const deleting = draft?.brokenDeletes?.includes(b.path) ?? false;
+              return (
+                <div className="fe-broken-file" key={b.path} data-testid={`fe-broken-${b.name}`}>
+                  <span className="fe-broken-head">
+                    <b>{cleanText(b.path)}</b>
+                    <span className="fe-broken-problem">{deleting ? "Deleted by this edit" : cleanText(b.problem)}</span>
+                    <button
+                      type="button"
+                      className="ov-btn fe-broken-toggle"
+                      data-testid={deleting ? `fe-broken-keep-${b.name}` : `fe-broken-delete-${b.name}`}
+                      disabled={draft === undefined || locked}
+                      onClick={() =>
+                        editDraft((files) => {
+                          const rest = (files.brokenDeletes ?? []).filter((p) => p !== b.path);
+                          return { ...files, brokenDeletes: deleting ? rest : [...rest, b.path] };
+                        })
+                      }
+                    >
+                      {deleting ? "Keep file" : "Delete file"}
+                    </button>
+                  </span>
+                  <pre className="fe-broken-raw" tabIndex={0} aria-label={`Text of ${cleanText(b.path)}`}>
+                    {b.raw}
+                  </pre>
+                </div>
+              );
+            })}
           </div>
         )}
         {!editing && opened?.key === factoryKey && (

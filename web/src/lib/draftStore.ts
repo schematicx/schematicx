@@ -44,7 +44,9 @@ export function readKeptDraft(factoryKey: string): KeptDraft | null {
   }
   if (!isObject(value) || value['version'] !== 1) return null;
   if (!isStationFiles(value['base']) || !isStationFiles(value['draft']) || !isPositions(value['positions'])) return null;
-  return { version: 1, base: { stations: value['base'].stations }, draft: { stations: value['draft'].stations }, positions: value['positions'] };
+  const brokenDeletes = value['draft']['brokenDeletes'];
+  const deletes = Array.isArray(brokenDeletes) && brokenDeletes.every((p) => typeof p === "string") ? { brokenDeletes } : {};
+  return { version: 1, base: { stations: value['base'].stations }, draft: { stations: value['draft'].stations, ...deletes }, positions: value['positions'] };
 }
 
 export function writeKeptDraft(factoryKey: string, entry: KeptDraft): void {

@@ -1146,6 +1146,8 @@
   flex-direction: column;
   gap: 10px;
   width: min(640px, calc(100% - 44px));
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--bg-panel);
@@ -1155,6 +1157,7 @@
 }
 .fe-broken-file {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
@@ -1170,6 +1173,9 @@
 }
 .fe-broken-problem {
   color: var(--warn-ink);
+}
+.fe-broken-toggle {
+  margin-left: auto;
 }
 .fe-broken-raw {
   max-height: 160px;
