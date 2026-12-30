@@ -96,6 +96,10 @@ UPDATE runs SET session_id = ? WHERE id = ?;
 -- name: ListRunEntries :many
 SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 
+-- name: ListWorkItemEntriesOfKind :many
+SELECT run_entries.* FROM run_entries JOIN runs ON runs.id = run_entries.run_id
+WHERE runs.work_item_id = ? AND run_entries.kind = ? ORDER BY runs.id, run_entries.seq, run_entries.id;
+
 -- name: ListLatestRuns :many
 SELECT runs.* FROM runs
 WHERE runs.id = (SELECT MAX(r.id) FROM runs r WHERE r.work_item_id = runs.work_item_id AND r.parent_run_id IS NULL);

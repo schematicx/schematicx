@@ -134,6 +134,9 @@ type Store interface {
 	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
 	// RunEntries returns the entries of run runID in the order they were added.
 	RunEntries(ctx context.Context, runID int64) ([]factory.Entry, error)
+	// WorkItemEntries returns the entries of kind of every run of the work item letter-number, run by run oldest
+	// first, each run's in the order they were added.
+	WorkItemEntries(ctx context.Context, letter string, number int, kind string) ([]factory.Entry, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string, finish factory.Finish,

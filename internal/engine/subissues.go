@@ -205,27 +205,21 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 // unlinkedSubissue is the number of the latest issue a run of the work item created for a task titled title without
 // making it a sub-issue since, 0 when there is none. Every run counts, as a retry is a new run of the same plan.
 func (s ToolSet) unlinkedSubissue(ctx context.Context, title string) (int, error) {
-	runs, err := s.engine.Store.Runs(ctx, s.run.Letter, s.run.Number)
+	entries, err := s.engine.Store.WorkItemEntries(ctx, s.run.Letter, s.run.Number, factory.KindSubissue)
 	if err != nil {
-		return 0, fmt.Errorf("read the runs of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
+		return 0, fmt.Errorf("read the sub-issues of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
 	}
 	number := 0
-	for _, run := range runs {
-		entries, err := s.engine.Store.RunEntries(ctx, run.ID)
-		if err != nil {
-			return 0, fmt.Errorf("read the entries of run %d: %w", run.ID, err)
+	for _, e := range entries {
+		var data factory.SubissueData
+		if json.Unmarshal(e.Data, &data) != nil || data.Title != title {
+			continue
 		}
-		for _, e := range entries {
-			var data factory.SubissueData
-			if e.Kind != factory.KindSubissue || json.Unmarshal(e.Data, &data) != nil || data.Title != title {
-				continue
-			}
-			switch {
-			case data.Action == factory.SubissueUnlinked:
-				number = data.Number
-			case data.Action == factory.SubissuePlanned && data.Number == number:
-				number = 0
-			}
+		switch {
+		case data.Action == factory.SubissueUnlinked:
+			number = data.Number
+		case data.Action == factory.SubissuePlanned && data.Number == number:
+			number = 0
 		}
 	}
 	return number, nil
