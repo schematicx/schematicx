@@ -124,5 +124,5 @@ the engine has not confirmed.
 When the engine refuses a report as a call (400 or 413), sending it again gets the same answer. Local then sends, with
 the refused report's number, the turn's end failing with that refusal instead, so the run fails at once with it.
 
-Once Local's context has ended, each report and each action's answer it still sends may take
-`ShutdownReportLimit` (5 s by default), so one the engine never answers does not hold up the shutdown.
+Once Local's context has ended, a turn's reports together, then its end, and each action's answer it still sends may
+each take `ShutdownReportLimit` (5 s by default), so one the engine never answers does not hold up the shutdown.

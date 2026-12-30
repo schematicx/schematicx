@@ -623,6 +623,91 @@ func TestLocal_ReturnsWithinTheShutdownLimitAfterTryingTheLastReportWhenReportsA
 	}
 }
 
+// slowReports hand out one job and answer each of its reports after delay, the first only once released is closed.
+// ended gets a value when the turn's end is sent.
+type slowReports struct {
+	unansweredReports
+	delay    time.Duration
+	released chan struct{}
+	ended    chan struct{}
+}
+
+func (s *slowReports) ReportJob(ctx context.Context, _ string, _, number int64, _ []runner.Output, _ string,
+	end *runner.TurnEnd,
+) (bool, int64, *runner.TurnStop, error) {
+	if end != nil {
+		s.ended <- struct{}{}
+	}
+	if number == 1 {
+		s.attempts <- number
+		<-s.released
+	}
+	select {
+	case <-time.After(s.delay):
+		return true, 0, nil, nil
+	case <-ctx.Done():
+		return false, 0, nil, ctx.Err()
+	}
+}
+
+func TestLocal_GivesTheReportsSentAfterShutdownOneLimitTogetherAndTheTurnsEndItsOwn(t *testing.T) {
+	// Given a job whose claude says twelve things, then waits 20 s, Jobs that take 400 ms to answer each report, and a
+	// local runner with a shutdown report limit of 500 ms whose first report is held until its context ended
+	program := filepath.Join(t.TempDir(), "agent")
+	texts := strings.Split("a b c d e f g h i j k l", " ")
+	script := "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + claudeSaying(texts...) + "EOF\nsleep 20\n"
+	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := work.PrepareTmp(1); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &slowReports{
+		unansweredReports: unansweredReports{
+			req:      runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+			attempts: make(chan int64, 64),
+		},
+		delay:    400 * time.Millisecond,
+		released: make(chan struct{}),
+		ended:    make(chan struct{}, 1),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() {
+		ran <- (&runner.Local{Jobs: jobs, Work: work, ShutdownReportLimit: 500 * time.Millisecond}).Run(ctx)
+	}()
+	<-jobs.attempts
+
+	// When the runner's context ends and the first report is let through
+	cancel()
+	ended := time.Now()
+	close(jobs.released)
+
+	// Then Run returns within twice the limit and some slack, well before twelve slow reports could be answered,
+	// having sent the turn's end
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return within 10 s after its context ended")
+	}
+	if took := time.Since(ended); took > 2500*time.Millisecond {
+		t.Errorf("Run returned %s after its context ended, want within twice the shutdown limit", took)
+	}
+	select {
+	case <-jobs.ended:
+	default:
+		t.Error("the turn's end was never sent")
+	}
+}
+
 // unansweredAnswers hand out one action and never answer its answer: it waits until its context ends, as an answer
 // sent again to an engine that is gone. answering gets a value when the answer is sent.
 type unansweredAnswers struct {

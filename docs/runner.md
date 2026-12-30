@@ -76,9 +76,10 @@ the runner API refuses as a call, as one over its body limit, never reaches the 
 turn's end failing with that refusal under the refused report's number, so the run fails at once with it.
 
 Reports and actions' answers are not cancelled with the runner's context, so the turns' last reports are still sent at
-shutdown. Once that context has ended, each report and each answer gets `ShutdownReportLimit` (5 s by default) so one that cannot be delivered does not
-hold up the shutdown: when one runs out of it, the runner logs it and still tries the last report with the turn's
-end, within its own limit, and logs that too when it cannot be sent.
+shutdown. Once that context has ended, a turn's reports together get `ShutdownReportLimit` (5 s by default), and each
+answer gets it too, so one that cannot be delivered does not hold up the shutdown: when the reports run out of it, the
+runner logs it and still tries the last report with the turn's end, within a limit of its own, and logs that too when
+it cannot be sent. A turn thus holds up the shutdown for at most twice the limit.
 
 A turn whose job no runner took when the turn is stopped ends the job untaken and starts no agent. `Engine.Recover`
 ends every job left by an earlier process, taken or not, before any runner can take one: no turn waits on it any more.

@@ -78,8 +78,8 @@ const DefaultExtendEvery = 10 * time.Second
 // DefaultTakeRetry is how long Local waits to take a job again after a take failed, when its TakeRetry is zero.
 const DefaultTakeRetry = time.Second
 
-// DefaultShutdownReportLimit is how long Local gives each report it sends after its context ended, when its
-// ShutdownReportLimit is zero.
+// DefaultShutdownReportLimit is how long Local gives a turn's reports, its end and each answer it sends after its
+// context ended, when its ShutdownReportLimit is zero.
 const DefaultShutdownReportLimit = 5 * time.Second
 
 // maxRefusals is how many times in a row a report may be refused before Local gives the job up.
@@ -100,15 +100,15 @@ type Local struct {
 	ExtendEvery time.Duration
 	// TakeRetry is how long it waits to take a job again after a take failed; zero means DefaultTakeRetry.
 	TakeRetry time.Duration
-	// ShutdownReportLimit is how long each report or action's answer may take once Run's context ended, so one that
-	// cannot be delivered does not hold up the shutdown; zero means DefaultShutdownReportLimit.
+	// ShutdownReportLimit is how long a turn's reports together, its end, and each action's answer may take once Run's
+	// context ended, so one that cannot be delivered does not hold up the shutdown; zero means DefaultShutdownReportLimit.
 	ShutdownReportLimit time.Duration
 	// Logger receives the reports that could not be sent and the takes that failed; nil discards them.
 	Logger *slog.Logger
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
-// has sent its end, or failed to within ShutdownReportLimit. Its error is only Jobs' failing to take the announcement; a failed take is logged and tried again
+// has sent its end, or failed to within twice ShutdownReportLimit. Its error is only Jobs' failing to take the announcement; a failed take is logged and tried again
 // after TakeRetry, since the engine goes on counting Local's places.
 func (l *Local) Run(ctx context.Context) error {
 	places := l.Places
@@ -189,12 +189,15 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 	// its events are queued as they come rather than read once each report is answered.
 	queue := &eventQueue{ready: make(chan struct{}, 1)}
 	go queue.fill(turn.Events())
+	// The reports share one ShutdownReportLimit, so many slow ones cannot hold up the shutdown; the end has its own.
+	reportsCtx, stopReports := l.pastShutdown(ctx)
+	defer stopReports()
 	for {
 		e, ok := queue.next()
 		if !ok {
 			break
 		}
-		turnStop, err := l.send(ctx, s, report{outputs: e.Outputs, session: e.Session})
+		turnStop, err := s.send(reportsCtx, report{outputs: e.Outputs, session: e.Session})
 		if err != nil {
 			stop()
 			// Before shutdown a report that failed was refused for good or failed beyond the client's retries.
