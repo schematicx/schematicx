@@ -112,7 +112,7 @@ func queueAgent(ctx context.Context, q *Queries, workItemID int64, station strin
 // StartRun moves the queued run of the work item letter-number to running, or stores a new running run when it has
 // none, started at at with first and then more as its first entries, and returns the run's id and the work item's seq
 // after the last entry. Each entry bumps the seq by one; starting the run itself does not, as the item was already
-// shown running.
+// shown running. A work item that has ended answers factory.ErrWorkItemEnded and gets no run.
 func (s *Store) StartRun(ctx context.Context, letter string, number int, at time.Time, first factory.Entry,
 	more ...factory.Entry,
 ) (runID, seq int64, err error) {
@@ -127,6 +127,13 @@ func (s *Store) StartRun(ctx context.Context, letter string, number int, at time
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
+	}
+	ended, err := q.WorkItemEnded(ctx, workItemID)
+	if err == nil && ended != 0 {
+		err = factory.ErrWorkItemEnded
 	}
 	if err != nil {
 		return 0, 0, errors.Join(fmt.Errorf("start run of %s: %w", ref, err), tx.Rollback())
@@ -657,6 +664,15 @@ func (s *Store) PullRequestFollowed(ctx context.Context, runID int64) (bool, err
 	return followed, nil
 }
 
+// WaitHeld reports whether a work item that has not ended is still held by run runID's wait.
+func (s *Store) WaitHeld(ctx context.Context, runID int64) (bool, error) {
+	held, err := New(s.reader).WaitHeldByRun(ctx, sql.NullInt64{Int64: runID, Valid: true})
+	if err != nil {
+		return false, fmt.Errorf("check wait of run %d is held: %w", runID, err)
+	}
+	return held, nil
+}
+
 // UnwaitedPullRequests returns the pull request of every work item that has one, has not ended, is not held for GitHub
 // and whose reviewers are not yet final, each with its latest run, oldest work item first.
 func (s *Store) UnwaitedPullRequests(ctx context.Context) ([]factory.UnwaitedPullRequest, error) {
@@ -838,11 +854,41 @@ func (s *Store) RunEntries(ctx context.Context, runID int64) ([]factory.Entry, e
 	return runEntries(ctx, New(s.reader), runID)
 }
 
+// WorkItemEntries returns the entries of kind of every run of the work item letter-number, run by run oldest first,
+// each run's in the order they were added.
+func (s *Store) WorkItemEntries(ctx context.Context, letter string, number int, kind string) ([]factory.Entry, error) {
+	ref := factory.Ref(letter, number)
+	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("%s entries of %s: %w", kind, ref, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := New(tx)
+	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
+		Letter: factory.NormalLetter(letter), Number: int64(number),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s entries of %s: %w", kind, ref, err)
+	}
+	rows, err := q.ListWorkItemEntriesOfKind(ctx, ListWorkItemEntriesOfKindParams{WorkItemID: workItemID, Kind: kind})
+	if err != nil {
+		return nil, fmt.Errorf("%s entries of %s: %w", kind, ref, err)
+	}
+	return toEntries(rows)
+}
+
 func runEntries(ctx context.Context, q *Queries, runID int64) ([]factory.Entry, error) {
 	rows, err := q.ListRunEntries(ctx, runID)
 	if err != nil {
 		return nil, fmt.Errorf("entries of run %d: %w", runID, err)
 	}
+	return toEntries(rows)
+}
+
+func toEntries(rows []RunEntry) ([]factory.Entry, error) {
 	entries := make([]factory.Entry, 0, len(rows))
 	for _, er := range rows {
 		at, err := time.Parse(time.RFC3339, er.CreatedAt)

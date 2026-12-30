@@ -90,15 +90,15 @@ func (f *Folders) CommitCount(ctx context.Context, ref string, spawnRunID int64,
 	return n, nil
 }
 
-// Diff is the change of the run's worktree's HEAD since it left origin/<base>; its error is git's first line, as when
-// origin has no base.
+// Diff is the change of the run's worktree's HEAD since it left refs/remotes/origin/<base>, which a local branch named
+// origin/<base> cannot shadow; its error is git's first line, as when origin has no base.
 func (f *Folders) Diff(ctx context.Context, ref string, spawnRunID int64, base string) (string, error) {
-	return f.diff(ctx, ref, spawnRunID, "origin/"+base+"...HEAD")
+	return f.diff(ctx, ref, spawnRunID, "refs/remotes/origin/"+base+"...HEAD")
 }
 
 // DiffStat is Diff's stat: the files changed and their lines added and removed.
 func (f *Folders) DiffStat(ctx context.Context, ref string, spawnRunID int64, base string) (string, error) {
-	return f.diff(ctx, ref, spawnRunID, "--stat", "origin/"+base+"...HEAD")
+	return f.diff(ctx, ref, spawnRunID, "--stat", "refs/remotes/origin/"+base+"...HEAD")
 }
 
 func (f *Folders) diff(ctx context.Context, ref string, spawnRunID int64, args ...string) (string, error) {

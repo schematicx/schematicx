@@ -264,6 +264,26 @@ func TestStartSubissue_RefusesATaskBlockedByATodoSubIssueNamingIt(t *testing.T) 
 	}
 }
 
+func TestStartSubissue_RefusesATaskWhoseBlockerIsClosedInTheListButOpenInItsBlockers(t *testing.T) {
+	t.Parallel()
+
+	// Given #9 blocked by #8, which the sub-issues list shows closed and its blockers, read later, open again
+	gh := newSubIssuesGitHub("Add the label", "Style the button")
+	gh.subs[0]["state"] = "closed"
+	gh.blockerStates = map[string]string{"1008": "open"}
+	gh.block(9, 1008)
+	f := startFixture(t, gh)
+
+	// When the agent starts #9
+	answer := startSubissueRun(t, f, 9)[0]
+
+	// Then it is refused, naming #8
+	want := "#9 is blocked by #8: start it once each is merged or skipped."
+	if !answer.IsError || answer.Content[0].Text != want {
+		t.Errorf("answer = %+v, want the refusal %q", answer, want)
+	}
+}
+
 func TestStartSubissue_StartsATaskWhoseBlockersAreAllMergedOrSkipped(t *testing.T) {
 	t.Parallel()
 

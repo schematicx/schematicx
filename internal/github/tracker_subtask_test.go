@@ -90,3 +90,49 @@ func TestIssueTrackerBlockers_NamesTheSubTaskEachSubTaskWasCreatedBlockedBy(t *t
 		t.Errorf("blockers (-want +got):\n%s", diff)
 	}
 }
+
+func TestIssueTrackerLinkSubTask_MarksTheLinkedIssueBlockedByEachBlocker(t *testing.T) {
+	// Given acme/widgets#7 with sub-issue #101, and issue #150 that is no sub-issue and has no blockers
+	tracker, fake := newIssueTracker(t)
+	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
+	first, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", ticket.NewSubTask{Title: "Add", Text: "Add it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.put("acme/widgets#150", map[string]any{"id": 1150, "number": 150, "state": "open"}, nil)
+
+	// When linking #150 as a sub-task of #7 blocked by #101
+	err = tracker.LinkSubTask(t.Context(), "acme/widgets#7", "acme/widgets#150", []string{first.Key})
+	// Then GitHub marked #150 blocked by #101's id
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"block acme/widgets#150 by 1101"}, fake.written()); diff != "" {
+		t.Errorf("writes (-want +got):\n%s", diff)
+	}
+}
+
+func TestIssueTrackerLinkSubTask_LeavesABlockerTheIssueIsAlreadyMarkedBlockedByAsItIs(t *testing.T) {
+	// Given acme/widgets#7 with sub-issues #101 and #102, created blocked by #101
+	tracker, fake := newIssueTracker(t)
+	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
+	first, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", ticket.NewSubTask{Title: "Add", Text: "Add it."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7",
+		ticket.NewSubTask{Title: "Test", Text: "Test it.", BlockedBy: []string{first.Key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When linking #102 again blocked by #101
+	err = tracker.LinkSubTask(t.Context(), "acme/widgets#7", second.Key, []string{first.Key})
+	// Then GitHub was asked to mark #102 blocked by #101 only once, at its creation
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"block acme/widgets#102 by 1101"}, fake.written()); diff != "" {
+		t.Errorf("writes (-want +got):\n%s", diff)
+	}
+}

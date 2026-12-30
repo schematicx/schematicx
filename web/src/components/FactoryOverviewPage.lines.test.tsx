@@ -47,7 +47,7 @@ describe("Factory overview line dragging", () => {
     fireEvent.mouseMove(window, { clientX: 100 + dx, clientY: 100 + dy });
     fireEvent.mouseUp(window, { clientX: 100 + dx, clientY: 100 + dy });
   };
-  const AUTOMATIC = "M355,282 L355,304 L780,304 L780,282";
+  const AUTOMATIC = "M355,282 L355,304 L768,304 L768,282";
 
   afterEach(() => {
     window.location.hash = "";
@@ -63,10 +63,10 @@ describe("Factory overview line dragging", () => {
     drag("seg-1", 5, 30);
 
     // Then
-    expect(edgeD()).toBe("M355,282 L355,334 L780,334 L780,282");
+    expect(edgeD()).toBe("M355,282 L355,334 L768,334 L768,282");
     await waitFor(() => expect(puts(fetcher)).toHaveLength(1));
     expect(puts(fetcher)[0]![0]).toBe("/api/factories/core/layout/lines/merge%3Ebuild");
-    expect(sentLine(fetcher)).toEqual({ c: [[355, 334], [780, 334]], a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.133 } });
+    expect(sentLine(fetcher)).toEqual({ c: [[355, 334], [768, 334]], a0: { side: "b", t: 0.5 }, a1: { side: "b", t: 0.053 } });
   });
 
   it("Given a line segment drag in progress When Done editing is clicked and the mouse moves again Then the line stays put", async () => {
@@ -97,7 +97,7 @@ describe("Factory overview line dragging", () => {
     // Then
     await waitFor(() => expect(puts(fetcher)).toHaveLength(2));
     const sent = sentLineOf(puts(fetcher)[1]![1]);
-    expect(sent.c).toEqual([[370, 344], [780, 344]]);
+    expect(sent.c).toEqual([[370, 344], [768, 344]]);
     expect(sent.a0.side).toBe("b");
     expect(sent.a0.t).toBeCloseTo(0.6, 6);
   });
@@ -291,7 +291,7 @@ describe("Factory overview line dragging", () => {
 describe("Factory overview line resetting", () => {
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
   const SHAPED = { c: [[355, 500], [950, 500], [950, 251]], a0: { side: "b", t: 0.5 }, a1: { side: "r", t: 0.5 } };
-  const AUTOMATIC = "M355,282 L355,304 L780,304 L780,282";
+  const AUTOMATIC = "M355,282 L355,304 L768,304 L768,282";
   const SHAPED_D = "M355,282 L355,500 L950,500 L950,251 L910,251";
   const calls = (fetcher: Mock<Fetcher>, method: string) =>
     fetcher.mock.calls.filter(([, init]) => init?.method === method);
@@ -480,7 +480,7 @@ describe("Factory overview line resetting", () => {
     await waitFor(() => expect(calls(fetcher, "PUT")).toHaveLength(1));
     cleanup();
     await mountSelected(fetcher);
-    await waitFor(() => expect(edgeD()).toBe("M355,282 L355,334 L780,334 L780,282"));
+    await waitFor(() => expect(edgeD()).toBe("M355,282 L355,334 L768,334 L768,282"));
 
     // When
     fireEvent.click(resetLine());

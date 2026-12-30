@@ -375,15 +375,7 @@ func TestRunOnce_FailsTheRunBeforeTheAgentStartsWhenTheServerLacksANamedTool(t *
 func TestRunOnce_FailsTheRunBeforeTheAgentStartsWhenTheServerCannotBeReached(t *testing.T) {
 	t.Parallel()
 
-	var lc net.ListenConfig
-	closed, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	refusing := "http://" + closed.Addr().String() + "/mcp"
-	if err := closed.Close(); err != nil {
-		t.Fatal(err)
-	}
+	refusing := "http://" + boundNotListening(t) + "/mcp"
 	tests := []struct {
 		name   string
 		server config.MCPServer
@@ -413,6 +405,29 @@ func TestRunOnce_FailsTheRunBeforeTheAgentStartsWhenTheServerCannotBeReached(t *
 			}
 		})
 	}
+}
+
+// boundNotListening returns a loopback address whose port the test holds bound but not listening until it ends, so
+// connections to it are refused and no other test can take the port meanwhile.
+func boundNotListening(t *testing.T) string {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	sa, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inet, ok := sa.(*syscall.SockaddrInet4)
+	if !ok {
+		t.Fatalf("socket name %T, want *syscall.SockaddrInet4", sa)
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(inet.Port))
 }
 
 func TestRunOnce_GivesAnErrorResultForACallAfterTheServerStoppedAndStillFinishes(t *testing.T) {

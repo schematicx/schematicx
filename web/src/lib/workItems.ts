@@ -37,6 +37,7 @@ const SUBISSUE_VERBS = {
   merged: "Merged",
   failed: "Failed",
   skipped: "Skipped",
+  unlinked: "Created without a parent link",
 } as const;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
