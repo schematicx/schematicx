@@ -78,10 +78,11 @@ func (g *gatedActions) AnswerAction(ctx context.Context, holder string, jobID in
 	if g.beforeAnswer != nil {
 		g.beforeAnswer(jobID)
 	}
-	err := g.Jobs.AnswerAction(ctx, holder, jobID, answer)
+	// Logged before the engine has the answer, which may let the work item's next action be taken at once.
 	g.mu.Lock()
 	g.log = append(g.log, "answer "+actionName(req))
 	g.mu.Unlock()
+	err := g.Jobs.AnswerAction(ctx, holder, jobID, answer)
 	offer(g.answers, err)
 	return err
 }
@@ -371,6 +372,60 @@ func TestAct_AnswersAnUnknownOutcomeWhenTheCallersDeadlineEndsAfterARunnerTookAC
 	// Then its outcome is unknown
 	if !errors.Is(err, engine.ErrOutcomeUnknown) {
 		t.Errorf("act = %v, want %v", err, engine.ErrOutcomeUnknown)
+	}
+}
+
+func TestAct_TakesAWorkItemsNextActionOnlyOnceATakenActionWhoseCallerWasCancelledIsAnswered(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner holding the answer of G-1's first action until the test releases it
+	held, release := releaser(t)
+	f, gate, runID := actFixture(t, time.Minute, func(g *gatedActions) {
+		g.hold = func(req runner.ActionRequest) <-chan struct{} {
+			if req.SpawnRunID == 1 {
+				return held
+			}
+			return nil
+		}
+	})
+	asked := make(chan string, 2)
+	f.engine.AfterActionAsked(func(ref string) { asked <- ref })
+
+	// When G-1's first action is taken and its caller cancelled, G-1's second is asked, and the first is released
+	ctx, cancel := context.WithCancel(t.Context())
+	first := make(chan error, 1)
+	go func() {
+		_, err := f.engine.Act(ctx, "G-1", runID, runner.ActionRequest{Kind: runner.ActionExists, Ref: "G-1", SpawnRunID: 1})
+		first <- err
+	}()
+	receive(t, gate.taken, "take of G-1's first action")
+	cancel()
+	if err := receive(t, first, "first action's end"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first act = %v, want %v", err, context.Canceled)
+	}
+	second := make(chan error, 1)
+	go func() {
+		_, err := f.engine.Act(t.Context(), "G-1", runID,
+			runner.ActionRequest{Kind: runner.ActionExists, Ref: "G-1", SpawnRunID: 2})
+		second <- err
+	}()
+	receive(t, asked, "G-1's first action")
+	receive(t, asked, "G-1's second action")
+	select {
+	case req := <-gate.taken:
+		t.Errorf("%s was taken while G-1's first action was still held", actionName(req))
+	case <-time.After(time.Second):
+	}
+	release()
+	if err := receive(t, second, "second action's end"); err != nil {
+		t.Errorf("second act: %v", err)
+	}
+
+	// Then G-1's second action was taken only after the first's answer
+	log := gate.logged()
+	answered, taken := slices.Index(log, "answer exists G-1/1"), slices.Index(log, "take exists G-1/2")
+	if answered < 0 || taken < answered {
+		t.Errorf("log = %v, want G-1's second action taken after G-1's first was answered", log)
 	}
 }
 

@@ -220,10 +220,10 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 	}
 }
 
-// askFailure asks req of the runner of ref for run runID, as ask does, and answers why it failed or was not
+// askFailure asks req of the runner of ref for run runID, as askInQueue does, and answers why it failed or was not
 // answered, "" when it was carried out.
 func (r *Engine) askFailure(ctx context.Context, ref string, runID int64, req runner.ActionRequest) string {
-	answer, answered, err := r.ask(ctx, ref, runID, req)
+	answer, answered, err := r.askInQueue(ctx, ref, runID, req)
 	switch {
 	case err != nil:
 		return err.Error()
@@ -237,7 +237,7 @@ func (r *Engine) askFailure(ctx context.Context, ref string, runID int64, req ru
 // ref's prefix checked out: a run stopped between making the branch and recording it would otherwise leave every
 // retry refusing it. It answers why the worktree could not be read, "" when it was.
 func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) string {
-	answer, answered, err := r.ask(ctx, ref, runID, runner.ActionRequest{
+	answer, answered, err := r.askInQueue(ctx, ref, runID, runner.ActionRequest{
 		Kind: runner.ActionOnBranchWithPrefix, Ref: ref, Prefix: factory.BranchPrefix(ref),
 	})
 	switch {
@@ -255,6 +255,18 @@ func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) strin
 		return err.Error()
 	}
 	return ""
+}
+
+// askInQueue is ask for a caller holding ref's queue, which it returns only once a runner that took req is done with
+// it: answered, or its deadline passed.
+func (r *Engine) askInQueue(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
+	runner.ActionAnswer, bool, error,
+) {
+	answer, answered, running, err := r.ask(ctx, ref, runID, req)
+	if running != nil {
+		<-running
+	}
+	return answer, answered, err
 }
 
 func cleanupRequest(c factory.Cleanup) runner.ActionRequest {

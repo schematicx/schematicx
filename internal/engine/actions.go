@@ -28,7 +28,7 @@ func readOnly(kind runner.ActionKind) bool {
 	switch kind {
 	case runner.ActionExists, runner.ActionHead, runner.ActionHasChanges, runner.ActionPushFacts, runner.ActionDiff,
 		runner.ActionDiffStat, runner.ActionMergedSubtasks, runner.ActionFindBranch, runner.ActionOnBranchWithPrefix,
-		runner.ActionMeasureMerged, runner.ActionSummarize:
+		runner.ActionMeasureMerged, runner.ActionSummarize, runner.ActionMergedSpawnLeft:
 		return true
 	case runner.ActionPrepareTmp, runner.ActionReleaseTmp, runner.ActionRemoveLeftovers, runner.ActionPrepare,
 		runner.ActionDiscard, runner.ActionRelease, runner.ActionRemove, runner.ActionPrune, runner.ActionHandOver,
@@ -68,8 +68,9 @@ type actionWait struct {
 	holder string
 	closed bool
 	answer runner.ActionAnswer
-	// answered is closed once answer is set.
+	// answered is closed once answer is set, and reported once its holder answered, also after it was closed.
 	answered chan struct{}
+	reported chan struct{}
 }
 
 func (b *actionBoard) nextChange() <-chan struct{} {
@@ -192,7 +193,8 @@ func (r *Engine) actionLimit() time.Duration {
 }
 
 // act has the runner holding the work item ref's folder carry out req for run runID and answers what it answered,
-// after ref's earlier actions and the clean-ups of ref going ended. It refuses with errRunEnded once the run has ended, except for the read-only
+// after ref's earlier actions and the clean-ups of ref going ended. When ctx ends after a runner took req, act answers
+// at once, but ref's next action waits until that runner answered or req's deadline passed, as it may still be at work. It refuses with errRunEnded once the run has ended, except for the read-only
 // MeasureMerged, which is asked after a work item's end with its latest run (usedAfterEnd). An action not answered by
 // its deadline, ActionLimit after it was asked or ctx's deadline when that comes sooner, is ended; a read-only one is
 // asked once more, and a changing one answers ErrOutcomeUnknown, as it may have been carried out.
@@ -206,13 +208,25 @@ func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.Ac
 	if err != nil {
 		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
 	}
-	defer release()
+	var running <-chan struct{}
+	defer func() {
+		if running == nil {
+			release()
+			return
+		}
+		go func() {
+			<-running
+			release()
+		}()
+	}()
 	tries := 1
 	if readOnly(req.Kind) {
 		tries = 2
 	}
 	for range tries {
-		answer, answered, err := r.actOnce(ctx, ref, runID, req)
+		var answer runner.ActionAnswer
+		var answered bool
+		answer, answered, running, err = r.actOnce(ctx, ref, runID, req)
 		if err != nil {
 			return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
 		}
@@ -247,22 +261,23 @@ func (r *Engine) lockAfterCleanups(ctx context.Context, ref string) (func(), err
 
 // actOnce asks req once, as ask does, unless run runID has ended.
 func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
-	runner.ActionAnswer, bool, error,
+	runner.ActionAnswer, bool, <-chan struct{}, error,
 ) {
 	ended, err := r.Store.RunEnded(ctx, runID)
 	if err != nil {
-		return runner.ActionAnswer{}, false, err
+		return runner.ActionAnswer{}, false, nil, err
 	}
 	if ended && !usedAfterEnd(req.Kind) {
-		return runner.ActionAnswer{}, false, fmt.Errorf("run %d: %w", runID, errRunEnded)
+		return runner.ActionAnswer{}, false, nil, fmt.Errorf("run %d: %w", runID, errRunEnded)
 	}
 	return r.ask(ctx, ref, runID, req)
 }
 
 // ask stores req as an action of run runID, 0 for none, on the work item ref and waits for its answer until its
-// deadline or ctx ends, then ends its job. It reports whether the action was answered.
+// deadline or ctx ends, then ends its job. It reports whether the action was answered. When ctx ended after a runner
+// took the action, it also answers running, closed once that runner answered or the action's deadline passed.
 func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
-	runner.ActionAnswer, bool, error,
+	answer runner.ActionAnswer, answered bool, running <-chan struct{}, err error,
 ) {
 	stored := req
 	// The runner is handed the request from memory, so the run's key for origin is never stored, nor is a design
@@ -271,40 +286,66 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 	stored.Content = nil
 	request, err := json.Marshal(stored)
 	if err != nil {
-		return runner.ActionAnswer{}, false, fmt.Errorf("encode the action: %w", err)
+		return runner.ActionAnswer{}, false, nil, fmt.Errorf("encode the action: %w", err)
 	}
 	limit := r.actionLimit()
 	// The runner stops the action at its deadline, so a run's time limit also stops the git it started.
 	if at, ok := ctx.Deadline(); ok {
 		limit = min(limit, time.Until(at))
 	}
-	w := &actionWait{ref: ref, req: req, deadline: r.now().Add(limit), answered: make(chan struct{})}
+	w := &actionWait{
+		ref: ref, req: req, deadline: r.now().Add(limit), answered: make(chan struct{}), reported: make(chan struct{}),
+	}
 	if err := r.actions.add(w, func() (int64, error) {
 		return r.Store.CreateActionJob(ctx, runID, ref, request, w.deadline, r.now())
 	}); err != nil {
-		return runner.ActionAnswer{}, false, err
+		return runner.ActionAnswer{}, false, nil, err
 	}
-	defer r.actions.remove(w.id)
 	timer := time.NewTimer(limit)
-	defer timer.Stop()
+	defer func() {
+		if running == nil {
+			timer.Stop()
+			r.actions.remove(w.id)
+		}
+	}()
 	select {
 	case <-w.answered:
-		return w.answer, true, nil
+		return w.answer, true, nil, nil
 	case <-timer.C:
 	case <-ctx.Done():
 	}
-	answer, answered, err := r.closeAction(context.WithoutCancel(ctx), w)
+	answer, answered, err = r.closeAction(context.WithoutCancel(ctx), w)
 	if err != nil || answered {
-		return answer, answered, err
+		return answer, answered, nil, err
 	}
-	if ctx.Err() != nil {
-		// A changing action a runner took may be carried out after all, which its caller must be told.
-		if r.actions.wasTaken(w) && !readOnly(req.Kind) {
-			return runner.ActionAnswer{}, false, fmt.Errorf("%w: %w", ErrOutcomeUnknown, context.Cause(ctx))
+	if ctx.Err() == nil {
+		return runner.ActionAnswer{}, false, nil, nil
+	}
+	if !r.actions.wasTaken(w) {
+		return runner.ActionAnswer{}, false, nil, context.Cause(ctx)
+	}
+	running = r.untilReported(w, timer)
+	if readOnly(req.Kind) {
+		return runner.ActionAnswer{}, false, running, context.Cause(ctx)
+	}
+	// A changing action a runner took may be carried out after all, which its caller must be told.
+	return runner.ActionAnswer{}, false, running, fmt.Errorf("%w: %w", ErrOutcomeUnknown, context.Cause(ctx))
+}
+
+// untilReported is closed once w's holder answered w or timer, set to w's deadline, fired. w waits on its job until
+// then, so the holder's late answer finds it.
+func (r *Engine) untilReported(w *actionWait, timer *time.Timer) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer r.actions.remove(w.id)
+		defer timer.Stop()
+		select {
+		case <-w.reported:
+		case <-timer.C:
 		}
-		return runner.ActionAnswer{}, false, context.Cause(ctx)
-	}
-	return runner.ActionAnswer{}, false, nil
+	}()
+	return done
 }
 
 // closeAction ends w's job unless it was answered, so no answer is taken after, and answers the answer when it was.
@@ -395,9 +436,15 @@ func (r *Engine) AnswerAction(ctx context.Context, holder string, jobID int64, a
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	switch {
-	case w.holder == "" || w.holder != holder:
+	if w.holder == "" || w.holder != holder {
 		return fmt.Errorf("answer action %d: %w: held by %q, not %q", jobID, factory.ErrJobRefused, w.holder, holder)
+	}
+	select {
+	case <-w.reported:
+	default:
+		close(w.reported)
+	}
+	switch {
 	case w.closed:
 		return fmt.Errorf("answer action %d: %w: the action has ended", jobID, factory.ErrJobRefused)
 	case !r.now().Before(w.deadline):
