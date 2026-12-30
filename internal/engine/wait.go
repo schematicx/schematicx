@@ -47,6 +47,9 @@ func (r *Engine) CheckWaits(ctx context.Context) error {
 		}
 		event, threads, reviews, over := r.waitOver(ctx, w)
 		read[w.Item.Ref()] = reviews.read
+		if reviews.ended {
+			continue
+		}
 		if !over || !r.waitStationExitAllows(ctx, w, reviews) {
 			held = append(held, w)
 			continue
@@ -146,7 +149,7 @@ func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventDat
 		if err != nil {
 			log.Error("check that the work item still waits", "err", err)
 		}
-		return factory.EventData{}, nil, passReviews{}, false
+		return factory.EventData{}, nil, passReviews{ended: err == nil}, false
 	}
 	reviews, reviewsRead := r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
 	read := passReviews{pr: w.PR, reviews: reviews, read: reviewsRead}
@@ -186,6 +189,8 @@ type passReviews struct {
 	pr      int
 	reviews []github.Review
 	read    bool
+	// ended says the work item ended while its PR was read, so nothing more is asked about it in the pass.
+	ended bool
 }
 
 // reviewsOf are the reviews of w's PR: the pass's, else read now, as the page's read failed. A failed read is logged.
