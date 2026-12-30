@@ -382,6 +382,9 @@ type Engine struct {
 	GitHubRequestTimeout time.Duration
 	// PRSummaryLimit is how long claude may take to write a PR's summary; zero means DefaultPRSummaryLimit.
 	PRSummaryLimit time.Duration
+	// mergeBudget and exchangeTimeout, when set, replace merge_pr's timers so a test ends a wait itself, not with time.
+	mergeBudget     func(ctx context.Context, d time.Duration, cause error) (context.Context, context.CancelFunc)
+	exchangeTimeout func(ctx context.Context, d time.Duration) context.Context
 
 	wakeOnce sync.Once
 	wake     chan struct{}

@@ -721,10 +721,12 @@ func TestMergePR_SaysWhyGitHubRefusedTheUpdate(t *testing.T) {
 func TestMergePR_SaysGitHubGaveNoAnswerToTheUpdate(t *testing.T) {
 	t.Parallel()
 
-	// Given PR #5 at head abc, behind its base, and GitHub never answering its update within the 50ms request limit
+	// Given PR #5 at head abc, behind its base, and GitHub never answering its update within the 50ms request limit,
+	// which only the update reaches
 	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5/update-branch": true}}
 	f := behindFixture(t, gh)
 	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
+	gh.onHang(f.engine.GitHubRequestsTimeOutOnCall())
 
 	// When the agent calls merge_pr
 	answer := mergeRunOnce(t, f)
