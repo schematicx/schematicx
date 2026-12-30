@@ -157,7 +157,7 @@ func TestClient_LogsEachFailedTryWithItsPathAndStatusButNotTheKey(t *testing.T) 
 		}
 		writeJSON(t, w, runner.ReportReceipt{Stored: true})
 	})
-	var logged syncBuffer
+	var logged strings.Builder
 	client.Logger = slog.New(slog.NewTextHandler(&logged, nil))
 
 	// When sending report 1 of job 9
@@ -175,24 +175,6 @@ func TestClient_LogsEachFailedTryWithItsPathAndStatusButNotTheKey(t *testing.T) 
 	if strings.Contains(got, "s3cret-k3y") {
 		t.Errorf("log = %q, holds the key", got)
 	}
-}
-
-// syncBuffer is a strings.Builder safe for a logger and a test to use at once.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf strings.Builder
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }
 
 func TestClient_TurnsAConflictIntoAJobRefusalWithoutSendingAgain(t *testing.T) {

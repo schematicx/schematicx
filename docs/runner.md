@@ -14,15 +14,14 @@ A runner announces itself with `Engine.Announce`: its holder name and a `runner.
 at once, its places, and, by provider, why it cannot start that provider's program (`Unavailable`). `runner.Local`
 announces itself as it starts, before it takes a job, with what `Work.Unavailable` says of claude and codex then;
 `cmd/schematicx/start.go` gives it `max_working` places. A later announcement of the same holder replaces the earlier
-one, and every announcement wakes the engine. A run
-starts only while some runner has a place no run holds; with no runner announced, waiting work starts nothing and stays
-waiting. A run takes a place only on a runner that did not announce its station's provider unavailable. A starting run
+one, and every announcement wakes the engine. A run that some runner can run starts only while such a runner has a
+place no run holds; with no runner announced, waiting work starts nothing and stays waiting. A run takes a place only on a runner that did not announce its station's provider unavailable. A starting run
 of a work item whose folders such a runner has, the runner where a run of it last took a place, waits for a free place
 on that runner, even when another has more, as only that one holds its checkouts. Any other starting run takes a place
 on the runner that can run its provider with the most free places, the first by name among equal ones. When runners
 are announced but none can run the provider, the run starts and fails before its folder is prepared or its turn is
-given out, with a reason such as `no runner can run Codex; remote-1: cannot start codex: not found`, followed by each
-runner's own reason. A run whose runner announces its provider unavailable again after the run took its place fails
+given out, without taking a place, so also while every place is busy, with a reason such as
+`no runner can run Codex; remote-1: cannot start codex: not found`, followed by each runner's own reason. A run whose runner announces its provider unavailable again after the run took its place fails
 the same way with that runner's reason. A turn's job waiting when its runner announces the job's provider unavailable
 is not given to it: `Engine.TakeJob` ends the job instead, and the run fails with `runner <holder> cannot run Codex: …`.
 A run holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs

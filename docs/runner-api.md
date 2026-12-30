@@ -51,7 +51,7 @@ for each holder and kind of take:
 
 - the session and the highest take number it saw in it. A take numbered below it, or of a session that ended, is a
   stale copy no runner waits on: it answers 410 and is given nothing. A new session ends the one before it, and the
-  engine remembers the last 8 that ended.
+  engine remembers every session that ended, for each holder and kind of take, as long as the process runs.
 - the last take that was given a job or an action. When that take comes again, its answer was lost: the engine gives
   the same job or action again while it lasts (`Engine.RetakeJob`, `Engine.RetakeAction`). A job given again has its
   lease renewed. An action given again carries the time left until its original deadline. A job whose lease passed, or

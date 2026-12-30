@@ -634,7 +634,7 @@ func TestLocal_StartsNoTurnOfAJobTakenAsItsContextEnded(t *testing.T) {
 
 	// When the runner runs on that ended context
 	err := (&runner.Local{Jobs: jobs, Work: pausingClaude(t), ShutdownReportLimit: 300 * time.Millisecond}).Run(ctx)
-	// Then it returns having sent no report, so the job is left for the next start rather than failed
+	// Then it returns having sent no report
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
