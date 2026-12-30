@@ -417,6 +417,8 @@ type Engine struct {
 	grants map[int64]factory.RunGrant
 	// unended are the runs whose grant the gateway did not answer ended, to end again on each pass until it does.
 	unended map[int64]bool
+	// endAllOwed says that ending every grant at Recover failed, so it is sent again before any grant is given.
+	endAllOwed bool
 	// granting is held around giving a run its grant and around ending again grants that did not end, so an end sent
 	// again never lands on the grant of the same run's next turn.
 	granting sync.Mutex
@@ -934,6 +936,9 @@ func (r *Engine) Recover(ctx context.Context) error {
 	// No run of an earlier process goes on, so every grant the gateway kept is ended, also one whose end it could not keep.
 	if err := r.remote().EndAllRuns(ctx); err != nil {
 		r.Logger.Error("end every run's grant at the gateway", "err", err)
+		r.mu.Lock()
+		r.endAllOwed = true
+		r.mu.Unlock()
 	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
@@ -1662,6 +1667,9 @@ func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, 
 func (r *Engine) giveGrant(ctx context.Context, grant factory.RunGrant) error {
 	r.granting.Lock()
 	defer r.granting.Unlock()
+	if err := r.endAllIfOwed(ctx); err != nil {
+		return fmt.Errorf("end every grant of the earlier process first: %w", err)
+	}
 	if err := r.remote().GrantRun(ctx, grant); err != nil {
 		return err
 	}
@@ -1702,11 +1710,15 @@ func (r *Engine) noteUnended(runID int64) {
 	r.unended[runID] = true
 }
 
-// endUnended ends again at the gateway the grants of runs whose end failed, keeping those that fail again for the next
-// pass: a gateway that could not keep an end, and started again since, would otherwise hold the grant until its Until.
+// endUnended ends every grant again when Recover could not, and ends again at the gateway the grants of runs whose end
+// failed, keeping those that fail again for the next pass: a gateway that could not keep an end, and started again
+// since, would otherwise hold the grant until its Until.
 func (r *Engine) endUnended(ctx context.Context) {
 	r.granting.Lock()
 	defer r.granting.Unlock()
+	if err := r.endAllIfOwed(ctx); err != nil {
+		r.Logger.Error("end every run's grant at the gateway again", "err", err)
+	}
 	r.mu.Lock()
 	ids := slices.Sorted(maps.Keys(r.unended))
 	r.mu.Unlock()
@@ -1719,6 +1731,24 @@ func (r *Engine) endUnended(ctx context.Context) {
 		delete(r.unended, id)
 		r.mu.Unlock()
 	}
+}
+
+// endAllIfOwed ends every grant at the gateway again when ending them at Recover failed. Hold granting around it: once
+// a grant of this process is given, ending every grant would end that one too, so none is given while it is owed.
+func (r *Engine) endAllIfOwed(ctx context.Context) error {
+	r.mu.Lock()
+	owed := r.endAllOwed
+	r.mu.Unlock()
+	if !owed {
+		return nil
+	}
+	if err := r.remote().EndAllRuns(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.endAllOwed = false
+	r.mu.Unlock()
+	return nil
 }
 
 // renewHeld renews at the gateway the grant of each run going on. A gateway that started again uses a grant it read
