@@ -462,7 +462,13 @@ func TestScheduledMigration_KeepsEveryWorkItemRowAndColumnAndWhatReferencesIt(t 
 		t.Fatalf("open at 0020: %v", err)
 	}
 	insertWorkItemAtSchema(t, s)
-	runID := failedRun(t, s)
+	// In SQL the 0020 schema has, since StartRun reads columns added later.
+	var runID int64
+	if err := s.writer.QueryRowContext(t.Context(), `INSERT INTO runs (work_item_id, status, failure_reason, started_at,
+		ended_at, station) SELECT id, 'failed', 'boom', ?1, ?1, station FROM work_items RETURNING id`,
+		formatTime(admitted)).Scan(&runID); err != nil {
+		t.Fatalf("insert failed run: %v", err)
+	}
 	if _, err := s.writer.ExecContext(t.Context(), `UPDATE work_items SET branch_made = 1, pr_number = 12,
 		pr_url = 'https://github.com/acme/widgets/pull/12', wait_for = 'pr_merged', wait_next = 'end',
 		wait_outcome = 'merged', wait_run_id = ?`, runID); err != nil {

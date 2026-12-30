@@ -74,7 +74,8 @@ type Store interface {
 	// AddWorkItemHistory adds h to the history of the work item letter-number.
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h factory.HistoryEntry) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
-	// entries, each one seq above the one before; seq is the work item's seq after the last.
+	// entries, each one seq above the one before; seq is the work item's seq after the last. A work item that has
+	// ended answers factory.ErrWorkItemEnded.
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first factory.Entry, more ...factory.Entry) (runID,
 		seq int64, err error)
 	// EarlierAgents returns the work item's agents other than the one its latest run belongs to, in the order they
@@ -610,6 +611,8 @@ const (
 	turnGoing
 	// heldByPause is main-line work the pause keeps from starting until Resume.
 	heldByPause
+	// endedBeforeStart is a work item that ended after it was listed as waiting, so nothing starts.
+	endedBeforeStart
 )
 
 // waitingStart is one run waiting for a free place: the station whose priority it starts with and how it starts.
@@ -747,6 +750,10 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, runs *sync.
 		runID, start, err = r.startRun(ctx, w)
 		return err
 	})
+	if errors.Is(err, factory.ErrWorkItemEnded) {
+		r.Logger.Info("not starting a run of a work item that has ended", "work_item", w.Ref())
+		return endedBeforeStart, nil
+	}
 	if err != nil || !admitted {
 		return heldByPause, err
 	}

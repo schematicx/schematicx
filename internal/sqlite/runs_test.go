@@ -339,6 +339,30 @@ func TestStartRun_StoresTheFirstRunAtTheWorkItemsStationAsAgentNumberOne(t *test
 	}
 }
 
+func TestStartRun_RefusesAWorkItemThatHasEndedAndStoresNoRun(t *testing.T) {
+	// Given G-1 ended without an agent, which leaves it one done run
+	s := openRunStore(t)
+	if _, _, _, err := s.EndWorkItem(t.Context(), "g", 1, newEntry(t, factory.KindDone), factory.Finish{}, admitted,
+		nil); err != nil {
+		t.Fatalf("end G-1: %v", err)
+	}
+
+	// When starting a run of G-1
+	_, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
+
+	// Then it answers ErrWorkItemEnded and G-1 still has only its done run
+	if !errors.Is(err, factory.ErrWorkItemEnded) {
+		t.Errorf("start run = %v, want ErrWorkItemEnded", err)
+	}
+	runs, err := s.Runs(t.Context(), "g", 1)
+	if err != nil {
+		t.Fatalf("runs of G-1: %v", err)
+	}
+	if len(runs) != 1 || runs[0].Status != factory.RunDone {
+		t.Errorf("runs = %+v, want only the done run", runs)
+	}
+}
+
 func TestFinishRunAndMove_EndsTheRunDoneAndQueuesAnAgentAtTheNextStation(t *testing.T) {
 	// Given G-1 at implement with a running run holding its issue entry, so seq 1
 	s := openRunStore(t)
