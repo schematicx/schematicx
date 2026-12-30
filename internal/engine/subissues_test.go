@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,6 +48,12 @@ type subIssuesGitHub struct {
 	others    map[string]map[string]any
 	// failBlockers answers each GET of an issue's blocked_by with a 500.
 	failBlockers bool
+	// refuseLinks, when above 0, is how many POSTs to #7's sub_issues refuseLink refuses before the rest are
+	// accepted; 0 has it refuse them all.
+	refuseLinks int
+	// blockerStates is the state a GET of an issue's blocked_by shows the issue with an id in, as when it changed
+	// after the sub-issues list was read.
+	blockerStates map[string]string
 }
 
 type githubRefusal struct {
@@ -85,6 +92,9 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(issue)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues" && g.refuseLink != nil:
+		if g.refuseLinks--; g.refuseLinks == 0 {
+			g.refuseLink = nil
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(g.refuseLink.status)
 		body, _ := json.MarshalIndent(map[string]string{"message": g.refuseLink.message}, "", "  ")
@@ -108,11 +118,20 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by"):
 		blockers := []map[string]any{}
 		for _, id := range g.blockedBy[strings.TrimSuffix(r.URL.Path, "/dependencies/blocked_by")] {
-			if issue := g.issueWithID(id); issue != nil {
-				blockers = append(blockers, issue)
+			issue := g.issueWithID(id)
+			if issue == nil {
+				continue
 			}
+			if state, ok := g.blockerStates[id]; ok {
+				issue = maps.Clone(issue)
+				issue["state"] = state
+			}
+			blockers = append(blockers, issue)
 		}
 		_ = json.NewEncoder(w).Encode(blockers)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/issues/") &&
+		g.createdNumbered(r.URL.Path) != nil:
+		_ = json.NewEncoder(w).Encode(g.createdNumbered(r.URL.Path))
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/comments"):
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
@@ -136,6 +155,15 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// createdNumbered is the created issue whose number ends path, nil when there is none.
+func (g *subIssuesGitHub) createdNumbered(path string) map[string]any {
+	n, err := strconv.Atoi(strings.TrimPrefix(path, "/repos/acme/widgets/issues/"))
+	if err != nil {
+		return nil
+	}
+	return g.created[int64(1000+n)]
 }
 
 // block marks acme/widgets#n blocked by the issues with ids, as a POST to its blocked_by does.

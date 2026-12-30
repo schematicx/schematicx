@@ -27,6 +27,9 @@ type Tracker interface {
 	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
 	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error.
 	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (factory.Ticket, error)
+	// LinkSubTask makes the existing ticket with key a sub-task of the ticket with parentKey. A tracker that cannot
+	// link sub-tasks answers an error wrapping ErrUnsupported.
+	LinkSubTask(ctx context.Context, parentKey, key string) error
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
 	SubTasks(ctx context.Context, parentKey string) ([]factory.Ticket, error)
 	// Blockers returns the tickets the ticket with key is marked blocked by, open and closed, each with its Key and

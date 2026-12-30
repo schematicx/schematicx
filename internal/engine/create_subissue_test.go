@@ -201,6 +201,40 @@ func TestCreateSubissue_SaysGitHubRefusedTheLinkAndNamesTheCreatedIssue(t *testi
 	}
 }
 
+func TestCreateSubissue_LinksTheIssueCreatedEarlierWhenATaskIsFiledAgainAfterItsLinkFailed(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, and GitHub refusing the first sub-issue link only
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Try again"}
+	gh.refuseLinks = 1
+	f := planFixture(t, gh)
+
+	// When the agent files the task, whose link fails, and then files it again
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then GitHub created one issue, #20, linked it to #7 on the second call, and the task is answered as created
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path == "/repos/acme/widgets/issues" {
+			got = append(got, p.Path)
+		} else {
+			got = append(got, p.Path+" "+p.Body)
+		}
+	}
+	want := []string{
+		"/repos/acme/widgets/issues",
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+	if answers[1].IsError || answers[1].Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", answers[1])
+	}
+}
+
 func TestCreateSubissue_RefusesMalformedInputWithItsOwnMessage(t *testing.T) {
 	t.Parallel()
 

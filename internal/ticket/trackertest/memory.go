@@ -120,6 +120,11 @@ func (m *Memory) CreateSubTask(_ context.Context, parentKey string, _ ticket.New
 	return factory.Ticket{}, fmt.Errorf("create a sub-task of ticket %s: %w", parentKey, ticket.ErrUnsupported)
 }
 
+// LinkSubTask answers an error wrapping ticket.ErrUnsupported: only PutSubTask gives a ticket sub-tasks.
+func (m *Memory) LinkSubTask(_ context.Context, parentKey, key string) error {
+	return fmt.Errorf("link %s as a sub-task of ticket %s: %w", key, parentKey, ticket.ErrUnsupported)
+}
+
 // SubTasks answers the sub-tasks PutSubTask gave the ticket with parentKey in the order they were put, failing when
 // there is no such ticket.
 func (m *Memory) SubTasks(_ context.Context, parentKey string) ([]factory.Ticket, error) {
