@@ -13,7 +13,7 @@ type who uint8
 const (
 	// byEngine is the engine, with the gateway's key as a bearer token.
 	byEngine who = 1 << iota
-	// byRun is the engine acting in a run's name, with the run's id and its RunAPIAuthorization key.
+	// byRun is the engine acting in a run's name, with the gateway's key and the run's id in RunHeader.
 	byRun
 	// byRunGit is a run's git, with the run's id and its RunKey, which the agent holds.
 	byRunGit
@@ -120,6 +120,7 @@ func (s *Server) endpoints() []endpoint {
 		},
 		{pattern: "GET " + repo + "/commits/{sha}/checks", who: byEngine, handle: s.checks},
 		{pattern: "GET " + repo + "/default-branch", who: both, by: anyOf(0, toolMergePR), handle: s.defaultBranch},
+		{pattern: "GET " + repo + "/origin-head", who: byEngine, handle: s.originHead},
 		{
 			pattern: "GET " + repo + "/branch-pull", who: both, by: anyOf(onBranch, toolOpenPR, toolPushBranch),
 			handle: s.findPullRequest,
@@ -201,6 +202,8 @@ func (s *Server) endpoints() []endpoint {
 		{pattern: "PUT /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.grantRun},
 		{pattern: "DELETE /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.endRun},
 		{pattern: "DELETE /gateway/v1/runs/grants", who: byEngine, handle: s.endAllRuns},
+		{pattern: "POST /gateway/v1/runs/{run}/push", who: byEngine, handle: s.pushRun},
+		{pattern: "GET /gateway/v1/runs/{run}/tool", who: byEngine, handle: s.allowsRunTool},
 		{pattern: "GET /gateway/v1/login", who: byEngine, handle: s.login},
 		{pattern: "POST /gateway/v1/login/current", who: byEngine, handle: s.currentLogin},
 		{pattern: "GET /gateway/v1/login/identity", who: byEngine, handle: s.identityLogin},

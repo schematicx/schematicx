@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -261,11 +262,23 @@ func (b *safeBuffer) String() string {
 	return b.buf.String()
 }
 
-// recordingTransport sends with http.DefaultTransport and keeps every answer's body.
-type recordingTransport struct{ bodies safeBuffer }
+// recordingTransport sends with next and keeps every answer's body.
+type recordingTransport struct {
+	next   http.RoundTripper
+	bodies safeBuffer
+}
+
+// recorded is client sending its calls through a recordingTransport.
+func recorded(client *gateway.Client) (*gateway.Client, *recordingTransport) {
+	bodies := &recordingTransport{}
+	return gateway.Through(client, func(jobs http.RoundTripper) http.RoundTripper {
+		bodies.next = jobs
+		return bodies
+	}), bodies
+}
 
 func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := http.DefaultTransport.RoundTrip(req)
+	resp, err := r.next.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
@@ -329,9 +342,7 @@ func throughGateway(t *testing.T, direct *github.Client, logs io.Writer) *gatewa
 	if err != nil {
 		t.Fatal(err)
 	}
-	served := httptest.NewServer(server)
-	t.Cleanup(served.Close)
-	return server.Client(served.URL, served.Client())
+	return engineClient(t, server)
 }
 
 type gatewayCase struct {
@@ -638,7 +649,7 @@ func TestGateway_AnswersEveryActionAsGitHubDoesDirectly(t *testing.T) {
 	}
 }
 
-func TestGateway_RefusesARequestWithoutTheKeyBeforeReachingGitHub(t *testing.T) {
+func TestGateway_RefusesAJobWithoutTheKeyBeforeReachingGitHub(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		authorization string
@@ -650,26 +661,21 @@ func TestGateway_RefusesARequestWithoutTheKeyBeforeReachingGitHub(t *testing.T) 
 			// Given a gateway in front of a stand-in GitHub, logging to logs
 			standin, requests := standIn(t, "ghp_secret_token_1234")
 			var logs safeBuffer
-			client := throughGateway(t, githubClient(standin), &logs)
+			server, err := gateway.NewServer(githubClient(standin), slog.New(slog.NewTextHandler(&logs, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
 
-			// When reading pull request 5 with the authorization
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-				client.BaseURL+"/gateway/v1/repos/acme/widgets/pulls/5", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			// When it carries out the job of reading pull request 5 with the authorization
+			header := http.Header{}
 			if tc.authorization != "" {
-				req.Header.Set("Authorization", tc.authorization)
+				header.Set("Authorization", tc.authorization)
 			}
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = resp.Body.Close()
+			answer := gateway.ServeJob(server, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/5", header)
 
 			// Then the gateway answers 401, GitHub is never asked, and the log does not hold the key that was sent
-			if resp.StatusCode != http.StatusUnauthorized || requests.Load() != 0 {
-				t.Errorf("status %d, %d requests to GitHub; want 401 and none", resp.StatusCode, requests.Load())
+			if answer.Status != http.StatusUnauthorized || requests.Load() != 0 {
+				t.Errorf("status %d, %d requests to GitHub; want 401 and none", answer.Status, requests.Load())
 			}
 			if logs.String() == "" || strings.Contains(logs.String(), "not-the-key") {
 				t.Errorf("log = %q, want a line about the refusal without the key", logs.String())
@@ -689,9 +695,7 @@ func TestGateway_AnswersNoTextOfGitHubThatEchoesTheToken(t *testing.T) {
 			server, _ := standIn(t, token)
 			direct := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: envToken{token: token}}
 			var logs safeBuffer
-			var bodies recordingTransport
-			client := throughGateway(t, direct, &logs)
-			client.HTTP = &http.Client{Transport: &bodies}
+			client, bodies := recorded(throughGateway(t, direct, &logs))
 
 			// When calling the action through the gateway
 			_, err := tc.call(t.Context(), client)
@@ -709,15 +713,14 @@ func TestGateway_AnswersNoTextOfGitHubThatEchoesTheToken(t *testing.T) {
 }
 
 func TestClient_AnswersAnAnswerCutOffMidBodyAsAnUnknownOutcomeAndSendsOnce(t *testing.T) {
-	// Given a gateway whose answer to every request breaks off in the middle of its body
+	// Given a board of jobs whose answer to every job breaks off in the middle of its body
 	var sent atomic.Int32
-	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	broken := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		sent.Add(1)
-		w.Header().Set("Content-Length", "1000")
-		_, _ = io.WriteString(w, `{"Number":5,"Ti`)
-		panic(http.ErrAbortHandler)
-	}))
-	t.Cleanup(broken.Close)
+		body := io.MultiReader(strings.NewReader(`{"Number":5,"Ti`), iotest.ErrReader(io.ErrUnexpectedEOF))
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body), Request: req},
+			nil
+	})
 	client := clientOf(t, broken)
 
 	// When reading pull request 5
@@ -730,39 +733,19 @@ func TestClient_AnswersAnAnswerCutOffMidBodyAsAnUnknownOutcomeAndSendsOnce(t *te
 	}
 }
 
-func TestClient_SendsOnceWhenTheGatewayClosesTheConnectionWithoutAnAnswer(t *testing.T) {
-	// Given a gateway that answers its first request and closes the connection of every later one unanswered
-	var sent atomic.Int32
-	closing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if sent.Add(1) == 1 {
-			_, _ = io.WriteString(w, `{"Number":5}`)
-			return
-		}
-		panic(http.ErrAbortHandler)
-	}))
-	t.Cleanup(closing.Close)
-	client := clientOf(t, closing)
+// roundTripFunc is a board of jobs answering each with itself.
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-	// When reading pull request 5 twice
-	_, first := client.PullRequest(t.Context(), "acme/widgets", 5)
-	_, second := client.PullRequest(t.Context(), "acme/widgets", 5)
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-	// Then the second read is an unknown outcome, and the gateway got each read once
-	var unknown *gateway.OutcomeUnknownError
-	if first != nil || !errors.As(second, &unknown) || sent.Load() != 2 {
-		t.Errorf("PullRequest = %v, %v after %d requests; want nil, *gateway.OutcomeUnknownError after 2", first,
-			second, sent.Load())
-	}
-}
-
-// clientOf is a gateway client, holding a key of its own, of the gateway served by server.
-func clientOf(t *testing.T, server *httptest.Server) *gateway.Client {
+// clientOf is a gateway client, holding a key of its own, that sends its calls on jobs.
+func clientOf(t *testing.T, jobs http.RoundTripper) *gateway.Client {
 	t.Helper()
 	gw, err := gateway.NewServer(&github.Client{}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gw.Client(server.URL, server.Client())
+	return gw.Client(jobs)
 }
 
 func githubClient(server *httptest.Server) *github.Client {

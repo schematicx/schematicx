@@ -1,5 +1,6 @@
 // Package gateway carries the engine's GitHub calls to the one program that holds GitHub's token: a Server that
-// answers a fixed set of actions with a *github.Client, and a Client with the same methods that calls it. The Server
+// answers a fixed set of actions with a *github.Client, and a Client with the same methods that sends them as jobs the
+// Server takes. The Server
 // also keeps bare copies of the repos that runners fetch from and hand their commits in to over git's HTTP protocol,
 // and pushes those commits to GitHub.
 package gateway
@@ -23,8 +24,9 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
-// Server answers the gateway's actions under /gateway/v1/ by calling GitHub with its client, or with the client of the
-// identity a request names, and its copies under GitPrefix, each to the callers its entry in endpoints lets in.
+// Server answers the gateway's actions under /gateway/v1/, which the engine sends as jobs that Pull takes, by calling
+// GitHub with its client, or with the client of the identity a job names, and serves its copies under GitPrefix on its
+// listener, each to the callers its entry in endpoints lets in.
 type Server struct {
 	github     *github.Client
 	identities map[string]*github.Client
@@ -110,6 +112,19 @@ type runGrantWire struct {
 	Renew bool `json:"renew,omitempty"`
 }
 
+// grantedWire answers a GrantRun action with the run's Authorization for git.
+type grantedWire struct {
+	Authorization string `json:"authorization"`
+}
+
+// pushWire is the body of a Push action; the run's id is in the path.
+type pushWire struct {
+	Repo   string `json:"repo"`
+	Ref    string `json:"ref"`
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+}
+
 // doneWire is the answer to a write that answers nothing but that it was done.
 type doneWire struct{}
 
@@ -162,10 +177,10 @@ func isGitHubName(segment string) bool {
 	return true
 }
 
-// Client returns a client of s served at baseURL, holding s's key, that sends with httpClient (nil means
-// http.DefaultClient).
-func (s *Server) Client(baseURL string, httpClient *http.Client) *Client {
-	return &Client{BaseURL: strings.TrimSuffix(baseURL, "/"), key: s.key, HTTP: httpClient}
+// Client returns a client of s holding s's key that sends each call as a job on jobs, a board of gateway jobs such as
+// *gatewayjobs.Board, which s carries out as it Pulls them.
+func (s *Server) Client(jobs http.RoundTripper) *Client {
+	return &Client{key: s.key, jobs: jobs}
 }
 
 // GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
@@ -176,9 +191,10 @@ const GitPrefix = "/git/"
 // Copies are s's copies of the repos.
 func (s *Server) Copies() *Copies { return s.copies }
 
-// ServeHTTP answers 421 to a request whose Host is not localhost or a loopback address, and refuses a request without
-// a key of a caller its endpoint lets in before anything reaches GitHub or a copy: 401 under /gateway/v1/, 403 under
-// GitPrefix, where git would otherwise ask for a password.
+// ServeHTTP is the gateway's listener. It answers 421 to a request whose Host is not localhost or a loopback address,
+// and serves only the copies under GitPrefix, to a granted run's key or the runner's own; anything else, the engine's
+// calls under /gateway/v1/ among them, is refused with 403 before it reaches a handler, since those come only as jobs
+// Pull takes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A web page that rebinds its own name to this machine would otherwise read the repos through it.
 	if !isLoopbackHost(r.Host) {
@@ -186,7 +202,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the gateway answers only requests to localhost or a loopback address", http.StatusMisdirectedRequest)
 		return
 	}
-	c, reason := s.callerOf(r)
+	if !strings.HasPrefix(r.URL.Path, GitPrefix) {
+		s.logger.Warn("gateway refused a request", "method", r.Method, "path", r.URL.Path,
+			"reason", "not under "+GitPrefix+"; the engine's calls come only as jobs")
+		http.Error(w, "the gateway serves only its copies of the repos here, under "+GitPrefix, http.StatusForbidden)
+		return
+	}
+	c, reason := s.gitCallerOf(r)
+	s.serveCaller(w, r, c, reason)
+}
+
+// serveCaller serves r from caller c, or refuses it for reason when that is not empty or when r's endpoint does not
+// let c in, before anything reaches GitHub or a copy: 403 under GitPrefix, where git would otherwise ask for a
+// password, and the gateway's refusal of its key elsewhere.
+func (s *Server) serveCaller(w http.ResponseWriter, r *http.Request, c caller, reason string) {
 	e, found := s.routes.route(s.mux, r)
 	switch {
 	case reason != "":
@@ -244,16 +273,31 @@ type caller struct {
 
 type callerKey struct{}
 
-// callerOf is the caller whose key r carries, or why it carries none that is right: the gateway's key as a bearer
-// token, a run's id and its RunKey or API key in RunHeader and RunKeyHeader or as Basic authorization, or
-// RunnerAuthorization.
-func (s *Server) callerOf(r *http.Request) (caller, string) {
-	if given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		if subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
-			return caller{}, "wrong key"
-		}
+// jobCallerOf is the caller of a job whose key r carries, or why it carries none that is right: the gateway's key as
+// a bearer token, with a run's id in RunHeader for a call in the run's name.
+func (s *Server) jobCallerOf(r *http.Request) (caller, string) {
+	given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return caller{}, "no key"
+	}
+	if subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
+		return caller{}, "wrong key"
+	}
+	named := r.Header.Get(RunHeader)
+	if named == "" {
 		return caller{who: byEngine}, ""
 	}
+	runID, err := strconv.ParseInt(named, 10, 64)
+	if err != nil || runID <= 0 {
+		return caller{}, "a run header that names no run"
+	}
+	return caller{who: byRun, runID: runID}, ""
+}
+
+// gitCallerOf is the caller of the listener whose key r carries, or why it carries none that is right: a run's id and
+// its RunKey in RunHeader and RunKeyHeader or as Basic authorization, or RunnerAuthorization. The gateway's own key is
+// never one.
+func (s *Server) gitCallerOf(r *http.Request) (caller, string) {
 	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
 	if user, password, ok := r.BasicAuth(); ok && id == "" {
 		id, key = user, password
@@ -274,8 +318,6 @@ func (s *Server) callerOf(r *http.Request) (caller, string) {
 	switch {
 	case err != nil || runID <= 0:
 		return caller{}, "wrong key"
-	case hmac.Equal([]byte(key), []byte(s.copies.runAPIKey(runID))):
-		return caller{who: byRun, runID: runID}, ""
 	case hmac.Equal([]byte(key), []byte(s.copies.RunKey(runID))):
 		return caller{who: byRunGit, runID: runID}, ""
 	}
@@ -355,7 +397,50 @@ func (s *Server) grantRun(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, errorWire{Kind: kindBadRequest, Message: err.Error()})
 		return
 	}
-	s.answerValue(w, "grant run", doneWire{})
+	s.answerValue(w, "grant run", grantedWire{Authorization: s.copies.RunAuthorization(runID)})
+}
+
+func (s *Server) pushRun(w http.ResponseWriter, r *http.Request) {
+	runID, ok := s.runOf(w, r)
+	var body pushWire
+	if !ok || !s.decode(w, r, "Push", &body) {
+		return
+	}
+	err := s.copies.Push(r.Context(), body.Repo, runID, body.Ref, body.Branch, body.Commit)
+	if err != nil {
+		s.writeError(w, copyWireOf(err))
+		return
+	}
+	s.answerValue(w, "push", doneWire{})
+}
+
+func (s *Server) allowsRunTool(w http.ResponseWriter, r *http.Request) {
+	runID, ok := s.runOf(w, r)
+	if !ok {
+		return
+	}
+	server, tool := r.URL.Query().Get("server"), r.URL.Query().Get("tool")
+	if missing := s.toolNotGranted(runID, server, tool); missing != "" {
+		s.logger.Warn("gateway refused an MCP tool", "run", runID, "server", server, "tool", tool, "missing", missing)
+		s.writeError(w, errorWire{
+			Kind: kindNotGranted, Run: runID, Method: "MCP tool", Path: server + "/" + tool, Message: missing,
+		})
+		return
+	}
+	s.answerValue(w, "tool check", doneWire{})
+}
+
+func (s *Server) originHead(w http.ResponseWriter, r *http.Request) {
+	if s.copies == nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: "the gateway keeps no copies of the repos"})
+		return
+	}
+	branch, err := s.copies.DefaultBranch(r.Context(), repoOf(r))
+	if err != nil {
+		s.writeError(w, copyWireOf(err))
+		return
+	}
+	s.answerValue(w, "origin's default branch", defaultBranchWire{DefaultBranch: branch})
 }
 
 func (s *Server) endRun(w http.ResponseWriter, r *http.Request) {

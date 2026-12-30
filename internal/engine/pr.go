@@ -287,7 +287,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 	if branch == "" {
 		return prTarget{}, "the clone has no branch of " + ref
 	}
-	base, err := s.engine.remote().DefaultBranch(ctx, repo)
+	base, err := s.engine.remote().OriginDefaultBranch(ctx, repo)
 	if err != nil {
 		return prTarget{}, "could not read origin's default branch: " + err.Error()
 	}

@@ -104,7 +104,7 @@ func (g *Copies) pushNotGranted(runID int64, repo, branch string) string {
 	grant, ok := g.grants.live(runID)
 	switch {
 	case !ok:
-		return "a live grant: the run has ended or was never granted"
+		return noLiveGrant
 	case !slices.Contains(grant.Tools, toolOpenPR) && !slices.Contains(grant.Tools, toolPushBranch):
 		return "the tool " + toolOpenPR + " or " + toolPushBranch
 	case !strings.EqualFold(grant.Repo, repo):

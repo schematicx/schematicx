@@ -17,8 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/gateway"
 )
 
@@ -120,6 +123,79 @@ func promptSection(prompt, heading string) string {
 	}
 	section, _, _ := strings.Cut(rest, "\n## ")
 	return section
+}
+
+func TestFullFlow_ATicketGoesToAMergedPullRequestWithNoCallOfTheEngineOnTheGatewaysListener(t *testing.T) {
+	// Given a home that may merge acme/widgets, whose minimal factory builds issue 7 on its branch and opens its PR at
+	// build, then merges it at merge, a fake GitHub that admits issue 7 as M-1 and merges PR #5, a claude that commits
+	// and calls open_pr at build and merge_pr at merge, and a gateway listener that refuses the engine's gateway API
+	clone := gitClone(t)
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
+	var stations string
+	rewriteConfig(t, home, func(c *config.Config) {
+		c.MayMerge = []string{"acme/widgets"}
+		stations = filepath.Join(c.Definition, "factories", "minimal", "stations")
+	})
+	if err := os.Remove(filepath.Join(stations, "answer.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, stations, "build.md", "---\nstarts_on: { label: ready }\ntools: [Bash, open_pr]\nnext: merge\n---\n"+
+		"Build the widget and open its pull request.\n")
+	writeFile(t, stations, "merge.md", "---\ntools: [merge_pr]\nnext: { to: end, requires: {} }\n---\n"+
+		"Merge the pull request.\n")
+	fakeGitHub := &mergingGitHub{origin: cloneOrigin(config.Repo{Path: clone})}
+	gitHubServer := httptest.NewServer(fakeGitHub)
+	t.Cleanup(gitHubServer.Close)
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+`case "$prompt" in
+*"Build the widget and open its pull request."*)
+  echo widget > widget.txt && git add widget.txt &&
+    git -c user.name=test -c user.email=test commit --quiet -m "Add a widget" || exit 7
+  tool open_pr '{}' ;;
+*) tool merge_pr '{}' ;;
+esac
+finish_ok; cat '`+stream+"'")
+	listenerWatch := &gatewayListenerWatch{t: t}
+	base, _ := startWithOptions(t, startOptions{
+		gitHubGitURL: cloneOrigin, home: home, pollInterval: 10 * time.Millisecond,
+		github:          gateway.Tokens{GitHubURL: gitHubServer.URL, Main: staticToken("t")},
+		gatewayListener: listenerWatch.wrap,
+	})
+
+	// When the engine runs M-1 until it ends
+	cookie := signInCookie(t, base, token)
+	detail := getDetail(t, base, cookie)
+	for deadline := time.Now().Add(15 * time.Second); detail.Status != "done"; detail = getDetail(t, base, cookie) {
+		if detail.Status == "failed" || time.Now().After(deadline) {
+			_, unknown := fakeGitHub.recorded()
+			t.Fatalf("M-1 did not end done; it reads %+v; GitHub got unknown requests %v", detail, unknown)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Then PR #5 was squash-merged once at the commit build pushed, GitHub got only requests it knows, git reached the
+	// gateway's listener, and no call of the engine's gateway API did
+	merges, unknown := fakeGitHub.recorded()
+	head := fakeGitHub.headCommit()
+	if head == "" {
+		t.Errorf("PR #5 has no head commit on origin; want build's commit pushed there")
+	}
+	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": head}}, merges); diff != "" {
+		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+	if len(unknown) != 0 {
+		t.Errorf("GitHub got requests it does not know: %v", unknown)
+	}
+	if got := listenerWatch.gitIn.Load(); got == 0 {
+		t.Errorf("git requests on the gateway's listener = 0, want at least one")
+	}
+	if got := listenerWatch.engineAPI.Load(); got != 0 {
+		t.Errorf("requests under /gateway/v1/ on the gateway's listener = %d, want 0", got)
+	}
 }
 
 func TestCheck_FailsOnAStationThatOpensAPRWithoutAWorktree(t *testing.T) {
