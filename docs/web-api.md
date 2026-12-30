@@ -76,7 +76,7 @@ then the requested reviewers, then the others in the order they first reviewed.
   labelled issues GitHub answered 404 in the last poll that reached every repo, as for a repo the token cannot see or a
   misspelled name; `[]` when none. A labelled issue in such a repo is never started. A 404 is about one repo, so it is
   in `unreadableRepos` and never in `github`. A repo leaves it after a poll in which GitHub answers for it. A poll that
-  `github`'s failure ended early leaves `unreadableRepos` as it was.
+  `github`'s failure ended early leaves `unreadableRepos` as it was; the page shows only `github`'s warning then.
 
 ## The work items stream
 

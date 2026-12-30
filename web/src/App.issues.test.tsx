@@ -283,6 +283,21 @@ describe("the Work items address", () => {
     expect(listed()).toHaveLength(ITEMS.length);
   });
 
+  it("Given the red line naming a repository When the stream sends a GitHub problem with that repository still listed Then only the GitHub warning shows", async () => {
+    // Given
+    const opened: FakeEventStream[] = [];
+    const list = await openIssues("#work-items", ITEMS, { ok: true }, { unreadableRepos: ["example/example"] }, opened);
+    await screen.findByTestId("work-items-unreadable-repos");
+
+    // When
+    const github = { ok: false, error: { tool: "GitHub", fix: "Wait for the rate limit to reset." } };
+    act(() => opened.at(-1)!.emit("work-items", { ...list, github }));
+
+    // Then
+    await screen.findByTestId("work-items-github-error");
+    expect(screen.queryByTestId("work-items-unreadable-repos")).toBeNull();
+  });
+
   it.each([
     [{ ok: false, error: { tool: "gh", fix: "gh auth login" } }, [true, false]],
     [{ ok: true }, [false, false]],

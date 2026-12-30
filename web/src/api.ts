@@ -258,7 +258,8 @@ export function createApi(
     },
 
     /**
-     * GET /api/work-items: 200 `{ items, repos, factoryLabel, triggerLabel, github: { ok, error? } }`, items newest first.
+     * GET /api/work-items: 200 `{ items, repos, factoryLabel, triggerLabel, github: { ok, error? }, unreadableRepos }`,
+     * items newest first.
      * Each item is `{ id, issue, title, repo, factory, station, status, startedAt, elapsedSeconds?, pr? }`; see
      * WorkItemWire.
      */

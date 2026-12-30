@@ -238,7 +238,7 @@ export function IssuesPage({ workItems, floors, route, onRoute, onOpen, start, g
         {start && workItems.length === 0 ? (
           <>
             {githubError && <GithubError {...githubError} />}
-            {unreadableRepos && unreadableRepos.length > 0 && <UnreadableRepos repos={unreadableRepos} />}
+            {!githubError && unreadableRepos && unreadableRepos.length > 0 && <UnreadableRepos repos={unreadableRepos} />}
             <NoWorkItems {...start} />
           </>
         ) : (
@@ -350,7 +350,7 @@ function IssuesList({ workItems, floors, route, onRoute, onOpen, githubError, un
           }}
         />
         {githubError && <GithubError {...githubError} />}
-        {unreadableRepos && unreadableRepos.length > 0 && <UnreadableRepos repos={unreadableRepos} />}
+        {!githubError && unreadableRepos && unreadableRepos.length > 0 && <UnreadableRepos repos={unreadableRepos} />}
         <div data-testid="issues-list" id="issues-list">
           <IssueList key={pill} rows={rows} pill={pill} query={query} floorName={floorName} stationTitle={stationTitle} onOpen={onOpen} />
         </div>
