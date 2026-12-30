@@ -278,6 +278,40 @@ test("Given a run that planned, merged and skipped sub-issues When mapped Then e
   ]);
 });
 
+test("Given a sub-issue whose link failed on both filings When mapped Then it is not listed", () => {
+  // Given
+  const at = "2026-12-03T14:30:00Z";
+  const wire = detail({}, [
+    { kind: "subissue", action: "planned", number: 201, title: "Snap maths", at },
+    { kind: "subissue", action: "unlinked", number: 202, title: "Guide lines", at },
+  ]);
+
+  // When
+  const { workItem } = toPageWorkItem(wire, FACTORY);
+
+  // Then
+  expect(workItem.subIssues).toEqual([
+    { number: 201, title: "Snap maths", url: "https://github.com/acme/layout-studio/issues/201", done: false },
+  ]);
+});
+
+test("Given a sub-issue whose link failed and was made when it was filed again When mapped Then it is listed", () => {
+  // Given
+  const at = "2026-12-03T14:30:00Z";
+  const wire = detail({}, [
+    { kind: "subissue", action: "unlinked", number: 202, title: "Guide lines", at },
+    { kind: "subissue", action: "planned", number: 202, title: "Guide lines", at },
+  ]);
+
+  // When
+  const { workItem } = toPageWorkItem(wire, FACTORY);
+
+  // Then
+  expect(workItem.subIssues).toEqual([
+    { number: 202, title: "Guide lines", url: "https://github.com/acme/layout-studio/issues/202", done: false },
+  ]);
+});
+
 test("Given a work item whose factory is not known When mapped Then it still maps with no stations", () => {
   // Given
   const wire = detail();

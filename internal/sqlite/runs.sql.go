@@ -1706,6 +1706,46 @@ func (q *Queries) ListWaits(ctx context.Context) ([]ListWaitsRow, error) {
 	return items, nil
 }
 
+const listWorkItemEntriesOfKind = `-- name: ListWorkItemEntriesOfKind :many
+SELECT run_entries.id, run_entries.run_id, run_entries.seq, run_entries.kind, run_entries.data, run_entries.created_at FROM run_entries JOIN runs ON runs.id = run_entries.run_id
+WHERE runs.work_item_id = ? AND run_entries.kind = ? ORDER BY runs.id, run_entries.seq, run_entries.id
+`
+
+type ListWorkItemEntriesOfKindParams struct {
+	WorkItemID int64
+	Kind       string
+}
+
+func (q *Queries) ListWorkItemEntriesOfKind(ctx context.Context, arg ListWorkItemEntriesOfKindParams) ([]RunEntry, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkItemEntriesOfKind, arg.WorkItemID, arg.Kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RunEntry
+	for rows.Next() {
+		var i RunEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.Seq,
+			&i.Kind,
+			&i.Data,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const liveRunByMCPTokenHash = `-- name: LiveRunByMCPTokenHash :one
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo, work_items.factory, work_items.station,
     runs.station AS run_station, runs.status, runs.agent_number, CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id,
@@ -2379,6 +2419,19 @@ func (q *Queries) StartQueuedSpawn(ctx context.Context, arg StartQueuedSpawnPara
 	return result.RowsAffected()
 }
 
+const waitHeldByRun = `-- name: WaitHeldByRun :one
+SELECT EXISTS (
+    SELECT 1 FROM work_items WHERE wait_run_id = ?1 AND wait_for != '' AND ended = 0
+) AS held
+`
+
+func (q *Queries) WaitHeldByRun(ctx context.Context, runID sql.NullInt64) (bool, error) {
+	row := q.db.QueryRowContext(ctx, waitHeldByRun, runID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const workItemBranchMadeForRun = `-- name: WorkItemBranchMadeForRun :one
 SELECT work_items.branch_made FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id
@@ -2390,6 +2443,17 @@ func (q *Queries) WorkItemBranchMadeForRun(ctx context.Context, id int64) (int64
 	var branch_made int64
 	err := row.Scan(&branch_made)
 	return branch_made, err
+}
+
+const workItemEnded = `-- name: WorkItemEnded :one
+SELECT ended FROM work_items WHERE id = ?
+`
+
+func (q *Queries) WorkItemEnded(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, workItemEnded, id)
+	var ended int64
+	err := row.Scan(&ended)
+	return ended, err
 }
 
 const workItemIDByRef = `-- name: WorkItemIDByRef :one

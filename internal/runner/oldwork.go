@@ -89,7 +89,9 @@ func (f *Folders) checkOldWork(ctx context.Context, clone string, c Clone, ref, 
 		}
 		if !fetched {
 			fetched = true
-			if out, err := f.lockedFetch(ctx, clone, authorization); err != nil {
+			if out, err := f.lockedFetch(ctx, clone, authorization); errors.Is(err, worktree.ErrCloneBusy) {
+				return fmt.Errorf("fetch to compare the old clone's branches with: %w", err)
+			} else if err != nil {
 				return fmt.Errorf("fetch to compare the old clone's branches with: %s", commandoutput.FirstLine(out, err))
 			}
 			if onOrigin(ctx, clone, commit) {

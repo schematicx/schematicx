@@ -12,6 +12,9 @@ ORDER BY created_at, id;
 -- name: WorkItemIDByRef :one
 SELECT id FROM work_items WHERE letter = ? AND number = ?;
 
+-- name: WorkItemEnded :one
+SELECT ended FROM work_items WHERE id = ?;
+
 -- name: InsertRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number)
 SELECT work_items.id, 'running', sqlc.arg(started_at), work_items.station, 1 FROM work_items
@@ -92,6 +95,10 @@ UPDATE runs SET session_id = ? WHERE id = ?;
 
 -- name: ListRunEntries :many
 SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
+
+-- name: ListWorkItemEntriesOfKind :many
+SELECT run_entries.* FROM run_entries JOIN runs ON runs.id = run_entries.run_id
+WHERE runs.work_item_id = ? AND run_entries.kind = ? ORDER BY runs.id, run_entries.seq, run_entries.id;
 
 -- name: ListLatestRuns :many
 SELECT runs.* FROM runs
@@ -208,6 +215,11 @@ SELECT EXISTS (
     SELECT 1 FROM work_items w JOIN runs ON runs.work_item_id = w.id
     WHERE runs.id = ? AND w.wait_for = '' AND w.pr_reviews_final = 0 AND w.ended = 0
 ) AS followed;
+
+-- name: WaitHeldByRun :one
+SELECT EXISTS (
+    SELECT 1 FROM work_items WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '' AND ended = 0
+) AS held;
 
 -- name: ListUnwaitedPullRequests :many
 SELECT w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number,

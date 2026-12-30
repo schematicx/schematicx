@@ -1,10 +1,13 @@
 package engine_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -169,5 +172,46 @@ func TestEndWorkItem_RefusesWhileARunIsRunningNamingIt(t *testing.T) {
 	want := []visit{{Station: "implement", Number: 1, Status: factory.RunRunning}}
 	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
 		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_StartsNoRunOfAWorkItemEndedAfterItWasListed(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 without a run, a store that ends G-1 right after first listing it as waiting, and a claude that leaves
+	// a mark
+	listed := false
+	f := newFaultFixture(t, func(fs *faultStore) {
+		fs.listWaitingWorkItems = func(ctx context.Context) ([]factory.WorkItem, error) {
+			items, err := fs.Store.ListWaitingWorkItems(ctx)
+			if err != nil || listed {
+				return items, err
+			}
+			listed = true
+			done, err := factory.NewEntry(factory.KindDone, factory.MessageData{Text: "Ended."}, now)
+			if err != nil {
+				return nil, err
+			}
+			if _, _, _, err := fs.EndWorkItem(ctx, "G", 1, done, factory.Finish{}, now, nil); err != nil {
+				return nil, err
+			}
+			return items, nil
+		}
+	})
+	mark := filepath.Join(t.TempDir(), "called")
+	fakeClaude(t, f.engine, "touch '"+mark+"'")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-1 has only the done run of its end, and claude was never called
+	want := []visit{{Station: "implement", Number: 1, Status: factory.RunDone}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("claude's mark: %v, want none", err)
 	}
 }

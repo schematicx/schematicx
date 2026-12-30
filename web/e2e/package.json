@@ -4,7 +4,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "test": "node run.mjs"
+    "test": "node --test engine.test.mjs && node run.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0"

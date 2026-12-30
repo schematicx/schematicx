@@ -681,3 +681,46 @@ func TestRunOnce_RenewsAGoingRunsGrantSoItsGitFetchesAfterTheGatewayStartsAgain(
 		t.Errorf("run = %+v, want done", d.Run)
 	}
 }
+
+// slowRegrants is a Remote whose gateway answers the first grant of a run and holds every later one until it is
+// given up.
+type slowRegrants struct {
+	engine.Remote
+	mu    *sync.Mutex
+	given map[int64]bool
+}
+
+func (s slowRegrants) GrantRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	s.mu.Lock()
+	again := s.given[grant.RunID]
+	s.given[grant.RunID] = true
+	s.mu.Unlock()
+	if again {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return s.Remote.GrantRun(ctx, grant)
+}
+
+func TestRunOnce_FailsTheRunAtItsTimeLimitWhenTheGrantAfterTheCloneWaitOutlastsIt(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a station with a time limit of 1s, a claude that would finish, and a gateway that holds the grant
+	// given again after the run's wait for the clone
+	f := newFixture(t, "")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Second
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
+	f.engine.Remote = slowRegrants{Remote: f.engine.Remote, mu: &sync.Mutex{}, given: map[int64]bool{}}
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed at its time limit, not with the gateway's error
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed ||
+		d.Run.FailureReason != "stopped at the time limit of 1s" {
+		t.Errorf("run = %+v, want failed at the time limit of 1s", d.Run)
+	}
+}

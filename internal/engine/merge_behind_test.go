@@ -345,7 +345,7 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTime(t *testing.T) {
 	checkWaits(t, f.engine)
 	answer := mergeRunOnce(t, f)
 
-	// Then the run failed saying what GitHub did not report after the update, and nothing was merged
+	// Then the run failed as timed out waiting for GitHub after the update, and nothing was merged
 	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
@@ -375,7 +375,7 @@ func TestMergePR_FailsTheRunWhenTheUpdatedHeadGetsNoChecksInTimeEvenWhileTheMerg
 	// When G-1's next agent calls merge_pr
 	mergeRunOnce(t, f)
 
-	// Then the run failed saying what GitHub did not report after the update, rather than holding again
+	// Then the run failed as timed out waiting for GitHub after the update, rather than holding again
 	want := "timed out after 10 minutes waiting for GitHub after requesting an update of pull request #5"
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
@@ -568,7 +568,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTime(t *testing.T) {
 	// When G-1's next agent calls merge_pr
 	mergeRunOnce(t, f)
 
-	// Then the run failed saying what GitHub did not report for the pushed head, and nothing merged
+	// Then the run failed as timed out waiting for GitHub on the pushed head, and nothing merged
 	want := "timed out after 10 minutes waiting for GitHub on the head pushed to pull request #5"
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
@@ -595,7 +595,7 @@ func TestMergePR_FailsTheRunWhenThePushedHeadGetsNoChecksInTimeEvenWhileTheMerge
 	// When G-1's next agent calls merge_pr
 	mergeRunOnce(t, f)
 
-	// Then the run failed saying what GitHub did not report for the pushed head, rather than holding again
+	// Then the run failed as timed out waiting for GitHub on the pushed head, rather than holding again
 	want := "timed out after 10 minutes waiting for GitHub on the head pushed to pull request #5"
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, want)
@@ -932,4 +932,30 @@ func lastEvent(t *testing.T, f fixture, runID int64) factory.EventData {
 	}
 	t.Fatalf("run %d has no event entry", runID)
 	return factory.EventData{}
+}
+
+func TestMergePR_RefusesASpawnedRunABehindPullRequestWithoutUpdatingIt(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose PR #5 is behind its base
+	gh := &mergeGitHub{}
+	f := checksFixture(t, gh)
+	gh.setPull(behindPull())
+
+	// When a spawned run at implement, which lists merge_pr, calls merge_pr
+	answer := spawnedMergePR(t, f)
+
+	// Then it is refused without an update asked of GitHub, and nothing was merged
+	want := "pull request #5 is behind its base, and the checks on an updated head would have to finish first; " +
+		"nothing was merged. A spawned run is not held until they finish, so merge_pr does not update the branch " +
+		"for it. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want the error %q", answer, want)
+	}
+	if len(gh.updatesAsked()) != 0 {
+		t.Errorf("updates asked = %v, want none", gh.updatesAsked())
+	}
+	if len(gh.mergesAsked()) != 0 {
+		t.Errorf("merges asked = %v, want none", gh.mergesAsked())
+	}
 }

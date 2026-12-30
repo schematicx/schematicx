@@ -142,12 +142,13 @@ interface Bounds {
   right: number;
 }
 
-// In the gap under a row, off the turns (+44, +49) and bottom ends (+40, +60, +75, +90, +110) of the other lines.
+// In the gap under a row, off the turns of the other lines at +44 and +49.
 const BACK_LANES = [22, 74];
-const BACK_ENTRIES = [20, 130];
+// Clear of the open-end stubs (x +25, +58, +91, +124) and the up line's end (+110); spread reaches +18 and +132.
+const BACK_ENTRIES = [8, 142];
 // Each band of lanes stays between the cards above, the turns at +44 and +49 and the next row's cards at +98.
 const LANE_ROOM = 16;
-const ENTRY_ROOM = 45;
+const ENTRY_ROOM = 10;
 const SPREAD = 6;
 
 interface BackSlot {

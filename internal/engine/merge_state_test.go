@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -188,5 +189,26 @@ func TestCheckWaits_MergesAfterASecondUnknownMergeStateHoldOnceGitHubReportsTheP
 	}
 	if diff := cmp.Diff([]map[string]string{{"merge_method": "squash", "sha": "abc"}}, gh.mergesAsked()); diff != "" {
 		t.Errorf("merges asked (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergePR_FailsTheRunWhenGitHubNeverReportsWhetherThePRCanMergeAfterRefusingItAsNotUpToDate(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held after GitHub refused PR #5's merge as not up to date, and GitHub still not knowing whether the PR
+	// can merge eleven minutes later
+	gh := &mergeGitHub{merges: []mergeReply{{http.StatusMethodNotAllowed, "Head branch is not up to date with the base branch"}}}
+	f := queuedChecksFixture(t, gh)
+	mergeRunOnce(t, f)
+	gh.setPull(unknownMergeState())
+	advanceClock(f, 11*time.Minute)
+
+	// When the engine checks the waits and runs G-1's next agent, which calls merge_pr
+	checkWaits(t, f.engine)
+	mergeRunOnce(t, f)
+
+	// Then the run failed saying GitHub never reported whether the PR can merge
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != neverReported {
+		t.Errorf("G-1's run = %+v, want failed with %q", d.Run, neverReported)
 	}
 }

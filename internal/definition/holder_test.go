@@ -2,12 +2,14 @@ package definition_test
 
 import (
 	"bytes"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
 )
@@ -62,6 +64,25 @@ func TestHolderReloadIfChanged_TakesAChangedFile(t *testing.T) {
 	h := holder(t, dir, &bytes.Buffer{})
 
 	// When its station file is changed and the holder reloads if changed
+	write(t, station, "---\nstarts_on: { label: ready }\nnext: end\n---\nAnswer briefly.\n")
+	h.ReloadIfChanged()
+
+	// Then the holder holds the new prompt
+	if got := answerPrompt(h); got != "Answer briefly.\n" {
+		t.Errorf("prompt = %q, want the changed one", got)
+	}
+}
+
+func TestHolderReloadIfChanged_TakesAChangedFileBehindALinkedFolder(t *testing.T) {
+	// Given a holder of a path that is a symbolic link to a copy of the minimal example
+	target, station := minimalCopy(t)
+	link := filepath.Join(t.TempDir(), "definition")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	h := holder(t, link, &bytes.Buffer{})
+
+	// When the station file in the linked folder is changed and the holder reloads if changed
 	write(t, station, "---\nstarts_on: { label: ready }\nnext: end\n---\nAnswer briefly.\n")
 	h.ReloadIfChanged()
 
@@ -145,6 +166,48 @@ func TestFingerprint_ChangesWhenAFileIsAdded(t *testing.T) {
 	// Then the fingerprint differs
 	if before == after {
 		t.Error("fingerprint unchanged after adding a file")
+	}
+}
+
+func TestFingerprint_ChangesWhenTheLinkPointsToAnotherFolderWithTheSameFiles(t *testing.T) {
+	// Given a link to one of two copies of the minimal example whose files have the same sizes and times
+	first, _ := minimalCopy(t)
+	second, _ := minimalCopy(t)
+	when := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for _, dir := range []string{first, second} {
+		if err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Chtimes(path, when, when)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "definition")
+	if err := os.Symlink(first, link); err != nil {
+		t.Fatal(err)
+	}
+	before, err := definition.Fingerprint(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When the link is made to point to the other copy
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(second, link); err != nil {
+		t.Fatal(err)
+	}
+	after, err := definition.Fingerprint(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the fingerprint differs
+	if before == after {
+		t.Error("fingerprint unchanged after the link points to another folder")
 	}
 }
 

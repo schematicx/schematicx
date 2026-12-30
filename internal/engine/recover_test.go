@@ -20,7 +20,6 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -832,86 +831,5 @@ func TestRecover_LetsARetryGoOnFromTheUnrecordedBranchAfterASecondRestartBeforeA
 	}
 	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("retry run = %+v, want done", d.Run)
-	}
-}
-
-// grantAcrossRestart grants run runID PR #12 with comment_pr at f's gateway until an hour from now, and restarts the
-// gateway over its grants.
-func grantAcrossRestart(t *testing.T, f fixture, runID int64) {
-	t.Helper()
-	grant := factory.RunGrant{
-		RunID: runID, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}, Until: time.Now().Add(time.Hour),
-	}
-	if _, err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
-		t.Fatal(err)
-	}
-	f.gateway.restart(t)
-}
-
-func TestRecover_EndsTheGrantOfARunningRunThatTheGatewayKeptAcrossTheRestart(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1 with a run left running whose grant the restarted gateway kept
-	f := newFixture(t, "")
-	startRunningRun(t, f)
-	runID := detail(t, f.store).Run.ID
-	grantAcrossRestart(t, f, runID)
-
-	// When the engine recovers
-	if err := f.engine.Recover(t.Context()); err != nil {
-		t.Fatalf("Recover: %v", err)
-	}
-
-	// Then the run's key is refused at the gateway
-	err := f.gateway.engineClient().ForRun(runID).
-		CreateComment(t.Context(), "acme/widgets", 12, "late")
-	var refused *gateway.NotGrantedError
-	if !errors.As(err, &refused) {
-		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
-	}
-}
-
-func TestRecover_EndsTheGrantOfARunningSpawnThatTheGatewayKeptAcrossTheRestart(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1 at build waiting on a review left running, whose grant the restarted gateway kept
-	f := newFixture(t, "")
-	withSpawns(t, f)
-	review := spawnerWaitingOn(t, f, true)
-	grantAcrossRestart(t, f, review)
-
-	// When the engine recovers
-	if err := f.engine.Recover(t.Context()); err != nil {
-		t.Fatalf("Recover: %v", err)
-	}
-
-	// Then the review's key is refused at the gateway
-	err := f.gateway.engineClient().ForRun(review).
-		CreateComment(t.Context(), "acme/widgets", 12, "late")
-	var refused *gateway.NotGrantedError
-	if !errors.As(err, &refused) {
-		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
-	}
-}
-
-func TestRecover_EndsAGrantTheGatewayKeptForARunThatIsNoLongerRunning(t *testing.T) {
-	t.Parallel()
-
-	// Given a run that is not running, whose grant the restarted gateway kept as its end could not be kept before
-	f := newFixture(t, "")
-	const ended = 99
-	grantAcrossRestart(t, f, ended)
-
-	// When the engine recovers
-	if err := f.engine.Recover(t.Context()); err != nil {
-		t.Fatalf("Recover: %v", err)
-	}
-
-	// Then the run's key is refused at the gateway
-	err := f.gateway.engineClient().ForRun(ended).
-		CreateComment(t.Context(), "acme/widgets", 12, "late")
-	var refused *gateway.NotGrantedError
-	if !errors.As(err, &refused) {
-		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
 	}
 }

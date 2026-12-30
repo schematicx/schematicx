@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -134,5 +135,49 @@ func TestRunEntries_ReadTheSameAsBeforeTheMove(t *testing.T) {
 		if string(e.Data) != storedEntries[i].data {
 			t.Errorf("%s data = %s, want %s unchanged", e.Kind, e.Data, storedEntries[i].data)
 		}
+	}
+}
+
+func TestWorkItemEntries_ReadsOnlyTheKindAcrossRunsOldestRunFirst(t *testing.T) {
+	// Given G-1 with two runs, each with a message and a subissue entry, the later run's stored first
+	s := openRunStore(t)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	ids := make([]int64, 2)
+	for i := range ids {
+		if err := s.writer.QueryRowContext(t.Context(),
+			"INSERT INTO runs (work_item_id, status, started_at, station, agent_number) "+
+				"VALUES ((SELECT id FROM work_items), 'done', ?, 'Build', ?) RETURNING id",
+			formatTime(at), i+1).Scan(&ids[i]); err != nil {
+			t.Fatalf("insert run: %v", err)
+		}
+	}
+	for _, run := range []int64{ids[1], ids[0]} {
+		for seq, kind := range []string{"message", "subissue"} {
+			data := fmt.Sprintf(`{"action":"planned","number":%d,"title":"Part","at":"2026-01-02T03:04:05Z"}`, run)
+			if _, err := s.writer.ExecContext(t.Context(),
+				"INSERT INTO run_entries (run_id, seq, kind, data, created_at) VALUES (?, ?, ?, ?, ?)",
+				run, seq+1, kind, data, formatTime(at)); err != nil {
+				t.Fatalf("insert entry: %v", err)
+			}
+		}
+	}
+
+	// When reading G-1's subissue entries
+	entries, err := s.WorkItemEntries(t.Context(), "g", 1, factory.KindSubissue)
+	if err != nil {
+		t.Fatalf("work item entries: %v", err)
+	}
+
+	// Then they are the two subissue entries, the earlier run's first
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Kind+" "+string(e.Data))
+	}
+	want := []string{
+		fmt.Sprintf(`subissue {"action":"planned","number":%d,"title":"Part","at":"2026-01-02T03:04:05Z"}`, ids[0]),
+		fmt.Sprintf(`subissue {"action":"planned","number":%d,"title":"Part","at":"2026-01-02T03:04:05Z"}`, ids[1]),
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("entries (-want +got):\n%s", diff)
 	}
 }

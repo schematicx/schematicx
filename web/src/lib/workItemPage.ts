@@ -55,15 +55,17 @@ function openSpawnStations(agents: AgentView[], spawner: AgentView | undefined):
 
 const SUBISSUE_DONE: ReadonlySet<string> = new Set(["merged", "skipped"]);
 
-// The run's sub-issue entries, one row per sub-issue in the order first named, at its latest action.
+// The run's sub-issue entries, one row per sub-issue in the order first named, at its latest action. An issue whose
+// latest action is unlinked is no sub-issue on GitHub, so it is left out.
 function subIssuesOf(repo: string, entries: RunEntryWire[]): SubIssueLink[] {
-  const byNumber = new Map<number, SubIssueLink>();
+  const byNumber = new Map<number, SubIssueLink | null>();
   for (const entry of entries) {
     if (entry.kind !== "subissue") continue;
     const url = `https://github.com/${repo}/issues/${entry.number}`;
-    byNumber.set(entry.number, { number: entry.number, title: entry.title, url, done: SUBISSUE_DONE.has(entry.action) });
+    const link = { number: entry.number, title: entry.title, url, done: SUBISSUE_DONE.has(entry.action) };
+    byNumber.set(entry.number, entry.action === "unlinked" ? null : link);
   }
-  return [...byNumber.values()];
+  return [...byNumber.values()].filter((link) => link !== null);
 }
 
 /** Go's GET /api/work-items/{id} answer, with its factory from GET /api/factories, as the old work item page's work item. */

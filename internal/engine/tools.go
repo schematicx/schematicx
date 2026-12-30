@@ -160,6 +160,8 @@ type ToolSet struct {
 	servers *runServers
 	// clients act on GitHub in the run's name; nil acts with the engine's own.
 	clients *RunClients
+	// read are reviews a pass read already, which judge the approvals on GitHub of their PR; nil reads them.
+	read *passReviews
 }
 
 // RunClients are the GitHub clients a run's tools act with in the run's name, so the gateway refuses what the run's

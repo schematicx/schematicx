@@ -63,7 +63,7 @@ export type ChatEntry =
   /** What happened to a sub-issue: `text` is "Planned #12 Add the label", `label` the clock time it happened. */
   | {
       kind: 'subissue';
-      action: 'planned' | 'started' | 'merged' | 'failed' | 'skipped';
+      action: 'planned' | 'started' | 'merged' | 'failed' | 'skipped' | 'unlinked';
       number: number;
       title: string;
       text: string;

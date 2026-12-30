@@ -85,6 +85,28 @@ func TestCheckWaits_PostsTheReviewRequestOnceTheIntervalHasPassedSinceTheHoldBeg
 	}
 }
 
+func TestCheckWaits_ReadsNoReviewsForAReviewRequestOfAHeldWorkItemEndedWhileItsPRWasRead(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held for a person's approval since now, in a repo asking CodeRabbit again every hour, and G-1 ending
+	// once GitHub answered the first read of PR #5
+	f, gh, clock := heldForReview(t, asksCodeRabbitAgain)
+	var once sync.Once
+	f.engine.Pulls = endsAfterPullRead{Pulls: f.engine.Pulls, end: func() { once.Do(func() { endG1(t, f.store) }) }}
+	before := reviewsReads(gh)
+
+	// When the waits are checked at the hour
+	checkWaitsAt(t, f.engine, clock, now.Add(time.Hour))
+
+	// Then PR #5's reviews were not read and no review request was posted
+	if got := reviewsReads(gh) - before; got != 0 {
+		t.Errorf("reviews reads = %d, want none; requests %v", got, gh.recorded())
+	}
+	if got := gh.commentsPosted(); len(got) != 0 {
+		t.Errorf("comments = %q, want none", got)
+	}
+}
+
 func TestCheckWaits_PostsTheReviewRequestAgainOnlyAfterAnotherInterval(t *testing.T) {
 	t.Parallel()
 
