@@ -80,7 +80,10 @@ func (r *Engine) AgentEnded(runID int64) {
 }
 
 // HoldGrant keeps grant as given to the gateway at the start of its run's turn.
-func (r *Engine) HoldGrant(grant factory.RunGrant) { r.holdGrant(grant) }
+func (r *Engine) HoldGrant(grant factory.RunGrant) { r.holdGrant(grant, "") }
+
+// RunAuthorization is the key for git that run runID's live grant answered.
+func (r *Engine) RunAuthorization(runID int64) string { return r.runAuthorization(runID) }
 
 // Regrant sends run runID's held grant to the gateway again.
 func (r *Engine) Regrant(ctx context.Context, runID int64) error { return r.regrant(runID)(ctx) }

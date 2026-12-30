@@ -208,21 +208,6 @@ func (g *Copies) RunAuthorization(runID int64) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.RunKey(runID)))
 }
 
-// apiKeyLabel sets a run's API key apart from its RunKey, so neither can be made from the other.
-const apiKeyLabel = "api:"
-
-func (g *Copies) runAPIKey(runID int64) string {
-	mac := hmac.New(sha256.New, g.secret)
-	mac.Write([]byte(apiKeyLabel + strconv.FormatInt(runID, 10)))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// RunAPIAuthorization is the value of an Authorization header that lets the engine call the gateway's API in run
-// runID's name, within its grant; git's copies refuse it. It never goes to the run's agent.
-func (g *Copies) RunAPIAuthorization(runID int64) string {
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.runAPIKey(runID)))
-}
-
 // runnerUser is the user name of RunnerAuthorization, which no run's id can be.
 const runnerUser = "runner"
 

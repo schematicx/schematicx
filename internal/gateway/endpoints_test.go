@@ -76,25 +76,25 @@ func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	grantRun(t, s.Copies(), 1)
-	keys := map[string]string{
-		"engine": gateway.EngineAuthorization(s),
-		"run":    s.Copies().RunAPIAuthorization(1),
-		"git":    s.Copies().RunAuthorization(1),
-		"runner": s.Copies().RunnerAuthorization(),
+	keys := map[string]http.Header{
+		"engine": {"Authorization": {gateway.EngineAuthorization(s)}},
+		"run":    {"Authorization": {gateway.EngineAuthorization(s)}, gateway.RunHeader: {"1"}},
+		"git":    {"Authorization": {s.Copies().RunAuthorization(1)}},
+		"runner": {"Authorization": {s.Copies().RunnerAuthorization()}},
 	}
 
 	for _, e := range gateway.Endpoints() {
-		refused := map[string]string{"no key": "", "a wrong key": wrongKeyFor(e)}
+		refused := map[string]http.Header{"no key": {}, "a wrong key": {"Authorization": {wrongKeyFor(e)}}}
 		for _, kind := range []string{"engine", "run", "git", "runner"} {
 			if !lets(e, kind) {
 				refused["the key of the "+kind] = keys[kind]
 			}
 		}
-		for name, authorization := range refused {
+		for name, header := range refused {
 			// When the endpoint is called with it
 			req := requestTo(t, e)
-			if authorization != "" {
-				req.Header.Set("Authorization", authorization)
+			for k, v := range header {
+				req.Header[k] = v
 			}
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, req)

@@ -104,24 +104,27 @@ func (g *testGateway) Push(ctx context.Context, repo string, runID int64, ref, b
 	return g.copies().Push(ctx, repo, runID, ref, branch, commit)
 }
 
-func (g *testGateway) DefaultBranch(ctx context.Context, repo string) (string, error) {
+func (g *testGateway) OriginDefaultBranch(ctx context.Context, repo string) (string, error) {
 	return g.copies().DefaultBranch(ctx, repo)
 }
 
+// RunAuthorization is the Authorization header for git that a grant of run runID answers.
 func (g *testGateway) RunAuthorization(runID int64) string { return g.copies().RunAuthorization(runID) }
-
-func (g *testGateway) RunAPIAuthorization(runID int64) string {
-	return g.copies().RunAPIAuthorization(runID)
-}
 
 func (g *testGateway) RunnerAuthorization() string { return g.copies().RunnerAuthorization() }
 
-func (g *testGateway) GrantRun(ctx context.Context, grant factory.RunGrant) error {
-	return g.copies().GrantRun(ctx, grant)
+func (g *testGateway) GrantRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if err := g.copies().GrantRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return g.RunAuthorization(grant.RunID), nil
 }
 
-func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) error {
-	return g.copies().RenewRun(ctx, grant)
+func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if err := g.copies().RenewRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return g.RunAuthorization(grant.RunID), nil
 }
 
 func (g *testGateway) EndRun(ctx context.Context, runID int64) error {

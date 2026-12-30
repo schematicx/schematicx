@@ -842,7 +842,7 @@ func grantAcrossRestart(t *testing.T, f fixture, runID int64) {
 	grant := factory.RunGrant{
 		RunID: runID, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}, Until: time.Now().Add(time.Hour),
 	}
-	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+	if _, err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}
 	f.gateway.restart(t)
@@ -863,7 +863,7 @@ func TestRecover_EndsTheGrantOfARunningRunThatTheGatewayKeptAcrossTheRestart(t *
 	}
 
 	// Then the run's key is refused at the gateway
-	err := f.gateway.engineClient().ForRun(runID, f.gateway.RunAPIAuthorization(runID)).
+	err := f.gateway.engineClient().ForRun(runID).
 		CreateComment(t.Context(), "acme/widgets", 12, "late")
 	var refused *gateway.NotGrantedError
 	if !errors.As(err, &refused) {
@@ -886,7 +886,7 @@ func TestRecover_EndsTheGrantOfARunningSpawnThatTheGatewayKeptAcrossTheRestart(t
 	}
 
 	// Then the review's key is refused at the gateway
-	err := f.gateway.engineClient().ForRun(review, f.gateway.RunAPIAuthorization(review)).
+	err := f.gateway.engineClient().ForRun(review).
 		CreateComment(t.Context(), "acme/widgets", 12, "late")
 	var refused *gateway.NotGrantedError
 	if !errors.As(err, &refused) {
@@ -908,7 +908,7 @@ func TestRecover_EndsAGrantTheGatewayKeptForARunThatIsNoLongerRunning(t *testing
 	}
 
 	// Then the run's key is refused at the gateway
-	err := f.gateway.engineClient().ForRun(ended, f.gateway.RunAPIAuthorization(ended)).
+	err := f.gateway.engineClient().ForRun(ended).
 		CreateComment(t.Context(), "acme/widgets", 12, "late")
 	var refused *gateway.NotGrantedError
 	if !errors.As(err, &refused) {

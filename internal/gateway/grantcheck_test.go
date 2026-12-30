@@ -83,14 +83,14 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 // client.
 func (g granted) grant(t *testing.T, identity string, tools ...string) *gateway.Client {
 	t.Helper()
-	err := g.engine.GrantRun(t.Context(), factory.RunGrant{
+	_, err := g.engine.GrantRun(t.Context(), factory.RunGrant{
 		RunID: grantedRun, Repo: widgets, Branch: grantedBranch, PR: grantedPR, Issue: grantedIssue, Tools: tools,
 		Identity: identity,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return g.engine.ForRun(grantedRun, g.server.Copies().RunAPIAuthorization(grantedRun))
+	return g.engine.ForRun(grantedRun)
 }
 
 // wantRefused fails t unless err is the gateway's refusal of grantedRun naming missing and GitHub got nothing.
@@ -232,12 +232,12 @@ func TestGateway_LetsARunCommentOnThePRItOpenedFromItsBranch(t *testing.T) {
 
 	// Given a run granted no PR, with the open_pr and comment tools, that opened PR #12 from its branch
 	g := grantedGateway(t, io.Discard)
-	if err := g.engine.GrantRun(t.Context(), factory.RunGrant{
+	if _, err := g.engine.GrantRun(t.Context(), factory.RunGrant{
 		RunID: grantedRun, Repo: widgets, Branch: grantedBranch, Tools: []string{"open_pr", "comment_pr"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	run := g.engine.ForRun(grantedRun, g.server.Copies().RunAPIAuthorization(grantedRun))
+	run := g.engine.ForRun(grantedRun)
 	if _, err := run.OpenPullRequest(t.Context(), widgets, "Add login", grantedBranch, "main", "Body"); err != nil {
 		t.Fatal(err)
 	}
@@ -424,42 +424,5 @@ func TestGateway_LetsARunCreateASubIssueBlockedByAListedOne(t *testing.T) {
 	if blockErr != nil || addErr != nil || g.calls.Load() != 2 {
 		t.Errorf("AddBlockedBy = %v, AddSubIssue = %v with %d requests to GitHub, want nil, nil and 2", blockErr,
 			addErr, g.calls.Load())
-	}
-}
-
-func TestClient_SendsNothingForARunWithoutItsOwnKey(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name          string
-		authorization func(*gateway.Copies) string
-	}{
-		{"with no key", func(*gateway.Copies) string { return "" }},
-		{"with another run's key", func(c *gateway.Copies) string { return c.RunAPIAuthorization(grantedRun + 1) }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			// Given a gateway with two runs granted PR #5 with the comment tool, and the engine's client of run 7
-			// made with tc's key
-			g := grantedGateway(t, io.Discard)
-			for _, id := range []int64{grantedRun, grantedRun + 1} {
-				grant := factory.RunGrant{RunID: id, Repo: widgets, PR: grantedPR, Tools: []string{"comment_pr"}}
-				if err := g.engine.GrantRun(t.Context(), grant); err != nil {
-					t.Fatal(err)
-				}
-			}
-			run := g.engine.ForRun(grantedRun, tc.authorization(g.server.Copies()))
-
-			// When run 7's client comments on PR #5
-			err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
-
-			// Then it sends nothing and says it holds no key of run 7
-			var noKey *gateway.RunKeyError
-			if !errors.As(err, &noKey) || noKey.Run != grantedRun {
-				t.Errorf("err = %v, want a *gateway.RunKeyError of run %d", err, grantedRun)
-			}
-			if n := g.calls.Load(); n != 0 {
-				t.Errorf("the stand-in GitHub got %d requests, want none", n)
-			}
-		})
 	}
 }

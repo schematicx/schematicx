@@ -124,7 +124,7 @@ func newRouterRunning(t *testing.T, listen string, workItems httpapi.WorkItems, 
 		t.Fatal(err)
 	}
 	eng := &engine.Engine{
-		Store: s, Remote: gw, Logger: logger, Now: c.now,
+		Store: s, Remote: copiesRemote{gw}, Logger: logger, Now: c.now,
 		Events: events, Listen: listen,
 	}
 	works.Store(eng, work)
@@ -136,6 +136,37 @@ func newRouterRunning(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	}
 	return fixture{handler: h, listen: listen, store: s, clock: c, events: events, engine: eng}
 }
+
+// copiesRemote is the engine's Remote over the gateway's copies in this process, as the gateway carries out its jobs.
+type copiesRemote struct{ copies *gateway.Copies }
+
+func (c copiesRemote) Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error {
+	return c.copies.Push(ctx, repo, runID, ref, branch, commit)
+}
+
+func (c copiesRemote) OriginDefaultBranch(ctx context.Context, repo string) (string, error) {
+	return c.copies.DefaultBranch(ctx, repo)
+}
+
+func (c copiesRemote) GrantRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if err := c.copies.GrantRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return c.copies.RunAuthorization(grant.RunID), nil
+}
+
+func (c copiesRemote) RenewRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if err := c.copies.RenewRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return c.copies.RunAuthorization(grant.RunID), nil
+}
+
+func (c copiesRemote) EndRun(ctx context.Context, runID int64) error {
+	return c.copies.EndRun(ctx, runID)
+}
+
+func (c copiesRemote) EndAllRuns(ctx context.Context) error { return c.copies.EndAllRuns(ctx) }
 
 // newServer serves the real router, built for the server's own address, through newRouter.
 func newServer(t *testing.T) fixture {
