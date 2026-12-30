@@ -848,7 +848,7 @@ type meetingConnector struct {
 	met   chan struct{}
 }
 
-func (c *meetingConnector) Connect(ctx context.Context, servers []mcpclient.Server) (engine.ToolClient, error) {
+func (c *meetingConnector) Connect(ctx context.Context, runID int64, servers []mcpclient.Server) (engine.ToolClient, error) {
 	c.mu.Lock()
 	c.asked++
 	if c.asked == 2 {
@@ -860,7 +860,7 @@ func (c *meetingConnector) Connect(ctx context.Context, servers []mcpclient.Serv
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	return c.next.Connect(ctx, servers)
+	return c.next.Connect(ctx, runID, servers)
 }
 
 func TestCheckWaits_HoldsTheWorkItemForOneSignInAtATimeWhenTwoAgentsNeedDifferentServers(t *testing.T) {
