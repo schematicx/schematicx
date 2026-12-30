@@ -313,6 +313,8 @@ func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (fa
 func (fakeTickets) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 func (fakeTickets) Blockers(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
+func (fakeTickets) LinkSubTask(context.Context, string, string) error { return nil }
+
 func (fakeTickets) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
 func (fakeTickets) List(context.Context, string, ticket.ListQuery) ([]factory.Ticket, error) {

@@ -135,7 +135,7 @@ export type RunEntryWire =
   /** The full text the agent posted as a comment on the work item's PR `pr`, and when. */
   | { kind: "comment"; pr: number; text: string; at: string };
 
-type SubissueActionWire = "planned" | "started" | "merged" | "failed" | "skipped";
+type SubissueActionWire = "planned" | "started" | "merged" | "failed" | "skipped" | "unlinked";
 
 /** The run of a work item's current station; times are UTC RFC 3339. */
 export interface RunWire {

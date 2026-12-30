@@ -157,6 +157,23 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 	return tk, blockerErr
 }
 
+// LinkSubTask adds the issue with key (owner/repo#20) as a sub-issue of the issue with parentKey (owner/repo#12).
+func (tr IssueTracker) LinkSubTask(ctx context.Context, parentKey, key string) error {
+	repo, parent, err := splitKey(parentKey)
+	if err != nil {
+		return err
+	}
+	childRepo, number, err := splitKey(key)
+	if err != nil {
+		return err
+	}
+	child, err := tr.Client.Issue(ctx, childRepo, number)
+	if err != nil {
+		return err
+	}
+	return tr.Client.AddSubIssue(ctx, repo, parent, child.ID)
+}
+
 // subIssueIDs is GitHub's id of each of keys, in order, each a sub-issue of issue parent of repo.
 func (tr IssueTracker) subIssueIDs(ctx context.Context, repo string, parent int, keys []string) ([]int64, error) {
 	if len(keys) == 0 {
