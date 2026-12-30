@@ -694,21 +694,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	runnerKey := rand.Text()
 	gatewayJobsKey := rand.Text()
-	mux := http.NewServeMux()
-	mux.Handle(runner.ProtocolPath, httpapi.NewRunner(engine, runnerKey, logger))
-	mux.Handle(gatewayjobs.ProtocolPath, gatewayjobs.NewHandler(board, gatewayJobsKey, logger))
+	rest := http.NewServeMux()
+	rest.Handle(runner.ProtocolPath, httpapi.NewRunner(engine, runnerKey, logger))
 	recovered := make(chan struct{})
-	mux.Handle("/", afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
+	rest.Handle("/", afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
 		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine)))
 	unused := newConns{conns: map[net.Conn]struct{}{}}
-	server := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
-		// Requests end with ctx, so open event streams do not hold Shutdown until its timeout.
-		BaseContext: func(net.Listener) context.Context { return ctx },
-		ConnState:   unused.track,
-	}
+	server := engineServer(ctx, gatewayjobs.NewHandler(board, gatewayJobsKey, logger), rest, logger)
+	server.ConnState = unused.track
 	// The runner's client may leave a connection that sent nothing, which Shutdown would wait 5 seconds on.
 	server.RegisterOnShutdown(unused.closeAll)
 	served := make(chan error, 1)
@@ -880,4 +873,29 @@ func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.L
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
+}
+
+// engineServer serves gatewayJobs under gatewayjobs.ProtocolPath and rest under every other path. rest's requests end
+// with ctx, so open event streams do not hold Shutdown until its timeout. The gateway's requests do not: it still
+// carries out the engine's last calls after ctx ends, and a held request answered at once would be sent again at once.
+func engineServer(ctx context.Context, gatewayJobs, rest http.Handler, logger *slog.Logger) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle(gatewayjobs.ProtocolPath, gatewayJobs)
+	mux.Handle("/", endingWith(ctx, rest))
+	return &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+	}
+}
+
+// endingWith serves h with a request context that also ends when ctx does.
+func endingWith(ctx context.Context, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCtx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(ctx, cancel)()
+		h.ServeHTTP(w, r.WithContext(reqCtx)) //nolint:contextcheck // reqCtx is r.Context() that also ends with ctx
+	})
 }

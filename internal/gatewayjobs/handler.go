@@ -92,8 +92,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // take holds a take for up to HoldFor and answers the job the board gives, or 204 when none came. The hold does not end
-// with the request's context, which also ends when the server's own does: a take answered at once then would be sent
-// again at once, over and over, while the engine still waits for its last calls. Board.Close ends it.
+// with the request's context, so a server that ends its requests' contexts at shutdown cannot answer takes at once,
+// over and over, while the engine still waits for its last calls. Board.Close ends it.
 func (h *Handler) take(w http.ResponseWriter, r *http.Request) {
 	var body TakeBody
 	if !decode(w, r, maxTakeBody, &body) {
