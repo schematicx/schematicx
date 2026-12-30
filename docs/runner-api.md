@@ -126,6 +126,9 @@ A refused body touches only its own call: nothing in the engine changes, and oth
 
 Every refusal but 426 has the body `{"error": "..."}`.
 
+While the engine recovers at its start (`Engine.Recover`), every call waits, so a call on a job a runner took before
+the restart is not refused before the job is restored. A call whose context ends first is answered 503.
+
 ## The client's retries
 
 `runner.Client` sends a call again after a transient failure, waiting longer each time. Transient failures are a

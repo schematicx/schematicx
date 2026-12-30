@@ -1147,6 +1147,12 @@ with `RunnerLostReason`, `its runner did not come back within 10 minutes of the 
 its worktree is stored as a clean-up; the run can be retried as any failed run. While a run goes on so, the restart
 does not remove every run's temporary folder, only those of the runs it failed.
 
+This holds for the runs of a separate `schematicx runner start`, across a restart of `schematicx engine start`. The
+runner `schematicx start` runs in its own process stops with it, so its runs still end with it: the restarted
+`schematicx start` fails each of them at once with `RestartReason`, without waiting for a runner that is gone
+(`Engine.ProcessHolder`). Only a run whose engine ends without stopping it, as a killed or crashed process, goes on: a
+stopped engine first stops its runs' turns, which ends their jobs.
+
 The restart fails every other run it finds running, one whose job no runner took or whose job had ended, with
 `RestartReason`, `stopped by a restart`, so each of those turns ends unfinished and has to be retried. A run's
 finish result, question or wait for its spawns is not kept across a restart, nor does a runner keep its reports while

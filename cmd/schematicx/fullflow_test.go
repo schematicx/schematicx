@@ -15,13 +15,14 @@ import (
 // mergingGitHub is a fake GitHub for acme/widgets, whose default branch main has a .factory/repo.yaml letting the
 // factory merge without review. It lists issue 7, labelled factory:minimal and ready, with no sub-issues, takes any
 // change of its labels and its closing, opens PR #5 from the branch a
-// POST names, at the commit origin has for it, with no checks, reviews or threads, and merges PR #5 on a PUT of its
-// merge, recording each. Any other request is answered 404 and recorded as unknown.
+// POST names, at the commit origin has for it, with no checks, reviews or threads, counting each opening, and merges
+// PR #5 on a PUT of its merge, recording each. Any other request is answered 404 and recorded as unknown.
 type mergingGitHub struct {
 	// origin is the bare repository the gateway pushes the work item's branch to.
 	origin  string
 	mu      sync.Mutex
 	pull    map[string]any
+	opened  int
 	merges  []map[string]string
 	unknown []string
 }
@@ -60,6 +61,7 @@ func (g *mergingGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		head := g.originCommit(r.Context(), body.Head)
+		g.opened++
 		g.pull = map[string]any{
 			"number": 5, "html_url": "https://github.com/acme/widgets/pull/5", "state": "open", "title": body.Title,
 			"head": map[string]any{"sha": head, "ref": body.Head}, "base": map[string]any{"sha": g.originCommit(r.Context(), "main")},
@@ -118,6 +120,13 @@ func (g *mergingGitHub) recorded() (merges []map[string]string, unknown []string
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]map[string]string(nil), g.merges...), append([]string(nil), g.unknown...)
+}
+
+// openedPulls is how many times PR #5 was opened.
+func (g *mergingGitHub) openedPulls() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.opened
 }
 
 // headCommit is the head commit of PR #5, "" while it is not open.

@@ -308,6 +308,27 @@ func TestRecover_FailsARunWithTheRestartReasonWhenItsJobIsNotLive(t *testing.T) 
 	}
 }
 
+func TestRecover_FailsARunWithTheRestartReasonAtOnceWhenTheProcessesOwnRunnerHeldItsJob(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run whose job remoteHolder took before the restart, and an engine whose own runner is remoteHolder
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+	eng := engineAfterRestart(t, f)
+	eng.ProcessHolder = remoteHolder
+
+	// When the restarted engine recovers
+	if err := eng.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the run is failed with RestartReason without waiting for its runner
+	d := detail(t, f.store)
+	if d.Run.ID != left.runID || d.Run.Status != factory.RunFailed || d.Run.FailureReason != engine.RestartReason {
+		t.Errorf("run = %+v, want run %d failed with %q", d.Run, left.runID, engine.RestartReason)
+	}
+}
+
 func TestRecover_KeepsAndRenewsTheGrantOfARunItGoesOnWithAndEndsTheOthers(t *testing.T) {
 	t.Parallel()
 
