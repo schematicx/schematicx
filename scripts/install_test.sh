@@ -141,16 +141,17 @@ new_case() {
 # run_install <env assignment>...: runs install.sh under $shell from $work, in an environment of only what is given
 # here and in the arguments; reads the first $feed lines of the script from stdin when feed is set. Sets rc and out.
 feed=
+# SHELL is empty unless a case sets it: bash fills in an unset one from the user's account, which differs by machine.
 run_install() {
   if [ -n "$feed" ]; then
     out=$(cd "$work" && head -n "$feed" "$script" | env -i PATH="$bin" HOME="$home" TMPDIR="$tmpdir" LC_ALL=C \
       NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-      SCHEMATICX_RELEASES_URL="$base" SCHEMATICX_INSTALL_DIR="$inst" FAKE_OS=Linux FAKE_ARCH=aarch64 "$@" \
+      SCHEMATICX_RELEASES_URL="$base" SCHEMATICX_INSTALL_DIR="$inst" FAKE_OS=Linux FAKE_ARCH=aarch64 SHELL= "$@" \
       $shell 2>&1)
   else
     out=$(cd "$work" && env -i PATH="$bin" HOME="$home" TMPDIR="$tmpdir" LC_ALL=C \
       NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
-      SCHEMATICX_RELEASES_URL="$base" SCHEMATICX_INSTALL_DIR="$inst" FAKE_OS=Linux FAKE_ARCH=aarch64 "$@" \
+      SCHEMATICX_RELEASES_URL="$base" SCHEMATICX_INSTALL_DIR="$inst" FAKE_OS=Linux FAKE_ARCH=aarch64 SHELL= "$@" \
       $shell "$script" 2>&1)
   fi
   rc=$?
