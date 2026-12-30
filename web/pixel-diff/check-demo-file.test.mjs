@@ -99,15 +99,15 @@ describe("the demo file check on a page", { skip: reason ? `check-demo-file brow
     const file = path.join(dir, `${name}.html`);
     const list = `<ul aria-label="States"><li><a href="${href}">${state}</a></li></ul>`;
     const shown = "<script>document.documentElement.dataset.shown = location.hash;</script>";
-    writeFileSync(file, `<!doctype html><html lang="en"><head><title>Probe</title>${shown}</head><body><div id="root"><p>Probe</p>${list}</div>${body}</body></html>`);
+    writeFileSync(file, `<!doctype html><html lang="en"><head><title>Probe</title>${shown}</head><body><div id="root"><p data-testid="probe">Probe</p>${list}</div>${body}</body></html>`);
     return file;
   };
-  const stateSet = (name, steps) => {
+  const stateSet = (name, steps, expect = "probe") => {
     const file = path.join(dir, `${name}.mjs`);
     writeFileSync(
       file,
       `export const targets = { missing: (page) => page.getByTestId("never-shown") };
-export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: "[data-testid=probe]", steps: ${JSON.stringify(steps)} }];`,
+export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: ${JSON.stringify(expect)}, steps: ${JSON.stringify(steps)} }];`,
     );
     return file;
   };
@@ -139,7 +139,7 @@ export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: "[data
     assert.equal(result.code, 1);
     assert.deepEqual(
       result.failures,
-      ["dark", "light"].map((theme) => `FAIL ${theme} online-state requested https://example.com/probe.png, which is not a file: or data: URL`),
+      ["dark", "light"].map((theme) => `FAIL ${theme} online-state requested https://example.com/probe.png, which is neither the file nor a data: URL`),
     );
   });
 
@@ -186,6 +186,38 @@ export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: "[data
     assert.deepEqual(
       result.failures.map((line) => line.split(" ").slice(0, 4).join(" ")),
       ["FAIL dark unreachable-state locator.waitFor:", "FAIL light unreachable-state locator.waitFor:"],
+    );
+  });
+
+  test("Given a page on disk that loads a file beside it When checking it Then it fails with that file's URL", async () => {
+    // Given a page whose picture is a file next to it, which is lost when the page is sent alone
+    const file = page("sibling", '<img src="sibling.png" alt="">', "sibling-state");
+    writeFileSync(path.join(dir, "sibling.png"), "");
+
+    // When
+    const result = await checkPage(file, stateSet("sibling-state", []));
+
+    // Then
+    const sibling = pathToFileURL(path.join(dir, "sibling.png")).href;
+    assert.equal(result.code, 1);
+    assert.deepEqual(
+      result.failures,
+      ["dark", "light"].map((theme) => `FAIL ${theme} sibling-state requested ${sibling}, which is neither the file nor a data: URL`),
+    );
+  });
+
+  test("Given a state whose steps all play but whose screen never shows When checking it Then it fails naming the screen", async () => {
+    // Given a state with no steps that expects a test id the page never shows
+    const file = page("elsewhere", "", "elsewhere-state");
+
+    // When
+    const result = await checkPage(file, stateSet("elsewhere-state", [], "never-shown"));
+
+    // Then
+    assert.equal(result.code, 1);
+    assert.deepEqual(
+      result.failures.map((line) => line.split(":")[0]),
+      ["FAIL dark elsewhere-state its steps never showed never-shown", "FAIL light elsewhere-state its steps never showed never-shown"],
     );
   });
 });

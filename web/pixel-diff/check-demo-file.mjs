@@ -1,6 +1,7 @@
 // Builds the demo page into one file (npm run build:demo in web/) and opens it over file:// in every state of
 // states/app.mjs, in dark and in light, each from its link on the page's list of states (#states). A state fails on a
-// request whose URL is not file: or data: (each is blocked), on a page error or on a step that cannot be played.
+// request for anything but the file itself or a data: URL (each is blocked), on a page error, on a step that cannot be played or when
+// the state's `expect` test id is not shown after its steps.
 // Without Chromium it fails, unless PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only, never CI or the factory)
 // lets it skip loudly.
 // Usage: node check-demo-file.mjs [--file <path>] [--only <state,...>] [--workers <n>]
@@ -18,20 +19,21 @@ const DEMO_DIR = path.join(web, "dist-demo");
 const DEMO_FILE = path.join(DEMO_DIR, "fixtures.html");
 const THEMES = ["dark", "light"];
 
-const isLocal = (url) => url.startsWith("file:") || url.startsWith("data:");
+const withoutQuery = (url) => url.split(/[?#]/)[0];
 const firstLine = (error) => String(error?.message ?? error).split("\n")[0];
 
-// Wraps `browser` so that each new context blocks and records every request that is not file: or data:, and records
-// every uncaught page error, from before its first page opens.
-function guardedBrowser(browser, seen) {
+// Wraps `browser` so that each new context blocks and records every request for anything but the file at `url` or a
+// data: URL, and records every uncaught page error, from before its first page opens.
+function guardedBrowser(browser, url, seen) {
+  const isOwn = (request) => request.startsWith("data:") || withoutQuery(request) === withoutQuery(url);
   return {
     newContext: async (options) => {
       const context = await browser.newContext(options);
       context.on("weberror", (webError) => seen.errors.push(firstLine(webError.error())));
       await context.route("**/*", (route) => {
-        const url = route.request().url();
-        if (isLocal(url)) return route.continue();
-        seen.requests.push(url);
+        const request = route.request().url();
+        if (isOwn(request)) return route.continue();
+        seen.requests.push(request);
         return route.abort("blockedbyclient");
       });
       return context;
@@ -44,7 +46,7 @@ async function stateProblem(browser, url, state, theme, targets) {
   const seen = { requests: [], errors: [] };
   let opened;
   try {
-    opened = await openStatePage(guardedBrowser(browser, seen), url, {
+    opened = await openStatePage(guardedBrowser(browser, url, seen), url, {
       theme,
       scene: state.scene,
       world: "old",
@@ -64,13 +66,16 @@ async function stateProblem(browser, url, state, theme, targets) {
     await waitForShown();
     await playSteps(start.steps, (name, arg) => targets[name](page, "live", arg), gotoHash, waitForShown);
     await page.clock.runFor(state.settle ?? SETTLE);
+    await page.getByTestId(state.expect).first().waitFor({ state: "visible", timeout: STEP_WAIT_MS }).catch((error) => {
+      throw new Error(`its steps never showed ${state.expect}: ${firstLine(error)}`, { cause: error });
+    });
   } catch (error) {
     seen.steps = firstLine(error);
   } finally {
     await opened?.context.close();
   }
   const [request] = seen.requests;
-  if (request !== undefined) return `requested ${request}, which is not a file: or data: URL`;
+  if (request !== undefined) return `requested ${request}, which is neither the file nor a data: URL`;
   const [error] = seen.errors;
   if (error !== undefined) return `the page threw: ${error}`;
   return seen.steps;

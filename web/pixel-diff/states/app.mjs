@@ -157,7 +157,7 @@ const spawnerState = (name, scene) => ({
   name,
   scene: [scene],
   route: "#ticket/12",
-  expect: "status-card",
+  expect: "page-ticket",
   steps: [{ click: "issuesButton" }, runPill, { click: "issuesRow", arg: "12" }],
 });
 
@@ -322,9 +322,9 @@ const states = [
   // ref-0039: a title too long for two lines is cut at the second with …; the full title is its tooltip.
   { name: "ticket-51-long-title-cut", route: "#work-item/B-4", expect: "page-ticket", steps: [{ goto: "#work-item/B-51" }] },
   // ref-0032: one Timeline row per agent, Review (1) and Review (2) around a Fix.
-  { name: "ticket-118-agents", scene: ["agents"], route: "#ticket/118", expect: "ticket-timeline", steps: [{ goto: "#work-item/118" }] },
+  { name: "ticket-118-agents", scene: ["agents"], route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   // ref-0032: the banner names the running agent, Review (2), not the station alone.
-  { name: "ticket-118-agents-banner", scene: ["agents"], route: "#ticket/118", expect: "status-card", steps: [{ goto: "#work-item/118" }] },
+  { name: "ticket-118-agents-banner", scene: ["agents"], route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   // ref-0032: an agent's own page, opening with the handoff from the agent before; Review twice, so each links the other.
   {
     name: "ticket-118-agent-review-2",

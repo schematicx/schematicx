@@ -55,8 +55,8 @@ state opens from disk with no page error and no request to the network.
 
 ## Hand it over
 
-As a branch, or as `git diff main -- web/` with the built `web/dist-demo/fixtures.html` beside it (`dist-demo/` is not
-committed). Say which states show the screen, and list what fails (below).
+As a branch, or as `git add -N web/ && git diff main -- web/` from the repository's root, with the built
+`web/dist-demo/fixtures.html` beside it (`dist-demo/` is not committed). `git add -N` puts new files in the diff. Say which states show the screen, and list what fails (below).
 
 ## What must pass, what may fail
 

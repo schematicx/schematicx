@@ -19,6 +19,22 @@ test("Given the pixel-diff states When the list is drawn Then each state has a l
   expect(named.filter((name) => !linked.has(name))).toEqual([]);
 });
 
+test("Given the pixel-diff states When the list is drawn Then each state's link asks for its own scenes in the old world", () => {
+  // Given every state of states/app.mjs, with the scenes it names
+  const wanted = states.map((state) => ({ name: state.name, scene: state.scene?.join(",") ?? null, world: "old" }));
+
+  // When the list is drawn
+  render(<StateIndex />);
+
+  // Then each state's link has the same scenes and the old world in its query
+  const links = within(screen.getByRole("list", { name: "States" })).getAllByRole("link");
+  const linked = links.map((link) => {
+    const query = new URLSearchParams(link.getAttribute("href")!.split("#")[0]);
+    return { name: link.textContent, scene: query.get("scene"), world: query.get("world") };
+  });
+  expect(linked).toEqual(wanted);
+});
+
 test("Given a state reached by a goto When the list is drawn Then its link opens the goto's page in the old world", () => {
   // Given ticket-118, reached by going to #work-item/118, which its descriptive route #ticket/118 is not
   // When the list is drawn

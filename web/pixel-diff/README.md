@@ -14,7 +14,8 @@ the fixture world), then reach the state through its `steps`:
 
 A target is a name in `targets`, a function of the page that returns its locator. Both pages are fixture pages of the
 same shape, so one selector serves both. `clock` fixes the page's time, `exempt` names targets left out of the
-compare, and `route` and `expect` name the state's screen for people; the compare does not use them.
+compare, and `route` names the state's screen for people. `expect` is the test id of the client's page or part the
+state shows; the compare does not use either, and `check-demo-file.mjs` waits for `expect` after the steps.
 
 The demo page lists every scene and every state of `states/app.mjs` at `fixtures.html#states`. A scene's link opens a
 page it changes; a state's link opens its scenes in the old world (`world=old`, as the checks open it) at its last
