@@ -1,0 +1,319 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// CheckFailure is a failed check on a commit with what GitHub tells of why it failed.
+type CheckFailure struct {
+	Name string
+	// URL is the check's page on GitHub, "" when it names none.
+	URL string
+	// Step is the first failed step of a GitHub Actions job, "" when there is none or it is unknown.
+	Step string
+	// Log is the part of a GitHub Actions job's log around its first error, "" when it has no log or it was not read.
+	Log string
+	// CutBefore and CutAfter are how many lines of the log were left out before and after Log.
+	CutBefore int
+	CutAfter  int
+	// Summary is a check run's output title and summary, or a commit status's description, cut to MaxExcerptChars.
+	Summary string
+	// LogUnreadable says why a GitHub Actions job's log could not be read, "" when it was or the check has none.
+	LogUnreadable string
+}
+
+// PermissionError is GitHub refusing a read with a 403 that is not a rate limit: the token lacks Permission.
+type PermissionError struct {
+	Permission string
+	Err        error
+}
+
+func (e *PermissionError) Error() string {
+	return fmt.Sprintf("the token needs the %s permission: %v", e.Permission, e.Err)
+}
+
+func (e *PermissionError) Unwrap() error { return e.Err }
+
+// NeedsPermission answers err as a *PermissionError naming permission when it is GitHub's 403 that is not a rate
+// limit, and err itself otherwise.
+func NeedsPermission(err error, permission string) error {
+	var limited *RateLimitError
+	var status *StatusError
+	if err == nil || errors.As(err, &limited) || !errors.As(err, &status) || status.Code != http.StatusForbidden {
+		return err
+	}
+	return &PermissionError{Permission: permission, Err: err}
+}
+
+// The permissions FailedChecks needs, as a fine-grained token or GitHub App names them.
+const (
+	PermissionChecks         = "Checks: read"
+	PermissionCommitStatuses = "Commit statuses: read"
+	PermissionActions        = "Actions: read"
+)
+
+// MaxExcerptLines and MaxExcerptChars cap what FailedChecks keeps of each check's log or summary.
+const (
+	MaxExcerptLines = 200
+	MaxExcerptChars = 16000
+	// linesBeforeError is how many lines before a log's first error its excerpt keeps.
+	linesBeforeError = 5
+)
+
+type failedRunsWire struct {
+	CheckRuns []struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		HeadSHA    string `json:"head_sha"`
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+		DetailsURL string `json:"details_url"`
+		App        struct {
+			Slug string `json:"slug"`
+		} `json:"app"`
+		Output struct {
+			Title   string `json:"title"`
+			Summary string `json:"summary"`
+		} `json:"output"`
+	} `json:"check_runs"`
+}
+
+type failedStatusesWire struct {
+	Statuses []struct {
+		Context     string `json:"context"`
+		State       string `json:"state"`
+		Description string `json:"description"`
+		TargetURL   string `json:"target_url"`
+	} `json:"statuses"`
+}
+
+type jobWire struct {
+	Steps []struct {
+		Name       string `json:"name"`
+		Conclusion string `json:"conclusion"`
+	} `json:"steps"`
+}
+
+// FailedChecks returns the failed check runs of commit sha in repo (owner/repo) and then its failed commit statuses,
+// following GitHub's pages. A run of another commit is left out. A GitHub Actions run carries its failed step and an
+// excerpt of its log, any other its output. A job or log GitHub refuses is a check whose LogUnreadable says why; a
+// 403 on the list of runs or statuses is a *PermissionError.
+func (c *Client) FailedChecks(ctx context.Context, repo, sha string) ([]CheckFailure, error) {
+	var failures []CheckFailure
+	next := c.base() + "/repos/" + repo + "/commits/" + sha + "/check-runs?per_page=100"
+	for next != "" {
+		var page failedRunsWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("read check runs of %s in %s: %w", sha, repo, NeedsPermission(err, PermissionChecks))
+		}
+		for _, run := range page.CheckRuns {
+			if run.Status != "completed" || passedConclusions[run.Conclusion] || run.HeadSHA != sha {
+				continue
+			}
+			failure := CheckFailure{
+				Name: run.Name, URL: run.DetailsURL, Summary: cutChars(joinNonEmpty(run.Output.Title, run.Output.Summary)),
+			}
+			if run.App.Slug == "github-actions" {
+				if err := c.readJob(ctx, repo, run.ID, &failure); err != nil {
+					return nil, fmt.Errorf("read job of check %s of %s in %s: %w", run.Name, sha, repo, err)
+				}
+			}
+			failures = append(failures, failure)
+		}
+		next = nextLink(link)
+	}
+	next = c.base() + "/repos/" + repo + "/commits/" + sha + "/status?per_page=100"
+	for next != "" {
+		var page failedStatusesWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("read commit statuses of %s in %s: %w", sha, repo,
+				NeedsPermission(err, PermissionCommitStatuses))
+		}
+		for _, status := range page.Statuses {
+			if status.State == "failure" || status.State == "error" {
+				failures = append(failures, CheckFailure{
+					Name: status.Context, URL: status.TargetURL, Summary: cutChars(status.Description),
+				})
+			}
+		}
+		next = nextLink(link)
+	}
+	return failures, nil
+}
+
+// readJob sets failure's step and log from GitHub Actions job id, whose id is its check run's. A refusal of either
+// read sets LogUnreadable; any other failure is the error.
+func (c *Client) readJob(ctx context.Context, repo string, id int64, failure *CheckFailure) error {
+	jobURL := c.base() + "/repos/" + repo + "/actions/jobs/" + strconv.FormatInt(id, 10)
+	var job jobWire
+	if _, err := c.get(ctx, jobURL, &job); err != nil {
+		return unreadableLog(err, failure)
+	}
+	for _, step := range job.Steps {
+		if step.Conclusion == "failure" {
+			failure.Step = step.Name
+			break
+		}
+	}
+	log, err := c.getRawOffHost(ctx, jobURL+"/logs", "application/vnd.github+json")
+	if err != nil {
+		return unreadableLog(err, failure)
+	}
+	excerpt := ExcerptLog(log)
+	failure.Log, failure.CutBefore, failure.CutAfter = excerpt.Text, excerpt.CutBefore, excerpt.CutAfter
+	return nil
+}
+
+// unreadableLog sets failure's LogUnreadable when err is GitHub's refusal that is not a rate limit, and answers err
+// otherwise.
+func unreadableLog(err error, failure *CheckFailure) error {
+	var permission *PermissionError
+	var limited *RateLimitError
+	var status *StatusError
+	switch {
+	case errors.As(NeedsPermission(err, PermissionActions), &permission):
+		failure.LogUnreadable = "needs the " + PermissionActions + " permission"
+	case errors.As(err, &limited) || !errors.As(err, &status):
+		return err
+	default:
+		failure.LogUnreadable = "GitHub answered " + status.Status
+	}
+	return nil
+}
+
+type offHostKey struct{}
+
+// getRawOffHost is getRaw for a URL GitHub answers with a redirect to another host, such as a signed download URL: the
+// redirect is followed without the token, which only GitHub's API may get.
+func (c *Client) getRawOffHost(ctx context.Context, getURL, accept string) (string, error) {
+	return c.getRaw(context.WithValue(ctx, offHostKey{}, true), getURL, accept)
+}
+
+// withoutTokenOnRedirect is hc sending no Authorization header after any redirect. Go keeps the header on a redirect to
+// the same host name on another port, so its own rule is not enough.
+func withoutTokenOnRedirect(hc *http.Client) *http.Client {
+	copied := *hc
+	check := hc.CheckRedirect
+	copied.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		req.Header.Del("Authorization")
+		if check != nil {
+			return check(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &copied
+}
+
+// LogExcerpt is the part of a log an excerpt keeps, and how many lines it left out before and after it.
+type LogExcerpt struct {
+	Text      string
+	CutBefore int
+	CutAfter  int
+}
+
+var (
+	actionsTimestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z `)
+	errorMarkers     = []string{"--- FAIL", "##[error]", "Error:"}
+	errorPrefixes    = []string{"panic:", "FAIL\t"}
+)
+
+// ExcerptLog answers the part of a GitHub Actions log around its first error line, without the lines' timestamps:
+// linesBeforeError lines before it and what follows, at most MaxExcerptLines lines and MaxExcerptChars characters,
+// cutting the end first. A log with no error line answers its last lines.
+func ExcerptLog(log string) LogExcerpt {
+	log = strings.TrimSuffix(strings.ReplaceAll(log, "\r\n", "\n"), "\n")
+	if log == "" {
+		return LogExcerpt{}
+	}
+	lines := strings.Split(log, "\n")
+	for i, line := range lines {
+		lines[i] = actionsTimestamp.ReplaceAllString(line, "")
+	}
+	first := firstErrorLine(lines)
+	var start, end int
+	if first < 0 {
+		end = len(lines)
+		start = max(0, end-MaxExcerptLines)
+		for start < end-1 && charsOf(lines[start:end]) > MaxExcerptChars {
+			start++
+		}
+		return LogExcerpt{Text: cutCharsFromEnd(strings.Join(lines[start:end], "\n")), CutBefore: start}
+	}
+	start = max(0, first-linesBeforeError)
+	end = min(len(lines), start+MaxExcerptLines)
+	for end > first+1 && charsOf(lines[start:end]) > MaxExcerptChars {
+		end--
+	}
+	for start < first && charsOf(lines[start:end]) > MaxExcerptChars {
+		start++
+	}
+	return LogExcerpt{
+		Text: cutChars(strings.Join(lines[start:end], "\n")), CutBefore: start, CutAfter: len(lines) - end,
+	}
+}
+
+func firstErrorLine(lines []string) int {
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		for _, marker := range errorMarkers {
+			if strings.Contains(line, marker) {
+				return i
+			}
+		}
+		for _, prefix := range errorPrefixes {
+			if strings.HasPrefix(trimmed, prefix) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// charsOf is how many characters lines take joined by newlines.
+func charsOf(lines []string) int {
+	n := len(lines) - 1
+	for _, line := range lines {
+		n += utf8.RuneCountInString(line)
+	}
+	return n
+}
+
+// cutChars answers text's first MaxExcerptChars characters.
+func cutChars(text string) string {
+	runes := []rune(text)
+	if len(runes) <= MaxExcerptChars {
+		return text
+	}
+	return string(runes[:MaxExcerptChars])
+}
+
+// cutCharsFromEnd answers text's last MaxExcerptChars characters.
+func cutCharsFromEnd(text string) string {
+	runes := []rune(text)
+	if len(runes) <= MaxExcerptChars {
+		return text
+	}
+	return string(runes[len(runes)-MaxExcerptChars:])
+}
+
+func joinNonEmpty(parts ...string) string {
+	var kept []string
+	for _, part := range parts {
+		if strings.TrimSpace(part) != "" {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, "\n\n")
+}
