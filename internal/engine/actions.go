@@ -29,7 +29,7 @@ func readOnly(kind runner.ActionKind) bool {
 	switch kind {
 	case runner.ActionExists, runner.ActionHead, runner.ActionHasChanges, runner.ActionPushFacts, runner.ActionDiff,
 		runner.ActionDiffStat, runner.ActionMergedSubtasks, runner.ActionFindBranch, runner.ActionOnBranchWithPrefix,
-		runner.ActionMeasureMerged, runner.ActionSummarize, runner.ActionMergedSpawnLeft:
+		runner.ActionMeasureMerged, runner.ActionSummarize, runner.ActionMergedSpawnLeft, runner.ActionWaitClone:
 		return true
 	case runner.ActionPrepareTmp, runner.ActionReleaseTmp, runner.ActionRemoveLeftovers, runner.ActionPrepare,
 		runner.ActionDiscard, runner.ActionRelease, runner.ActionRemove, runner.ActionPrune, runner.ActionHandOver,

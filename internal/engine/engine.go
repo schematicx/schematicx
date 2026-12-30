@@ -1460,6 +1460,14 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		}
 		inPlace = answer.Bool
 	}
+	if !inPlace {
+		var err error
+		runCtx, cancel, err = r.waitForClone(stopCtx, runCtx, runID, w, grant)
+		defer cancel()
+		if err != nil {
+			return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
+		}
+	}
 	switch {
 	case inPlace:
 	case start.spawn != nil:
@@ -1858,6 +1866,28 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 		}
 	}
 	return "", nil
+}
+
+// waitForClone has the runner wait until no other git call holds w's clone, such as another work item's clean-up,
+// outside run runID's time limit, and answers runCtx with its deadline moved by that wait and the grant given again
+// until then. A wait that fails leaves the prepare to wait for the clone itself.
+func (r *Engine) waitForClone(stopCtx, runCtx context.Context, runID int64, w factory.WorkItem,
+	grant factory.RunGrant,
+) (context.Context, context.CancelFunc, error) {
+	deadline, _ := runCtx.Deadline()
+	r.setRunDeadline(runID, time.Time{})
+	started := time.Now()
+	answer, err := r.act(stopCtx, w.Ref(), runID, runner.ActionRequest{Kind: runner.ActionWaitClone, Repo: w.Repo})
+	if waitErr := failed(answer, err); waitErr != nil {
+		r.Logger.Warn("wait for the clone before preparing the run's folder", "run", runID, "err", waitErr)
+		r.setRunDeadline(runID, deadline)
+		return runCtx, func() {}, nil
+	}
+	deadline = deadline.Add(time.Since(started))
+	r.setRunDeadline(runID, deadline)
+	moved, cancel := context.WithDeadlineCause(stopCtx, deadline, errTimeLimit)
+	grant.Until = deadline
+	return moved, cancel, r.giveGrant(moved, grant)
 }
 
 // prepare has the runner holding req's folder check req's branch out there, as an action of req's run.
