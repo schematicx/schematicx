@@ -51,6 +51,14 @@ func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEngi
 			},
 			want: []string{"REMOTE"},
 		},
+		{
+			name:   "an engine without a port given with a comma and a semicolon in its password",
+			engine: "https://bot:p,w;x@acme.dev",
+			environ: []string{
+				"ENGINE_URL=https://bot:p,w;x@acme.dev", "SEMI=https://bot:p;w@acme.dev/x", "COMMA=https://bot:p,w@acme.dev",
+			},
+			want: []string{"ENGINE_URL", "SEMI", "COMMA"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

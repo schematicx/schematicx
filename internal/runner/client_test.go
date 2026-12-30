@@ -126,7 +126,7 @@ func TestClient_AnnouncesDrainingAndReadsHowManyRunsHoldItsPlaces(t *testing.T) 
 	})
 
 	// When r1 announces itself draining, then asks how many runs hold its places
-	err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 3, Draining: true})
+	err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 3, Draining: true, Session: "s1"})
 	held, heldErr := client.HeldPlaces(t.Context(), "r1")
 
 	// Then the announcement carried draining, the question named r1, and it read 2 places held
@@ -134,7 +134,7 @@ func TestClient_AnnouncesDrainingAndReadsHowManyRunsHoldItsPlaces(t *testing.T) 
 		t.Fatal(err)
 	}
 	want := []string{
-		`{"holder":"r1","places":3,"draining":true,"protocol":` + strconv.Itoa(runner.ProtocolVersion) + `}`,
+		`{"holder":"r1","places":3,"draining":true,"session":"s1","protocol":` + strconv.Itoa(runner.ProtocolVersion) + `}`,
 		`{"holder":"r1"}`,
 	}
 	if diff := cmp.Diff(want, bodies); diff != "" {

@@ -266,11 +266,18 @@ func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
 	var names []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
-		if ok && (strings.Contains(value, key) || namesAddress(value, engine.Host, engine.Port() != "")) {
+		if ok && (strings.Contains(value, key) || isURLAt(value, engine.Host) ||
+			namesAddress(value, engine.Host, engine.Port() != "")) {
 			names = append(names, name)
 		}
 	}
 	return names
+}
+
+// isURLAt is whether value as a whole is a URL at host, whatever its userinfo holds.
+func isURLAt(value, host string) bool {
+	u, err := url.Parse(value)
+	return err == nil && u.Host != "" && strings.EqualFold(u.Host, host)
 }
 
 func namesAddress(value, host string, withPort bool) bool {

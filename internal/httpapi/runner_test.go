@@ -704,14 +704,14 @@ func TestRunnerAPI_AnnouncesADrainingRunnerAndAnswersHowManyRunsHoldItsPlaces(t 
 	auth := "Bearer " + runnerKey
 
 	// When r1 announces itself draining, then asks how many runs hold its places
-	announced, _ := postRunner(t, url, "announce", auth, currentProtocol, `{"holder":"r1","places":1,"draining":true}`)
+	announced, _ := postRunner(t, url, "announce", auth, currentProtocol, `{"holder":"r1","places":1,"draining":true,"session":"s1"}`)
 	asked, body := postRunner(t, url, "places", auth, currentProtocol, `{"holder":"r1"}`)
 
 	// Then the announcement reached the engine draining, and the question answers 200 with 2 held
 	if announced != http.StatusNoContent || asked != http.StatusOK {
 		t.Fatalf("announce = %d, places = %d %q; want 204 and 200", announced, asked, body)
 	}
-	if diff := cmp.Diff([]runner.Announcement{{Places: 1, Draining: true}}, jobs.announcements()); diff != "" {
+	if diff := cmp.Diff([]runner.Announcement{{Places: 1, Draining: true, Session: "s1"}}, jobs.announcements()); diff != "" {
 		t.Errorf("announcements (-want +got):\n%s", diff)
 	}
 	if strings.TrimSpace(body) != `{"held":2}` {
