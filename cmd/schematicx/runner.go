@@ -275,14 +275,16 @@ func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
 	return names
 }
 
-// isURLAt is whether value as a whole, a part of it split at whitespace or at characters no URL holds unescaped
-// (quotes, braces, angle brackets), or such a part split further at commas, is a URL at host, whatever its userinfo
-// holds.
+// isURLAt is whether value as a whole, a part of it split at whitespace or at quotes, braces, angle brackets or
+// parentheses, or such a part split further at commas, at semicolons or at equals signs, is a URL at host, whatever its
+// userinfo holds. Each further split is tried alone, so a password holding one of them still leaves a whole URL.
 func isURLAt(value, host string) bool {
-	parts := strings.FieldsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"{}<>`, r) })
+	parts := strings.FieldsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"'{}<>()`, r) })
 	candidates := append([]string{value}, parts...)
 	for _, part := range parts {
-		candidates = append(candidates, strings.Split(part, ",")...)
+		for _, sep := range []string{",", ";", "="} {
+			candidates = append(candidates, strings.Split(part, sep)...)
+		}
 	}
 	return slices.ContainsFunc(candidates, func(part string) bool {
 		u, err := url.Parse(part)
