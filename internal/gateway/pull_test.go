@@ -305,8 +305,11 @@ func TestPull_EndsAJobAtGitHubOnceItsCallerWithoutATimeLimitStopsWaiting(t *test
 	pull(t, gw, takerAt(served, served.URL))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	sent := make(chan error, 1)
-	go func() { sent <- client.CreateComment(ctx, "acme/widgets", 6, "slow") }()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		_ = client.CreateComment(ctx, "acme/widgets", 6, "slow")
+	}()
 	<-arrived
 
 	// When the engine stops waiting for it
