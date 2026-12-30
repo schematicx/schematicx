@@ -760,10 +760,13 @@ func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 	runID := detail(t, f.store).Run.ID
+	var left []int64
 	for range 2 {
-		if _, err := f.store.CreateJob(t.Context(), runID, []byte(`{}`), now.Add(-time.Hour)); err != nil {
+		id, err := f.store.CreateJob(t.Context(), runID, []byte(`{}`), now.Add(-time.Hour))
+		if err != nil {
 			t.Fatal(err)
 		}
+		left = append(left, id)
 	}
 	if _, ok, err := f.store.TakeJob(t.Context(), "local", []int64{runID}, now.Add(time.Hour)); err != nil || !ok {
 		t.Fatalf("take = %t, %v", ok, err)
@@ -774,16 +777,18 @@ func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	// Then both jobs have ended
+	// Then both jobs have ended, whatever jobs the clean-ups Recover starts add to the run
 	jobs, err := f.store.JobsOfRun(t.Context(), runID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ended []bool
+	ended := map[int64]bool{}
 	for _, j := range jobs {
-		ended = append(ended, j.Ended)
+		ended[j.ID] = j.Ended
 	}
-	if diff := cmp.Diff([]bool{true, true}, ended); diff != "" {
+	want := map[int64]bool{left[0]: true, left[1]: true}
+	got := map[int64]bool{left[0]: ended[left[0]], left[1]: ended[left[1]]}
+	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("ended (-want +got):\n%s", diff)
 	}
 }
