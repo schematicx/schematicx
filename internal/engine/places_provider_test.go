@@ -1,0 +1,93 @@
+package engine_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
+	"github.com/schematicx/schematicx/internal/sqlite"
+)
+
+func TestTakeJob_GivesACodexRunsJobOnlyToARunnerThatCanRunCodex(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a codex station, a job lease of 100 ms on the real clock, a runner a-no-codex of 2 places that
+	// announced codex unavailable and a runner b-codex of 1 place, and G-1's run started with its turn's job stored
+	created := make(chan struct{})
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
+			int64, error,
+		) {
+			defer close(created)
+			return s.CreateJob(ctx, runID, request, at)
+		}}
+	})
+	codexStation(f, "")
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	announceAs(t, f.engine, "a-no-codex", runner.Announcement{
+		Places: 2, Unavailable: map[string]string{factory.ProviderCodex: "cannot start codex: not found"},
+	})
+	announce(t, f.engine, "b-codex")
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	select {
+	case <-created:
+	case err := <-ran:
+		t.Fatalf("RunOnce ended with %v before G-1's turn job was stored; run = %+v", err, detail(t, f.store).Run)
+	}
+
+	// When a-no-codex asks for a job without waiting for one, and then b-codex asks for one
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	_, _, noCodexGot, noCodexErr := f.engine.TakeJob(stopped, "a-no-codex")
+	waiting, stopWaiting := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stopWaiting()
+	jobID, req, got, err := f.engine.TakeJob(waiting, "b-codex")
+
+	// Then a-no-codex gets none, and b-codex gets G-1's codex turn
+	if noCodexGot || noCodexErr != nil {
+		t.Errorf("a-no-codex's take = %t, %v; want no job", noCodexGot, noCodexErr)
+	}
+	if !got || err != nil || req.Ref != "G-1" || req.Provider != factory.ProviderCodex {
+		t.Errorf("b-codex's take = job %d of %q on %q, %t, %v; want G-1's codex job", jobID, req.Ref, req.Provider, got,
+			err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+func TestRunOnce_FailsACodexRunWithoutAJobWhenNoAnnouncedRunnerCanRunCodex(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a codex station and the only runner announcing codex unavailable
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	codexStation(f, "")
+	reason := "cannot start codex: not found"
+	announceAs(t, f.engine, "remote-1", runner.Announcement{
+		Places: 1, Unavailable: map[string]string{factory.ProviderCodex: reason},
+	})
+
+	// When the engine runs once; a run that started would wait for a turn no runner takes
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := f.engine.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed saying no runner can run Codex and why remote-1 cannot, and no turn job was made for it
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed ||
+		!strings.Contains(d.Run.FailureReason, "no runner can run Codex") ||
+		!strings.Contains(d.Run.FailureReason, reason) {
+		t.Fatalf("run = %+v, want failed saying no runner can run Codex and %q", d.Run, reason)
+	}
+	if turns := turnJobsOf(t, f.store, d.Run.ID); len(turns) != 0 {
+		t.Errorf("turn jobs = %+v, want none", turns)
+	}
+}
