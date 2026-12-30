@@ -36,7 +36,7 @@ check-web-unit: web-lint pixel-diff-warm
 
 # web/e2e opens the pages against the real binary, which embeds the built client.
 check-web-e2e: web-build
-	cd web/e2e && npm ci --no-audit --no-fund && node run.mjs
+	cd web/e2e && npm ci --no-audit --no-fund && node --test engine.test.mjs && node run.mjs
 
 check-web: check-web-unit check-web-e2e
 
