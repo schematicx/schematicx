@@ -12,7 +12,8 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
-// DefaultActionLimit is how long an action's runner has to answer it when Engine.ActionLimit is zero.
+// DefaultActionLimit is how long an action's runner has to answer it when Engine.ActionLimit is zero, except for the
+// actions longRunning names, which have DefaultTimeLimit.
 const DefaultActionLimit = 10 * time.Minute
 
 // ErrOutcomeUnknown is the error of a changing action whose runner did not answer in time.
@@ -185,19 +186,29 @@ func (b *actionBoard) remove(id int64) {
 	delete(b.waiting, id)
 }
 
-func (r *Engine) actionLimit() time.Duration {
-	if r.ActionLimit <= 0 {
-		return DefaultActionLimit
+// longRunning reports whether an action of kind runs what may take as long as a turn: a repo's pre-push hook
+// (HandOver), a clone (Prepare) or a merge's commit hooks (MergeSpawn).
+func longRunning(kind runner.ActionKind) bool {
+	return kind == runner.ActionHandOver || kind == runner.ActionPrepare || kind == runner.ActionMergeSpawn
+}
+
+func (r *Engine) actionLimit(kind runner.ActionKind) time.Duration {
+	switch {
+	case r.ActionLimit > 0:
+		return r.ActionLimit
+	case longRunning(kind):
+		return DefaultTimeLimit
 	}
-	return r.ActionLimit
+	return DefaultActionLimit
 }
 
 // act has the runner holding the work item ref's folder carry out req for run runID and answers what it answered,
 // after ref's earlier actions and the clean-ups of ref going ended. When ctx ends after a runner took req, act answers
-// at once, but ref's next action waits until that runner answered or req's deadline passed, as it may still be at work. It refuses with errRunEnded once the run has ended, except for the read-only
-// MeasureMerged, which is asked after a work item's end with its latest run (usedAfterEnd). An action not answered by
-// its deadline, ActionLimit after it was asked or ctx's deadline when that comes sooner, is ended; a read-only one is
-// asked once more, and a changing one answers ErrOutcomeUnknown, as it may have been carried out.
+// at once, but ref's next action waits until that runner answered or req's deadline passed, as it may still be at
+// work. It refuses with errRunEnded once the run has ended, except for the read-only MeasureMerged, which is asked
+// after a work item's end with its latest run (usedAfterEnd). An action not answered by its deadline, its limit
+// (actionLimit) after it was asked or ctx's deadline when that comes sooner, is ended; a read-only one is asked once
+// more, and a changing one answers ErrOutcomeUnknown, as it may have been carried out.
 func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (runner.ActionAnswer,
 	error,
 ) {
@@ -275,27 +286,33 @@ func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runne
 
 // ask stores req as an action of run runID, 0 for none, on the work item ref and waits for its answer until its
 // deadline or ctx ends, then ends its job. It reports whether the action was answered. When ctx ended before the
-// deadline after a runner
-// took the action, it also answers running, closed once that runner answered or the action's deadline passed.
+// deadline after a runner took the action, it also answers running, closed once that runner answered or the action's
+// deadline passed.
 func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
 	answer runner.ActionAnswer, answered bool, running <-chan struct{}, err error,
 ) {
 	stored := req
 	// The runner is handed the request from memory, so the run's key for origin is never stored, nor is a design
-	// file's content, which would grow the database by up to its size limit each time.
+	// file's content or a summary's prompt with its diff, which would grow the database by up to their size each time.
 	stored.HandOver.Authorization = ""
 	stored.Content = nil
+	stored.Summary.Prompt = nil
 	request, err := json.Marshal(stored)
 	if err != nil {
 		return runner.ActionAnswer{}, false, nil, fmt.Errorf("encode the action: %w", err)
 	}
-	limit := r.actionLimit()
+	limit := r.actionLimit(req.Kind)
 	// The runner stops the action at its deadline, so a run's time limit also stops the git it started.
 	if at, ok := ctx.Deadline(); ok {
 		limit = min(limit, time.Until(at))
 	}
+	asked := r.now()
+	// The store keeps the deadline to the millisecond, so a whole millisecond lets the store, the runner's time limit and
+	// AnswerAction refuse a late answer at the same instant.
+	deadline := asked.Add(limit).Truncate(time.Millisecond)
+	limit = deadline.Sub(asked)
 	w := &actionWait{
-		ref: ref, req: req, deadline: r.now().Add(limit), answered: make(chan struct{}), reported: make(chan struct{}),
+		ref: ref, req: req, deadline: deadline, answered: make(chan struct{}), reported: make(chan struct{}),
 	}
 	if err := r.actions.add(w, func() (int64, error) {
 		return r.Store.CreateActionJob(ctx, runID, ref, request, w.deadline, r.now())

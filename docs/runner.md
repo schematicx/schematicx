@@ -81,10 +81,12 @@ and carries out each with `Work.Do`.
   item going; actions of different work items go at once. When an action's caller stops waiting after a runner took
   it, as when its agent is stopped, the caller is answered at once, but the work item's next action or clean-up waits
   until that runner answered or the action's deadline passed, as the runner may still be carrying it out.
-- **Time limit.** A runner has `Engine.ActionLimit` to answer an action, 10 minutes by default
-  (`engine.DefaultActionLimit`), or less when the caller's context, such as the station's time limit, ends sooner. The
-  request carries the time left, and the runner stops the action's git at that deadline. An answer after it, or from a
-  runner that did not take the action, is refused with `factory.ErrJobRefused` and stores nothing.
+- **Time limit.** A runner has `Engine.ActionLimit` to answer an action. When it is not set, that is 10 minutes
+  (`engine.DefaultActionLimit`), and an hour (`engine.DefaultTimeLimit`, a run's own default) for a push, a merge of a
+  spawn and preparing a worktree, which run the repo's hooks or a clone. It is less when the caller's context, such as
+  the station's time limit, ends sooner. The deadline is kept to the millisecond, as the store keeps it. The request
+  carries the time left, and the runner stops the action's git at that deadline. An answer after it, or from a runner
+  that did not take the action, is refused with `factory.ErrJobRefused` and stores nothing.
 - **Unknown outcome.** An action not answered in time is ended. One that only reads is asked once more; one that
   changes something fails with `engine.ErrOutcomeUnknown`, as it may or may not have been carried out. A merge of a
   spawn whose answer was lost is not asked again: calling `merge_subissue` again reads the work item's branch, answers

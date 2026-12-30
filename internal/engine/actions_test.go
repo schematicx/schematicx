@@ -487,3 +487,84 @@ func TestAct_StoresASaveDesignFileRequestWithoutTheFilesContent(t *testing.T) {
 		t.Errorf("jobs = %+v, want one whose request holds no content", jobs)
 	}
 }
+
+func TestAct_StoresASummarizeRequestWithoutItsPrompt(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner of one place, with actions answered within a minute
+	f, _, runID := actFixture(t, time.Minute, nil)
+
+	// When a summary is asked for with a prompt holding a diff
+	_, _ = f.engine.Act(t.Context(), "G-1", runID, runner.ActionRequest{
+		Kind:    runner.ActionSummarize,
+		Ref:     "G-1",
+		Summary: runner.SummaryRequest{Ref: "G-1", Prompt: []byte("diff --git a/x b/x")},
+	})
+
+	// Then the stored request holds no prompt
+	jobs, err := f.store.JobsOfRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored runner.ActionRequest
+	if len(jobs) == 0 || json.Unmarshal(jobs[0].Request, &stored) != nil || stored.Summary.Prompt != nil {
+		t.Errorf("stored requests of %d jobs, the first %q; want it without a prompt", len(jobs), firstRequest(jobs))
+	}
+}
+
+func TestAct_GivesAPushAMergeOrAPrepareTheRunsDefaultTimeLimitWhenNoActionLimitIsSet(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []runner.ActionKind{runner.ActionHandOver, runner.ActionMergeSpawn, runner.ActionPrepare} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+
+			// Given a runner of one place and an engine with no action limit set
+			f, gate, runID := actFixture(t, 0, nil)
+
+			// When the action is asked for without a deadline of the caller's
+			go func() { _, _ = f.engine.Act(t.Context(), "G-1", runID, runner.ActionRequest{Kind: kind, Ref: "G-1"}) }()
+
+			// Then the runner has longer than DefaultActionLimit to carry it out, up to the run's default time limit
+			got := receive(t, gate.taken, "action").TimeLimit
+			if got <= engine.DefaultActionLimit || got > engine.DefaultTimeLimit {
+				t.Errorf("time limit = %v, want over %v and at most %v", got, engine.DefaultActionLimit,
+					engine.DefaultTimeLimit)
+			}
+		})
+	}
+}
+
+func TestTakeAction_GivesATimeLimitThatEndsNoLaterThanTheStoredDeadline(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine whose clock stands between two milliseconds, and actions answered within a minute
+	f, gate, runID := actFixture(t, time.Minute, nil)
+	asked := now.Add(300 * time.Microsecond)
+	f.engine.Now = (&testClock{at: asked}).now
+
+	// When an action is asked for and a runner takes it
+	go func() {
+		_, _ = f.engine.Act(t.Context(), "G-1", runID, runner.ActionRequest{Kind: runner.ActionExists, Ref: "G-1"})
+	}()
+	limit := receive(t, gate.taken, "action").TimeLimit
+
+	// Then the runner's time limit ends no later than the deadline the store refuses answers at
+	jobs, err := f.store.JobsOfRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("jobs = %+v, want one", jobs)
+	}
+	if end := asked.Add(limit); end.After(jobs[0].Deadline) {
+		t.Errorf("time limit ends at %v, after the stored deadline %v", end, jobs[0].Deadline)
+	}
+}
+
+func firstRequest(jobs []factory.Job) string {
+	if len(jobs) == 0 {
+		return ""
+	}
+	return string(jobs[0].Request)
+}

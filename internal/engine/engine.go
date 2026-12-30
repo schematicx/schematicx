@@ -323,7 +323,8 @@ type Engine struct {
 	Listen string
 	// JobLease is how long a runner holds a job it took or extended; zero means DefaultJobLease.
 	JobLease time.Duration
-	// ActionLimit is how long a runner has to answer an action; zero means DefaultActionLimit.
+	// ActionLimit is how long a runner has to answer any action; zero means DefaultActionLimit, or DefaultTimeLimit for
+	// the actions that may run a repo's hooks or a clone.
 	ActionLimit time.Duration
 	// FinishGrace is how long claude may take to exit after finish ended the run; zero means DefaultFinishGrace.
 	FinishGrace time.Duration
