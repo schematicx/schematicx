@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/runner"
 )
@@ -97,11 +99,14 @@ func serveRunner(ctx context.Context, opts runnerOptions, stderr io.Writer, logg
 		}
 	}
 	work := &runner.Work{
-		Home: dir, HiddenEnvs: runnerHiddenEnvs(os.Environ(), engine),
+		Home: dir, HiddenEnvs: []string{runnerKeyEnv, runnerHomeEnv},
 		Logger: logger, Now: time.Now,
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
+	// GitHub's keys and the runner's own are left out before the scan, as from every agent.
+	agentEnv := agentcli.WithoutEnv(os.Environ(), append(slices.Clip(runner.GitHubKeyEnvs), work.HiddenEnvs...)...)
+	work.HiddenEnvs = append(work.HiddenEnvs, envsNaming(agentEnv, engine.Host)...)
 	// The runner calls the engine directly, so neither its calls nor the key go through a proxy.
 	direct := &http.Transport{
 		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -146,15 +151,14 @@ func runnerDir(dir string) (string, error) {
 	return filepath.Join(home, ".schematicx-runner"), nil
 }
 
-// runnerHiddenEnvs are the variables no agent's program, git or hook gets: the runner's key and folder, and each
-// variable of environ whose value names the engine's host.
-func runnerHiddenEnvs(environ []string, engine *url.URL) []string {
-	hidden := []string{runnerKeyEnv, runnerHomeEnv}
+// envsNaming are the names of environ's variables whose value names host, which no agent's program, git or hook gets.
+func envsNaming(environ []string, host string) []string {
+	var names []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
-		if ok && strings.Contains(strings.ToLower(value), strings.ToLower(engine.Host)) {
-			hidden = append(hidden, name)
+		if ok && strings.Contains(strings.ToLower(value), strings.ToLower(host)) {
+			names = append(names, name)
 		}
 	}
-	return hidden
+	return names
 }
