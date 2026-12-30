@@ -3,18 +3,22 @@ package engine_test
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
@@ -737,14 +741,35 @@ func TestRunOnce_GivesTheAgentAToolTheDefinitionGainedWhenTheServersWereReadForT
 	// aws/describe_services, as the binary's does when the server names change
 	f := newFixture(t, "")
 	programServer(t, f, serverNormal)
-	servers := f.engine.MCPServers()
-	reloaded := false
-	f.engine.MCPServers = func() map[string]config.MCPServer {
-		if !reloaded {
-			station := &f.engine.Definition.Current().Factories[0].Stations[0]
-			station.Tools = append(station.Tools, factory.Tool{Name: "aws/describe_services"})
-			reloaded = true
+	dir := t.TempDir()
+	stations := filepath.Join(dir, "factories", "gizmo", "stations")
+	if err := os.MkdirAll(stations, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "factories", "gizmo", path), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
 		}
+	}
+	station := func(tools string) string {
+		return "---\nstarts_on: { label: ready }\ntools: [" + tools + "]\nmodel: claude-opus-5-5\nnext: end\n---\n" +
+			"Build what the issue asks for.\n"
+	}
+	writeFile("factory.yaml", "name: Gizmo\nletter: G\ncolor: oklch(0.68 0.12 230)\n")
+	writeFile("stations/implement.md", station("Edit, Bash"))
+	holder, err := definition.NewHolder(dir, nil, nil, nil, []string{"aws"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("NewHolder: %v", err)
+	}
+	f.engine.Definition = holder
+	servers := f.engine.MCPServers()
+	var reload sync.Once
+	f.engine.MCPServers = func() map[string]config.MCPServer {
+		reload.Do(func() {
+			writeFile("stations/implement.md", station("Edit, Bash, aws/describe_services"))
+			holder.Reload()
+		})
 		return servers
 	}
 	out := t.TempDir()

@@ -547,6 +547,7 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 
 	cases := []struct {
 		name    string
+		limit   time.Duration
 		spawned func(t *testing.T) string
 		reason  string
 	}{
@@ -557,6 +558,7 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 		},
 		{
 			name:    "time limit",
+			limit:   time.Second,
 			spawned: func(*testing.T) string { return "sleep 30" },
 			reason:  "stopped at the time limit of 1s",
 		},
@@ -575,11 +577,11 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Given G-1 at build, a build agent that spawns a review with a time limit of 1s and waits, and a review
+			// Given G-1 at build, a build agent that spawns a review with the case's time limit and waits, and a review
 			// agent that fails as the case says
 			f := newFixture(t, "")
 			withSpawns(t, f)
-			f.engine.Definition.Current().Factories[0].Stations[1].TimeLimit = time.Second
+			f.engine.Definition.Current().Factories[0].Stations[1].TimeLimit = tc.limit
 			dir := t.TempDir()
 			failingSpawnClaude(t, f.engine, dir, tc.spawned(t))
 
