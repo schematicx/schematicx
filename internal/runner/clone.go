@@ -232,19 +232,8 @@ func repoHooksPath(ctx context.Context, oldClone string) string {
 	return filepath.ToSlash(hooks)
 }
 
-// branchFromOrigin gives the runner's clone a local branch an earlier run made from origin's, when it has none, under
-// the clone's lock, so a work item open before the runner had its own clone goes on from its branch on GitHub.
-func (f *Folders) branchFromOrigin(ctx context.Context, clone, branch string) (string, error) {
-	unlock, err := worktree.LockClone(ctx, clone)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-	return f.originBranch(ctx, clone, branch, true)
-}
-
-// originBranch is branchFromOrigin for a caller that holds the clone's lock, fetching first when the clone has no copy
-// of origin's branch only when fetch is set.
+// originBranch gives clone a local branch made from origin's, when it has none and origin's is there, for a caller that
+// holds the clone's lock, fetching first when the clone has no copy of origin's branch only when fetch is set.
 func (f *Folders) originBranch(ctx context.Context, clone, branch string, fetch bool) (string, error) {
 	if has, err := worktree.HasBranch(ctx, clone, branch); err != nil || has {
 		return "", err
