@@ -26,21 +26,26 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if !ok {
 		return refusal, nil
 	}
-	for _, sub := range subs {
-		if s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title {
-			// GitHub may have made a link it answered with an error, which left the issue recorded as unlinked.
-			unlinked, err := s.unlinkedSubissue(ctx, in.Title)
-			if err != nil {
+	// GitHub may have made a link it answered with an error, which left the issue recorded as unlinked.
+	unlinked, err := s.unlinkedSubissue(ctx, in.Title)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	sameTitle := func(sub factory.Ticket) bool {
+		return s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title
+	}
+	if i := slices.IndexFunc(subs, sameTitle); i >= 0 {
+		existing := subs[i]
+		if j := slices.IndexFunc(subs, func(sub factory.Ticket) bool {
+			return sameTitle(sub) && keyNumber(sub.Key) == unlinked
+		}); unlinked != 0 && j >= 0 {
+			existing = subs[j]
+			if err := s.recordSubissue(ctx, factory.SubissuePlanned, factory.Ticket{Key: existing.Key, Title: in.Title}); err != nil {
 				return ToolResult{}, err
 			}
-			if unlinked == keyNumber(sub.Key) {
-				if err := s.recordSubissue(ctx, factory.SubissuePlanned, factory.Ticket{Key: sub.Key, Title: in.Title}); err != nil {
-					return ToolResult{}, err
-				}
-			}
-			return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
-				keyNumber(sub.Key), sub.Title)}, nil
 		}
+		return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
+			keyNumber(existing.Key), existing.Title)}, nil
 	}
 	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
@@ -52,10 +57,6 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			return refusal, nil
 		}
 		blockers = append(blockers, blocker.Key)
-	}
-	unlinked, err := s.unlinkedSubissue(ctx, in.Title)
-	if err != nil {
-		return ToolResult{}, err
 	}
 	if unlinked != 0 {
 		return s.linkSubissue(ctx, tracker, unlinked, in.Title, blockers)

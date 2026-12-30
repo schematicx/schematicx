@@ -184,8 +184,7 @@ func (r *Engine) event(kind string, w factory.Wait) factory.EventData {
 	return factory.EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
 }
 
-// passReviews are the reviews of a waiting work item's PR, number pr at head, the pass read for its page, unless read
-// is false.
+// passReviews are the reviews of PR pr at head that a pass read for its page; read is false when that read failed.
 type passReviews struct {
 	pr      int
 	head    string

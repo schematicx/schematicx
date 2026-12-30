@@ -58,6 +58,9 @@ type subIssuesGitHub struct {
 	refuseBlocks int
 	// linkRefused has a POST that refuseLink refuses add the issue all the same, as when GitHub's answer was lost.
 	linkRefused bool
+	// listedFirst, with linkRefused, is put at the head of the list along with the issue, as when another child of
+	// the same title was linked meanwhile.
+	listedFirst map[string]any
 }
 
 type githubRefusal struct {
@@ -99,6 +102,9 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refusal := g.refuseLink
 		if id, ok := in["sub_issue_id"].(float64); ok && g.linkRefused {
 			g.subs = append(g.subs, g.created[int64(id)])
+			if g.listedFirst != nil {
+				g.subs = append([]map[string]any{g.listedFirst}, g.subs...)
+			}
 		}
 		if g.refuseLinks--; g.refuseLinks == 0 {
 			g.refuseLink = nil

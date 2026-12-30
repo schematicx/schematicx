@@ -193,8 +193,7 @@ func earlierChangesLine(name string, pr prOnGitHub) string {
 		approverName(name), pr.number)
 }
 
-// reviews are the reviews of the run's PR number at head: those the pass read at the same head, else read from GitHub,
-// as reviews read before a push lack those given after it while an outside reviewer's approval counts on any commit.
+// reviews reuses the pass's read only at the same head: a push can supersede an outside approval before the exit check.
 func (s ToolSet) reviews(ctx context.Context, number int, head string) ([]github.Review, error) {
 	if s.read != nil && s.read.read && s.read.pr == number && s.read.head == head {
 		return s.read.reviews, nil

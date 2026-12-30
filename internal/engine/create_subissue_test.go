@@ -261,6 +261,37 @@ func TestCreateSubissue_RecordsAsPlannedAnIssueGitHubLinkedThoughItAnsweredTheLi
 	}
 }
 
+func TestCreateSubissue_RecordsAsPlannedTheIssueGitHubLinkedWhenAnotherChildOfTheSameTitleIsListedFirst(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, GitHub answering the first sub-issue link with an error though it made the link, and another
+	// child #9 of the same title listed before it from then on
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusBadGateway, message: "Bad gateway"}
+	gh.refuseLinks = 1
+	gh.linkRefused = true
+	gh.listedFirst = map[string]any{"number": 9, "id": 1009, "title": "Add the label", "state": "open"}
+	f := planFixture(t, gh)
+
+	// When the agent files the task, whose link answers the error, and then files it again
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the latest subissue entry of #20 records it as planned, and the answer names #20 as existing
+	action := ""
+	for _, e := range detail(t, f.store).Entries {
+		var data factory.SubissueData
+		if e.Kind == factory.KindSubissue && json.Unmarshal(e.Data, &data) == nil && data.Number == 20 {
+			action = data.Action
+		}
+	}
+	if action != factory.SubissuePlanned {
+		t.Errorf("latest action of #20 = %q, want %q", action, factory.SubissuePlanned)
+	}
+	if text := answers[1].Content[0].Text; answers[1].IsError || !strings.HasPrefix(text, "#20 Add the label already exists") {
+		t.Errorf("second answer = %+v, want #20 Add the label already exists", answers[1])
+	}
+}
+
 func TestCreateSubissue_LinksTheIssueCreatedInAnEarlierRunWhenARetryFilesTheTaskAgain(t *testing.T) {
 	t.Parallel()
 

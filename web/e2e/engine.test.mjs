@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -41,23 +41,25 @@ test("start: Given a binary that prints no address and ignores SIGTERM, When the
 });
 
 test("start: Given a binary that prints its address only when asked to stop, When the address limit passes, Then start fails and the process is gone", { timeout: 10_000 }, async (t) => {
-  // Given a binary that prints no address until SIGTERM, then prints one and lingers before it exits
+  // Given a binary that prints no address until SIGTERM, then prints one, leaves a marker and lingers before it exits
   const dir = mkdtempSync(path.join(tmpdir(), "schematicx-e2e-engine-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const binary = path.join(dir, "late");
-  const body = `process.on("SIGTERM", () => { process.stdout.write("http://127.0.0.1:1\\n"); setTimeout(() => process.exit(0), 200); }); setInterval(() => {}, 1000);`;
+  const printed = path.join(dir, "printed");
+  const body = `const fs = require("node:fs"); process.on("SIGTERM", () => { process.stdout.write("http://127.0.0.1:1\\n", () => fs.writeFileSync(${JSON.stringify(printed)}, "")); setTimeout(() => process.exit(0), 200); }); setInterval(() => {}, 1000);`;
   writeFileSync(binary, `#!${process.execPath}\n${body}\n`);
   chmodSync(binary, 0o755);
 
-  // When starting it with a 1-second address limit
-  const server = start(binary, dir, process.env, { addressTimeout: 1_000, killAfter: 2_000 });
+  // When starting it with a 2-second address limit
+  const server = start(binary, dir, process.env, { addressTimeout: 2_000, killAfter: 2_000 });
   t.after(() => running(server.pid) && process.kill(server.pid, "SIGKILL"));
   const failure = await server.address.then(
     (address) => assert.fail(`start resolved ${address}`),
     (error) => error,
   );
 
-  // Then start fails naming the missing address, and the process is gone
-  assert.match(failure.message, /printed no address within 1 s/);
+  // Then the binary printed its address when asked to stop, yet start fails naming the missing address, and the process is gone
+  assert.ok(existsSync(printed), "the binary never printed its address after SIGTERM");
+  assert.match(failure.message, /printed no address within 2 s/);
   assert.equal(running(server.pid), false, `process ${server.pid} is still running`);
 });
