@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -179,7 +180,7 @@ func (r *Engine) sendDueCleanups(ctx context.Context) error {
 // and deletes it once carried out; a failure or a lost answer is recorded and makes it due again after cleanupBackoff.
 // With checkSuperseded, a clean-up whose folder is in use again is not carried out, as a later turn's work is there:
 // a removal of every temporary folder is put off until its next try, and any other is deleted, once the branch it
-// claims (ClaimBranch) is recorded.
+// claims (ClaimBranch) is recorded. A clean-up no longer stored by then was carried out, and is left as it is.
 func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSuperseded bool) {
 	defer func() {
 		r.cleanups.finish(c)
@@ -198,7 +199,12 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 	defer held.release(release)
 	superseded := false
 	if checkSuperseded {
-		if superseded, err = r.Store.CleanupSuperseded(storeCtx, c.ID); err != nil {
+		superseded, err = r.Store.CleanupSuperseded(storeCtx, c.ID)
+		if errors.Is(err, factory.ErrCleanupGone) {
+			// Carried out since DueCleanups listed it, by a try that was going then.
+			return
+		}
+		if err != nil {
 			log.Error("read whether a clean-up is superseded", "err", err)
 			return
 		}
