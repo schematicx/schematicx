@@ -1,0 +1,255 @@
+package gateway_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
+)
+
+const jobsKey = "jobs-key"
+
+// jobBoard is a client of gw that sends through a board of gateway jobs, the board's server, and the board.
+func jobBoard(t *testing.T, gw *gateway.Server) (*gateway.Client, *httptest.Server, *gatewayjobs.Board) {
+	t.Helper()
+	board := gatewayjobs.NewBoard()
+	served := httptest.NewServer(gatewayjobs.NewHandler(board, jobsKey, slog.New(slog.DiscardHandler)))
+	t.Cleanup(func() {
+		board.Close()
+		served.Close()
+	})
+	return gw.Client("http://gateway.invalid", &http.Client{Transport: board}), served, board
+}
+
+func takerAt(server *httptest.Server, url string) *gatewayjobs.Taker {
+	return &gatewayjobs.Taker{BaseURL: url, Key: jobsKey, HTTP: server.Client(), RetryWait: time.Millisecond}
+}
+
+// pull runs gw.Pull with taker until the test ends.
+func pull(t *testing.T, gw *gateway.Server, taker gateway.JobTaker) {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+	pulled := make(chan error, 1)
+	go func() { pulled <- gw.Pull(ctx, taker) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-pulled; err != nil {
+			t.Errorf("Pull = %v", err)
+		}
+	})
+}
+
+func newPullServer(t *testing.T, gh *httptest.Server) *gateway.Server {
+	t.Helper()
+	gw, err := gateway.NewServer(githubClient(gh), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gw
+}
+
+// comments is a GitHub taking comments on any issue, counting them, that first sends each comment's issue number
+// to arrived and then waits for hold to answer when the comment is on issue 5.
+func comments(t *testing.T, arrived chan<- string, hold <-chan struct{}) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var posted atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		number, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widgets/issues/"), "/comments")
+		if r.Method != http.MethodPost || !ok {
+			http.NotFound(w, r)
+			return
+		}
+		posted.Add(1)
+		if arrived != nil {
+			arrived <- number
+		}
+		if number == "5" {
+			<-hold
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":1}`)
+	}))
+	t.Cleanup(server.Close)
+	return server, &posted
+}
+
+func TestPull_AnswersASecondJobWhileGitHubStillHoldsTheFirst(t *testing.T) {
+	// Given a gateway pulling jobs, in front of a GitHub that holds a comment on issue 5 and the engine waiting on one
+	arrived := make(chan string, 2)
+	hold := make(chan struct{})
+	standin, _ := comments(t, arrived, hold)
+	gw := newPullServer(t, standin)
+	client, served, _ := jobBoard(t, gw)
+	pull(t, gw, takerAt(served, served.URL))
+	first := make(chan error, 1)
+	go func() { first <- client.CreateComment(t.Context(), "acme/widgets", 5, "slow") }()
+	if number := <-arrived; number != "5" {
+		t.Fatalf("GitHub got a comment on %s first, want 5", number)
+	}
+	defer close(hold)
+
+	// When the engine comments on issue 6
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := client.CreateComment(ctx, "acme/widgets", 6, "quick")
+
+	// Then that comment is answered while the first is still held
+	select {
+	case err := <-first:
+		t.Fatalf("the first comment was answered (%v) before it was let go", err)
+	default:
+	}
+	if err != nil {
+		t.Errorf("CreateComment on 6 = %v, want nil", err)
+	}
+}
+
+// losingFirstJob stands between the gateway's Taker and the board at target: it carries the first take that gets a
+// job to the board and breaks the connection instead of passing its answer on.
+func losingFirstJob(t *testing.T, target string) *httptest.Server {
+	t.Helper()
+	to, err := url.Parse(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lost atomic.Bool
+	errCut := errors.New("answer cut off")
+	proxy := httputil.NewSingleHostReverseProxy(to)
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		if resp.StatusCode == http.StatusOK && strings.HasSuffix(resp.Request.URL.Path, "/take") &&
+			lost.CompareAndSwap(false, true) {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			return errCut
+		}
+		return nil
+	}
+	proxy.ErrorHandler = func(http.ResponseWriter, *http.Request, error) { panic(http.ErrAbortHandler) }
+	server := httptest.NewServer(proxy)
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestPull_CarriesOutAWriteOnceWhenItsTakesAnswerIsLost(t *testing.T) {
+	// Given a gateway pulling jobs through a proxy that loses the answer to the first take that gets a job
+	standin, posted := comments(t, nil, nil)
+	gw := newPullServer(t, standin)
+	client, served, _ := jobBoard(t, gw)
+	proxy := losingFirstJob(t, served.URL)
+	pull(t, gw, takerAt(proxy, proxy.URL))
+
+	// When the engine comments on issue 6
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := client.CreateComment(ctx, "acme/widgets", 6, "once")
+
+	// Then the comment is posted once and the engine gets its answer
+	if err != nil || posted.Load() != 1 {
+		t.Errorf("CreateComment = %v after %d posts, want nil after 1", err, posted.Load())
+	}
+}
+
+// twice gives each job its taker gives two times over.
+type twice struct {
+	*gatewayjobs.Taker
+	again *gatewayjobs.Job
+}
+
+func (tw *twice) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
+	if tw.again != nil {
+		j := *tw.again
+		tw.again = nil
+		return j, true, nil
+	}
+	j, ok, err := tw.Taker.Take(ctx)
+	if ok {
+		tw.again = &j
+	}
+	return j, ok, err
+}
+
+func TestPull_CarriesOutAJobGivenAgainOnce(t *testing.T) {
+	// Given a gateway pulling jobs from a taker that gives each job two times
+	standin, posted := comments(t, nil, nil)
+	gw := newPullServer(t, standin)
+	client, served, _ := jobBoard(t, gw)
+	pull(t, gw, &twice{Taker: takerAt(served, served.URL)})
+
+	// When the engine comments on issue 6
+	err := client.CreateComment(t.Context(), "acme/widgets", 6, "once")
+
+	// Then the comment is posted once and the engine gets its answer
+	if err != nil || posted.Load() != 1 {
+		t.Errorf("CreateComment = %v after %d posts, want nil after 1", err, posted.Load())
+	}
+}
+
+func TestClient_AnswersAWriteTheGatewayTookAndDidNotAnswerAsAnUnknownOutcome(t *testing.T) {
+	// Given a gateway that takes the engine's jobs and answers none
+	standin, _ := comments(t, nil, nil)
+	client, served, _ := jobBoard(t, newPullServer(t, standin))
+	taken := make(chan struct{})
+	go func() {
+		defer close(taken)
+		_, _, _ = takerAt(served, served.URL).Take(t.Context())
+	}()
+
+	// When the engine comments under a context that ends after the comment was taken
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-taken
+		cancel()
+	}()
+	err := client.CreateComment(ctx, "acme/widgets", 6, "lost")
+
+	// Then the outcome is unknown
+	var unknown *gateway.OutcomeUnknownError
+	if !errors.As(err, &unknown) {
+		t.Errorf("CreateComment = %v, want *gateway.OutcomeUnknownError", err)
+	}
+}
+
+func TestClient_AnswersAWriteTheGatewayNeverTookAsNotSent(t *testing.T) {
+	// Given a board no gateway takes jobs from
+	standin, _ := comments(t, nil, nil)
+	client, _, _ := jobBoard(t, newPullServer(t, standin))
+
+	// When the engine comments under a context that ends
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	err := client.CreateComment(ctx, "acme/widgets", 6, "never")
+
+	// Then nothing was sent, and the outcome is not unknown
+	var unknown *gateway.OutcomeUnknownError
+	if errors.As(err, &unknown) || !errors.Is(err, gatewayjobs.ErrNotSent) {
+		t.Errorf("CreateComment = %v, want gatewayjobs.ErrNotSent and no *gateway.OutcomeUnknownError", err)
+	}
+}
+
+func TestPull_RefusesAJobWithoutTheGatewaysKey(t *testing.T) {
+	// Given a gateway pulling jobs in front of GitHub, and a client of its board holding no key of the gateway
+	standin, posted := comments(t, nil, nil)
+	gw := newPullServer(t, standin)
+	_, served, board := jobBoard(t, gw)
+	pull(t, gw, takerAt(served, served.URL))
+	forged := &gateway.Client{BaseURL: "http://gateway.invalid", HTTP: &http.Client{Transport: board}}
+
+	// When that client comments on issue 6
+	err := forged.CreateComment(t.Context(), "acme/widgets", 6, "forged")
+
+	// Then the gateway refuses the key, and nothing reaches GitHub
+	if !errors.Is(err, gateway.ErrKeyRefused) || posted.Load() != 0 {
+		t.Errorf("CreateComment = %v after %d posts, want gateway.ErrKeyRefused after none", err, posted.Load())
+	}
+}

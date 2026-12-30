@@ -24,6 +24,7 @@ internal/factory/      what a factory, a station, a work item and a run are, and
 internal/commandoutput/ the first line of a command's output or error, for messages
 internal/gitremote/    git calls that reach origin (push, fetch, origin's default branch and branches); the gateway's git side
 internal/gateway/      the gateway's bare copies of the repos, what runners may fetch from and hand in to them over git's HTTP protocol, and the pushes to GitHub
+internal/gatewayjobs/  the engine's calls to the gateway as jobs the gateway takes from the engine's server: the board, its protocol and the gateway's taker; knows no engine, gateway or GitHub
 internal/github/       GitHub's HTTP API: pull requests, checks, issues, logins
 internal/gateway/      the gateway's API: fixed actions on GitHub behind a key made at start, a client with *github.Client's methods, errors kept across the line
 internal/definition/   reading the factory definition

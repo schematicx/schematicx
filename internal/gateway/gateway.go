@@ -186,6 +186,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the gateway answers only requests to localhost or a loopback address", http.StatusMisdirectedRequest)
 		return
 	}
+	s.serveChecked(w, r)
+}
+
+// serveChecked is ServeHTTP after its check of the Host.
+func (s *Server) serveChecked(w http.ResponseWriter, r *http.Request) {
 	c, reason := s.callerOf(r)
 	e, found := s.routes.route(s.mux, r)
 	switch {
