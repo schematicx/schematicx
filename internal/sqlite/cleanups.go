@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -58,9 +60,13 @@ func (s *Store) FailCleanup(ctx context.Context, id int64, failure string, nextT
 
 // CleanupSuperseded reports whether the folder the clean-up id would remove is in use again, so carrying it out would
 // remove or stop another turn's work: its run is running again, a later run of the main line has started in the
-// main line's worktree, or, for removing every temporary folder, any run is running.
+// main line's worktree, or, for removing every temporary folder, any run is running. A clean-up no longer stored is
+// answered factory.ErrCleanupGone.
 func (s *Store) CleanupSuperseded(ctx context.Context, id int64) (bool, error) {
 	superseded, err := New(s.reader).CleanupSuperseded(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = factory.ErrCleanupGone
+	}
 	if err != nil {
 		return false, fmt.Errorf("read whether clean-up %d is superseded: %w", id, err)
 	}

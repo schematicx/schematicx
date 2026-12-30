@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -193,6 +194,24 @@ func TestCleanupSuperseded_IsFalseForTheMainLinesWorktreeOnceItsRunEnded(t *test
 	// Then it is not
 	if err != nil || got {
 		t.Errorf("superseded = %t, %v; want false", got, err)
+	}
+}
+
+func TestCleanupSuperseded_AnswersErrCleanupGoneForADeletedCleanup(t *testing.T) {
+	// Given a clean-up that was carried out and deleted
+	s := openRunStore(t)
+	runID := startRun(t, s, 1)
+	id := storeCleanup(t, s, factory.Cleanup{Kind: factory.CleanupRemove, WorkItem: "G-1", RunID: runID})
+	if err := s.DeleteCleanup(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+
+	// When reading whether it is superseded
+	_, err := s.CleanupSuperseded(t.Context(), id)
+
+	// Then the answer is ErrCleanupGone
+	if !errors.Is(err, factory.ErrCleanupGone) {
+		t.Errorf("err = %v, want factory.ErrCleanupGone", err)
 	}
 }
 
