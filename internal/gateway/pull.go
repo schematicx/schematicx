@@ -1,0 +1,135 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
+)
+
+// JobTaker gives the jobs the engine asks the gateway to carry out, and hands their answers back, as
+// *gatewayjobs.Taker does.
+type JobTaker interface {
+	// Take waits for the next job, reporting false once ctx ends.
+	Take(ctx context.Context) (gatewayjobs.Job, bool, error)
+	// Answer hands in the answer of job id, reporting false when the engine needed it no more.
+	Answer(ctx context.Context, id int64, answer gatewayjobs.Answer) (bool, error)
+}
+
+// answerTimeout bounds the handing in of an answer once Pull's ctx has ended.
+const answerTimeout = 10 * time.Second
+
+// Pull takes jobs from taker one after another until ctx ends, carrying out each in its own goroutine as ServeHTTP
+// would its request, the check of the Host left out, and hands in what it answered. A job id it has started is not
+// carried out again, also when a take gives it again: its kept answer is sent instead, until the board has stored one,
+// after which no take gives the job. A job started runs to its end
+// after ctx ends, and Pull returns once every answer is handed in. Its error is a take taker refused.
+func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
+	started := &startedJobs{byID: map[int64]*startedJob{}}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for ctx.Err() == nil {
+		job, ok, err := taker.Take(ctx)
+		if err != nil {
+			return fmt.Errorf("take the engine's gateway jobs: %w", err)
+		}
+		if !ok {
+			return nil
+		}
+		wg.Go(func() { s.carryOut(ctx, taker, started, job) })
+	}
+	return nil
+}
+
+func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJobs, job gatewayjobs.Job) {
+	sj, isNew := started.start(job.ID)
+	if isNew {
+		sj.answer = s.serveJob(context.WithoutCancel(ctx), job)
+		close(sj.done)
+	} else {
+		<-sj.done
+	}
+	answerCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
+	defer cancel()
+	if _, err := taker.Answer(answerCtx, job.ID, sj.answer); err != nil {
+		s.logger.Error("hand in a gateway job's answer", "job", job.ID, "method", job.Method, "path", job.Path,
+			"err", err)
+		return
+	}
+	// The board gives no job again once it holds an answer to it.
+	started.forget(job.ID)
+}
+
+// serveJob carries out job through the checks of ServeHTTP but the Host's, and answers what they answered.
+func (s *Server) serveJob(ctx context.Context, job gatewayjobs.Job) gatewayjobs.Answer {
+	w := &heldResponse{header: http.Header{}}
+	r, err := http.NewRequestWithContext(ctx, job.Method, job.Path, bytes.NewReader(job.Body))
+	if err != nil {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the job is not a request: " + err.Error()})
+		return w.answer()
+	}
+	if job.Header != nil {
+		r.Header = job.Header.Clone()
+	}
+	s.serveChecked(w, r)
+	return w.answer()
+}
+
+// startedJobs are the jobs Pull has started and not yet handed in the answer of, by id.
+type startedJobs struct {
+	mu   sync.Mutex
+	byID map[int64]*startedJob
+}
+
+// startedJob is a job's answer, set before done is closed.
+type startedJob struct {
+	done   chan struct{}
+	answer gatewayjobs.Answer
+}
+
+// start is the job id, and true when it was not started before, so the caller carries it out.
+func (st *startedJobs) start(id int64) (*startedJob, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if sj, ok := st.byID[id]; ok {
+		return sj, false
+	}
+	sj := &startedJob{done: make(chan struct{})}
+	st.byID[id] = sj
+	return sj, true
+}
+
+func (st *startedJobs) forget(id int64) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.byID, id)
+}
+
+// heldResponse is a response kept in memory.
+type heldResponse struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (h *heldResponse) Header() http.Header { return h.header }
+
+func (h *heldResponse) WriteHeader(status int) {
+	if h.status == 0 {
+		h.status = status
+	}
+}
+
+func (h *heldResponse) Write(b []byte) (int, error) {
+	h.WriteHeader(http.StatusOK)
+	return h.body.Write(b)
+}
+
+func (h *heldResponse) answer() gatewayjobs.Answer {
+	h.WriteHeader(http.StatusOK)
+	return gatewayjobs.Answer{Status: h.status, Header: h.header, Body: h.body.Bytes()}
+}

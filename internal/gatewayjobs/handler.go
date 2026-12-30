@@ -1,0 +1,248 @@
+package gatewayjobs
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ProtocolPath is the path under which the protocol's endpoints are served: POST take and POST jobs/{id}/answer.
+const ProtocolPath = "/gateway-jobs/v1/"
+
+// DefaultHoldFor is how long Handler holds a take open waiting for a job, when its HoldFor is zero. It stays below
+// DefaultHeldTimeout, so the Taker's try is answered before it gives up on it.
+const DefaultHoldFor = 10 * time.Second
+
+// maxAnswerBody bounds an answer's body; a diff or a file of a repo may be large.
+const maxAnswerBody = 64 << 20
+
+const maxTakeBody = 64 << 10
+
+// TakeBody is the body of POST take. Session names the Taker, a new one each time it starts, and Take numbers its
+// takes from 1, growing with each new take and the same each time one is sent again: a take that was given a job is
+// answered with that job again while its caller waits, and a take numbered below one seen of the same session, or of
+// a session that has ended, is a stale copy answered 410.
+type TakeBody struct {
+	Session string `json:"session"`
+	Take    int64  `json:"take"`
+}
+
+// AnswerBody is the body of POST jobs/{id}/answer.
+type AnswerBody struct {
+	Answer *Answer `json:"answer"`
+}
+
+// AnswerReceipt answers POST jobs/{id}/answer: Stored is false when an answer to the job was stored before, or its
+// caller no longer waits, so the answer is not needed and the job must not be carried out again.
+type AnswerReceipt struct {
+	Stored bool `json:"stored"`
+}
+
+// ProtocolError is the body of every refusal: what was wrong.
+type ProtocolError struct {
+	Error string `json:"error"`
+}
+
+// Handler serves a Board's jobs under ProtocolPath to the callers that hold its key as a bearer token. Set its
+// fields before it serves.
+type Handler struct {
+	board  *Board
+	key    string
+	logger *slog.Logger
+	mux    *http.ServeMux
+	takes  takeSequence
+	// HoldFor is how long a take waits for a job before it answers 204; zero means DefaultHoldFor.
+	HoldFor time.Duration
+}
+
+// NewHandler serves board's jobs to the holders of key, logging the calls refused for their key to logger.
+func NewHandler(board *Board, key string, logger *slog.Logger) *Handler {
+	h := &Handler{board: board, key: key, logger: logger, mux: http.NewServeMux(), takes: newTakeSequence()}
+	h.mux.HandleFunc("POST "+ProtocolPath+"take", h.take)
+	h.mux.HandleFunc("POST "+ProtocolPath+"jobs/{id}/answer", h.answer)
+	return h
+}
+
+// ServeHTTP refuses a call without the key with 401 before it reaches the board.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || h.key == "" || subtle.ConstantTimeCompare([]byte(given), []byte(h.key)) != 1 {
+		h.logger.Warn("refused a gateway jobs call without the right key", "method", r.Method, "path", r.URL.Path,
+			"remote", r.RemoteAddr)
+		writeError(w, http.StatusUnauthorized, "the gateway jobs key is missing or wrong")
+		return
+	}
+	h.mux.ServeHTTP(w, r)
+}
+
+// take holds a take for up to HoldFor and answers the job the board gives, or 204 when none came. The hold does not end
+// with the request's context, which also ends when the server's own does: a take answered at once then would be sent
+// again at once, over and over, while the engine still waits for its last calls. Board.Close ends it.
+func (h *Handler) take(w http.ResponseWriter, r *http.Request) {
+	var body TakeBody
+	if !decode(w, r, maxTakeBody, &body) {
+		return
+	}
+	if body.Session == "" || body.Take < 1 {
+		writeError(w, http.StatusBadRequest, "invalid body: no session or a take numbered below 1")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.holdFor())
+	defer cancel()
+	j, got := h.takes.serve(ctx, body, h.board)
+	switch got {
+	case takeEnded:
+		writeError(w, http.StatusGone, "the take has ended: send a new one")
+	case takeGiven:
+		writeJSON(w, http.StatusOK, j)
+	case takeNothing:
+		if h.board.isClosed() {
+			writeError(w, http.StatusServiceUnavailable, errClosed.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (h *Handler) answer(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		writeError(w, http.StatusBadRequest, "invalid job id")
+		return
+	}
+	var body AnswerBody
+	if !decode(w, r, maxAnswerBody, &body) {
+		return
+	}
+	if body.Answer == nil {
+		writeError(w, http.StatusBadRequest, "invalid body: no answer")
+		return
+	}
+	stored, err := h.board.answer(id, *body.Answer)
+	switch {
+	case errors.Is(err, errUnknownJob):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errNotTaken):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, AnswerReceipt{Stored: stored})
+	}
+}
+
+func (h *Handler) holdFor() time.Duration {
+	if h.HoldFor <= 0 {
+		return DefaultHoldFor
+	}
+	return h.HoldFor
+}
+
+// takeSequence is the takes of the gateway: its session, the highest take number seen in it and the last one given a
+// job, with the job's id. Its fields are read and set only while turn holds a token, so takes run one at a time.
+type takeSequence struct {
+	turn    chan struct{}
+	session string
+	// ended keeps every session of the program's life: a late take of a forgotten one would end the current one.
+	ended   map[string]bool
+	highest int64
+	given   int64
+	job     int64
+}
+
+type takeOutcome int
+
+const (
+	takeNothing takeOutcome = iota
+	takeGiven
+	takeEnded
+)
+
+func newTakeSequence() takeSequence {
+	return takeSequence{turn: make(chan struct{}, 1), ended: map[string]bool{}}
+}
+
+func (s *takeSequence) serve(ctx context.Context, body TakeBody, board *Board) (Job, takeOutcome) {
+	select {
+	case s.turn <- struct{}{}:
+	case <-ctx.Done():
+		return Job{}, takeNothing
+	}
+	defer func() { <-s.turn }()
+	if !s.admit(body.Session, body.Take) {
+		return Job{}, takeEnded
+	}
+	if body.Take == s.given {
+		j, ok := board.retake(s.job)
+		if !ok {
+			return Job{}, takeEnded
+		}
+		return j, takeGiven
+	}
+	for {
+		j, changed, ok := board.next()
+		if ok {
+			s.given, s.job = body.Take, j.ID
+			return j, takeGiven
+		}
+		if board.isClosed() {
+			return Job{}, takeNothing
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return Job{}, takeNothing
+		}
+	}
+}
+
+// admit records take of session and reports whether it is current: not below the highest take of session seen, and
+// of no session that ended. A new session ends the one before it.
+func (s *takeSequence) admit(session string, take int64) bool {
+	if session != s.session {
+		if s.ended[session] {
+			return false
+		}
+		if s.session != "" {
+			s.ended[s.session] = true
+		}
+		s.session, s.highest, s.given, s.job = session, 0, 0, 0
+	}
+	if take < s.highest {
+		return false
+	}
+	s.highest = take
+	return true
+}
+
+// decode reads r's body of at most limit bytes into into, and answers whether it did; a body too large answers 413,
+// one that is not such a JSON object 400.
+func decode(w http.ResponseWriter, r *http.Request, limit int64, into any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(into)
+	if maxErr := (*http.MaxBytesError)(nil); errors.As(err, &maxErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the body is over %d bytes", limit))
+		return false
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func writeError(w http.ResponseWriter, status int, text string) {
+	writeJSON(w, status, ProtocolError{Error: text})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
@@ -488,6 +489,27 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 	return gw, gw.Client("http://"+listener.Addr().String(), nil), stop, nil
 }
 
+// pullGatewayJobs has gw carry out board's jobs, taken with taker, until the stop it returns. Once the pull ends the
+// board is closed, so a call sent after it fails at once instead of waiting for a gateway that takes no more jobs.
+func pullGatewayJobs(ctx context.Context, gw *gateway.Server, board *gatewayjobs.Board, taker *gatewayjobs.Taker,
+	logger *slog.Logger,
+) func() {
+	// Not ended by ctx: the engine's last calls to GitHub, after the signal, still need the gateway to take them.
+	pullCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	pulled := make(chan struct{})
+	go func() {
+		defer close(pulled)
+		defer board.Close()
+		if err := gw.Pull(pullCtx, taker); err != nil {
+			logger.Error("carry out the engine's gateway jobs", "err", err)
+		}
+	}()
+	return sync.OnceFunc(func() {
+		stop()
+		<-pulled
+	})
+}
+
 // newConns are a server's connections that have sent nothing yet.
 type newConns struct {
 	mu    sync.Mutex
@@ -583,7 +605,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	// The gateway keeps one client per token, so a 401 on any call makes the poller's trust read the login again.
-	gw, throughGateway, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, gatewayCopies(home, cfg, opts),
+	gw, gatewayDirect, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, gatewayCopies(home, cfg, opts),
 		logger)
 	if err != nil {
 		_ = listener.Close()
@@ -597,6 +619,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("stop the gateway", "err", err)
 		}
 	}()
+	// The engine's calls reach the gateway as jobs it takes from the engine's server, so the gateway needs no address
+	// the engine calls; the address stays the place of its copies for git.
+	board := gatewayjobs.NewBoard()
+	throughGateway := gw.Client(gatewayDirect.BaseURL, &http.Client{Transport: board})
 	workItems := workItemsSettings(cfg, def)
 	readThroughGateway(&workItems, cfg, throughGateway)
 	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
@@ -643,8 +669,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	runnerKey := rand.Text()
+	gatewayJobsKey := rand.Text()
 	mux := http.NewServeMux()
 	mux.Handle(runner.ProtocolPath, httpapi.NewRunner(engine, runnerKey, logger))
+	mux.Handle(gatewayjobs.ProtocolPath, gatewayjobs.NewHandler(board, gatewayJobsKey, logger))
 	mux.Handle("/", httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
 		workItems, engine, engine, engine))
 	unused := newConns{conns: map[net.Conn]struct{}{}}
@@ -660,6 +688,17 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	server.RegisterOnShutdown(unused.closeAll)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
+	// The runner and the gateway call this server directly, so neither their calls nor the keys go through a proxy.
+	direct := &http.Transport{
+		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
+	}
+	engineURL := strings.TrimSuffix(browserURL(listener.Addr()), "/")
+	stopPulling := pullGatewayJobs(ctx, gw, board, &gatewayjobs.Taker{
+		BaseURL: engineURL, Key: gatewayJobsKey, HTTP: &http.Client{Transport: direct}, Logger: logger,
+	}, logger)
+	// Deferred before the engine's, poller's and runner's ends, so it runs after them: they call GitHub until then.
+	defer stopPulling()
 	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures, whose actions no
 	// runner answers any more by then.
 	defer engine.StopMeasures()
@@ -721,13 +760,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
-	// The runner calls this server directly, so neither its calls nor the key go through a proxy.
-	direct := &http.Transport{
-		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
-	}
 	jobs := &runner.Client{
-		BaseURL: strings.TrimSuffix(browserURL(listener.Addr()), "/"), Key: runnerKey,
+		BaseURL: engineURL, Key: runnerKey,
 		HTTP: &http.Client{Transport: direct}, Logger: logger,
 	}
 	local := &runner.Local{Jobs: jobs, Work: work, Places: cfg.MaxWorking, Logger: logger}
@@ -765,6 +799,12 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// The runner reaches the engine through the server, so it sends its turns' ends before the server stops.
 	stopRunning()
 	<-tookJobs
+	// The gateway takes the GitHub calls of the engine and the poller from the server, so they end before it stops.
+	<-ran
+	<-measured
+	stopPolling()
+	<-polled
+	stopPulling()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
