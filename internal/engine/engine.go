@@ -385,6 +385,8 @@ type Engine struct {
 	// mergeBudget and exchangeTimeout, when set, replace merge_pr's timers so a test ends a wait itself, not with time.
 	mergeBudget     func(ctx context.Context, d time.Duration, cause error) (context.Context, context.CancelFunc)
 	exchangeTimeout func(ctx context.Context, d time.Duration) context.Context
+	// actionTimer, when set, makes the timer that ends the wait for an action of the kind, so a test can have it fire early.
+	actionTimer func(kind runner.ActionKind, limit time.Duration) *time.Timer
 
 	wakeOnce sync.Once
 	wake     chan struct{}

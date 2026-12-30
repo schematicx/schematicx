@@ -622,9 +622,10 @@ func TestRunOnce_FailsTheRunAtTheTimeLimitWhenItCameWhileTheFolderWasBeingPrepar
 	t.Parallel()
 
 	// Given G-1 at a station with a time limit of 2s, a runner whose prepare action's answer never reaches the engine,
-	// and a claude that counts its calls
+	// a wait for that answer that ends a second before the time limit, and a claude that counts its calls
 	f := newFixture(t, "")
 	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Second
+	f.engine.ActionTimersFireEarly(runner.ActionPrepare, time.Second)
 	gate := newGatedActions(f.engine)
 	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionPrepare }
 	f.stopJobs()
@@ -652,10 +653,12 @@ func TestSpawn_FailsTheSpawnAtTheTimeLimitWhenItCameWhileItsFolderWasBeingPrepar
 	t.Parallel()
 
 	// Given G-1 at build, a build agent that spawns a review with a time limit of 2s and waits, a runner whose review's
-	// prepare action's answer never reaches the engine, and a review agent that would finish approved
+	// prepare action's answer never reaches the engine, a wait for that answer that ends a second before the time
+	// limit, and a review agent that would finish approved
 	f := newFixture(t, "")
 	withSpawns(t, f)
 	f.engine.Definition.Current().Factories[0].Stations[1].TimeLimit = 2 * time.Second
+	f.engine.ActionTimersFireEarly(runner.ActionPrepare, time.Second)
 	gate := newGatedActions(f.engine)
 	gate.drop = func(req runner.ActionRequest, _ int) bool {
 		return req.Kind == runner.ActionPrepare && req.Folder.SpawnRunID != 0

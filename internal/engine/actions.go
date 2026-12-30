@@ -329,7 +329,11 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 	}); err != nil {
 		return runner.ActionAnswer{}, false, nil, err
 	}
-	timer := time.NewTimer(limit)
+	newTimer := time.NewTimer
+	if r.actionTimer != nil {
+		newTimer = func(d time.Duration) *time.Timer { return r.actionTimer(req.Kind, d) }
+	}
+	timer := newTimer(limit)
 	defer func() {
 		if running == nil {
 			timer.Stop()
