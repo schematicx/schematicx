@@ -37,26 +37,49 @@ function init(binary, home, clone, env) {
   return token;
 }
 
-function start(binary, home, env) {
+// An engine that prints no address holds the suite until its 60 s limit; 15 s is well past a normal start.
+const addressLimit = 15_000;
+const sigtermGrace = 3_000;
+
+export function start(binary, home, env, { addressTimeout = addressLimit, killAfter = sigtermGrace } = {}) {
   const server = spawn(binary, ["start", "--home", home], { env, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   server.stderr.on("data", (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => server.on("exit", resolve));
+  const stop = async () => {
+    if (server.exitCode !== null || server.signalCode !== null) return;
+    server.kill("SIGTERM");
+    let timer;
+    const late = new Promise((resolve) => (timer = setTimeout(resolve, killAfter, "late")));
+    const outcome = await Promise.race([exited, late]);
+    clearTimeout(timer);
+    if (outcome !== "late") return;
+    server.kill("SIGKILL");
+    await exited;
+  };
   const address = new Promise((resolve, reject) => {
+    let timedOut = false;
+    const timer = setTimeout(async () => {
+      timedOut = true;
+      const seen = stderr;
+      await stop();
+      reject(new Error(`schematicx start printed no address within ${addressTimeout / 1000} s: ${seen}`));
+    }, addressTimeout);
     let stdout = "";
     server.stdout.on("data", (chunk) => {
       stdout += chunk;
       const line = stdout.match(/^(http:\/\/\S+)\n/);
-      if (line) resolve(line[1]);
+      if (line) {
+        clearTimeout(timer);
+        resolve(line[1]);
+      }
     });
-    server.on("exit", (code) => reject(new Error(`schematicx start exited ${code} before serving: ${stderr}`)));
+    server.on("exit", (code) => {
+      clearTimeout(timer);
+      if (!timedOut) reject(new Error(`schematicx start exited ${code} before serving: ${stderr}`));
+    });
   });
-  const stop = async () => {
-    if (server.exitCode !== null || server.signalCode !== null) return;
-    const exited = new Promise((resolve) => server.on("exit", resolve));
-    server.kill("SIGTERM");
-    await exited;
-  };
-  return { address, stop };
+  return { address, stop, pid: server.pid };
 }
 
 // Starts one seeded engine for the whole suite and hands its address and token to the tests through the environment,

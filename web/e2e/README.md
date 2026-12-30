@@ -32,7 +32,9 @@ client's unit tests, the design compare or the Go tests.
   `SCHEMATICX_E2E_BINARY` and runs `playwright test`. Without Chromium it fails; with `PIXEL_DIFF_ALLOW_SKIP=1` (a
   person's own machine only, never CI or the factory) it says loudly that the suite did NOT run and exits 0.
 - `engine.mjs` is the global setup: it makes a temporary home with `schematicx init`, seeds it, starts
-  `schematicx start` once for the whole suite on a free port and stops it afterwards.
+  `schematicx start` once for the whole suite on a free port and stops it afterwards. A start that prints no address
+  within 15 s fails with the engine's stderr, and a stop that SIGTERM doesn't end within 3 s ends with SIGKILL, so no
+  engine outlives the run. `engine.test.mjs` (`node --test`, run by `make check-web-e2e` before the suite) checks that.
 - `seed.mjs` holds the repo and database seed, and `seeded`, what the tests expect from it. Extend it for a new page.
 - `fixtures.mjs` gives each test `engine` (address and token), `page` (watched for errors) and `signedIn` (`page`
   after pasting the token).
