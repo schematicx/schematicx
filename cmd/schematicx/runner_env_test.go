@@ -70,10 +70,10 @@ func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEngi
 		},
 		{
 			name:   "an engine without a port named in quotes or after a list's space by a URL with an odd password",
-			engine: "https://acme.dev",
+			engine: "https://example.net",
 			environ: []string{
-				`CFG={"url":"https://bot:p;w@acme.dev"}`, "SPACED=https://a.dev https://bot:p,w@acme.dev",
-				"GIT_AUTHOR_EMAIL=bot@acme.dev",
+				`CFG={"url":"https://bot:p;w@example.net"}`, "SPACED=https://a.dev https://bot:p,w@example.net",
+				"GIT_AUTHOR_EMAIL=bot@example.net",
 			},
 			want: []string{"CFG", "SPACED"},
 		},
