@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -309,5 +310,45 @@ func TestCleanup_TakesOneOfARunsFolderRemovalsOnlyOnceTheOtherWasAnswered(t *tes
 	answered, second := slices.Index(log, "answer "+actionName(first)), slices.Index(log, "take "+string(other)+" G-1/0")
 	if answered < 0 || second < answered {
 		t.Errorf("log = %v, want %s taken after %s was answered", log, other, actionName(first))
+	}
+}
+
+func TestRun_ReturnsAtShutdownWhileARunnerHoldsACleanupAndKeepsItForTheNextStart(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine running with the clean-ups of a run left from before a restart, one of them taken by remote-1,
+	// which never answers it
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	startRunningRun(t, f)
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := f.engine.Announce(t.Context(), "remote-1", runner.Announcement{Places: 1}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+	defer stop()
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		f.engine.Run(ctx)
+	}()
+	take, cancelTake := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelTake()
+	if _, _, took, err := f.engine.TakeAction(take, "remote-1"); !took || err != nil {
+		t.Fatalf("take a clean-up = %t, %v; want one", took, err)
+	}
+
+	// When the engine shuts down
+	stop()
+
+	// Then Run returns without the clean-up's answer, and every clean-up is still stored for the next start
+	select {
+	case <-ran:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return while a runner held a clean-up")
+	}
+	if left := cleanupsLeft(t, f); len(left) != 3 {
+		t.Errorf("clean-ups = %+v, want the three left from the restart", left)
 	}
 }
