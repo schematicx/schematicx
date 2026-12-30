@@ -28,7 +28,7 @@ import (
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
 // a merge leaves pull merged. It records each request's method, path and query, and each merge's body. A request for a
 // path in hangs gets no answer until the client gives up on it, and one for a path in hangsAfterMerge does so once a
-// merge was asked. A merge answered with a 5xx still merges pull when appliedBehind5xx is set. A merge is never
+// merge was asked; each such request calls hung, when set, once it arrives, and is answered 504 after 10s at the latest. A merge answered with a 5xx still merges pull when appliedBehind5xx is set. A merge is never
 // answered when mergeLost is set: mergeApplied merges pull first, mergeClosed closes
 // it without merging and mergeIgnored leaves it. Each update of PR #5's branch is recorded with its body. The nth is
 // answered with the nth of updateReplies while they last; otherwise it is answered 202 and gives pull the new head
@@ -37,6 +37,7 @@ type mergeGitHub struct {
 	mu               sync.Mutex
 	hangs            map[string]bool
 	hangsAfterMerge  map[string]bool
+	hung             func()
 	mergeLost        lostMerge
 	appliedBehind5xx bool
 	pull             map[string]any
@@ -111,11 +112,19 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		hang = true
 	}
+	hung := g.hung
 	g.mu.Unlock()
 	if hang {
 		// The server notices the client giving up only once the request body has been read.
 		_, _ = io.Copy(io.Discard, r.Body)
-		<-r.Context().Done()
+		if hung != nil {
+			hung()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+			http.Error(w, "the stand-in stopped waiting for the client to give up", http.StatusGatewayTimeout)
+		}
 		return
 	}
 	g.mu.Lock()
@@ -227,6 +236,13 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+}
+
+// onHang has hung called each time a request that gets no answer arrives.
+func (g *mergeGitHub) onHang(hung func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.hung = hung
 }
 
 func (g *mergeGitHub) setPull(pull map[string]any) {

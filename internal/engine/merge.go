@@ -49,7 +49,11 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if !noArguments(args) {
 		return mergeRefused("merge_pr takes no arguments: it merges this work item's own pull request and no other"), nil
 	}
-	ctx, cancelBudget := context.WithTimeoutCause(runCtx, s.mergePRLimit(), errBudgetSpent)
+	budget := context.WithTimeoutCause
+	if s.engine.mergeBudget != nil {
+		budget = s.engine.mergeBudget
+	}
+	ctx, cancelBudget := budget(runCtx, s.mergePRLimit(), errBudgetSpent)
 	defer cancelBudget()
 	number, _, err := s.engine.Store.PullRequest(runCtx, s.run.ID)
 	if err != nil {
@@ -726,6 +730,9 @@ func (s ToolSet) githubTimeout() time.Duration {
 
 // githubCtx is ctx under which each HTTP exchange of a GitHub request, a page included, gets the request timeout.
 func (s ToolSet) githubCtx(ctx context.Context) context.Context {
+	if s.engine.exchangeTimeout != nil {
+		return s.engine.exchangeTimeout(ctx, s.githubTimeout())
+	}
 	return github.WithExchangeTimeout(ctx, s.githubTimeout())
 }
 

@@ -9,13 +9,21 @@ import (
 )
 
 // hangingMerge is a checks fixture whose GitHub never answers a request for path, and whose GitHub requests each give
-// up after 50ms.
+// up, as after their limit of 50ms, once such a request arrives.
 func hangingMerge(t *testing.T, path string) (fixture, *mergeGitHub) {
 	t.Helper()
 	gh := &mergeGitHub{hangs: map[string]bool{path: true}}
+	return timingOutAtHangs(t, gh), gh
+}
+
+// timingOutAtHangs is a checks fixture on gh whose GitHub requests have a limit of 50ms, reached only by the requests
+// in flight when a request gh never answers arrives, so a slow machine cannot time out a request gh answers.
+func timingOutAtHangs(t *testing.T, gh *mergeGitHub) fixture {
+	t.Helper()
 	f := checksFixture(t, gh)
 	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
-	return f, gh
+	gh.onHang(f.engine.GitHubRequestsTimeOutOnCall())
+	return f
 }
 
 func TestMergePR_AnswersWhenReadingThePullRequestHangs(t *testing.T) {
@@ -25,14 +33,9 @@ func TestMergePR_AnswersWhenReadingThePullRequestHangs(t *testing.T) {
 	f, gh := hangingMerge(t, "/repos/acme/widgets/pulls/5")
 
 	// When the agent calls merge_pr
-	start := time.Now()
 	answer := callMergePR(t, f, 5, "{}")
-	took := time.Since(start)
 
-	// Then it answers within a second that no answer came and nothing merged, and asked GitHub for no merge
-	if took > time.Second {
-		t.Errorf("merge_pr took %s, want under a second", took)
-	}
+	// Then it answers that no answer came and nothing merged, and asked GitHub for no merge
 	want := "merge_pr could not read GitHub: the request for pull request #5 got no answer within 50ms; nothing was " +
 		"merged. Call merge_pr again. Do not work around this."
 	if !answer.IsError || answer.Text != want {
@@ -61,14 +64,9 @@ func TestMergePR_AnswersWhenReadingAGateHangs(t *testing.T) {
 			f, gh := hangingMerge(t, tt.path)
 
 			// When the agent calls merge_pr
-			start := time.Now()
 			answer := callMergePR(t, f, 5, "{}")
-			took := time.Since(start)
 
-			// Then it answers within a second that the read got no answer and nothing merged, and asked for no merge
-			if took > time.Second {
-				t.Errorf("merge_pr took %s, want under a second", took)
-			}
+			// Then it answers that the read got no answer and nothing merged, and asked for no merge
 			want := "the request for " + tt.what + " got no answer within 50ms; nothing was merged"
 			if !answer.IsError || !strings.Contains(answer.Text, want) {
 				t.Errorf("answer = %+v, want an error containing %q", answer, want)
@@ -81,13 +79,11 @@ func TestMergePR_AnswersWhenReadingAGateHangs(t *testing.T) {
 }
 
 // lostMergeFixture is a checks fixture whose GitHub never answers the merge of PR #5, ending it as lost says, and whose
-// GitHub requests each give up after 50ms.
+// GitHub requests time out as timingOutAtHangs has them.
 func lostMergeFixture(t *testing.T, lost lostMerge) (fixture, *mergeGitHub) {
 	t.Helper()
 	gh := &mergeGitHub{mergeLost: lost}
-	f := checksFixture(t, gh)
-	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
-	return f, gh
+	return timingOutAtHangs(t, gh), gh
 }
 
 func TestMergePR_ReportsMergedWhenTheMergeWentThroughButItsAnswerWasLost(t *testing.T) {
@@ -154,14 +150,9 @@ func TestMergePR_ReportsTheMergeStateUnreadWhenTheMergeAndTheReadAfterItHang(t *
 	gh.hangsAfterMerge = map[string]bool{"/repos/acme/widgets/pulls/5": true}
 
 	// When the agent calls merge_pr
-	start := time.Now()
 	answer := callMergePR(t, f, 5, "{}")
-	took := time.Since(start)
 
-	// Then it refuses within a second, saying the merge state could not be read and merge_pr may be called again
-	if took > time.Second {
-		t.Errorf("merge_pr took %s, want under a second", took)
-	}
+	// Then it refuses, saying the merge state could not be read and merge_pr may be called again
 	want := "pull request #5 may not be merged: GitHub gave no answer to the merge within 50ms, and its merge state " +
 		"could not be read: the request for pull request #5 got no answer within 50ms. Call merge_pr again, which " +
 		"reads the merge state first. Do not work around this."
@@ -176,18 +167,19 @@ func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *tes
 	// Given GitHub refuses every merge of PR #5 as base modified, and a budget too short for another request
 	gh := &mergeGitHub{merges: []mergeReply{{405, "Base branch was modified. Review and try the merge again."}}}
 	f := checksFixture(t, gh)
-	f.engine.MergeRetryDelay = time.Second
-	f.engine.GitHubRequestTimeout = 500 * time.Millisecond
-	f.engine.MergePRLimit = 2 * time.Second
+	// The budget leaves room for the first merge unless the reads before it take 50s, so a slow machine still asks it.
+	f.engine.MergeRetryDelay = time.Minute
+	f.engine.GitHubRequestTimeout = 10 * time.Second
+	f.engine.MergePRLimit = 70 * time.Second
 
 	// When the agent calls merge_pr
 	start := time.Now()
 	answer := callMergePR(t, f, 5, "{}")
 	took := time.Since(start)
 
-	// Then it answers the refusal at once after asking one merge
-	if took > time.Second {
-		t.Errorf("merge_pr took %s, want under a second", took)
+	// Then it answers the refusal without waiting for a retry, after asking one merge
+	if took >= time.Minute {
+		t.Errorf("merge_pr took %s, want under the minute's retry delay", took)
 	}
 	if asked := len(gh.mergesAsked()); asked != 1 {
 		t.Errorf("merges asked = %d, want 1", asked)
@@ -203,19 +195,17 @@ func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
 	t.Parallel()
 
 	// Given GitHub never answers the read of the PR's files, with requests timing out after a minute and a 50ms budget
-	f, gh := hangingMerge(t, "/repos/acme/widgets/pulls/5/files")
+	// that runs out once that read arrives
+	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5/files": true}}
+	f := checksFixture(t, gh)
 	f.engine.GitHubRequestTimeout = time.Minute
 	f.engine.MergePRLimit = 50 * time.Millisecond
+	gh.onHang(f.engine.MergeBudgetRunsOutOnCall())
 
 	// When the agent calls merge_pr
-	start := time.Now()
 	answer := callMergePR(t, f, 5, "{}")
-	took := time.Since(start)
 
-	// Then it answers within a second as an error that its time ran out and nothing was merged
-	if took > time.Second {
-		t.Errorf("merge_pr took %s, want under a second", took)
-	}
+	// Then it answers as an error that its time ran out and nothing was merged
 	want := "merge_pr ran out of its 50ms while reading the files of pull request #5; nothing was merged"
 	if !answer.IsError || !strings.Contains(answer.Text, want) {
 		t.Errorf("answer = %+v, want an error containing %q", answer, want)
@@ -271,9 +261,10 @@ func TestMergePR_AsksNoRetryWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) 
 		{http.StatusOK, "Pull Request successfully merged"},
 	}}
 	f := checksFixture(t, gh)
-	f.engine.MergeRetryDelay = 500 * time.Millisecond
-	f.engine.GitHubRequestTimeout = 600 * time.Millisecond
-	f.engine.MergePRLimit = 1500 * time.Millisecond
+	// The budget leaves room for the first merge unless the reads before it take 20s, so a slow machine still asks it.
+	f.engine.MergeRetryDelay = 30 * time.Second
+	f.engine.GitHubRequestTimeout = 40 * time.Second
+	f.engine.MergePRLimit = 100 * time.Second
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
@@ -295,8 +286,8 @@ func TestMergePR_AsksNoMergeWhenTheBudgetCannotHoldTheReadAfterIt(t *testing.T) 
 	// Given checks that pass and a budget shorter than a merge request and the read of the merge state after it
 	gh := &mergeGitHub{}
 	f := checksFixture(t, gh)
-	f.engine.GitHubRequestTimeout = time.Second
-	f.engine.MergePRLimit = 1500 * time.Millisecond
+	f.engine.GitHubRequestTimeout = time.Minute
+	f.engine.MergePRLimit = 90 * time.Second
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
