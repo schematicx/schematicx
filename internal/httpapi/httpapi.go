@@ -75,6 +75,8 @@ type WorkItems struct {
 	TriggerLabels func() (factoryLabel, trigger string)
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
+	// UnreadableRepos gives the repos GitHub answered 404 for, in Repos order; nil means none.
+	UnreadableRepos func() []string
 	// Definition holds the factories GET /api/factories, the overview map and GET /api/usage show.
 	Definition *definition.Holder
 	// Editor reads the definition folder's station files for the definition editor and checks its edits.
@@ -323,6 +325,8 @@ type workItemsResponse struct {
 	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       GitHubStatus   `json:"github"`
+	// UnreadableRepos is never null: [] when GitHub reads every repo.
+	UnreadableRepos []string `json:"unreadableRepos"`
 }
 
 // shownRun is r as the client sees it: a work item without a run is running since it was admitted, and a queued run
@@ -437,12 +441,24 @@ func (a *api) workItemsSnapshot(ctx context.Context, factoryKey string) (workIte
 	}
 	factoryLabel, trigger := a.workItems.TriggerLabels()
 	return workItemsResponse{
-		Items:        items,
-		Repos:        repos,
-		FactoryLabel: factoryLabel,
-		TriggerLabel: trigger,
-		GitHub:       a.workItems.GitHub(),
+		Items:           items,
+		Repos:           repos,
+		FactoryLabel:    factoryLabel,
+		TriggerLabel:    trigger,
+		GitHub:          a.workItems.GitHub(),
+		UnreadableRepos: a.unreadableRepos(),
 	}, nil
+}
+
+func (a *api) unreadableRepos() []string {
+	var repos []string
+	if a.workItems.UnreadableRepos != nil {
+		repos = a.workItems.UnreadableRepos()
+	}
+	if repos == nil {
+		repos = []string{}
+	}
+	return repos
 }
 
 type runWire struct {

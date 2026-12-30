@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -73,11 +74,12 @@ type Poller struct {
 	AfterPass func(context.Context)
 	// Created, when set, is told the reference of each work item the poller stores, such as G-12.
 	Created func(workItem string)
-	// ProblemChanged, when set, is called each time Problem changes, from none to one, back, or to another problem.
-	ProblemChanged func()
+	// ReadingChanged, when set, is called each time Problem or UnreadableRepos changes.
+	ReadingChanged func()
 
-	mu      sync.Mutex
-	problem *GitHubProblem
+	mu         sync.Mutex
+	problem    *GitHubProblem
+	unreadable map[string]bool
 	// untrustedLogged holds the issues already logged as labelled by an untrusted login, keyed by untrustedKey.
 	untrustedLogged map[string]bool
 }
@@ -99,14 +101,52 @@ func (p *Poller) Problem() *GitHubProblem {
 	return &problem
 }
 
+// UnreadableRepos returns the repos, in Repos order, that GitHub answered 404 for in the last poll that reached every
+// repo, or none when no poll has.
+func (p *Poller) UnreadableRepos() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	repos := []string{}
+	for _, repo := range p.Repos {
+		if p.unreadable[repo] {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
+}
+
 func (p *Poller) setProblem(problem *GitHubProblem) {
 	p.mu.Lock()
 	changed := !sameProblem(p.problem, problem)
 	p.problem = problem
 	p.mu.Unlock()
-	if changed && p.ProblemChanged != nil {
-		p.ProblemChanged()
+	p.changed(changed)
+}
+
+func (p *Poller) setUnreadable(unreadable map[string]bool) {
+	p.mu.Lock()
+	changed := !maps.Equal(p.unreadable, unreadable)
+	p.unreadable = unreadable
+	p.mu.Unlock()
+	p.changed(changed)
+}
+
+func (p *Poller) changed(changed bool) {
+	if changed && p.ReadingChanged != nil {
+		p.ReadingChanged()
 	}
+}
+
+// listError is a failure to list a repo's labelled tickets.
+type listError struct{ err error }
+
+func (e *listError) Error() string { return e.err.Error() }
+func (e *listError) Unwrap() error { return e.err }
+
+func listedNotFound(err error) bool {
+	var listed *listError
+	var status *github.StatusError
+	return errors.As(err, &listed) && errors.As(listed.err, &status) && status.Code == http.StatusNotFound
 }
 
 func sameProblem(a, b *GitHubProblem) bool {
@@ -168,8 +208,9 @@ func (p *Poller) Run(ctx context.Context) {
 // PollOnce first reads the definition again when its folder changed and starts the work items of the station schedules
 // that are due, then lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at
 // the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
-// except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll
-// without GitHub failures clears Problem. While Paused, it ticks no schedule and admits nothing, but still lists the
+// except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll that
+// reaches every repo without such a failure clears Problem, whatever else failed, and keeps as UnreadableRepos the
+// repos GitHub answered 404 for, while a poll that ends early leaves UnreadableRepos as it was. While Paused, it ticks no schedule and admits nothing, but still lists the
 // labelled issues so that Problem stays current. This recreates the Kotlin AgentsScheduler.enter and its "Factory
 // labels" rules.
 func (p *Poller) PollOnce(ctx context.Context) error {
@@ -186,6 +227,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	}
 	var errs []error
 	skipped := map[string]bool{}
+	unreadable := map[string]bool{}
 	for _, repo := range p.Repos {
 		for _, f := range def.Factories {
 			err := p.pollFactory(ctx, def, repo, f, skipped, paused)
@@ -196,10 +238,14 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 				p.setProblem(problem)
 				return errors.Join(scheduleErr, err)
 			}
+			if listedNotFound(err) {
+				unreadable[repo] = true
+			}
 			errs = append(errs, err)
 		}
 	}
-	if len(errs) == 0 {
+	if ctx.Err() == nil {
+		p.setUnreadable(unreadable)
 		p.setProblem(nil)
 	}
 	return errors.Join(append([]error{scheduleErr}, errs...)...)
@@ -216,8 +262,11 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 		return nil
 	}
 	tickets, err := p.Tracker.Started(ctx, repo, FactoryLabelPrefix+f.Key)
-	if err != nil || paused {
-		return err
+	if err != nil {
+		return &listError{err: err}
+	}
+	if paused {
+		return nil
 	}
 	for _, tk := range tickets {
 		station, why := admittingStation(tk, starting, *def)
