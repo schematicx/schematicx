@@ -2379,6 +2379,19 @@ func (q *Queries) StartQueuedSpawn(ctx context.Context, arg StartQueuedSpawnPara
 	return result.RowsAffected()
 }
 
+const waitHeldByRun = `-- name: WaitHeldByRun :one
+SELECT EXISTS (
+    SELECT 1 FROM work_items WHERE wait_run_id = ?1 AND wait_for != '' AND ended = 0
+) AS held
+`
+
+func (q *Queries) WaitHeldByRun(ctx context.Context, runID sql.NullInt64) (bool, error) {
+	row := q.db.QueryRowContext(ctx, waitHeldByRun, runID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const workItemBranchMadeForRun = `-- name: WorkItemBranchMadeForRun :one
 SELECT work_items.branch_made FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id

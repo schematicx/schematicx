@@ -664,6 +664,15 @@ func (s *Store) PullRequestFollowed(ctx context.Context, runID int64) (bool, err
 	return followed, nil
 }
 
+// WaitHeld reports whether a work item that has not ended is still held by run runID's wait.
+func (s *Store) WaitHeld(ctx context.Context, runID int64) (bool, error) {
+	held, err := New(s.reader).WaitHeldByRun(ctx, sql.NullInt64{Int64: runID, Valid: true})
+	if err != nil {
+		return false, fmt.Errorf("check wait of run %d is held: %w", runID, err)
+	}
+	return held, nil
+}
+
 // UnwaitedPullRequests returns the pull request of every work item that has one, has not ended, is not held for GitHub
 // and whose reviewers are not yet final, each with its latest run, oldest work item first.
 func (s *Store) UnwaitedPullRequests(ctx context.Context) ([]factory.UnwaitedPullRequest, error) {

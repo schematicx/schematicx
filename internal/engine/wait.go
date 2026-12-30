@@ -141,6 +141,13 @@ func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventDat
 		log.Error("read PR of a waiting work item", "err", err)
 		return factory.EventData{}, nil, passReviews{}, false
 	}
+	// The work item may have ended while its PR was read, which leaves its reviews unread and its wait unjudged.
+	if held, err := r.Store.WaitHeld(ctx, w.RunID); err != nil || !held {
+		if err != nil {
+			log.Error("check that the work item still waits", "err", err)
+		}
+		return factory.EventData{}, nil, passReviews{}, false
+	}
 	reviews, reviewsRead := r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
 	read := passReviews{pr: w.PR, reviews: reviews, read: reviewsRead}
 	if pr.Merged && w.WaitFor != factory.WaitPersonReply {

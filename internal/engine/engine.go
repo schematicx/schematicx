@@ -119,6 +119,8 @@ type Store interface {
 	// PullRequestFollowed reports whether run runID's work item's PR is still one of them.
 	UnwaitedPullRequests(ctx context.Context) ([]factory.UnwaitedPullRequest, error)
 	PullRequestFollowed(ctx context.Context, runID int64) (bool, error)
+	// WaitHeld reports whether a work item that has not ended is still held by run runID's wait.
+	WaitHeld(ctx context.Context, runID int64) (bool, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e factory.PauseEvent) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.

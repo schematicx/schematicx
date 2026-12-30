@@ -167,18 +167,30 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 	for _, m := range missingNames {
 		switch {
 		case m.of == approvalOnEarlierCommit && pr.merged:
-		case m.of == approvalOnEarlierCommit || m.of == approvalOnEarlierCommitBesideChanges:
-			missing = append(missing, fmt.Sprintf("- %s approved an earlier commit of pull request #%d, not its head %s: "+
-				"the approval is needed again", approverName(m.name), pr.number, pr.head))
+		case m.of == approvalOnEarlierCommit:
+			missing = append(missing, earlierApprovalLine(m.name, pr))
+		case m.of == approvalOnEarlierCommitBesideChanges:
+			missing = append(missing, earlierApprovalLine(m.name, pr), earlierChangesLine(m.name, pr))
 		case m.of == approvalChangesOnEarlierCommit:
-			missing = append(missing, fmt.Sprintf("- %s requested changes on an earlier commit of pull request #%d; "+
-				"a new review is needed", approverName(m.name), pr.number))
+			missing = append(missing, earlierChangesLine(m.name, pr))
 		default:
 			missing = append(missing, fmt.Sprintf("- %s has not approved pull request #%d on GitHub",
 				approverName(m.name), pr.number))
 		}
 	}
 	return changed, missing, nil
+}
+
+// earlierApprovalLine says that name of approved approved only an earlier commit than pr's head.
+func earlierApprovalLine(name string, pr prOnGitHub) string {
+	return fmt.Sprintf("- %s approved an earlier commit of pull request #%d, not its head %s: the approval is needed again",
+		approverName(name), pr.number, pr.head)
+}
+
+// earlierChangesLine says that changes requested on an earlier commit than pr's head stand for name of approved.
+func earlierChangesLine(name string, pr prOnGitHub) string {
+	return fmt.Sprintf("- %s requested changes on an earlier commit of pull request #%d; a new review is needed",
+		approverName(name), pr.number)
 }
 
 // reviews are the reviews of the run's PR number: those the pass read, else read from GitHub.

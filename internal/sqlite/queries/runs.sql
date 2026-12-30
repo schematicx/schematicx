@@ -212,6 +212,11 @@ SELECT EXISTS (
     WHERE runs.id = ? AND w.wait_for = '' AND w.pr_reviews_final = 0 AND w.ended = 0
 ) AS followed;
 
+-- name: WaitHeldByRun :one
+SELECT EXISTS (
+    SELECT 1 FROM work_items WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '' AND ended = 0
+) AS held;
+
 -- name: ListUnwaitedPullRequests :many
 SELECT w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number,
     CAST((SELECT MAX(runs.id) FROM runs WHERE runs.work_item_id = w.id) AS INTEGER) AS run_id

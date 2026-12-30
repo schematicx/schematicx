@@ -391,10 +391,14 @@ func TestFinish_SaysAPersonsApprovalIsOnAnEarlierCommitWhileAnotherPersonRequest
 	// When G-1's agent finishes with done
 	answer := finishDoneOnce(t, f)
 
-	// Then the answer says the approval is on an earlier commit and needed again, and not that nobody approved
+	// Then the answer says the approval is on an earlier commit and needed again, that changes requested on an earlier
+	// commit stand, and not that nobody approved
 	text := answer.Content[0].Text
-	if !strings.Contains(text, earlierCommitLine) || strings.Contains(text, "has not approved") {
-		t.Errorf("answer = %q, want it to hold %q and no 'has not approved' line", text, earlierCommitLine)
+	changesLine := "- a trusted person requested changes on an earlier commit of pull request #5; a new review is needed"
+	if !strings.Contains(text, earlierCommitLine) || !strings.Contains(text, changesLine) ||
+		strings.Contains(text, "has not approved") {
+		t.Errorf("answer = %q, want it to hold %q and %q, and no 'has not approved' line", text, earlierCommitLine,
+			changesLine)
 	}
 }
 
@@ -452,6 +456,31 @@ func TestCheckWaits_ReadsAGitHubApprovalsHoldsReviewsOncePerPass(t *testing.T) {
 		t.Errorf("reviews reads = %d, want 1", got)
 	}
 	assertHeldForApprovals(t, f)
+}
+
+func TestCheckWaits_ReadsNoReviewsForAHeldWorkItemEndedWhileItsPRWasRead(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at check for coderabbit's approval its done requires, which coderabbit gave, and G-1 ending once
+	// GitHub answered the read of PR #5
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	finishDoneOnce(t, f)
+	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
+	f.engine.Pulls = endsAfterPullRead{Pulls: f.engine.Pulls, end: func() { endG1(t, f.store) }}
+	before := reviewsReads(gh)
+
+	// When the waits are checked
+	checkWaits(t, f.engine)
+
+	// Then PR #5's reviews were not read and the hold did not end with an approved event
+	if got := reviewsReads(gh) - before; got != 0 {
+		t.Errorf("reviews reads = %d, want none; requests %v", got, gh.recorded())
+	}
+	if got := eventsOf(t, f, runsOfG1(t, f)[0].ID); len(got) != 0 {
+		t.Errorf("events = %v, want none", got)
+	}
 }
 
 func TestCheckWaits_EndsAGitHubApprovalsHoldOnTheApprovalWhenThePagesReadOfTheReviewsFails(t *testing.T) {

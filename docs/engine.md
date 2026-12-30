@@ -970,7 +970,8 @@ GitHub refuses to merge a PR whose branch is behind its base, and reads its `mer
 conflict and mergeability gates and before the approval gate, `merge_pr` asks GitHub to update a behind PR's branch
 (`PUT /repos/{repo}/pulls/{n}/update-branch`, pinned with `expected_head_sha` to the head it read), merges nothing, and
 on GitHub's 202 records that it requested the update, from that head, in a `{ event: "branch_updated", head }` entry and ends the run held
-for `pr_settled`, its finish short `waits for checks after update`. That hold judges the new head, not the old one: it
+for `pr_settled`, its finish short `waits for checks after update`. A spawned run is never held, so its `merge_pr` on a behind PR is refused
+before any update is requested and sends GitHub nothing; the work item's own merge station updates the branch. That hold judges the new head, not the old one: it
 settles once the PR's head is no longer the head it updated from and the new head has checks of which none still runs.
 The 10 minutes only bound how long the new head, or its first check, may be missing: GitHub registers a new head's check
 suites a little after the update, so a missing head or a head without checks keeps waiting, and past 10 minutes the hold
