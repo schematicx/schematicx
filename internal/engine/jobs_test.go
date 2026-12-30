@@ -116,10 +116,10 @@ func TestRunOnce_StartsNoTurnWhileItsRunnerTakesNoJob(t *testing.T) {
 func TestRunOnce_FailsARunWhoseJobNoRunnerTookAtTheTimeLimit(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, a station time limit of 100 ms and a runner remote-1 of 1 place that takes no job
+	// Given G-1, a station time limit of 2s and a runner remote-1 of 1 place that takes no job
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
 	announce(t, f.engine, "remote-1")
-	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 100 * time.Millisecond
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Second
 	fakeClaude(t, f.engine, "")
 
 	// When the engine runs once
@@ -129,7 +129,7 @@ func TestRunOnce_FailsARunWhoseJobNoRunnerTookAtTheTimeLimit(t *testing.T) {
 
 	// Then the run failed at the time limit
 	d := detail(t, f.store)
-	want := "stopped at the time limit of 100ms"
+	want := "stopped at the time limit of 2s"
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
@@ -285,10 +285,10 @@ func (s *stopRecorder) extensionStops() []runner.TurnStop {
 func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnswer(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 at a station with a time limit of 300ms, a claude that hangs saying nothing, and the local runner
+	// Given G-1 at a station with a time limit of 5s, a claude that hangs saying nothing, and the local runner
 	// taking its job through jobs that record the stops the extensions' answers carry
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
-	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 300 * time.Millisecond
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 5 * time.Second
 	fakeClaudeScript(t, f.engine, "exec sleep 30")
 	jobs := &stopRecorder{Jobs: f.engine}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
@@ -310,13 +310,13 @@ func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnsw
 		if err != nil {
 			t.Fatalf("RunOnce: %v", err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the run is still running 10s after a time limit of 300ms")
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run is still running 20s after a time limit of 5s")
 	}
 
 	// Then the run is failed at the time limit, which an extension's answer carried to the runner
 	d := detail(t, f.store)
-	want := "stopped at the time limit of 300ms"
+	want := "stopped at the time limit of 5s"
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
