@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/engine"
@@ -137,6 +140,101 @@ func TestRegrant_LeavesARunThatEndedWhileItsGrantWasOnTheWayRefused(t *testing.T
 	var refused *gateway.NotGrantedError
 	if !errors.As(err, &refused) {
 		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
+	}
+}
+
+// downRemote is a Remote whose renewal of run pause waits for release once it has told renewing that it began, and
+// whose ends fail while down is set, closing ending at the first one.
+type downRemote struct {
+	engine.Remote
+	pause             int64
+	down              *atomic.Bool
+	renewing, release chan struct{}
+	ending            chan struct{}
+	endOnce           *sync.Once
+}
+
+func (d downRemote) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+	if grant.RunID == d.pause {
+		close(d.renewing)
+		<-d.release
+	}
+	return d.Remote.RenewRun(ctx, grant)
+}
+
+func (d downRemote) EndRun(ctx context.Context, runID int64) error {
+	d.endOnce.Do(func() { close(d.ending) })
+	if d.down.Load() {
+		return errors.New("the gateway is down")
+	}
+	return d.Remote.EndRun(ctx, runID)
+}
+
+func TestRegrant_EndOfTheRunWaitsForARenewalAlreadyOnItsWay(t *testing.T) {
+	t.Parallel()
+
+	// Given run 1 granted PR #12 with comment_pr and held, a renewal of it paused on its way after reading the grant,
+	// and the gateway down
+	gh := &commentPRGitHub{state: "open"}
+	f := grantedCommentFixture(t, gh)
+	grant := factory.RunGrant{RunID: 1, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}}
+	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.HoldGrant(grant)
+	down := &atomic.Bool{}
+	down.Store(true)
+	remote := downRemote{
+		Remote: f.engine.Remote, pause: 1, down: down, renewing: make(chan struct{}), release: make(chan struct{}),
+		ending: make(chan struct{}), endOnce: &sync.Once{},
+	}
+	f.engine.Remote = remote
+	renewed := make(chan struct{})
+	go func() {
+		_ = f.engine.Regrant(context.Background(), 1)
+		close(renewed)
+	}()
+	<-remote.renewing
+
+	// When the run ends, and once that end has either tried the gateway or waits for the renewal, the gateway starts
+	// again and the renewal lands
+	ended := make(chan struct{})
+	go func() {
+		f.engine.EndGrant(context.Background(), 1)
+		close(ended)
+	}()
+	waitForEndOrWaiter(t, f.engine, 1, remote.ending)
+	f.gateway.restart(t)
+	down.Store(false)
+	close(remote.release)
+	<-renewed
+	<-ended
+
+	// Then the run's key is refused at the gateway, and nothing is posted
+	run := f.gateway.engineClient().ForRun(1, f.gateway.RunAPIAuthorization(1))
+	if err := run.CreateComment(t.Context(), "acme/widgets", 12, "late"); err == nil {
+		t.Error("err = nil, want the ended run's comment refused")
+	}
+	if got := gh.posted(); len(got) != 0 {
+		t.Errorf("comments = %q, want none", got)
+	}
+}
+
+// waitForEndOrWaiter returns once ending is closed or someone waits for run runID's grant lock.
+func waitForEndOrWaiter(t *testing.T, e *engine.Engine, runID int64, ending <-chan struct{}) {
+	t.Helper()
+	for {
+		select {
+		case <-ending:
+			return
+		case <-t.Context().Done():
+			t.Fatal("the end neither reached the gateway nor waited for the renewal")
+		default:
+		}
+		if e.GrantLockWaiters(runID) > 0 {
+			return
+		}
+		runtime.Gosched()
 	}
 }
 

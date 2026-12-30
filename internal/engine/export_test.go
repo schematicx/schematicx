@@ -49,3 +49,13 @@ func (r *Engine) RenewHeld(ctx context.Context) { r.renewHeld(ctx) }
 func (r *Engine) EndGrant(ctx context.Context, runID int64) {
 	r.endGrant(ctx, runID, slog.New(slog.DiscardHandler))
 }
+
+// GrantLockWaiters is how many wait for run runID's grant lock while another holds it.
+func (r *Engine) GrantLockWaiters(runID int64) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l := r.grantLocks[runID]; l != nil {
+		return l.users - 1
+	}
+	return 0
+}
