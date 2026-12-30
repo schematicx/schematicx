@@ -266,7 +266,7 @@ the engine renews it, as the file may hold a grant whose end could not be writte
 run going on at every pass, a tool call before that is answered as an unknown run, and a run's git fetch or push waits
 up to 30 seconds for the renewal. A run's renewal and its end wait for each other, so a renewal never brings back a
 grant that ended while the gateway was down. A grant is used only once it is kept in its file. An end empties the run's file, which needs
-no free space and no write access to the folder, and never touches another run's. An end the gateway answers with an
+no free space and no write access to the folder, and never touches another run's. The emptied file then names the grant's time limit, when it has one, and the gateway's start removes the file once that has passed: a renewal carries the same limit, so it could not bring the run back. An end the gateway answers with an
 error is sent again by the engine on each pass until the gateway keeps it, and when it starts, the engine ends every
 grant the gateway holds: no run of an earlier process goes on. A run the gateway holds no grant and no end of, as when its file is lost, is answered
 428 at git's copies and an unknown run at the API; the engine's run clients and its hand-over then renew the run's

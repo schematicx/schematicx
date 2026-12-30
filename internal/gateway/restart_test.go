@@ -52,11 +52,42 @@ func (r restartable) start(t *testing.T) (*gateway.Server, string) {
 	return server, served.URL
 }
 
-func (r restartable) new() (*gateway.Server, error) {
+func (r restartable) new() (*gateway.Server, error) { return r.newAt(nil) }
+
+// newAt is new with the gateway's clock now, nil for time.Now.
+func (r restartable) newAt(now func() time.Time) (*gateway.Server, error) {
 	return gateway.New(gateway.Tokens{GitHubURL: r.standIn.URL, Main: staticTokenSource("ghp_main_secret")}, nil,
 		gateway.CopiesConfig{
-			Dir: r.home, URL: func(repo string) string { return r.standIn.URL + "/" + repo + ".git" },
+			Dir: r.home, URL: func(repo string) string { return r.standIn.URL + "/" + repo + ".git" }, Now: now,
 		}, slog.New(slog.DiscardHandler))
+}
+
+// startAt is start with the gateway's clock now.
+func (r restartable) startAt(t *testing.T, now func() time.Time) (*gateway.Server, string) {
+	t.Helper()
+	server, err := r.newAt(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := httptest.NewServer(server)
+	t.Cleanup(served.Close)
+	return server, served.URL
+}
+
+// endedWithLimit grants run 7 with a time limit of until at a gateway over r's home folder, then ends it.
+func endedWithLimit(t *testing.T, r restartable, until time.Time) *gateway.Server {
+	t.Helper()
+	server, url := r.start(t)
+	engine := server.Client(url, nil)
+	grant := commentGrant
+	grant.Until = until
+	if err := engine.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.EndRun(t.Context(), grantedRun); err != nil {
+		t.Fatal(err)
+	}
+	return server
 }
 
 func (r restartable) grantsDir() string { return filepath.Join(r.home, ".run-grants") }
@@ -172,6 +203,46 @@ func TestGateway_RefusesAnEndedRunAfterARestart(t *testing.T) {
 	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 
 	// Then the gateway refuses it as not granted, and GitHub got nothing
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
+	}
+	if n := r.calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestNew_RemovesTheEndOfARunWhoseTimeLimitHasPassed(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 granted with a time limit an hour from now and then ended at a gateway
+	r := newRestartable(t)
+	until := time.Now().Add(time.Hour)
+	endedWithLimit(t, r, until)
+
+	// When a new gateway starts over the same home folder after the time limit
+	r.startAt(t, func() time.Time { return until.Add(time.Second) })
+
+	// Then the run's file is gone
+	if _, err := os.Stat(filepath.Join(r.grantsDir(), "7.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat run 7's file = %v, want it gone", err)
+	}
+}
+
+func TestNew_KeepsTheEndOfARunWhoseTimeLimitHasNotPassed(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 granted with a time limit an hour from now and then ended at a gateway
+	r := newRestartable(t)
+	until := time.Now().Add(time.Hour)
+	before := endedWithLimit(t, r, until)
+
+	// When a new gateway starts over the same home folder before the time limit, and the run comments on its PR there
+	after, url := r.startAt(t, func() time.Time { return until.Add(-time.Minute) })
+	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
+	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway refuses it as not granted rather than as a run it never heard of, and GitHub got nothing
 	var refused *gateway.NotGrantedError
 	if !errors.As(err, &refused) {
 		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)

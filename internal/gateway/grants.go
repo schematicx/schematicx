@@ -33,6 +33,8 @@ type runGrants struct {
 	// restored is what each run whose grant was read from dir learnt, until the engine renews or ends it. A file can
 	// hold a grant whose end could not be written, so a read grant is used only once the engine says the run goes on.
 	restored map[int64]*runReach
+	// restoredUntil is the Until of each restored run's grant.
+	restoredUntil map[int64]time.Time
 	// changed is closed and replaced each time a restored run is renewed or ended.
 	changed chan struct{}
 	// waiting counts the requests waiting on a restored run.
@@ -58,8 +60,9 @@ func newRunReach() *runReach {
 	}
 }
 
-// keptGrant is how a run's grant is kept in its file. An empty file is a run whose grant ended: emptying a file needs
-// no free space and no write access to its folder, so an end is kept where a new file could not be written.
+// keptGrant is how a run's grant is kept in its file. A file that is not JSON is a run whose grant ended: emptying a
+// file needs no free space and no write access to its folder, so an end is kept where a new file could not be written.
+// An end marker may then hold endedUntilPrefix and its grant's Until, after which the gateway's start removes it.
 type keptGrant struct {
 	Grant      factory.RunGrant `json:"grant"`
 	PRs        []int            `json:"prs"`
@@ -69,6 +72,9 @@ type keptGrant struct {
 	Listed     []int            `json:"listed"`
 	ListedIDs  []int64          `json:"listedIDs"`
 }
+
+// endedUntilPrefix starts an end marker that names when its grant's time limit ended.
+const endedUntilPrefix = "ended until "
 
 // tempGrantPrefix starts the name of the file a grant is written to before it replaces the run's file.
 const tempGrantPrefix = ".grant-"
@@ -80,7 +86,8 @@ func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 	}
 	g := &runGrants{
 		now: now, dir: dir, byRun: map[int64]factory.RunGrant{}, reached: map[int64]*runReach{},
-		ended: map[int64]bool{}, restored: map[int64]*runReach{}, changed: make(chan struct{}),
+		ended: map[int64]bool{}, restored: map[int64]*runReach{}, restoredUntil: map[int64]time.Time{},
+		changed: make(chan struct{}),
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("read the runs' grants: %w", err)
@@ -105,8 +112,16 @@ func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read the runs' grants: %w", err)
 		}
-		if len(data) == 0 {
-			g.ended[id] = true
+		if len(data) == 0 || data[0] != '{' {
+			until, limited := endedUntil(data)
+			if !limited || now().Before(until) {
+				g.ended[id] = true
+				continue
+			}
+			// A renewal of the run would carry the same Until, which has passed, so it could not bring the run back.
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				return nil, fmt.Errorf("remove the end of run %d: %w", id, err)
+			}
 			continue
 		}
 		var k keptGrant
@@ -117,8 +132,19 @@ func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 			prs: setOf(k.PRs), threads: setOf(k.Threads), created: setOf(k.Created), createdIDs: setOf(k.CreatedIDs),
 			listed: setOf(k.Listed), listedIDs: setOf(k.ListedIDs),
 		}
+		g.restoredUntil[id] = k.Grant.Until
 	}
 	return g, nil
+}
+
+// endedUntil is the Until an end marker's data names, and false when it names none, as a marker whose write was cut off.
+func endedUntil(data []byte) (time.Time, bool) {
+	text, ok := strings.CutPrefix(string(data), endedUntilPrefix)
+	if !ok {
+		return time.Time{}, false
+	}
+	until, err := time.Parse(time.RFC3339Nano, text)
+	return until, err == nil
 }
 
 func setOf[K comparable](list []K) map[K]bool {
@@ -217,6 +243,7 @@ func (g *runGrants) settle(runID int64) {
 		return
 	}
 	delete(g.restored, runID)
+	delete(g.restoredUntil, runID)
 	close(g.changed)
 	g.changed = make(chan struct{})
 }
@@ -281,6 +308,10 @@ func (g *runGrants) endAll() error {
 
 // endLocked is end with g.mu held.
 func (g *runGrants) endLocked(runID int64) error {
+	until := g.byRun[runID].Until
+	if restored, ok := g.restoredUntil[runID]; ok {
+		until = restored
+	}
 	delete(g.byRun, runID)
 	delete(g.reached, runID)
 	g.ended[runID] = true
@@ -292,7 +323,24 @@ func (g *runGrants) endLocked(runID int64) error {
 	if err != nil {
 		return fmt.Errorf("keep the end of run %d: %w", runID, err)
 	}
+	if !until.IsZero() {
+		// Best effort: an empty marker, or one cut off in its write, is kept for good, which refuses no less.
+		_ = g.writeEndedUntil(runID, until)
+	}
 	return nil
+}
+
+// writeEndedUntil writes until into run runID's emptied end marker.
+func (g *runGrants) writeEndedUntil(runID int64, until time.Time) error {
+	f, err := os.OpenFile(g.path(runID), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(endedUntilPrefix + until.UTC().Format(time.RFC3339Nano))
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 // unknown reports whether run runID has no grant, ended or not, and no end, as a run granted before the gateway's file
