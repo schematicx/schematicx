@@ -218,6 +218,12 @@ func (w *Work) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult, e
 	return w.folders().MergeSpawn(w.gitContext(ctx), req)
 }
 
+// MergedSpawnLeft reports whether a spawned run's worktree is left with all its work merged, as
+// Folders.MergedSpawnLeft does.
+func (w *Work) MergedSpawnLeft(ctx context.Context, req MergeRequest) (bool, error) {
+	return w.folders().MergedSpawnLeft(w.gitContext(ctx), req)
+}
+
 // PrepareDesignFolder makes the run's design folder, git-ignored, as Folders.PrepareDesignFolder does.
 func (w *Work) PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error {
 	return w.folders().PrepareDesignFolder(w.gitContext(ctx), ref, spawnRunID)

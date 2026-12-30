@@ -31,6 +31,7 @@ const (
 	ActionMergedSubtasks      ActionKind = "merged_subtasks"
 	ActionFindBranch          ActionKind = "find_branch"
 	ActionMergeSpawn          ActionKind = "merge_spawn"
+	ActionMergedSpawnLeft     ActionKind = "merged_spawn_left"
 	ActionPrepareDesignFolder ActionKind = "prepare_design_folder"
 	ActionSaveDesignFile      ActionKind = "save_design_file"
 	ActionMeasureMerged       ActionKind = "measure_merged"
@@ -74,7 +75,7 @@ type ActionRequest struct {
 type ActionAnswer struct {
 	Failure string
 
-	// Bool is Exists', HasChanges' and OnBranchWithPrefix's answer.
+	// Bool is Exists', HasChanges', OnBranchWithPrefix's and MergedSpawnLeft's answer.
 	Bool bool
 	// Text is Head's, DiffStat's, FindBranch's and Summarize's answer, and Bytes Diff's.
 	Text  string
@@ -133,6 +134,8 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 		a.Text, err = w.FindBranch(ctx, req.Repo, req.Ref)
 	case ActionMergeSpawn:
 		a.Merge, err = w.MergeSpawn(ctx, req.Merge)
+	case ActionMergedSpawnLeft:
+		a.Bool, err = w.MergedSpawnLeft(ctx, req.Merge)
 	case ActionPrepareDesignFolder:
 		err = w.PrepareDesignFolder(ctx, req.Ref, req.SpawnRunID)
 	case ActionSaveDesignFile:

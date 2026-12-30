@@ -744,6 +744,11 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		if err != nil {
 			return ToolResult{}, err
 		}
+		if problem == "" {
+			if err := s.removeMergedSpawnLeft(ctx, spawn); err != nil {
+				return ToolResult{}, err
+			}
+		}
 		return ToolResult{Text: text}, nil
 	}
 	if problem != "" {
@@ -804,6 +809,35 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	return ToolResult{Text: fmt.Sprintf("Merged %s as %s: sub-issue #%d %s is done.%s", spawn.Branch, res.Commit,
 		number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
+}
+
+// removeMergedSpawnLeft stores the removal of the ended spawn's worktree when it is still there with all its work
+// merged: a merge whose answer was lost may have failed to remove it, and its answer was the only word of that.
+func (s ToolSet) removeMergedSpawnLeft(ctx context.Context, spawn factory.Spawn) error {
+	ref := factory.Ref(s.run.Letter, s.run.Number)
+	left, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionMergedSpawnLeft, Merge: runner.MergeRequest{
+			Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
+		},
+	})
+	if err == nil && left.Failure != "" {
+		err = errors.New(left.Failure)
+	}
+	if err != nil {
+		// The sub-issue is merged either way, and a later call reads the worktree again.
+		s.engine.logger().Warn("could not read whether a merged spawn's worktree is left", "work_item", ref,
+			"spawn", spawn.RunID, "err", err)
+		return nil
+	}
+	if !left.Bool {
+		return nil
+	}
+	if err := s.engine.cleanUp(ctx, factory.Cleanup{
+		Kind: factory.CleanupRemove, WorkItem: ref, Repo: s.run.Repo, RunID: s.run.ID, SpawnRunID: spawn.RunID,
+	}); err != nil {
+		return fmt.Errorf("store the removal of spawn %d's worktree: %w", spawn.RunID, err)
+	}
+	return nil
 }
 
 // ownSpawn is the latest spawn of the run's agent on branch, and why it is refused: no spawn of the agent works on

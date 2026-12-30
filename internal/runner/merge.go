@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
@@ -98,6 +100,28 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeRe
 		return MergeResult{}, errors.New(commandoutput.FirstLine(head, err))
 	}
 	return MergeResult{Commit: strings.TrimSpace(head)}, nil
+}
+
+// MergedSpawnLeft reports whether the spawned run's worktree is still there with nothing uncommitted and its branch
+// held by the checkout IntoRunID names, so removing it loses no work.
+func (f *Folders) MergedSpawnLeft(ctx context.Context, req MergeRequest) (bool, error) {
+	if _, err := os.Stat(f.Path(req.Ref, req.SpawnRunID)); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	changed, err := f.HasChanges(ctx, req.Ref, req.SpawnRunID)
+	if err != nil || changed {
+		return false, err
+	}
+	out, err := worktree.Git(ctx, f.Path(req.Ref, req.IntoRunID), "merge-base", "--is-ancestor",
+		"refs/heads/"+req.Branch, "HEAD")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return false, nil
+	}
+	return false, errors.New(commandoutput.FirstLine(out, err))
 }
 
 // abortMerge aborts the failed merge in worktreeDir, whose output was out, and answers git's message, saying so when

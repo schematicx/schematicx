@@ -29,7 +29,7 @@ var runnerDataNames = map[string]bool{
 	"ActionPrepare": true, "ActionDiscard": true, "ActionRelease": true, "ActionRemove": true, "ActionPrune": true,
 	"ActionHasChanges": true, "ActionHead": true, "ActionPushFacts": true, "ActionHandOver": true,
 	"ActionPushed": true, "ActionDiff": true, "ActionDiffStat": true, "ActionOnBranchWithPrefix": true,
-	"ActionMergedSubtasks": true, "ActionFindBranch": true, "ActionMergeSpawn": true,
+	"ActionMergedSubtasks": true, "ActionFindBranch": true, "ActionMergeSpawn": true, "ActionMergedSpawnLeft": true,
 	"ActionPrepareDesignFolder": true, "ActionSaveDesignFile": true, "ActionMeasureMerged": true,
 	"ActionSummarize": true,
 }

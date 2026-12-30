@@ -761,6 +761,45 @@ func TestMergeSubissue_RemovesTheSpawnsWorktreeAtALaterTryWithoutMergingAgainWhe
 	}
 }
 
+func TestMergeSubissue_RemovesTheSpawnsWorktreeAtALaterTryWhenItsRemovalFailedAndTheMergesAnswerWasLost(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with open sub-issue #8, an implement agent that leaves work uncommitted in its worktree and locks
+	// it, so its removal fails, a runner that loses every merge's answer, actions answered within 5 s, and a build
+	// agent that merges its branch for #8 twice
+	f, _ := mergeFixture(t, newSubIssuesGitHub("Add the label"))
+	clock := &testClock{at: now}
+	f.engine.Now = clock.now
+	f.engine.ActionLimit = 5 * time.Second
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionMergeSpawn }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, `echo Save > label.txt && git worktree lock "$PWD"`,
+		mergeArgs(8, implementBranch), mergeArgs(8, implementBranch))
+	runOnce(t, f.engine)
+	if answer := readToolAnswer(t, filepath.Join(dir, "merge-1")); answer.IsError {
+		t.Fatalf("second answer = %+v, want #8 already merged", answer)
+	}
+	left, err := filepath.Glob(filepath.Join(f.home, "checkouts", "G-1-spawn-*"))
+	if err != nil || len(left) != 1 {
+		t.Fatalf("spawn worktrees after the merges = %v, %v, want the one left", left, err)
+	}
+	spawnWorktree := left[0]
+
+	// When the worktree is unlocked, the engine's clock moves past the next try and the engine wakes
+	gitIn(t, f.clone, "worktree", "unlock", spawnWorktree)
+	clock.set(now.Add(engine.MaxCleanupRetry + time.Second))
+	runOnce(t, f.engine)
+
+	// Then the spawn's worktree is gone and the branch holds the spawn's merge once
+	assertGone(t, spawnWorktree)
+	if merges := mergesOn(t, f); len(merges) != 1 {
+		t.Errorf("merges on %s = %v, want one", branch, merges)
+	}
+}
+
 func TestRunOnce_EndsPromptlyWhenTheEngineStopsDuringAWritingSpawnWhoseRunnerNoLongerAnswers(t *testing.T) {
 	t.Parallel()
 
