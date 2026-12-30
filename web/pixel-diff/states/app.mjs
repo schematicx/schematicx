@@ -121,6 +121,7 @@ export const targets = {
   allowCard: (page) => page.getByTestId("allow-card"),
   workItemsEmpty: (page) => page.getByTestId("work-items-empty"),
   githubError: (page) => page.getByTestId("work-items-github-error"),
+  unreadableRepos: (page) => page.getByTestId("work-items-unreadable-repos"),
   workItemNotFound: (page) => page.getByTestId("work-item-not-found"),
   workItemOutput: (page) => page.getByTestId("work-item-output"),
   savedBanner: (page) => page.getByTestId("fe-saved"),
@@ -214,6 +215,10 @@ const goScreen = (name, route, expect, steps, more = {}) => ({ name, route, expe
 const states = [
   goScreen("work-items-empty", "#work-items/empty", "work-items-empty", [{ click: "issuesButton" }, { wait: "workItemsEmpty" }], { scene: ["empty"] }),
   goScreen("work-items-github-error", "#work-items/github-error", "work-items-github-error", [{ goto: "#issues/github-error" }, { wait: "githubError" }]),
+  goScreen("work-items-unreadable-repo", "#work-items/unreadable-repo", "work-items-unreadable-repo", [
+    { goto: "#issues/unreadable-repo" },
+    { wait: "unreadableRepos" },
+  ]),
   goScreen("work-item-not-found", "#work-item/w-999", "work-item-not-found", [{ goto: "#work-item/999" }, { wait: "workItemNotFound" }]),
   // One of Go's sample work items, whose agent chat Go draws itself, in the old world's frame.
   goScreen("work-item-long-output", "#work-item/w-6/agent=build/scroll=mid", "work-item-output", [

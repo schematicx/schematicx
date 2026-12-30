@@ -842,6 +842,8 @@ type workItemsResponse struct {
 	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       gitHubWire     `json:"github"`
+	// UnreadableRepos is a pointer so that a missing or null field differs from [].
+	UnreadableRepos *[]string `json:"unreadableRepos"`
 }
 
 func getWorkItems(t *testing.T, f fixture) (int, string) {
@@ -931,13 +933,51 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 				StartedAt: "2026-12-16T08:50:00Z", ElapsedSeconds: &elapsedOlder,
 			},
 		},
-		Repos:        []string{"acme/widgets", "acme/gadgets"},
-		FactoryLabel: "factory:gizmo",
-		TriggerLabel: "ready",
-		GitHub:       gitHubWire{OK: true},
+		Repos:           []string{"acme/widgets", "acme/gadgets"},
+		FactoryLabel:    "factory:gizmo",
+		TriggerLabel:    "ready",
+		GitHub:          gitHubWire{OK: true},
+		UnreadableRepos: &[]string{},
 	}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body)); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersTheUnreadableRepos(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		unreadable func() []string
+		want       string
+	}{
+		{name: "one unreadable", unreadable: func() []string { return []string{"example/example"} }, want: `["example/example"]`},
+		{name: "none", unreadable: func() []string { return nil }, want: `[]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a session and a router told which repos GitHub answered 404 for
+			workItems := testWorkItems
+			workItems.UnreadableRepos = tc.unreadable
+			f := newServerWith(t, workItems)
+
+			// When getting the work items
+			code, body := getWorkItems(t, f)
+
+			// Then unreadableRepos names them, as [] when there are none
+			if code != http.StatusOK {
+				t.Fatalf("GET /api/work-items = %d %q, want 200", code, body)
+			}
+			var raw map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(body), &raw); err != nil {
+				t.Fatalf("decode %q: %v", body, err)
+			}
+			if got := string(raw["unreadableRepos"]); got != tc.want {
+				t.Errorf("unreadableRepos = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 
