@@ -36,6 +36,12 @@ func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEngi
 			environ: []string{"A=10.0.0.5:8080", "B=x,10.0.0.5:8080,y", "C=http://10.0.0.5:8080/", "D=110.0.0.5:80800"},
 			want:    []string{"A", "B", "C"},
 		},
+		{
+			name:    "an engine without a port, named in a URL with a user and password",
+			engine:  "https://engine.example",
+			environ: []string{"ENGINE_URL=https://user:pw@engine.example", "HOME=/srv/engine.example"},
+			want:    []string{"ENGINE_URL"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -79,6 +85,40 @@ func TestRunnerDir_MakesARelativeFolderAbsolute(t *testing.T) {
 			// Then it is the folder's absolute path
 			if err != nil || got != want {
 				t.Errorf("runnerDir = %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
+
+func TestRunnerDir_MakesTheDefaultFolderUnderARelativeHomeAbsolute(t *testing.T) {
+	// Given no folder, no home variable for the runner, and a relative HOME
+	t.Chdir(t.TempDir())
+	t.Setenv(runnerHomeEnv, "")
+	t.Setenv("HOME", "home")
+	want, err := filepath.Abs(filepath.Join("home", ".schematicx-runner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When reading the runner's folder
+	got, err := runnerDir("")
+
+	// Then it is the default folder's absolute path
+	if err != nil || got != want {
+		t.Errorf("runnerDir = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestEngineURL_RefusesAnAddressWithAQueryOrAFragment(t *testing.T) {
+	for _, raw := range []string{"http://engine:8080?x=y", "http://engine:8080/#top", "http://engine:8080?"} {
+		t.Run(raw, func(t *testing.T) {
+			// Given an engine address with a query or a fragment
+			// When reading it as --engine's value
+			_, err := engineURL(raw)
+
+			// Then it is refused
+			if err == nil {
+				t.Errorf("engineURL(%q) = nil error, want it refused", raw)
 			}
 		})
 	}

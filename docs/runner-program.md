@@ -60,7 +60,8 @@ otherwise it exits without taking a job. The engine ignores the first announceme
 one, so the runner stays draining there until it starts again.
 
 A second Ctrl-C during the drain stops the running agents at once, as a run's stop does: each agent's program and its
-children are killed with their process group, the turns' ends are sent to the engine, and the runner exits. Either
+children are killed with their process group, the turns' ends are sent to the engine, and the runner exits. A further
+SIGTERM, such as a second `runner stop`, is logged and leaves the drain going. Either
 way every run's temporary folder is cleaned as after any turn, and no process the runner started is left.
 
 `runner stop` does the first Ctrl-C for a runner in another terminal: it reads the pid from the folder's

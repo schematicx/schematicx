@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -110,6 +111,10 @@ func startStopFixture(t *testing.T) *stopFixture {
 		"touch '"+started+"'\n"+
 		"while [ ! -e '"+f.release+"' ]; do sleep 0.01; done\n"+
 		"finish_ok; cat '"+stream+"'")
+	// Caught here as well, a signal that reaches the test after the runner stopped catching it cannot end the test.
+	caught := make(chan os.Signal, 8)
+	signal.Notify(caught, os.Interrupt, syscall.SIGTERM)
+	t.Cleanup(func() { signal.Stop(caught) })
 	clone, token, opts := twoTicketHome(t)
 	t.Setenv(runnerKeyEnv, "the-runners-key")
 	base, _ := startWithOptions(t, opts)
@@ -131,8 +136,8 @@ func startStopFixture(t *testing.T) *stopFixture {
 		select {
 		case <-f.exited:
 		default:
-			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+			_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+			_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
 			select {
 			case <-f.exited:
 			case <-time.After(30 * time.Second):
@@ -253,6 +258,38 @@ func TestRunnerStart_ASecondInterruptDuringADrainStopsTheAgentAndItsChildren(t *
 	}
 	if !f.sleepGone(t) {
 		t.Error("the agent's child sleep outlived the runner")
+	}
+}
+
+func TestRunnerStart_ASecondSIGTERMDuringADrainLetsTheRunningAgentFinish(t *testing.T) {
+	// Given a runner of one place whose agent runs one ticket, and that drains after a SIGTERM
+	f := startStopFixture(t)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	f.waitForDrain(t)
+
+	// When it gets a second SIGTERM, and once it logged it, the agent is let finish
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(f.logs.String(), "already stopping"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the runner did not log the second SIGTERM; it logged %s", f.logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.WriteFile(f.release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result := f.waitForExit(t)
+
+	// Then the runner exited 0 with the running ticket's run done
+	if result.code != 0 {
+		t.Errorf("runner start = %d, stderr %q; want 0", result.code, result.stderr)
+	}
+	if got := workItemState(t, f.base, f.cookie, f.running); got.Status != "done" {
+		t.Errorf("%s = %+v, want done", f.running, got)
 	}
 }
 

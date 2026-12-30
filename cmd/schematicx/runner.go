@@ -55,7 +55,7 @@ func parseRunnerStart(args []string, stderr io.Writer) (runnerOptions, bool) {
 }
 
 // runnerStart takes the engine's jobs as a runner of its own. The first SIGINT or SIGTERM drains it: the running
-// agents finish and no new run starts on it. A second stops the agents at once.
+// agents finish and no new run starts on it. A SIGINT after it stops the agents at once.
 func runnerStart(opts runnerOptions, stderr io.Writer, logger *slog.Logger) int {
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -71,11 +71,19 @@ func runnerStart(opts runnerOptions, stderr io.Writer, logger *slog.Logger) int 
 		}
 		logger.Info("stopping once the running agents finish; interrupt again to stop them now")
 		close(drain)
-		select {
-		case <-signals:
-			logger.Info("stopping the running agents")
-			cancel()
-		case <-ctx.Done():
+		for {
+			select {
+			case sig := <-signals:
+				// runner stop sends SIGTERM, which a second runner stop or a service manager may send again.
+				if sig != os.Interrupt {
+					logger.Info("already stopping once the running agents finish; interrupt to stop them now")
+					continue
+				}
+				logger.Info("stopping the running agents")
+				cancel()
+			case <-ctx.Done():
+			}
+			return
 		}
 	}()
 	return serveRunner(ctx, drain, opts, stderr, logger)
@@ -224,6 +232,10 @@ func engineURL(raw string) (*url.URL, error) {
 	if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("--engine %q is not an http or https address", raw)
 	}
+	// The protocol's paths are appended to the address, so they would land in a query or a fragment.
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, fmt.Errorf("--engine %q has a query or a fragment, which the engine's address cannot have", raw)
+	}
 	return u, nil
 }
 
@@ -238,7 +250,7 @@ func runnerDir(dir string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("find the runner's folder: give --dir or set %s: %w", runnerHomeEnv, err)
 		}
-		return filepath.Join(home, ".schematicx-runner"), nil
+		dir = filepath.Join(home, ".schematicx-runner")
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -248,8 +260,8 @@ func runnerDir(dir string) (string, error) {
 }
 
 // hiddenFromAgents are the names of environ's variables whose value holds key or names engine's address, which no
-// agent's program, git or hook gets. The address is named by engine's host after "//", or, with a port, standing alone,
-// so that a path or a list holding the host's name as a word, such as HOME=/srv/engine, is kept.
+// agent's program, git or hook gets. The address is named by engine's host after "//" or a URL's "@", or, with a port,
+// standing alone, so that a path or a list holding the host's name as a word, such as HOME=/srv/engine, is kept.
 func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
 	var names []string
 	for _, kv := range environ {
@@ -271,7 +283,8 @@ func namesAddress(value, host string, withPort bool) bool {
 		start, end := from+i, from+i+len(host)
 		standsAlone := start == 0 || !hostChar(value[start-1])
 		if end == len(value) || !hostChar(value[end]) {
-			if strings.HasSuffix(value[:start], "//") || withPort && standsAlone {
+			afterURLStart := strings.HasSuffix(value[:start], "//") || strings.HasSuffix(value[:start], "@")
+			if afterURLStart || withPort && standsAlone {
 				return true
 			}
 		}
