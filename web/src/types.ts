@@ -99,6 +99,8 @@ export interface WorkItemsResponse {
   triggerLabel: string;
   /** Whether GitHub could be read; when not, the tool that is not signed in and the command that fixes it. */
   github: { ok: boolean; error?: { tool: string; fix: string } };
+  /** Repositories (`owner/repo`) GitHub answers 404 for, so their new issues are not picked up; `[]` when none. */
+  unreadableRepos?: string[];
 }
 
 /** One tool call in a run's entries. */

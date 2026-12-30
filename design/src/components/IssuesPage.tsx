@@ -50,6 +50,8 @@ interface Props {
   start?: IssuesStart;
   /** GitHub can't be read: the tool and the command that fixes it, shown above the list. */
   githubError?: { tool: string; fix: string } | null;
+  /** Repositories (`owner/repo`) GitHub can't read, named above the list. */
+  unreadableRepos?: readonly string[] | undefined;
 }
 
 /** The labels an issue needs, and the repositories it may be in, to start a work item. */
@@ -84,6 +86,25 @@ function GithubError({ tool, fix }: { tool: string; fix: string }) {
       <span className="mark-fail" aria-hidden="true" />
       <span>
         GitHub can’t be read, so new issues won’t be picked up: <code>{tool}</code> is not signed in. Run <code>{fix}</code> in a terminal.
+      </span>
+    </div>
+  );
+}
+
+function UnreadableRepos({ repos }: { repos: readonly string[] }) {
+  return (
+    <div className="is-gh-error" role="alert" data-testid="work-items-unreadable-repos">
+      <span className="mark-fail" aria-hidden="true" />
+      <span>
+        Can’t read{" "}
+        {repos.map((r, i) => (
+          <span key={r}>
+            {i > 0 && (i === repos.length - 1 ? " and " : ", ")}
+            <code>{r}</code>
+          </span>
+        ))}
+        , so {repos.length === 1 ? "its" : "their"} new issues won’t be picked up. Check the name, and that your GitHub key has access to{" "}
+        {repos.length === 1 ? "it" : "them"}.
       </span>
     </div>
   );
@@ -210,7 +231,7 @@ function IssueList({ rows, pill, query, floorName, stationTitle, onOpen }: ListP
 
 type MenuFlag = "statusMenu" | "floorMenu" | "stationMenu" | "sortMenu";
 
-export function IssuesPage({ workItems, floors, route, onRoute, onOpen, start, githubError }: Props) {
+export function IssuesPage({ workItems, floors, route, onRoute, onOpen, start, githubError, unreadableRepos }: Props) {
   return (
     <div className="page" data-testid="page-issues">
       <TopBar title="Work items" />
@@ -218,6 +239,7 @@ export function IssuesPage({ workItems, floors, route, onRoute, onOpen, start, g
         {start && workItems.length === 0 ? (
           <>
             {githubError && <GithubError {...githubError} />}
+            {unreadableRepos && unreadableRepos.length > 0 && <UnreadableRepos repos={unreadableRepos} />}
             <NoWorkItems {...start} />
           </>
         ) : (
@@ -228,6 +250,7 @@ export function IssuesPage({ workItems, floors, route, onRoute, onOpen, start, g
             onRoute={onRoute}
             onOpen={onOpen}
             githubError={githubError}
+            unreadableRepos={unreadableRepos}
           />
         )}
       </div>
@@ -235,7 +258,7 @@ export function IssuesPage({ workItems, floors, route, onRoute, onOpen, start, g
   );
 }
 
-function IssuesList({ workItems, floors, route, onRoute, onOpen, githubError }: Omit<Props, "start">) {
+function IssuesList({ workItems, floors, route, onRoute, onOpen, githubError, unreadableRepos }: Omit<Props, "start">) {
   const { pill, q: query } = route;
   const sort = route.sort ?? defaultSort(pill);
   const floor = knownFloor(route.floor, floors);
@@ -328,6 +351,7 @@ function IssuesList({ workItems, floors, route, onRoute, onOpen, githubError }: 
           }}
         />
         {githubError && <GithubError {...githubError} />}
+        {unreadableRepos && unreadableRepos.length > 0 && <UnreadableRepos repos={unreadableRepos} />}
         <div data-testid="issues-list" id="issues-list">
           <IssueList key={pill} rows={rows} pill={pill} query={query} floorName={floorName} stationTitle={stationTitle} onOpen={onOpen} />
         </div>

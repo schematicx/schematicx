@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSnapshotApi } from "./fixtures/workItemsStreams";
+import { createSnapshotApi, type FakeEventStream } from "./fixtures/workItemsStreams";
 import { App } from "./App";
 import type { StreamFactory } from "./lib/feed";
 import { strictFetch } from "./lib/strictFetch";
@@ -32,16 +32,23 @@ const ITEMS: WorkItemWire[] = [
 ];
 
 // Renders App on `hash` over a server that has `items` in the core factory, and waits for the Issues page.
-async function openIssues(hash: string, items: WorkItemWire[] = ITEMS, github: WorkItemsResponse["github"] = { ok: true }) {
+async function openIssues(
+  hash: string,
+  items: WorkItemWire[] = ITEMS,
+  github: WorkItemsResponse["github"] = { ok: true },
+  more: Partial<WorkItemsResponse> = {},
+  opened: FakeEventStream[] = [],
+) {
   window.location.hash = hash;
-  const list: WorkItemsResponse = { items, repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github };
+  const list: WorkItemsResponse = { items, repos: ["acme/app"], factoryLabel: "factory:core", triggerLabel: "ready", github, ...more };
   const routes = {
     "GET /api/session": { status: 204 },
     "GET /api/work-items": { status: 200, body: list },
     "GET /api/factories": { status: 200, body: [CORE] },
   };
-  render(<App api={createSnapshotApi(strictFetch(routes), silentStreams)} />);
+  render(<App api={createSnapshotApi(strictFetch(routes), silentStreams, opened)} />);
   await screen.findByTestId("page-issues");
+  return list;
 }
 
 // Rows are `issue-row-<floor>-<id>`.
@@ -219,5 +226,75 @@ describe("the Work items address", () => {
     expect(error.textContent).toBe("GitHub can’t be read, so new issues won’t be picked up: gh is not signed in. Run gh auth login in a terminal.");
     await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
     expect(error.compareDocumentPosition(screen.getByTestId("issues-list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("Given a repository GitHub can't read When #work-items opens Then a red line names it and says what to check, and the rows are still listed", async () => {
+    // Given
+    const more = { unreadableRepos: ["example/example"] };
+
+    // When
+    await openIssues("#work-items", ITEMS, { ok: true }, more);
+
+    // Then
+    const line = await screen.findByTestId("work-items-unreadable-repos");
+    expect([line.getAttribute("role"), line.textContent]).toEqual([
+      "alert",
+      "Can’t read example/example, so its new issues won’t be picked up. Check the name, and that your GitHub key has access to it.",
+    ]);
+    await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
+  });
+
+  it("Given two configured repositories and one GitHub can't read When #work-items opens Then the red line names only that one", async () => {
+    // Given
+    const more = { repos: ["acme/app", "acme/gone"], unreadableRepos: ["acme/gone"] };
+
+    // When
+    await openIssues("#work-items", ITEMS, { ok: true }, more);
+
+    // Then
+    const line = await screen.findByTestId("work-items-unreadable-repos");
+    expect([...line.querySelectorAll("code")].map((code) => code.textContent)).toEqual(["acme/gone"]);
+  });
+
+  it("Given two repositories GitHub can't read When #work-items opens Then the one red line names both", async () => {
+    // Given
+    const more = { unreadableRepos: ["a/b", "c/d"] };
+
+    // When
+    await openIssues("#work-items", ITEMS, { ok: true }, more);
+
+    // Then
+    expect((await screen.findByTestId("work-items-unreadable-repos")).textContent).toBe(
+      "Can’t read a/b and c/d, so their new issues won’t be picked up. Check the name, and that your GitHub key has access to them.",
+    );
+  });
+
+  it("Given the red line naming a repository When the stream sends no unreadable repositories Then the line goes without a reload", async () => {
+    // Given
+    const opened: FakeEventStream[] = [];
+    const list = await openIssues("#work-items", ITEMS, { ok: true }, { unreadableRepos: ["example/example"] }, opened);
+    await screen.findByTestId("work-items-unreadable-repos");
+
+    // When
+    act(() => opened.at(-1)!.emit("work-items", { ...list, unreadableRepos: [] }));
+
+    // Then
+    await waitFor(() => expect(screen.queryByTestId("work-items-unreadable-repos")).toBeNull());
+    expect(listed()).toHaveLength(ITEMS.length);
+  });
+
+  it.each([
+    [{ ok: false, error: { tool: "gh", fix: "gh auth login" } }, [true, false]],
+    [{ ok: true }, [false, false]],
+  ] as const)("Given github %j and no unreadable repositories When #work-items opens Then the GitHub warning shows %j and the repository line does not", async (github, want) => {
+    // Given
+    const more = { unreadableRepos: [] };
+
+    // When
+    await openIssues("#work-items", ITEMS, github, more);
+
+    // Then
+    await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
+    expect([screen.queryByTestId("work-items-github-error") !== null, screen.queryByTestId("work-items-unreadable-repos") !== null]).toEqual(want);
   });
 });

@@ -45,6 +45,8 @@ interface Props {
   issuesStart?: IssuesStart;
   /** GitHub can't be read: the tool and the command that fixes it, shown above the Work items list. */
   githubError?: { tool: string; fix: string } | null;
+  /** Repositories (`owner/repo`) GitHub can't read, named above the Work items list. */
+  unreadableRepos?: readonly string[];
   /** A page the App does not route itself, shown in the main area in place of its own. */
   routedPage?: ReactNode;
   onSignedOut?: () => void;
@@ -154,7 +156,7 @@ function redirectToRef(workItem: WorkItem) {
   if (workItemSegmentFromHash(hash) !== workItem.ref) window.history.replaceState(window.history.state, "", withWorkItemSegment(hash, workItem.ref));
 }
 
-export function App({ stream = browserStream, fetcher, account, organisation, repos, issuesStart, githubError, routedPage, onSignedOut }: Props) {
+export function App({ stream = browserStream, fetcher, account, organisation, repos, issuesStart, githubError, unreadableRepos, routedPage, onSignedOut }: Props) {
   // First, so every state below reads the redirected hash.
   useState(redirectOldHash);
   const factories = useFactories(fetcher);
@@ -582,6 +584,7 @@ export function App({ stream = browserStream, fetcher, account, organisation, re
                     onOpen={(key, id) => openWorkItem(key, id, "issues")}
                     start={issuesStart}
                     githubError={githubError}
+                    unreadableRepos={unreadableRepos}
                   />
                 )}
                 {page === "prs" && (
