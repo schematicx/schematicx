@@ -93,6 +93,8 @@ func (f *fakeJobs) Announce(_ context.Context, holder string, a runner.Announcem
 	return nil
 }
 
+func (f *fakeJobs) HeldPlaces(context.Context, string) (int, error) { return 0, nil }
+
 func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -543,6 +545,8 @@ type unansweredReports struct {
 
 func (u *unansweredReports) Announce(context.Context, string, runner.Announcement) error { return nil }
 
+func (u *unansweredReports) HeldPlaces(context.Context, string) (int, error) { return 0, nil }
+
 func (u *unansweredReports) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
 	if !u.given {
 		u.given = true
@@ -741,6 +745,8 @@ type unansweredAnswers struct {
 }
 
 func (u *unansweredAnswers) Announce(context.Context, string, runner.Announcement) error { return nil }
+
+func (u *unansweredAnswers) HeldPlaces(context.Context, string) (int, error) { return 0, nil }
 
 func (u *unansweredAnswers) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
 	<-ctx.Done()

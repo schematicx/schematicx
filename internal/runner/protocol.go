@@ -24,10 +24,16 @@ type AnnounceBody struct {
 	Holder      string            `json:"holder"`
 	Places      int               `json:"places"`
 	Unavailable map[string]string `json:"unavailable,omitempty"`
+	Draining    bool              `json:"draining,omitempty"`
 	Protocol    int               `json:"protocol"`
 }
 
-// HolderBody is the body of POST jobs/{id}/extend.
+// HeldPlaces answers POST places: how many runs hold a place on the holder.
+type HeldPlaces struct {
+	Held int `json:"held"`
+}
+
+// HolderBody is the body of POST jobs/{id}/extend and places.
 type HolderBody struct {
 	Holder string `json:"holder"`
 }

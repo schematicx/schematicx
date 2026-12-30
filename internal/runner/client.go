@@ -67,11 +67,22 @@ type Client struct {
 
 // Announce sends holder's announcement.
 func (c *Client) Announce(ctx context.Context, holder string, a Announcement) error {
-	body := AnnounceBody{Holder: holder, Places: a.Places, Unavailable: a.Unavailable, Protocol: ProtocolVersion}
+	body := AnnounceBody{
+		Holder: holder, Places: a.Places, Unavailable: a.Unavailable, Draining: a.Draining, Protocol: ProtocolVersion,
+	}
 	if _, err := c.call(ctx, "announce", body, nil, c.callTimeout()); err != nil {
 		return fmt.Errorf("announce %s: %w", holder, err)
 	}
 	return nil
+}
+
+// HeldPlaces asks how many runs hold a place on holder.
+func (c *Client) HeldPlaces(ctx context.Context, holder string) (int, error) {
+	var h HeldPlaces
+	if _, err := c.call(ctx, "places", HolderBody{Holder: holder}, &h, c.callTimeout()); err != nil {
+		return 0, fmt.Errorf("ask the places held on %s: %w", holder, err)
+	}
+	return h.Held, nil
 }
 
 // TakeJob asks for a job for holder again each time the engine answers that none came, until one comes or ctx ends.

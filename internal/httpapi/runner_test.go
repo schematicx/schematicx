@@ -659,3 +659,104 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// announcementRecorder is the engine's jobs, recording each announcement that reached them and answering held for
+// the places held on every holder.
+type announcementRecorder struct {
+	httpapi.Jobs
+	held int
+
+	mu        sync.Mutex
+	announced []runner.Announcement
+}
+
+func (a *announcementRecorder) Announce(ctx context.Context, holder string, an runner.Announcement) error {
+	a.mu.Lock()
+	a.announced = append(a.announced, an)
+	a.mu.Unlock()
+	return a.Jobs.Announce(ctx, holder, an)
+}
+
+func (a *announcementRecorder) HeldPlaces(context.Context, string) (int, error) { return a.held, nil }
+
+func (a *announcementRecorder) announcements() []runner.Announcement {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.announced)
+}
+
+// serveRecordedRunnerAPI serves the runner API of a real engine through jobs that record its announcements and
+// answer held places held.
+func serveRecordedRunnerAPI(t *testing.T, held int) (*announcementRecorder, string) {
+	t.Helper()
+	f := newRouter(t, "127.0.0.1:0")
+	jobs := &announcementRecorder{Jobs: f.engine, held: held}
+	server := httptest.NewServer(httpapi.NewRunner(jobs, runnerKey, slog.New(slog.DiscardHandler)))
+	t.Cleanup(server.Close)
+	return jobs, server.URL
+}
+
+func TestRunnerAPI_AnnouncesADrainingRunnerAndAnswersHowManyRunsHoldItsPlaces(t *testing.T) {
+	t.Parallel()
+
+	// Given the runner API of a real engine whose jobs answer that 2 runs hold a runner's places
+	jobs, url := serveRecordedRunnerAPI(t, 2)
+	auth := "Bearer " + runnerKey
+
+	// When r1 announces itself draining, then asks how many runs hold its places
+	announced, _ := postRunner(t, url, "announce", auth, currentProtocol, `{"holder":"r1","places":1,"draining":true}`)
+	asked, body := postRunner(t, url, "places", auth, currentProtocol, `{"holder":"r1"}`)
+
+	// Then the announcement reached the engine draining, and the question answers 200 with 2 held
+	if announced != http.StatusNoContent || asked != http.StatusOK {
+		t.Fatalf("announce = %d, places = %d %q; want 204 and 200", announced, asked, body)
+	}
+	if diff := cmp.Diff([]runner.Announcement{{Places: 1, Draining: true}}, jobs.announcements()); diff != "" {
+		t.Errorf("announcements (-want +got):\n%s", diff)
+	}
+	if strings.TrimSpace(body) != `{"held":2}` {
+		t.Errorf("places answer = %q, want {\"held\":2}", body)
+	}
+}
+
+func TestRunnerAPI_RefusesAnAnnouncementWithAnUnknownOrWronglyTypedDrainingAndChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	// Given the runner API of a real engine
+	jobs, url := serveRecordedRunnerAPI(t, 0)
+	auth := "Bearer " + runnerKey
+
+	// When announcements with a draining that is a string, a number, and a misspelled draining come in
+	var statuses []int
+	for _, body := range []string{
+		`{"holder":"r1","places":1,"draining":"yes"}`,
+		`{"holder":"r1","places":1,"draining":1}`,
+		`{"holder":"r1","places":1,"drain":true}`,
+	} {
+		status, _ := postRunner(t, url, "announce", auth, currentProtocol, body)
+		statuses = append(statuses, status)
+	}
+
+	// Then each answers 400, and no announcement reached the engine
+	if diff := cmp.Diff([]int{400, 400, 400}, statuses); diff != "" {
+		t.Errorf("statuses (-want +got):\n%s", diff)
+	}
+	if got := jobs.announcements(); len(got) != 0 {
+		t.Errorf("announcements = %+v, want none", got)
+	}
+}
+
+func TestRunnerAPI_RefusesAQuestionOfThePlacesHeldThatNamesNoHolder(t *testing.T) {
+	t.Parallel()
+
+	// Given the runner API of a real engine
+	_, url := serveRecordedRunnerAPI(t, 0)
+
+	// When the places held are asked for without a holder
+	status, _ := postRunner(t, url, "places", "Bearer "+runnerKey, currentProtocol, `{}`)
+
+	// Then it answers 400
+	if status != http.StatusBadRequest {
+		t.Errorf("places = %d, want 400", status)
+	}
+}

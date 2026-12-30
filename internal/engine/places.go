@@ -15,6 +15,8 @@ import (
 // runnerPlaces is what one runner announced and how many of its places runs hold.
 type runnerPlaces struct {
 	offered, held int
+	// draining is that the runner takes no new run's place, while the runs holding its places keep them.
+	draining bool
 	// unavailable is, by provider, why the runner cannot start that provider's program.
 	unavailable map[string]string
 }
@@ -26,8 +28,9 @@ type heldPlace struct {
 
 // Announce records that the runner holder takes runs' turns as jobs, at most a.Places runs at once, and cannot start
 // the programs of a.Unavailable's providers, and wakes the engine so waiting work can start on it. A later
-// announcement of holder replaces the earlier one; runs already holding more places keep them until they end. Places
-// below 1 are refused.
+// announcement of holder replaces the earlier one; runs already holding more places keep them until they end. While
+// a.Draining, holder takes no new run's place, also for a work item whose folders it has, which then waits; the runs
+// holding its places keep them, and their turns' jobs and actions still go to it. Places below 1 are refused.
 func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcement) error {
 	if a.Places < 1 {
 		return fmt.Errorf("announce runner %s: %d places, want at least 1", holder, a.Places)
@@ -43,22 +46,41 @@ func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcemen
 	}
 	p.offered = a.Places
 	p.unavailable = a.Unavailable
+	p.draining = a.Draining
 	r.mu.Unlock()
 	r.actions.notify()
 	r.Wake()
 	return nil
 }
 
-// placeFree reports whether some runner has a place no run holds.
+// HeldPlaces answers how many runs hold a place on the runner holder; 0 for a holder that never announced itself.
+func (r *Engine) HeldPlaces(_ context.Context, holder string) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.runners[holder]; p != nil {
+		return p.held, nil
+	}
+	return 0, nil
+}
+
+// placeFree reports whether some runner has a place a new run can take.
 func (r *Engine) placeFree() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, p := range r.runners {
-		if p.held < p.offered {
+		if p.free() > 0 {
 			return true
 		}
 	}
 	return false
+}
+
+// free is how many places a new run can take on the runner: none while it drains.
+func (p *runnerPlaces) free() int {
+	if p.draining {
+		return 0
+	}
+	return max(p.offered-p.held, 0)
 }
 
 // someProviderUnrunnable reports whether some provider's program is announced unavailable by every announced runner.
@@ -93,7 +115,7 @@ func (r *Engine) placeFreeFor(ref, provider string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if p := r.runners[r.refHolders[ref]]; p != nil && p.canRun(provider) {
-		return p.held < p.offered
+		return p.free() > 0
 	}
 	capable := false
 	for _, p := range r.runners {
@@ -101,7 +123,7 @@ func (r *Engine) placeFreeFor(ref, provider string) bool {
 			continue
 		}
 		capable = true
-		if p.held < p.offered {
+		if p.free() > 0 {
 			return true
 		}
 	}
@@ -137,7 +159,7 @@ func (r *Engine) takePlace(runID int64, ref, provider string) (release func()) {
 				holder, best = name, p
 				continue
 			}
-			if c := cmp.Compare(p.offered-p.held, best.offered-best.held); c > 0 || (c == 0 && name < holder) {
+			if c := cmp.Compare(p.free(), best.free()); c > 0 || (c == 0 && name < holder) {
 				holder, best = name, p
 			}
 		}

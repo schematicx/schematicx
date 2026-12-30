@@ -26,7 +26,7 @@ const DefaultHoldFor = 10 * time.Second
 // or a design file may be large.
 const DefaultMaxRunnerBody = 64 << 20
 
-// maxSmallRunnerBody bounds the body of an announcement, a take and an extension.
+// maxSmallRunnerBody bounds the body of an announcement, a take, an extension and a question of the places held.
 const maxSmallRunnerBody = 64 << 10
 
 // Jobs is runner.Jobs with the job or action a runner took given to it again, for a take whose answer was lost.
@@ -60,6 +60,7 @@ func NewRunner(jobs Jobs, key string, logger *slog.Logger) *RunnerAPI {
 	a := &RunnerAPI{jobs: jobs, key: key, logger: logger, mux: http.NewServeMux()}
 	p := runner.ProtocolPath
 	a.mux.HandleFunc("POST "+p+"announce", a.announce)
+	a.mux.HandleFunc("POST "+p+"places", a.heldPlaces)
 	a.mux.HandleFunc("POST "+p+"jobs/take", a.takeJob)
 	a.mux.HandleFunc("POST "+p+"jobs/{id}/extend", a.extendJob)
 	a.mux.HandleFunc("POST "+p+"jobs/{id}/reports", a.reportJob)
@@ -99,12 +100,24 @@ func (a *RunnerAPI) announce(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := a.jobs.Announce(r.Context(), body.Holder, runner.Announcement{
-		Places: body.Places, Unavailable: body.Unavailable,
+		Places: body.Places, Unavailable: body.Unavailable, Draining: body.Draining,
 	})
 	if a.failed(w, r, err) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *RunnerAPI) heldPlaces(w http.ResponseWriter, r *http.Request) {
+	var body runner.HolderBody
+	if !decodeRunnerBody(w, r, maxSmallRunnerBody, &body) {
+		return
+	}
+	held, err := a.jobs.HeldPlaces(r.Context(), body.Holder)
+	if a.failed(w, r, err) {
+		return
+	}
+	writeRunnerJSON(w, http.StatusOK, runner.HeldPlaces{Held: held})
 }
 
 func (a *RunnerAPI) takeJob(w http.ResponseWriter, r *http.Request) {
