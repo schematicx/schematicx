@@ -194,6 +194,8 @@ func TestRunnerStart_RefusesASecondRunnerOnTheSameFolder(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		// The server sees the client leave only once the body is read; unread, the handler would hold up Close.
+		_, _ = io.Copy(io.Discard, r.Body)
 		<-r.Context().Done()
 	}))
 	defer engine.Close()
