@@ -421,6 +421,57 @@ func TestSendDueCleanups_SkipsACleanupCarriedOutAfterTheListWasRead(t *testing.T
 	}
 }
 
+func TestSendDueCleanups_LeavesACleanupStoredAfterTheListedOneWasCarriedOut(t *testing.T) {
+	t.Parallel()
+
+	// Given a due prune that is carried out and deleted right after the list of due clean-ups is read, after which
+	// another prune is stored, and an engine counting the actions it sends
+	var store *sqlite.Store
+	var actions atomic.Int32
+	f := newFaultFixture(t, func(fs *faultStore) {
+		store = fs.Store
+		fs.dueCleanups = func(ctx context.Context, at time.Time) ([]factory.Cleanup, error) {
+			due, err := fs.Store.DueCleanups(ctx, at)
+			for _, c := range due {
+				if err := fs.DeleteCleanup(ctx, c.ID); err != nil {
+					return nil, err
+				}
+			}
+			if _, err := fs.AddCleanup(ctx, factory.Cleanup{Kind: factory.CleanupPrune}, at); err != nil {
+				return nil, err
+			}
+			return due, err
+		}
+		fs.createActionJob = func(ctx context.Context, runID int64, ref string, request []byte, deadline,
+			at time.Time,
+		) (int64, error) {
+			actions.Add(1)
+			return fs.Store.CreateActionJob(ctx, runID, ref, request, deadline, at)
+		}
+	})
+	if _, err := store.AddCleanup(t.Context(), factory.Cleanup{Kind: factory.CleanupPrune}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the engine sends its due clean-ups
+	if err := f.engine.SendDueCleanups(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.WaitForCleanups()
+
+	// Then no action is sent and the prune stored later is still pending
+	if n := actions.Load(); n != 0 {
+		t.Errorf("actions sent = %d, want 0", n)
+	}
+	left, err := store.Cleanups(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 {
+		t.Errorf("clean-ups = %+v, want the prune stored later", left)
+	}
+}
+
 func TestSendDueCleanups_LogsAStoreFailingToReadWhetherACleanupIsSuperseded(t *testing.T) {
 	t.Parallel()
 

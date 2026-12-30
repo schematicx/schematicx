@@ -215,6 +215,23 @@ func TestCleanupSuperseded_AnswersErrCleanupGoneForADeletedCleanup(t *testing.T)
 	}
 }
 
+func TestAddCleanup_GivesNoDeletedCleanupsID(t *testing.T) {
+	// Given a store whose last clean-up was carried out and deleted
+	s := openRunStore(t)
+	deleted := storeCleanup(t, s, factory.Cleanup{Kind: factory.CleanupPrune})
+	if err := s.DeleteCleanup(t.Context(), deleted); err != nil {
+		t.Fatal(err)
+	}
+
+	// When storing another clean-up
+	id := storeCleanup(t, s, factory.Cleanup{Kind: factory.CleanupPrune})
+
+	// Then it gets an id of its own
+	if id == deleted {
+		t.Errorf("id = %d, the deleted clean-up's", id)
+	}
+}
+
 func TestCreateActionJob_StoresAnActionOfNoRun(t *testing.T) {
 	// Given an empty store
 	s := openRunStore(t)
