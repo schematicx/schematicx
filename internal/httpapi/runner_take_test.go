@@ -123,6 +123,24 @@ func TestRunnerAPI_AnswersATakeOfASessionThatEndedWithNothing(t *testing.T) {
 	}
 }
 
+func TestRunnerAPI_AnswersALateTakeOfASessionThatEndedManySessionsAgoWithNothing(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner API whose engine gives 1, 2, … to each take, which gave take 1 of each of sessions s0 to s9 a job
+	url := takeServer(t, &countingJobs{live: always})
+	for i := range 10 {
+		takeOf(t, url, "jobs", fmt.Sprintf("s%d", i), 1)
+	}
+
+	// When a late take 2 of s0 comes, then take 2 of s9
+	late, next := takeOf(t, url, "jobs", "s0", 2), takeOf(t, url, "jobs", "s9", 2)
+
+	// Then s0's take has ended and s9's take gets job 11
+	if diff := cmp.Diff([]int64{ended, 11}, []int64{late, next}); diff != "" {
+		t.Errorf("given (-want +got):\n%s", diff)
+	}
+}
+
 func TestRunnerAPI_AnswersATakeSentAgainWithWhatItWasGivenWhileItLastsAndAsEndedOnceItEnded(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

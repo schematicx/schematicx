@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -181,15 +180,14 @@ func (t *takeSequences) of(kind, holder string) *takeSequence {
 	return t.byID[key]
 }
 
-// maxEndedSessions bounds the sessions of one holder and kind whose stale takes are still told apart from new ones.
-const maxEndedSessions = 8
-
 // takeSequence is the takes of one holder and kind: its runner's session, the highest take number seen in it and the
 // last one given something, with the job's id. Its fields are read and set only while turn holds a token.
 type takeSequence struct {
 	turn    chan struct{}
 	session string
-	ended   []string
+	// ended keeps every session of the program's life, one per runner start: a late take of a forgotten one would end
+	// the current session for good.
+	ended   map[string]bool
 	highest int64
 	given   int64
 	job     int64
@@ -239,14 +237,14 @@ func (s *takeSequence) serve(ctx context.Context, body runner.TakeBody,
 // of no session that ended. A new session ends the one before it.
 func (s *takeSequence) admit(session string, take int64) bool {
 	if session != s.session {
-		if slices.Contains(s.ended, session) {
+		if s.ended[session] {
 			return false
 		}
 		if s.session != "" {
-			s.ended = append(s.ended, s.session)
-			if len(s.ended) > maxEndedSessions {
-				s.ended = s.ended[1:]
+			if s.ended == nil {
+				s.ended = map[string]bool{}
 			}
+			s.ended[s.session] = true
 		}
 		s.session, s.highest, s.given, s.job = session, 0, 0, 0
 	}
