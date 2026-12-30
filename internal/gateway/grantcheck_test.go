@@ -74,9 +74,7 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 	if err != nil {
 		t.Fatal(err)
 	}
-	served := httptest.NewServer(server)
-	t.Cleanup(served.Close)
-	return granted{server: server, engine: server.Client(served.URL, served.Client()), calls: &calls}
+	return granted{server: server, engine: engineClient(t, server), calls: &calls}
 }
 
 // grant grants grantedRun widgets with grantedBranch, grantedPR, grantedIssue, tools and identity, and answers its

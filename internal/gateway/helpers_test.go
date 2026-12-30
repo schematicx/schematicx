@@ -191,3 +191,12 @@ func newServer(t *testing.T, g *gateway.Copies) string {
 	t.Cleanup(server.Close)
 	return server.URL + strings.TrimSuffix(gateway.GitPrefix, "/")
 }
+
+// engineClient is the engine's client of gw: it puts each call on a board of gateway jobs that gw Pulls from until the
+// test ends.
+func engineClient(t *testing.T, gw *gateway.Server) *gateway.Client {
+	t.Helper()
+	client, served, _ := jobBoard(t, gw)
+	pull(t, gw, takerAt(served, served.URL))
+	return client
+}

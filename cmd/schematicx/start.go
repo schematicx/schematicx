@@ -48,6 +48,8 @@ type startOptions struct {
 	// gitHubGitURL is the address the gateway reaches a configured repo at with git; nil means gitHubGitURL's, with
 	// SCHEMATICX_GITHUB_GIT_ROOT as its root.
 	gitHubGitURL func(repo config.Repo) string
+	// gatewayListener wraps the handler of the gateway's listener; nil serves the gateway as it is.
+	gatewayListener func(http.Handler) http.Handler
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -457,25 +459,30 @@ func gatewayCopies(home string, cfg config.Config, opts startOptions) gateway.Co
 }
 
 // startGateway serves a gateway reaching GitHub as tokens says, with the main token and as each of identities, and
-// keeping copies, on a listener of its own until stop. It answers the gateway and a client of it that holds its key.
+// keeping copies, on a listener of its own until stop, which serves only the copies to runners, through wrap when it is
+// not nil. It answers the gateway and the listener's URL.
 func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[string]config.Identity,
-	copies gateway.CopiesConfig, logger *slog.Logger,
-) (*gateway.Server, *gateway.Client, func(context.Context) error, error) {
+	copies gateway.CopiesConfig, wrap func(http.Handler) http.Handler, logger *slog.Logger,
+) (*gateway.Server, string, func(context.Context) error, error) {
 	gw, err := gateway.New(tokens, identities, copies, logger)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, "", nil, err
 	}
 	if err := gw.Copies().DropRunRefs(ctx); err != nil {
-		return nil, nil, nil, fmt.Errorf("start the gateway: %w", err)
+		return nil, "", nil, fmt.Errorf("start the gateway: %w", err)
 	}
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", gatewayListen)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("listen for the gateway on %s: %w", gatewayListen, err)
+		return nil, "", nil, fmt.Errorf("listen for the gateway on %s: %w", gatewayListen, err)
+	}
+	var handler http.Handler = gw
+	if wrap != nil {
+		handler = wrap(gw)
 	}
 	unused := newConns{conns: map[net.Conn]struct{}{}}
 	server := &http.Server{
-		Handler:           gw,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 		// Shutdown stops the gateway last and bounds its wait, so a write the engine sends at shutdown runs to its end.
@@ -495,7 +502,7 @@ func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[str
 		}
 		return nil
 	}
-	return gw, gw.Client("http://"+listener.Addr().String(), nil), stop, nil
+	return gw, "http://" + listener.Addr().String(), stop, nil
 }
 
 // pullGatewayJobs has gw carry out board's jobs, taken with taker, until the stop it returns. Once the pull ends the
@@ -626,8 +633,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
 	// The gateway keeps one client per token, so a 401 on any call makes the poller's trust read the login again.
-	gw, gatewayDirect, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, gatewayCopies(home, cfg, opts),
-		logger)
+	gw, gatewayURL, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, gatewayCopies(home, cfg, opts),
+		opts.gatewayListener, logger)
 	if err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
@@ -640,16 +647,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			logger.Error("stop the gateway", "err", err)
 		}
 	}()
-	// The engine's calls reach the gateway as jobs it takes from the engine's server, so the gateway needs no address
-	// the engine calls; the address stays the place of its copies for git.
+	// The engine's calls reach the gateway as jobs it takes from the engine's server; its listener serves git alone.
 	board := gatewayjobs.NewBoard()
-	throughGateway := gw.Client(gatewayDirect.BaseURL, &http.Client{Transport: board})
+	throughGateway := gw.Client(board)
 	workItems := workItemsSettings(cfg, def)
 	readThroughGateway(&workItems, cfg, throughGateway)
 	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
 	tracker := github.NewIssueTracker(throughGateway)
 	identities := identityClients(throughGateway, gw.Identities())
-	work := localWork(home, cfg, throughGateway.BaseURL, logger)
+	work := localWork(home, cfg, gatewayURL, logger)
 	work.CurrentHiddenEnvs = servers.HiddenEnvs
 	work.Authorization = gw.Copies().RunnerAuthorization()
 	for _, hook := range work.HooksLeftBehind(ctx) {

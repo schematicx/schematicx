@@ -29,7 +29,7 @@ func jobBoard(t *testing.T, gw *gateway.Server) (*gateway.Client, *httptest.Serv
 		board.Close()
 		served.Close()
 	})
-	return gw.Client("http://gateway.invalid", &http.Client{Transport: board}), served, board
+	return gw.Client(board), served, board
 }
 
 func takerAt(server *httptest.Server, url string) *gatewayjobs.Taker {
@@ -243,7 +243,7 @@ func TestPull_RefusesAJobWithoutTheGatewaysKey(t *testing.T) {
 	gw := newPullServer(t, standin)
 	_, served, board := jobBoard(t, gw)
 	pull(t, gw, takerAt(served, served.URL))
-	forged := &gateway.Client{BaseURL: "http://gateway.invalid", HTTP: &http.Client{Transport: board}}
+	forged := gateway.KeylessClient(board)
 
 	// When that client comments on issue 6
 	err := forged.CreateComment(t.Context(), "acme/widgets", 6, "forged")
