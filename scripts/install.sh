@@ -17,8 +17,8 @@ die() {
 }
 
 cleanup() {
-  if [ -n "$partial" ]; then
-    rm -f "$partial"
+  if [ -n "$stage" ]; then
+    rm -rf "$stage"
   fi
   if [ -n "$tmp" ]; then
     rm -rf "$tmp"
@@ -103,7 +103,7 @@ verify() {
 
 main() {
   tmp=
-  partial=
+  stage=
   trap cleanup EXIT
   trap 'exit 1' INT TERM
 
@@ -113,13 +113,17 @@ main() {
   # SCHEMATICX_RELEASES_URL exists for tests, which serve made-up releases from a local server.
   releases=${SCHEMATICX_RELEASES_URL:-https://github.com/schematicx/schematicx/releases}
   dir=${SCHEMATICX_INSTALL_DIR:-$HOME/.local/bin}
+  case $dir in
+  /*) ;;
+  *) dir=$PWD/$dir ;;
+  esac
 
   detect_platform
   resolve_tag
   archive=schematicx_${tag#v}_${os}_${arch}.tar.gz
   say "Installing Schematicx $tag for ${os}_$arch into $dir"
 
-  tmp=$(mktemp -d) || die "could not make a temporary folder"
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/schematicx-install.XXXXXX") || die "could not make a temporary folder"
   download "$archive"
   download checksums.txt
   verify
@@ -127,22 +131,19 @@ main() {
 
   mkdir -p "$dir" || die "could not make $dir"
   [ ! -d "$dir/schematicx" ] || die "$dir/schematicx is a folder; move it away or set SCHEMATICX_INSTALL_DIR"
-  # A rename within one folder replaces the program in one step, so a running copy is never left half written.
-  partial=$dir/.schematicx.install.$$
-  cp "$tmp/schematicx" "$partial" || die "could not write to $dir"
-  chmod 755 "$partial" || die "could not make $partial executable"
-  mv -f "$partial" "$dir/schematicx" || die "could not move the program to $dir/schematicx"
-  partial=
+  # The staging folder is in the install folder, so the final rename stays on one file system and replaces the
+  # program in one step: a running copy is never left half written.
+  stage=$(mktemp -d "$dir/.schematicx-install.XXXXXX") || die "could not write to $dir"
+  cp "$tmp/schematicx" "$stage/schematicx" || die "could not write to $dir"
+  chmod 755 "$stage/schematicx" || die "could not make $stage/schematicx executable"
+  version=$("$stage/schematicx" version) || die "the downloaded schematicx did not run; kept the installed one"
+  mv -f "$stage/schematicx" "$dir/schematicx" || die "could not move the program to $dir/schematicx"
 
-  version=$("$dir/schematicx" version) || die "installed $dir/schematicx, but it did not run"
   say "$version"
-  case ":$PATH:" in
-  *":$dir:"*) ;;
-  *)
-    say "$dir is not in your PATH; add it with:"
+  if [ "$(command -v schematicx 2>/dev/null || true)" != "$dir/schematicx" ]; then
+    say "$dir is not first in your PATH for schematicx; put it first with:"
     say "  export PATH=$(shell_quote "$dir"):\"\$PATH\""
-    ;;
-  esac
+  fi
   say "Next, in your repo: schematicx init"
 }
 

@@ -9,7 +9,13 @@ import { join, normalize, sep } from "node:path";
 const root = normalize(process.argv[2]);
 
 const server = createServer((req, res) => {
-  const path = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
+  let path;
+  try {
+    path = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
   if (path === "/latest") {
     let tag;
     try {

@@ -75,7 +75,11 @@ make_release() {
   for plat in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
     pkg=$tmp/pkg/$1/$plat
     mkdir -p "$pkg"
-    printf '#!/bin/sh\n[ "$1" = version ] && echo "schematicx %s %s"\n' "$1" "$plat" >"$pkg/schematicx"
+    if [ "$1" = v9.0.0-norun ]; then
+      printf '#!/bin/sh\nexit 1\n' >"$pkg/schematicx"
+    else
+      printf '#!/bin/sh\n[ "$1" = version ] && echo "schematicx %s %s"\n' "$1" "$plat" >"$pkg/schematicx"
+    fi
     chmod 755 "$pkg/schematicx"
     echo "archive readme" >"$pkg/README.md"
     echo "archive license" >"$pkg/LICENSE"
@@ -84,7 +88,7 @@ make_release() {
   (cd "$rel" && sha256sum ./*.tar.gz | while read -r sum file; do printf '%s  %s\n' "$sum" "${file#./}"; done) \
     >"$rel/checksums.txt"
 }
-for tag in v0.1.0 v0.1.0-rc.1 v0.2.0 v9.0.0-badsum v9.0.0-missing v9.0.0-noentry; do
+for tag in v0.1.0 v0.1.0-rc.1 v0.2.0 v9.0.0-badsum v9.0.0-missing v9.0.0-noentry v9.0.0-norun; do
   make_release "$tag"
 done
 zeros=0000000000000000000000000000000000000000000000000000000000000000
@@ -147,13 +151,13 @@ run_install() {
 expect_left_clean() {
   [ "$(cat "$work/README.md")" = "sentinel readme" ] || fail "$name: README.md in the working folder changed"
   [ "$(cat "$work/LICENSE")" = "sentinel license" ] || fail "$name: LICENSE in the working folder changed"
-  [ "$(cd "$work" && echo *)" = "LICENSE README.md" ] || fail "$name: working folder holds $(cd "$work" && echo .* *)"
-  [ "$(cd "$tmpdir" && echo .* *)" = ". .. *" ] || fail "$name: temporary folder holds $(cd "$tmpdir" && echo .* *)"
+  [ "$(ls -A "$work" | tr '\n' ' ')" = "LICENSE README.md " ] || fail "$name: working folder holds $(ls -A "$work")"
+  [ -z "$(ls -A "$tmpdir")" ] || fail "$name: temporary folder holds $(ls -A "$tmpdir")"
 }
 
 # Only the program is left in the install folder, with no half-written copy beside it.
 expect_only_program_in() {
-  [ "$(cd "$1" && echo .* *)" = ". .. schematicx" ] || fail "$name: install folder holds $(cd "$1" && echo .* *)"
+  [ "$(ls -A "$1")" = schematicx ] || fail "$name: install folder holds $(ls -A "$1")"
 }
 
 expect_installs() {
@@ -221,6 +225,9 @@ for shell in "$dash" "$bash --posix"; do
   expect_refuses "$shell_name missing archive" "download failed" SCHEMATICX_VERSION=v9.0.0-missing
   expect_refuses "$shell_name missing tag" "download failed" SCHEMATICX_VERSION=v8.0.0
   expect_refuses "$shell_name no checksum entry" "no checksum" SCHEMATICX_VERSION=v9.0.0-noentry
+  expect_refuses "$shell_name program that does not run" "did not run" SCHEMATICX_VERSION=v9.0.0-norun
+  expect_refuses "$shell_name TMPDIR that does not exist" "could not make a temporary folder" \
+    TMPDIR="$tmp/no-such-folder"
   expect_refuses "$shell_name no latest release" "could not find the latest release" \
     SCHEMATICX_RELEASES_URL="$base/nowhere"
   for system in "FreeBSD amd64" "Linux riscv64" "Darwin ppc"; do
@@ -284,7 +291,7 @@ for shell in "$dash" "$bash --posix"; do
   *"$inst/schematicx is a folder"*) ;;
   *) fail "$name: output does not name the folder" ;;
   esac
-  [ "$(cd "$inst/schematicx" && echo .* *)" = ". .. *" ] || fail "$name: the folder holds files"
+  [ -z "$(ls -A "$inst/schematicx")" ] || fail "$name: the folder holds files"
   expect_only_program_in "$inst"
 
   name="$shell_name symlink to a folder at the program's place"
@@ -296,7 +303,7 @@ for shell in "$dash" "$bash --posix"; do
   run_install
   # Then it exits non-zero and leaves the linked folder empty
   [ "$rc" -ne 0 ] || fail "$name: exit status 0, want non-zero"
-  [ "$(cd "$c/checkout" && echo .* *)" = ". .. *" ] || fail "$name: the linked folder holds files"
+  [ -z "$(ls -A "$c/checkout")" ] || fail "$name: the linked folder holds files"
 
   name="$shell_name folder name with shell characters"
   # Given an install folder whose name holds a dollar sign, a command substitution and a single quote
@@ -323,6 +330,30 @@ for shell in "$dash" "$bash --posix"; do
   *"export PATH"*) fail "$name: output has an export PATH line" ;;
   esac
   [ "$(home_files)" = "$before" ] || fail "$name: files under HOME changed"
+
+  name="$shell_name older schematicx earlier in PATH"
+  # Given an install folder in PATH behind a folder with an older schematicx
+  new_case
+  mkdir "$c/early"
+  cp "$old" "$c/early/schematicx"
+  # When installing
+  run_install PATH="$c/early:$inst:$bin"
+  # Then the printed export line puts the install folder first
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  line=$(printf '%s\n' "$out" | grep '^  export PATH=') || fail "$name: output has no export PATH line"
+  got=$(env -i PATH=/rest "$dash" -c "$line; printf '%s' \"\$PATH\"")
+  [ "$got" = "$inst:/rest" ] || fail "$name: the printed line sets PATH to '$got', want '$inst:/rest'"
+
+  name="$shell_name relative install folder"
+  # Given an install folder named relative to the working folder
+  new_case
+  # When installing into it
+  run_install SCHEMATICX_INSTALL_DIR=../inst
+  # Then the printed export line still finds the program from another folder
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  line=$(printf '%s\n' "$out" | grep '^  export PATH=') || fail "$name: output has no export PATH line"
+  got=$(cd / && env -i PATH="$bin" "$dash" -c "$line; schematicx version")
+  [ "$got" = "schematicx v0.2.0 linux_arm64" ] || fail "$name: from / the printed line runs '$got'"
 
   lines=$(wc -l <"$script")
   feed=$lines

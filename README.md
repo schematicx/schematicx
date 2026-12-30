@@ -19,7 +19,8 @@ curl -fsSL https://schematicx.ai/install.sh | sh
 
 The script picks the download for your system (macOS or Linux, arm64 or amd64), checks it against the release's
 checksums and installs `schematicx` into `~/.local/bin`, or into `SCHEMATICX_INSTALL_DIR` when that is set. It
-changes no shell file; when the folder is not in your `PATH`, it prints the line that adds it. Set `SCHEMATICX_VERSION`
+changes no shell file; when the folder is not first in your `PATH` for `schematicx`, it prints an `export PATH` line:
+run it in your shell before the commands below, and add it to your shell's profile to keep it. Set `SCHEMATICX_VERSION`
 to install a given release:
 
 ```sh
