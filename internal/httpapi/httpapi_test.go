@@ -90,6 +90,14 @@ func newRouterWith(t *testing.T, listen string, workItems httpapi.WorkItems) fix
 // when pingEvery is 0.
 func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, pingEvery time.Duration) fixture {
 	t.Helper()
+	return newRouterRunning(t, listen, workItems, pingEvery, runJobs)
+}
+
+// newRouterRunning is newRouterPinging whose engine's runner is started by run.
+func newRouterRunning(t *testing.T, listen string, workItems httpapi.WorkItems, pingEvery time.Duration,
+	run func(t *testing.T, eng *engine.Engine, work *runner.Work),
+) fixture {
+	t.Helper()
 	s := sqlitetest.Open(t)
 	sum := sha256.Sum256([]byte(accessToken))
 	if err := s.SetAccessTokenHash(t.Context(), hex.EncodeToString(sum[:]), start); err != nil {
@@ -121,7 +129,7 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 	}
 	works.Store(eng, work)
 	t.Cleanup(func() { works.Delete(eng) })
-	runJobs(t, eng, work)
+	run(t, eng, work)
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng)
 	if pingEvery != 0 {
 		h = httpapi.NewWithPingEvery(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng, pingEvery)
@@ -1099,10 +1107,16 @@ func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
 // returns once the runner has announced itself.
 func runJobs(t *testing.T, eng *engine.Engine, work *runner.Work) {
 	t.Helper()
+	runJobsOf(t, eng, work)
+}
+
+// runJobsOf is runJobs taking the turns of jobs.
+func runJobsOf(t *testing.T, jobs runner.Jobs, work *runner.Work) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan error, 1)
-	jobs := allAvailable{Jobs: eng, announced: make(chan struct{})}
-	go func() { done <- (&runner.Local{Jobs: jobs, Work: work}).Run(ctx) }()
+	announcing := allAvailable{Jobs: jobs, announced: make(chan struct{})}
+	go func() { done <- (&runner.Local{Jobs: announcing, Work: work}).Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -1110,7 +1124,7 @@ func runJobs(t *testing.T, eng *engine.Engine, work *runner.Work) {
 		}
 	})
 	select {
-	case <-jobs.announced:
+	case <-announcing.announced:
 	case err := <-done:
 		t.Fatalf("the runner ended before it announced itself: %v", err)
 	}

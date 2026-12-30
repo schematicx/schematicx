@@ -299,3 +299,17 @@ func (q *Queries) TakeJob(ctx context.Context, arg TakeJobParams) (TakeJobRow, e
 	err := row.Scan(&i.ID, &i.RunID, &i.Request)
 	return i, err
 }
+
+const untakeJob = `-- name: UntakeJob :exec
+UPDATE jobs SET holder = '', lease_until = '' WHERE id = ?1 AND holder = ?2 AND ended = 0
+`
+
+type UntakeJobParams struct {
+	ID     int64
+	Holder string
+}
+
+func (q *Queries) UntakeJob(ctx context.Context, arg UntakeJobParams) error {
+	_, err := q.db.ExecContext(ctx, untakeJob, arg.ID, arg.Holder)
+	return err
+}
