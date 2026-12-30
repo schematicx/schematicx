@@ -52,3 +52,29 @@ func TestEngineServer_HoldsTheGatewaysWantedForItsFullTimeAfterTheSignal(t *test
 		t.Errorf("Wanted = %v, %v after %v; want true, nil after at least %v", wanted, err, held, holdFor)
 	}
 }
+
+func TestEngineServer_EndsARequestThatArrivesAfterTheSignalAtOnce(t *testing.T) {
+	// Given the engine's server with the signal already given
+	ctx, signal := context.WithCancel(t.Context())
+	signal()
+	ended := make(chan bool, 1)
+	rest := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { ended <- r.Context().Err() != nil })
+	server := httptest.NewServer(engineServer(ctx, http.NotFoundHandler(), rest, slog.New(slog.DiscardHandler)).Handler)
+	t.Cleanup(server.Close)
+
+	// When a request arrives
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/workitems", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	// Then its context has already ended when its handler starts
+	if !<-ended {
+		t.Error("the request's context was live when its handler started")
+	}
+}

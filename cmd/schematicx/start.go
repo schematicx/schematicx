@@ -896,6 +896,10 @@ func endingWith(ctx context.Context, h http.Handler) http.Handler {
 		reqCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
+		// AfterFunc runs cancel in its own goroutine, so a request that arrives after ctx ended could start live.
+		if ctx.Err() != nil {
+			cancel()
+		}
 		h.ServeHTTP(w, r.WithContext(reqCtx)) //nolint:contextcheck // reqCtx is r.Context() that also ends with ctx
 	})
 }
