@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -225,7 +226,9 @@ func TestAnnounce_LeavesAWaitingRunWaitingWhenARunnersFirstAnnouncementArrivesAf
 		Jobs: f.engine, first: make(chan runner.Announcement, 1), announcing: make(chan struct{}),
 	}
 	drain := make(chan struct{})
-	local := &runner.Local{Jobs: jobs, Work: workOf(t, f.engine), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	work := workOf(t, f.engine)
+	work.ClaudeCommand = os.Args[0] // Any program that exists: no run may start.
+	local := &runner.Local{Jobs: jobs, Work: work, Drain: drain, DrainPoll: 5 * time.Millisecond}
 	returned := make(chan error, 1)
 	go func() { returned <- local.Run(t.Context()) }()
 	<-jobs.announcing
