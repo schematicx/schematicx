@@ -555,7 +555,7 @@ func TestListWorkItems_ShowsAWorkItemHeldForASignInAsWaitingOnTheSignInOfItsServ
 	f := newServer(t)
 	runID := insertRunningRun(t, f)
 	event := entry(t, factory.KindEvent, factory.EventData{Event: factory.EventSignInNeeded, Server: "sentry"}, start)
-	if _, _, err := f.store.HoldRunForSignIn(t.Context(), runID, event, "sentry", "", start); err != nil {
+	if _, _, _, err := f.store.HoldRunForSignIn(t.Context(), runID, event, "sentry", "", start); err != nil {
 		t.Fatalf("hold: %v", err)
 	}
 
@@ -587,7 +587,7 @@ func TestListWorkItems_GivesNoWaitingPRForASignInHoldOfAWorkItemWithAPR(t *testi
 		t.Fatalf("set PR: %v", err)
 	}
 	event := entry(t, factory.KindEvent, factory.EventData{Event: factory.EventSignInNeeded, Server: "sentry"}, start)
-	if _, _, err := f.store.HoldRunForSignIn(t.Context(), runID, event, "sentry", "", start); err != nil {
+	if _, _, _, err := f.store.HoldRunForSignIn(t.Context(), runID, event, "sentry", "", start); err != nil {
 		t.Fatalf("hold: %v", err)
 	}
 

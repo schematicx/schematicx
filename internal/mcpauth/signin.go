@@ -149,7 +149,8 @@ func (s *SignIn) Exchange(ctx context.Context, code string) (Access, error) {
 	})
 }
 
-// refusalError is a token endpoint's answer other than 200.
+// refusalError is a token endpoint's answer other than 200. code is its OAuth error code as the server sent it, which
+// only a code of the plain form may show in Error, as the server chooses it.
 type refusalError struct {
 	what   string
 	status int
@@ -157,12 +158,24 @@ type refusalError struct {
 }
 
 func (e *refusalError) Error() string {
-	return fmt.Sprintf("the token endpoint refused %s with status %d%s", e.what, e.status, e.code)
+	if !errorCode.MatchString(e.code) {
+		return fmt.Sprintf("the token endpoint refused %s with status %d", e.what, e.status)
+	}
+	return fmt.Sprintf("the token endpoint refused %s with status %d (%s)", e.what, e.status, e.code)
 }
 
 // grantRefused reports an OAuth refusal of the grant or the client (RFC 6749 §5.2), not a failure that may pass.
 func (e *refusalError) grantRefused() bool {
-	return e.status == http.StatusBadRequest || e.status == http.StatusUnauthorized
+	switch e.status {
+	case http.StatusBadRequest, http.StatusUnauthorized:
+		switch e.code {
+		case "invalid_grant", "invalid_client", "unauthorized_client":
+			return true
+		case "":
+			return e.status == http.StatusUnauthorized
+		}
+	}
+	return false
 }
 
 // requestAccess posts form to client's token endpoint, returning client with the tokens of the answer. A refresh
@@ -191,7 +204,7 @@ func requestAccess(ctx context.Context, httpClient *http.Client, form url.Values
 		return Access{}, errors.New("the token endpoint's answer could not be read")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Access{}, &refusalError{what: what, status: resp.StatusCode, code: oauthErrorCode(body)}
+		return Access{}, &refusalError{what: what, status: resp.StatusCode, code: rawOAuthError(body)}
 	}
 	var answer struct {
 		AccessToken  string `json:"access_token"`
@@ -217,16 +230,32 @@ func requestAccess(ctx context.Context, httpClient *http.Client, form url.Values
 
 var errorCode = regexp.MustCompile(`^[a-z_]{1,64}$`)
 
-// oauthErrorCode is the OAuth error code of a refusal, as " (code)", and "" when there is none of the plain form; the
-// rest of the body is never quoted, as the server chooses it.
+// oauthErrorCode is the OAuth error code of a refusal, as " (code)", and "" when there is none of the plain form.
 func oauthErrorCode(body []byte) string {
+	if code := oauthError(body); code != "" {
+		return " (" + code + ")"
+	}
+	return ""
+}
+
+// oauthError is the OAuth error code of a refusal, and "" when there is none of the plain form; the rest of the body is
+// never quoted, as the server chooses it.
+func oauthError(body []byte) string {
+	if code := rawOAuthError(body); errorCode.MatchString(code) {
+		return code
+	}
+	return ""
+}
+
+// rawOAuthError is the OAuth error code of a refusal as the server sent it, of any form, and "" when there is none.
+func rawOAuthError(body []byte) string {
 	var refusal struct {
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(body, &refusal) != nil || !errorCode.MatchString(refusal.Error) {
+	if json.Unmarshal(body, &refusal) != nil {
 		return ""
 	}
-	return " (" + refusal.Error + ")"
+	return refusal.Error
 }
 
 // resourceMetadata is a server's protected resource metadata (RFC 9728).

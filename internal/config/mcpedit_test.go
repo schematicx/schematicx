@@ -169,7 +169,7 @@ func TestRemoveMCPServer_TakesOutOnlyTheEntryAndKeepsCommentsAndOtherSettings(t 
 	path := writeConfigFile(t, head+entry+tail)
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -196,7 +196,7 @@ func TestRemoveMCPServer_KeepsAFileCommentAboveTheServerAtAnotherIndentation(t *
 	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n")
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -213,7 +213,7 @@ func TestRemoveMCPServer_KeepsTheCommentsBetweenMCPServersAndItsFirstServer(t *t
 	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -234,7 +234,7 @@ func TestRemoveMCPServer_TakesOutTheEntrysOwnCommentsAndKeepsEveryByteAroundIt(t
 	path := writeConfigFile(t, head+entry+tail)
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -250,7 +250,7 @@ func TestRemoveMCPServer_KeepsNoDataLineOfABlockScalarThatLooksLikeAComment(t *t
 		"  sentry:\n    url: https://mcp.example.com/sentry\n")
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -268,7 +268,7 @@ func TestRemoveMCPServer_KeepsTheFooterAndEndMarkerOfTheDocument(t *testing.T) {
 	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -285,7 +285,7 @@ func TestRemoveMCPServer_KeepsTheDocumentsAfterTheFirst(t *testing.T) {
 	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -302,7 +302,7 @@ func TestRemoveMCPServer_KeepsTheFooterOfAFileWithARepoPathThatReadsAsNaN(t *tes
 	path := writeConfigFile(t, head+"  aws:\n    command: [aws-mcp]\n"+tail)
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -317,7 +317,7 @@ func TestRemoveMCPServer_TakesOutABlockScalarLineWithTheTextOfAComment(t *testin
 	path := writeConfigFile(t, "# todo\nmcp_servers:\n  aws:\n    command:\n      - aws-mcp\n      - |\n        # todo\n")
 
 	// When removing aws
-	if err := RemoveMCPServer(path, "aws"); err != nil {
+	if err := RemoveMCPServer(path, "aws", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -334,7 +334,7 @@ func TestRemoveMCPServer_LeavesAnEmptyMCPServersThatLoadsWhenTheLastServerGoes(t
 	path := writeConfigFile(t, head+"  sentry:\n    url: https://mcp.example.com/sentry\n"+tail)
 
 	// When removing sentry
-	if err := RemoveMCPServer(path, "sentry"); err != nil {
+	if err := RemoveMCPServer(path, "sentry", func() error { return nil }); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -357,7 +357,7 @@ func TestRemoveMCPServer_RefusesAServerTheFileLacksAndLeavesTheFile(t *testing.T
 	path := writeConfigFile(t, original)
 
 	// When removing aws
-	err := RemoveMCPServer(path, "aws")
+	err := RemoveMCPServer(path, "aws", func() error { return nil })
 
 	// Then it is refused, naming aws, and the file is unchanged
 	if err == nil || !strings.Contains(err.Error(), "has no aws") {
@@ -374,7 +374,7 @@ func TestRemoveMCPServer_RefusesAFlowStyleMCPServersAndLeavesTheFile(t *testing.
 	path := writeConfigFile(t, original)
 
 	// When removing sentry
-	err := RemoveMCPServer(path, "sentry")
+	err := RemoveMCPServer(path, "sentry", func() error { return nil })
 
 	// Then it is refused, naming flow style, and the file is unchanged
 	if err == nil || !strings.Contains(err.Error(), "flow style") {

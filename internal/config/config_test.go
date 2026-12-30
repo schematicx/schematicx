@@ -730,6 +730,8 @@ func TestLoad_RejectsAnMCPServerThatIsNotOneWayToReachIt(t *testing.T) {
 		},
 		{"a url that is not http", "aws:\n    url: ftp://aws.example.com/mcp", "http or https"},
 		{"a user in the url", "aws:\n    url: https://u@aws.example.com/mcp", "token_env"},
+		{"a # part in the url", "aws:\n    url: https://aws.example.com/mcp#y", "# part"},
+		{"an empty # part in the url", "aws:\n    url: https://aws.example.com/mcp#", "# part"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
