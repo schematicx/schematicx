@@ -609,3 +609,40 @@ func TestEndUnresumableJobs_EndsTheTakenTurnJobOfARunNoLongerRunning(t *testing.
 		t.Errorf("job = %+v, %v; want ended", j, err)
 	}
 }
+
+func TestEndUnresumableJobs_KeepsTheTakenTurnJobOfAWaitingRun(t *testing.T) {
+	// Given a run with a turn job taken by "remote-1", which its agent's question then parked
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	jobID, err := s.CreateJob(t.Context(), runID, []byte(`{}`), admitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.TakeJob(t.Context(), "remote-1", []int64{runID}, admitted.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("take = %t, %v", ok, err)
+	}
+	if _, _, err := s.ParkRun(t.Context(), runID, questionEntry(t, "Which colour?"), "Which colour?"); err != nil {
+		t.Fatalf("park run: %v", err)
+	}
+
+	// When the jobs a restart cannot resume are ended
+	if err := s.EndUnresumableJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the parking turn's job is the one resumable job, and the run is listed as waiting
+	jobs, err := s.ResumableJobs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].ID != jobID {
+		t.Errorf("resumable jobs = %+v, want job %d", jobs, jobID)
+	}
+	waiting, err := s.ListWaitingRuns(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waiting) != 1 || waiting[0].ID != runID {
+		t.Errorf("waiting runs = %+v, want run %d", waiting, runID)
+	}
+}

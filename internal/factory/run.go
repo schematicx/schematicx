@@ -207,7 +207,7 @@ type RepliedRun struct {
 // RunResume is what a running run's turns keep, stored so a restarted engine can go on with them: the end of its time
 // limit, zero while it waits outside it, whether its agent was reminded to call finish, the prompt of the fresh session
 // it falls back to, the branch its gateway grant names, the SHA-256 hex of its MCP token, its stored session and the
-// tokens it used so far.
+// tokens it used so far, whether its agent parked it to wait on the person or its spawns, and its finish box.
 type RunResume struct {
 	Deadline     time.Time
 	Reminded     bool
@@ -216,4 +216,18 @@ type RunResume struct {
 	MCPTokenHash string
 	Session      string
 	Usage        Usage
+	Parked       bool
+	Box          FinishBox
+}
+
+// FinishBox is what a running run's agent handed in or ran into before its turn ended: its finish and where that
+// finish's move takes the work item (nil when none was judged), the failure finish gave the run, how many finish calls
+// were refused for their outcome, and the MCP server whose sign-in holds the run with the prompt it resumes with.
+type FinishBox struct {
+	Finish       *Finish
+	Arrival      *Arrival
+	Failure      string
+	Refusals     int
+	SignIn       string
+	SignInResume string
 }
