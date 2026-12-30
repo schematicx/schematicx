@@ -71,6 +71,25 @@ func TestHolderReloadIfChanged_TakesAChangedFile(t *testing.T) {
 	}
 }
 
+func TestHolderReloadIfChanged_TakesAChangedFileBehindALinkedFolder(t *testing.T) {
+	// Given a holder of a path that is a symbolic link to a copy of the minimal example
+	target, station := minimalCopy(t)
+	link := filepath.Join(t.TempDir(), "definition")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	h := holder(t, link, &bytes.Buffer{})
+
+	// When the station file in the linked folder is changed and the holder reloads if changed
+	write(t, station, "---\nstarts_on: { label: ready }\nnext: end\n---\nAnswer briefly.\n")
+	h.ReloadIfChanged()
+
+	// Then the holder holds the new prompt
+	if got := answerPrompt(h); got != "Answer briefly.\n" {
+		t.Errorf("prompt = %q, want the changed one", got)
+	}
+}
+
 func TestHolderReloadIfChanged_KeepsTheLastGoodDefinitionAndLogsTheProblems(t *testing.T) {
 	// Given a holder of the minimal example
 	dir, station := minimalCopy(t)
