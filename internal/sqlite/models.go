@@ -188,6 +188,10 @@ type Run struct {
 	ReadHead            string
 	StationPrompt       sql.NullString
 	SpawnSubissue       int64
+	Deadline            string
+	Reminded            int64
+	FallbackPrompt      string
+	GrantBranch         string
 }
 
 type RunEntry struct {

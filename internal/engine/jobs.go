@@ -54,6 +54,8 @@ type jobWait struct {
 	leaseUntil time.Time
 	lapsed     bool
 	lastStored bool
+	// unreturned marks a job a restarted engine took over whose holder has not extended or reported on it since.
+	unreturned bool
 	// lapsedCh is closed once lapsed is set.
 	lapsedCh chan struct{}
 
@@ -177,6 +179,16 @@ func (b *jobBoard) withdraw(w *jobWait) bool {
 	return true
 }
 
+// restore puts w, a job a runner took before the engine restarted, back on the board.
+func (b *jobBoard) restore(w *jobWait) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.waiting == nil {
+		b.waiting = map[int64]*jobWait{}
+	}
+	b.waiting[w.id] = w
+}
+
 func (b *jobBoard) find(id int64) *jobWait {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -270,6 +282,12 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 // lapsedReason stops w's turn, so its holder's open extension answers the stop, and gives the run's failure.
 func (r *Engine) lapsedReason(w *jobWait) string {
 	w.stop(errLeaseLapsed)
+	w.mu.Lock()
+	unreturned := w.unreturned
+	w.mu.Unlock()
+	if unreturned {
+		return RunnerLostReason
+	}
 	return fmt.Sprintf("runner %s did not extend its job in time", w.holder)
 }
 
@@ -453,6 +471,7 @@ func (r *Engine) extendLease(ctx context.Context, w *jobWait) (time.Time, bool, 
 		return time.Time{}, false, err
 	}
 	w.leaseUntil = until
+	w.unreturned = false
 	return until, true, nil
 }
 
@@ -527,8 +546,14 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 		}
 	}
 	receipt, err := r.Store.StoreJobReport(ctx, w.id, holder, number, entries, session, last)
-	if err != nil || !receipt.Stored {
+	if err != nil {
 		return receipt, err
+	}
+	if !w.lapsed {
+		w.unreturned = false
+	}
+	if !receipt.Stored {
+		return receipt, nil
 	}
 	if last {
 		w.lastStored = true

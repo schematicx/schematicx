@@ -393,10 +393,10 @@ func (c *Client) EndRun(ctx context.Context, runID int64) error {
 	return nil
 }
 
-// EndAllRuns ends every run's grant the gateway holds, as EndRun does for each.
-func (c *Client) EndAllRuns(ctx context.Context) error {
+// EndAllRuns ends every run's grant the gateway holds but those of the runs keep, as EndRun does for each.
+func (c *Client) EndAllRuns(ctx context.Context, keep []int64) error {
 	err := c.engine().sendOrdered(ctx, ordering{header: gatewayjobs.EndOfAll}, http.MethodDelete,
-		"/gateway/v1/runs/grants", nil, &doneWire{})
+		"/gateway/v1/runs/grants", endAllWire{Keep: keep}, &doneWire{})
 	if err != nil {
 		return fmt.Errorf("end every run's grant: %w", err)
 	}

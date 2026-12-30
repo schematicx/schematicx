@@ -166,7 +166,9 @@ func (c copiesRemote) EndRun(ctx context.Context, runID int64) error {
 	return c.copies.EndRun(ctx, runID)
 }
 
-func (c copiesRemote) EndAllRuns(ctx context.Context) error { return c.copies.EndAllRuns(ctx) }
+func (c copiesRemote) EndAllRuns(ctx context.Context, keep []int64) error {
+	return c.copies.EndAllRuns(ctx, keep)
+}
 
 // newServer serves the real router, built for the server's own address, through newRouter.
 func newServer(t *testing.T) fixture {

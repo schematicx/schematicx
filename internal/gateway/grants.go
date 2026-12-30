@@ -293,14 +293,17 @@ func (g *runGrants) end(runID int64) error {
 	return g.endLocked(runID)
 }
 
-// endAll ends every grant g holds as end does.
-func (g *runGrants) endAll() error {
+// endAll ends every grant g holds but those of the runs keep, as end does.
+func (g *runGrants) endAll(keep []int64) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var errs []error
 	ids := slices.Collect(maps.Keys(g.byRun))
 	ids = append(ids, slices.Collect(maps.Keys(g.restored))...)
 	for _, id := range slices.Sorted(slices.Values(ids)) {
+		if slices.Contains(keep, id) {
+			continue
+		}
 		errs = append(errs, g.endLocked(id))
 	}
 	return errors.Join(errs...)

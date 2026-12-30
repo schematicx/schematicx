@@ -109,12 +109,16 @@ func (q *Queries) EndJob(ctx context.Context, id int64) error {
 	return err
 }
 
-const endUnendedJobs = `-- name: EndUnendedJobs :exec
-UPDATE jobs SET ended = 1 WHERE ended = 0
+const endUnresumableJobs = `-- name: EndUnresumableJobs :exec
+UPDATE jobs SET ended = 1
+WHERE ended = 0 AND (
+    kind <> 'turn' OR holder = ''
+    OR NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = jobs.run_id AND runs.status = 'running')
+)
 `
 
-func (q *Queries) EndUnendedJobs(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, endUnendedJobs)
+func (q *Queries) EndUnresumableJobs(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, endUnresumableJobs)
 	return err
 }
 
@@ -188,6 +192,50 @@ func (q *Queries) ListJobsOfRun(ctx context.Context, runID int64) ([]Job, error)
 			&i.LastReport,
 			&i.Ended,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listResumableJobs = `-- name: ListResumableJobs :many
+SELECT jobs.id, jobs.run_id, jobs.holder, jobs.last_report, jobs.request FROM jobs
+JOIN runs ON runs.id = jobs.run_id
+WHERE jobs.kind = 'turn' AND jobs.holder <> '' AND jobs.ended = 0 AND runs.status = 'running'
+ORDER BY jobs.id
+`
+
+type ListResumableJobsRow struct {
+	ID         int64
+	RunID      int64
+	Holder     string
+	LastReport int64
+	Request    string
+}
+
+func (q *Queries) ListResumableJobs(ctx context.Context) ([]ListResumableJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listResumableJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListResumableJobsRow
+	for rows.Next() {
+		var i ListResumableJobsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.Holder,
+			&i.LastReport,
+			&i.Request,
 		); err != nil {
 			return nil, err
 		}

@@ -271,9 +271,9 @@ func (g *Copies) EndRun(_ context.Context, runID int64) error {
 	return nil
 }
 
-// EndAllRuns ends every run's grant the gateway holds, as EndRun does for each.
-func (g *Copies) EndAllRuns(_ context.Context) error {
-	if err := g.grants.endAll(); err != nil {
+// EndAllRuns ends every run's grant the gateway holds but those of the runs keep, as EndRun does for each.
+func (g *Copies) EndAllRuns(_ context.Context, keep []int64) error {
+	if err := g.grants.endAll(keep); err != nil {
 		return fmt.Errorf("end every run: %w", err)
 	}
 	return nil

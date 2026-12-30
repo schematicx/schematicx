@@ -944,3 +944,66 @@ func TestSetRunSession_KeepsTheFirstSessionOfTheRun(t *testing.T) {
 		t.Errorf("session = %q, want session-1", got)
 	}
 }
+
+func TestRunResume_ReturnsWhatTheRunsTurnsStored(t *testing.T) {
+	// Given a running run whose deadline, reminder, fallback, MCP token hash, grant branch and tokens were stored
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	deadline := admitted.Add(time.Hour + 1500*time.Millisecond)
+	if err := s.SetRunDeadline(t.Context(), runID, deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunReminded(t.Context(), runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunFallback(t.Context(), runID, "start afresh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunMCPTokenHash(t.Context(), runID, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunGrantBranch(t.Context(), runID, "schematicx/G-1-label"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunTokens(t.Context(), runID, factory.Usage{InputTokens: 3, OutputTokens: 4}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it holds each, the deadline to the millisecond
+	want := factory.RunResume{
+		Deadline: deadline, Reminded: true, Fallback: "start afresh", Branch: "schematicx/G-1-label", MCPTokenHash: "abc",
+		Usage: factory.Usage{InputTokens: 3, OutputTokens: 4},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("resume (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunResume_HasNoDeadlineOnceItIsCleared(t *testing.T) {
+	// Given a running run whose deadline was stored and then cleared, as while it waits for its clone
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	if err := s.SetRunDeadline(t.Context(), runID, admitted.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunDeadline(t.Context(), runID, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it has no deadline
+	if !got.Deadline.IsZero() {
+		t.Errorf("deadline = %v, want none", got.Deadline)
+	}
+}

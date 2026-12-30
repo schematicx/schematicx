@@ -31,8 +31,18 @@ WHERE run_id = sqlc.arg(run_id) ORDER BY id;
 UPDATE jobs SET lease_until = sqlc.arg(lease_until)
 WHERE id = sqlc.arg(id) AND holder = sqlc.arg(holder) AND holder <> '' AND ended = 0;
 
--- name: EndUnendedJobs :exec
-UPDATE jobs SET ended = 1 WHERE ended = 0;
+-- name: EndUnresumableJobs :exec
+UPDATE jobs SET ended = 1
+WHERE ended = 0 AND (
+    kind <> 'turn' OR holder = ''
+    OR NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = jobs.run_id AND runs.status = 'running')
+);
+
+-- name: ListResumableJobs :many
+SELECT jobs.id, jobs.run_id, jobs.holder, jobs.last_report, jobs.request FROM jobs
+JOIN runs ON runs.id = jobs.run_id
+WHERE jobs.kind = 'turn' AND jobs.holder <> '' AND jobs.ended = 0 AND runs.status = 'running'
+ORDER BY jobs.id;
 
 -- name: CreateActionJob :one
 INSERT INTO jobs (run_id, kind, work_item, request, deadline, created_at)

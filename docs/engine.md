@@ -757,7 +757,7 @@ An agent at a station that lists `ask_person` may ask the person a question inst
 engine appends the run's question entry and moves the run to `waiting`; the agent's turn then ends. A waiting run holds
 no working slot, so other work items' runs go on, and it keeps its worktree, its uncommitted work and its claude
 session for the reply. The work item reads `needs-input` until then. A waiting run survives a restart: only running
-runs are failed by one.
+runs are failed by one, and only those whose runner holds no live turn (see below).
 
 ## Holding for a merge
 
@@ -1136,8 +1136,21 @@ held queued runs start at once.
 
 ## Restarting without losing work
 
-A restart fails every run it finds running with `RestartReason`, `stopped by a restart`, so each of those turns
-ends unfinished and has to be retried. To restart without that:
+A running run whose turn's job a runner took and has not ended goes on across a restart of the engine. The run keeps
+its grant at the gateway, which the restarted engine renews for the time the run has left, and its MCP token, so its
+agent's tool calls are answered again; its time limit keeps the deadline stored before the restart. The restarted engine
+waits up to `RunnerReturnWait`, 10 minutes, for that runner to extend or report on the job. Once it does, its reports are
+stored as before: a report sent again is confirmed and not stored twice. The run then ends as it would have without the
+restart: done once its agent called `finish`, with one reminder when its turn ended without it, a fresh session when its
+session could not be resumed, or failed at its time limit. A runner that does not come back within the wait fails the run
+with `RunnerLostReason`, `its runner did not come back within 10 minutes of the engine's restart`, and the removal of
+its worktree is stored as a clean-up; the run can be retried as any failed run. While a run goes on so, the restart
+does not remove every run's temporary folder, only those of the runs it failed.
+
+The restart fails every other run it finds running, one whose job no runner took or whose job had ended, with
+`RestartReason`, `stopped by a restart`, so each of those turns ends unfinished and has to be retried. A run's
+finish result, question or wait for its spawns is not kept across a restart, nor does a runner keep its reports while
+the engine is away. To restart without losing any of that:
 
 1. Call `pause` with a reason. No new run starts; running agents and their spawns go on.
 2. Call `factory_status` until `paused` is true and `runningAgents` is 0. `runningAgents` counts running agents,
