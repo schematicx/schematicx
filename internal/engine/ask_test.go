@@ -159,7 +159,8 @@ func TestAskPerson_CutsAQuestionOver4000CharactersThere(t *testing.T) {
 	}
 }
 
-// waitForFile waits up to 10 seconds for path to exist.
+// waitForFile waits up to 10 seconds for path to exist, not for its content: a writer that may be seen half done
+// writes to another name and moves the file to path when it is complete.
 func waitForFile(path string) error {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
