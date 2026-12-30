@@ -223,9 +223,14 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 		return waitsForSignIn, nil
 	case hasBox && box.hasAsked() && name == askPersonName:
 		return alreadyAsked, nil
-	case hasBox && box.hasAsked(), s.engine.agentHasEnded(s.run.ID):
+	case hasBox && box.hasAsked():
 		return runEnded, nil
 	}
+	done, admitted := s.engine.admitCall(s.run.ID)
+	if !admitted {
+		return runEnded, nil
+	}
+	defer done()
 	for _, t := range offeredAt(s.station) {
 		if t.name == name {
 			return t.call(ctx, s, args)

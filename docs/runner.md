@@ -86,7 +86,8 @@ and carries out each with `Work.Do`.
   spawn and preparing a worktree, which run the repo's hooks or a clone. It is less when the caller's context ends
   sooner, or the time limit of the action's run while its agent runs, also for an action an agent's tool asks for.
   What the engine asks once the agent has ended, such as the run's clean-ups, gets its own limit, and the run's tools
-  refuse a call from then on, so a late one starts nothing under that limit. The deadline is kept to the millisecond,
+  refuse a call from then on, so a late one starts nothing under that limit. The engine goes on with the run's end
+  only once the calls admitted before have returned, so none of them changes anything after it. The deadline is kept to the millisecond,
   as the store keeps it. The request carries the time left, and the runner stops the action's git at that deadline. An answer after it, or from a runner that did not take the action, is refused with
   `factory.ErrJobRefused` and stores nothing.
 - **Unknown outcome.** An action not answered in time is ended. One that only reads is asked once more; one that

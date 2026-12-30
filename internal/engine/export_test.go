@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
@@ -60,4 +61,14 @@ func (r *Engine) WaitForCleanups() {
 // SendDueCleanups is sendDueCleanups: it sends each due clean-up not going yet.
 func (r *Engine) SendDueCleanups(ctx context.Context) error {
 	return r.sendDueCleanups(ctx)
+}
+
+// RunsAgent makes the agent of run runID count as running in this engine, as during its turn, until AgentEnded.
+func (r *Engine) RunsAgent(runID int64) {
+	r.stoppable(runID, func(error) {}, time.Time{})
+}
+
+// AgentEnded is agentEnded: the agent of run runID has ended.
+func (r *Engine) AgentEnded(runID int64) {
+	r.agentEnded(runID)
 }

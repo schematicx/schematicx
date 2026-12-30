@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
@@ -26,6 +27,8 @@ type commentPRGitHub struct {
 	commentStatus int
 	// afterComment runs once a comment is recorded, before GitHub answers it.
 	afterComment func()
+	// beforePull runs before GitHub answers a read of PR #12.
+	beforePull func()
 
 	mu       sync.Mutex
 	comments []string
@@ -34,6 +37,9 @@ type commentPRGitHub struct {
 func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12":
+		if g.beforePull != nil {
+			g.beforePull()
+		}
 		_ = json.NewEncoder(w).Encode(ghPull(12, g.state, g.merged))
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
 		var in struct {
@@ -261,6 +267,27 @@ func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt
 	defer cancel()
 	gh := &commentPRGitHub{state: "open", afterComment: cancel}
 	f := commentPRFixture(t, gh)
+	tools, _ := commentPRTools(t, f)
+
+	// When the agent calls comment_pr
+	answer, err := tools.Call(ctx, "comment_pr", json.RawMessage(textArgs(t, "@coderabbitai review")))
+
+	// Then the call succeeds, one comment is posted, and the run holds its entry with the full text
+	if err != nil || answer.IsError {
+		t.Fatalf("Call comment_pr = %+v, %v; want a non-error", answer, err)
+	}
+	if got := gh.posted(); len(got) != 1 {
+		t.Errorf("posted %d comments, want one", len(got))
+	}
+	want := []factory.CommentData{{PR: 12, Text: "@coderabbitai review", At: now.UTC().Format(time.RFC3339)}}
+	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
+		t.Errorf("comment entries (-want +got):\n%s", diff)
+	}
+}
+
+// commentPRTools starts a run of G-1 on PR #12 in f and answers its tools and its id.
+func commentPRTools(t *testing.T, f fixture) (engine.ToolSet, int64) {
+	t.Helper()
 	issue, err := factory.NewEntry(factory.KindIssue, factory.IssueData{Title: "Label the button"}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -281,19 +308,40 @@ func TestCommentPR_RecordsThePostedCommentWhenTheCallIsCanceledAfterGitHubTookIt
 	if err != nil || !ok {
 		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
 	}
+	return tools, runID
+}
 
-	// When the agent calls comment_pr
-	answer, err := tools.Call(ctx, "comment_pr", json.RawMessage(textArgs(t, "@coderabbitai review")))
+func TestCommentPR_FinishesACallAdmittedBeforeTheAgentEndedBeforeTheEndGoesOn(t *testing.T) {
+	t.Parallel()
 
-	// Then the call succeeds, one comment is posted, and the run holds its entry with the full text
-	if err != nil || answer.IsError {
-		t.Fatalf("Call comment_pr = %+v, %v; want a non-error", answer, err)
+	// Given a running agent of G-1 whose call of comment_pr on its open PR #12 is held at GitHub's read of the PR
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	gh := &commentPRGitHub{state: "open", beforePull: func() {
+		close(reached)
+		<-release
+	}}
+	f := commentPRFixture(t, gh)
+	tools, runID := commentPRTools(t, f)
+	f.engine.RunsAgent(runID)
+	called := make(chan error, 1)
+	go func() {
+		_, err := tools.Call(t.Context(), "comment_pr", json.RawMessage(textArgs(t, "@coderabbitai review")))
+		called <- err
+	}()
+	receive(t, reached, "read of the PR")
+
+	// When the agent ends and the read is answered meanwhile
+	go close(release)
+	f.engine.AgentEnded(runID)
+
+	// Then the comment is posted and recorded by the time the end goes on
+	posted, entries := gh.posted(), commentEntries(t, f)
+	if err := receive(t, called, "comment_pr's answer"); err != nil {
+		t.Fatalf("Call comment_pr: %v", err)
 	}
-	if got := gh.posted(); len(got) != 1 {
-		t.Errorf("posted %d comments, want one", len(got))
-	}
-	want := []factory.CommentData{{PR: 12, Text: "@coderabbitai review", At: now.UTC().Format(time.RFC3339)}}
-	if diff := cmp.Diff(want, commentEntries(t, f)); diff != "" {
-		t.Errorf("comment entries (-want +got):\n%s", diff)
+	if len(posted) != 1 || len(entries) != 1 {
+		t.Errorf("posted %d comments with %d entries when the agent's end returned, want one each", len(posted),
+			len(entries))
 	}
 }
