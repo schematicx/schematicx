@@ -69,6 +69,8 @@ const rootRendered = (page) => page.locator("#root > *").first();
 // that hash, as the page reads its route only when it loads. With `showsAddress`, the page marks the address it has
 // built in `data-shown`, and `waitForShown()` waits until that is the current address; the design app follows the hash
 // without a rebuild and has no mark, so without it `waitForShown()` returns at once.
+// `waitForScreen(testId, pageName)` waits until the screen with that test id is drawn with its styles, or fails within
+// STEP_WAIT_MS naming both.
 export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false, showsAddress = false }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
   let page;
@@ -110,7 +112,20 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
       throw new Error(`the fixture page never showed ${hash === "" ? "its address" : hash}: ${String(error?.message ?? error).split("\n")[0]}`, { cause: error });
     }
   };
-  return { context, page, gotoHash, waitForShown };
+  // Drawn with its own styles: its element shows, every linked stylesheet has loaded and the fonts are in.
+  const waitForScreen = async (testId, pageName = "page") => {
+    const drawn = (async () => {
+      await page.getByTestId(testId).first().waitFor({ state: "visible", timeout: STEP_WAIT_MS });
+      await page.waitForFunction(() => [...document.querySelectorAll('link[rel="stylesheet"]')].every((link) => link.sheet !== null), undefined, { timeout: STEP_WAIT_MS });
+      await page.evaluate(() => document.fonts.ready);
+    })();
+    try {
+      await (watcher ? watcher.until(drawn) : drawn);
+    } catch (error) {
+      throw new Error(`the ${pageName} never showed ${testId} with its styles: ${String(error?.message ?? error).split("\n")[0]}`, { cause: error });
+    }
+  };
+  return { context, page, gotoHash, waitForShown, waitForScreen };
 }
 
 // The target a click, hover, type, wait or gone step acts on; a goto step has none.

@@ -80,7 +80,7 @@ export async function axeViolations(page) {
 }
 
 async function pageViolations(browser, url, state, theme, targets) {
-  const { context, page, gotoHash, waitForShown } = await openStatePage(browser, url, {
+  const { context, page, gotoHash, waitForShown, waitForScreen } = await openStatePage(browser, url, {
     theme,
     scene: state.scene,
     world: "old",
@@ -91,6 +91,7 @@ async function pageViolations(browser, url, state, theme, targets) {
   try {
     await playSteps(state.steps, (name, arg) => targets[name](page, "live", arg), gotoHash, waitForShown);
     await page.clock.runFor(state.settle ?? SETTLE);
+    await waitForScreen(state.expect);
     // axe waits on the page's timers, which never fire on a paused clock.
     await page.clock.resume();
     return await axeViolations(page);
