@@ -83,10 +83,12 @@ type Board struct {
 	foundNone chan struct{}
 	closed    bool
 	// grantedAt, endedAt and endedAllAt are the ids of each run's last grant and end and of the last end of every run, so
-	// a run is ended when an end came after its last grant.
-	grantedAt  map[int64]int64
-	endedAt    map[int64]int64
-	endedAllAt int64
+	// a run is ended when an end came after its last grant. grantTakenAt is each run's last grant taken, which a grant
+	// withdrawn later falls back to.
+	grantedAt    map[int64]int64
+	grantTakenAt map[int64]int64
+	endedAt      map[int64]int64
+	endedAllAt   int64
 }
 
 type job struct {
@@ -144,7 +146,7 @@ type result struct {
 func NewBoard() *Board {
 	return &Board{
 		live: map[int64]*job{}, changed: make(chan struct{}), foundNone: make(chan struct{}),
-		grantedAt: map[int64]int64{}, endedAt: map[int64]int64{},
+		grantedAt: map[int64]int64{}, grantTakenAt: map[int64]int64{}, endedAt: map[int64]int64{},
 	}
 }
 
@@ -280,8 +282,31 @@ func (b *Board) giveUp(j *job) bool {
 	}
 	delete(b.live, j.ID)
 	b.waiting = slices.DeleteFunc(b.waiting, func(w *job) bool { return w == j })
+	if j.order.kind == grantJob {
+		b.withdrawGrant(j)
+	}
 	b.wake()
 	return false
+}
+
+// withdrawGrant takes back the grant of j's run that j, withdrawn before it was taken, gave on the board: the run's last
+// grant is again the last one taken or still on the board, and when that leaves the run ended, the jobs in its name
+// waiting are refused; b.mu is held.
+func (b *Board) withdrawGrant(j *job) {
+	run := j.order.run
+	if b.grantedAt[run] != j.ID {
+		return
+	}
+	last := b.grantTakenAt[run]
+	for id, w := range b.live {
+		if w.order == (order{kind: grantJob, run: run}) {
+			last = max(last, id)
+		}
+	}
+	b.grantedAt[run] = last
+	if b.ended(run) {
+		b.refuseWaiting(func(o order) bool { return o.run == run })
+	}
 }
 
 // next takes the first job waiting that its order lets out, or reports false with the change to wait for before asking
@@ -302,6 +327,9 @@ func (b *Board) next() (Job, <-chan struct{}, bool) {
 	j := b.waiting[i]
 	b.waiting = slices.Delete(b.waiting, i, i+1)
 	j.taken = true
+	if j.order.kind == grantJob {
+		b.grantTakenAt[j.order.run] = max(b.grantTakenAt[j.order.run], j.ID)
+	}
 	j.TimeoutMS = timeLeft(j.deadline)
 	// Called before the take can be answered, so a caller giving up after it sees its job as sent.
 	if j.gotConn != nil {

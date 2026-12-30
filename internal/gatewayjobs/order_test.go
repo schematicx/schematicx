@@ -274,6 +274,35 @@ func TestBoard_LetsARunsActionsInAgainAfterAGrantThatFollowsItsEnd(t *testing.T)
 	}
 }
 
+func TestBoard_RefusesARunsActionsAgainWhenTheGrantAfterItsEndIsWithdrawn(t *testing.T) {
+	// Given run 6's action taken and unanswered, then its end, then a grant whose caller gives up before it is taken
+	board, server := served(t, 50*time.Millisecond)
+	gw := gatewayOf(t, server)
+	onBoard(t, board, [2]string{gatewayjobs.InRun(6), "/action"})
+	if _, ok := gw.take(); !ok {
+		t.Fatal("the action was not handed out")
+	}
+	onBoard(t, board, [2]string{gatewayjobs.EndOf(6), "/end"})
+	ctx, cancel := context.WithCancel(t.Context())
+	grant := sendOrdered(ctx, board, gatewayjobs.GrantOf(6), "/grant")
+	if !gatewayjobs.AwaitOnBoard(t.Context(), board, 2) {
+		t.Fatal("the grant never came on the board")
+	}
+	cancel()
+	<-grant
+
+	// When another action in its name is sent
+	// An action let in would wait for a take; the limit turns that into a failure instead of a hang.
+	lateCtx, cancelLate := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancelLate()
+	got := <-sendOrdered(lateCtx, board, gatewayjobs.InRun(6), "/late")
+
+	// Then it is refused, as the run is ended again
+	if !errors.Is(got.err, gatewayjobs.ErrRunEnded) {
+		t.Errorf("the late action got status %d, error %v; want gatewayjobs.ErrRunEnded", got.status, got.err)
+	}
+}
+
 func TestBoard_HandsOutARunsGrantRenewalsAndEndInTheOrderAsked(t *testing.T) {
 	// Given run 8's grant, renewals and end on the board, in that order
 	board, server := served(t, 20*time.Millisecond)
