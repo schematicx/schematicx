@@ -141,10 +141,11 @@ linters:
             - github.com/schematicx/schematicx/internal/agentcli$
             - github.com/schematicx/schematicx/internal/usage$
             - encoding/json$
-            # Client reaches the engine over the runner protocol's HTTP endpoints.
+            # Client reaches the engine over the runner protocol's HTTP endpoints, naming each take with a random id.
             - bytes$
             - io$
             - net/http$
+            - crypto/rand$
         runner-tests:
           files:
             - "**/internal/runner/*_test.go"

@@ -266,3 +266,32 @@ func TestClient_GivesUpSendingAgainWhenTheCallsContextEnds(t *testing.T) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
+
+func TestClient_SendsAnExtensionAgainOnceOneTryOutlastsTheExtendTimeout(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side whose first answer to an extension never comes and which answers the next at once, and a
+	// client whose extensions may take 50 ms a try while its other calls may take a minute
+	var calls atomic.Int64
+	client := serveRunnerCalls(t, "k3y", func(w http.ResponseWriter, r *http.Request) {
+		// The server sees the try's connection close only once the body was read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		if calls.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		writeJSON(t, w, runner.Extension{Extended: true})
+	})
+	client.CallTimeout = time.Minute
+	client.ExtendTimeout = 50 * time.Millisecond
+
+	// When extending job 4 within 10 s, as a lease
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, extended, _, err := client.ExtendJob(ctx, "r1", 4)
+
+	// Then the extension is answered extended
+	if !extended || err != nil {
+		t.Errorf("extend = %t, %v; want extended", extended, err)
+	}
+}

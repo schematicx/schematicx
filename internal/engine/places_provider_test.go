@@ -91,3 +91,51 @@ func TestRunOnce_FailsACodexRunWithoutAJobWhenNoAnnouncedRunnerCanRunCodex(t *te
 		t.Errorf("turn jobs = %+v, want none", turns)
 	}
 }
+
+func TestTakeJob_EndsACodexJobInsteadOfGivingItWhenItsRunnerReannouncedCodexUnavailable(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a codex station, a job lease of 100 ms on the real clock, the only runner, a, able to run codex
+	// when G-1's run started and its turn's job was stored, and a announcing codex unavailable after that
+	created := make(chan struct{})
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, createJob: func(ctx context.Context, runID int64, request []byte, at time.Time) (
+			int64, error,
+		) {
+			defer close(created)
+			return s.CreateJob(ctx, runID, request, at)
+		}}
+	})
+	codexStation(f, "")
+	f.engine.JobLease = 100 * time.Millisecond
+	f.engine.Now = time.Now
+	announce(t, f.engine, "a")
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	select {
+	case <-created:
+	case err := <-ran:
+		t.Fatalf("RunOnce ended with %v before G-1's turn job was stored; run = %+v", err, detail(t, f.store).Run)
+	}
+	reason := "cannot start codex: not found"
+	announceAs(t, f.engine, "a", runner.Announcement{
+		Places: 1, Unavailable: map[string]string{factory.ProviderCodex: reason},
+	})
+
+	// When a asks for a job, waiting a short while for one
+	waiting, stopWaiting := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stopWaiting()
+	jobID, req, got, err := f.engine.TakeJob(waiting, "a")
+
+	// Then a gets no job, and the run failed with a's reason
+	if got || err != nil {
+		t.Errorf("a's take = job %d on %q, %t, %v; want no job", jobID, req.Provider, got, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if run := detail(t, f.store).Run; run == nil || run.Status != factory.RunFailed ||
+		!strings.Contains(run.FailureReason, "runner a cannot run Codex: "+reason) {
+		t.Errorf("run = %+v, want failed saying runner a cannot run Codex because %q", run, reason)
+	}
+}

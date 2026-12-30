@@ -2,12 +2,14 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,15 +32,20 @@ type runnerServer struct {
 	url string
 }
 
-// overHTTP starts a fixture's runner taking its engine's jobs through the runner API, served on a server of its own,
-// with calls sent through wrap's transport around the server's when wrap is set.
-func overHTTP(wrap func(http.RoundTripper) http.RoundTripper) (*runnerServer, func(*testing.T, *engine.Engine,
-	*runner.Work),
+// overHTTP starts a fixture's runner taking its engine's jobs through the runner API, set up by configure when it is
+// set and served on a server of its own, with calls sent through wrap's transport around the server's when wrap is
+// set.
+func overHTTP(wrap func(http.RoundTripper) http.RoundTripper, configure func(*httpapi.RunnerAPI)) (*runnerServer,
+	func(*testing.T, *engine.Engine, *runner.Work),
 ) {
 	api := &runnerServer{}
 	return api, func(t *testing.T, eng *engine.Engine, work *runner.Work) {
 		t.Helper()
-		server := httptest.NewServer(httpapi.NewRunner(eng, runnerKey, slog.New(slog.DiscardHandler)))
+		runnerAPI := httpapi.NewRunner(eng, runnerKey, slog.New(slog.DiscardHandler))
+		if configure != nil {
+			configure(runnerAPI)
+		}
+		server := httptest.NewServer(runnerAPI)
 		t.Cleanup(server.Close)
 		api.url = server.URL
 		transport := server.Client().Transport
@@ -52,9 +59,11 @@ func overHTTP(wrap func(http.RoundTripper) http.RoundTripper) (*runnerServer, fu
 }
 
 // newServerOverHTTP is newServer whose engine's runner takes its jobs through the runner API, as overHTTP starts it.
-func newServerOverHTTP(t *testing.T, wrap func(http.RoundTripper) http.RoundTripper) (fixture, *runnerServer) {
+func newServerOverHTTP(t *testing.T, wrap func(http.RoundTripper) http.RoundTripper,
+	configure func(*httpapi.RunnerAPI),
+) (fixture, *runnerServer) {
 	t.Helper()
-	api, run := overHTTP(wrap)
+	api, run := overHTTP(wrap, configure)
 	server := httptest.NewUnstartedServer(nil)
 	f := newRouterRunning(t, server.Listener.Addr().String(), testWorkItems, 0, run)
 	server.Config.Handler = f.handler
@@ -180,7 +189,7 @@ func TestRunnerAPI_RefusesAnOlderProtocolWith426AndGivesThatRunnerNoWaitingJob(t
 			}
 			return base.RoundTrip(req)
 		})
-	})
+	}, nil)
 	eng, gate := newStreamEngine(t, f)
 	openGate(t, gate)
 	ran := runInBackground(t, eng)
@@ -220,23 +229,25 @@ func TestRunnerAPI_RefusesAnOversizedOrInvalidBodyWhileAnotherRunGoesOn(t *testi
 	t.Parallel()
 
 	// Given a run whose turn is under way, its program waiting on a gate
-	f, api := newServerOverHTTP(t, nil)
+	f, api := newServerOverHTTP(t, nil, nil)
 	eng, gate := newStreamEngine(t, f)
 	ran := runInBackground(t, eng)
 	taken := firstJob(t, f, func(j factory.Job) bool { return j.Holder != "" })
 	auth := "Bearer " + runnerKey
 
-	// When an announcement over the limit, a report with an unknown field and one that is not JSON come in
+	// When an announcement over the limit, one of no places, a report with an unknown field and one that is not JSON
+	// come in
 	huge := `{"holder":"local","places":1,"unavailable":{"claude":"` + strings.Repeat("x", 128<<10) + `"}}`
 	tooLarge, _ := postRunner(t, api.url, "announce", auth, currentProtocol, huge)
+	noPlaces, _ := postRunner(t, api.url, "announce", auth, currentProtocol, `{"holder":"other","places":0}`)
 	reports := "jobs/" + strconv.FormatInt(taken.ID, 10) + "/reports"
 	unknown, _ := postRunner(t, api.url, reports, auth, currentProtocol,
 		`{"holder":"local","number":1,"end":{"StartFailure":"x"},"surprise":true}`)
 	broken, _ := postRunner(t, api.url, reports, auth, currentProtocol, `{"holder":"local","number":1,`)
 	openGate(t, gate)
 
-	// Then they answer 413, 400 and 400, and the run going on ends done
-	if diff := cmp.Diff([]int{413, 400, 400}, []int{tooLarge, unknown, broken}); diff != "" {
+	// Then they answer 413, 400, 400 and 400, and the run going on ends done
+	if diff := cmp.Diff([]int{413, 400, 400, 400}, []int{tooLarge, noPlaces, unknown, broken}); diff != "" {
 		t.Errorf("statuses (-want +got):\n%s", diff)
 	}
 	if err := <-ran; err != nil {
@@ -263,6 +274,162 @@ func TestRunnerAPI_TakeAnswersNoJobOnceItHasHeldTheCall(t *testing.T) {
 	// Then it answers 204, no job
 	if status != http.StatusNoContent || body != "" {
 		t.Errorf("take = %d %q, want 204 without a body", status, body)
+	}
+}
+
+func TestRunnerAPI_TakeHeldOpenGetsAJobThatComesDuringTheHold(t *testing.T) {
+	t.Parallel()
+
+	// Given the fixture's runner, local, whose own takes of jobs are held back, and takes held for up to 20 s
+	release := make(chan struct{})
+	f, api := newServerOverHTTP(t, func(base http.RoundTripper) http.RoundTripper {
+		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/jobs/take") {
+				select {
+				case <-release:
+				case <-req.Context().Done():
+					return nil, req.Context().Err()
+				}
+			}
+			return base.RoundTrip(req)
+		})
+	}, func(a *httpapi.RunnerAPI) { a.HoldFor = 20 * time.Second })
+	defer close(release)
+	eng, _ := newStreamEngine(t, f)
+	auth := "Bearer " + runnerKey
+
+	// When a take as local is sent before the run that makes a job starts
+	type answer struct {
+		status int
+		body   string
+	}
+	took := make(chan answer, 1)
+	go func() {
+		status, body := postRunner(t, api.url, "jobs/take", auth, currentProtocol, `{"holder":"local","take":"t1"}`)
+		took <- answer{status, body}
+	}()
+	ran := runInBackground(t, eng)
+	got := <-took
+
+	// Then that same take answers 200 with the run's job
+	var job runner.TakenJob
+	if err := json.Unmarshal([]byte(got.body), &job); got.status != http.StatusOK || err != nil || job.Request.Ref != "G-1" {
+		t.Fatalf("take = %d %q, want 200 with G-1's job", got.status, got.body)
+	}
+	reports := "jobs/" + strconv.FormatInt(job.Job, 10) + "/reports"
+	if status, body := postRunner(t, api.url, reports, auth, currentProtocol,
+		`{"holder":"local","number":1,"end":{"StartFailure":"ended by the test"}}`); status != http.StatusOK {
+		t.Fatalf("report the end = %d %q", status, body)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+}
+
+func TestRunnerAPI_RefusesAReportNumberedBelow1AndStillStoresReport1(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose runner's first report is held until reports numbered 0 and without a number were sent for
+	// its job
+	var refused []int
+	var once sync.Once
+	f, _ := newServerOverHTTP(t, func(base http.RoundTripper) http.RoundTripper {
+		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/reports") {
+				once.Do(func() {
+					refused = sendInstead(t, base, req, `{"holder":"local","number":0}`, `{"holder":"local"}`)
+				})
+			}
+			return base.RoundTrip(req)
+		})
+	}, nil)
+	eng, gate := newStreamEngine(t, f)
+	openGate(t, gate)
+
+	// When the run goes to its end
+	if err := eng.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then both answer 400, and the run stored its reports from 1 and ended done
+	if diff := cmp.Diff([]int{400, 400}, refused); diff != "" {
+		t.Errorf("statuses (-want +got):\n%s", diff)
+	}
+	if status, entries := entriesOf(t, f); status != "done" || len(entries) == 0 {
+		t.Errorf("status = %s with %d entries, want done with entries", status, len(entries))
+	}
+}
+
+func TestRunnerAPI_RefusesAnActionsAnswerThatIsMissingOrNullAndTakesTheAnswerAfter(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose runner's first answer to an action is held until answers without one and with null were
+	// sent for the action
+	var refused []int
+	var once sync.Once
+	f, _ := newServerOverHTTP(t, func(base http.RoundTripper) http.RoundTripper {
+		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/answer") {
+				once.Do(func() {
+					refused = sendInstead(t, base, req, `{"holder":"local"}`, `{"holder":"local","answer":null}`)
+				})
+			}
+			return base.RoundTrip(req)
+		})
+	}, nil)
+	eng, gate := newStreamEngine(t, f)
+	openGate(t, gate)
+
+	// When the run goes to its end; one that took a missing answer as an empty one would wait on its action
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := eng.RunOnce(ctx); err != nil {
+		t.Errorf("RunOnce: %v", err)
+	}
+
+	// Then both answer 400, and the run ended done
+	if diff := cmp.Diff([]int{400, 400}, refused); diff != "" {
+		t.Errorf("statuses (-want +got):\n%s", diff)
+	}
+	if d := detailOf(t, f); d.Status != "done" {
+		t.Errorf("status = %s, want done", d.Status)
+	}
+}
+
+func TestRunner_FailsTheRunAtOnceWithTheRefusalWhenAReportIsOverTheBodyLimit(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose runner's first report is sent padded with whitespace past the runner API's body limit of
+	// 64 KiB
+	var once sync.Once
+	f, _ := newServerOverHTTP(t, func(base http.RoundTripper) http.RoundTripper {
+		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/reports") {
+				once.Do(func() {
+					body, err := io.ReadAll(req.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					padded := slices.Concat(body, bytes.Repeat([]byte(" "), 128<<10))
+					req = req.Clone(req.Context())
+					req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(padded)), int64(len(padded))
+				})
+			}
+			return base.RoundTrip(req)
+		})
+	}, func(a *httpapi.RunnerAPI) { a.MaxBody = 64 << 10 })
+	eng, gate := newStreamEngine(t, f)
+	openGate(t, gate)
+
+	// When the run goes to its end
+	if err := eng.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then it failed with the 413 refusal of report 1, not for a lease that was not extended
+	if d := detailOf(t, f); d.Status == "done" ||
+		!strings.Contains(d.Run.FailureReason, "refused report 1") || !strings.Contains(d.Run.FailureReason, "413") {
+		t.Errorf("status = %s, run = %+v; want failed with the 413 refusal of report 1", d.Status, d.Run)
 	}
 }
 
@@ -303,13 +470,14 @@ func TestRunner_OverAConnectionThatDropsDelaysAndRepeatsStoresWhatACleanOneDoes(
 	t.Parallel()
 
 	// Given one run whose runner reaches the engine over a clean connection, and one over a connection that drops
-	// the answers of announcements, extensions and reports after sending them, sends them twice, and delays the rest
-	clean, _ := newServerOverHTTP(t, nil)
-	var faults unreliable
+	// the answers of announcements, extensions and reports after sending them, sends them twice, and delays the rest,
+	// and sends every take twice, dropping the first answer of each kind that gives a job or an action
+	clean, _ := newServerOverHTTP(t, nil, nil)
+	faults := newUnreliable()
 	faulty, _ := newServerOverHTTP(t, func(base http.RoundTripper) http.RoundTripper {
 		faults.base = base
-		return &faults
-	})
+		return faults
+	}, nil)
 
 	// When each run goes to its end
 	var want, got []map[string]any
@@ -327,7 +495,8 @@ func TestRunner_OverAConnectionThatDropsDelaysAndRepeatsStoresWhatACleanOneDoes(
 		*run.status, *run.entries = entriesOf(t, run.f)
 	}
 
-	// Then the faulty run stored the same entries and ended as the clean one, after faults of each kind
+	// Then the faulty run stored the same entries and ended as the clean one, after faults of each kind, a job and an
+	// action among the takes whose answers were dropped and sent twice
 	if wantStatus != "done" || gotStatus != wantStatus {
 		t.Errorf("status %q over the faulty connection, %q over the clean one; want both done", gotStatus, wantStatus)
 	}
@@ -337,19 +506,39 @@ func TestRunner_OverAConnectionThatDropsDelaysAndRepeatsStoresWhatACleanOneDoes(
 	if dropped, repeated := faults.dropped.Load(), faults.repeated.Load(); dropped == 0 || repeated == 0 {
 		t.Errorf("%d calls dropped and %d repeated, want some of each", dropped, repeated)
 	}
+	for _, kind := range []string{"jobs", "actions"} {
+		if !faults.takeDropped[kind].Load() || faults.takeRepeated[kind].Load() == 0 {
+			t.Errorf("%s: a given take dropped %t, given takes sent twice %d; want both", kind,
+				faults.takeDropped[kind].Load(), faults.takeRepeated[kind].Load())
+		}
+	}
 }
 
 // unreliable sends announcements, extensions and reports in turn so that the answer is dropped after the call was
-// served, the call is sent twice, or it is delayed; every other call is delayed. A take or an answer is never sent
-// twice or lost: the engine gives a taken job or action to no one else.
+// served, the call is sent twice, or it is delayed. It sends every take twice and drops the first answer of each kind
+// of take that gives something. An action's answer is only delayed: the engine refuses a second answer to an action.
 type unreliable struct {
 	base              http.RoundTripper
 	calls             atomic.Int64
 	dropped, repeated atomic.Int64
+	// takeDropped and takeRepeated are, by kind of take, whether an answer giving something was dropped and how many
+	// takes giving something were sent twice.
+	takeDropped  map[string]*atomic.Bool
+	takeRepeated map[string]*atomic.Int64
+}
+
+func newUnreliable() *unreliable {
+	return &unreliable{
+		takeDropped:  map[string]*atomic.Bool{"jobs": {}, "actions": {}},
+		takeRepeated: map[string]*atomic.Int64{"jobs": {}, "actions": {}},
+	}
 }
 
 func (u *unreliable) RoundTrip(req *http.Request) (*http.Response, error) {
 	path := req.URL.Path
+	if kind, ok := strings.CutSuffix(path, "/take"); ok {
+		return u.take(req, kind[strings.LastIndex(kind, "/")+1:])
+	}
 	idempotent := strings.HasSuffix(path, "/announce") || strings.HasSuffix(path, "/extend") ||
 		strings.HasSuffix(path, "/reports")
 	n := u.calls.Add(1)
@@ -379,6 +568,50 @@ func (u *unreliable) RoundTrip(req *http.Request) (*http.Response, error) {
 	again.Body = body
 	u.repeated.Add(1)
 	return u.base.RoundTrip(again)
+}
+
+func (u *unreliable) take(req *http.Request, kind string) (*http.Response, error) {
+	first, err := u.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = io.Copy(io.Discard, first.Body)
+	_ = first.Body.Close()
+	again := req.Clone(req.Context())
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	again.Body = body
+	resp, err := u.base.RoundTrip(again)
+	if err != nil || first.StatusCode != http.StatusOK {
+		return resp, err
+	}
+	u.takeRepeated[kind].Add(1)
+	if u.takeDropped[kind].CompareAndSwap(false, true) {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return nil, errors.New("connection dropped after the take was served")
+	}
+	return resp, nil
+}
+
+// sendInstead sends req through base once with each of bodies in its place and answers their statuses.
+func sendInstead(t *testing.T, base http.RoundTripper, req *http.Request, bodies ...string) []int {
+	t.Helper()
+	statuses := make([]int, 0, len(bodies))
+	for _, body := range bodies {
+		other := req.Clone(req.Context())
+		other.Body, other.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+		resp, err := base.RoundTrip(other)
+		if err != nil {
+			t.Errorf("send %s: %v", body, err)
+			continue
+		}
+		_ = resp.Body.Close()
+		statuses = append(statuses, resp.StatusCode)
+	}
+	return statuses
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

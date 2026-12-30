@@ -16,15 +16,15 @@ call.
 | Path | Body | Answer |
 | --- | --- | --- |
 | `announce` | `{"holder", "places", "unavailable", "protocol"}` | 204 |
-| `jobs/take` | `{"holder"}` | 200 `{"job", "request"}`, or 204 when no job came |
+| `jobs/take` | `{"holder", "take"}` | 200 `{"job", "request"}`, or 204 when no job came |
 | `jobs/{id}/extend` | `{"holder"}` | 200 `{"extended", "until", "stop"}` |
 | `jobs/{id}/reports` | `{"holder", "number", "outputs", "session", "end"}` | 200 `{"stored", "expected", "stop"}` |
-| `actions/take` | `{"holder"}` | 200 `{"job", "request"}`, or 204 when no action came |
+| `actions/take` | `{"holder", "take"}` | 200 `{"job", "request"}`, or 204 when no action came |
 | `actions/{id}/answer` | `{"holder", "answer"}` | 204 |
 
 The announcement gives these fields:
 
-- `places`: how many runs the runner works for at once.
+- `places`: how many runs the runner works for at once, at least 1.
 - `unavailable`: for each provider whose program the runner cannot start, the reason.
 - `protocol`: the protocol version the runner speaks.
 
@@ -43,6 +43,11 @@ number.
 A take waits for a job or an action for up to 25 seconds (`RunnerAPI.HoldFor`), then answers 204. The client asks
 again at once. An extension waits up to a third of the job's lease for the turn to be stopped, and answers the stop
 once it is.
+
+A take carries a `take` id that the client keeps while it sends that take again. The engine remembers, for each holder
+and kind of take, the last take id it gave a job or an action, and answers that id with the same job or action
+again. So when the answer to a take is lost, the client's next try gets the job or action it was given. The takes of
+one holder and kind are served one at a time: a take sent again while the first is still held waits for its answer.
 
 ## Key
 
@@ -64,7 +69,8 @@ An announcement, a take and an extension may be up to 64 KiB. A report or an ans
 (`RunnerAPI.MaxBody`), since it may carry a diff or a design file. Refusals:
 
 - A larger body answers 413.
-- A body that is not one JSON object, has an unknown field or names no holder answers 400.
+- A body that is not one JSON object, has an unknown field or names no holder answers 400. So does an announcement
+  of fewer than 1 place, a report numbered below 1 and an answer without an `answer` or with `null`.
 - A path whose job id is not a positive number answers 400.
 
 A refused body touches only its own call: nothing in the engine changes, and other runs go on.
@@ -75,7 +81,7 @@ A refused body touches only its own call: nothing in the engine changes, and oth
 | --- | --- | --- |
 | 401 | the key is missing or wrong | fails the call |
 | 426 | the runner's protocol is too old | fails the call |
-| 400, 413 | the body is refused | fails the call |
+| 400, 413 | the body is refused | fails the call with an error that `errors.Is` reports as `runner.ErrCallRefused` |
 | 409 | the engine refused the job (`factory.ErrJobRefused`), with the reason as `{"error"}` | fails the call with an error that `errors.Is` reports as `factory.ErrJobRefused` |
 | 5xx | the engine failed | sends the call again |
 
@@ -84,7 +90,8 @@ Every refusal but 426 has the body `{"error": "..."}`.
 ## The client's retries
 
 `runner.Client` sends a call again after a transient failure, waiting longer each time. Transient failures are a
-dropped connection, a timeout of one try (`CallTimeout`, a minute by default) and a 5xx answer. The first wait is
+dropped connection, a timeout of one try (`CallTimeout`, a minute by default; `ExtendTimeout`, 15 s by default, for
+an extension, so a try whose answer never comes is sent again well before the lease ends) and a 5xx answer. The first wait is
 100 ms (`RetryWait`), and each later wait doubles, up to 5 s. The client keeps trying until the call is answered or
 the call's context ends.
 
@@ -92,5 +99,8 @@ A report is sent again with the same number until the engine answers. So when th
 answer was lost, the engine answers "stored before" and confirms it. Local's reports then go on from the first report
 the engine has not confirmed.
 
-The engine gives a job or an action to one runner only. If the answer to a take is lost after the engine gave the job,
-nobody else gets the job. A lost job ends when its lease lapses. A lost action ends at its deadline.
+When the engine refuses a report as a call (400 or 413), sending it again gets the same answer. Local then sends, with
+the refused report's number, the turn's end failing with that refusal instead, so the run fails at once with it.
+
+Once Local's context has ended, each report and each action's answer it still sends may take
+`ShutdownReportLimit` (5 s by default), so one the engine never answers does not hold up the shutdown.

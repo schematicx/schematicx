@@ -144,6 +144,17 @@ func (r *Engine) takePlace(runID int64, ref, provider string) (release func()) {
 	}
 }
 
+// cannotRun is why the announced runner holder cannot start provider's program, or "" when it can.
+func (r *Engine) cannotRun(holder, provider string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.runners[holder]
+	if p == nil || p.canRun(provider) {
+		return ""
+	}
+	return fmt.Sprintf("runner %s cannot run %s: %s", holder, providerTitle(provider), p.unavailable[provider])
+}
+
 // unavailable is why run runID cannot start provider's program: when it holds no runner's place while runners are
 // announced, that no runner can, with each runner's reason; when its runner announced provider unavailable after the
 // run took its place, that runner's reason. "" when it can or no runner is announced.

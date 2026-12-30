@@ -622,3 +622,69 @@ func TestLocal_ReturnsWithinTheShutdownLimitAfterTryingTheLastReportWhenReportsA
 		t.Errorf("reports sent with the turn's end (-want +got):\n%s", diff)
 	}
 }
+
+// unansweredAnswers hand out one action and never answer its answer: it waits until its context ends, as an answer
+// sent again to an engine that is gone. answering gets a value when the answer is sent.
+type unansweredAnswers struct {
+	given     bool
+	answering chan struct{}
+}
+
+func (u *unansweredAnswers) Announce(context.Context, string, runner.Announcement) error { return nil }
+
+func (u *unansweredAnswers) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
+	<-ctx.Done()
+	return 0, runner.TurnRequest{}, false, nil
+}
+
+func (u *unansweredAnswers) ExtendJob(context.Context, string, int64) (time.Time, bool, *runner.TurnStop, error) {
+	return time.Time{}, false, nil, nil
+}
+
+func (u *unansweredAnswers) ReportJob(context.Context, string, int64, int64, []runner.Output, string,
+	*runner.TurnEnd,
+) (bool, int64, *runner.TurnStop, error) {
+	return true, 0, nil, nil
+}
+
+func (u *unansweredAnswers) TakeAction(ctx context.Context, _ string) (int64, runner.ActionRequest, bool, error) {
+	if !u.given {
+		u.given = true
+		return 100, runner.ActionRequest{Kind: "nope", Ref: "G-1"}, true, nil
+	}
+	<-ctx.Done()
+	return 0, runner.ActionRequest{}, false, nil
+}
+
+func (u *unansweredAnswers) AnswerAction(ctx context.Context, _ string, _ int64, _ runner.ActionAnswer) error {
+	u.answering <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestLocal_ReturnsWithinTheShutdownLimitWhenAnActionsAnswerIsNeverAnswered(t *testing.T) {
+	// Given Jobs that never answer an action's answer, and a local runner with a shutdown report limit of 300 ms whose
+	// answer to its one action is under way
+	jobs := &unansweredAnswers{answering: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() {
+		local := &runner.Local{Jobs: jobs, Work: &runner.Work{Home: t.TempDir()}, ShutdownReportLimit: 300 * time.Millisecond}
+		ran <- local.Run(ctx)
+	}()
+	<-jobs.answering
+
+	// When the runner's context ends
+	cancel()
+
+	// Then Run returns
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return within 10 s after its context ended")
+	}
+}

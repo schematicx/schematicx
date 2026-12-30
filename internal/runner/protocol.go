@@ -27,9 +27,16 @@ type AnnounceBody struct {
 	Protocol    int               `json:"protocol"`
 }
 
-// HolderBody is the body of POST jobs/take, actions/take and jobs/{id}/extend.
+// HolderBody is the body of POST jobs/{id}/extend.
 type HolderBody struct {
 	Holder string `json:"holder"`
+}
+
+// TakeBody is the body of POST jobs/take and actions/take. Take names one take of the runner, the same on each time
+// it is sent again: a take the engine gave a job or an action is answered with that job or action again.
+type TakeBody struct {
+	Holder string `json:"holder"`
+	Take   string `json:"take,omitempty"`
 }
 
 // TakenJob answers POST jobs/take with a job; no job is 204 No Content.
@@ -69,8 +76,8 @@ type TakenAction struct {
 
 // AnswerBody is the body of POST actions/{id}/answer.
 type AnswerBody struct {
-	Holder string       `json:"holder"`
-	Answer ActionAnswer `json:"answer"`
+	Holder string        `json:"holder"`
+	Answer *ActionAnswer `json:"answer"`
 }
 
 // ProtocolError is the body of every refusal but 426: what was wrong.

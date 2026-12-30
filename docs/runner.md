@@ -23,8 +23,9 @@ on the runner that can run its provider with the most free places, the first by 
 are announced but none can run the provider, the run starts and fails before its folder is prepared or its turn is
 given out, with a reason such as `no runner can run Codex; remote-1: cannot start codex: not found`, followed by each
 runner's own reason. A run whose runner announces its provider unavailable again after the run took its place fails
-the same way with that runner's reason. A run
-holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
+the same way with that runner's reason. A turn's job waiting when its runner announces the job's provider unavailable
+is not given to it: `Engine.TakeJob` ends the job instead, and the run fails with `runner <holder> cannot run Codex: …`.
+A run holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
 goes to that runner only: `Engine.TakeJob` gives a holder only the jobs of runs holding its places. The places live in
 the engine's memory, so after a restart each runner announces itself again.
 
@@ -70,10 +71,12 @@ again until it is answered. When the engine refuses a report of the job's own ho
 it ends the job and the run fails at once with the refusal as its reason, `runner <holder>'s report was refused: …`,
 rather than when the lease lapses; a refusal of another runner's report leaves the run alone. `runner.Local` stops the
 turn, and with it the extensions, on a refusal for good: `factory.ErrJobRefused` from Jobs, or its own giving up after
-three refusals in a row or an expected number it cannot send from, which answers `factory.ErrJobRefused` too.
+three refusals in a row or an expected number it cannot send from, which answers `factory.ErrJobRefused` too. A report
+the runner API refuses as a call, as one over its body limit, never reaches the engine: `runner.Local` then sends the
+turn's end failing with that refusal under the refused report's number, so the run fails at once with it.
 
-Reports are not cancelled with the runner's context, so the turns' last reports are still sent at shutdown. Once that
-context has ended, each report gets `ShutdownReportLimit` (5 s by default) so one that cannot be delivered does not
+Reports and actions' answers are not cancelled with the runner's context, so the turns' last reports are still sent at
+shutdown. Once that context has ended, each report and each answer gets `ShutdownReportLimit` (5 s by default) so one that cannot be delivered does not
 hold up the shutdown: when one runs out of it, the runner logs it and still tries the last report with the turn's
 end, within its own limit, and logs that too when it cannot be sent.
 

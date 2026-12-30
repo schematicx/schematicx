@@ -100,8 +100,8 @@ type Local struct {
 	ExtendEvery time.Duration
 	// TakeRetry is how long it waits to take a job again after a take failed; zero means DefaultTakeRetry.
 	TakeRetry time.Duration
-	// ShutdownReportLimit is how long each report may take once Run's context ended, so a report that cannot be
-	// delivered does not hold up the shutdown; zero means DefaultShutdownReportLimit.
+	// ShutdownReportLimit is how long each report or action's answer may take once Run's context ended, so one that
+	// cannot be delivered does not hold up the shutdown; zero means DefaultShutdownReportLimit.
 	ShutdownReportLimit time.Duration
 	// Logger receives the reports that could not be sent and the takes that failed; nil discards them.
 	Logger *slog.Logger
@@ -162,7 +162,8 @@ func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGr
 	}
 }
 
-// act carries out the action of job jobID within its time limit and answers it; a refused answer is logged.
+// act carries out the action of job jobID within its time limit and answers it, the answer not cancelled with ctx but
+// given ShutdownReportLimit once ctx ended; a refused answer is logged.
 func (l *Local) act(ctx context.Context, jobID int64, req ActionRequest) {
 	actCtx, cancel := ctx, context.CancelFunc(func() {})
 	if req.TimeLimit > 0 {
@@ -170,7 +171,9 @@ func (l *Local) act(ctx context.Context, jobID int64, req ActionRequest) {
 	}
 	defer cancel()
 	answer := l.Work.Do(actCtx, req)
-	if err := l.Jobs.AnswerAction(context.WithoutCancel(ctx), l.holder(), jobID, answer); err != nil {
+	answerCtx, stopAnswer := l.pastShutdown(ctx)
+	defer stopAnswer()
+	if err := l.Jobs.AnswerAction(answerCtx, l.holder(), jobID, answer); err != nil {
 		l.logger().Error("answer an action", "job", jobID, "action", req.Kind, "work_item", req.Ref, "err", err)
 	}
 }
@@ -215,8 +218,15 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 
 // send sends r as the next of s's reports, not cancelled with ctx but given ShutdownReportLimit once ctx ended.
 func (l *Local) send(ctx context.Context, s *reports, r report) (*TurnStop, error) {
-	sendCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	sendCtx, cancel := l.pastShutdown(ctx)
 	defer cancel()
+	return s.send(sendCtx, r)
+}
+
+// pastShutdown gives a context that is not cancelled with ctx but ends ShutdownReportLimit after ctx ended, so a call
+// still made once Run's context ended cannot hold up the shutdown.
+func (l *Local) pastShutdown(ctx context.Context) (context.Context, context.CancelFunc) {
+	callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	limit := l.ShutdownReportLimit
 	if limit <= 0 {
 		limit = DefaultShutdownReportLimit
@@ -227,11 +237,13 @@ func (l *Local) send(ctx context.Context, s *reports, r report) (*TurnStop, erro
 		select {
 		case <-t.C:
 			cancel()
-		case <-sendCtx.Done():
+		case <-callCtx.Done():
 		}
 	})
-	defer stopLimit()
-	return s.send(sendCtx, r)
+	return callCtx, func() {
+		stopLimit()
+		cancel()
+	}
 }
 
 // extend extends the lease of job jobID until ctx ends, starting the next extension once the last is answered but no
@@ -366,15 +378,24 @@ type reports struct {
 
 // send sends r as the next report, first sending again from the number Jobs expects when it refuses one, and answers
 // the turn's stop when an answer carried one. Refusals it gives up on answer an error errors.Is reports as
-// factory.ErrJobRefused.
+// factory.ErrJobRefused. A report the engine refused as a call, as one over its size limit, is replaced by the turn's
+// end failing with that refusal, so the run fails with it at once; send then answers that refusal.
 func (s *reports) send(ctx context.Context, r report) (*TurnStop, error) {
 	s.sent = append(s.sent, r)
 	last := int64(len(s.sent))
 	var turnStop *TurnStop
+	var callRefused error
 	for number, refusals := last, 0; number <= last; {
 		next := s.sent[number-1]
 		stored, expected, answered, err := s.jobs.ReportJob(ctx, s.holder, s.jobID, number, next.outputs,
 			next.session, next.end)
+		if errors.Is(err, ErrCallRefused) && callRefused == nil {
+			callRefused = fmt.Errorf("report %d of job %d: %w: %w", number, s.jobID, factory.ErrJobRefused, err)
+			failure := fmt.Sprintf("The engine refused report %d of the turn: %v", number, err)
+			s.sent = append(s.sent[:number-1], report{end: &TurnEnd{StartFailure: failure}})
+			last = number
+			continue
+		}
 		if err != nil {
 			return turnStop, fmt.Errorf("report %d of job %d: %w", number, s.jobID, err)
 		}
@@ -393,5 +414,5 @@ func (s *reports) send(ctx context.Context, r report) (*TurnStop, error) {
 		}
 		number = expected
 	}
-	return turnStop, nil
+	return turnStop, callRefused
 }
