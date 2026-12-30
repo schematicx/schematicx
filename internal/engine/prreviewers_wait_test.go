@@ -304,6 +304,7 @@ func TestCheckWaits_ReadsNothingFromGitHubForAWorkItemEndedAfterThePassListedIts
 	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
 	f := mergePRFixture(t, gh)
 	requested := requestedOnOpenPR(t, f)
+	f.engine.WaitForCleanups()
 	f.engine.Store = endsAfterListing{Store: f.store, end: func() { endG1(t, f.store) }}
 	gh.setPull(mergePull(branch, "closed", true))
 	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
