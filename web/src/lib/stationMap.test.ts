@@ -484,6 +484,32 @@ describe("stationMap", () => {
       expect(lines.map((a) => a.from).sort()).toEqual(["u1", "u3", "u4"]);
       expect(overlaps(map, lines)).toEqual([]);
     });
+
+    it.each([
+      ["right", "b", ["c", "d"]],
+      ["left", "f", ["g", "h"]],
+    ])("Given a station with four open ends and two return lines from its %s When laid out Then neither return line runs on or beside an open end's stub", (_side, target, sources) => {
+      // Given
+      const names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+      const opens: StationEdge[] = [1, 2, 3, 4].map((i) => ({ from: target, to: `nowhere${i}`, outcome: `open${i}` }));
+      const back: StationEdge[] = sources.map((from) => ({ from, to: target, outcome: `back${from}` }));
+      const edges: StationEdge[] = [...chain(names), ...opens, ...back];
+
+      // When
+      const map = stationMap(rowOf(...names), edges, FINAL);
+
+      // Then
+      expect(sources.map((s) => card(map, s).row)).toEqual([card(map, target).row, card(map, target).row]);
+      const stubs = map.arrows.filter((a) => a.from === target && a.to.startsWith("nowhere")).map((a) => points(a.d));
+      expect(stubs).toHaveLength(4);
+      const near = 4;
+      const beside = runsOf(map.arrows.filter((a) => a.to === target && sources.includes(a.from))).flatMap((r) =>
+        stubs.filter(([top, bottom]) =>
+          r.p.x === r.q.x && Math.abs(r.p.x - top!.x) <= near && Math.min(Math.max(r.p.y, r.q.y), bottom!.y) > Math.max(Math.min(r.p.y, r.q.y), top!.y),
+        ).map(([top]) => `${r.line} runs beside the stub at x ${top!.x}`),
+      );
+      expect(beside).toEqual([]);
+    });
   });
 
   describe("with a saved layout", () => {
