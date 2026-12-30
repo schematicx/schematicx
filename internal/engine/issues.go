@@ -34,6 +34,8 @@ type TicketTracker interface {
 	SetState(ctx context.Context, key string, change ticket.StateChange) error
 	// CreateSubTask creates a sub-task of the ticket with parentKey, as ticket.Tracker's CreateSubTask does.
 	CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error)
+	// LinkSubTask makes the ticket with key a sub-task of the ticket with parentKey, as ticket.Tracker's LinkSubTask does.
+	LinkSubTask(ctx context.Context, parentKey, key string, blockedBy []string) error
 	// SubTasks returns the sub-tasks of the ticket with parentKey in the tracker's order.
 	SubTasks(ctx context.Context, parentKey string) ([]factory.Ticket, error)
 	// Blockers returns the tickets the ticket with key is marked blocked by, as ticket.Tracker's Blockers does.

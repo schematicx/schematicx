@@ -7,7 +7,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -315,6 +317,43 @@ func TestCheckWaits_ReadsNothingFromGitHubForAWorkItemEndedAfterThePassListedIts
 	// Then GitHub got no request and G-1's PR keeps bob's request
 	if got := gh.recorded(); len(got) != 0 {
 		t.Errorf("requests = %v, want none", got)
+	}
+	if diff := cmp.Diff(requested, detail(t, f.store).PR.Reviews); diff != "" {
+		t.Errorf("reviews (-want +got):\n%s", diff)
+	}
+}
+
+// endsAfterPullRead is a GitHub client whose answer to a PR read is followed by end, as when a work item ends while
+// its PR is read.
+type endsAfterPullRead struct {
+	engine.Pulls
+	end func()
+}
+
+func (p endsAfterPullRead) PullRequest(ctx context.Context, repo string, number int) (github.PullRequest, error) {
+	pr, err := p.Pulls.PullRequest(ctx, repo, number)
+	p.end()
+	return pr, err
+}
+
+func TestCheckWaits_ReadsNoReviewsForAWorkItemEndedWhileItsPRWasRead(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with bob requested on its open PR #5, which ends once GitHub answered the read of PR #5, and bob's
+	// approval on GitHub
+	gh := &mergeGitHub{pull: mergePull(branch, "open", false)}
+	f := mergePRFixture(t, gh)
+	requested := requestedOnOpenPR(t, f)
+	f.engine.WaitForCleanups()
+	f.engine.Pulls = endsAfterPullRead{Pulls: f.engine.Pulls, end: func() { endG1(t, f.store) }}
+	gh.setReviews(ghReview("bob", "APPROVED", "abc"))
+
+	// When the waits are checked
+	checkWaits(t, f.engine)
+
+	// Then GitHub got no reviews read and G-1's PR keeps bob's request
+	if got := reviewsReads(gh); got != 0 {
+		t.Errorf("reviews reads = %d, want none; requests %v", got, gh.recorded())
 	}
 	if diff := cmp.Diff(requested, detail(t, f.store).PR.Reviews); diff != "" {
 		t.Errorf("reviews (-want +got):\n%s", diff)

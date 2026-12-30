@@ -869,3 +869,37 @@ func TestPrepare_TakesARepoOutsideTheClonesFromOriginUsingTheCloneInTheFolderWit
 		t.Errorf("worktree's clone = %s, want the one in the folder, %s", common, clone)
 	}
 }
+
+func TestDo_AnswersCloneBusyWhenTheOldWorkFetchFindsTheCloneHeldAndPreparesOnceItIsFree(t *testing.T) {
+	t.Parallel()
+
+	// Given the runner's clone, a spawn branch of the work item in the old clone pushed to origin after that clone's
+	// last fetch, and another git call holding the runner's clone
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	s.prepare(t, "G-6", 1, "schematicx/G-6-work", false)
+	spawnBranch := "schematicx/G-5-spawn-implement-3"
+	gitIn(t, s.old, []string{"branch", spawnBranch}, []string{"checkout", "--quiet", spawnBranch},
+		append(commitArgs, "pushed later"), []string{"push", "--quiet", "origin", spawnBranch})
+	unlock, err := worktree.LockClone(t.Context(), s.clonePath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := s.work()
+	req := runner.ActionRequest{
+		Kind: runner.ActionPrepare, NoCloneWait: true,
+		Folder: runner.FolderRequest{Repo: "o/r", Ref: "G-5", RunID: 2, Branch: "schematicx/G-5-work"},
+	}
+
+	// When the work item's run prepares its worktree without waiting for the clone, and again once the clone is free
+	busy := work.Do(t.Context(), req)
+	unlock()
+	again := work.Do(t.Context(), req)
+
+	// Then the first answers that the clone was busy at the old work check, and the second prepares the worktree
+	if f := busy.Prepared.Failure; f == nil || f.Step != runner.StepOldWork || !f.CloneBusy || !busy.CloneBusy {
+		t.Errorf("first answer = %+v, failure %+v, want clone busy at %s", busy, f, runner.StepOldWork)
+	}
+	if again.Failure != "" || again.Prepared.Failure != nil {
+		t.Errorf("second answer = %+v, failure %+v, want the worktree prepared", again, again.Prepared.Failure)
+	}
+}

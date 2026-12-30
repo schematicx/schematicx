@@ -57,6 +57,8 @@ type Work struct {
 type PrepareFailure struct {
 	Step      PrepareStep
 	FirstLine string
+	// CloneBusy is a failure on finding the clone held by another git call under NoCloneWait, before any change.
+	CloneBusy bool
 }
 
 // GitHubKeyEnvs are the environment variables that may hold the main GitHub key, which only the gateway uses.
@@ -136,9 +138,16 @@ func (w *Work) Prepare(ctx context.Context, req FolderRequest) (Prepared, error)
 	prepared, err := w.folders().Prepare(w.gitContext(ctx), req)
 	var prepErr *PrepareError
 	if errors.As(err, &prepErr) {
-		return Prepared{Failure: &PrepareFailure{Step: prepErr.Step, FirstLine: prepErr.FirstLine}}, nil
+		return Prepared{Failure: &PrepareFailure{
+			Step: prepErr.Step, FirstLine: prepErr.FirstLine, CloneBusy: errors.Is(prepErr.Err, worktree.ErrCloneBusy),
+		}}, nil
 	}
 	return prepared, err
+}
+
+// WaitForClone waits until no other git call holds repo's clone, as Folders.WaitForClone does.
+func (w *Work) WaitForClone(ctx context.Context, repo string) error {
+	return w.folders().WaitForClone(ctx, repo)
 }
 
 // Discard undoes what Prepare did for req, as Folders.Discard does.

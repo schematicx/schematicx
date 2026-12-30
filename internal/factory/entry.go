@@ -141,6 +141,8 @@ const (
 	SubissueMerged  = "merged"
 	SubissueFailed  = "failed"
 	SubissueSkipped = "skipped"
+	// SubissueUnlinked is an issue created for a task but not made a sub-issue of the work item's issue.
+	SubissueUnlinked = "unlinked"
 )
 
 // SubissueData is a subissue entry's data: what happened to sub-issue Number of the work item's issue, and when.

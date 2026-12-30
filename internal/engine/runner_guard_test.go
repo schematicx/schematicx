@@ -31,7 +31,7 @@ var runnerDataNames = map[string]bool{
 	"ActionPushed": true, "ActionDiff": true, "ActionDiffStat": true, "ActionOnBranchWithPrefix": true,
 	"ActionMergedSubtasks": true, "ActionFindBranch": true, "ActionMergeSpawn": true, "ActionMergedSpawnLeft": true,
 	"ActionPrepareDesignFolder": true, "ActionSaveDesignFile": true, "ActionMeasureMerged": true,
-	"ActionSummarize": true,
+	"ActionSummarize": true, "ActionWaitClone": true,
 }
 
 func TestEngine_NamesOnlyWorksDataFromTheRunner(t *testing.T) {

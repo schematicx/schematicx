@@ -201,6 +201,172 @@ func TestCreateSubissue_SaysGitHubRefusedTheLinkAndNamesTheCreatedIssue(t *testi
 	}
 }
 
+func TestCreateSubissue_LinksTheIssueCreatedEarlierWhenATaskIsFiledAgainAfterItsLinkFailed(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, and GitHub refusing the first sub-issue link only
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Try again"}
+	gh.refuseLinks = 1
+	f := planFixture(t, gh)
+
+	// When the agent files the task, whose link fails, and then files it again
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then GitHub created one issue, #20, linked it to #7 on the second call, and the task is answered as created
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path == "/repos/acme/widgets/issues" {
+			got = append(got, p.Path)
+		} else {
+			got = append(got, p.Path+" "+p.Body)
+		}
+	}
+	want := []string{
+		"/repos/acme/widgets/issues",
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+	if answers[1].IsError || answers[1].Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", answers[1])
+	}
+}
+
+func TestCreateSubissue_RecordsAsPlannedAnIssueGitHubLinkedThoughItAnsweredTheLinkWithAnError(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, and GitHub answering the first sub-issue link with an error though it made the link
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusBadGateway, message: "Bad gateway"}
+	gh.refuseLinks = 1
+	gh.linkRefused = true
+	f := planFixture(t, gh)
+
+	// When the agent files the task, whose link answers the error, and then files it again
+	createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the latest subissue entry of #20 records it as planned, so the work item's page shows it
+	action := ""
+	for _, e := range detail(t, f.store).Entries {
+		var data factory.SubissueData
+		if e.Kind == factory.KindSubissue && json.Unmarshal(e.Data, &data) == nil && data.Number == 20 {
+			action = data.Action
+		}
+	}
+	if action != factory.SubissuePlanned {
+		t.Errorf("latest action of #20 = %q, want %q", action, factory.SubissuePlanned)
+	}
+}
+
+func TestCreateSubissue_RecordsAsPlannedTheIssueGitHubLinkedWhenAnotherChildOfTheSameTitleIsListedFirst(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, GitHub answering the first sub-issue link with an error though it made the link, and another
+	// child #9 of the same title listed before it from then on
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusBadGateway, message: "Bad gateway"}
+	gh.refuseLinks = 1
+	gh.linkRefused = true
+	gh.listedFirst = map[string]any{"number": 9, "id": 1009, "title": "Add the label", "state": "open"}
+	f := planFixture(t, gh)
+
+	// When the agent files the task, whose link answers the error, and then files it again
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the latest subissue entry of #20 records it as planned, and the answer names #20 as existing
+	action := ""
+	for _, e := range detail(t, f.store).Entries {
+		var data factory.SubissueData
+		if e.Kind == factory.KindSubissue && json.Unmarshal(e.Data, &data) == nil && data.Number == 20 {
+			action = data.Action
+		}
+	}
+	if action != factory.SubissuePlanned {
+		t.Errorf("latest action of #20 = %q, want %q", action, factory.SubissuePlanned)
+	}
+	if text := answers[1].Content[0].Text; answers[1].IsError || !strings.HasPrefix(text, "#20 Add the label already exists") {
+		t.Errorf("second answer = %+v, want #20 Add the label already exists", answers[1])
+	}
+}
+
+func TestCreateSubissue_LinksTheIssueCreatedInAnEarlierRunWhenARetryFilesTheTaskAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, GitHub refusing the first sub-issue link only, and a run that filed the task and then failed
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Try again"}
+	gh.refuseLinks = 1
+	f := planFixture(t, gh)
+	dir := t.TempDir()
+	filed := filepath.Join(dir, "filed")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "[ -e '"+filed+"' ] || tool create_subissue '"+
+		subissueArgs("Add the label")+"' '"+filepath.Join(dir, "first")+"'\ntouch '"+filed+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunFailed {
+		t.Fatalf("run = %+v, want failed", r)
+	}
+
+	// When the person retries the work item and the new run files the task again
+	fakeClaude(t, f.engine, "tool create_subissue '"+subissueArgs("Add the label")+"' '"+filepath.Join(dir, "again")+"'")
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then GitHub created one issue, #20, linked it to #7 in the retry, and the task is answered as created
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path == "/repos/acme/widgets/issues" {
+			got = append(got, p.Path)
+		} else {
+			got = append(got, p.Path+" "+p.Body)
+		}
+	}
+	want := []string{
+		"/repos/acme/widgets/issues",
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+	if again := readToolAnswer(t, filepath.Join(dir, "again")); again.IsError ||
+		again.Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("retry's answer = %+v, want Created sub-issue #20: Add the label", again)
+	}
+}
+
+func TestCreateSubissue_MarksTheBlockersOfTheIssueItLinksWhenATaskIsFiledAgainAfterBothFailed(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with sub-issue #8, and GitHub refusing the first blocked_by mark and the first sub-issue link
+	gh := newSubIssuesGitHub("Existing task")
+	gh.refuseBlocks = 1
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Try again"}
+	gh.refuseLinks = 1
+	f := planFixture(t, gh)
+
+	// When the agent files the task blocked by #8, which fails, and then files it again
+	answers := createSubissueRun(t, f, subissueArgs("Add the label", 8), subissueArgs("Add the label", 8))
+
+	// Then the second filing answers #20 as created, and starting #20 is refused as blocked by #8
+	if answers[1].IsError || answers[1].Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", answers[1])
+	}
+	started := startSubissueRun(t, startFixture(t, gh), 20)[0]
+	want := "#20 is blocked by #8: start it once each is merged or skipped."
+	if !started.IsError || !strings.Contains(started.Content[0].Text, want) {
+		t.Errorf("start_subissue answer = %+v, want an error holding %q", started, want)
+	}
+}
+
 func TestCreateSubissue_RefusesMalformedInputWithItsOwnMessage(t *testing.T) {
 	t.Parallel()
 

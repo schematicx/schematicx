@@ -88,7 +88,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 		"Prepared": func(t *testing.T) {
 			roundTrip(t, runner.Prepared{
 				BranchExisted: true, WorktreeExisted: true,
-				Failure: &runner.PrepareFailure{Step: runner.StepAdd, FirstLine: "fatal: already exists"},
+				Failure: &runner.PrepareFailure{Step: runner.StepAdd, FirstLine: "fatal: already exists", CloneBusy: true},
 			})
 		},
 		"MergeRequest": func(t *testing.T) {

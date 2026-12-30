@@ -74,7 +74,8 @@ type Store interface {
 	// AddWorkItemHistory adds h to the history of the work item letter-number.
 	AddWorkItemHistory(ctx context.Context, letter string, number int, h factory.HistoryEntry) error
 	// StartRun starts the work item's queued run, or a new one when it has none, with first and more as its first
-	// entries, each one seq above the one before; seq is the work item's seq after the last.
+	// entries, each one seq above the one before; seq is the work item's seq after the last. A work item that has
+	// ended answers factory.ErrWorkItemEnded.
 	StartRun(ctx context.Context, letter string, number int, at time.Time, first factory.Entry, more ...factory.Entry) (runID,
 		seq int64, err error)
 	// EarlierAgents returns the work item's agents other than the one its latest run belongs to, in the order they
@@ -118,6 +119,8 @@ type Store interface {
 	// PullRequestFollowed reports whether run runID's work item's PR is still one of them.
 	UnwaitedPullRequests(ctx context.Context) ([]factory.UnwaitedPullRequest, error)
 	PullRequestFollowed(ctx context.Context, runID int64) (bool, error)
+	// WaitHeld reports whether a work item that has not ended is still held by run runID's wait.
+	WaitHeld(ctx context.Context, runID int64) (bool, error)
 	// AddFactoryEvent stores a pause or resume of the whole factory.
 	AddFactoryEvent(ctx context.Context, e factory.PauseEvent) error
 	// RecordPullRequestSize stores a merged pull request's size unless that pull request already has one.
@@ -131,6 +134,9 @@ type Store interface {
 	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
 	// RunEntries returns the entries of run runID in the order they were added.
 	RunEntries(ctx context.Context, runID int64) ([]factory.Entry, error)
+	// WorkItemEntries returns the entries of kind of every run of the work item letter-number, run by run oldest
+	// first, each run's in the order they were added.
+	WorkItemEntries(ctx context.Context, letter string, number int, kind string) ([]factory.Entry, error)
 	// EndRunWithEntry appends last and ends the running run with status in one change, returning both seqs.
 	// finish is what the agent handed in, zero for a failed run.
 	EndRunWithEntry(ctx context.Context, runID int64, last factory.Entry, status factory.Status, reason string, finish factory.Finish,
@@ -421,6 +427,8 @@ type Engine struct {
 	grants map[int64]factory.RunGrant
 	// unended are the runs whose grant the gateway did not answer ended, to end again on each pass until it does.
 	unended map[int64]bool
+	// endAllOwed says that ending every grant at Recover failed, so it is sent again before any grant is given.
+	endAllOwed bool
 	// granting is held around giving a run its grant and around ending again grants that did not end, so an end sent
 	// again never lands on the grant of the same run's next turn.
 	granting sync.Mutex
@@ -564,10 +572,14 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
 // engine, can start it. First it ends again the grants whose end the gateway failed, with endUnended, and renews those
-// of the runs going on, with renewHeld.
+// of the runs going on, with renewHeld. While ending every grant of the earlier process still fails, nothing starts, as
+// no grant could be given; a later pass tries again.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
 	r.endUnended(ctx)
 	r.renewHeld(ctx)
+	if r.endAllStillOwed() {
+		return false, nil
+	}
 	// Removing every temporary folder would remove a new run's TMPDIR; its end wakes the engine.
 	if r.cleanups.clearingTmp() {
 		return true, nil
@@ -615,6 +627,8 @@ const (
 	turnGoing
 	// heldByPause is main-line work the pause keeps from starting until Resume.
 	heldByPause
+	// endedBeforeStart is a work item that ended after it was listed as waiting, so nothing starts.
+	endedBeforeStart
 )
 
 // waitingStart is one run waiting for a free place: the station whose priority it starts with, the provider that
@@ -757,6 +771,10 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, res *placeR
 		runID, start, err = r.startRun(ctx, w)
 		return err
 	})
+	if errors.Is(err, factory.ErrWorkItemEnded) {
+		r.Logger.Info("not starting a run of a work item that has ended", "work_item", w.Ref())
+		return endedBeforeStart, nil
+	}
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
@@ -946,6 +964,9 @@ func (r *Engine) Recover(ctx context.Context) error {
 	// No run of an earlier process goes on, so every grant the gateway kept is ended, also one whose end it could not keep.
 	if err := r.remote().EndAllRuns(ctx); err != nil {
 		r.Logger.Error("end every run's grant at the gateway", "err", err)
+		r.mu.Lock()
+		r.endAllOwed = true
+		r.mu.Unlock()
 	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
@@ -1413,7 +1434,12 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	stopCtx, stopRun := context.WithCancelCause(ctx)
 	defer stopRun(nil)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
-	defer cancel()
+	cancels := []context.CancelFunc{cancel}
+	defer func() {
+		for _, cancel := range cancels {
+			cancel()
+		}
+	}()
 	runDeadline, _ := runCtx.Deadline()
 	r.stoppable(runID, stopRun, runDeadline)
 	defer r.agentEnded(runID)
@@ -1428,7 +1454,12 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err != nil {
 		return "", nil, err
 	}
-	branch, err := r.branchOf(runCtx, runID, w, branchMade)
+	var branch string
+	if err := r.outsideCloneWaits(stopCtx, &runCtx, &cancels, runID, w, nil, func(ctx context.Context) {
+		branch, err = r.branchOf(ctx, runID, w, branchMade)
+	}); err != nil {
+		return limitOrStopped(runCtx, limit, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
+	}
 	if err != nil {
 		log.Error("find branch", "err", err)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
@@ -1467,16 +1498,32 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		}
 		inPlace = answer.Bool
 	}
-	switch {
-	case inPlace:
-	case start.spawn != nil:
-		if reason, err := r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station),
-			limit); reason != "" || err != nil {
-			return orStopped(runCtx, reason), nil, err
+	if !inPlace {
+		var err error
+		runCtx, cancel, err = r.afterCloneWait(stopCtx, runID, w, time.Until(deadlineOf(runCtx)), &grant)
+		cancels = append(cancels, cancel)
+		if err != nil {
+			return limitOrStopped(runCtx, limit, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 		}
-	default:
-		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, branch, branchMade, limit, log); reason != "" ||
-			err != nil {
+		var reason string
+		addWorktree := func(runCtx context.Context) {
+			if start.spawn != nil {
+				reason, err = r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station), limit)
+				return
+			}
+			// A try stopped at the time limit may have left a clean-up that records the branch as made.
+			if err = r.cleanups.waitRef(runCtx, ref); err != nil {
+				reason, err = "Could not add a git worktree for "+ref+": "+err.Error(), nil
+				return
+			}
+			if branchMade, err = r.Store.BranchMade(storeCtx, runID); err == nil {
+				reason, err = r.addRunWorktree(ctx, runCtx, runID, w, branch, branchMade, limit, log)
+			}
+		}
+		if grantErr := r.outsideCloneWaits(stopCtx, &runCtx, &cancels, runID, w, &grant, addWorktree); grantErr != nil {
+			return limitOrStopped(runCtx, limit, "Could not grant the run its repo at the gateway: "+grantErr.Error()), nil, nil
+		}
+		if reason != "" || err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
@@ -1674,6 +1721,9 @@ func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, 
 func (r *Engine) giveGrant(ctx context.Context, grant factory.RunGrant) error {
 	r.granting.Lock()
 	defer r.granting.Unlock()
+	if err := r.endAllIfOwed(ctx); err != nil {
+		return fmt.Errorf("end every grant of the earlier process first: %w", err)
+	}
 	if err := r.remote().GrantRun(ctx, grant); err != nil {
 		return err
 	}
@@ -1714,11 +1764,15 @@ func (r *Engine) noteUnended(runID int64) {
 	r.unended[runID] = true
 }
 
-// endUnended ends again at the gateway the grants of runs whose end failed, keeping those that fail again for the next
-// pass: a gateway that could not keep an end, and started again since, would otherwise hold the grant until its Until.
+// endUnended ends every grant again when Recover could not, and ends again at the gateway the grants of runs whose end
+// failed, keeping those that fail again for the next pass: a gateway that could not keep an end, and started again
+// since, would otherwise hold the grant until its Until.
 func (r *Engine) endUnended(ctx context.Context) {
 	r.granting.Lock()
 	defer r.granting.Unlock()
+	if err := r.endAllIfOwed(ctx); err != nil {
+		r.Logger.Error("end every run's grant at the gateway again", "err", err)
+	}
 	r.mu.Lock()
 	ids := slices.Sorted(maps.Keys(r.unended))
 	r.mu.Unlock()
@@ -1731,6 +1785,28 @@ func (r *Engine) endUnended(ctx context.Context) {
 		delete(r.unended, id)
 		r.mu.Unlock()
 	}
+}
+
+// endAllStillOwed says that ending every grant at Recover failed and has not worked since.
+func (r *Engine) endAllStillOwed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.endAllOwed
+}
+
+// endAllIfOwed ends every grant at the gateway again when ending them at Recover failed. Hold granting around it: once
+// a grant of this process is given, ending every grant would end that one too, so none is given while it is owed.
+func (r *Engine) endAllIfOwed(ctx context.Context) error {
+	if !r.endAllStillOwed() {
+		return nil
+	}
+	if err := r.remote().EndAllRuns(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.endAllOwed = false
+	r.mu.Unlock()
+	return nil
 }
 
 // renewHeld renews at the gateway the grant of each run going on. A gateway that started again uses a grant it read
@@ -1842,16 +1918,95 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	return "", nil
 }
 
+// afterCloneWait has the runner wait until no other git call holds w's clone, such as another work item's clean-up,
+// outside run runID's time limit, and answers the run's context under stopCtx with left of its time limit from then
+// on, and grant, when not nil, given again until then. A wait that fails leaves the next git call to wait for the
+// clone itself.
+func (r *Engine) afterCloneWait(stopCtx context.Context, runID int64, w factory.WorkItem, left time.Duration,
+	grant *factory.RunGrant,
+) (context.Context, context.CancelFunc, error) {
+	r.setRunDeadline(runID, time.Time{})
+	r.Logger.Debug("the run waits for the clone outside its time limit", "run", runID, "work_item", w.Ref())
+	answer, err := r.act(stopCtx, w.Ref(), runID, runner.ActionRequest{Kind: runner.ActionWaitClone, Repo: w.Repo})
+	if waitErr := failed(answer, err); waitErr != nil {
+		r.Logger.Warn("wait for the clone before preparing the run's folder", "run", runID, "err", waitErr)
+	}
+	deadline := time.Now().Add(left)
+	r.setRunDeadline(runID, deadline)
+	moved, cancel := context.WithDeadlineCause(stopCtx, deadline, errTimeLimit)
+	if grant == nil {
+		return moved, cancel, nil
+	}
+	grant.Until = deadline
+	return moved, cancel, r.giveGrant(moved, *grant)
+}
+
+// outsideCloneWaits runs step under *runCtx, the context of run runID, and again for as long as a try of it finds w's
+// clone held by another git call: the clone's lock is tried, never waited for, inside the try, so the run waits for the
+// clone outside its time limit, as afterCloneWait does, and tries again with the time it had left when it found the
+// clone held. *runCtx is the context of the last try, whose cancel is added to cancels. Its error is a failed grant.
+func (r *Engine) outsideCloneWaits(stopCtx context.Context, runCtx *context.Context, cancels *[]context.CancelFunc,
+	runID int64, w factory.WorkItem, grant *factory.RunGrant, step func(ctx context.Context),
+) error {
+	for {
+		try := &cloneTry{}
+		step(context.WithValue(*runCtx, cloneTryKey{}, try))
+		left := time.Until(deadlineOf(*runCtx))
+		if !try.busy || left <= 0 {
+			return nil
+		}
+		select {
+		case <-(*runCtx).Done():
+			return nil
+		default:
+		}
+		r.Logger.Info("another git call held the clone; the run waits for it outside its time limit and tries again",
+			"run", runID, "work_item", w.Ref())
+		ctx, cancel, err := r.afterCloneWait(stopCtx, runID, w, left, grant)
+		*cancels = append(*cancels, cancel)
+		*runCtx = ctx
+		if err != nil {
+			return err
+		}
+	}
+}
+
+type cloneTryKey struct{}
+
+// cloneTry is one try of an outsideCloneWaits step: busy is set when one of its actions found the clone held.
+type cloneTry struct{ busy bool }
+
+// withCloneTry is req asked under ctx: inside an outsideCloneWaits step, it fails at once where it finds the clone held,
+// and answer records that on the try.
+func withCloneTry(ctx context.Context, req runner.ActionRequest) (runner.ActionRequest, func(runner.ActionAnswer)) {
+	try, ok := ctx.Value(cloneTryKey{}).(*cloneTry)
+	if !ok {
+		return req, func(runner.ActionAnswer) {}
+	}
+	req.NoCloneWait = true
+	return req, func(answer runner.ActionAnswer) { try.busy = try.busy || answer.CloneBusy }
+}
+
+// deadlineOf is the deadline of ctx, which has one.
+func deadlineOf(ctx context.Context) time.Time {
+	deadline, _ := ctx.Deadline()
+	return deadline
+}
+
 // prepare has the runner holding req's folder check req's branch out there, as an action of req's run.
 func (r *Engine) prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error) {
-	answer, err := r.act(ctx, req.Ref, req.RunID, runner.ActionRequest{Kind: runner.ActionPrepare, Folder: req})
+	action, answered := withCloneTry(ctx, runner.ActionRequest{Kind: runner.ActionPrepare, Folder: req})
+	answer, err := r.act(ctx, req.Ref, req.RunID, action)
+	answered(answer)
 	return answer.Prepared, failed(answer, err)
 }
 
 // findBranch is the branch of the work item ref in repo's clone, or "" when it has none, asked as an action of run
 // runID.
 func (r *Engine) findBranch(ctx context.Context, runID int64, repo, ref string) (string, error) {
-	answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionFindBranch, Repo: repo, Ref: ref})
+	action, answered := withCloneTry(ctx, runner.ActionRequest{Kind: runner.ActionFindBranch, Repo: repo, Ref: ref})
+	answer, err := r.act(ctx, ref, runID, action)
+	answered(answer)
 	return answer.Text, failed(answer, err)
 }
 

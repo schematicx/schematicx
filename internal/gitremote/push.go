@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ func (Git) Push(ctx context.Context, checkout, ref, branch, commit string) error
 		return fmt.Errorf("push %s: the branch is at %s, not at %s", branch, at, commit)
 	}
 	// The commit, not the branch, so a commit made after the check above is not sent unchecked.
-	out, err = worktree.Git(ctx, checkout, "push", "origin", commit+":"+head)
+	out, err = push(ctx, checkout, "origin", commit+":"+head)
 	if err != nil {
 		return &factory.PushError{Branch: branch, Output: strings.TrimSpace(out)}
 	}
@@ -86,8 +87,18 @@ func (Git) Heads(ctx context.Context, clone string) (string, error) {
 }
 
 // PushNewBranch pushes the checkout's branch to origin's branch of the same name with --set-upstream, never forcing,
-// and returns git's output.
+// and returns git's output. A push git refuses gives an error that wraps git's *exec.ExitError.
 func (Git) PushNewBranch(ctx context.Context, checkout, branch string) (string, error) {
 	ref := "refs/heads/" + branch
-	return worktree.Git(ctx, checkout, "push", "--quiet", "--set-upstream", "origin", ref+":"+ref)
+	return push(ctx, checkout, "--quiet", "--set-upstream", "origin", ref+":"+ref)
+}
+
+// push runs git push with args in checkout. Git exiting 0 is a push that went through, even when a hook's child kept
+// the output open past the drain delay and the wait for it gave up.
+func push(ctx context.Context, checkout string, args ...string) (string, error) {
+	out, err := worktree.Git(ctx, checkout, append([]string{"push"}, args...)...)
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return out, nil
+	}
+	return out, err
 }

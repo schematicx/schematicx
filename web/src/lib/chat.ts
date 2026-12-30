@@ -66,6 +66,8 @@ function subissueLine(payload: Record<string, unknown>): string | null {
       return reason ? `#${number} failed: ${reason}` : `#${number} failed`;
     case "skipped":
       return reason ? `Skipped #${number}: ${reason}` : `Skipped #${number}`;
+    case "unlinked":
+      return `Created ${named} without a parent link`;
     default:
       return null;
   }

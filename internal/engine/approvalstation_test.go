@@ -18,15 +18,17 @@ import (
 
 // approvalGitHub is a fake GitHub with PR #12 of acme/widgets at head abc123, or at the commit written in headFile
 // when it is set, and the reviews and the GraphQL answer of review threads set on it. It conflicts with its base when
-// conflicting is set.
+// conflicting is set. It counts the reads of the reviews and answers the next failingReviewReads of them with a 500.
 type approvalGitHub struct {
-	mu          sync.Mutex
-	state       string
-	merged      bool
-	conflicting bool
-	reviews     []map[string]any
-	threads     string
-	headFile    string
+	mu                 sync.Mutex
+	reviewReads        int
+	failingReviewReads int
+	state              string
+	merged             bool
+	conflicting        bool
+	reviews            []map[string]any
+	threads            string
+	headFile           string
 }
 
 func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +47,12 @@ func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(pr)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
+		g.reviewReads++
+		if g.failingReviewReads > 0 {
+			g.failingReviewReads--
+			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+			return
+		}
 		reviews := g.reviews
 		if reviews == nil {
 			reviews = []map[string]any{}
@@ -75,6 +83,22 @@ func (g *approvalGitHub) review(login, state, commit string) {
 		"user": map[string]any{"login": login}, "state": state, "commit_id": commit,
 		"submitted_at": "2026-12-01T10:00:00Z",
 	})
+}
+
+// reads is how many times the reviews were read since the last call.
+func (g *approvalGitHub) reads() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := g.reviewReads
+	g.reviewReads = 0
+	return n
+}
+
+// failNextReviewReads answers the next n reads of the reviews with a 500.
+func (g *approvalGitHub) failNextReviewReads(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failingReviewReads = n
 }
 
 func (g *approvalGitHub) merge() {
@@ -298,4 +322,70 @@ func TestCheckWaits_KeepsAnApprovalWaitStationWaitingOnTheTokensOwnApprovalWhile
 
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)
+}
+
+// approvedFromApprove checks that events got PR #12's approved event and that G-1 moved from approve to deploy.
+func approvedFromApprove(t *testing.T, f fixture, events <-chan engine.Event) {
+	t.Helper()
+	var entry engine.Event
+	select {
+	case entry = <-events:
+	default:
+		t.Fatalf("no event published; G-1 is %+v", detail(t, f.store).Item)
+	}
+	if entry.Entry == nil || entry.Entry.Kind != factory.KindEvent {
+		t.Fatalf("first event = %+v, want the event entry", entry)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(entry.Entry.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"event": "approved", "pr": 12.0, "at": now.UTC().Format(time.RFC3339)}
+	if diff := cmp.Diff(want, data); diff != "" {
+		t.Errorf("event data (-want +got):\n%s", diff)
+	}
+	if d := detail(t, f.store); d.Item.Station != "deploy" || d.WaitFor != "" {
+		t.Errorf("G-1 at %q waiting for %q, want deploy, not waiting", d.Item.Station, d.WaitFor)
+	}
+}
+
+func TestCheckWaits_ReadsAPersonApprovalWaitsReviewsOncePerPass(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting at approve after a pass, with alice's approval of an older commit than head abc123
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	checkWaits(t, f.engine)
+	gh.review("alice", "APPROVED", "old999")
+	gh.reads()
+
+	// When the waits are checked
+	checkWaits(t, f.engine)
+
+	// Then PR #12's reviews were read once and G-1 still waits at approve
+	if got := gh.reads(); got != 1 {
+		t.Errorf("reviews reads = %d, want 1", got)
+	}
+	assertAtApprove(t, f)
+}
+
+func TestCheckWaits_EndsAPersonApprovalWaitOnTheApprovalWhenThePagesReadOfTheReviewsFails(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting at approve, alice's approval of head abc123, a subscriber, and the next read of PR #12's
+	// reviews failing
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	checkWaits(t, f.engine)
+	gh.review("alice", "APPROVED", "abc123")
+	f.engine.Events = &engine.Events{}
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
+	defer unsubscribe()
+	gh.failNextReviewReads(1)
+
+	// When the waits are checked
+	checkWaits(t, f.engine)
+
+	// Then the approved event is published and G-1 moved to deploy
+	approvedFromApprove(t, f, events)
 }

@@ -139,13 +139,20 @@ describe("transcriptOf", () => {
       event("subissue", { number: 5, state: "merged", title: "Add x" }),
       event("subissue", { number: 6, state: "failed", reason: "check failed" }),
       event("subissue", { number: 7, state: "skipped", reason: "not needed" }),
+      event("subissue", { number: 8, state: "unlinked", title: "Docs" }),
     ];
 
     // When
     const { entries } = transcriptOf(events);
 
     // Then
-    expect(entries.map((e) => (e.kind === "event" ? e.text : ""))).toEqual(["Planned #5 · Add <b>x</b>", "Merged #5 · Add x", "#6 failed: check failed", "Skipped #7: not needed"]);
+    expect(entries.map((e) => (e.kind === "event" ? e.text : ""))).toEqual([
+      "Planned #5 · Add <b>x</b>",
+      "Merged #5 · Add x",
+      "#6 failed: check failed",
+      "Skipped #7: not needed",
+      "Created #8 · Docs without a parent link",
+    ]);
   });
 
   it("Given a PR opened by the agent When its next message arrives Then the message carries an Open PR button", () => {

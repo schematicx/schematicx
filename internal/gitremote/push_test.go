@@ -246,3 +246,75 @@ func TestPush_GivesAnUpstreamErrorWhenOriginTookTheCommitButTheUpstreamCannotBeS
 		t.Errorf("origin's %s = %s, want %s", branch, got, head)
 	}
 }
+
+// holdOutputOpen sets clone's pre-push hook to exit 0 while a background process keeps git's output open past the
+// time git's output is drained after it exits.
+func holdOutputOpen(t *testing.T, clone string) {
+	t.Helper()
+	hooks := filepath.Join(clone, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 3 &\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A core.hooksPath in the user's global git config would otherwise bypass the clone's hooks.
+	gitIn(t, clone, "config", "core.hooksPath", hooks)
+}
+
+func TestPush_SucceedsWhenAHookKeepsTheOutputOpenAfterGitExits(t *testing.T) {
+	t.Parallel()
+
+	// Given a work item branch with a commit origin lacks, and a pre-push hook that leaves its output open
+	clone, origin := cloneWithOrigin(t)
+	head := branchWithCommit(t, clone, branch)
+	holdOutputOpen(t, clone)
+
+	// When the branch is pushed
+	err := gitremote.Git{}.Push(t.Context(), clone, ref, branch, head)
+	// Then the push succeeds and origin's branch is at the commit
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, origin, "rev-parse", "refs/heads/"+branch)); got != head {
+		t.Errorf("origin's %s = %s, want %s", branch, got, head)
+	}
+}
+
+func TestPushNewBranch_SucceedsWhenAHookKeepsTheOutputOpenAfterGitExits(t *testing.T) {
+	t.Parallel()
+
+	// Given a new branch with a commit origin lacks, and a pre-push hook that leaves its output open
+	clone, origin := cloneWithOrigin(t)
+	head := branchWithCommit(t, clone, "factory-edit/full-1")
+	holdOutputOpen(t, clone)
+
+	// When the branch is pushed as a new branch
+	_, err := gitremote.Git{}.PushNewBranch(t.Context(), clone, "factory-edit/full-1")
+	// Then the push succeeds and origin's branch is at the commit
+	if err != nil {
+		t.Fatalf("PushNewBranch: %v", err)
+	}
+	if got := strings.TrimSpace(gitIn(t, origin, "rev-parse", "refs/heads/factory-edit/full-1")); got != head {
+		t.Errorf("origin's factory-edit/full-1 = %s, want %s", got, head)
+	}
+}
+
+func TestPushNewBranch_FailsWithGitsExitWhenOriginRefusesThePush(t *testing.T) {
+	t.Parallel()
+
+	// Given a new branch and an origin whose pre-receive hook refuses every push
+	clone, origin := cloneWithOrigin(t)
+	branchWithCommit(t, clone, "factory-edit/full-1")
+	hooks := filepath.Join(origin, "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-receive"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, origin, "config", "core.hooksPath", hooks)
+
+	// When the branch is pushed as a new branch
+	_, err := gitremote.Git{}.PushNewBranch(t.Context(), clone, "factory-edit/full-1")
+
+	// Then the push fails with git's exit
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("PushNewBranch = %v, want git's exit error", err)
+	}
+}

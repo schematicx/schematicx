@@ -35,6 +35,12 @@ const maxBranchUpdates = 3
 // A push that came in after head was read makes GitHub refuse the pinned update, and the work item is held for the
 // checks on the pushed head instead; a conflict with the base is refused as mergeBlocker words it.
 func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (ToolResult, error) {
+	// A spawned run is never held for the checks an update starts, so an update would leave a branch no merge follows.
+	if s.run.Spawner != nil {
+		return mergeRefused(fmt.Sprintf("pull request #%d is behind its base, and the checks on an updated head would "+
+			"have to finish first; nothing was merged. A spawned run is not held until they finish, so merge_pr does "+
+			"not update the branch for it", number)), nil
+	}
 	// ctx may be merge_pr's spent time budget; this local read must still run.
 	updates, err := s.branchUpdatesInARow(context.WithoutCancel(ctx))
 	if err != nil {

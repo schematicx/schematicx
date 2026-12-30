@@ -107,7 +107,9 @@ and carries out each with `Work.Do`.
 - **Order.** A work item's actions are asked one at a time, in the order asked, and after the clean-ups of that work
   item going; actions of different work items go at once. When an action's caller stops waiting after a runner took
   it, as when its agent is stopped, the caller is answered at once, but the work item's next action or clean-up waits
-  until that runner answered or the action's deadline passed, as the runner may still be carrying it out.
+  until that runner answered or the action's deadline passed, as the runner may still be carrying it out. The
+  exception is `wait_clone`, which touches no worktree: it waits for no action or clean-up of its work item, and none
+  waits for it, so a retry can ask for its branch while a stopped run's `wait_clone` is still outstanding.
 - **Time limit.** A runner has `Engine.ActionLimit` to answer an action. When it is not set, that is 10 minutes
   (`engine.DefaultActionLimit`), and an hour (`engine.DefaultTimeLimit`, a run's own default) for a push, a merge of a
   spawn and preparing a worktree, which run the repo's hooks or a clone. It is less when the caller's context ends
@@ -127,8 +129,8 @@ and carries out each with `Work.Do`.
   work changes no folder; only measuring a merged PR, asked after a work item's end, is taken for an ended run.
 - **Clean-ups.** Releasing and removing worktrees and temporary folders and pruning worktree lists are stored in the
   `cleanups` table first and sent as actions without the caller waiting for them, also for an ended run. Each is carried
-  out in its work item's queue, after the actions asked before it, and the work item's actions asked while it goes wait
-  for it. One that fails or is not answered is kept with its error and tried again on a later wake, a minute after its
+  out in its work item's queue, after the actions asked before it other than `wait_clone`, and the work item's actions
+  asked while it goes wait for it, other than `wait_clone`. One that fails or is not answered is kept with its error and tried again on a later wake, a minute after its
   first failure and twice as long after each further one, up to an hour, without holding up the ticket. One whose
   folder a later run uses again is dropped, except the removal of every run's temporary folder, which is put off to
   its next try while any run is running, as it would remove that run's temporary folder. `Engine.Recover` stores the clean-ups of the runs an earlier process left and sends them once a runner is

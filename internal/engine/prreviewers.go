@@ -172,25 +172,30 @@ func submittedAt(at string) time.Time {
 }
 
 // recordPullRequest stores the title, size and reviewers of pr, the PR in repo of the work item ref and run runID, and
-// tells the page when it stored any. The reviewers of a merged pr are final, kept by later reads. An ended work
-// item's stay as they are. A failed read or write is logged and keeps what was stored.
+// tells the page when it stored any. It returns the reviews of pr it read, and read false when they could not be read.
+// The reviewers of a merged pr are final, kept by later reads. An ended work item's stay as they are. A failed read or
+// write is logged and keeps what was stored.
 func (r *Engine) recordPullRequest(ctx context.Context, runID int64, repo, ref string, pr github.PullRequest,
 	log *slog.Logger,
-) {
+) (reviews []github.Review, read bool) {
 	detailsErr := r.Store.SetPullRequestDetails(ctx, runID, pr.Title, pr.Additions, pr.Deletions)
 	if detailsErr != nil {
 		log.Error("record the title and size of a work item's PR", "err", detailsErr)
 	}
-	reviewsStored := r.recordReviews(ctx, ctx, runID, repo, pr, false, log)
+	reviews, err := r.Pulls.Reviews(ctx, repo, pr.Number)
+	if err != nil {
+		log.Error("read the reviews of a work item's PR; the stored reviewers stay", "err", err)
+	}
+	reviewsStored := err == nil && r.storeReviews(ctx, ctx, runID, pr, reviews, false, log)
 	if detailsErr == nil || reviewsStored {
 		r.Events.Changed(ref)
 	}
+	return reviews, err == nil
 }
 
 // recordReviews reads the reviews of pr in repo from GitHub within readCtx and stores its reviewers for run runID
-// within storeCtx, reporting whether it stored them. Those of a merged pr are stored as final, and later reads do
-// not change them. An ended work item's stay, unless atMerge says pr is the merge the factory just made. A failed
-// read or write is logged and keeps the stored ones.
+// within storeCtx, as storeReviews does, reporting whether it stored them. A failed read is logged and keeps the
+// stored ones.
 func (r *Engine) recordReviews(readCtx, storeCtx context.Context, runID int64, repo string, pr github.PullRequest,
 	atMerge bool, log *slog.Logger,
 ) bool {
@@ -199,8 +204,19 @@ func (r *Engine) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 		log.Error("read the reviews of a work item's PR; the stored reviewers stay", "err", err)
 		return false
 	}
+	return r.storeReviews(readCtx, storeCtx, runID, pr, reviews, atMerge, log)
+}
+
+// storeReviews stores the reviewers reviews of pr give for run runID within storeCtx, reporting whether it stored
+// them; the identities' logins are read within readCtx. Those of a merged pr are stored as final, and later reads do
+// not change them. An ended work item's stay, unless atMerge says pr is the merge the factory just made. A failed
+// write is logged and keeps the stored ones.
+func (r *Engine) storeReviews(readCtx, storeCtx context.Context, runID int64, pr github.PullRequest,
+	reviews []github.Review, atMerge bool, log *slog.Logger,
+) bool {
 	reviewers := PullRequestReviews(pr, reviews, r.configuredReviewers(readCtx))
 	var stored bool
+	var err error
 	if atMerge {
 		stored, err = r.Store.SetMergedPullRequestReviews(storeCtx, runID, reviewers)
 	} else {
@@ -214,10 +230,10 @@ func (r *Engine) recordReviews(readCtx, storeCtx context.Context, runID int64, r
 }
 
 // refreshPullRequests reads the PR of every work item that no wait holds, so its reviewers show on the next pass at
-// any station, as CheckWaits reads the waiting ones. An ended work item's PR is not read, also when it ended during
-// the pass: its last reviewers read stay.
+// any station, as CheckWaits reads the waiting ones, other than those of the work items in read, whose PR the pass
+// read already. An ended work item's PR is not read, also when it ended during the pass: its last reviewers read stay.
 // A failed read is logged and keeps what was stored.
-func (r *Engine) refreshPullRequests(ctx context.Context) error {
+func (r *Engine) refreshPullRequests(ctx context.Context, read map[string]bool) error {
 	if r.Pulls == nil {
 		return nil
 	}
@@ -230,6 +246,9 @@ func (r *Engine) refreshPullRequests(ctx context.Context) error {
 			return err
 		}
 		ref := factory.Ref(p.Letter, p.Number)
+		if read[ref] {
+			continue
+		}
 		log := r.Logger.With("work_item", ref, "pr", p.PR)
 		// The list may be stale by now: a work item ended or held since is no longer read.
 		followed, err := r.Store.PullRequestFollowed(ctx, p.RunID)
@@ -243,6 +262,13 @@ func (r *Engine) refreshPullRequests(ctx context.Context) error {
 		pr, err := r.Pulls.PullRequest(ctx, p.Repo, p.PR)
 		if err != nil {
 			log.Error("read the PR of a work item; its stored details stay", "err", err)
+			continue
+		}
+		// It may have ended or been held while its PR was read, which leaves its reviews unread.
+		if followed, err = r.Store.PullRequestFollowed(ctx, p.RunID); err != nil || !followed {
+			if err != nil {
+				log.Error("check a work item's PR is still followed; its reviews are not read", "err", err)
+			}
 			continue
 		}
 		r.recordPullRequest(ctx, p.RunID, p.Repo, ref, pr, log)

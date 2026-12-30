@@ -130,76 +130,6 @@ func keyNumber(key string) int {
 	return n
 }
 
-func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
-	if s.run.TicketKey == "" {
-		return noIssue, nil
-	}
-	in, problem := readSubissueInput(args)
-	if problem != "" {
-		return refused(problem), nil
-	}
-	tracker, subs, refusal, ok := s.subTasks(ctx, createSubissueName)
-	if !ok {
-		return refusal, nil
-	}
-	for _, sub := range subs {
-		if s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title {
-			return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
-				keyNumber(sub.Key), sub.Title)}, nil
-		}
-	}
-	blockers := make([]string, 0, len(in.BlockedBy))
-	for _, n := range in.BlockedBy {
-		if !slices.ContainsFunc(subs, func(sub factory.Ticket) bool { return keyNumber(sub.Key) == n }) {
-			return refused(fmt.Sprintf("blocked_by #%d is not a sub-issue of #%d.", n, keyNumber(s.run.TicketKey))), nil
-		}
-		blocker, refusal, ok := s.subTask(createSubissueName, subs, n)
-		if !ok {
-			return refusal, nil
-		}
-		blockers = append(blockers, blocker.Key)
-	}
-	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
-		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})
-	var blockerProblem string
-	var blockerErr *ticket.BlockerError
-	if errors.As(err, &blockerErr) {
-		blockerProblem = fmt.Sprintf("could not mark it blocked by #%d: %s", keyNumber(blockerErr.Blocker),
-			commandoutput.FirstLine(blockerErr.Err.Error(), blockerErr.Err))
-		err = nil
-	}
-	switch {
-	case errors.Is(err, ticket.ErrUnsupported):
-		if err := s.recordNoSubTasks(ctx); err != nil {
-			return ToolResult{}, err
-		}
-		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
-	case err != nil && created.Key == "":
-		return refused("create_subissue could not create the issue: " + oneLine(err)), nil
-	case err != nil:
-		return refused(fmt.Sprintf("create_subissue created #%d but could not confirm it as a sub-issue of #%d: %s. "+
-			"File the task again once. If that fails too, stop the run and name #%d, any other issue created this way "+
-			"and GitHub's reason, so a person can link or close them.",
-			keyNumber(created.Key), keyNumber(s.run.TicketKey), oneLine(err), keyNumber(created.Key))), nil
-	}
-	number := keyNumber(created.Key)
-	at := s.engine.now()
-	entry, err := factory.NewEntry(factory.KindSubissue, factory.SubissueData{
-		Action: factory.SubissuePlanned, Number: number, Title: in.Title, At: formatTime(at),
-	}, at)
-	if err != nil {
-		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
-	}
-	ref := factory.Ref(s.run.Letter, s.run.Number)
-	if err := s.engine.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
-		return ToolResult{}, fmt.Errorf("record sub-issue #%d of run %d: %w", number, s.run.ID, err)
-	}
-	if blockerProblem != "" {
-		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, in.Title, blockerProblem)), nil
-	}
-	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, in.Title)}, nil
-}
-
 // GitHub's refusal may span several lines, so taking only the first can lose the reason.
 func oneLine(err error) string {
 	return strings.Join(strings.Fields(err.Error()), " ")
@@ -487,9 +417,17 @@ func (s ToolSet) stillBlocking(ctx context.Context, sub factory.Ticket, subs []f
 	var names []string
 	for _, blocker := range blockers {
 		i := slices.IndexFunc(subs, func(other factory.Ticket) bool { return strings.EqualFold(other.Key, blocker.Key) })
+		var sibling factory.Ticket
+		if i >= 0 {
+			sibling = subs[i]
+		}
+		// The blockers are read after subs, so their state is the newer one: a blocker reopened since still blocks.
+		if blocker.State != "" {
+			sibling.State = blocker.State
+		}
 		switch {
-		case i >= 0 && s.progressOf(subs[i], doneLabel, merged) == progressTodo:
-			names = append(names, s.subTaskName(subs[i].Key))
+		case i >= 0 && s.progressOf(sibling, doneLabel, merged) == progressTodo:
+			names = append(names, s.subTaskName(sibling.Key))
 		case i < 0 && blocker.State != factory.Done:
 			names = append(names, blocker.Key)
 		}

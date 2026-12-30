@@ -334,6 +334,8 @@ func (readyIssue) CreateSubTask(context.Context, string, ticket.NewSubTask) (fac
 func (readyIssue) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 func (readyIssue) Blockers(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
+func (readyIssue) LinkSubTask(context.Context, string, string, []string) error { return nil }
+
 func (readyIssue) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
 func (readyIssue) List(context.Context, string, ticket.ListQuery) ([]factory.Ticket, error) {

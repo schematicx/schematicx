@@ -24,6 +24,9 @@ var ErrStatusDiffers = errors.New("the latest run's status differs")
 // ErrHoldEnded is a store's answer to a review request on a hold that has ended, so the request is not posted.
 var ErrHoldEnded = errors.New("the hold has ended")
 
+// ErrWorkItemEnded is a store's answer to starting a run of a work item that has ended, so no run starts.
+var ErrWorkItemEnded = errors.New("the work item has ended")
+
 // Run is one agent run of a work item at a station: one agent's visit, numbered 1, 2, … per station on the work item.
 type Run struct {
 	ID            int64

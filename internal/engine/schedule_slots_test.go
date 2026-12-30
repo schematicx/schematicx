@@ -132,6 +132,8 @@ func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (facto
 func (noIssues) SubTasks(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 func (noIssues) Blockers(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
+func (noIssues) LinkSubTask(context.Context, string, string, []string) error { return nil }
+
 func (noIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
 func (noIssues) List(context.Context, string, ticket.ListQuery) ([]factory.Ticket, error) {
