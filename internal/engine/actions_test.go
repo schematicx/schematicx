@@ -429,6 +429,42 @@ func TestAct_TakesAWorkItemsNextActionOnlyOnceATakenActionWhoseCallerWasCancelle
 	}
 }
 
+func TestAct_TakesAWorkItemsNextActionAfterACallerCancelledWhileItsTimedOutActionWasEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner that loses every prepare_tmp answer, actions answered within 300 ms, and a caller cancelled while
+	// its timed-out action's job is ended
+	ctx, cancel := context.WithCancel(t.Context())
+	f := newFaultFixture(t, func(s *faultStore) {
+		s.endJob = func(endCtx context.Context, id int64) error {
+			cancel()
+			return s.Store.EndJob(endCtx, id)
+		}
+	})
+	f.engine.ActionLimit = 300 * time.Millisecond
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionPrepareTmp }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	runID := startRunOf(t, f, 1)
+	_, err := f.engine.Act(ctx, "G-1", runID, runner.ActionRequest{Kind: runner.ActionPrepareTmp, RunID: runID})
+	if !errors.Is(err, engine.ErrOutcomeUnknown) {
+		t.Fatalf("first act = %v, want %v", err, engine.ErrOutcomeUnknown)
+	}
+
+	// When G-1's next action is asked
+	next := make(chan error, 1)
+	go func() {
+		_, err := f.engine.Act(t.Context(), "G-1", runID, runner.ActionRequest{Kind: runner.ActionExists, Ref: "G-1"})
+		next <- err
+	}()
+
+	// Then it is answered
+	if err := receive(t, next, "next action's end"); err != nil {
+		t.Errorf("next act: %v", err)
+	}
+}
+
 func TestAct_StoresASaveDesignFileRequestWithoutTheFilesContent(t *testing.T) {
 	t.Parallel()
 

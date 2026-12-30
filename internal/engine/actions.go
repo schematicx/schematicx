@@ -274,7 +274,8 @@ func (r *Engine) actOnce(ctx context.Context, ref string, runID int64, req runne
 }
 
 // ask stores req as an action of run runID, 0 for none, on the work item ref and waits for its answer until its
-// deadline or ctx ends, then ends its job. It reports whether the action was answered. When ctx ended after a runner
+// deadline or ctx ends, then ends its job. It reports whether the action was answered. When ctx ended before the
+// deadline after a runner
 // took the action, it also answers running, closed once that runner answered or the action's deadline passed.
 func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
 	answer runner.ActionAnswer, answered bool, running <-chan struct{}, err error,
@@ -308,10 +309,12 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 			r.actions.remove(w.id)
 		}
 	}()
+	expired := false
 	select {
 	case <-w.answered:
 		return w.answer, true, nil, nil
 	case <-timer.C:
+		expired = true
 	case <-ctx.Done():
 	}
 	answer, answered, err = r.closeAction(context.WithoutCancel(ctx), w)
@@ -324,7 +327,10 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 	if !r.actions.wasTaken(w) {
 		return runner.ActionAnswer{}, false, nil, context.Cause(ctx)
 	}
-	running = r.untilReported(w, timer)
+	// A fired timer never fires again, and past the deadline no answer is taken, so nothing is left to wait for.
+	if !expired {
+		running = r.untilReported(w, timer)
+	}
 	if readOnly(req.Kind) {
 		return runner.ActionAnswer{}, false, running, context.Cause(ctx)
 	}

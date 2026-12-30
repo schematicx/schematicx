@@ -28,6 +28,14 @@ type faultStore struct {
 	createJob               func(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error)
 	storeJobReport          func(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry,
 		session string, last bool) (factory.JobReceipt, error)
+	endJob func(ctx context.Context, id int64) error
+}
+
+func (f *faultStore) EndJob(ctx context.Context, id int64) error {
+	if f.endJob != nil {
+		return f.endJob(ctx, id)
+	}
+	return f.Store.EndJob(ctx, id)
 }
 
 func (f *faultStore) CreateJob(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error) {
