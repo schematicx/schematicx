@@ -4,6 +4,26 @@ A release is a version tag pushed to GitHub. `.github/workflows/release.yml` doe
 download per system (macOS and Linux, arm64 and amd64) with a checksums file, a build attestation and notes. No step is
 done by hand.
 
+## Install a release
+
+```sh
+curl -fsSL https://schematicx.ai/install.sh | sh
+```
+
+`scripts/install.sh` picks the archive for the system (`uname`; a shell under Rosetta on an Apple chip gets the arm64
+one), downloads it and `checksums.txt` from the latest release, stops unless the archive's SHA-256 matches its line,
+and installs `schematicx` into `~/.local/bin`, or into `SCHEMATICX_INSTALL_DIR` when that is set. It replaces an
+installed program in one rename, never uses `sudo` and changes no shell file. Set `SCHEMATICX_VERSION` to install a
+given release, pre-releases included:
+
+```sh
+curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.2.0-rc.1 sh
+```
+
+To install by hand, download the archive for the system and `checksums.txt` from the release, verify them as below,
+unpack `schematicx` and move it onto the `PATH`; on macOS, see [Run a download on macOS](#run-a-download-on-macos).
+`scripts/install_test.sh` tests the script against made-up releases on a local server.
+
 ## Pick the number
 
 Versions follow [semantic versioning](https://semver.org), `v<major>.<minor>.<patch>`:

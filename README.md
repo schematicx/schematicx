@@ -27,7 +27,22 @@ Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
 `init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
 `start` prints the address it serves; open it in a browser. `./schematicx` with no command prints the full help.
 
-Releases come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
+Install the latest release with:
+
+```sh
+curl -fsSL https://schematicx.ai/install.sh | sh
+```
+
+The script picks the download for your system (macOS or Linux, arm64 or amd64), checks it against the release's
+checksums and installs `schematicx` into `~/.local/bin`, or into `SCHEMATICX_INSTALL_DIR` when that is set. It
+changes no shell file; when the folder is not in your `PATH`, it prints the line that adds it. Set `SCHEMATICX_VERSION`
+to install a given release:
+
+```sh
+curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.1.0 sh
+```
+
+Releases also come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
 commit a program was built from, or, for a build from source, that it was built from source and, when available, its
 commit. The macOS binaries are not signed, so after a download in a browser run `xattr -d com.apple.quarantine
 schematicx` on the unpacked program, or download with `curl` or `gh release download`, which don't quarantine it.
