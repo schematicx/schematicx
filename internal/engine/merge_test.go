@@ -28,9 +28,10 @@ import (
 // nth merge of PR #5 with the nth of merges, the last one again once they run out, and a merge when there are none;
 // a merge leaves pull merged. It records each request's method, path and query, and each merge's body. A request for a
 // path in hangs gets no answer until the client gives up on it, and one for a path in hangsAfterMerge does so once a
-// merge was asked; each such request calls hung, when set, once it arrives, and is answered 504 after 10s at the latest. A merge answered with a 5xx still merges pull when appliedBehind5xx is set. A merge is never
-// answered when mergeLost is set: mergeApplied merges pull first, mergeClosed closes
-// it without merging and mergeIgnored leaves it. Each update of PR #5's branch is recorded with its body. The nth is
+// merge was asked; each such request calls hung, when set, once it arrives. It is answered 504 after 10s, so a client
+// with no timeout of its own fails rather than hangs. A merge answered with a 5xx still merges pull when
+// appliedBehind5xx is set. A merge is never answered when mergeLost is set: mergeApplied merges pull first,
+// mergeClosed closes it without merging and mergeIgnored leaves it. Each update of PR #5's branch is recorded with its body. The nth is
 // answered with the nth of updateReplies while they last; otherwise it is answered 202 and gives pull the new head
 // upd<n>, mergeable and clean, with no check runs on it yet.
 type mergeGitHub struct {

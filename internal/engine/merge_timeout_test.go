@@ -29,8 +29,10 @@ func timingOutAtHangs(t *testing.T, gh *mergeGitHub) fixture {
 func TestMergePR_AnswersWhenReadingThePullRequestHangs(t *testing.T) {
 	t.Parallel()
 
-	// Given GitHub never answers the read of pull request #5
-	f, gh := hangingMerge(t, "/repos/acme/widgets/pulls/5")
+	// Given GitHub never answers the read of pull request #5, the first request, under a real request limit of 50ms
+	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5": true}}
+	f := checksFixture(t, gh)
+	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
