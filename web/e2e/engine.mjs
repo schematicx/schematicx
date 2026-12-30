@@ -41,7 +41,8 @@ function init(binary, home, clone, env) {
 const addressLimit = 15_000;
 const sigtermGrace = 3_000;
 
-export function start(binary, home, env, { addressTimeout = addressLimit, killAfter = sigtermGrace } = {}) {
+// addressDeadline, when given, decides when the address is late instead of the timer, so a test can wait for its fixture.
+export function start(binary, home, env, { addressTimeout = addressLimit, killAfter = sigtermGrace, addressDeadline } = {}) {
   const server = spawn(binary, ["start", "--home", home], { env, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   server.stderr.on("data", (chunk) => (stderr += chunk));
@@ -58,25 +59,31 @@ export function start(binary, home, env, { addressTimeout = addressLimit, killAf
     await exited;
   };
   const address = new Promise((resolve, reject) => {
-    let timedOut = false;
-    const timer = setTimeout(async () => {
-      timedOut = true;
+    let settled = false;
+    let timer;
+    const due = addressDeadline ? addressDeadline(server) : new Promise((late) => (timer = setTimeout(late, addressTimeout)));
+    due.then(async () => {
+      if (settled) return;
+      settled = true;
       const seen = stderr;
       await stop();
       reject(new Error(`schematicx start printed no address within ${addressTimeout / 1000} s: ${seen}`));
-    }, addressTimeout);
+    });
     let stdout = "";
     server.stdout.on("data", (chunk) => {
       stdout += chunk;
       const line = stdout.match(/^(http:\/\/\S+)\n/);
-      if (line && !timedOut) {
+      if (line && !settled) {
+        settled = true;
         clearTimeout(timer);
         resolve(line[1]);
       }
     });
     server.on("exit", (code) => {
       clearTimeout(timer);
-      if (!timedOut) reject(new Error(`schematicx start exited ${code} before serving: ${stderr}`));
+      if (settled) return;
+      settled = true;
+      reject(new Error(`schematicx start exited ${code} before serving: ${stderr}`));
     });
   });
   return { address, stop, pid: server.pid };

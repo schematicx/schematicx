@@ -46,12 +46,20 @@ test("start: Given a binary that prints its address only when asked to stop, Whe
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const binary = path.join(dir, "late");
   const printed = path.join(dir, "printed");
-  const body = `const fs = require("node:fs"); process.on("SIGTERM", () => { process.stdout.write("http://127.0.0.1:1\\n", () => fs.writeFileSync(${JSON.stringify(printed)}, "")); setTimeout(() => process.exit(0), 200); }); setInterval(() => {}, 1000);`;
+  const body = `const fs = require("node:fs");
+const path = require("node:path");
+process.on("SIGTERM", () => {
+  process.stdout.write("http://127.0.0.1:1\\n", () => fs.writeFileSync(path.join(__dirname, "printed"), ""));
+  setTimeout(() => process.exit(0), 200);
+});
+process.stderr.write("ready\\n");
+setInterval(() => {}, 1000);`;
   writeFileSync(binary, `#!${process.execPath}\n${body}\n`);
   chmodSync(binary, 0o755);
 
-  // When starting it with a 2-second address limit
-  const server = start(binary, dir, process.env, { addressTimeout: 2_000, killAfter: 2_000 });
+  // When its address is due as soon as it is ready for SIGTERM
+  const ready = (child) => new Promise((resolve) => child.stderr.on("data", (chunk) => String(chunk).includes("ready") && resolve()));
+  const server = start(binary, dir, process.env, { addressTimeout: 2_000, killAfter: 2_000, addressDeadline: ready });
   t.after(() => running(server.pid) && process.kill(server.pid, "SIGKILL"));
   const failure = await server.address.then(
     (address) => assert.fail(`start resolved ${address}`),
