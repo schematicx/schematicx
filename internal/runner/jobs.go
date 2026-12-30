@@ -184,7 +184,9 @@ func (l *Local) Run(ctx context.Context) error {
 }
 
 // announce sends Local's first announcement, a, unless Drain closes first: a runner told to stop before the engine
-// heard of it offers it no places, and answers false without error.
+// heard of it offers it no places, and answers false without error. When Drain cancels the announcement under way, the
+// engine may have taken it all the same, so it announces a draining within ShutdownReportLimit: once the engine took
+// that, it answers true and Run serves what the engine holds for it as in any drain, and otherwise false.
 func (l *Local) announce(ctx context.Context, a Announcement) (bool, error) {
 	announceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -201,18 +203,30 @@ func (l *Local) announce(ctx context.Context, a Announcement) (bool, error) {
 	default:
 	}
 	err := l.Jobs.Announce(announceCtx, l.holder(), a)
-	select {
-	case <-l.Drain:
-		if err != nil && ctx.Err() == nil {
-			l.logger().Info("stopped before the engine took the runner's announcement")
-			return false, nil
-		}
-	default:
+	if err != nil && announceCtx.Err() != nil && ctx.Err() == nil {
+		return l.announceDrainingAfterAnUnansweredAnnouncement(ctx, a), nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("announce runner %s: %w", l.holder(), err)
 	}
 	return true, nil
+}
+
+// announceDrainingAfterAnUnansweredAnnouncement announces a, draining, within ShutdownReportLimit, and reports
+// whether the engine took it.
+func (l *Local) announceDrainingAfterAnUnansweredAnnouncement(ctx context.Context, a Announcement) bool {
+	limit := l.ShutdownReportLimit
+	if limit <= 0 {
+		limit = DefaultShutdownReportLimit
+	}
+	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	a.Draining = true
+	if err := l.Jobs.Announce(drainCtx, l.holder(), a); err != nil {
+		l.logger().Info("stopped before the engine took the runner's announcement", "err", err)
+		return false
+	}
+	return true
 }
 
 // drain waits for Drain to close, then announces a, draining, and ends the taking with stopTaking once Jobs answer

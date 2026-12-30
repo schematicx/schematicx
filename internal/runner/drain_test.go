@@ -247,7 +247,10 @@ func TestLocal_DrainBeforeTheFirstAnnouncementArrivedReturnsWithoutTakingAJob(t 
 		announcing:   make(chan struct{}, 1),
 	}
 	drain := make(chan struct{})
-	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	local := &runner.Local{
+		Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond,
+		ShutdownReportLimit: 50 * time.Millisecond,
+	}
 	returned := make(chan error, 1)
 	go func() { returned <- local.Run(t.Context()) }()
 	<-jobs.announcing
@@ -268,5 +271,61 @@ func TestLocal_DrainBeforeTheFirstAnnouncementArrivedReturnsWithoutTakingAJob(t 
 	defer jobs.mu.Unlock()
 	if jobs.takes != 0 {
 		t.Errorf("takes = %d, want none", jobs.takes)
+	}
+}
+
+// lostAnswerJobs is drainingJobs at an engine that stores the first announcement and never answers it, answers the
+// later ones, and hands out no job.
+type lostAnswerJobs struct {
+	*drainingJobs
+	announcing chan struct{}
+	announces  int
+}
+
+func (l *lostAnswerJobs) Announce(ctx context.Context, holder string, a runner.Announcement) error {
+	if err := l.drainingJobs.Announce(ctx, holder, a); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.announces++
+	first := l.announces == 1
+	l.mu.Unlock()
+	if !first {
+		return nil
+	}
+	l.announcing <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (l *lostAnswerJobs) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
+	<-ctx.Done()
+	return 0, runner.TurnRequest{}, false, nil
+}
+
+func TestLocal_DrainWhileTheEngineHoldsTheAnswerToTheFirstAnnouncementAnnouncesTheRunnerDraining(t *testing.T) {
+	// Given a local runner whose first announcement the engine took without its answer arriving
+	jobs := &lostAnswerJobs{drainingJobs: newDrainingJobs(runner.TurnRequest{}), announcing: make(chan struct{}, 1)}
+	jobs.setHeld(0)
+	drain := make(chan struct{})
+	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	<-jobs.announcing
+
+	// When it drains
+	close(drain)
+
+	// Then the engine learns that the runner drains, and Run returns without error
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the drain")
+	}
+	if !jobs.isDraining() {
+		t.Error("the engine's last announcement of the runner is not draining; want draining")
 	}
 }
