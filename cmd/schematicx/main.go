@@ -25,6 +25,9 @@ commands:
   start [--home <dir>]
                      serve the client and the API on the config's listen address, printing only that address,
                      until interrupted
+  engine start [--home <dir>]
+                     serve as start does but run no runner of its own, answering the runner API only with the key
+                     in SCHEMATICX_RUNNER_KEY, which must be set
   mcp add <name> [--home <dir>] --url <url> [--token-env <VAR>]
   mcp add <name> [--home <dir>] [--env <VAR>]... -- <program> [args...]
                      connect to an MCP server and list its tools, then add it to config.yaml's mcp_servers,
@@ -92,6 +95,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 		flags.Usage = func() { fmt.Fprint(stderr, usage) }
 		flags.StringVar(&opts.home, "home", "", "the home folder (default $SCHEMATICX_HOME, then ~/.schematicx)")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
+			if err == nil {
+				fmt.Fprint(stderr, usage)
+			}
+			return 2
+		}
+		return start(opts, stdout, stderr, logger)
+	case "engine":
+		if len(args) < 2 || args[1] != "start" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		opts := startOptions{engineOnly: true}
+		flags := flag.NewFlagSet("engine start", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		flags.Usage = func() { fmt.Fprint(stderr, usage) }
+		flags.StringVar(&opts.home, "home", "", "the home folder (default $SCHEMATICX_HOME, then ~/.schematicx)")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() > 0 {
 			if err == nil {
 				fmt.Fprint(stderr, usage)
 			}

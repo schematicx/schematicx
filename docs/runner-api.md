@@ -5,6 +5,10 @@ firewall, and the engine needs no address for it. The program's own runner (`run
 uses the same API. It reaches it through `runner.Client` on the server's own listener address, so there is one way to
 reach the engine.
 
+The engine also serves the gateway's copies of the repos at that address, under `/git/`, so a runner fetches its code
+from and hands its commits in to the same address. A request there needs a granted run's key, or the runner's own for
+a fetch, as the gateway asks.
+
 The engine side is `httpapi.RunnerAPI` (`internal/httpapi/runner.go`). The client is `runner.Client`
 (`internal/runner/client.go`). The bodies are defined in `internal/runner/protocol.go`.
 
@@ -72,7 +76,9 @@ it. The answer is written after the next take may be served, so an answer that s
 
 ## Key
 
-`schematicx start` makes a random key when it starts (crypto/rand) and gives it to its own runner in memory. Every call
+`schematicx start` makes a random key when it starts (crypto/rand) and gives it to its own runner in memory.
+`schematicx engine start` runs no runner of its own and takes the key from the environment variable
+`SCHEMATICX_RUNNER_KEY`; it refuses to start, with exit 1, while the variable is empty or unset. Every call
 carries the key as `Authorization: Bearer <key>`. The engine compares it in constant time. A missing or wrong key
 answers 401. The engine logs the method, path and remote address of the refused call, never the header or the key.
 
