@@ -74,7 +74,9 @@ func (r *Relay) Start(ctx context.Context) error {
 		}
 		target := *engine
 		target.Path = strings.TrimSuffix(engine.Path, "/") + req.URL.Path
-		r.forward(w, req, &target)
+		// The gateway behind the engine answers only a Host of localhost, against pages that rebind their name to it;
+		// the run's key still decides what git may do.
+		r.forward(w, req, &target, "localhost")
 	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	r.mu.Lock()
@@ -156,18 +158,18 @@ func (r *Relay) serveMCP(w http.ResponseWriter, req *http.Request) {
 	if rest != "" {
 		target.Path = strings.TrimSuffix(target.Path, "/") + "/" + rest
 	}
-	r.forward(w, req.WithContext(ctx), &target)
+	r.forward(w, req.WithContext(ctx), &target, "")
 }
 
-// forward sends req to target, with req's query, answering 502 when the engine cannot be reached or drops the call and
+// forward sends req to target, with req's query and with host as its Host ("" means target's), answering 502 when the engine cannot be reached or drops the call and
 // 504 when req's context ended first.
-func (r *Relay) forward(w http.ResponseWriter, req *http.Request, target *url.URL) {
+func (r *Relay) forward(w http.ResponseWriter, req *http.Request, target *url.URL, host string) {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			out := *target
 			out.RawQuery = pr.In.URL.RawQuery
 			pr.Out.URL = &out
-			pr.Out.Host = ""
+			pr.Out.Host = host
 		},
 		Transport:     r.transport,
 		FlushInterval: -1,

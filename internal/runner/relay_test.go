@@ -212,3 +212,31 @@ func TestRelay_ForwardsAnMCPCallToTheEngineItWasGivenWhateverHostTheTurnsURLName
 		t.Errorf("call = %d, engine got %q; want 200 with the call at /mcp/the-runs-token", status, gotPath)
 	}
 }
+
+func TestRelay_ForwardsGitToAnEngineNamedByAnotherHostAsARequestToLocalhost(t *testing.T) {
+	// Given an engine serving git, and a relay that reaches it by a host name that is not a loopback name
+	var gotHost string
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost = r.Host
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer engine.Close()
+	relay := startRelay(t, strings.Replace(engine.URL, "127.0.0.1", "0.0.0.0", 1))
+
+	// When git asks the relay for acme/widgets' refs
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		relay.URL()+"/git/acme/widgets.git/info/refs?service=git-upload-pack", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	// Then the engine got it as a request to localhost, which the gateway behind it answers
+	if resp.StatusCode != http.StatusTeapot || gotHost != "localhost" {
+		t.Errorf("engine got Host %q, answered %d; want localhost, answered 418", gotHost, resp.StatusCode)
+	}
+}
