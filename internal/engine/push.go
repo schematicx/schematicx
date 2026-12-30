@@ -18,20 +18,15 @@ type Remote interface {
 	// *factory.NotRunCommitError, before sending anything; a rejected push's error is a *factory.PushError, GitHub not
 	// reached a *factory.UnreachableError and a key with no access to repo a *factory.NoAccessError.
 	Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error
-	// DefaultBranch is the name of the branch origin's HEAD points at.
-	DefaultBranch(ctx context.Context, repo string) (string, error)
-	// RunAuthorization is the Authorization header's value that lets run runID fetch from the gateway and hand commits
-	// over, while its grant lasts.
-	RunAuthorization(runID int64) string
-	// RunAPIAuthorization is the Authorization header's value that lets the engine call the gateway's API in run runID's
-	// name, within its grant; it never goes to the run's agent or its git.
-	RunAPIAuthorization(runID int64) string
-	// GrantRun lets run grant.RunID reach what grant names with its key until EndRun or grant.Until.
-	GrantRun(ctx context.Context, grant factory.RunGrant) error
+	// OriginDefaultBranch is the name of the branch origin's HEAD points at.
+	OriginDefaultBranch(ctx context.Context, repo string) (string, error)
+	// GrantRun lets run grant.RunID reach what grant names until EndRun or grant.Until, and answers the Authorization
+	// header's value that lets the run fetch from the gateway and hand commits over while its grant lasts.
+	GrantRun(ctx context.Context, grant factory.RunGrant) (string, error)
 	// RenewRun grants as GrantRun does when the gateway holds no grant of grant.RunID and knows of no end of it, keeps a
-	// grant it holds, and fails for a run whose grant ended, in one step at the gateway.
-	RenewRun(ctx context.Context, grant factory.RunGrant) error
-	// EndRun ends run runID's grant, so its key reaches nothing more.
+	// grant it holds, and fails for a run whose grant ended, in one step at the gateway; it answers as GrantRun does.
+	RenewRun(ctx context.Context, grant factory.RunGrant) (string, error)
+	// EndRun ends run runID's grant, so its key reaches nothing more and nothing more is done in its name.
 	EndRun(ctx context.Context, runID int64) error
 	// EndAllRuns ends every run's grant the gateway holds.
 	EndAllRuns(ctx context.Context) error
@@ -47,15 +42,11 @@ func (noRemote) Push(context.Context, string, int64, string, string, string) err
 	return ErrNoRemote
 }
 
-func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
+func (noRemote) OriginDefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 
-func (noRemote) RunAuthorization(int64) string { return "" }
+func (noRemote) GrantRun(context.Context, factory.RunGrant) (string, error) { return "", nil }
 
-func (noRemote) RunAPIAuthorization(int64) string { return "" }
-
-func (noRemote) GrantRun(context.Context, factory.RunGrant) error { return nil }
-
-func (noRemote) RenewRun(context.Context, factory.RunGrant) error { return nil }
+func (noRemote) RenewRun(context.Context, factory.RunGrant) (string, error) { return "", nil }
 
 func (noRemote) EndRun(context.Context, int64) error { return nil }
 
@@ -139,7 +130,7 @@ func (r *Engine) push(ctx context.Context, target prTarget) (commit, refusal str
 	handOver := runner.ActionRequest{
 		Kind: runner.ActionHandOver, HandOver: runner.HandOverRequest{
 			Repo: target.repo, Ref: target.ref, RunID: target.runID, Branch: target.branch, Commit: commit,
-			Authorization: remote.RunAuthorization(target.runID),
+			Authorization: r.runAuthorization(target.runID),
 		},
 	}
 	answer, err := r.act(ctx, target.ref, target.runID, handOver)
@@ -177,6 +168,9 @@ func (r *Engine) push(ctx context.Context, target prTarget) (commit, refusal str
 	case errors.As(err, &noAccess):
 		return "", fmt.Sprintf("could not push %s: the GitHub key has no access to %s, or it does not exist: %s",
 			target.branch, noAccess.Repo, noAccess.Output)
+	case outcomeUnknown(err):
+		return "", "the push of " + target.branch + " to GitHub was asked for, but its outcome is unknown: it may " +
+			"or may not have reached GitHub. Call the tool again to push the branch, or to see that it is already pushed"
 	default:
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}

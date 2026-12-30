@@ -98,6 +98,20 @@ linters:
               desc: runners fetch from and hand in to internal/gateway over HTTP; it never depends on internal/runner.
             - pkg: github.com/schematicx/schematicx/internal/agentcli
               desc: the agents' programs are internal/runner's; internal/gateway starts no agent.
+        # internal/gatewayjobs carries the engine's calls to the gateway as jobs, on the engine's side of the line: it
+        # knows neither the engine that sends them nor the gateway or runner that takes them.
+        gatewayjobs:
+          files:
+            - "**/internal/gatewayjobs/*.go"
+          deny:
+            - pkg: github.com/schematicx/schematicx/internal/engine
+              desc: internal/gatewayjobs carries any HTTP call as a job; it knows no engine (internal/engine).
+            - pkg: github.com/schematicx/schematicx/internal/workitem
+              desc: internal/gatewayjobs carries any HTTP call as a job; it knows no engine (internal/workitem).
+            - pkg: github.com/schematicx/schematicx/internal/gateway$
+              desc: internal/gateway takes the jobs of internal/gatewayjobs; internal/gatewayjobs never depends on it.
+            - pkg: github.com/schematicx/schematicx/internal/runner$
+              desc: internal/gatewayjobs is between the engine and the gateway; it knows no runner.
         # internal/runner becomes its own program, so it knows no station, outcome, database or GitHub: it may use the
         # standard library below, internal/factory's plain data, internal/commandoutput, internal/worktree,
         # internal/process, internal/agentcli and internal/usage's pure line count only. It starts the agents' programs,

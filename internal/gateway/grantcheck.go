@@ -13,6 +13,9 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
+// noLiveGrant is what a run misses whose grant ended, or that was never granted.
+const noLiveGrant = "a live grant: the run has ended or was never granted"
+
 // notGranted is what run runID's live grant misses to cover r at e, "" when it covers it: its repo, then one of e's
 // tools and what of the grant that tool keeps r in. It reads nothing from GitHub, and leaves r's body to be read again.
 func (s *Server) notGranted(r *http.Request, e endpoint, runID int64) string {
@@ -21,7 +24,7 @@ func (s *Server) notGranted(r *http.Request, e endpoint, runID int64) string {
 	}
 	grant, ok := s.copies.grants.live(runID)
 	if !ok {
-		return "a live grant: the run has ended or was never granted"
+		return noLiveGrant
 	}
 	if repo := repoOf(r); repo != "" && !strings.EqualFold(repo, grant.Repo) {
 		return "the repo " + repo
@@ -201,7 +204,7 @@ func (s *Server) toolNotGranted(runID int64, server, tool string) string {
 	}
 	grant, ok := s.copies.grants.live(runID)
 	if !ok {
-		return "a live grant: the run has ended or was never granted"
+		return noLiveGrant
 	}
 	for _, name := range grant.Tools {
 		granted, grantedTool, ok := factory.Tool{Name: name}.MCPServer()

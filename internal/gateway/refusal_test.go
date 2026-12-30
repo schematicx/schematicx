@@ -48,9 +48,7 @@ func TestGateway_AnswersNoTokenThatGitHubsRefusalOfAWriteHolds(t *testing.T) {
 			server := refusingReviews(t, body)
 			direct := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: envToken{token: token}}
 			var logs safeBuffer
-			var bodies recordingTransport
-			client := throughGateway(t, direct, &logs)
-			client.HTTP = &http.Client{Transport: &bodies}
+			client, bodies := recorded(throughGateway(t, direct, &logs))
 
 			// When sending the write through the gateway
 			answer, err := tc.call(t.Context(), client)

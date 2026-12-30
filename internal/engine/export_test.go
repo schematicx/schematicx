@@ -80,10 +80,21 @@ func (r *Engine) AgentEnded(runID int64) {
 }
 
 // HoldGrant keeps grant as given to the gateway at the start of its run's turn.
-func (r *Engine) HoldGrant(grant factory.RunGrant) { r.holdGrant(grant) }
+func (r *Engine) HoldGrant(grant factory.RunGrant) { r.holdGrant(grant, "") }
+
+// RunAuthorization is the key for git that run runID's live grant answered.
+func (r *Engine) RunAuthorization(runID int64) string { return r.runAuthorization(runID) }
 
 // Regrant sends run runID's held grant to the gateway again.
 func (r *Engine) Regrant(ctx context.Context, runID int64) error { return r.regrant(runID)(ctx) }
+
+// GiveGrant gives grant to the gateway as the start of a run's turn does.
+func (r *Engine) GiveGrant(ctx context.Context, grant factory.RunGrant) error {
+	return r.giveGrant(ctx, grant)
+}
+
+// EndUnended ends again the grants whose end failed, as each pass does first.
+func (r *Engine) EndUnended(ctx context.Context) { r.endUnended(ctx) }
 
 // RenewHeld renews the grant of each run going on, as each pass does.
 func (r *Engine) RenewHeld(ctx context.Context) { r.renewHeld(ctx) }

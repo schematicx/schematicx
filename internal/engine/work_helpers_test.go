@@ -17,18 +17,23 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // testGateway is a gateway.Server's copies served over httptest, as the binary serves them, reaching each repo's
-// stand-in GitHub, and the engine's Remote. restart puts a new gateway over the same home folder in its place.
+// stand-in GitHub, and the engine's Remote, taking the engine's calls from a board of jobs. restart puts a new gateway
+// over the same home folder in its place, taking from the same board.
 type testGateway struct {
-	url  string
-	home string
+	url   string
+	home  string
+	board *gatewayjobs.Board
+	feed  *jobFeed
 
 	mu       sync.Mutex
 	server   *gateway.Server
+	stopPull func()
 	api      string
 	standIns map[string]string
 	// github is the stand-in of GitHub's HTTP API the gateway's GitHub requests reach, "" for none.
@@ -43,7 +48,28 @@ type testGateway struct {
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
 func newTestGateway(t *testing.T, home string) *testGateway {
 	t.Helper()
-	g := &testGateway{standIns: map[string]string{}, home: home}
+	g := &testGateway{standIns: map[string]string{}, home: home, board: gatewayjobs.NewBoard()}
+	jobs := httptest.NewServer(gatewayjobs.NewHandler(g.board, testJobsKey, slog.New(slog.DiscardHandler)))
+	g.feed = &jobFeed{
+		taker: &gatewayjobs.Taker{BaseURL: jobs.URL, Key: testJobsKey, HTTP: jobs.Client(), RetryWait: time.Millisecond},
+		jobs:  make(chan gatewayjobs.Job),
+	}
+	feedCtx, stopFeed := context.WithCancel(context.WithoutCancel(t.Context()))
+	fed := make(chan struct{})
+	go func() {
+		defer close(fed)
+		g.feed.feed(feedCtx)
+	}()
+	t.Cleanup(func() {
+		g.mu.Lock()
+		stop := g.stopPull
+		g.mu.Unlock()
+		stop()
+		stopFeed()
+		<-fed
+		g.board.Close()
+		jobs.Close()
+	})
 	api := httptest.NewServer(http.HandlerFunc(g.toGitHub))
 	t.Cleanup(api.Close)
 	g.api = api.URL
@@ -71,7 +97,49 @@ func (g *testGateway) received() int {
 	return g.receives
 }
 
-// restart puts a new gateway over g's home folder in the place of the one serving now, as a gateway's restart does.
+// testJobsKey is the key the test gateway takes the engine's jobs with.
+const testJobsKey = "test-jobs-key"
+
+// jobFeed takes the engine's jobs from the board one at a time and gives each to the Pull that takes it next, so a
+// gateway that starts again loses no job its earlier one had not yet taken.
+type jobFeed struct {
+	taker *gatewayjobs.Taker
+	jobs  chan gatewayjobs.Job
+}
+
+func (f *jobFeed) feed(ctx context.Context) {
+	for {
+		j, ok, err := f.taker.Take(ctx)
+		if err != nil || !ok {
+			return
+		}
+		select {
+		case f.jobs <- j:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (f *jobFeed) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
+	select {
+	case j := <-f.jobs:
+		return j, true, nil
+	case <-ctx.Done():
+		return gatewayjobs.Job{}, false, nil
+	}
+}
+
+func (f *jobFeed) Wanted(ctx context.Context, id int64) (bool, error) {
+	return f.taker.Wanted(ctx, id)
+}
+
+func (f *jobFeed) Answer(ctx context.Context, id int64, answer gatewayjobs.Answer) (bool, error) {
+	return f.taker.Answer(ctx, id, answer)
+}
+
+// restart puts a new gateway over g's home folder in the place of the one serving now, as a gateway's restart does:
+// the one before takes no more jobs and ends those it took, and the new one takes the jobs from then on.
 func (g *testGateway) restart(t *testing.T) {
 	t.Helper()
 	gw, err := gateway.New(gateway.Tokens{GitHubURL: g.api, Main: staticToken(testGitHubKey)}, nil,
@@ -80,8 +148,26 @@ func (g *testGateway) restart(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.mu.Lock()
+	before := g.stopPull
+	g.mu.Unlock()
+	if before != nil {
+		before()
+	}
+	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+	pulled := make(chan error, 1)
+	go func() { pulled <- gw.Pull(ctx, g.feed) }()
+	var once sync.Once
+	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.server = gw
+	g.stopPull = func() {
+		once.Do(func() {
+			stop()
+			if err := <-pulled; err != nil {
+				t.Errorf("Pull = %v", err)
+			}
+		})
+	}
 }
 
 // forgetGrants removes the folder the gateway keeps the runs' grants in, so the next restart knows none of them.
@@ -104,24 +190,27 @@ func (g *testGateway) Push(ctx context.Context, repo string, runID int64, ref, b
 	return g.copies().Push(ctx, repo, runID, ref, branch, commit)
 }
 
-func (g *testGateway) DefaultBranch(ctx context.Context, repo string) (string, error) {
+func (g *testGateway) OriginDefaultBranch(ctx context.Context, repo string) (string, error) {
 	return g.copies().DefaultBranch(ctx, repo)
 }
 
+// RunAuthorization is the Authorization header for git that a grant of run runID answers.
 func (g *testGateway) RunAuthorization(runID int64) string { return g.copies().RunAuthorization(runID) }
-
-func (g *testGateway) RunAPIAuthorization(runID int64) string {
-	return g.copies().RunAPIAuthorization(runID)
-}
 
 func (g *testGateway) RunnerAuthorization() string { return g.copies().RunnerAuthorization() }
 
-func (g *testGateway) GrantRun(ctx context.Context, grant factory.RunGrant) error {
-	return g.copies().GrantRun(ctx, grant)
+func (g *testGateway) GrantRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if err := g.copies().GrantRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return g.RunAuthorization(grant.RunID), nil
 }
 
-func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) error {
-	return g.copies().RenewRun(ctx, grant)
+func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if err := g.copies().RenewRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return g.RunAuthorization(grant.RunID), nil
 }
 
 func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
@@ -154,8 +243,8 @@ func (g *testGateway) setGitHub(target string) {
 	g.github = target
 }
 
-// engineClient is the engine's client of the gateway, holding its key.
-func (g *testGateway) engineClient() *gateway.Client { return g.current().Client(g.url, nil) }
+// engineClient is the engine's client of the gateway, holding its key, that puts its calls on the gateway's board.
+func (g *testGateway) engineClient() *gateway.Client { return g.current().Client(g.board) }
 
 func (g *testGateway) waitAtGate(r *http.Request) {
 	g.mu.Lock()

@@ -228,7 +228,9 @@ is in [Exits and conditions](#exits-and-conditions).
 Every call that reaches GitHub needs a key, and only the gateway (`internal/gateway`) holds one: it reads the main
 token and each identity's, runs `token_command` and reads the logins. The engine (`internal/engine`) makes its calls
 only through these interfaces, which `cmd/schematicx` fills in with a `gateway.Client` of the gateway it starts, naming
-an identity with `As` and never sending a token:
+an identity with `As` and never sending a token. The client puts each call as a job on the engine's board of gateway
+jobs (`internal/gatewayjobs`), which the gateway takes from the engine's server and answers (`Server.Pull`); the engine
+never calls the gateway over the network, and `Server.Client` can only be made over such a board:
 
 - `Pulls` (`internal/engine/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
   token. `*gateway.Client` is one, and so is `*github.Client`, which the gateway calls GitHub with.
@@ -237,23 +239,38 @@ an identity with `As` and never sending a token:
 - `TicketTracker` (`internal/engine/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
-- `Remote` (`internal/engine/push.go`): the gateway (`internal/gateway`). It pushes a commit a run handed over to it to
-  GitHub as the work item's branch, reads the branch GitHub's HEAD points at, and gives each run the key it hands
-  commits over with. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Copies`, the gateway
-  server's copies of the repos, is the one.
+- `Remote` (`internal/engine/push.go`): the gateway (`internal/gateway`). It grants, renews and ends runs, answering a
+  grant or renewal with the key the run hands commits over with, which the engine keeps in memory while the run goes
+  on, pushes a commit a run handed over to it to GitHub as the work item's branch and reads the branch GitHub's HEAD
+  points at. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Client`, sending through the
+  board of gateway jobs, is the one; so is the MCP tool check of the run's grant (`Client.AllowsTool`).
 
 ### The gateway
 
 The gateway is the only place that holds the main token and reaches GitHub with git, through the same `gateway.Server`
-that answers the engine's GitHub calls. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
+that answers the engine's GitHub calls, which it takes as jobs. Its listener serves git's copies to runners and nothing
+else: a request under `/gateway/v1/`, the engine's API, is answered 403 there, with any key, and the refusal is logged. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
 configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from the repo's `github` and never from the
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
 and `git-upload-pack`, and a push both need a run's git key (`Copies.RunAuthorization`) and that run's grant for the
-repo; the gateway's own key opens neither. Each run has a second key, for the gateway's API (`Copies.RunAPIAuthorization`),
-which the engine alone holds and calls the run's tools with; git's copies refuse it, and the API refuses the git key,
-so an agent that reads its git key from its environment cannot call GitHub's API with it. The engine grants a run when it starts, before its first turn, naming the work
+repo; the gateway's own key opens neither. The engine calls the run's tools in the run's name with jobs that carry the
+gateway's own key and the run's id in `Schematicx-Run`; there is no key of a run's own for the API. The listener refuses
+the gateway's key, and the API is reached only as a job, so an agent that reads its git key from its environment cannot
+call GitHub's API with it. The board of gateway jobs
+(`internal/gatewayjobs`) orders each run's jobs: its grant, renewals and end go out one at a time in the order asked, a
+job in its name only once the grants and renewals before it are answered, and its end only once its jobs taken before
+it are answered; once its end is on the board, a job in its name is refused there as not granted. Jobs of different
+runs, and the engine's own, never wait for each other. The gateway carries a job out within the time its caller still
+waits, and within 10 minutes when it waits without a limit, so a GitHub or origin that stops answering holds no run's
+end. While it carries a job out, it asks the board (`POST jobs/{id}/wanted`, held open) whether the job's caller still
+waits, and ends the job as soon as it no longer does, as when a run is stopped during a push, and also when the gateway
+stops taking jobs, so a stopped run's end does not wait for a slow GitHub or origin. It hands the answer in until the
+board takes it, and when the board refuses an answer, it hands in that the job's outcome is unknown instead. A taken job
+whose caller gave up stays on the board, holding the run's end, until the gateway answers it: a take sent again gives
+it again with 1 ms left. A grant whose answer did not come is ended again on each pass, as a failed end
+is. The engine grants a run when it starts, before its first turn, naming the work
 item's repo, branch and PR, the station's tools, its `posts_as` identity and the end of its time limit, and ends the
 grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or
 push without a key, with a wrong one, after the run's grant ended or its time limit passed, or of another repo than the

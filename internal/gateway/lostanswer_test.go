@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -119,24 +120,23 @@ func countingStandIn(t *testing.T, path string) (*httptest.Server, *atomic.Int32
 	return server, &requests
 }
 
-// cuttingProxy stands between a client and the gateway at target: it carries every request to the gateway, reads its
-// answer whole and breaks the client's connection instead of passing it on.
-func cuttingProxy(t *testing.T, target string) *httptest.Server {
-	t.Helper()
-	to, err := url.Parse(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	errCut := errors.New("answer cut off")
-	proxy := httputil.NewSingleHostReverseProxy(to)
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return errCut
-	}
-	proxy.ErrorHandler = func(http.ResponseWriter, *http.Request, error) { panic(http.ErrAbortHandler) }
-	server := httptest.NewServer(proxy)
-	t.Cleanup(server.Close)
-	return server
+// losingTaker takes jobs with next and loses every answer the gateway hands in, calling lost each time.
+type losingTaker struct {
+	next gateway.JobTaker
+	lost func()
+}
+
+func (l losingTaker) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
+	return l.next.Take(ctx)
+}
+
+func (l losingTaker) Wanted(ctx context.Context, id int64) (bool, error) {
+	return l.next.Wanted(ctx, id)
+}
+
+func (l losingTaker) Answer(context.Context, int64, gatewayjobs.Answer) (bool, error) {
+	l.lost()
+	return false, errors.New("answer lost")
 }
 
 func TestGateway_AnswersAWriteWhoseAnswerFromGitHubIsLostAsAnUnknownOutcomeSentOnce(t *testing.T) {
@@ -162,20 +162,20 @@ func TestGateway_AnswersAWriteWhoseAnswerFromGitHubIsLostAsAnUnknownOutcomeSentO
 func TestClient_AnswersAWriteWhoseAnswerFromTheGatewayIsLostAsAnUnknownOutcomeSentOnce(t *testing.T) {
 	for _, tc := range writes {
 		t.Run(tc.name, func(t *testing.T) {
-			// Given a gateway in front of a GitHub that carries the write out, reached through a proxy that cuts off
-			// every answer of the gateway
+			// Given a gateway in front of a GitHub that carries the write out, taking its jobs with a taker that loses
+			// every answer it hands in, and an engine that stops waiting once an answer is lost
 			standin, requests := countingStandIn(t, tc.path)
 			gw, err := gateway.NewServer(githubClient(standin), slog.New(slog.DiscardHandler))
 			if err != nil {
 				t.Fatal(err)
 			}
-			served := httptest.NewServer(gw)
-			t.Cleanup(served.Close)
-			proxy := cuttingProxy(t, served.URL)
-			client := gw.Client(proxy.URL, proxy.Client())
+			client, served, _ := jobBoard(t, gw)
+			ctx, stopWaiting := context.WithCancel(t.Context())
+			defer stopWaiting()
+			pull(t, gw, losingTaker{next: takerAt(served, served.URL), lost: stopWaiting})
 
-			// When sending the write through the proxy
-			err = tc.call(t.Context(), client)
+			// When sending the write as a job
+			err = tc.call(ctx, client)
 
 			// Then it is an unknown outcome, and GitHub got it once
 			var unknown *gateway.OutcomeUnknownError

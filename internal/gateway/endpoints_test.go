@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -57,11 +58,11 @@ func wrongKeyFor(e gateway.Endpoint) string {
 	return basic("1", "not-the-key")
 }
 
-func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
-	t.Parallel()
-
-	// Given a gateway whose stand-in GitHub, git's included, counts its requests, with run 1 granted acme/widget, and
-	// the keys of the engine, of run 1's API, of run 1's git and of the runner
+// keyedGateway is a gateway logging to logs whose stand-in GitHub, git's included, counts its requests in calls, with
+// run 1 granted acme/widget, its copies' home, and the keys of the engine, of the engine's calls in run 1's name, of
+// run 1's git and of the runner.
+func keyedGateway(t *testing.T, logs io.Writer) (*gateway.Server, *atomic.Int64, string, map[string]http.Header) {
+	t.Helper()
 	var calls atomic.Int64
 	standIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
@@ -71,38 +72,55 @@ func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
 	copies := t.TempDir()
 	s, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("key")}, nil,
 		gateway.CopiesConfig{Dir: copies, URL: func(r string) string { return standIn.URL + "/" + r + ".git" }},
-		slog.New(slog.DiscardHandler))
+		slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	grantRun(t, s.Copies(), 1)
-	keys := map[string]string{
-		"engine": gateway.EngineAuthorization(s),
-		"run":    s.Copies().RunAPIAuthorization(1),
-		"git":    s.Copies().RunAuthorization(1),
-		"runner": s.Copies().RunnerAuthorization(),
+	keys := map[string]http.Header{
+		"engine": {"Authorization": {gateway.EngineAuthorization(s)}},
+		"run":    {"Authorization": {gateway.EngineAuthorization(s)}, gateway.RunHeader: {"1"}},
+		"git":    {"Authorization": {s.Copies().RunAuthorization(1)}},
+		"runner": {"Authorization": {s.Copies().RunnerAuthorization()}},
 	}
+	return s, &calls, copies, keys
+}
+
+// isGit reports whether e is one of the copies the listener serves, and not one of the engine's calls.
+func isGit(e gateway.Endpoint) bool { return strings.HasPrefix(e.Path, gateway.GitPrefix) }
+
+func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway with run 1 granted, and the keys of each kind of caller
+	s, calls, copies, keys := keyedGateway(t, io.Discard)
 
 	for _, e := range gateway.Endpoints() {
-		refused := map[string]string{"no key": "", "a wrong key": wrongKeyFor(e)}
+		refused := map[string]http.Header{"no key": {}, "a wrong key": {"Authorization": {wrongKeyFor(e)}}}
 		for _, kind := range []string{"engine", "run", "git", "runner"} {
 			if !lets(e, kind) {
 				refused["the key of the "+kind] = keys[kind]
 			}
 		}
-		for name, authorization := range refused {
-			// When the endpoint is called with it
+		for name, header := range refused {
+			// When the endpoint is called with it, on the listener for git and as a job for the engine's calls
 			req := requestTo(t, e)
-			if authorization != "" {
-				req.Header.Set("Authorization", authorization)
+			for k, v := range header {
+				req.Header[k] = v
 			}
-			rec := httptest.NewRecorder()
-			s.ServeHTTP(rec, req)
+			status := 0
+			if isGit(e) {
+				rec := httptest.NewRecorder()
+				s.ServeHTTP(rec, req)
+				status = rec.Code
+			} else {
+				status = gateway.ServeJob(s, e.Method, req.URL.RequestURI(), req.Header).Status
+			}
 
 			// Then it is refused, and nothing reached GitHub or made a copy
-			if rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
+			if status != http.StatusUnauthorized && status != http.StatusForbidden {
 				t.Errorf("%s %s?service=%s with %s: status = %d, want 401 or 403", e.Method, e.Path, e.Service, name,
-					rec.Code)
+					status)
 			}
 		}
 	}
@@ -111,6 +129,41 @@ func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(copies, "acme")); err == nil {
 		t.Error("the copies' home has an acme folder, want none")
+	}
+}
+
+func TestServeHTTP_RefusesEveryCallOfTheEngineWithTheGatewaysKeyAndLogsIt(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway with run 1 granted, logging to logs, and the gateway's own key, alone and in run 1's name
+	var logs safeBuffer
+	s, calls, _, keys := keyedGateway(t, &logs)
+
+	for _, e := range gateway.Endpoints() {
+		if isGit(e) {
+			continue
+		}
+		for _, kind := range []string{"engine", "run"} {
+			// When the engine's call is sent to the listener with that key
+			req := requestTo(t, e)
+			for k, v := range keys[kind] {
+				req.Header[k] = v
+			}
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, req)
+
+			// Then the listener refuses it with 403, logs the refusal, and nothing reaches GitHub
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s %s with the key of the %s: status = %d, want 403", e.Method, e.Path, kind, rec.Code)
+			}
+		}
+		if !strings.Contains(logs.String(), "gateway refused a request") ||
+			!strings.Contains(logs.String(), "path="+requestTo(t, e).URL.Path) {
+			t.Errorf("log = %q, want a refusal of %s", logs.String(), e.Path)
+		}
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("the stand-in GitHub got %d requests, want none", n)
 	}
 }
 
