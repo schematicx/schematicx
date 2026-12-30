@@ -307,12 +307,15 @@ func TestSavePullRequest_OpensNothingForAnEditWithProblems(t *testing.T) {
 	problems, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
 		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.reviewPassingTo(t, "nowhere")}},
 	})
-	// Then it answers the problem and makes no GitHub call
+	// Then it answers the problem, pushes no branch and opens no pull request
 	if err != nil || len(problems) == 0 {
 		t.Fatalf("SavePullRequest = %v, %v, want problems", problems, err)
 	}
-	if len(d.github.calls) != 0 {
-		t.Errorf("GitHub calls = %v, want none", d.github.calls)
+	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+		t.Errorf("remote edit branches = %q, want none", got)
+	}
+	if len(d.github.opened) != 0 {
+		t.Errorf("opened PRs = %v, want none", d.github.opened)
 	}
 }
 
@@ -511,7 +514,7 @@ func TestSavePullRequest_RefusesAnEditWhenTheFetchedDefinitionFolderIsALink(t *t
 	}
 }
 
-func TestSavePullRequest_CreatesTheDefinitionFolderTheFetchedBranchLacks(t *testing.T) {
+func TestSavePullRequest_RefusesAFactoryTheFetchedBranchLacks(t *testing.T) {
 	// Given a definition clone whose origin's main holds only a README, not definition/
 	d := newDefinitionClone(t)
 	git(t, d.clone, "rm", "-r", "--quiet", "definition")
@@ -522,18 +525,194 @@ func TestSavePullRequest_CreatesTheDefinitionFolderTheFetchedBranchLacks(t *test
 	git(t, d.clone, "commit", "--quiet", "-m", "Only a README")
 	git(t, d.clone, "push", "--quiet", "origin", "main")
 	git(t, d.clone, "reset", "--quiet", "--hard", "HEAD~1")
-	review := d.live(t, reviewPath) + "More.\n"
 
 	// When saving a clean edit of review.md by pull request
 	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
-		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: review}},
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
 	})
-	// Then the pushed branch holds the edited review.md under definition/
+
+	// Then it is refused as an unknown factory, and no edit branch is pushed
+	var refusal *factoryedit.RefusalError
+	if !errors.As(err, &refusal) || refusal.Kind != factoryedit.RefusedUnknownFactory {
+		t.Errorf("err = %v, want a RefusedUnknownFactory refusal", err)
+	}
+	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+		t.Errorf("remote edit branches = %q, want none", got)
+	}
+}
+
+// pushToOriginOnly commits what change does in the clone, pushes it to origin's main and puts the live checkout back,
+// so the live checkout is behind origin.
+func (d definitionClone) pushToOriginOnly(t *testing.T, change func()) {
+	t.Helper()
+	change()
+	git(t, d.clone, "add", "--all")
+	git(t, d.clone, "commit", "--quiet", "-m", "Change origin")
+	git(t, d.clone, "push", "--quiet", "origin", "main")
+	git(t, d.clone, "reset", "--quiet", "--hard", "HEAD~1")
+}
+
+func (d definitionClone) write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(d.dir, filepath.FromSlash(path)), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSavePullRequest_KeepsOriginsNewerFilesWhenTheLiveCheckoutIsBehind(t *testing.T) {
+	// Given a definition clone whose origin changed review.md after the live checkout
+	d := newDefinitionClone(t)
+	originReview := d.live(t, reviewPath) + "Origin's change.\n"
+	d.pushToOriginOnly(t, func() { d.write(t, reviewPath, originReview) })
+	build := d.live(t, buildPath) + "More.\n"
+
+	// When saving an edit of build.md by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: buildPath, Content: build}},
+	})
+	// Then the pushed branch holds origin's review.md and changes only build.md
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := git(t, d.bare, "show", "factory-edit/full-1:definition/"+reviewPath); got != strings.TrimSpace(review) {
-		t.Errorf("review.md on the branch = %q, want the edit", got)
+	if got := git(t, d.bare, "show", "factory-edit/full-1:definition/"+reviewPath); got != strings.TrimSpace(originReview) {
+		t.Errorf("review.md on the branch = %q, want origin's", got)
+	}
+	if got := git(t, d.bare, "diff", "--name-only", "main", "factory-edit/full-1"); got != "definition/"+buildPath {
+		t.Errorf("changed files = %q, want definition/%s", got, buildPath)
+	}
+}
+
+func TestSavePullRequest_AnswersTheProblemsFoundInOriginsFiles(t *testing.T) {
+	// Given a definition clone whose origin removed triage, and an edit sending review's changes to triage,
+	// which is clean against the live folder
+	d := newDefinitionClone(t)
+	d.pushToOriginOnly(t, func() { git(t, d.clone, "rm", "--quiet", "definition/factories/full/stations/triage.md") })
+	edit := factoryedit.Edit{Changes: []factoryedit.FileChange{{
+		Path:    reviewPath,
+		Content: strings.Replace(d.live(t, reviewPath), "changes: build", "changes: triage", 1),
+	}}}
+	if problems, err := d.editor.Check("full", edit); err != nil || len(problems) != 0 {
+		t.Fatalf("Check on the live folder = %v, %v, want clean", problems, err)
+	}
+
+	// When saving it by pull request
+	problems, _, err := d.editor.SavePullRequest(t.Context(), "full", edit)
+	// Then it answers review's next.changes problem and pushes nothing
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range problems {
+		found = found || (p.File == reviewPath && p.Station == "review" && p.Key == "next.changes")
+	}
+	if !found {
+		t.Errorf("problems = %+v, want one at %s next.changes", problems, reviewPath)
+	}
+	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+		t.Errorf("remote edit branches = %q, want none", got)
+	}
+	if len(d.github.opened) != 0 {
+		t.Errorf("opened PRs = %v, want none", d.github.opened)
+	}
+}
+
+func TestSavePullRequest_RefusesAnEditThatAlreadyMatchesOrigin(t *testing.T) {
+	// Given a definition clone whose origin changed review.md after the live checkout
+	d := newDefinitionClone(t)
+	originReview := d.live(t, reviewPath) + "Origin's change.\n"
+	d.pushToOriginOnly(t, func() { d.write(t, reviewPath, originReview) })
+
+	// When saving an edit that sets review.md to origin's content
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: originReview}},
+	})
+
+	// Then it is refused as changing nothing
+	var refusal *factoryedit.RefusalError
+	want := "the edit changes nothing: every file already matches factories/full/"
+	if !errors.As(err, &refusal) || refusal.Kind != factoryedit.RefusedNoChanges || refusal.Message != want {
+		t.Errorf("err = %v, want a RefusedNoChanges refusal %q", err, want)
+	}
+}
+
+func TestSavePullRequest_RefusesAnEditWithProblemsWhileTheFactoryHasAnOpenEditPullRequest(t *testing.T) {
+	// Given a definition clone whose repo has an open edit PR #4 for full
+	d := newDefinitionClone(t)
+	d.github.open = `[{"number":4,"html_url":"https://github.com/acme/factory/pull/4","head":{"ref":"factory-edit/full-1"}}]`
+
+	// When saving an edit that sends review's pass to a station that does not exist
+	problems, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.reviewPassingTo(t, "nowhere")}},
+	})
+
+	// Then it is refused naming PR #4 rather than answering the problems
+	var open *factoryedit.OpenEditError
+	if !errors.As(err, &open) || open.Number != 4 {
+		t.Errorf("SavePullRequest = %v, %v, want an OpenEditError naming #4", problems, err)
+	}
+}
+
+func TestSavePullRequest_CommitsAsSchematicxWhenNoGitIdentityIsConfigured(t *testing.T) {
+	// Given a definition clone with no git identity in its own, the global or the system config
+	d := newDefinitionClone(t)
+	git(t, d.clone, "config", "--unset", "user.name")
+	git(t, d.clone, "config", "--unset", "user.email")
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("GIT_CONFIG_SYSTEM", empty)
+	t.Setenv("EMAIL", "")
+
+	// When saving a clean edit by pull request
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
+	})
+	// Then the pushed commit's author is Schematicx
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, d.bare, "log", "-1", "--format=%an <%ae>", "factory-edit/full-1"); got != "Schematicx <schematicx@example.com>" {
+		t.Errorf("author = %q, want Schematicx <schematicx@example.com>", got)
+	}
+}
+
+func TestSavePullRequest_LeavesNoLocalEditBranchOrItsConfig(t *testing.T) {
+	cases := []struct {
+		name   string
+		freeze bool
+	}{
+		{"after a pull request is opened", false},
+		{"after a refused push", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a definition clone, whose remote refuses every push in the refused case
+			d := newDefinitionClone(t)
+			if tc.freeze {
+				git(t, d.bare, "config", "core.hooksPath", filepath.Join(d.bare, "hooks"))
+				hook := filepath.Join(d.bare, "hooks", "pre-receive")
+				if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// When saving a clean edit by pull request
+			_, _, _ = d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+				Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
+			})
+
+			// Then the clone has no factory-edit branch and no branch.factory-edit/ config
+			if got := git(t, d.clone, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+				t.Errorf("local edit branches = %q, want none", got)
+			}
+			out, _ := exec.CommandContext(t.Context(), "git", "-C", d.clone,
+				"config", "--get-regexp", `^branch\.factory-edit/`).CombinedOutput()
+			if got := strings.TrimSpace(string(out)); got != "" {
+				t.Errorf("edit branch config = %q, want none", got)
+			}
+		})
 	}
 }
 

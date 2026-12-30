@@ -78,6 +78,11 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
 	defer func() { _ = root.Close() }()
+	return e.checkIn(root, key, edit)
+}
+
+// checkIn is Check on the definition folder root, for a key that matches factoryKey.
+func (e *Editor) checkIn(root *os.Root, key string, edit Edit) ([]EditProblem, error) {
 	if err := refuse(root, key, edit); err != nil {
 		return nil, err
 	}
