@@ -26,6 +26,8 @@ Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
 
 `init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
 `start` prints the address it serves; open it in a browser. `./schematicx` with no command prints the full help.
+`./schematicx engine start` serves the same without a runner of its own, for runners in other programs, which call it
+with the key in `SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
 
 Releases come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
 commit a program was built from, or, for a build from source, that it was built from source and, when available, its
@@ -96,6 +98,8 @@ The tools, the access levels and what each override checks are in [docs/factory-
 
 - [docs/definition.md](docs/definition.md): the definition format, its stations, tools and outcomes.
 - [docs/engine.md](docs/engine.md): how the engine takes a work item through its factory.
+- [docs/runner-program.md](docs/runner-program.md): `schematicx runner start`, a runner on its own for an engine
+  started with `engine start`, and the relay its agents reach the engine through.
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
 - [docs/factory-mcp.md](docs/factory-mcp.md): the factory's MCP endpoint, signing in, its tools and what each
   override checks.

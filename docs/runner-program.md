@@ -1,0 +1,75 @@
+# The runner program
+
+`schematicx runner start` runs a runner as a program of its own: it takes the turns and actions of an engine served by
+`schematicx engine start`, on this machine or another, and starts the agents in a folder of its own.
+[runner.md](runner.md) describes the jobs it takes and [runner-api.md](runner-api.md) the HTTP API it calls them
+through.
+
+```sh
+SCHEMATICX_RUNNER_KEY=<key> schematicx runner start --engine http://<engine-host>:<port> [--dir <folder>] \
+  [--name <holder>] [--max-agents <n>]
+```
+
+- `--engine` is the engine's address. Without it the command exits 1 naming `--engine`.
+  It must reach the engine directly, or through a proxy that passes `Host` on: git requests go to it as requests
+  to `localhost`.
+- `SCHEMATICX_RUNNER_KEY` holds the key the engine was started with. Without it the command exits 1 naming the
+  variable.
+- `--dir` is the runner's folder, `$SCHEMATICX_RUNNER_HOME` when not given, then `~/.schematicx-runner`. It holds the
+  clones under `clones/<owner>/<repo>`, the worktrees under `checkouts/` and the runs' temporary folders under `tmp/`.
+  The runner takes an exclusive lock in it (`.runner.lock`), so a second `runner start` on the same folder is refused,
+  and writes its pid into the lock file.
+- `--name` is the holder it announces itself and takes jobs as, the host name when not given.
+- `--max-agents` is how many places it announces, how many agents it runs at once; 1 when not given.
+
+It opens no database and reads no `config.yaml` or definition, and needs no GitHub key: the engine names the repo of
+each job, and the runner works in any repo it is asked for. A clone already in `clones/<owner>/<repo>` is used as it is;
+making one from nothing through the engine comes later.
+
+## The relay
+
+The runner's agents talk only to the runner. At start it serves a relay on `127.0.0.1` at a free port:
+
+- Each turn's MCP endpoint is given to the agent as `http://127.0.0.1:<port>/mcp/<id>`, an id of the turn's own, and
+  each call is forwarded to the engine's endpoint for the run. The registration ends with the turn.
+- `http://127.0.0.1:<port>/git/<owner>/<repo>.git` is forwarded to the engine's `/git/`, the gateway's copies of the
+  repos. It is each clone's origin, so the agent's git and the runner's hand-overs reach the engine through it. The
+  relay passes on the caller's own `Authorization`, the run's key, and adds none.
+
+A call the engine refuses or drops answers 502 at once, and an MCP call is cut at the turn's time limit (504) and when
+the turn ends, so no call hangs while the engine is away.
+
+`schematicx start`'s own runner uses the relay for MCP too; its clones keep the gateway's address as origin.
+
+## What the agents do not get
+
+Neither the engine's address nor the runner's key reaches an agent's environment, arguments or MCP settings. The agents'
+programs, their git and the hooks it runs get none of `SCHEMATICX_RUNNER_KEY`, `SCHEMATICX_RUNNER_HOME`, any variable
+whose value names the engine's host and port, and the GitHub key variables (`GITHUB_TOKEN`, `GH_TOKEN`, …).
+
+## Stopping
+
+```sh
+schematicx runner stop [--dir <folder>]
+```
+
+The first Ctrl-C (SIGINT) or SIGTERM drains the runner: it announces itself draining, so the engine gives it no new
+run, and the tickets waiting for a place stay waiting. The running agents finish, and the runner goes on taking the
+turns and actions of the runs that hold its places, until no run holds one and their folders are cleaned up. Then it
+exits 0. Stopped before the engine answered its first announcement, it announces itself draining, giving that up to 5 s:
+when the engine takes it, the runner drains as above, as the engine may have taken the first announcement too, and
+otherwise it exits without taking a job. The engine ignores the first announcement when it arrives after the draining
+one, so the runner stays draining there until it starts again.
+
+A second Ctrl-C during the drain stops the running agents at once, as a run's stop does: each agent's program and its
+children are killed with their process group, the turns' ends are sent to the engine, and the runner exits. A further
+SIGTERM, such as a second `runner stop`, is logged and leaves the drain going. Either
+way every run's temporary folder is cleaned as after any turn, and no process the runner started is left.
+
+`runner stop` does the first Ctrl-C for a runner in another terminal: it reads the pid from the folder's
+`.runner.lock`, sends it SIGTERM, and waits until the runner has let go of the lock, printing that it stopped. `--dir`
+is found as for `runner start`. With no runner on the folder it exits 1 saying so.
+
+## Not yet
+
+Fetching with the runner's own key and making a clone from nothing through the gateway follow later.

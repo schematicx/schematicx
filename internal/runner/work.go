@@ -23,6 +23,9 @@ type Work struct {
 	Home string
 	// Clones are the repos, in the config's order.
 	Clones []Clone
+	// Origin, when set, is the address a repo not in Clones is reached at with git, as <Origin>/git/<owner>/<repo>.git,
+	// its clone's origin; unset, only Clones' repos are served.
+	Origin string
 	// ClaudeCommand is the claude program; empty means claude on PATH.
 	ClaudeCommand string
 	// CodexCommand is the codex program; empty means codex on PATH.
@@ -80,7 +83,7 @@ func (w *Work) folders() *Folders {
 		limit = DefaultWorktreeRemoveLimit
 	}
 	return &Folders{
-		Home: w.Home, Clones: w.Clones, WorktreeRemoveLimit: limit, Logger: w.Logger,
+		Home: w.Home, Clones: w.Clones, Origin: w.Origin, WorktreeRemoveLimit: limit, Logger: w.Logger,
 		RemoveTree: w.RemoveTree, Fetch: w.Fetch, DefaultBranch: w.DefaultBranch,
 		Authorization: w.Authorization, HiddenEnvs: w.hiddenEnvs(),
 	}

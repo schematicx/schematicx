@@ -15,6 +15,10 @@ import (
 // runnerPlaces is what one runner announced and how many of its places runs hold.
 type runnerPlaces struct {
 	offered, held int
+	// draining is that the runner takes no new run's place, while the runs holding its places keep them.
+	draining bool
+	// session is the runner's session that sent its last announcement taken.
+	session string
 	// unavailable is, by provider, why the runner cannot start that provider's program.
 	unavailable map[string]string
 }
@@ -26,8 +30,11 @@ type heldPlace struct {
 
 // Announce records that the runner holder takes runs' turns as jobs, at most a.Places runs at once, and cannot start
 // the programs of a.Unavailable's providers, and wakes the engine so waiting work can start on it. A later
-// announcement of holder replaces the earlier one; runs already holding more places keep them until they end. Places
-// below 1 are refused.
+// announcement of holder replaces the earlier one; runs already holding more places keep them until they end. While
+// a.Draining, holder takes no new run's place, also for a work item whose folders it has, which then waits; the runs
+// holding its places keep them, and their turns' jobs and actions still go to it. Once a.Session announced itself
+// draining, its announcements without draining are ignored: they were sent earlier and reached the engine late, and
+// only a new session ends the drain. Places below 1 are refused.
 func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcement) error {
 	if a.Places < 1 {
 		return fmt.Errorf("announce runner %s: %d places, want at least 1", holder, a.Places)
@@ -41,24 +48,63 @@ func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcemen
 		p = &runnerPlaces{}
 		r.runners[holder] = p
 	}
+	if p.draining && !a.Draining && a.Session != "" && a.Session == p.session {
+		r.mu.Unlock()
+		return nil
+	}
+	p.session = a.Session
 	p.offered = a.Places
 	p.unavailable = a.Unavailable
+	p.draining = a.Draining
 	r.mu.Unlock()
 	r.actions.notify()
 	r.Wake()
 	return nil
 }
 
-// placeFree reports whether some runner has a place no run holds.
+// HeldPlaces answers how many runs hold a place on the runner holder, counting as one each clean-up of a run's folders
+// going there, so that a draining runner does not stop before the folders of its last runs are cleaned up; 0 for a
+// holder that never announced itself.
+func (r *Engine) HeldPlaces(_ context.Context, holder string) (int, error) {
+	// r.mu is held through the clean-ups' read: a run's end marks its clean-ups going before it frees its place under
+	// r.mu, so the count sees one or the other, never neither.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	refs := r.cleanups.goingRefs()
+	if r.afterHeldCleanupsRead != nil {
+		r.afterHeldCleanupsRead()
+	}
+	p := r.runners[holder]
+	if p == nil {
+		return 0, nil
+	}
+	held := p.held
+	for _, ref := range refs {
+		if r.refHolders[ref] == holder {
+			held++
+		}
+	}
+	return held, nil
+}
+
+// placeFree reports whether some runner has a place a new run can take.
 func (r *Engine) placeFree() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, p := range r.runners {
-		if p.held < p.offered {
+		if p.free() > 0 {
 			return true
 		}
 	}
 	return false
+}
+
+// free is how many places a new run can take on the runner: none while it drains.
+func (p *runnerPlaces) free() int {
+	if p.draining {
+		return 0
+	}
+	return max(p.offered-p.held, 0)
 }
 
 // someProviderUnrunnable reports whether some provider's program is announced unavailable by every announced runner.
@@ -93,7 +139,7 @@ func (r *Engine) placeFreeFor(ref, provider string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if p := r.runners[r.refHolders[ref]]; p != nil && p.canRun(provider) {
-		return p.held < p.offered
+		return p.free() > 0
 	}
 	capable := false
 	for _, p := range r.runners {
@@ -101,7 +147,7 @@ func (r *Engine) placeFreeFor(ref, provider string) bool {
 			continue
 		}
 		capable = true
-		if p.held < p.offered {
+		if p.free() > 0 {
 			return true
 		}
 	}
@@ -114,41 +160,85 @@ func (p *runnerPlaces) canRun(provider string) bool {
 	return !ok
 }
 
-// takePlace gives run runID of the work item ref, at a station running on provider, a place on the announced runner
-// that has ref's folders when it can start provider's program, or else on the runner that can with the most free
-// places, the first by name among equal ones, and returns the function that frees it. Its turns' jobs go to that
-// runner only, and so do ref's actions from now on. When no announced runner can start provider's program the run
-// holds no place and its jobs go to none.
-func (r *Engine) takePlace(runID int64, ref, provider string) (release func()) {
-	defer r.actions.notify()
+// placeReservation is a place on a runner kept for a run from before its admission until takePlace gives it the place
+// or cancel frees it, so a runner that begins draining meanwhile counts it held and does not stop under it.
+type placeReservation struct {
+	holder string
+	// runner is nil when no announced runner can start the run's provider's program.
+	runner *runnerPlaces
+	done   bool
+}
+
+// reservePlace keeps a place for a run of the work item ref at a station running on provider where placeFreeFor finds
+// one: on the runner that has ref's folders when it can start provider's program, else on the one that can with the
+// most free places, the first by name among equal ones. When runners are announced and none can start provider's
+// program it answers a reservation of no runner, as the run then starts and fails with why. It answers false when no
+// place is free.
+func (r *Engine) reservePlace(ref, provider string) (*placeReservation, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.working++
-	r.started++
 	holder := r.refHolders[ref]
 	best := r.runners[holder]
 	if best == nil || !best.canRun(provider) {
 		holder, best = "", nil
+		capable := false
 		for name, p := range r.runners {
 			if !p.canRun(provider) {
+				continue
+			}
+			capable = true
+			if p.free() == 0 {
 				continue
 			}
 			if best == nil {
 				holder, best = name, p
 				continue
 			}
-			if c := cmp.Compare(p.offered-p.held, best.offered-best.held); c > 0 || (c == 0 && name < holder) {
+			if c := cmp.Compare(p.free(), best.free()); c > 0 || (c == 0 && name < holder) {
 				holder, best = name, p
 			}
 		}
+		if best == nil {
+			if !capable && len(r.runners) > 0 {
+				return &placeReservation{}, true
+			}
+			return nil, false
+		}
 	}
-	place := &heldPlace{holder: holder}
+	if best.free() == 0 {
+		return nil, false
+	}
+	best.held++
+	return &placeReservation{holder: holder, runner: best}, true
+}
+
+// cancelReservation frees the place res reserved unless takePlace took it.
+func (r *Engine) cancelReservation(res *placeReservation) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !res.done && res.runner != nil {
+		res.runner.held--
+	}
+	res.done = true
+}
+
+// takePlace gives run runID of the work item ref the place res reserved and returns the function that frees it. Its
+// turns' jobs go to that runner only, and so do ref's actions from now on. A reservation of no runner holds no place,
+// and the run's jobs go to none.
+func (r *Engine) takePlace(runID int64, ref string, res *placeReservation) (release func()) {
+	defer r.actions.notify()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.working++
+	r.started++
+	res.done = true
+	best := res.runner
+	place := &heldPlace{holder: res.holder}
 	if best != nil {
-		best.held++
 		if r.refHolders == nil {
 			r.refHolders = map[string]string{}
 		}
-		r.refHolders[ref] = holder
+		r.refHolders[ref] = res.holder
 	}
 	if r.placesHeld == nil {
 		r.placesHeld = map[int64]*heldPlace{}

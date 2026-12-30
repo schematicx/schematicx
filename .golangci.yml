@@ -160,6 +160,10 @@ linters:
             - io$
             - net/http$
             - crypto/rand$
+            # The relay serves the agents' MCP and git on a local address and forwards them to the engine's.
+            - net$
+            - net/url$
+            - net/http/httputil$
         runner-tests:
           files:
             - "**/internal/runner/*_test.go"
