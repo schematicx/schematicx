@@ -4,7 +4,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
@@ -57,25 +61,65 @@ func (r *Engine) placeFree() bool {
 	return false
 }
 
-// placeFreeFor reports whether a run of the work item ref can take a place: on the announced runner that has ref's
-// folders when there is one, which holds its checkouts, else on any runner.
-func (r *Engine) placeFreeFor(ref string) bool {
+// someProviderUnrunnable reports whether some provider's program is announced unavailable by every announced runner.
+func (r *Engine) someProviderUnrunnable() bool {
 	r.mu.Lock()
-	if holder, ok := r.refHolders[ref]; ok {
-		if p := r.runners[holder]; p != nil {
-			defer r.mu.Unlock()
-			return p.held < p.offered
+	defer r.mu.Unlock()
+	for _, p := range r.runners {
+		for provider := range p.unavailable {
+			if r.noRunnerCanRun(provider) {
+				return true
+			}
 		}
 	}
-	r.mu.Unlock()
-	return r.placeFree()
+	return false
 }
 
-// takePlace gives run runID of the work item ref a place on the announced runner that has ref's folders, or else on
-// the runner with the most free places, the first by name among equal ones, and returns the function that frees it.
-// Its turns' jobs go to that runner only, and so do ref's actions from now on. Without any runner announced the run
+// noRunnerCanRun reports whether every announced runner announced provider's program unavailable; r.mu is held.
+func (r *Engine) noRunnerCanRun(provider string) bool {
+	for _, p := range r.runners {
+		if p.canRun(provider) {
+			return false
+		}
+	}
+	return true
+}
+
+// placeFreeFor reports whether a run of the work item ref at a station running on provider can take a place: on the
+// announced runner that has ref's folders when there is one and it can start provider's program, as it holds ref's
+// checkouts, else on any runner that can. When runners are announced and none can start provider's program, it
+// reports true too: the run then starts and fails with why, rather than waiting for a runner that may never come.
+func (r *Engine) placeFreeFor(ref, provider string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.runners[r.refHolders[ref]]; p != nil && p.canRun(provider) {
+		return p.held < p.offered
+	}
+	capable := false
+	for _, p := range r.runners {
+		if !p.canRun(provider) {
+			continue
+		}
+		capable = true
+		if p.held < p.offered {
+			return true
+		}
+	}
+	return !capable && len(r.runners) > 0
+}
+
+// canRun reports whether the runner did not announce provider's program unavailable.
+func (p *runnerPlaces) canRun(provider string) bool {
+	_, ok := p.unavailable[provider]
+	return !ok
+}
+
+// takePlace gives run runID of the work item ref, at a station running on provider, a place on the announced runner
+// that has ref's folders when it can start provider's program, or else on the runner that can with the most free
+// places, the first by name among equal ones, and returns the function that frees it. Its turns' jobs go to that
+// runner only, and so do ref's actions from now on. When no announced runner can start provider's program the run
 // holds no place and its jobs go to none.
-func (r *Engine) takePlace(runID int64, ref string) (release func()) {
+func (r *Engine) takePlace(runID int64, ref, provider string) (release func()) {
 	defer r.actions.notify()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -83,9 +127,12 @@ func (r *Engine) takePlace(runID int64, ref string) (release func()) {
 	r.started++
 	holder := r.refHolders[ref]
 	best := r.runners[holder]
-	if best == nil {
-		holder = ""
+	if best == nil || !best.canRun(provider) {
+		holder, best = "", nil
 		for name, p := range r.runners {
+			if !p.canRun(provider) {
+				continue
+			}
 			if best == nil {
 				holder, best = name, p
 				continue
@@ -121,19 +168,62 @@ func (r *Engine) takePlace(runID int64, ref string) (release func()) {
 	}
 }
 
-// unavailable is why the runner where run runID holds its place cannot start provider's program, as it announced; ""
-// when it can or the run holds no runner's place.
+// cannotRun is why the announced runner holder cannot start provider's program, or "" when it can.
+func (r *Engine) cannotRun(holder, provider string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.runners[holder]
+	if p == nil || p.canRun(provider) {
+		return ""
+	}
+	return fmt.Sprintf("runner %s cannot run %s: %s", holder, providerTitle(provider), p.unavailable[provider])
+}
+
+// unavailable is why run runID cannot start provider's program: when it holds no runner's place while runners are
+// announced, that no runner can, with each runner's reason; when its runner announced provider unavailable after the
+// run took its place, that runner's reason. "" when it can or no runner is announced.
 func (r *Engine) unavailable(runID int64, provider string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	place := r.placesHeld[runID]
-	if place == nil {
+	if place != nil {
+		if p := r.runners[place.holder]; p != nil {
+			return p.unavailable[provider]
+		}
+	}
+	if len(r.runners) == 0 {
 		return ""
 	}
-	if p := r.runners[place.holder]; p != nil {
-		return p.unavailable[provider]
+	names := slices.Sorted(maps.Keys(r.runners))
+	reasons := make([]string, 0, len(names))
+	for _, name := range names {
+		if reason := r.runners[name].unavailable[provider]; reason != "" {
+			reasons = append(reasons, name+": "+reason)
+		}
 	}
-	return ""
+	text := "no runner can run " + providerTitle(provider)
+	if len(reasons) > 0 {
+		text += "; " + strings.Join(reasons, "; ")
+	}
+	return text
+}
+
+// providerTitle is how messages name provider's CLI.
+func providerTitle(provider string) string {
+	switch provider {
+	case factory.ProviderClaude:
+		return "Claude"
+	case factory.ProviderCodex:
+		return "Codex"
+	}
+	return provider
+}
+
+// providerAt is the provider the station of the factory factoryKey runs on; Claude's for a station the definition no
+// longer has.
+func (r *Engine) providerAt(factoryKey, station string) string {
+	_, st, _ := r.findStation(factoryKey, station)
+	return st.RunsOn()
 }
 
 // runsOn returns the ids of the runs holding a place on the runner holder.

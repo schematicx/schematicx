@@ -14,13 +14,17 @@ A runner announces itself with `Engine.Announce`: its holder name and a `runner.
 at once, its places, and, by provider, why it cannot start that provider's program (`Unavailable`). `runner.Local`
 announces itself as it starts, before it takes a job, with what `Work.Unavailable` says of claude and codex then;
 `cmd/schematicx/start.go` gives it `max_working` places. A later announcement of the same holder replaces the earlier
-one, and every announcement wakes the engine. A run whose runner announced its station's provider unavailable fails with
-that reason before its folder is prepared or its turn is given out. A run
-starts only while some runner has a place no run holds; with no runner announced, waiting work starts nothing and stays
-waiting. A starting run of a work item whose folders an announced runner has, the runner where a run of it last took a
-place, waits for a free place on that runner, even when another has more, as only that one holds its checkouts. Any
-other starting run takes a place on the runner with the most free places, the first by name among equal ones. A run
-holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
+one, and every announcement wakes the engine. A run that some runner can run starts only while such a runner has a
+place no run holds; with no runner announced, waiting work starts nothing and stays waiting. A run takes a place only on a runner that did not announce its station's provider unavailable. A starting run
+of a work item whose folders such a runner has, the runner where a run of it last took a place, waits for a free place
+on that runner, even when another has more, as only that one holds its checkouts. Any other starting run takes a place
+on the runner that can run its provider with the most free places, the first by name among equal ones. When runners
+are announced but none can run the provider, the run starts and fails before its folder is prepared or its turn is
+given out, without taking a place, so also while every place is busy, with a reason such as
+`no runner can run Codex; remote-1: cannot start codex: not found`, followed by each runner's own reason. A run whose runner announces its provider unavailable again after the run took its place fails
+the same way with that runner's reason. A turn's job waiting when its runner announces the job's provider unavailable
+is not given to it: `Engine.TakeJob` ends the job instead, and the run fails with `runner <holder> cannot run Codex: …`.
+A run holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
 goes to that runner only: `Engine.TakeJob` gives a holder only the jobs of runs holding its places. The places live in
 the engine's memory, so after a restart each runner announces itself again.
 
@@ -58,8 +62,24 @@ entries as the run's entries, published as they are, the session once, and its n
 report also ends the job, and the waiting turn goes on with its end. A report whose number was stored already is
 answered as confirmed and stores nothing, so one sent twice is stored once. One that skips a number is refused with the
 number the job waits for, and the runner sends again from there. A new report from a runner that is not the job's
-holder, or on a job that has ended, is refused with `factory.ErrJobRefused` and stores nothing. A failing store fails
-the report and the run, and the runner stops the turn.
+holder, or on a job that has ended, is refused with `factory.ErrJobRefused` and stores nothing, and so is a report whose
+outputs cannot be read. A failing store fails the report and the run: the runner logs the failure and sends the report again, and stops the
+turn once the engine refuses it as one of an ended job.
+
+A refusal is for good; a failure on the way, such as a dropped connection, is not, and `runner.Client` sends the call
+again until it is answered. When the engine refuses a report of the job's own holder for good while the job is going,
+it ends the job and the run fails at once with the refusal as its reason, `runner <holder>'s report was refused: …`,
+rather than when the lease lapses; a refusal of another runner's report leaves the run alone. `runner.Local` stops the
+turn, and with it the extensions, on a refusal for good: `factory.ErrJobRefused` from Jobs, or its own giving up after
+three refusals in a row or an expected number it cannot send from, which answers `factory.ErrJobRefused` too. A report
+the runner API refuses as a call, as one over its body limit, never reaches the engine: `runner.Local` then sends the
+turn's end failing with that refusal under the refused report's number, so the run fails at once with it.
+
+Reports and actions' answers are not cancelled with the runner's context, so the turns' last reports are still sent at
+shutdown. Once that context has ended, a turn's reports together get `ShutdownReportLimit` (5 s by default), and each
+answer gets it too, so one that cannot be delivered does not hold up the shutdown: when the reports run out of it, the
+runner logs it and still tries the last report with the turn's end, within a limit of its own, and logs that too when
+it cannot be sent. A turn thus holds up the shutdown for at most twice the limit.
 
 A turn whose job no runner took when the turn is stopped ends the job untaken and starts no agent. `Engine.Recover`
 ends every job left by an earlier process, taken or not, before any runner can take one: no turn waits on it any more.

@@ -183,7 +183,8 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 		log.Warn("a clean-up was not carried out and stays due", "err", err)
 		return
 	}
-	defer release()
+	var held heldActions
+	defer held.release(release)
 	superseded := false
 	if checkSuperseded {
 		if superseded, err = r.Store.CleanupSuperseded(storeCtx, c.ID); err != nil {
@@ -197,14 +198,14 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 		failure = "put off while runs are running, as it would remove their temporary folders"
 	case superseded:
 		if c.ClaimBranch {
-			failure = r.claimBranch(ctx, c.RunID, c.WorkItem)
+			failure = r.claimBranch(ctx, &held, c.RunID, c.WorkItem)
 		}
 	default:
 		if c.ClaimBranch {
-			failure = r.claimBranch(ctx, c.RunID, c.WorkItem)
+			failure = r.claimBranch(ctx, &held, c.RunID, c.WorkItem)
 		}
 		if failure == "" {
-			failure = r.askFailure(ctx, c.WorkItem, c.RunID, cleanupRequest(c))
+			failure = r.askFailure(ctx, &held, c.WorkItem, c.RunID, cleanupRequest(c))
 		}
 	}
 	if failure != "" {
@@ -222,8 +223,10 @@ func (r *Engine) carryOutCleanup(ctx context.Context, c factory.Cleanup, checkSu
 
 // askFailure asks req of the runner of ref for run runID, as askInQueue does, and answers why it failed or was not
 // answered, "" when it was carried out.
-func (r *Engine) askFailure(ctx context.Context, ref string, runID int64, req runner.ActionRequest) string {
-	answer, answered, err := r.askInQueue(ctx, ref, runID, req)
+func (r *Engine) askFailure(ctx context.Context, held *heldActions, ref string, runID int64,
+	req runner.ActionRequest,
+) string {
+	answer, answered, err := r.askInQueue(ctx, held, ref, runID, req)
 	switch {
 	case err != nil:
 		return err.Error()
@@ -236,8 +239,8 @@ func (r *Engine) askFailure(ctx context.Context, ref string, runID int64, req ru
 // claimBranch records the work item ref's branch as made by run runID when ref's leftover worktree has a branch with
 // ref's prefix checked out: a run stopped between making the branch and recording it would otherwise leave every
 // retry refusing it. It answers why the worktree could not be read, "" when it was.
-func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) string {
-	answer, answered, err := r.askInQueue(ctx, ref, runID, runner.ActionRequest{
+func (r *Engine) claimBranch(ctx context.Context, held *heldActions, runID int64, ref string) string {
+	answer, answered, err := r.askInQueue(ctx, held, ref, runID, runner.ActionRequest{
 		Kind: runner.ActionOnBranchWithPrefix, Ref: ref, Prefix: factory.BranchPrefix(ref),
 	})
 	switch {
@@ -257,16 +260,36 @@ func (r *Engine) claimBranch(ctx context.Context, runID int64, ref string) strin
 	return ""
 }
 
-// askInQueue is ask for a caller holding ref's queue, which it returns only once a runner that took req is done with
-// it: answered, or its deadline passed.
-func (r *Engine) askInQueue(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (
-	runner.ActionAnswer, bool, error,
-) {
+// askInQueue is ask for a caller holding ref's queue, which it gives up through held only once a runner that took req
+// is done with it: answered, or its deadline passed.
+func (r *Engine) askInQueue(ctx context.Context, held *heldActions, ref string, runID int64,
+	req runner.ActionRequest,
+) (runner.ActionAnswer, bool, error) {
 	answer, answered, running, err := r.ask(ctx, ref, runID, req)
 	if running != nil {
-		<-running
+		held.running = append(held.running, running)
 	}
 	return answer, answered, err
+}
+
+// heldActions are the actions a runner took that ask stopped waiting for as its ctx ended, which may still be at work.
+type heldActions struct {
+	running []<-chan struct{}
+}
+
+// release calls unlock, for a queue, once every held action is done, without waiting for them: an engine shutting down
+// never waits for an answer no runner may send, and its clean-up stays stored for the next start.
+func (h *heldActions) release(unlock func()) {
+	if len(h.running) == 0 {
+		unlock()
+		return
+	}
+	go func() {
+		for _, running := range h.running {
+			<-running
+		}
+		unlock()
+	}()
 }
 
 func cleanupRequest(c factory.Cleanup) runner.ActionRequest {

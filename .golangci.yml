@@ -141,6 +141,11 @@ linters:
             - github.com/schematicx/schematicx/internal/agentcli$
             - github.com/schematicx/schematicx/internal/usage$
             - encoding/json$
+            # Client reaches the engine over the runner protocol's HTTP endpoints, naming each take with a random id.
+            - bytes$
+            - io$
+            - net/http$
+            - crypto/rand$
         runner-tests:
           files:
             - "**/internal/runner/*_test.go"
@@ -169,6 +174,10 @@ linters:
             - testing$
             - github.com/google/go-cmp/cmp$
             - github.com/schematicx/schematicx/internal/runner$
+            - io$
+            - net/http$
+            - net/http/httptest$
+            - sync/atomic$
         # internal/mcpclient will run in the gateway, a separate program, so it uses no package of this repo but
         # internal/process. Its tests import the package itself.
         mcpclient:

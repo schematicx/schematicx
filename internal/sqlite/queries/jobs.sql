@@ -17,6 +17,9 @@ SELECT id, run_id, kind, work_item, request, answer, deadline, holder, lease_unt
 UPDATE jobs SET last_report = sqlc.arg(number)
 WHERE id = sqlc.arg(id) AND last_report = sqlc.arg(number) - 1 AND ended = 0;
 
+-- name: UntakeJob :exec
+UPDATE jobs SET holder = '', lease_until = '' WHERE id = sqlc.arg(id) AND holder = sqlc.arg(holder) AND ended = 0;
+
 -- name: EndJob :exec
 UPDATE jobs SET ended = 1 WHERE id = sqlc.arg(id);
 
