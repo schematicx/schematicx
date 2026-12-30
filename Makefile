@@ -43,6 +43,6 @@ check-web: check-web-unit check-web-e2e
 # Both fail without Chromium. In check this runs after cache-check, so the compare's vite server does not count
 # against that check.
 check-design: pixel-diff-warm
-	cd web/pixel-diff && node check-design.mjs && node check-a11y.mjs
+	cd web/pixel-diff && node check-design.mjs && node check-a11y.mjs && node check-demo-file.mjs
 
 .PHONY: check check-go check-web check-web-unit check-web-e2e check-design paths web-build pixel-diff-warm web-lint

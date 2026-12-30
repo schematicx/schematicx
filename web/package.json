@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build:demo": "tsc -p tsconfig.json --noEmit && vite build --config vite.demo.config.ts",
     "test": "tsc -p tsconfig.json --noEmit && vitest run",
-    "lint": "oxlint --type-aware --tsconfig tsconfig.json src vite.config.ts pixel-diff explore e2e && knip",
+    "lint": "oxlint --type-aware --tsconfig tsconfig.json src vite.config.ts vite.demo.config.ts pixel-diff explore e2e && knip",
     "coverage": "tsc -p tsconfig.json --noEmit && vitest run --coverage && node scripts/check-coverage-report.mjs"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
     "oxlint-tsgolint": "^7.1.2000",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
+    "vite-plugin-singlefile": "2.3.4",
     "vitest": "^5.0.5"
   }
 }

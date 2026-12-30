@@ -24,9 +24,10 @@ node check-design.mjs [--out <dir>] [--workers <n>]
 
 compares every state in dark and light and fails when a state's mismatch is above its limit: `MAX_MISMATCH`, or its
 entry in `KNOWN_DRIFT` with the reason it differs. `node compare.mjs --reference ../../design/refs/app.html --only
-<state>` compares a few states while you work. `make check-design` runs `check-design.mjs` and then `check-a11y.mjs` (in `make check`, after `make check-web-unit` and before `web/e2e`);
-both need the same Chromium for playwright-core (`npx playwright-core install --with-deps chromium`), and both fail
-without it unless `PIXEL_DIFF_ALLOW_SKIP=1`, which skips both loudly.
+<state>` compares a few states while you work. `make check-design` runs `check-design.mjs`, then `check-a11y.mjs`,
+then `check-demo-file.mjs` (in `make check`, after `make check-web-unit` and before `web/e2e`); all three need the same
+Chromium for playwright-core (`npx playwright-core install --with-deps chromium`), and all three fail without it unless
+`PIXEL_DIFF_ALLOW_SKIP=1`, which skips them loudly.
 
 The compare runs its states on several pairs of pages of one browser at once: `--workers <n>`, on `compare.mjs` or
 passed through by `check-design.mjs`, sets how many, and by default it follows the machine's cores
@@ -56,3 +57,18 @@ A node that is right as it is goes in `A11Y_EXCLUSIONS` in `check-a11y.mjs` as `
 `target` is the node's axe target selector as the FAIL line prints it, matched exactly, `states` limits the entry to
 those states, and `reason` is one line on why the node is fine. Every entry needs a target and a reason, so a whole
 rule can never be turned off; an entry without them, or naming a state the set lacks, stops the check with exit 2.
+
+## The demo file check
+
+```
+node check-demo-file.mjs [--file <path>] [--only <state,...>] [--workers <n>]
+```
+
+runs `npm run build:demo` in `web/`, which builds the demo page (`web/fixtures.html`) through `web/vite.demo.config.ts`
+into one self-contained `web/dist-demo/fixtures.html`, with its scripts, styles and fonts inlined, and fails when
+anything else lands beside it. `--file` checks a file already built instead. It then opens the file over `file://` in
+every state, in dark and light, and plays the state's steps. Every request whose URL is not `file:` or `data:` is
+blocked, and a state fails with `FAIL <theme> <state> <reason>` on such a request, on a page error or on a step that
+cannot be played, so the page stays something you can open from disk without a server or a network and send to
+somebody. Without a Chromium it fails, unless `PIXEL_DIFF_ALLOW_SKIP=1` lets it skip loudly. `--workers <n>` works as
+for the accessibility check, and the FAIL lines keep the order of one worker.
