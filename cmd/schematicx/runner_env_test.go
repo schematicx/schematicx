@@ -25,7 +25,7 @@ func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEngi
 			name:   "an engine without a port next to paths holding its name",
 			engine: "http://engine",
 			environ: []string{
-				"HOME=/home/engine", "PATH=/opt/engine/bin:/usr/bin", "NO_PROXY=engine.local,127.0.0.1",
+				"HOME=/srv/engine", "PATH=/opt/engine/bin:/usr/bin", "NO_PROXY=engine.local,127.0.0.1",
 				"ENGINE_URL=http://engine/api", "ENGINE_TOO=https://ENGINE",
 			},
 			want: []string{"ENGINE_URL", "ENGINE_TOO"},

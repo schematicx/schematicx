@@ -249,7 +249,7 @@ func runnerDir(dir string) (string, error) {
 
 // hiddenFromAgents are the names of environ's variables whose value holds key or names engine's address, which no
 // agent's program, git or hook gets. The address is named by engine's host after "//", or, with a port, standing alone,
-// so that a path or a list holding the host's name as a word, such as HOME=/home/engine, is kept.
+// so that a path or a list holding the host's name as a word, such as HOME=/srv/engine, is kept.
 func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
 	var names []string
 	for _, kv := range environ {
