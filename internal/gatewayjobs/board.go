@@ -5,6 +5,7 @@ package gatewayjobs
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -81,7 +82,9 @@ type Board struct {
 	changed chan struct{}
 	// foundNone, when a test made it, is closed and cleared once a take finds no job to hand out and waits for changed.
 	foundNone chan struct{}
-	closed    bool
+	// wantedWaits, when a test made it, is closed and cleared once a wanted call finds its job wanted and waits.
+	wantedWaits chan struct{}
+	closed      bool
 	// grantedAt, endedAt and endedAllAt are the ids of each run's last grant and end and of the last end of every run, so
 	// a run is ended when an end came after its last grant. grantTakenAt is each run's last grant taken, which a grant
 	// withdrawn later falls back to.
@@ -275,6 +278,9 @@ func (b *Board) giveUp(j *job) bool {
 	defer b.mu.Unlock()
 	if j.taken {
 		j.abandoned = true
+		if !b.closed {
+			b.wake()
+		}
 		return true
 	}
 	if _, ok := b.live[j.ID]; !ok {
@@ -355,6 +361,30 @@ func (b *Board) retake(id int64) (Job, bool) {
 		j.TimeoutMS = 1
 	}
 	return j.Job, true
+}
+
+// wanted waits until job id's caller no longer waits for it, or it leaves the board, and reports false then, or true
+// when ctx ends first.
+func (b *Board) wanted(ctx context.Context, id int64) bool {
+	for {
+		b.mu.Lock()
+		j, ok := b.live[id]
+		still := ok && !j.abandoned && !b.closed
+		changed := b.changed
+		if still && b.wantedWaits != nil {
+			close(b.wantedWaits)
+			b.wantedWaits = nil
+		}
+		b.mu.Unlock()
+		if !still {
+			return false
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return true
+		}
+	}
 }
 
 // timeLeft is the milliseconds until deadline, at least 1, or 0 for a zero deadline.

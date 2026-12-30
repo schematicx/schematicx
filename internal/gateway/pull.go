@@ -18,6 +18,8 @@ import (
 type JobTaker interface {
 	// Take waits for the next job, reporting false once ctx ends.
 	Take(ctx context.Context) (gatewayjobs.Job, bool, error)
+	// Wanted waits a while for job id's caller to stop waiting for it, reporting false once it has.
+	Wanted(ctx context.Context, id int64) (bool, error)
 	// Answer hands in the answer of job id, reporting false when the engine needed it no more.
 	Answer(ctx context.Context, id int64, answer gatewayjobs.Answer) (bool, error)
 }
@@ -30,10 +32,11 @@ const answerTimeout = 10 * time.Second
 const jobTimeLimit = 10 * time.Minute
 
 // Pull takes jobs from taker one after another until ctx ends, carrying out each in its own goroutine for the caller
-// whose key it carries, within the time its caller still waits, and hands in what it answered. A job id it has started
-// is not carried out again, also when a take gives it again: its kept answer is sent instead, until the board has
-// stored one, after which no take gives the job. A job started runs to its end after ctx ends, and Pull returns once
-// every answer is handed in. Its error is a take taker refused.
+// whose key it carries, within the time its caller still waits, and hands in what it answered. A job is ended early once
+// its caller stops waiting for it, or ctx ends, so that a stopped run's end, which waits for its jobs, does not wait for
+// a GitHub or origin that is slow to answer. A job id it has started is not carried out again, also when a take gives
+// it again: its kept answer is sent instead, until the board has stored one, after which no take gives the job. Pull
+// returns once every answer is handed in. Its error is a take taker refused.
 func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 	started := &startedJobs{byID: map[int64]*startedJob{}}
 	var wg sync.WaitGroup
@@ -60,9 +63,15 @@ func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJ
 		if job.TimeoutMS > 0 {
 			limit = min(limit, time.Duration(job.TimeoutMS)*time.Millisecond)
 		}
-		jobCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		jobCtx, cancel := context.WithTimeout(ctx, limit)
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			s.endWhenUnwanted(jobCtx, taker, job, cancel)
+		}()
 		sj.answer = s.serveJob(jobCtx, job)
 		cancel()
+		<-watched
 		close(sj.done)
 	} else {
 		<-sj.done
@@ -80,6 +89,24 @@ func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJ
 	}
 	// The board gives no job again once it holds an answer to it.
 	started.forget(job.ID)
+}
+
+// endWhenUnwanted calls end once the board says that job's caller no longer waits for it, asking again until ctx ends.
+func (s *Server) endWhenUnwanted(ctx context.Context, taker JobTaker, job gatewayjobs.Job, end context.CancelFunc) {
+	for ctx.Err() == nil {
+		wanted, err := taker.Wanted(ctx, job.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				s.logger.Warn("ask whether a gateway job is still wanted; carrying it out to its end", "job", job.ID,
+					"method", job.Method, "path", job.Path, "err", err)
+			}
+			return
+		}
+		if !wanted {
+			end()
+			return
+		}
+	}
 }
 
 // handIn hands in answer as the answer of job id, trying again while ctx lasts and for answerTimeout once it has

@@ -28,3 +28,13 @@ func FoundNone(b *Board) <-chan struct{} {
 	}
 	return b.foundNone
 }
+
+// WantedWaits is closed once a wanted call next finds its job on b still wanted, and so waits for a change.
+func WantedWaits(b *Board) <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.wantedWaits == nil {
+		b.wantedWaits = make(chan struct{})
+	}
+	return b.wantedWaits
+}

@@ -264,9 +264,12 @@ job in its name only once the grants and renewals before it are answered, and it
 it are answered; once its end is on the board, a job in its name is refused there as not granted. Jobs of different
 runs, and the engine's own, never wait for each other. The gateway carries a job out within the time its caller still
 waits, and within 10 minutes when it waits without a limit, so a GitHub or origin that stops answering holds no run's
-end; it hands the answer in until the board takes it, and when the board refuses an answer, it hands in that the job's
-outcome is unknown instead. A taken job whose caller gave up leaves the board once the gateway asks for it again, as
-it then never read the take's answer. A grant whose answer did not come is ended again on each pass, as a failed end
+end. While it carries a job out, it asks the board (`POST jobs/{id}/wanted`, held open) whether the job's caller still
+waits, and ends the job as soon as it no longer does, as when a run is stopped during a push, and also when the gateway
+stops taking jobs, so a stopped run's end does not wait for a slow GitHub or origin. It hands the answer in until the
+board takes it, and when the board refuses an answer, it hands in that the job's outcome is unknown instead. A taken job
+whose caller gave up stays on the board, holding the run's end, until the gateway answers it: a take sent again gives
+it again with 1 ms left. A grant whose answer did not come is ended again on each pass, as a failed end
 is. The engine grants a run when it starts, before its first turn, naming the work
 item's repo, branch and PR, the station's tools, its `posts_as` identity and the end of its time limit, and ends the
 grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or

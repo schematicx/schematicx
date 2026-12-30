@@ -280,6 +280,76 @@ func TestPull_EndsAJobAtGitHubOnceItsCallerStopsWaiting(t *testing.T) {
 	}
 }
 
+// stalling is a GitHub that never answers, closing arrived once a request comes and ended once its context ends.
+func stalling(t *testing.T) (gh *httptest.Server, arrived, ended <-chan struct{}) {
+	t.Helper()
+	came, gone := make(chan struct{}), make(chan struct{})
+	var cameOnce, goneOnce sync.Once
+	gh = httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The server notices a client gone only once the request's body is read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		cameOnce.Do(func() { close(came) })
+		<-r.Context().Done()
+		goneOnce.Do(func() { close(gone) })
+	}))
+	t.Cleanup(gh.Close)
+	return gh, came, gone
+}
+
+func TestPull_EndsAJobAtGitHubOnceItsCallerWithoutATimeLimitStopsWaiting(t *testing.T) {
+	// Given a gateway pulling jobs in front of a GitHub that never answers, holding a comment the engine sent with no
+	// time limit
+	standin, arrived, ended := stalling(t)
+	gw := newPullServer(t, standin)
+	client, served, _ := jobBoard(t, gw)
+	pull(t, gw, takerAt(served, served.URL))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sent := make(chan error, 1)
+	go func() { sent <- client.CreateComment(ctx, "acme/widgets", 6, "slow") }()
+	<-arrived
+
+	// When the engine stops waiting for it
+	cancel()
+	<-sent
+
+	// Then GitHub's request is ended too
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("GitHub's request was still open 5s after its caller stopped waiting")
+	}
+}
+
+func TestPull_EndsTheJobsItStartedWhenItStops(t *testing.T) {
+	// Given a gateway pulling jobs in front of a GitHub that never answers, holding a comment the engine waits for
+	standin, arrived, ended := stalling(t)
+	gw := newPullServer(t, standin)
+	client, served, _ := jobBoard(t, gw)
+	stop := pull(t, gw, takerAt(served, served.URL))
+	go func() { _ = client.CreateComment(t.Context(), "acme/widgets", 6, "slow") }()
+	<-arrived
+
+	// When the gateway stops pulling
+	stopped := make(chan struct{})
+	go func() {
+		stop()
+		close(stopped)
+	}()
+
+	// Then GitHub's request is ended, and Pull returns
+	for _, c := range []struct {
+		name string
+		done <-chan struct{}
+	}{{"GitHub's request", ended}, {"Pull", stopped}} {
+		select {
+		case <-c.done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s had not ended 5s after the gateway stopped pulling", c.name)
+		}
+	}
+}
+
 func TestClient_AnswersAWriteTheGatewayTookAndDidNotAnswerAsAnUnknownOutcome(t *testing.T) {
 	// Given a gateway that takes the engine's jobs and answers none
 	standin, _ := comments(t, nil, nil)
@@ -353,6 +423,11 @@ func (g *givingOne) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	}
 	<-ctx.Done()
 	return gatewayjobs.Job{}, false, nil
+}
+
+func (g *givingOne) Wanted(ctx context.Context, _ int64) (bool, error) {
+	<-ctx.Done()
+	return true, ctx.Err()
 }
 
 func (g *givingOne) Answer(_ context.Context, _ int64, a gatewayjobs.Answer) (bool, error) {

@@ -93,6 +93,17 @@ func (t *Taker) Answer(ctx context.Context, id int64, answer Answer) (bool, erro
 	return receipt.Stored, nil
 }
 
+// Wanted waits up to the board's hold for job id's caller to stop waiting for it, and reports false once it has or the
+// board no longer holds the job, true when the hold ended first.
+func (t *Taker) Wanted(ctx context.Context, id int64) (bool, error) {
+	var receipt WantedReceipt
+	path := "jobs/" + strconv.FormatInt(id, 10) + "/wanted"
+	if _, err := t.call(ctx, path, struct{}{}, &receipt, t.heldTimeout()); err != nil {
+		return false, fmt.Errorf("ask whether gateway job %d is wanted: %w", id, err)
+	}
+	return receipt.Wanted, nil
+}
+
 func (t *Taker) nextTake() TakeBody {
 	t.mu.Lock()
 	defer t.mu.Unlock()

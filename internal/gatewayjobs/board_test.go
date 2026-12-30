@@ -141,6 +141,43 @@ func TestBoard_GivesTheCallerTheAnswerTheGatewayHandsIn(t *testing.T) {
 	}
 }
 
+func TestTaker_HearsThatATakenJobIsNotWantedOnceItsCallerGivesUp(t *testing.T) {
+	// Given a request taken by the gateway, which asks, held for up to 10 s, whether its caller still waits
+	board, server := served(t, 10*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
+	answered := send(ctx, board, http.MethodPost, "/gateway/v1/repos/acme/widgets/git/push", `{}`)
+	taker := takerOf(server, server.URL)
+	j, _, err := taker.Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := gatewayjobs.WantedWaits(board)
+	type heard struct {
+		wanted bool
+		err    error
+	}
+	asked := make(chan heard, 1)
+	go func() {
+		wanted, err := taker.Wanted(t.Context(), j.ID)
+		asked <- heard{wanted, err}
+	}()
+	<-waits
+
+	// When the caller gives up
+	cancel()
+	<-answered
+
+	// Then the gateway hears at once that the job is not wanted
+	select {
+	case got := <-asked:
+		if got.wanted || got.err != nil {
+			t.Errorf("Wanted = %v, %v; want false, nil", got.wanted, got.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Wanted still held 5s after the caller gave up")
+	}
+}
+
 // losingFirstTake stands between the Taker and the board's server at target: it carries the first take with a job
 // to the board and breaks the connection instead of passing its answer on.
 func losingFirstTake(t *testing.T, target string) *httptest.Server {

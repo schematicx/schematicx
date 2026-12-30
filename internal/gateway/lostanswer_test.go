@@ -130,6 +130,10 @@ func (l losingTaker) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	return l.next.Take(ctx)
 }
 
+func (l losingTaker) Wanted(ctx context.Context, id int64) (bool, error) {
+	return l.next.Wanted(ctx, id)
+}
+
 func (l losingTaker) Answer(context.Context, int64, gatewayjobs.Answer) (bool, error) {
 	l.lost()
 	return false, errors.New("answer lost")

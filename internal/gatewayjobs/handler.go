@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-// ProtocolPath is the path under which the protocol's endpoints are served: POST take and POST jobs/{id}/answer.
+// ProtocolPath is the path under which the protocol's endpoints are served: POST take, POST jobs/{id}/wanted and POST
+// jobs/{id}/answer.
 const ProtocolPath = "/gateway-jobs/v1/"
 
 // DefaultHoldFor is how long Handler holds a take open waiting for a job, when its HoldFor is zero. It stays below
@@ -27,8 +28,8 @@ const maxTakeBody = 64 << 10
 
 // TakeBody is the body of POST take. Session names the Taker, a new one each time it starts, and Take numbers its
 // takes from 1, growing with each new take and the same each time one is sent again: a take that was given a job is
-// answered with that job again while its caller waits, and a take numbered below one seen of the same session, or of
-// a session that has ended, is a stale copy answered 410.
+// answered with that job again until the gateway answers it, with 1 ms left once its caller gave up, and a take
+// numbered below one seen of the same session, or of a session that has ended, is a stale copy answered 410.
 type TakeBody struct {
 	Session string `json:"session"`
 	Take    int64  `json:"take"`
@@ -43,6 +44,13 @@ type AnswerBody struct {
 // caller no longer waits, so the answer is not needed and the job must not be carried out again.
 type AnswerReceipt struct {
 	Stored bool `json:"stored"`
+}
+
+// WantedReceipt answers POST jobs/{id}/wanted, which is held until the job's caller no longer waits for it, or the job
+// is no longer on the board, or the hold ends: Wanted is false in the first two cases, so the gateway stops carrying the
+// job out and answers it.
+type WantedReceipt struct {
+	Wanted bool `json:"wanted"`
 }
 
 // ProtocolError is the body of every refusal: what was wrong.
@@ -66,6 +74,7 @@ type Handler struct {
 func NewHandler(board *Board, key string, logger *slog.Logger) *Handler {
 	h := &Handler{board: board, key: key, logger: logger, mux: http.NewServeMux(), takes: newTakeSequence()}
 	h.mux.HandleFunc("POST "+ProtocolPath+"take", h.take)
+	h.mux.HandleFunc("POST "+ProtocolPath+"jobs/{id}/wanted", h.wanted)
 	h.mux.HandleFunc("POST "+ProtocolPath+"jobs/{id}/answer", h.answer)
 	return h
 }
@@ -109,6 +118,18 @@ func (h *Handler) take(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// wanted holds for up to HoldFor, as take does, and answers whether the job's caller still waits for it.
+func (h *Handler) wanted(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		writeError(w, http.StatusBadRequest, "invalid job id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.holdFor())
+	defer cancel()
+	writeJSON(w, http.StatusOK, WantedReceipt{Wanted: h.board.wanted(ctx, id)})
 }
 
 func (h *Handler) answer(w http.ResponseWriter, r *http.Request) {

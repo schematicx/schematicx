@@ -130,6 +130,10 @@ func (f *jobFeed) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	}
 }
 
+func (f *jobFeed) Wanted(ctx context.Context, id int64) (bool, error) {
+	return f.taker.Wanted(ctx, id)
+}
+
 func (f *jobFeed) Answer(ctx context.Context, id int64, answer gatewayjobs.Answer) (bool, error) {
 	return f.taker.Answer(ctx, id, answer)
 }
