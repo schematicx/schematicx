@@ -576,7 +576,7 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		if !r.placeFree() {
 			return true, startErr
 		}
-		if !r.placeFreeFor(w.ref) {
+		if !r.placeFreeFor(w.ref, w.provider) {
 			left = true
 			continue
 		}
@@ -606,10 +606,11 @@ const (
 	heldByPause
 )
 
-// waitingStart is one run waiting for a free place: the station whose priority it starts with and how it starts.
+// waitingStart is one run waiting for a free place: the station whose priority it starts with, the provider that
+// station runs on, which a runner it takes a place on must be able to start, and how it starts.
 type waitingStart struct {
-	factory, station, ref string
-	start                 func() (startOutcome, error)
+	factory, station, ref, provider string
+	start                           func() (startOutcome, error)
 }
 
 // waitingStarts lists every run waiting for a free place in the order equal priorities start in: replied runs,
@@ -632,25 +633,31 @@ func (r *Engine) waitingStarts(ctx context.Context, runs *sync.WaitGroup, failed
 		return nil, err
 	}
 	starts := make([]waitingStart, 0, len(replied)+len(spawners)+len(spawns)+len(items))
-	for _, rr := range replied {
-		starts = append(starts, waitingStart{rr.Item.Factory, runStation(rr.Item, rr.Spawn), rr.Item.Ref(), func() (startOutcome, error) {
-			return r.startReplied(ctx, rr, runs, failed)
+	add := func(factoryKey, station, ref string, start func(provider string) (startOutcome, error)) {
+		provider := r.providerAt(factoryKey, station)
+		starts = append(starts, waitingStart{factoryKey, station, ref, provider, func() (startOutcome, error) {
+			return start(provider)
 		}})
+	}
+	for _, rr := range replied {
+		add(rr.Item.Factory, runStation(rr.Item, rr.Spawn), rr.Item.Ref(), func(provider string) (startOutcome, error) {
+			return r.startReplied(ctx, rr, provider, runs, failed)
+		})
 	}
 	for _, ws := range spawners {
-		starts = append(starts, waitingStart{ws.Item.Factory, runStation(ws.Item, ws.Spawn), ws.Item.Ref(), func() (startOutcome, error) {
-			return r.startCollecting(ctx, ws, runs, failed)
-		}})
+		add(ws.Item.Factory, runStation(ws.Item, ws.Spawn), ws.Item.Ref(), func(provider string) (startOutcome, error) {
+			return r.startCollecting(ctx, ws, provider, runs, failed)
+		})
 	}
 	for _, sp := range spawns {
-		starts = append(starts, waitingStart{sp.Item.Factory, sp.Station, sp.Item.Ref(), func() (startOutcome, error) {
-			return r.startQueuedSpawn(ctx, sp, runs, failed)
-		}})
+		add(sp.Item.Factory, sp.Station, sp.Item.Ref(), func(provider string) (startOutcome, error) {
+			return r.startQueuedSpawn(ctx, sp, provider, runs, failed)
+		})
 	}
 	for _, w := range items {
-		starts = append(starts, waitingStart{w.Factory, w.Station, w.Ref(), func() (startOutcome, error) {
-			return r.startVisit(ctx, w, runs, failed)
-		}})
+		add(w.Factory, w.Station, w.Ref(), func(provider string) (startOutcome, error) {
+			return r.startVisit(ctx, w, provider, runs, failed)
+		})
 	}
 	return starts, nil
 }
@@ -663,7 +670,7 @@ func runStation(item factory.WorkItem, spawn *factory.QueuedSpawn) string {
 	return item.Station
 }
 
-func (r *Engine) startReplied(ctx context.Context, rr factory.RepliedRun, runs *sync.WaitGroup, failed func(error),
+func (r *Engine) startReplied(ctx context.Context, rr factory.RepliedRun, provider string, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	if _, going := r.finishBox(rr.ID); going {
 		return turnGoing, nil
@@ -674,7 +681,7 @@ func (r *Engine) startReplied(ctx context.Context, rr factory.RepliedRun, runs *
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	release := r.takePlace(rr.ID, rr.Item.Ref())
+	release := r.takePlace(rr.ID, rr.Item.Ref(), provider)
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()
@@ -688,7 +695,7 @@ func (r *Engine) startReplied(ctx context.Context, rr factory.RepliedRun, runs *
 	return started, nil
 }
 
-func (r *Engine) startCollecting(ctx context.Context, ws factory.WaitingSpawner, runs *sync.WaitGroup, failed func(error),
+func (r *Engine) startCollecting(ctx context.Context, ws factory.WaitingSpawner, provider string, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	if _, going := r.finishBox(ws.ID); going {
 		return turnGoing, nil
@@ -697,7 +704,7 @@ func (r *Engine) startCollecting(ctx context.Context, ws factory.WaitingSpawner,
 	if err != nil {
 		return started, err
 	}
-	release := r.takePlace(ws.ID, ws.Item.Ref())
+	release := r.takePlace(ws.ID, ws.Item.Ref(), provider)
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()
@@ -711,12 +718,12 @@ func (r *Engine) startCollecting(ctx context.Context, ws factory.WaitingSpawner,
 	return started, nil
 }
 
-func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, runs *sync.WaitGroup, failed func(error),
+func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, provider string, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	if err := r.startSpawn(ctx, sp.ID, sp.Item.Ref()); err != nil {
 		return started, err
 	}
-	release := r.takePlace(sp.ID, sp.Item.Ref())
+	release := r.takePlace(sp.ID, sp.Item.Ref(), provider)
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()
@@ -733,7 +740,7 @@ func (r *Engine) startQueuedSpawn(ctx context.Context, sp factory.QueuedSpawn, r
 	return started, nil
 }
 
-func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, runs *sync.WaitGroup, failed func(error),
+func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, provider string, runs *sync.WaitGroup, failed func(error),
 ) (startOutcome, error) {
 	var runID int64
 	var start agentStart
@@ -744,7 +751,7 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, runs *sync.
 	if err != nil || !admitted {
 		return heldByPause, err
 	}
-	release := r.takePlace(runID, w.Ref())
+	release := r.takePlace(runID, w.Ref(), provider)
 	runs.Go(func() {
 		defer r.Wake()
 		defer release()

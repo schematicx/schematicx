@@ -373,7 +373,7 @@ func turnJobsOf(t *testing.T, s *sqlite.Store, runID int64) []factory.Job {
 	return turns
 }
 
-func TestRunOnce_FailsAClaudeRunBeforeItStartsWhenItsRunnerAnnouncedClaudeUnavailable(t *testing.T) {
+func TestRunOnce_FailsAClaudeRunBeforeItStartsWhenTheOnlyRunnerAnnouncedClaudeUnavailable(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 at a claude station, a claude that counts its calls, and the only runner announcing claude unavailable
@@ -389,10 +389,12 @@ func TestRunOnce_FailsAClaudeRunBeforeItStartsWhenItsRunnerAnnouncedClaudeUnavai
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the run failed with the runner's reason, no turn was given to the runner and claude never ran
+	// Then the run failed saying no runner can run Claude, with the runner's reason, no turn was given to the runner
+	// and claude never ran
 	d := detail(t, f.store)
-	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != reason {
-		t.Fatalf("run = %+v, want failed with %q", d.Run, reason)
+	want := "no runner can run Claude; remote-1: " + reason
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
 	if turns := turnJobsOf(t, f.store, d.Run.ID); len(turns) != 0 {
 		t.Errorf("turn jobs = %+v, want none", turns)
