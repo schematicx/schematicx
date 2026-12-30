@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
@@ -45,6 +47,34 @@ func waitForActiveRun(t *testing.T, f fixture) int64 {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+const cloneWaitMessage = "the run waits for the clone outside its time limit"
+
+// logged makes eng log to a handler that closes the answered channel once eng logs message msg, at any level.
+func logged(eng *engine.Engine, msg string) <-chan struct{} {
+	h := &signalHandler{Handler: eng.Logger.Handler(), msg: msg, seen: make(chan struct{})}
+	eng.Logger = slog.New(h)
+	return h.seen
+}
+
+type signalHandler struct {
+	slog.Handler
+	msg  string
+	once sync.Once
+	seen chan struct{}
+}
+
+func (h *signalHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *signalHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == h.msg {
+		h.once.Do(func() { close(h.seen) })
+	}
+	if !h.Handler.Enabled(ctx, r.Level) {
+		return nil
+	}
+	return h.Handler.Handle(ctx, r)
 }
 
 func TestRunOnce_StartsTheAgentWhenTheClonesLockIsHeldPastTheRunsTimeLimit(t *testing.T) {
@@ -177,9 +207,15 @@ func TestStopRun_EndsARunWaitingForTheClonesLockBeforeItsAgentStarts(t *testing.
 	calls := filepath.Join(t.TempDir(), "calls")
 	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
 	release := holdClone(t, f)
+	waiting := logged(f.engine, cloneWaitMessage)
 	done := make(chan error, 1)
 	go func() { done <- f.engine.RunOnce(t.Context()) }()
 	runID := waitForActiveRun(t, f)
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not wait for the clone within 5s")
+	}
 
 	// When the run is stopped while the lock is still held
 	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

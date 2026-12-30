@@ -1903,6 +1903,7 @@ func (r *Engine) afterCloneWait(stopCtx context.Context, runID int64, w factory.
 	grant *factory.RunGrant,
 ) (context.Context, context.CancelFunc, error) {
 	r.setRunDeadline(runID, time.Time{})
+	r.Logger.Debug("the run waits for the clone outside its time limit", "run", runID, "work_item", w.Ref())
 	answer, err := r.act(stopCtx, w.Ref(), runID, runner.ActionRequest{Kind: runner.ActionWaitClone, Repo: w.Repo})
 	if waitErr := failed(answer, err); waitErr != nil {
 		r.Logger.Warn("wait for the clone before preparing the run's folder", "run", runID, "err", waitErr)

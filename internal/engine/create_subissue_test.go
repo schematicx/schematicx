@@ -235,6 +235,57 @@ func TestCreateSubissue_LinksTheIssueCreatedEarlierWhenATaskIsFiledAgainAfterIts
 	}
 }
 
+func TestCreateSubissue_LinksTheIssueCreatedInAnEarlierRunWhenARetryFilesTheTaskAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, GitHub refusing the first sub-issue link only, and a run that filed the task and then failed
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Try again"}
+	gh.refuseLinks = 1
+	f := planFixture(t, gh)
+	dir := t.TempDir()
+	filed := filepath.Join(dir, "filed")
+	fakeClaudeStream(t, f.engine, "success.jsonl", "[ -e '"+filed+"' ] || tool create_subissue '"+
+		subissueArgs("Add the label")+"' '"+filepath.Join(dir, "first")+"'\ntouch '"+filed+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if r := detail(t, f.store).Run; r == nil || r.Status != factory.RunFailed {
+		t.Fatalf("run = %+v, want failed", r)
+	}
+
+	// When the person retries the work item and the new run files the task again
+	fakeClaude(t, f.engine, "tool create_subissue '"+subissueArgs("Add the label")+"' '"+filepath.Join(dir, "again")+"'")
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then GitHub created one issue, #20, linked it to #7 in the retry, and the task is answered as created
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path == "/repos/acme/widgets/issues" {
+			got = append(got, p.Path)
+		} else {
+			got = append(got, p.Path+" "+p.Body)
+		}
+	}
+	want := []string{
+		"/repos/acme/widgets/issues",
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+	if again := readToolAnswer(t, filepath.Join(dir, "again")); again.IsError ||
+		again.Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("retry's answer = %+v, want Created sub-issue #20: Add the label", again)
+	}
+}
+
 func TestCreateSubissue_MarksTheBlockersOfTheIssueItLinksWhenATaskIsFiledAgainAfterBothFailed(t *testing.T) {
 	t.Parallel()
 
