@@ -49,11 +49,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if !noArguments(args) {
 		return mergeRefused("merge_pr takes no arguments: it merges this work item's own pull request and no other"), nil
 	}
-	budget := context.WithTimeoutCause
-	if s.engine.mergeBudget != nil {
-		budget = s.engine.mergeBudget
-	}
-	ctx, cancelBudget := budget(runCtx, s.mergePRLimit(), errBudgetSpent)
+	ctx, cancelBudget := context.WithTimeoutCause(runCtx, s.mergePRLimit(), errBudgetSpent)
 	defer cancelBudget()
 	number, _, err := s.engine.Store.PullRequest(runCtx, s.run.ID)
 	if err != nil {

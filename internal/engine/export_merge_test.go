@@ -27,24 +27,3 @@ func (r *Engine) GitHubRequestsTimeOutOnCall() (timeOut func()) {
 		live = nil
 	}
 }
-
-// MergeBudgetRunsOutOnCall has merge_pr's time budget run out only once spend is called, not with time.
-func (r *Engine) MergeBudgetRunsOutOnCall() (spend func()) {
-	var mu sync.Mutex
-	var live []func()
-	r.mergeBudget = func(ctx context.Context, _ time.Duration, cause error) (context.Context, context.CancelFunc) {
-		ctx, cancel := context.WithCancelCause(ctx)
-		mu.Lock()
-		defer mu.Unlock()
-		live = append(live, func() { cancel(cause) })
-		return ctx, func() { cancel(context.Canceled) }
-	}
-	return func() {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, spend := range live {
-			spend()
-		}
-		live = nil
-	}
-}

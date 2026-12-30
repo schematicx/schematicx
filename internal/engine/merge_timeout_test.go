@@ -196,19 +196,18 @@ func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *tes
 func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
 	t.Parallel()
 
-	// Given GitHub never answers the read of the PR's files, with requests timing out after a minute and a 50ms budget
-	// that runs out once that read arrives
-	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5/files": true}}
+	// Given GitHub never answers the read of pull request #5, the first request, with requests timing out after a
+	// minute and a real budget of 50ms, which only that read can reach
+	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5": true}}
 	f := checksFixture(t, gh)
 	f.engine.GitHubRequestTimeout = time.Minute
 	f.engine.MergePRLimit = 50 * time.Millisecond
-	gh.onHang(f.engine.MergeBudgetRunsOutOnCall())
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
 
 	// Then it answers as an error that its time ran out and nothing was merged
-	want := "merge_pr ran out of its 50ms while reading the files of pull request #5; nothing was merged"
+	want := "merge_pr ran out of its 50ms while reading pull request #5; nothing was merged"
 	if !answer.IsError || !strings.Contains(answer.Text, want) {
 		t.Errorf("answer = %+v, want an error containing %q", answer, want)
 	}

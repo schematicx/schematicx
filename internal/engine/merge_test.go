@@ -31,9 +31,9 @@ import (
 // merge was asked; each such request calls hung, when set, once it arrives. It is answered 504 after 10s, so a client
 // with no timeout of its own fails rather than hangs. A merge answered with a 5xx still merges pull when
 // appliedBehind5xx is set. A merge is never answered when mergeLost is set: mergeApplied merges pull first,
-// mergeClosed closes it without merging and mergeIgnored leaves it. Each update of PR #5's branch is recorded with its body. The nth is
-// answered with the nth of updateReplies while they last; otherwise it is answered 202 and gives pull the new head
-// upd<n>, mergeable and clean, with no check runs on it yet.
+// mergeClosed closes it without merging and mergeIgnored leaves it. It records each branch update's body. The nth
+// update of PR #5's branch is answered with the nth of updateReplies while they last; otherwise it is answered 202 and
+// gives pull the new head upd<n>, mergeable and clean, with no check runs on it yet.
 type mergeGitHub struct {
 	mu               sync.Mutex
 	hangs            map[string]bool
