@@ -397,3 +397,84 @@ func TestFinish_SaysAPersonsApprovalIsOnAnEarlierCommitWhileAnotherPersonRequest
 		t.Errorf("answer = %q, want it to hold %q and no 'has not approved' line", text, earlierCommitLine)
 	}
 }
+
+func TestFinish_SaysAReviewersChangesOnAnEarlierCommitStandApartFromAMissingApproval(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at check, whose done requires coderabbit's and person's approvals, with coderabbit's changes requested
+	// on commit old of PR #5 at head new and no person's review
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit", "person")
+	gh.setPull(pullAtNewHead("open", false))
+	gh.setReviews(ghReview(coderabbitLogin, "CHANGES_REQUESTED", "old"))
+
+	// When G-1's agent finishes with done
+	answer := finishDoneOnce(t, f)
+
+	// Then the answer says coderabbit's changes on an earlier commit stand, and that a trusted person has not approved
+	text := answer.Content[0].Text
+	changesLine := "- coderabbit requested changes on an earlier commit of pull request #5; a new review is needed"
+	if !strings.Contains(text, changesLine) || strings.Contains(text, "coderabbit has not approved") {
+		t.Errorf("answer = %q, want %q and no 'coderabbit has not approved' line", text, changesLine)
+	}
+	if !strings.Contains(text, "- a trusted person has not approved pull request #5 on GitHub") {
+		t.Errorf("answer = %q, want the trusted person's 'has not approved' line", text)
+	}
+}
+
+// reviewsReads is how many of gh's recorded requests read PR #5's reviews.
+func reviewsReads(gh *mergeGitHub) int {
+	n := 0
+	for _, r := range gh.recorded() {
+		if strings.HasPrefix(r, "GET /repos/acme/widgets/pulls/5/reviews?") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCheckWaits_ReadsAGitHubApprovalsHoldsReviewsOncePerPass(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at check for coderabbit's approval its done requires, with no reviews on PR #5
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	finishDoneOnce(t, f)
+	before := reviewsReads(gh)
+
+	// When the waits are checked
+	checkWaits(t, f.engine)
+
+	// Then PR #5's reviews were read once and G-1 is still held for the approvals
+	if got := reviewsReads(gh) - before; got != 1 {
+		t.Errorf("reviews reads = %d, want 1", got)
+	}
+	assertHeldForApprovals(t, f)
+}
+
+func TestCheckWaits_EndsAGitHubApprovalsHoldOnTheApprovalWhenThePagesReadOfTheReviewsFails(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at check for coderabbit's approval its done requires, which coderabbit gave, and a GitHub whose
+	// first read of PR #5's reviews in the pass fails
+	f := newFixture(t, "")
+	gh := &mergeGitHub{}
+	approvalsRequiring(t, f, gh, "coderabbit")
+	finishDoneOnce(t, f)
+	gh.setReviews(ghReview(coderabbitLogin, "APPROVED", "abc"))
+	gh.failNextReviewReads(1)
+
+	// When the waits are checked
+	checkWaits(t, f.engine)
+
+	// Then the hold ended with the approved event and G-1 is back at check with a queued run of its agent
+	want := []visit{heldForApprovals, {Station: "check", Number: 2, Status: factory.RunQueued}}
+	if diff := cmp.Diff(want, visitsOf(t, f, 1)); diff != "" {
+		t.Errorf("runs (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"approved"}, eventsOf(t, f, runsOfG1(t, f)[0].ID)); diff != "" {
+		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
