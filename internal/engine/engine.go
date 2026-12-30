@@ -1738,8 +1738,9 @@ func (r *Engine) afterTurn(storeCtx, runCtx context.Context, a *agentTurns, end 
 	reason string, finish *factory.Finish, again bool, err error,
 ) {
 	runID, ref, provider, limit := a.t.runID, a.t.ref, a.req.Provider, a.req.TimeLimit
+	timedOut := end.TimedOut || errors.Is(context.Cause(runCtx), errTimeLimit)
 	if end.StartFailure != "" {
-		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+		if timedOut {
 			return "stopped at the time limit of " + formatLimit(limit), nil, false, nil
 		}
 		return orStopped(runCtx, end.StartFailure), nil, false, nil
@@ -1756,7 +1757,7 @@ func (r *Engine) afterTurn(storeCtx, runCtx context.Context, a *agentTurns, end 
 	if why, ok := stopReason(runCtx); ok {
 		return why, nil, false, nil
 	}
-	if a.fallback != "" && end.ResumeRefused && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+	if a.fallback != "" && end.ResumeRefused && !timedOut {
 		a.log.Warn("could not resume the station's last session; starting a fresh one", "session", a.session,
 			"reason", end.RefusalReason)
 		at := r.now()
@@ -1782,7 +1783,7 @@ func (r *Engine) afterTurn(storeCtx, runCtx context.Context, a *agentTurns, end 
 		a.fallback = ""
 	}
 	switch {
-	case errors.Is(context.Cause(runCtx), errTimeLimit):
+	case timedOut:
 		return "stopped at the time limit of " + formatLimit(limit), nil, false, nil
 	case end.ResultError != "":
 		return end.ResultError, nil, false, nil

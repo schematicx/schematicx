@@ -387,3 +387,28 @@ func TestRecover_StopsARunItGoesOnWithAtItsStoredDeadline(t *testing.T) {
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
 }
+
+func TestRecover_FailsARunWithTheTimeLimitsReasonWhenItsRunnerStoppedItAtItsOwnDeadline(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run whose job remoteHolder holds across a restart, with its stored deadline an hour away
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+	eng := engineAfterRestart(t, f)
+	announce(t, eng, remoteHolder)
+
+	// When the restarted engine recovers and remoteHolder ends the turn as one it stopped at its own time limit
+	if err := eng.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	wait := runInBackground(t, eng)
+	report(t, eng, left, 2, "two", &runner.TurnEnd{ExitFailed: true, ExitReason: "killed", TimedOut: true})
+	wait()
+
+	// Then the run failed with the time limit's reason
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 1h"
+	if d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
