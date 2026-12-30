@@ -28,6 +28,10 @@ commands:
   engine start [--home <dir>]
                      serve as start does but run no runner of its own, answering the runner API only with the key
                      in SCHEMATICX_RUNNER_KEY, which must be set
+  runner start [--dir <folder>] --engine <url> [--name <holder>] [--max-agents <n>]
+                     take the jobs of the engine at --engine with the key in SCHEMATICX_RUNNER_KEY, running up to
+                     --max-agents agents (default 1) as --name (default the host name) in --dir (default
+                     $SCHEMATICX_RUNNER_HOME, then ~/.schematicx-runner), until interrupted
   mcp add <name> [--home <dir>] --url <url> [--token-env <VAR>]
   mcp add <name> [--home <dir>] [--env <VAR>]... -- <program> [args...]
                      connect to an MCP server and list its tools, then add it to config.yaml's mcp_servers,
@@ -118,6 +122,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 			return 2
 		}
 		return start(opts, stdout, stderr, logger)
+	case "runner":
+		if len(args) < 2 || args[1] != "start" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		opts, ok := parseRunnerStart(args[2:], stderr)
+		if !ok {
+			return 2
+		}
+		return runnerStart(opts, stderr, logger)
 	case "mcp":
 		if len(args) < 2 {
 			fmt.Fprint(stderr, usage)

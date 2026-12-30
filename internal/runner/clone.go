@@ -13,14 +13,17 @@ import (
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
-// config is repo's entry in Clones, matched case-insensitively.
+// config is repo's entry in Clones, matched case-insensitively, else, with Origin set, a clone of repo from Origin.
 func (f *Folders) config(repo string) (Clone, bool) {
 	for _, c := range f.Clones {
 		if strings.EqualFold(c.Repo, repo) {
 			return c, true
 		}
 	}
-	return Clone{}, false
+	if f.Origin == "" {
+		return Clone{}, false
+	}
+	return Clone{Repo: repo, URL: f.Origin + relayGitPrefix + repo + ".git"}, true
 }
 
 // ClonePath is the folder of the runner's own clone of repo, <Home>/clones/<owner>/<repo> with the names as Clones

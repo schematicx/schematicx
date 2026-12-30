@@ -55,15 +55,20 @@ const shutdownTimeout = 5 * time.Second
 // lockServer takes the home's exclusive server lock until unlock or the process ends, so a second start on the same
 // home cannot fail the first one's live runs or remove their worktrees.
 func lockServer(home string) (unlock func(), err error) {
-	path := filepath.Join(home, ".server.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the lock file sits in the home the operator names
+	return lockFolder(filepath.Join(home, ".server.lock"), fmt.Sprintf("home %s is already served by another schematicx", home))
+}
+
+// lockFolder takes the exclusive lock of the file at path until unlock or the process ends, failing with busy when
+// another process holds it.
+func lockFolder(path, busy string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the lock file sits in the folder the operator names
 	if err != nil {
-		return nil, fmt.Errorf("open server lock %s: %w", path, err)
+		return nil, fmt.Errorf("open lock %s: %w", path, err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("home %s is already served by another schematicx", home)
+			return nil, errors.New(busy)
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
@@ -792,7 +797,10 @@ func runLocal(ctx context.Context, addr net.Addr, key string, work *runner.Work,
 		BaseURL: strings.TrimSuffix(browserURL(addr), "/"), Key: key,
 		HTTP: &http.Client{Transport: direct}, Logger: logger,
 	}
-	local := &runner.Local{Jobs: jobs, Work: work, Places: places, Logger: logger}
+	// The agents reach the engine's MCP endpoints through the relay; their clones keep the gateway's listener as origin.
+	local := &runner.Local{
+		Jobs: jobs, Work: work, Places: places, Logger: logger, Relay: &runner.Relay{Logger: logger},
+	}
 	if err := local.Run(ctx); err != nil {
 		logger.Error("run the engine's jobs", "err", err)
 	}
