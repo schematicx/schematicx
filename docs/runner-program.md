@@ -41,6 +41,22 @@ the turn ends, so no call hangs while the engine is away.
 
 `schematicx start`'s own runner uses the relay for MCP too; its clones keep the gateway's address as origin.
 
+## While the engine is away
+
+A turn goes on when the engine cannot be reached. An extension of the job's lease that fails is logged and tried
+again; only the engine's refusal, or a stop in its answer, stops the turn.
+
+Each report the engine has not stored yet is held as a numbered JSON file in `held-reports/<job>/` of the runner's
+folder (`Local.HeldReports`), and sent again, in order, once the engine answers; the file goes once the engine stored
+the report, and the job's folder with the turn. At most 10 000 reports of a turn are held (`Local.MaxHeldReports`);
+past that the runner stops the turn and logs it, and still sends every report it holds. A report the engine failed to
+take is sent again every 2 s (`Local.ReportRetry`), beside the client's own retries.
+
+Since no engine may be there to stop it, the runner stops each turn itself at the turn's time limit, counted from
+when it took the job, and sends its end with `TimedOut` set once the engine answers.
+
+The held reports are for memory and size only: a runner that starts again clears them and does not resume its turns.
+
 ## What the agents do not get
 
 Neither the engine's address nor the runner's key reaches an agent's environment, arguments or MCP settings. The agents'

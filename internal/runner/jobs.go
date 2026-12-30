@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -90,6 +91,10 @@ const DefaultTakeRetry = time.Second
 // context ended, when its ShutdownReportLimit is zero.
 const DefaultShutdownReportLimit = 5 * time.Second
 
+// DefaultReportRetry is how long Local waits to send a report again after Jobs failed to take it, when its
+// ReportRetry is zero.
+const DefaultReportRetry = 2 * time.Second
+
 // DefaultDrainPoll is how often a draining Local asks Jobs how many runs hold its places, when its DrainPoll is zero.
 const DefaultDrainPoll = time.Second
 
@@ -97,10 +102,13 @@ const DefaultDrainPoll = time.Second
 const maxRefusals = 3
 
 // Local is the program's own runner: it announces itself to Jobs as Holder with Places, then takes Jobs' jobs and starts
-// each turn with Work.Start, many at once, sending each event's outputs as one report and the turn's end as the last. It extends each job's lease while
-// the turn runs, again as soon as an extension is answered and at most once every ExtendEvery, and stops the turn when
-// an extension or a report is refused or an answer carries a stop. Beside the turns it takes Jobs' actions, as many at once as
-// come, since they hold no place, and carries out each with Work.Do within its time limit.
+// each turn with Work.Start, many at once, sending each event's outputs as one report and the turn's end as the last.
+// It extends each job's lease while the turn runs, again as soon as an extension is answered and at most once every
+// ExtendEvery, and stops the turn when an extension or a report is refused or an answer carries a stop. While Jobs
+// cannot be reached the turn goes on: its reports are held in HeldReports and sent in order once Jobs answer, and the
+// turn is stopped when more than MaxHeldReports are held, or at its TimeLimit from when it was taken. Beside the
+// turns it takes Jobs' actions, as many at once as come, since they hold no place, and carries out each with Work.Do
+// within its time limit.
 type Local struct {
 	Jobs   Jobs
 	Work   *Work
@@ -125,6 +133,15 @@ type Local struct {
 	Drain <-chan struct{}
 	// DrainPoll is how often a draining Local asks Jobs how many runs hold its places; zero means DefaultDrainPoll.
 	DrainPoll time.Duration
+	// HeldReports is the folder each job's reports are held in, as numbered JSON files under the job's id, until the
+	// engine confirms them; "" means <Work.Home>/held-reports.
+	HeldReports string
+	// MaxHeldReports is how many of a turn's reports may be unconfirmed before Local stops the turn; zero means
+	// DefaultMaxHeldReports.
+	MaxHeldReports int
+	// ReportRetry is how long it waits to send a report again after Jobs failed to take it; zero means
+	// DefaultReportRetry.
+	ReportRetry time.Duration
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
@@ -312,9 +329,24 @@ func (l *Local) act(ctx context.Context, jobID int64, req ActionRequest) {
 func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 	turnCtx, stop := context.WithCancel(ctx)
 	defer stop()
+	if req.TimeLimit > 0 {
+		var stopLimit context.CancelFunc
+		turnCtx, stopLimit = context.WithTimeoutCause(turnCtx, req.TimeLimit, errTurnTimeLimit)
+		defer stopLimit()
+	}
 	log := l.logger().With("job", jobID, "work_item", req.Ref, "run", req.RunID)
+	held, err := openSpool(l.spoolDir(), jobID)
+	if err != nil {
+		log.Error("hold the turn's reports; ending the turn unstarted", "err", err)
+		l.sendUnheldEnd(ctx, jobID, TurnEnd{StartFailure: fmt.Sprintf("The runner could not hold the turn's reports: %v", err)}, log)
+		return
+	}
+	defer func() {
+		if err := held.close(); err != nil {
+			log.Error("remove the turn's held reports", "err", err)
+		}
+	}()
 	go l.extend(turnCtx, jobID, stop, log)
-	s := &reports{jobs: l.Jobs, holder: l.holder(), jobID: jobID}
 	var turn *Turn
 	if l.Relay != nil && req.MCPURL != "" {
 		local, unregister, err := l.Relay.Register(turnCtx, req.MCPURL, req.TimeLimit)
@@ -328,25 +360,62 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 	if turn == nil {
 		turn = l.Work.Start(turnCtx, req)
 	}
-	// The program's output is only read for process.DrainDelay after it exits, less than a slow report may take, so
-	// its events are queued as they come rather than read once each report is answered.
-	queue := &eventQueue{ready: make(chan struct{}, 1)}
-	go queue.fill(turn.Events())
-	// The reports share one ShutdownReportLimit, so many slow ones cannot hold up the shutdown; the end has its own.
+	s := &reports{jobs: l.Jobs, holder: l.holder(), jobID: jobID, held: held}
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		l.sendReports(ctx, s, stop, log)
+	}()
+	// Each event is held as it comes, so the program's output is read at once, as it is only read for
+	// process.DrainDelay after the program exits, while the engine may not answer for much longer.
+	limit := l.maxHeldReports()
+	stopped := false
+	for e := range turn.Events() {
+		n, err := held.add(report{outputs: e.Outputs, session: e.Session})
+		switch {
+		case stopped:
+		case err != nil:
+			stopped = true
+			log.Error("hold a report; stopping the turn", "err", err)
+			stop()
+		case n > limit:
+			stopped = true
+			log.Error("more reports are unconfirmed than the runner holds; stopping the turn", "held", n, "limit", limit)
+			stop()
+		}
+	}
+	end := turn.End()
+	end.TimedOut = errors.Is(context.Cause(turnCtx), errTurnTimeLimit)
+	if _, err := held.add(report{end: &end}); err != nil {
+		log.Error("hold the turn's end", "err", err)
+	}
+	<-sent
+}
+
+// errTurnTimeLimit ends a turn's context at the turn's time limit.
+var errTurnTimeLimit = errors.New("the turn's time limit passed")
+
+// sendReports sends s's reports in order as they are held, each once the one before it was confirmed, until the
+// turn's end was sent, calling stop when an answer carries a stop or a report is refused for good. Once ctx ended the
+// reports before the end share one ShutdownReportLimit, after which it sends the end at once, with its own.
+func (l *Local) sendReports(ctx context.Context, s *reports, stop func(), log *slog.Logger) {
 	reportsCtx, stopReports := l.pastShutdown(ctx)
 	defer stopReports()
-	for {
-		e, ok := queue.next()
-		if !ok {
+	for number := int64(1); ; number++ {
+		r, ok, err := s.held.wait(reportsCtx, number)
+		if err != nil {
+			log.Error("read a held report; stopping the turn", "err", err)
+			stop()
+			return
+		}
+		if !ok || r.end != nil {
 			break
 		}
-		turnStop, err := s.send(reportsCtx, report{outputs: e.Outputs, session: e.Session})
+		turnStop, err := l.deliver(reportsCtx, s, number, log)
 		if err != nil {
 			stop()
-			// Before shutdown a report that failed was refused for good or failed beyond the client's retries.
-			if errors.Is(err, factory.ErrJobRefused) || ctx.Err() == nil {
+			if refused(err) {
 				log.Error("send a report; stopping the turn", "err", err)
-				turn.End()
 				return
 			}
 			log.Error("send a report at shutdown; still sending the turn's end", "err", err)
@@ -356,17 +425,59 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 			stop()
 		}
 	}
-	end := turn.End()
-	if _, err := l.send(ctx, s, report{end: &end}); err != nil {
+	last := s.held.waitClosed()
+	endCtx, stopEnd := l.pastShutdown(ctx)
+	defer stopEnd()
+	if _, err := l.deliver(endCtx, s, last, log); err != nil {
 		log.Error("send the turn's end", "err", err)
 	}
 }
 
-// send sends r as the next of s's reports, not cancelled with ctx but given ShutdownReportLimit once ctx ended.
-func (l *Local) send(ctx context.Context, s *reports, r report) (*TurnStop, error) {
+// deliver sends s's reports up to number until the engine confirms them, trying again every ReportRetry while it
+// cannot be reached. It gives up on a refusal, or once ctx ended.
+func (l *Local) deliver(ctx context.Context, s *reports, number int64, log *slog.Logger) (*TurnStop, error) {
+	var turnStop *TurnStop
+	for {
+		answered, err := s.send(ctx, number)
+		if answered != nil {
+			turnStop = answered
+		}
+		if err == nil || refused(err) || ctx.Err() != nil {
+			return turnStop, err
+		}
+		log.Warn("the engine did not take a report; holding it and sending it again", "number", number, "err", err)
+		if !wait(ctx, l.ReportRetry, DefaultReportRetry) {
+			return turnStop, err
+		}
+	}
+}
+
+// refused tells that err is the engine's refusal of a job or a call, which sending again does not change.
+func refused(err error) bool {
+	return errors.Is(err, factory.ErrJobRefused) || errors.Is(err, ErrCallRefused)
+}
+
+// sendUnheldEnd sends end as the only report of job jobID, given ShutdownReportLimit once ctx ended.
+func (l *Local) sendUnheldEnd(ctx context.Context, jobID int64, end TurnEnd, log *slog.Logger) {
 	sendCtx, cancel := l.pastShutdown(ctx)
 	defer cancel()
-	return s.send(sendCtx, r)
+	if _, _, _, err := l.Jobs.ReportJob(sendCtx, l.holder(), jobID, 1, nil, "", &end); err != nil {
+		log.Error("send the turn's end", "err", err)
+	}
+}
+
+func (l *Local) spoolDir() string {
+	if l.HeldReports == "" {
+		return filepath.Join(l.Work.Home, "held-reports")
+	}
+	return l.HeldReports
+}
+
+func (l *Local) maxHeldReports() int {
+	if l.MaxHeldReports <= 0 {
+		return DefaultMaxHeldReports
+	}
+	return l.MaxHeldReports
 }
 
 // pastShutdown gives a context that is not cancelled with ctx but ends ShutdownReportLimit after ctx ended, so a call
@@ -394,8 +505,8 @@ func (l *Local) pastShutdown(ctx context.Context) (context.Context, context.Canc
 
 // extend extends the lease of job jobID until ctx ends, starting the next extension once the last is answered but no
 // sooner than ExtendEvery after the last started, so an extension that waits for a stop is always under way. It calls
-// stop when an extension is refused or answers a stop. A failing extension is logged and tried again; the lease
-// covers it.
+// stop when an extension is refused or answers a stop. An extension that fails otherwise, as when the engine cannot
+// be reached, is logged and tried again without stopping the turn.
 func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.Logger) {
 	every := l.ExtendEvery
 	if every <= 0 {
@@ -408,8 +519,13 @@ func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.
 		case err != nil && ctx.Err() != nil:
 			next.Stop()
 			return
+		case errors.Is(err, factory.ErrJobRefused):
+			next.Stop()
+			log.Error("the job's lease was refused; stopping the turn", "err", err)
+			stop()
+			return
 		case err != nil:
-			log.Error("extend the job's lease", "err", err)
+			log.Warn("extend the job's lease; trying again", "err", err)
 		case !ok:
 			next.Stop()
 			log.Error("the job's lease was not extended; stopping the turn")
@@ -476,86 +592,44 @@ func (b *busyCount) idle() bool {
 	return b.n == 0
 }
 
-// eventQueue holds a turn's events from fill until next takes them, without bound, in the order they came.
-type eventQueue struct {
-	mu     sync.Mutex
-	events []Event
-	closed bool
-	// ready holds a token while events were added or the queue closed since next last looked.
-	ready chan struct{}
-}
-
-func (q *eventQueue) fill(events <-chan Event) {
-	for e := range events {
-		q.mu.Lock()
-		q.events = append(q.events, e)
-		q.mu.Unlock()
-		q.signal()
-	}
-	q.mu.Lock()
-	q.closed = true
-	q.mu.Unlock()
-	q.signal()
-}
-
-func (q *eventQueue) signal() {
-	select {
-	case q.ready <- struct{}{}:
-	default:
-	}
-}
-
-// next waits for the next event, or answers false once events closed and every event was taken.
-func (q *eventQueue) next() (Event, bool) {
-	for {
-		q.mu.Lock()
-		if len(q.events) > 0 {
-			e := q.events[0]
-			q.events = q.events[1:]
-			q.mu.Unlock()
-			return e, true
-		}
-		closed := q.closed
-		q.mu.Unlock()
-		if closed {
-			return Event{}, false
-		}
-		<-q.ready
-	}
-}
-
 type report struct {
 	outputs []Output
 	session string
 	end     *TurnEnd
 }
 
-// reports are the reports of one job sent so far, report n at n-1, kept to send again from the number a refusal
-// names.
+// reports send the reports of one job that held holds, report n as number n, sending again from the number a
+// refusal names.
 type reports struct {
 	jobs   Jobs
 	holder string
 	jobID  int64
-	sent   []report
+	held   *spool
+	// callRefused is the engine's refusal of a report as a call, once it came.
+	callRefused error
 }
 
-// send sends r as the next report, first sending again from the number Jobs expects when it refuses one, and answers
-// the turn's stop when an answer carried one. Refusals it gives up on answer an error errors.Is reports as
-// factory.ErrJobRefused. A report the engine refused as a call, as one over its size limit, is replaced by the turn's
-// end failing with that refusal, so the run fails with it at once; send then answers that refusal.
-func (s *reports) send(ctx context.Context, r report) (*TurnStop, error) {
-	s.sent = append(s.sent, r)
-	last := int64(len(s.sent))
+// send sends the reports up to last, from last, first sending again from the number Jobs expects when it refuses
+// one, and drops each report the engine stored from held. It answers the turn's stop when an answer carried one.
+// Refusals it gives up on answer an error errors.Is reports as factory.ErrJobRefused. A report the engine refused as a
+// call, as one over its size limit, is replaced by the turn's end failing with that refusal, so the run fails with it
+// at once; send then answers that refusal.
+func (s *reports) send(ctx context.Context, last int64) (*TurnStop, error) {
+	last = min(last, s.held.lastNumber())
 	var turnStop *TurnStop
-	var callRefused error
 	for number, refusals := last, 0; number <= last; {
-		next := s.sent[number-1]
+		next, err := s.held.get(number)
+		if err != nil {
+			return turnStop, fmt.Errorf("report %d of job %d: %w: %w", number, s.jobID, factory.ErrJobRefused, err)
+		}
 		stored, expected, answered, err := s.jobs.ReportJob(ctx, s.holder, s.jobID, number, next.outputs,
 			next.session, next.end)
-		if errors.Is(err, ErrCallRefused) && callRefused == nil {
-			callRefused = fmt.Errorf("report %d of job %d: %w: %w", number, s.jobID, factory.ErrJobRefused, err)
+		if errors.Is(err, ErrCallRefused) && s.callRefused == nil {
+			s.callRefused = fmt.Errorf("report %d of job %d: %w: %w", number, s.jobID, factory.ErrJobRefused, err)
 			failure := fmt.Sprintf("The engine refused report %d of the turn: %v", number, err)
-			s.sent = append(s.sent[:number-1], report{end: &TurnEnd{StartFailure: failure}})
+			if err := s.held.replace(number, report{end: &TurnEnd{StartFailure: failure}}); err != nil {
+				return turnStop, fmt.Errorf("report %d of job %d: %w", number, s.jobID, err)
+			}
 			last = number
 			continue
 		}
@@ -564,6 +638,11 @@ func (s *reports) send(ctx context.Context, r report) (*TurnStop, error) {
 		}
 		if answered != nil {
 			turnStop = answered
+		}
+		if stored {
+			// Only a report stored now is dropped: one answered as stored before may never have arrived, and the
+			// engine may yet expect it again.
+			s.held.confirm(number)
 		}
 		if stored || expected == 0 {
 			number++
@@ -577,5 +656,5 @@ func (s *reports) send(ctx context.Context, r report) (*TurnStop, error) {
 		}
 		number = expected
 	}
-	return turnStop, callRefused
+	return turnStop, s.callRefused
 }
