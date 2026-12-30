@@ -623,6 +623,32 @@ func TestLocal_ReturnsWithinTheShutdownLimitAfterTryingTheLastReportWhenReportsA
 	}
 }
 
+func TestLocal_StartsNoTurnOfAJobTakenAsItsContextEnded(t *testing.T) {
+	// Given Jobs that hand out a job of G-1's run 1 to a take whose context has ended, and a local runner
+	jobs := &unansweredReports{
+		req:      runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		attempts: make(chan int64, 16),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	// When the runner runs on that ended context
+	err := (&runner.Local{Jobs: jobs, Work: pausingClaude(t), ShutdownReportLimit: 300 * time.Millisecond}).Run(ctx)
+
+	// Then it returns having sent no report, so the job is left for the next start rather than failed
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	close(jobs.attempts)
+	var sent []int64
+	for n := range jobs.attempts {
+		sent = append(sent, n)
+	}
+	if len(sent) != 0 {
+		t.Errorf("reports sent = %v, want none", sent)
+	}
+}
+
 // slowReports hand out one job and answer each of its reports after delay, the first only once released is closed.
 // ended gets a value when the turn's end is sent.
 type slowReports struct {

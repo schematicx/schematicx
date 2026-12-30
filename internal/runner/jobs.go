@@ -139,6 +139,11 @@ func (l *Local) Run(ctx context.Context) error {
 		if !ok {
 			return nil
 		}
+		if ctx.Err() != nil {
+			// A turn started now would fail at once; left unreported, the job goes on at the next start or its lease ends.
+			l.logger().Warn("a job came as the runner stopped; leaving it unstarted", "job", jobID, "work_item", req.Ref)
+			return nil
+		}
 		turns.Go(func() { l.run(ctx, jobID, req) })
 	}
 }
