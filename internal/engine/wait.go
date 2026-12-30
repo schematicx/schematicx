@@ -136,7 +136,8 @@ func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventDat
 		log.Error("read PR of a waiting work item", "err", err)
 		return factory.EventData{}, nil, false
 	}
-	r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
+	reviews, reviewsRead := r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
+	read := passReviews{reviews: reviews, read: reviewsRead}
 	if pr.Merged && w.WaitFor != factory.WaitPersonReply {
 		return r.event(factory.EventMerged, w), nil, true
 	}
@@ -149,7 +150,7 @@ func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventDat
 	}
 	switch w.WaitFor {
 	case factory.WaitPersonApproval:
-		event, over := r.approvalVerdict(ctx, w, pr, log)
+		event, over := r.approvalVerdict(ctx, w, pr, read, log)
 		return event, nil, over
 	case factory.WaitPersonReply:
 		threads := r.repliedThreads(ctx, w, log)
@@ -158,7 +159,7 @@ func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventDat
 		event, over := r.settled(ctx, w, pr, log)
 		return event, nil, over
 	case factory.WaitGitHubApprovals:
-		event, over := r.approvalsOver(ctx, w, pr, log)
+		event, over := r.approvalsOver(ctx, w, pr, read, log)
 		return event, nil, over
 	}
 	return factory.EventData{}, nil, false
@@ -168,7 +169,28 @@ func (r *Engine) event(kind string, w factory.Wait) factory.EventData {
 	return factory.EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
 }
 
-func (r *Engine) approvalVerdict(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
+// passReviews are the reviews of a waiting work item's PR the pass read for its page, unless read is false.
+type passReviews struct {
+	reviews []github.Review
+	read    bool
+}
+
+// reviewsOf are the reviews of w's PR: the pass's, else read now, as the page's read failed. A failed read is logged.
+func (r *Engine) reviewsOf(ctx context.Context, w factory.Wait, pass passReviews, log *slog.Logger) ([]github.Review, bool) {
+	if pass.read {
+		return pass.reviews, true
+	}
+	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
+	if err != nil {
+		log.Error("read reviews of a waiting work item's PR", "err", err)
+		return nil, false
+	}
+	return reviews, true
+}
+
+func (r *Engine) approvalVerdict(ctx context.Context, w factory.Wait, pr github.PullRequest, pass passReviews,
+	log *slog.Logger,
+) (factory.EventData, bool) {
 	backToOwnStation := w.Next == w.Item.Station && !r.atWaitStation(w)
 	// GitHub will not merge a conflicting PR, so no approval, review or login can help the hold.
 	if backToOwnStation && hasConflicts(pr) {
@@ -179,9 +201,8 @@ func (r *Engine) approvalVerdict(ctx context.Context, w factory.Wait, pr github.
 	if !known {
 		return factory.EventData{}, false
 	}
-	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
-	if err != nil {
-		log.Error("read reviews of a waiting work item's PR", "err", err)
+	reviews, ok := r.reviewsOf(ctx, w, pass, log)
+	if !ok {
 		return factory.EventData{}, false
 	}
 	verdict := verdictOf(reviews, pr.HeadSHA, r.personApproves(trust), trust.TokenLogin())

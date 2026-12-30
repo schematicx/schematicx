@@ -27,6 +27,8 @@ const (
 	// approvalOnEarlierCommitBesideChanges is approvalOnEarlierCommit while changes requested on an earlier commit
 	// stand too, which a merge does not lift.
 	approvalOnEarlierCommitBesideChanges
+	// approvalChangesOnEarlierCommit is changes requested on an earlier commit that stand, which a new review lifts.
+	approvalChangesOnEarlierCommit
 )
 
 // missingApproval is a name of approved that has not approved, and of what its reviews say instead.
@@ -80,7 +82,7 @@ func (r *Engine) judgeApprovals(reviews []github.Review, headSHA string, names [
 		case approvalGiven:
 		case approvalChangesAtHead:
 			changed = append(changed, name)
-		case approvalMissing, approvalOnEarlierCommit, approvalOnEarlierCommitBesideChanges:
+		case approvalMissing, approvalOnEarlierCommit, approvalOnEarlierCommitBesideChanges, approvalChangesOnEarlierCommit:
 			missing = append(missing, missingApproval{name: name, of: of})
 		}
 	}
@@ -89,7 +91,8 @@ func (r *Engine) judgeApprovals(reviews []github.Review, headSHA string, names [
 
 // approvalOf judges the latest verdict of each login counts passes, as verdictOf does, but a dismissed review is a
 // verdict that approves nothing, so an approval GitHub dismissed counts no more. An approval of any commit counts,
-// unless onHeadOnly, where one of an earlier commit only is approvalOnEarlierCommit.
+// unless onHeadOnly, where one of an earlier commit only is approvalOnEarlierCommit. Changes requested on an earlier
+// commit stand over any approval, as approvalChangesOnEarlierCommit.
 func approvalOf(reviews []github.Review, headSHA string, counts func(login string) bool, onHeadOnly bool,
 ) githubApproval {
 	latest := map[string]github.Review{}
@@ -118,7 +121,7 @@ func approvalOf(reviews []github.Review, headSHA string, counts func(login strin
 		return approvalOnEarlierCommitBesideChanges
 	}
 	if changesEarlier {
-		return approvalMissing
+		return approvalChangesOnEarlierCommit
 	}
 	return approval
 }
@@ -133,7 +136,8 @@ func approverName(name string) string {
 
 // unmetGitHubApprovals judges names, of an exit's approved that approve on GitHub, against pr: changed is a line for
 // each that requested changes on its head and missing a line for each that has not approved yet, or approved only an
-// earlier commit where the head's approval is needed, which the factory waits for rather than acts on. On a merged pr
+// earlier commit where the head's approval is needed, or whose changes requested on an earlier commit stand, which the
+// factory waits for rather than acts on. On a merged pr
 // an approval of an earlier commit counts, as merging by hand is the strongest approval. A failed read is a
 // *githubUnreadError or *unknownTokenLoginError error.
 func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr prOnGitHub) (changed, missing []string,
@@ -166,6 +170,9 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 		case m.of == approvalOnEarlierCommit || m.of == approvalOnEarlierCommitBesideChanges:
 			missing = append(missing, fmt.Sprintf("- %s approved an earlier commit of pull request #%d, not its head %s: "+
 				"the approval is needed again", approverName(m.name), pr.number, pr.head))
+		case m.of == approvalChangesOnEarlierCommit:
+			missing = append(missing, fmt.Sprintf("- %s requested changes on an earlier commit of pull request #%d; "+
+				"a new review is needed", approverName(m.name), pr.number))
 		default:
 			missing = append(missing, fmt.Sprintf("- %s has not approved pull request #%d on GitHub",
 				approverName(m.name), pr.number))
@@ -177,9 +184,12 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 // approvalsOver reports whether w, a hold for the approvals on GitHub its exit requires, is over: pr conflicts with its
 // base, which no approval, failed read or unknown login hides, one requested changes on pr's head, the exit requires
 // answered threads and a trusted reviewer left one open, or every approval is in. An exit that no longer requires any
-// ends it too, so its agent decides again. Unknown mergeability, an unknown token login and a failed read, of the
-// reviews or of the threads, are not over, also with every approval in.
-func (r *Engine) approvalsOver(ctx context.Context, w factory.Wait, pr github.PullRequest, log *slog.Logger) (factory.EventData, bool) {
+// ends it too, so its agent decides again. The reviews are pass's, read again when the pass's read failed. Unknown
+// mergeability, an unknown token login and a failed read, of the reviews or of the threads, are not over, also with
+// every approval in.
+func (r *Engine) approvalsOver(ctx context.Context, w factory.Wait, pr github.PullRequest, pass passReviews,
+	log *slog.Logger,
+) (factory.EventData, bool) {
 	// GitHub will not merge a conflicting PR, so no approval can help the hold.
 	if hasConflicts(pr) {
 		return r.event(factory.EventConflict, w), true
@@ -202,9 +212,8 @@ func (r *Engine) approvalsOver(ctx context.Context, w factory.Wait, pr github.Pu
 			return factory.EventData{}, false
 		}
 	}
-	reviews, err := r.Pulls.Reviews(ctx, w.Item.Repo, w.PR)
-	if err != nil {
-		log.Error("read reviews of a waiting work item's PR", "err", err)
+	reviews, ok := r.reviewsOf(ctx, w, pass, log)
+	if !ok {
 		return factory.EventData{}, false
 	}
 	missing, changed := r.judgeApprovals(reviews, pr.HeadSHA, names, trust)

@@ -66,6 +66,8 @@ type mergeGitHub struct {
 	threadPages *threadPages
 	// reviewsDown answers a reviews read with a 500.
 	reviewsDown bool
+	// failingReviewReads answers that many of the next reviews reads with a 500.
+	failingReviewReads int
 	// comments are the bodies of the comments posted on PR #5, in order.
 	comments []string
 }
@@ -204,7 +206,8 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(threads))
 		return
 	case "/repos/acme/widgets/pulls/5/reviews":
-		if g.reviewsDown {
+		if g.reviewsDown || g.failingReviewReads > 0 {
+			g.failingReviewReads = max(g.failingReviewReads-1, 0)
 			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
 			return
 		}
@@ -256,6 +259,12 @@ func (g *mergeGitHub) setReviews(reviews ...map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.reviews = reviews
+}
+
+func (g *mergeGitHub) failNextReviewReads(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failingReviewReads = n
 }
 
 func (g *mergeGitHub) setThreadPages(pages threadPages) {
