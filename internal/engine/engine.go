@@ -563,7 +563,11 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 	r.endUnended(ctx)
 	r.renewHeld(ctx)
 	// Removing every temporary folder would remove a new run's TMPDIR; its end wakes the engine.
-	if !r.placeFree() || r.cleanups.clearingTmp() {
+	if r.cleanups.clearingTmp() {
+		return true, nil
+	}
+	// Without a free place only a run that no runner can run starts, to fail with why.
+	if !r.placeFree() && !r.someProviderUnavailable() {
 		return true, nil
 	}
 	starts, err := r.waitingStarts(ctx, runs, failed)
@@ -575,9 +579,6 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		return cmp.Compare(priority(b.factory, b.station), priority(a.factory, a.station))
 	})
 	for _, w := range starts {
-		if !r.placeFree() {
-			return true, startErr
-		}
 		if !r.placeFreeFor(w.ref, w.provider) {
 			left = true
 			continue

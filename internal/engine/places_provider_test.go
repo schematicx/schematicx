@@ -139,3 +139,53 @@ func TestTakeJob_EndsACodexJobInsteadOfGivingItWhenItsRunnerReannouncedCodexUnav
 		t.Errorf("run = %+v, want failed saying runner a cannot run Codex because %q", run, reason)
 	}
 }
+
+func TestRun_FailsACodexRunAtOnceWhileTheOnlyRunnerThatCannotRunCodexIsBusy(t *testing.T) {
+	t.Parallel()
+
+	// Given the only runner, of 1 place, announcing codex unavailable, G-1's run at implement holding that place with
+	// a turn no one takes, and G-2 waiting at a codex station
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	fac := &f.engine.Definition.Current().Factories[0]
+	review := fac.Stations[0]
+	review.Name, review.StartsOn = "review", factory.StartsOn{}
+	review.Provider, review.Tools, review.Model = factory.ProviderCodex, []factory.Tool{{Name: "Read"}}, ""
+	fac.Stations = append(fac.Stations, review)
+	fac.Model = ""
+	reason := "cannot start codex: not found"
+	announceAs(t, f.engine, "remote-1", runner.Announcement{
+		Places: 1, Unavailable: map[string]string{factory.ProviderCodex: reason},
+	})
+	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+	ran := make(chan struct{})
+	defer func() {
+		stop()
+		<-ran
+	}()
+	go func() {
+		defer close(ran)
+		f.engine.Run(ctx)
+	}()
+	waitFor(t, "G-1's turn job", func() bool {
+		run := detail(t, f.store).Run
+		return run != nil && len(turnJobsOf(t, f.store, run.ID)) == 1
+	})
+
+	// When G-2 comes to wait at the codex station
+	insertWaiting(t, f, "review")
+	f.engine.Wake()
+
+	// Then G-2's run fails saying no runner can run Codex, while G-1's run still holds the place
+	var run *factory.Run
+	waitFor(t, "G-2's run to end", func() bool {
+		d, err := f.store.WorkItemDetail(t.Context(), "G", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run = d.Run
+		return run != nil && run.Status != factory.RunRunning
+	})
+	if run.Status != factory.RunFailed || !strings.Contains(run.FailureReason, "no runner can run Codex") {
+		t.Errorf("G-2's run = %+v, want failed saying no runner can run Codex", run)
+	}
+}

@@ -61,6 +61,18 @@ func (r *Engine) placeFree() bool {
 	return false
 }
 
+// someProviderUnavailable reports whether some announced runner cannot start some provider's program.
+func (r *Engine) someProviderUnavailable() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.runners {
+		if len(p.unavailable) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // placeFreeFor reports whether a run of the work item ref at a station running on provider can take a place: on the
 // announced runner that has ref's folders when there is one and it can start provider's program, as it holds ref's
 // checkouts, else on any runner that can. When runners are announced and none can start provider's program, it
