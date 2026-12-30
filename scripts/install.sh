@@ -156,7 +156,7 @@ main() {
   tar -xzf "$tmp/$archive" -C "$tmp" schematicx || die "could not unpack schematicx from $archive"
 
   mkdir -p "$dir" || die "could not make $dir"
-  dir=$(cd "$dir" && pwd) || die "could not open $dir"
+  dir=$(cd -P "$dir" && pwd -P) || die "could not open $dir"
   [ ! -d "$dir/schematicx" ] || die "$dir/schematicx is a folder; move it away or set SCHEMATICX_INSTALL_DIR"
   # Staged on the install folder's file system, so the rename replaces a running program in one step.
   stage=$(mktemp -d "$dir/.schematicx-install.XXXXXX") || die "could not write to $dir"

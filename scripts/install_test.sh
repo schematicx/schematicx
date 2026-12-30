@@ -6,7 +6,8 @@ set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/install.sh
-tmp=$(mktemp -d) || exit 1
+# Physical, as install.sh resolves its folder: on macOS, TMPDIR lies under the /var link to /private/var.
+tmp=$(mktemp -d) && tmp=$(cd -P "$tmp" && pwd -P) || exit 1
 server_pid=
 cleanup() {
   if [ -n "$server_pid" ]; then
@@ -204,8 +205,7 @@ expect_refuses() {
   expect_only_program_in "$inst"
 }
 
-# new_terminal_finds <shell> <system> <path>: whether a new terminal's <shell> on <system> finds schematicx at <path>,
-# reading the startup files in $home as that system's terminal does: bash on macOS starts as a login shell.
+# macOS Terminal starts bash as a login shell.
 new_terminal_finds() {
   case "$1 $2" in
   *"bash Darwin") flag=-l ;;
@@ -410,6 +410,20 @@ for shell in "$dash" "$bash --posix"; do
   case "$out" in
   *"export PATH"*) fail "$name: output has an export PATH line" ;;
   esac
+
+  name="$shell_name folder named through a link and .."
+  # Given a link to releases/current, a releases/bin, and a bin beside the link holding another schematicx
+  new_case
+  mkdir -p "$c/releases/current" "$c/releases/bin" "$c/bin"
+  ln -s "$c/releases/current" "$c/link"
+  cp "$old" "$c/bin/schematicx"
+  # When installing into link/../bin
+  run_install SCHEMATICX_INSTALL_DIR="$c/link/../bin"
+  # Then the program goes into releases/bin, where the link leads, and the bin beside the link is left as it was
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  [ "$("$c/releases/bin/schematicx" version)" = "schematicx v0.2.0 linux_arm64" ] ||
+    fail "$name: releases/bin holds '$(ls -A "$c/releases/bin")'"
+  cmp -s "$old" "$c/bin/schematicx" || fail "$name: the schematicx in the bin beside the link changed"
 
   name="$shell_name folder in PATH"
   # Given an install folder that is in PATH
