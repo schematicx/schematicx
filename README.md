@@ -6,7 +6,7 @@ do the work and people stay in charge. It is one Go binary with an embedded web 
 ## Requirements
 
 Building from source needs Go at the version [go.mod](go.mod) names (1.27 now) and Node with npm for the web client in
-[web/](web/package.json). The built binary needs neither. `make check` also needs `dash`, `zsh` and `sha256sum`: on macOS,
+[web/](web/package.json). The built binary needs neither. `make check` also needs `dash` and `sha256sum`: on macOS,
 install `dash` and `coreutils` with Homebrew.
 
 ## Quick start

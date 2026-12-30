@@ -26,12 +26,11 @@ fail() {
   exit 1
 }
 
-for tool in dash bash zsh node curl tar gzip sha256sum; do
+for tool in dash bash node curl tar gzip sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed; this test needs it"
 done
 dash=$(command -v dash)
 bash=$(command -v bash)
-zsh=$(command -v zsh)
 sha256sum=$(command -v sha256sum)
 
 # bin: the commands install.sh may call, with uname and sysctl faked from FAKE_OS, FAKE_ARCH and FAKE_TRANSLATED.
@@ -217,6 +216,13 @@ new_terminal_finds() {
   [ "$found" = "$3" ]
 }
 
+# zsh is not installed everywhere. ~/.zshrc gets one export line, which a POSIX sh reads as zsh does.
+zshrc_finds() {
+  found=$(cd "$home" && env -i HOME="$home" PATH=/usr/bin:/bin "$dash" -c '. ./.zshrc; command -v schematicx' \
+    2>/dev/null | tail -n 1)
+  [ "$found" = "$1" ]
+}
+
 # run_fix <shell>: runs the printed command in $fix as it stands in <shell>.
 run_fix() {
   (cd "$home" && env -i HOME="$home" PATH=/usr/bin:/bin "$1" -c "$fix") || fail "$name: the printed command failed"
@@ -334,19 +340,29 @@ for shell in "$dash" "$bash --posix"; do
   [ -z "$(ls -A "$c/checkout")" ] || fail "$name: the linked folder holds files"
 
   for system in Linux Darwin; do
-    for login in "$zsh" "$bash"; do
-      name="$shell_name ${login##*/} on $system"
-      # Given the default folder, out of PATH, and a SHELL naming zsh or bash
-      new_case
-      # When installing
-      run_install SCHEMATICX_INSTALL_DIR= SHELL="/bin/${login##*/}" FAKE_OS=$system
-      # Then the printed command, run as it stands, makes a new terminal's shell find the program
-      [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
-      fix=$(printf '%s\n' "$out" | grep '^  echo ') || fail "$name: output has no echo command"
-      run_fix "$login"
-      new_terminal_finds "$login" "$system" "$home/.local/bin/schematicx" ||
-        fail "$name: a new shell finds '$found', want $home/.local/bin/schematicx"
-    done
+    name="$shell_name zsh on $system"
+    # Given the default folder, out of PATH, and a SHELL naming zsh
+    new_case
+    # When installing
+    run_install SCHEMATICX_INSTALL_DIR= SHELL=/bin/zsh FAKE_OS=$system
+    # Then the printed command, run as it stands with sh, makes ~/.zshrc find the program
+    [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+    fix=$(printf '%s\n' "$out" | grep '^  echo ') || fail "$name: output has no echo command"
+    run_fix "$dash"
+    zshrc_finds "$home/.local/bin/schematicx" ||
+      fail "$name: ~/.zshrc finds '$found', want $home/.local/bin/schematicx"
+
+    name="$shell_name bash on $system"
+    # Given the default folder, out of PATH, and a SHELL naming bash
+    new_case
+    # When installing
+    run_install SCHEMATICX_INSTALL_DIR= SHELL=/bin/bash FAKE_OS=$system
+    # Then the printed command, run as it stands, makes a new terminal's bash find the program
+    [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+    fix=$(printf '%s\n' "$out" | grep '^  echo ') || fail "$name: output has no echo command"
+    run_fix "$bash"
+    new_terminal_finds "$bash" "$system" "$home/.local/bin/schematicx" ||
+      fail "$name: a new bash finds '$found', want $home/.local/bin/schematicx"
   done
 
   name="$shell_name zsh command"
@@ -381,11 +397,11 @@ for shell in "$dash" "$bash --posix"; do
   new_case
   # When installing into it
   run_install SHELL=/bin/zsh
-  # Then the printed command, run as it stands, makes a new zsh find the program there
+  # Then the printed command, run as it stands with sh, makes ~/.zshrc find the program there
   [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
   fix=$(printf '%s\n' "$out" | grep '^  echo ') || fail "$name: output has no echo command"
-  run_fix "$zsh"
-  new_terminal_finds "$zsh" Linux "$inst/schematicx" || fail "$name: a new zsh finds '$found', want $inst/schematicx"
+  run_fix "$dash"
+  zshrc_finds "$inst/schematicx" || fail "$name: ~/.zshrc finds '$found', want $inst/schematicx"
 
   name="$shell_name folder name with shell characters"
   # Given an install folder whose name holds a dollar sign, a command substitution, a quote and a backslash, and zsh
@@ -393,11 +409,11 @@ for shell in "$dash" "$bash --posix"; do
   odd="$c/tools\$dev \$(touch $c/ran) it's a\\n"
   # When installing into it
   run_install SCHEMATICX_INSTALL_DIR="$odd" SHELL=/bin/zsh
-  # Then the printed command, run as it stands, makes a new zsh find the program in that folder and runs nothing else
+  # Then the printed command, run as it stands with sh, makes ~/.zshrc find the program there and runs nothing else
   [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
   fix=$(printf '%s\n' "$out" | grep -e '^  echo ' -e '^  printf ') || fail "$name: output has no command"
-  run_fix "$zsh"
-  new_terminal_finds "$zsh" Linux "$odd/schematicx" || fail "$name: a new zsh finds '$found', want $odd/schematicx"
+  run_fix "$dash"
+  zshrc_finds "$odd/schematicx" || fail "$name: ~/.zshrc finds '$found', want $odd/schematicx"
   [ ! -e "$c/ran" ] || fail "$name: the printed command ran a command"
 
   name="$shell_name folder in PATH, named with a trailing slash"
@@ -405,6 +421,18 @@ for shell in "$dash" "$bash --posix"; do
   new_case
   # When installing into it, named with a trailing slash
   run_install PATH="$inst:$bin" SCHEMATICX_INSTALL_DIR="$inst/"
+  # Then it prints no export PATH line
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  case "$out" in
+  *"export PATH"*) fail "$name: output has an export PATH line" ;;
+  esac
+
+  name="$shell_name folder in PATH through a link"
+  # Given a link to the install folder, first in PATH
+  new_case
+  ln -s "$inst" "$c/link"
+  # When installing into the folder
+  run_install PATH="$c/link:$bin"
   # Then it prints no export PATH line
   [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
   case "$out" in

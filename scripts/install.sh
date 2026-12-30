@@ -166,7 +166,10 @@ main() {
   mv -f "$stage/schematicx" "$dir/schematicx" || die "could not move the program to $dir/schematicx"
 
   say "$version"
-  if [ "$(command -v schematicx 2>/dev/null || true)" != "$dir/schematicx" ]; then
+  found=$(command -v schematicx 2>/dev/null || true)
+  # Physical, as $dir is, so a PATH entry through a link to the folder counts as the folder.
+  found_dir=$(cd -P "${found%/*}" 2>/dev/null && pwd -P || true)
+  if [ "$found_dir/${found##*/}" != "$dir/schematicx" ]; then
     path_fix
     say "$dir is not first in your PATH for schematicx."
     if [ -n "$rc_file" ]; then
