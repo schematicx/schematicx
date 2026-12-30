@@ -158,18 +158,24 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
   item moves on the new route without a restart, and it answers 200 `{ key, problems: [] }`. A file that cannot be
   written or deleted answers 500 `{ "error": "cannot write <path>: <reason>" }`, and the engine keeps its definition.
   Saves run one at a time.
-- A clean edit when `saveBy` is `pull_request` opens a pull request instead of writing the live checkout. While an open
+- When `saveBy` is `pull_request` an edit opens a pull request instead of writing the live checkout. While an open
   pull request of the repository has the head `factory-edit/<key>-<n>` for exactly this key, it answers 409
-  `{ "error": "the factory '<key>' has an open edit pull request: #<n> <url>; merge or close it first" }`. Otherwise
-  it fetches `origin/<default branch>`, adds a temporary `git worktree` of it on a new branch `factory-edit/<key>-<n>`,
-  `n` the first from 1 that neither the remote nor the clone has, applies the changes and deletes under the
-  definition's path in the repository, commits them as `Edit the <key> factory` and pushes the branch, never forcing.
+  `{ "error": "the factory '<key>' has an open edit pull request: #<n> <url>; merge or close it first" }` before any
+  check, so also for an edit with problems. Otherwise it fetches `origin/<default branch>`, adds a temporary
+  `git worktree` of it on a new branch `factory-edit/<key>-<n>`, `n` the first from 1 that neither the remote nor the
+  clone has, and runs the refusals below and the check on the definition folder in that worktree, not the live one:
+  a live checkout behind origin neither hides origin's newer files nor their problems. A refusal or a problem there
+  answers as for any edit (an edit whose files already match origin answers 400 `the edit changes nothing`, and a
+  factory origin lacks answers 404) and nothing is committed or pushed. A clean edit's changes and deletes are applied
+  under the definition's path in the repository, committed as `Edit the <key> factory` by `Schematicx
+  <schematicx@example.com>`, whatever git identity the host has, and the branch is pushed, never forcing.
   It then opens the pull request `Edit factory: <key>` into the default branch, with the body
   ``Edits `<path in repo>/factories/<key>/`. Merge it to change the factory.``, and answers 201
   `{ key, problems: [], pullRequest, url }`. A refused push answers 502 `{ "error": "git push was rejected: <git's
   message>" }`; a pull request GitHub does not open after the push answers 502
-  `{ "error": "branch <branch> was pushed but the pull request was not opened: <why>" }`. The worktree is removed
-  whatever the outcome, and the live checkout's files and HEAD never change. A dry run makes no GitHub call.
+  `{ "error": "branch <branch> was pushed but the pull request was not opened: <why>" }`. The worktree and its local
+  branch are removed whatever the outcome, and the live checkout's files, HEAD, branches and config never change. A
+  dry run checks the live folder and makes no GitHub call.
 - `problems`: `[{ file, station?, key?, message }]`, every fault the loader finds, in other factories' files too (a
   letter clash). `file` is relative to the definition folder; `station` is set when the file is
   `factories/<k>/stations/<name>.md`; `key` is the front-matter key at fault, such as `next.pass` or `starts_on.label`.
