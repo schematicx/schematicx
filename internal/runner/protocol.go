@@ -29,6 +29,7 @@ type AnnounceBody struct {
 	Places      int               `json:"places"`
 	Unavailable map[string]string `json:"unavailable,omitempty"`
 	Draining    StrictBool        `json:"draining,omitempty"`
+	Session     string            `json:"session,omitempty"`
 	Protocol    int               `json:"protocol"`
 }
 

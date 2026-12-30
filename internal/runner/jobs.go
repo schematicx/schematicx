@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"crypto/rand"
 	"context"
 	"errors"
 	"fmt"
@@ -47,6 +48,9 @@ type Announcement struct {
 	Unavailable map[string]string
 	// Draining is that it takes no new run's place, while the runs holding its places keep them until they end.
 	Draining bool
+	// Session names one start of the runner. Once a session announced itself draining, its announcements without
+	// draining are ignored, since they can only be earlier ones that reached the engine late.
+	Session string
 }
 
 // TurnStop is why the turn of a held job is to end. Its runner ends the turn's program and still sends its last
@@ -143,6 +147,7 @@ func (l *Local) Run(ctx context.Context) error {
 		}
 	}
 	announcement := l.Work.Announcement(places)
+	announcement.Session = rand.Text()
 	if announced, err := l.announce(ctx, announcement); err != nil || !announced {
 		return err
 	}
@@ -219,7 +224,7 @@ func (l *Local) announceDrainingAfterAnUnansweredAnnouncement(ctx context.Contex
 	if limit <= 0 {
 		limit = DefaultShutdownReportLimit
 	}
-	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	drainCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	a.Draining = true
 	if err := l.Jobs.Announce(drainCtx, l.holder(), a); err != nil {

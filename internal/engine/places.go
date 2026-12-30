@@ -17,6 +17,8 @@ type runnerPlaces struct {
 	offered, held int
 	// draining is that the runner takes no new run's place, while the runs holding its places keep them.
 	draining bool
+	// session is the runner's session that sent its last announcement taken.
+	session string
 	// unavailable is, by provider, why the runner cannot start that provider's program.
 	unavailable map[string]string
 }
@@ -30,7 +32,9 @@ type heldPlace struct {
 // the programs of a.Unavailable's providers, and wakes the engine so waiting work can start on it. A later
 // announcement of holder replaces the earlier one; runs already holding more places keep them until they end. While
 // a.Draining, holder takes no new run's place, also for a work item whose folders it has, which then waits; the runs
-// holding its places keep them, and their turns' jobs and actions still go to it. Places below 1 are refused.
+// holding its places keep them, and their turns' jobs and actions still go to it. Once a.Session announced itself
+// draining, its announcements without draining are ignored: they were sent earlier and reached the engine late, and
+// only a new session ends the drain. Places below 1 are refused.
 func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcement) error {
 	if a.Places < 1 {
 		return fmt.Errorf("announce runner %s: %d places, want at least 1", holder, a.Places)
@@ -44,6 +48,11 @@ func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcemen
 		p = &runnerPlaces{}
 		r.runners[holder] = p
 	}
+	if p.draining && !a.Draining && a.Session != "" && a.Session == p.session {
+		r.mu.Unlock()
+		return nil
+	}
+	p.session = a.Session
 	p.offered = a.Places
 	p.unavailable = a.Unavailable
 	p.draining = a.Draining

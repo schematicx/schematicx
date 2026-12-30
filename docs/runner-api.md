@@ -19,7 +19,7 @@ call.
 
 | Path | Body | Answer |
 | --- | --- | --- |
-| `announce` | `{"holder", "places", "unavailable", "draining", "protocol"}` | 204 |
+| `announce` | `{"holder", "places", "unavailable", "draining", "session", "protocol"}` | 204 |
 | `places` | `{"holder"}` | 200 `{"held"}` |
 | `jobs/take` | `{"holder", "session", "take"}` | 200 `{"job", "request"}`, 204 when no job came, or 410 when the take has ended |
 | `jobs/{id}/extend` | `{"holder"}` | 200 `{"extended", "until", "stop"}` |
@@ -33,6 +33,8 @@ The announcement gives these fields:
 - `unavailable`: for each provider whose program the runner cannot start, the reason.
 - `draining`: `true` while the runner is going away: it takes no new run's place, while the runs holding its places
   keep them until they end. Left out, it is `false`.
+- `session`: a name the runner picks at each start. Once a session announced itself draining, the engine ignores its
+  announcements without draining, which can only be earlier ones that arrived late; a new start ends the drain.
 - `protocol`: the protocol version the runner speaks.
 
 `places` answers `held`, how many runs hold a place on the runner, counting each clean-up of a run's folders still

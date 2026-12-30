@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -191,5 +192,61 @@ func TestRunOnce_CountsThePlaceOfARunBeingAdmittedWhenItsRunnerBeginsDraining(t 
 	}
 	if run := detail(t, f.store).Run; run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", run)
+	}
+}
+
+// lateFirstAnnouncement are Jobs at an engine that takes the first announcement only after its sender gave up on it:
+// it keeps the announcement, answers when ctx ends, and leaves it to the test to apply.
+type lateFirstAnnouncement struct {
+	runner.Jobs
+	first      chan runner.Announcement
+	announcing chan struct{}
+	once       sync.Once
+}
+
+func (l *lateFirstAnnouncement) Announce(ctx context.Context, holder string, a runner.Announcement) error {
+	first := false
+	l.once.Do(func() { first = true })
+	if !first {
+		return l.Jobs.Announce(ctx, holder, a)
+	}
+	close(l.announcing)
+	<-ctx.Done()
+	l.first <- a
+	return ctx.Err()
+}
+
+func TestAnnounce_LeavesAWaitingRunWaitingWhenARunnersFirstAnnouncementArrivesAfterItsDrain(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting, and the only runner stopped while the engine had not yet taken its first announcement
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	jobs := &lateFirstAnnouncement{
+		Jobs: f.engine, first: make(chan runner.Announcement, 1), announcing: make(chan struct{}),
+	}
+	drain := make(chan struct{})
+	local := &runner.Local{Jobs: jobs, Work: workOf(t, f.engine), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	<-jobs.announcing
+	close(drain)
+	if err := <-returned; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// When the engine takes the first announcement now, and runs for a while
+	if err := f.engine.Announce(t.Context(), runner.DefaultHolder, <-jobs.first); err != nil {
+		t.Fatalf("announce the first announcement late: %v", err)
+	}
+	waiting, stopWaiting := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer stopWaiting()
+	waitErr := f.engine.RunOnce(waiting)
+
+	// Then no run started
+	if !errors.Is(waitErr, context.DeadlineExceeded) {
+		t.Errorf("RunOnce = %v, want it waiting until its context ended", waitErr)
+	}
+	if run := detail(t, f.store).Run; run != nil {
+		t.Errorf("run = %+v, want none on a runner that has exited", run)
 	}
 }
