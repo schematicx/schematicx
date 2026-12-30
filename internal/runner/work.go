@@ -143,6 +143,11 @@ func (w *Work) WaitForClone(ctx context.Context, repo string) error {
 	return w.folders().WaitForClone(ctx, repo)
 }
 
+// CloneBusy reports whether another git call holds repo's clone, as Folders.CloneBusy does.
+func (w *Work) CloneBusy(repo string) bool {
+	return w.folders().CloneBusy(repo)
+}
+
 // Discard undoes what Prepare did for req, as Folders.Discard does.
 func (w *Work) Discard(ctx context.Context, req FolderRequest, prepared Prepared) {
 	w.folders().Discard(w.gitContext(ctx), req, prepared)

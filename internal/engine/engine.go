@@ -1415,7 +1415,12 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	stopCtx, stopRun := context.WithCancelCause(ctx)
 	defer stopRun(nil)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
-	defer cancel()
+	cancels := []context.CancelFunc{cancel}
+	defer func() {
+		for _, cancel := range cancels {
+			cancel()
+		}
+	}()
 	runDeadline, _ := runCtx.Deadline()
 	r.stoppable(runID, stopRun, runDeadline)
 	defer r.agentEnded(runID)
@@ -1430,7 +1435,12 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err != nil {
 		return "", nil, err
 	}
-	branch, err := r.branchOf(runCtx, runID, w, branchMade)
+	var branch string
+	if err := r.outsideCloneWaits(stopCtx, &runCtx, &cancels, runID, w, nil, func(ctx context.Context) {
+		branch, err = r.branchOf(ctx, runID, w, branchMade)
+	}); err != nil {
+		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
+	}
 	if err != nil {
 		log.Error("find branch", "err", err)
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
@@ -1471,22 +1481,30 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	if !inPlace {
 		var err error
-		runCtx, cancel, err = r.waitForClone(stopCtx, runCtx, runID, w, grant)
-		defer cancel()
+		runCtx, cancel, err = r.afterCloneWait(stopCtx, runID, w, time.Until(deadlineOf(runCtx)), &grant)
+		cancels = append(cancels, cancel)
 		if err != nil {
 			return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 		}
-	}
-	switch {
-	case inPlace:
-	case start.spawn != nil:
-		if reason, err := r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station),
-			limit); reason != "" || err != nil {
-			return orStopped(runCtx, reason), nil, err
+		var reason string
+		addWorktree := func(runCtx context.Context) {
+			if start.spawn != nil {
+				reason, err = r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station), limit)
+				return
+			}
+			// A try stopped at the time limit may have left a clean-up that records the branch as made.
+			if err = r.cleanups.waitRef(runCtx, ref); err != nil {
+				reason, err = "Could not add a git worktree for "+ref+": "+err.Error(), nil
+				return
+			}
+			if branchMade, err = r.Store.BranchMade(storeCtx, runID); err == nil {
+				reason, err = r.addRunWorktree(ctx, runCtx, runID, w, branch, branchMade, limit, log)
+			}
 		}
-	default:
-		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, branch, branchMade, limit, log); reason != "" ||
-			err != nil {
+		if grantErr := r.outsideCloneWaits(stopCtx, &runCtx, &cancels, runID, w, &grant, addWorktree); grantErr != nil {
+			return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+grantErr.Error()), nil, nil
+		}
+		if reason != "" || err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
@@ -1877,26 +1895,73 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	return "", nil
 }
 
-// waitForClone has the runner wait until no other git call holds w's clone, such as another work item's clean-up,
-// outside run runID's time limit, and answers runCtx with its deadline moved by that wait and the grant given again
-// until then. A wait that fails leaves the prepare to wait for the clone itself.
-func (r *Engine) waitForClone(stopCtx, runCtx context.Context, runID int64, w factory.WorkItem,
-	grant factory.RunGrant,
+// afterCloneWait has the runner wait until no other git call holds w's clone, such as another work item's clean-up,
+// outside run runID's time limit, and answers the run's context under stopCtx with left of its time limit from then
+// on, and grant, when not nil, given again until then. A wait that fails leaves the next git call to wait for the
+// clone itself.
+func (r *Engine) afterCloneWait(stopCtx context.Context, runID int64, w factory.WorkItem, left time.Duration,
+	grant *factory.RunGrant,
 ) (context.Context, context.CancelFunc, error) {
-	deadline, _ := runCtx.Deadline()
 	r.setRunDeadline(runID, time.Time{})
-	started := time.Now()
 	answer, err := r.act(stopCtx, w.Ref(), runID, runner.ActionRequest{Kind: runner.ActionWaitClone, Repo: w.Repo})
 	if waitErr := failed(answer, err); waitErr != nil {
 		r.Logger.Warn("wait for the clone before preparing the run's folder", "run", runID, "err", waitErr)
-		r.setRunDeadline(runID, deadline)
-		return runCtx, func() {}, nil
 	}
-	deadline = deadline.Add(time.Since(started))
+	deadline := time.Now().Add(left)
 	r.setRunDeadline(runID, deadline)
 	moved, cancel := context.WithDeadlineCause(stopCtx, deadline, errTimeLimit)
+	if grant == nil {
+		return moved, cancel, nil
+	}
 	grant.Until = deadline
-	return moved, cancel, r.giveGrant(moved, grant)
+	return moved, cancel, r.giveGrant(moved, *grant)
+}
+
+// outsideCloneWaits runs step under *runCtx, the context of run runID, and again for as long as it is stopped at the
+// time limit while another git call holds w's clone: that try spent its time waiting for the clone, so the run waits
+// for the clone outside its time limit, as afterCloneWait does, and tries again with the time it had when the try
+// began. *runCtx is the context of the last try, whose cancel is added to cancels. Its error is a failed grant.
+func (r *Engine) outsideCloneWaits(stopCtx context.Context, runCtx *context.Context, cancels *[]context.CancelFunc,
+	runID int64, w factory.WorkItem, grant *factory.RunGrant, step func(ctx context.Context),
+) error {
+	for {
+		deadline := deadlineOf(*runCtx)
+		left := time.Until(deadline)
+		step(*runCtx)
+		if !errors.Is(context.Cause(*runCtx), errTimeLimit) {
+			return nil
+		}
+		if !r.cloneBusy(stopCtx, runID, w) {
+			r.setRunDeadline(runID, deadline)
+			return nil
+		}
+		r.Logger.Info("the run's time limit ended while another git call held the clone; it tries again",
+			"run", runID, "work_item", w.Ref())
+		ctx, cancel, err := r.afterCloneWait(stopCtx, runID, w, left, grant)
+		*cancels = append(*cancels, cancel)
+		*runCtx = ctx
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// cloneBusy reports whether another git call holds w's clone now, asked as an action of run runID, whose spent time
+// limit it leaves out. A failed ask reports false.
+func (r *Engine) cloneBusy(stopCtx context.Context, runID int64, w factory.WorkItem) bool {
+	r.setRunDeadline(runID, time.Time{})
+	answer, err := r.act(stopCtx, w.Ref(), runID, runner.ActionRequest{Kind: runner.ActionCloneBusy, Repo: w.Repo})
+	if busyErr := failed(answer, err); busyErr != nil {
+		r.Logger.Warn("ask whether another git call holds the clone", "run", runID, "err", busyErr)
+		return false
+	}
+	return answer.Bool
+}
+
+// deadlineOf is the deadline of ctx, which has one.
+func deadlineOf(ctx context.Context) time.Time {
+	deadline, _ := ctx.Deadline()
+	return deadline
 }
 
 // prepare has the runner holding req's folder check req's branch out there, as an action of req's run.

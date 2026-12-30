@@ -79,6 +79,95 @@ func TestRunOnce_StartsTheAgentWhenTheClonesLockIsHeldPastTheRunsTimeLimit(t *te
 	}
 }
 
+// runOnceInBackground runs f's engine once in the background, waits until its run is going, and answers a channel that
+// receives RunOnce's error.
+func runOnceInBackground(t *testing.T, f fixture) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
+	waitForActiveRun(t, f)
+	return done
+}
+
+// assertRunDoneByAgent waits up to 10s for done and checks that the agent recorded a call in calls and the run is done.
+func assertRunDoneByAgent(t *testing.T, f fixture, done <-chan error, calls string) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run is still running 10s after the lock was released")
+	}
+	if _, err := os.Stat(calls); err != nil {
+		t.Errorf("claude calls file: %v, want claude run", err)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestRetry_StartsTheAgentWhenTheClonesLockIsHeldPastTheTimeLimitWhileItsBranchIsOnlyOnOrigin(t *testing.T) {
+	// Given G-1, whose failed first run made its branch, which is now only on origin, retried at a station with a time
+	// limit of 1s, a claude that records its call, and the clone's lock held by another work item's clean-up
+	f := newFixture(t, "")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Second
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	f.engine.WaitForCleanups()
+	branch := "schematicx/G-1-label-the-button"
+	gitIn(t, f.clone, "push", f.origin, branch)
+	gitIn(t, f.clone, "branch", "-D", branch)
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	release := holdClone(t, f)
+
+	// When the engine runs the retry and the lock is released 2s after the run started
+	done := runOnceInBackground(t, f)
+	time.Sleep(2 * time.Second)
+	release()
+
+	// Then the agent ran and the run is done
+	assertRunDoneByAgent(t, f, done, calls)
+}
+
+func TestRunOnce_StartsTheAgentWhenASecondCleanUpTakesTheClonesLockAfterTheFirstPastTheTimeLimit(t *testing.T) {
+	// Given a station with a time limit of 1s, a claude that records its call, and the clone's lock held by another
+	// work item's clean-up
+	f := newFixture(t, "")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Second
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
+	release := holdClone(t, f)
+
+	// When the engine runs once, a second clean-up waits for the lock 2s after the run started and holds it for 2s
+	// once the first releases it
+	done := runOnceInBackground(t, f)
+	time.Sleep(2 * time.Second)
+	second := make(chan struct{})
+	go func() {
+		defer close(second)
+		unlock, err := worktree.LockClone(t.Context(), f.clone)
+		if err != nil {
+			return
+		}
+		time.Sleep(2 * time.Second)
+		unlock()
+	}()
+	time.Sleep(100 * time.Millisecond)
+	release()
+
+	// Then the agent ran and the run is done
+	assertRunDoneByAgent(t, f, done, calls)
+	<-second
+}
+
 func TestStopRun_EndsARunWaitingForTheClonesLockBeforeItsAgentStarts(t *testing.T) {
 	t.Parallel()
 
@@ -95,15 +184,21 @@ func TestStopRun_EndsARunWaitingForTheClonesLockBeforeItsAgentStarts(t *testing.
 	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	err := f.engine.StopRun(stopCtx, runID, "It looks stuck", nil)
-	release()
-	if runErr := <-done; runErr != nil {
-		t.Fatalf("RunOnce: %v", runErr)
-	}
 
-	// Then the stop is accepted, the run failed with its reason and the agent never ran
+	// Then the stop is accepted, the run ends while the lock is still held, failed with its reason, and the agent never
+	// ran
 	if err != nil {
 		t.Fatalf("StopRun: %v", err)
 	}
+	select {
+	case runErr := <-done:
+		if runErr != nil {
+			t.Fatalf("RunOnce: %v", runErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stopped run is still running 10s later while the lock is held")
+	}
+	release()
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed ||
 		d.Run.FailureReason != "It looks stuck" {
 		t.Errorf("run = %+v, want failed with %q", d.Run, "It looks stuck")

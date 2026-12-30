@@ -29,6 +29,25 @@ func LockClone(ctx context.Context, clone string) (func(), error) {
 	}
 }
 
+// CloneBusy reports whether clone's slot in cloneLocks is held now, without waiting for it.
+func CloneBusy(clone string) bool {
+	held, ok := cloneLocks.Load(clone)
+	if !ok {
+		return false
+	}
+	lock, ok := held.(chan struct{})
+	if !ok {
+		panic(fmt.Sprintf("cloneLocks holds %T for %s, want chan struct{}", held, clone))
+	}
+	select {
+	case lock <- struct{}{}:
+		<-lock
+		return false
+	default:
+		return true
+	}
+}
+
 // LockCloneWithin is LockClone waiting at most limit, even after ctx is done. Cleanup that gets ErrCloneBusy runs
 // without the lock: a leftover worktree or processes are worse than a spawn's read failing.
 func LockCloneWithin(ctx context.Context, clone string, limit time.Duration) (func(), error) {

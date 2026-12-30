@@ -40,6 +40,7 @@ const (
 	ActionMeasureMerged       ActionKind = "measure_merged"
 	ActionSummarize           ActionKind = "summarize"
 	ActionWaitClone           ActionKind = "wait_clone"
+	ActionCloneBusy           ActionKind = "clone_busy"
 )
 
 // ActionRequest is one call of a Work method as plain data: Kind names the method, and the fields it takes are set.
@@ -81,7 +82,7 @@ type ActionAnswer struct {
 	// UnknownRun is a Failure that is a *factory.UnknownRunError: the gateway held no grant of the run.
 	UnknownRun bool
 
-	// Bool is Exists', HasChanges', OnBranchWithPrefix's and MergedSpawnLeft's answer.
+	// Bool is Exists', HasChanges', OnBranchWithPrefix's, MergedSpawnLeft's and CloneBusy's answer.
 	Bool bool
 	// Text is Head's, DiffStat's, FindBranch's and Summarize's answer, and Bytes Diff's.
 	Text  string
@@ -152,6 +153,8 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 		a.Text, err = w.Summarize(ctx, req.Summary)
 	case ActionWaitClone:
 		err = w.WaitForClone(ctx, req.Repo)
+	case ActionCloneBusy:
+		a.Bool = w.CloneBusy(req.Repo)
 	default:
 		err = fmt.Errorf("unknown action kind %q", req.Kind)
 	}
