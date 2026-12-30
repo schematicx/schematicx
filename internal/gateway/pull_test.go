@@ -366,8 +366,10 @@ func TestPull_AnswersAJobWhoseHandlerPanicsAsAnUnknownOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	taker := &givingOne{job: gateway.EngineJob(gw, 1, http.MethodGet, "/gateway/v1/panic"),
-		answers: make(chan gatewayjobs.Answer, 1)}
+	taker := &givingOne{
+		job:     gateway.EngineJob(gw, 1, http.MethodGet, "/gateway/v1/panic"),
+		answers: make(chan gatewayjobs.Answer, 1),
+	}
 
 	// When it pulls a job of that endpoint
 	pull(t, gw, taker)
