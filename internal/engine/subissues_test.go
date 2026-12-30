@@ -54,6 +54,8 @@ type subIssuesGitHub struct {
 	// blockerStates is the state a GET of an issue's blocked_by shows the issue with an id in, as when it changed
 	// after the sub-issues list was read.
 	blockerStates map[string]string
+	// refuseBlocks is how many POSTs to an issue's blocked_by are answered with a 500 before the rest are accepted.
+	refuseBlocks int
 }
 
 type githubRefusal struct {
@@ -92,12 +94,13 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(issue)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues" && g.refuseLink != nil:
+		refusal := g.refuseLink
 		if g.refuseLinks--; g.refuseLinks == 0 {
 			g.refuseLink = nil
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(g.refuseLink.status)
-		body, _ := json.MarshalIndent(map[string]string{"message": g.refuseLink.message}, "", "  ")
+		w.WriteHeader(refusal.status)
+		body, _ := json.MarshalIndent(map[string]string{"message": refusal.message}, "", "  ")
 		_, _ = w.Write(body)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues":
 		id, ok := in["sub_issue_id"].(float64)
@@ -108,6 +111,9 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.subs = append(g.subs, g.created[int64(id)])
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by") && g.refuseBlocks > 0:
+		g.refuseBlocks--
+		http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/dependencies/blocked_by"):
 		issue := strings.TrimSuffix(r.URL.Path, "/dependencies/blocked_by")
 		g.blockedBy[issue] = append(g.blockedBy[issue], fmt.Sprint(in["issue_id"]))

@@ -121,7 +121,7 @@ func (m *Memory) CreateSubTask(_ context.Context, parentKey string, _ ticket.New
 }
 
 // LinkSubTask answers an error wrapping ticket.ErrUnsupported: only PutSubTask gives a ticket sub-tasks.
-func (m *Memory) LinkSubTask(_ context.Context, parentKey, key string) error {
+func (m *Memory) LinkSubTask(_ context.Context, parentKey, key string, _ []string) error {
 	return fmt.Errorf("link %s as a sub-task of ticket %s: %w", key, parentKey, ticket.ErrUnsupported)
 }
 

@@ -235,6 +235,30 @@ func TestCreateSubissue_LinksTheIssueCreatedEarlierWhenATaskIsFiledAgainAfterIts
 	}
 }
 
+func TestCreateSubissue_MarksTheBlockersOfTheIssueItLinksWhenATaskIsFiledAgainAfterBothFailed(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7 with sub-issue #8, and GitHub refusing the first blocked_by mark and the first sub-issue link
+	gh := newSubIssuesGitHub("Existing task")
+	gh.refuseBlocks = 1
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Try again"}
+	gh.refuseLinks = 1
+	f := planFixture(t, gh)
+
+	// When the agent files the task blocked by #8, which fails, and then files it again
+	answers := createSubissueRun(t, f, subissueArgs("Add the label", 8), subissueArgs("Add the label", 8))
+
+	// Then the second filing answers #20 as created, and starting #20 is refused as blocked by #8
+	if answers[1].IsError || answers[1].Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", answers[1])
+	}
+	started := startSubissueRun(t, startFixture(t, gh), 20)[0]
+	want := "#20 is blocked by #8: start it once each is merged or skipped."
+	if !started.IsError || !strings.Contains(started.Content[0].Text, want) {
+		t.Errorf("start_subissue answer = %+v, want an error holding %q", started, want)
+	}
+}
+
 func TestCreateSubissue_RefusesMalformedInputWithItsOwnMessage(t *testing.T) {
 	t.Parallel()
 

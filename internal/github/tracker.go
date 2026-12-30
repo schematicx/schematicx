@@ -157,8 +157,10 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 	return tk, blockerErr
 }
 
-// LinkSubTask adds the issue with key (owner/repo#20) as a sub-issue of the issue with parentKey (owner/repo#12).
-func (tr IssueTracker) LinkSubTask(ctx context.Context, parentKey, key string) error {
+// LinkSubTask adds the issue with key (owner/repo#20) as a sub-issue of the issue with parentKey (owner/repo#12), and
+// marks it blocked by each of blockedBy, which must be sub-issues of that issue, it is not marked blocked by yet. A
+// blocker that cannot be read or marked answers a *ticket.BlockerError naming the first one.
+func (tr IssueTracker) LinkSubTask(ctx context.Context, parentKey, key string, blockedBy []string) error {
 	repo, parent, err := splitKey(parentKey)
 	if err != nil {
 		return err
@@ -167,11 +169,33 @@ func (tr IssueTracker) LinkSubTask(ctx context.Context, parentKey, key string) e
 	if err != nil {
 		return err
 	}
+	blockerIDs, err := tr.subIssueIDs(ctx, repo, parent, blockedBy)
+	if err != nil {
+		return err
+	}
 	child, err := tr.Client.Issue(ctx, childRepo, number)
 	if err != nil {
 		return err
 	}
-	return tr.Client.AddSubIssue(ctx, repo, parent, child.ID)
+	if err := tr.Client.AddSubIssue(ctx, repo, parent, child.ID); err != nil {
+		return err
+	}
+	if len(blockerIDs) == 0 {
+		return nil
+	}
+	marked, err := tr.Client.ListBlockedBy(ctx, childRepo, number)
+	if err != nil {
+		return &ticket.BlockerError{Blocker: blockedBy[0], Err: err}
+	}
+	for i, id := range blockerIDs {
+		if slices.ContainsFunc(marked, func(m SubIssue) bool { return m.ID == id }) {
+			continue
+		}
+		if err := tr.Client.AddBlockedBy(ctx, childRepo, number, id); err != nil {
+			return &ticket.BlockerError{Blocker: blockedBy[i], Err: err}
+		}
+	}
+	return nil
 }
 
 // subIssueIDs is GitHub's id of each of keys, in order, each a sub-issue of issue parent of repo.

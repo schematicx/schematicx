@@ -164,15 +164,14 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		return ToolResult{}, err
 	}
 	if unlinked != 0 {
-		return s.linkSubissue(ctx, tracker, unlinked, in.Title)
+		return s.linkSubissue(ctx, tracker, unlinked, in.Title, blockers)
 	}
 	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
 		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})
 	var blockerProblem string
 	var blockerErr *ticket.BlockerError
 	if errors.As(err, &blockerErr) {
-		blockerProblem = fmt.Sprintf("could not mark it blocked by #%d: %s", keyNumber(blockerErr.Blocker),
-			commandoutput.FirstLine(blockerErr.Err.Error(), blockerErr.Err))
+		blockerProblem = blockerProblemOf(blockerErr)
 		err = nil
 	}
 	switch {
@@ -221,12 +220,21 @@ func (s ToolSet) unlinkedSubissue(ctx context.Context, title string) (int, error
 	return number, nil
 }
 
-// linkSubissue makes issue number, created earlier for the task titled title, a sub-issue of the work item's issue and
-// answers it as a new task, so filing the task again does not create a second issue.
-func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number int, title string) (ToolResult, error) {
+// linkSubissue makes issue number, created earlier for the task titled title, a sub-issue of the work item's issue
+// blocked by blockers and answers it as a new task, so filing the task again does not create a second issue.
+func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number int, title string, blockers []string,
+) (ToolResult, error) {
 	parent := s.run.TicketKey
 	key := parent[:strings.LastIndexByte(parent, '#')+1] + strconv.Itoa(number)
-	if err := tracker.LinkSubTask(ctx, parent, key); err != nil {
+	err := tracker.LinkSubTask(ctx, parent, key, blockers)
+	var blockerErr *ticket.BlockerError
+	if errors.As(err, &blockerErr) {
+		if err := s.recordSubissue(ctx, factory.SubissuePlanned, factory.Ticket{Key: key, Title: title}); err != nil {
+			return ToolResult{}, err
+		}
+		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, title, blockerProblemOf(blockerErr))), nil
+	}
+	if err != nil {
 		return refused(fmt.Sprintf("create_subissue could not make #%d, created earlier for this task, a sub-issue "+
 			"of #%d: %s. Stop the run and name #%d and GitHub's reason, so a person can link or close it.",
 			number, keyNumber(parent), oneLine(err), number)), nil
@@ -235,6 +243,12 @@ func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, title)}, nil
+}
+
+// blockerProblemOf says which blocker err could not mark the sub-issue blocked by, and why.
+func blockerProblemOf(err *ticket.BlockerError) string {
+	return fmt.Sprintf("could not mark it blocked by #%d: %s", keyNumber(err.Blocker),
+		commandoutput.FirstLine(err.Err.Error(), err.Err))
 }
 
 // GitHub's refusal may span several lines, so taking only the first can lose the reason.

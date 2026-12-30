@@ -398,7 +398,7 @@ func (labelledIssues) SubTasks(context.Context, string) ([]factory.Ticket, error
 
 func (labelledIssues) Blockers(context.Context, string) ([]factory.Ticket, error) { return nil, nil }
 
-func (labelledIssues) LinkSubTask(context.Context, string, string) error { return nil }
+func (labelledIssues) LinkSubTask(context.Context, string, string, []string) error { return nil }
 
 func (labelledIssues) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
 
