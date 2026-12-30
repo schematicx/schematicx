@@ -224,12 +224,13 @@ func TestEditFactory_AnswersConflictToASecondEditAfterARealFirstOne(t *testing.T
 		t.Fatalf("first POST edits = %d %s, want 201", code, answer)
 	}
 
-	// When posting a second clean edit of full
+	// When posting a second edit of full, which sends review's pass to a station that does not exist
+	review := strings.Replace(liveFile(t, f.dir, reviewPath), "pass: merge", "pass: nowhere", 1)
 	code, answer := postEdit(t, f.editFixture, "full", editJSON(t, editBody{Changes: []fileChange{{
-		Path: reviewPath, Content: liveFile(t, f.dir, reviewPath) + "\nOther.\n",
+		Path: reviewPath, Content: review,
 	}}}))
 
-	// Then it answers 409 naming PR #7
+	// Then it answers 409 naming PR #7, not 422
 	want := `{"error":"the factory 'full' has an open edit pull request: #7 https://github.com/acme/factory/pull/7; ` +
 		`merge or close it first"}`
 	if code != http.StatusConflict || answer != want {

@@ -582,6 +582,56 @@ func TestSavePullRequest_KeepsOriginsNewerFilesWhenTheLiveCheckoutIsBehind(t *te
 	}
 }
 
+func TestSavePullRequest_RefusesAnEditOfAFileOriginChangedSinceTheLiveCheckout(t *testing.T) {
+	// Given a definition clone whose origin changed review.md after the live checkout
+	d := newDefinitionClone(t)
+	d.pushToOriginOnly(t, func() { d.write(t, reviewPath, d.live(t, reviewPath)+"Origin's change.\n") })
+
+	// When saving an edit of review.md built from the live file
+	_, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
+	})
+
+	// Then it is refused as stale and nothing is pushed
+	var refusal *factoryedit.RefusalError
+	want := "the live definition folder's " + reviewPath + " differs from origin/main's: " +
+		"pull the live checkout, then edit again"
+	if !errors.As(err, &refusal) || refusal.Kind != factoryedit.RefusedStale || refusal.Message != want {
+		t.Errorf("err = %v, want a RefusedStale refusal %q", err, want)
+	}
+	if got := git(t, d.bare, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
+		t.Errorf("remote edit branches = %q, want none", got)
+	}
+}
+
+func TestSavePullRequest_CommitsANewStationFileTheRepoIgnores(t *testing.T) {
+	// Given a definition clone whose repo ignores probe.md, and an edit sending review's pass to a new probe station
+	d := newDefinitionClone(t)
+	if err := os.WriteFile(filepath.Join(d.clone, ".gitignore"), []byte("probe.md\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, d.clone, "add", ".gitignore")
+	git(t, d.clone, "commit", "--quiet", "-m", "Ignore probe.md")
+	git(t, d.clone, "push", "--quiet", "origin", "main")
+	probePath := "factories/full/stations/probe.md"
+	probe := "---\ntools: [Read]\nnext: merge\n---\n# Probe\n"
+
+	// When saving it by pull request
+	problems, _, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{Changes: []factoryedit.FileChange{
+		{Path: reviewPath, Content: d.reviewPassingTo(t, "probe")},
+		{Path: probePath, Content: probe},
+	}})
+	// Then the branch's commit adds probe.md beside the changed review.md
+	if err != nil || len(problems) > 0 {
+		t.Fatalf("SavePullRequest = %v, %v", problems, err)
+	}
+	got := git(t, d.bare, "diff", "--name-status", "main", "factory-edit/full-1")
+	want := "A\tdefinition/" + probePath + "\nM\tdefinition/" + reviewPath
+	if got != want {
+		t.Errorf("changes = %q, want %q", got, want)
+	}
+}
+
 func TestSavePullRequest_AnswersTheProblemsFoundInOriginsFiles(t *testing.T) {
 	// Given a definition clone whose origin removed triage, and an edit sending review's changes to triage,
 	// which is clean against the live folder
@@ -699,11 +749,19 @@ func TestSavePullRequest_LeavesNoLocalEditBranchOrItsConfig(t *testing.T) {
 			}
 
 			// When saving a clean edit by pull request
-			_, _, _ = d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+			_, pr, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
 				Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "More.\n"}},
 			})
 
-			// Then the clone has no factory-edit branch and no branch.factory-edit/ config
+			// Then the save got as far as the case says, and the clone has no factory-edit branch and no
+			// branch.factory-edit/ config
+			var push *factoryedit.PushError
+			if tc.freeze && !errors.As(err, &push) {
+				t.Fatalf("err = %v, want a PushError", err)
+			}
+			if !tc.freeze && (err != nil || pr.Number != 7) {
+				t.Fatalf("SavePullRequest = %+v, %v, want PR #7", pr, err)
+			}
 			if got := git(t, d.clone, "for-each-ref", "refs/heads/factory-edit/"); got != "" {
 				t.Errorf("local edit branches = %q, want none", got)
 			}

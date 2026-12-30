@@ -52,6 +52,9 @@ const (
 	RefusedNoChanges
 	// RefusedSymbolicLink is an edit of a definition folder that holds a symbolic link outside .git.
 	RefusedSymbolicLink
+	// RefusedStale is a pull-request edit of a file the live folder holds otherwise than origin's default branch, so the
+	// edit, built from the live file, would undo origin's change.
+	RefusedStale
 )
 
 // RefusalError is an edit refused before anything is copied or written; Message names the rule broken.

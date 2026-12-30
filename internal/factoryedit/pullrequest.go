@@ -63,9 +63,10 @@ func (e *NotOpenedError) Unwrap() error { return e.Err }
 // applied to a temporary git worktree of origin/<default branch> and checked there as Check checks the live folder, so
 // the rules and the loader see origin's files, not the live checkout's: a broken rule answers a *RefusalError (an edit
 // that already matches origin is RefusedNoChanges, a factory origin lacks RefusedUnknownFactory) and problems are
-// answered as they are; either way nothing is committed or pushed. A refused push answers a *PushError, and a pull
-// request not opened after the push a *NotOpenedError. The commit is made as Schematicx, not the host's git identity.
-// The worktree and its local branch are removed whatever the outcome, so the live checkout's files, HEAD, branches and
+// answered as they are; either way nothing is committed or pushed. A changed or deleted file the live folder holds
+// otherwise than origin answers a RefusedStale *RefusalError, as the edit was built from the live file. A refused
+// push answers a *PushError, and a pull request not opened after the push a *NotOpenedError. The commit is made as
+// Schematicx, not the host's git identity. The worktree and its local branch are removed whatever the outcome, so the live checkout's files, HEAD, branches and
 // config never change. Recreates FactoryEditPullRequests.submit of the Kotlin application.
 func (e *Editor) SavePullRequest(ctx context.Context, key string, edit Edit) ([]EditProblem, github.PullRequest, error) {
 	e.saving.Lock()
@@ -183,6 +184,12 @@ func (e *Editor) openEditPullRequest(
 		return refused(err)
 	}
 	defer func() { _ = definition.Close() }()
+	if err := refuse(definition, key, edit); err != nil {
+		return refused(err)
+	}
+	if err := e.refuseStale(definition, base, edit); err != nil {
+		return refused(err)
+	}
 	problems, err := e.checkIn(definition, key, edit)
 	if err != nil {
 		return refused(err)
@@ -194,7 +201,16 @@ func (e *Editor) openEditPullRequest(
 		return fail(err)
 	}
 	folder := c.prefix + "factories/" + key + "/"
-	if _, err := gitOut(ctx, worktree, "add", "--all", "--", folder); err != nil {
+	// Each path is named and forced, so a new file the repo's .gitignore matches is committed as it was checked.
+	paths := make([]string, 0, len(edit.Changes)+len(edit.Deletes))
+	for _, ch := range edit.Changes {
+		paths = append(paths, c.prefix+ch.Path)
+	}
+	for _, d := range edit.Deletes {
+		paths = append(paths, c.prefix+d)
+	}
+	if _, err := gitOut(ctx, worktree, append([]string{"--literal-pathspecs", "add", "--all", "--force", "--"},
+		paths...)...); err != nil {
 		return fail(err)
 	}
 	if _, err := gitOut(ctx, worktree, "-c", "user.name=Schematicx", "-c", "user.email=schematicx@example.com",
@@ -214,6 +230,44 @@ func (e *Editor) openEditPullRequest(
 		return nil, github.PullRequest{}, &NotOpenedError{Branch: branch, Err: err}
 	}
 	return []EditProblem{}, pr, nil
+}
+
+// refuseStale answers a *RefusalError for the first path the edit changes or deletes whose file in the live folder is
+// not the one in fetched, origin's, unless the edit sets it to origin's content; for an edit refuse let through.
+func (e *Editor) refuseStale(fetched *os.Root, base string, edit Edit) error {
+	live, err := os.OpenRoot(e.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = live.Close() }()
+	paths := make([]string, 0, len(edit.Changes)+len(edit.Deletes))
+	for _, c := range edit.Changes {
+		if content, ok := readIfFile(fetched, c.Path); !ok || content != c.Content {
+			paths = append(paths, c.Path)
+		}
+	}
+	paths = append(paths, edit.Deletes...)
+	for _, p := range paths {
+		mine, inLive := readIfFile(live, p)
+		theirs, inFetched := readIfFile(fetched, p)
+		if inLive != inFetched || mine != theirs {
+			return &RefusalError{
+				Kind: RefusedStale,
+				Message: fmt.Sprintf("the live definition folder's %s differs from origin/%s's: "+
+					"pull the live checkout, then edit again", p, base),
+			}
+		}
+	}
+	return nil
+}
+
+// readIfFile is the content of the file at path in root, and false when it cannot be read as one.
+func readIfFile(root *os.Root, path string) (string, bool) {
+	data, err := root.ReadFile(filepath.FromSlash(path))
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
 }
 
 // freeEditBranch is factory-edit/<key>-<n> for the first n from 1 that neither origin nor the clone has a branch of.

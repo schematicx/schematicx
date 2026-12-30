@@ -170,8 +170,12 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
   clone has, and runs the refusals below and the check on the definition folder in that worktree, not the live one:
   a live checkout behind origin neither hides origin's newer files nor their problems. A refusal or a problem there
   answers as for any edit (an edit whose files already match origin answers 400 `the edit changes nothing`, and a
-  factory origin lacks answers 404) and nothing is committed or pushed. A clean edit's changes and deletes are applied
-  under the definition's path in the repository, committed as `Edit the <key> factory` by `Schematicx
+  factory origin lacks answers 404) and nothing is committed or pushed. After those refusals, a changed or deleted
+  file that the live folder holds otherwise than origin, when the edit does not set it to origin's content, answers
+  400 `the live definition folder's <path> differs from origin/<default branch>'s: pull the live checkout, then edit
+  again`, since the edit was built from the live file and would undo origin's change. A clean edit's changes and
+  deletes are applied under the definition's path in the repository, each path staged by name, also a new file the
+  repository's `.gitignore` matches, committed as `Edit the <key> factory` by `Schematicx
   <schematicx@example.com>`, whatever git identity the host has, and the branch is pushed, never forcing.
   It then opens the pull request `Edit factory: <key>` into the default branch, with the body
   ``Edits `<path in repo>/factories/<key>/`. Merge it to change the factory.``, and answers 201
