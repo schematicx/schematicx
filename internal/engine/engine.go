@@ -207,8 +207,9 @@ type Store interface {
 	// work item's latest started main-line run is a failed one at station, as on a Retry of a visit's failed run.
 	EarlierSession(ctx context.Context, letter string, number int, station, provider string) (factory.EarlierSession, bool,
 		error)
-	// ListRunningRuns returns every running run, oldest first.
+	// ListRunningRuns returns every running run, oldest first; ListWaitingRuns every waiting one.
 	ListRunningRuns(ctx context.Context) ([]factory.RunningRun, error)
+	ListWaitingRuns(ctx context.Context) ([]factory.RunningRun, error)
 	// CreateJob stores an untaken job for a turn of run runID, request being the turn's request as JSON.
 	CreateJob(ctx context.Context, runID int64, request []byte, at time.Time) (int64, error)
 	// TakeJob gives the oldest untaken job of one of the runs runIDs to holder until leaseUntil, or answers false when
@@ -220,19 +221,21 @@ type Store interface {
 	UntakeJob(ctx context.Context, id int64, holder string) error
 	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
 	EndJob(ctx context.Context, id int64) error
-	// EndUnresumableJobs marks every job that has not ended as ended, but the turn jobs a runner took of running runs;
-	// ResumableJobs returns those, oldest first.
+	// EndUnresumableJobs marks every job that has not ended as ended, but the turn jobs a runner took of running or
+	// waiting runs; ResumableJobs returns those, oldest first.
 	EndUnresumableJobs(ctx context.Context) error
 	ResumableJobs(ctx context.Context) ([]factory.ResumableJob, error)
 	// SetRunDeadline stores deadline as the end of run runID's time limit, the zero time for none; SetRunReminded stores
 	// that its agent was reminded to call finish; SetRunFallback stores the prompt of the fresh session it falls back
 	// to, "" for none; SetRunGrantBranch stores the branch its gateway grant names. RunResume returns what they stored,
-	// with the run's MCP token hash, session and tokens.
+	// with the run's MCP token hash, session and tokens, whether it is parked, and the finish box SetRunFinishBox
+	// stored on it while it ran.
 	SetRunDeadline(ctx context.Context, runID int64, deadline time.Time) error
 	SetRunReminded(ctx context.Context, runID int64) error
 	SetRunFallback(ctx context.Context, runID int64, prompt string) error
 	SetRunGrantBranch(ctx context.Context, runID int64, branch string) error
 	RunResume(ctx context.Context, runID int64) (factory.RunResume, error)
+	SetRunFinishBox(ctx context.Context, runID int64, box factory.FinishBox) error
 	// CreateActionJob stores an untaken action of run runID on the work item ref, request being the action's request
 	// as JSON, answered by deadline at the latest.
 	CreateActionJob(ctx context.Context, runID int64, ref string, request []byte, deadline, at time.Time) (int64, error)
@@ -972,11 +975,12 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 // failed with RestartReason and a failed entry saying it, and stores the removal of those runs' worktrees and a prune
 // of each clone's worktree list as clean-ups. It also stores the removal of everything under <home>/tmp when it goes
 // on with no run, whether or not any run was left running, and else the removal of each failed run's temporary folder.
-// Waiting runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them
-// from the stored session with a new TMPDIR. It then sends the due clean-ups, those left from before the restart too,
-// without waiting for them: with no runner announced yet, they go once one is. Call it before Run or RunOnce, with the
-// context the runs it goes on with run under: a run they started would be failed too. Its error is only a failing
-// store.
+// Waiting runs, and their worktrees, are left as they are: a reply or their spawns' ends resume them from the stored
+// session with a new TMPDIR. Recover goes on with the turn that parked a waiting run, whose job a runner took and has
+// not ended, as with a running run's, and leaves the run waiting once it ends. It then sends the due clean-ups, those
+// left from before the restart too, without waiting for them: with no runner announced yet, they go once one is. Call
+// it before Run or RunOnce, with the context the runs it goes on with run under: a run they started would be failed
+// too. Its error is only a failing store.
 func (r *Engine) Recover(ctx context.Context) error {
 	if err := r.Store.EndUnresumableJobs(ctx); err != nil {
 		return fmt.Errorf("recover jobs: %w", err)
@@ -988,6 +992,10 @@ func (r *Engine) Recover(ctx context.Context) error {
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("recover running runs: %w", err)
+	}
+	waiting, err := r.Store.ListWaitingRuns(ctx)
+	if err != nil {
+		return fmt.Errorf("recover waiting runs: %w", err)
 	}
 	live := map[int64]factory.ResumableJob{}
 	for _, job := range resumable {
@@ -1027,6 +1035,25 @@ func (r *Engine) Recover(ctx context.Context) error {
 		}
 		r.endGrant(ctx, rr.ID, r.Logger)
 		failing = append(failing, rr)
+	}
+	for _, rr := range waiting {
+		job, ok := live[rr.ID]
+		if !ok {
+			continue
+		}
+		went, err := r.reattach(ctx, rr, job)
+		if err != nil {
+			return fmt.Errorf("recover waiting run %d of %s: %w", rr.ID, factory.Ref(rr.Letter, rr.Number), err)
+		}
+		if went {
+			wentOn = true
+			continue
+		}
+		// The run waits as it would have once its parking turn ended.
+		if err := r.Store.EndJob(ctx, job.ID); err != nil {
+			return fmt.Errorf("recover waiting run %d of %s: %w", rr.ID, factory.Ref(rr.Letter, rr.Number), err)
+		}
+		r.endGrant(ctx, rr.ID, r.Logger)
 	}
 	for _, rr := range failing {
 		if err := r.failRecovered(ctx, rr, wentOn); err != nil {
@@ -1237,7 +1264,7 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 		return r.end(ctx, runID, w, reason, finish)
 	}
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
-	box := r.openFinishBox(runID, w)
+	box := r.openFinishBox(ctx, runID, w)
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
 	defer r.closeFinishBox(runID)
 	var failedWith string

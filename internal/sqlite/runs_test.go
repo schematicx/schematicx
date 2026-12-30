@@ -1007,3 +1007,80 @@ func TestRunResume_HasNoDeadlineOnceItIsCleared(t *testing.T) {
 		t.Errorf("deadline = %v, want none", got.Deadline)
 	}
 }
+
+func TestRunResume_ReturnsTheStoredFinishBoxWithItsArrival(t *testing.T) {
+	// Given a running run whose finish box was stored with a finish, its arrival past a skipped station, a refusal, a
+	// failure and a sign-in hold
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	skipped := newEntry(t, factory.KindEvent)
+	box := factory.FinishBox{
+		Finish: &factory.Finish{
+			Summary: "Labelled it.\nNext: **Review**", Short: "labelled", Outcome: "pass", Next: "review",
+			ReviewedHead: "abc123", HoldFor: "pr_merged",
+		},
+		Arrival: &factory.Arrival{
+			Station: "review", Wait: factory.WaitStation{WaitFor: "ci", Next: "merge"}, Skipped: []factory.Entry{skipped},
+		},
+		Failure: "no valid outcome", Refusals: 2, SignIn: "linear", SignInResume: "Signed in; go on.",
+	}
+	if err := s.SetRunFinishBox(t.Context(), runID, box); err != nil {
+		t.Fatalf("SetRunFinishBox: %v", err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then its box is the stored one, and the run is not parked
+	if diff := cmp.Diff(box, got.Box); diff != "" {
+		t.Errorf("box (-want +got):\n%s", diff)
+	}
+	if got.Parked {
+		t.Error("parked = true, want false")
+	}
+}
+
+func TestSetRunFinishBox_RefusesARunThatIsNotRunning(t *testing.T) {
+	// Given G-1's run parked with a question
+	s := openRunStore(t)
+	runID := waitingRun(t, s)
+
+	// When a finish box is stored on it
+	err := s.SetRunFinishBox(t.Context(), runID, factory.FinishBox{Refusals: 1})
+
+	// Then it is refused as not found, and the run is read as parked with an empty box
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("SetRunFinishBox = %v, want ErrNotFound", err)
+	}
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Parked || got.Box.Refusals != 0 {
+		t.Errorf("resume = %+v, want parked with no refusals", got)
+	}
+}
+
+func TestRuns_GiveARunningRunNoFinishBeforeItEnds(t *testing.T) {
+	// Given a running run whose agent's finish was stored in its finish box
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	finish := factory.Finish{Summary: "Labelled it.\nNext: **End**", Short: "labelled", Next: factory.End}
+	if err := s.SetRunFinishBox(t.Context(), runID, factory.FinishBox{Finish: &finish}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the work item's runs are read
+	runs, err := s.Runs(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the running run has no finish, as it has not ended done
+	if len(runs) != 1 || runs[0].Finish != (factory.Finish{}) {
+		t.Errorf("runs = %+v, want one without a finish", runs)
+	}
+}

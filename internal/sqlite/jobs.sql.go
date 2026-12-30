@@ -113,7 +113,7 @@ const endUnresumableJobs = `-- name: EndUnresumableJobs :exec
 UPDATE jobs SET ended = 1
 WHERE ended = 0 AND (
     kind <> 'turn' OR holder = ''
-    OR NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = jobs.run_id AND runs.status = 'running')
+    OR NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = jobs.run_id AND runs.status IN ('running', 'waiting'))
 )
 `
 
@@ -209,7 +209,7 @@ func (q *Queries) ListJobsOfRun(ctx context.Context, runID int64) ([]Job, error)
 const listResumableJobs = `-- name: ListResumableJobs :many
 SELECT jobs.id, jobs.run_id, jobs.holder, jobs.last_report, jobs.request FROM jobs
 JOIN runs ON runs.id = jobs.run_id
-WHERE jobs.kind = 'turn' AND jobs.holder <> '' AND jobs.ended = 0 AND runs.status = 'running'
+WHERE jobs.kind = 'turn' AND jobs.holder <> '' AND jobs.ended = 0 AND runs.status IN ('running', 'waiting')
 ORDER BY jobs.id
 `
 

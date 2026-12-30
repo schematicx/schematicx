@@ -39,8 +39,8 @@ type reattachedRun struct {
 	log        *slog.Logger
 }
 
-// reattach goes on under ctx with rr, a run left running by an earlier process whose turn job holds, as the run would
-// have without the restart, and reports whether it does. It does not for a run whose MCP token, request, station or
+// reattach goes on under ctx with rr, a run left running or parked by an earlier process whose turn job holds, as the
+// run would have without the restart, with its finish box as that process stored it, and reports whether it does. It does not for a run whose MCP token, request, station or
 // MCP servers cannot be had again, which Recover then fails. Its error is only a failing store.
 func (r *Engine) reattach(ctx context.Context, rr factory.RunningRun, job factory.ResumableJob) (bool, error) {
 	ref := factory.Ref(rr.Letter, rr.Number)
@@ -113,7 +113,7 @@ func (r *Engine) reattach(ctx context.Context, rr factory.RunningRun, job factor
 		log.Error("renew the run's grant at the gateway; it is renewed again on the next pass", "err", err)
 	}
 	r.stoppable(rr.ID, stopRun, deadline)
-	ra.box = r.openFinishBox(rr.ID, w)
+	ra.box = r.reopenFinishBox(ctx, rr.ID, w, resume.Box, resume.Parked)
 	release := r.holdReattachedPlace(rr.ID, ref, job.Holder)
 	t := turn{runID: rr.ID, ref: ref, session: &sessionStore{stored: resume.Session != ""}, agent: ra.agent}
 	ra.turns = &agentTurns{

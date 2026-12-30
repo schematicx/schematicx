@@ -80,8 +80,8 @@ func (s *Store) ExtendJobLease(ctx context.Context, jobID int64, holder string, 
 	return n == 1, nil
 }
 
-// EndUnresumableJobs marks every job that has not ended as ended, but the turn jobs a runner took of running runs:
-// the actions, the untaken turn jobs and the turn jobs of runs no longer running.
+// EndUnresumableJobs marks every job that has not ended as ended, but the turn jobs a runner took of running or waiting
+// runs: the actions, the untaken turn jobs and the turn jobs of runs that have ended or are queued.
 func (s *Store) EndUnresumableJobs(ctx context.Context) error {
 	if err := New(s.writer).EndUnresumableJobs(ctx); err != nil {
 		return fmt.Errorf("end unresumable jobs: %w", err)
@@ -89,7 +89,8 @@ func (s *Store) EndUnresumableJobs(ctx context.Context) error {
 	return nil
 }
 
-// ResumableJobs returns the turn jobs a runner took and that have not ended of the running runs, oldest first.
+// ResumableJobs returns the turn jobs a runner took and that have not ended of the running or waiting runs, oldest
+// first.
 func (s *Store) ResumableJobs(ctx context.Context) ([]factory.ResumableJob, error) {
 	rows, err := New(s.reader).ListResumableJobs(ctx)
 	if err != nil {

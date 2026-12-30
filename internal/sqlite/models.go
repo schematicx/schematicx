@@ -192,6 +192,13 @@ type Run struct {
 	Reminded            int64
 	FallbackPrompt      string
 	GrantBranch         string
+	FinishReviewedHead  string
+	FinishHoldFor       string
+	FinishArrival       string
+	FinishFailure       string
+	OutcomeRefusals     int64
+	SignInServer        string
+	SignInResume        string
 }
 
 type RunEntry struct {

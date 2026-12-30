@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -410,5 +411,273 @@ func TestRecover_FailsARunWithTheTimeLimitsReasonWhenItsRunnerStoppedItAtItsOwnD
 	want := "stopped at the time limit of 1h"
 	if d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
+	}
+}
+
+// recovered is a new Engine over f, as after a restart, with remoteHolder announced, that has recovered. It waits a day
+// for its runners, and its turns run under a context that never ends, so a later restart leaves it as a stopped process
+// leaves its own: its turns wait and end nothing.
+func recovered(t *testing.T, f fixture) *engine.Engine {
+	t.Helper()
+	eng := engineAfterRestart(t, f)
+	eng.RunnerReturnWait = 24 * time.Hour
+	announce(t, eng, remoteHolder)
+	if err := eng.Recover(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	return eng
+}
+
+// restartIf is a recovered engine over f when restart, else eng.
+func restartIf(t *testing.T, f fixture, eng *engine.Engine, restart bool) *engine.Engine {
+	t.Helper()
+	if !restart {
+		return eng
+	}
+	return recovered(t, f)
+}
+
+var restarts = []struct {
+	name    string
+	restart bool
+}{
+	{name: "without a restart"},
+	{name: "with a restart", restart: true},
+}
+
+// callTool calls the tool name with args as the agent whose MCP token is token.
+func callTool(t *testing.T, eng *engine.Engine, token, name, args string) engine.ToolResult {
+	t.Helper()
+	tools, ok, err := eng.MCPTools(t.Context(), token)
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %t, %v; want the run's tools", ok, err)
+	}
+	result, err := tools.Call(t.Context(), name, json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return result
+}
+
+// takeTurn takes the next turn job eng gives remoteHolder.
+func takeTurn(t *testing.T, eng *engine.Engine) (int64, runner.TurnRequest) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	jobID, req, ok, err := eng.TakeJob(ctx, remoteHolder)
+	if err != nil || !ok {
+		t.Fatalf("take = %t, %v; want a turn", ok, err)
+	}
+	return jobID, req
+}
+
+// finishTurn calls finish with args through the MCP token in req's URL, then ends job jobID's turn.
+func finishTurn(t *testing.T, eng *engine.Engine, jobID int64, req runner.TurnRequest, args string) {
+	t.Helper()
+	token := req.MCPURL[strings.LastIndex(req.MCPURL, "/")+1:]
+	if result := callTool(t, eng, token, "finish", args); result.IsError {
+		t.Fatalf("finish = %+v, want accepted", result)
+	}
+	if _, _, _, err := eng.ReportJob(t.Context(), remoteHolder, jobID, 1, nil, "", endOfTurn); err != nil {
+		t.Fatalf("end the turn of job %d: %v", jobID, err)
+	}
+}
+
+func TestRecover_EndsARunWhoseAgentFinishedBeforeTheRestartDoneWithThatFinish(t *testing.T) {
+	t.Parallel()
+	for _, tt := range restarts {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1's run going on after a restart, whose agent calls finish
+			f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+			left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+			eng := recovered(t, f)
+			callFinish(t, eng, left)
+
+			// When the engine restarts, or not, and remoteHolder ends the turn
+			eng = restartIf(t, f, eng, tt.restart)
+			wait := runInBackground(t, eng)
+			report(t, eng, left, 2, "two", endOfTurn)
+			wait()
+
+			// Then the run is done with the finish's summary, short phrase and exit
+			d := detail(t, f.store)
+			want := factory.Finish{
+				Summary: "The button gets the label Save.\nNext: **End**", Short: "labelled the button", Next: factory.End,
+			}
+			if diff := cmp.Diff(want, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
+				t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
+			}
+		})
+	}
+}
+
+func TestRecover_RefusesASecondFinishAfterTheRestartAsBeforeIt(t *testing.T) {
+	t.Parallel()
+	for _, tt := range restarts {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1's run going on after a restart, whose agent called finish
+			f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+			left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+			eng := recovered(t, f)
+			callFinish(t, eng, left)
+
+			// When the engine restarts, or not, and the agent calls finish again with another summary
+			eng = restartIf(t, f, eng, tt.restart)
+			second := callTool(t, eng, left.token, "finish", `{"summary":"Something else.","short":"did more"}`)
+
+			// Then the second finish answers that the run has ended, and the run ends done with the first
+			want := engine.ToolResult{
+				Text:    "the run has ended, so it can no longer change the ticket; end your turn",
+				IsError: true,
+			}
+			if diff := cmp.Diff(want, second); diff != "" {
+				t.Errorf("second finish (-want +got):\n%s", diff)
+			}
+			wait := runInBackground(t, eng)
+			report(t, eng, left, 2, "two", endOfTurn)
+			wait()
+			if d := detail(t, f.store); d.Run.Status != factory.RunDone || d.Run.Finish.Short != "labelled the button" {
+				t.Errorf("run = %+v, want done with the first finish", d.Run)
+			}
+		})
+	}
+}
+
+func TestRecover_FailsTheRunAtTheThirdInvalidOutcomeCountingThoseBeforeTheRestart(t *testing.T) {
+	t.Parallel()
+	for _, tt := range restarts {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1's run at a station with outcomes going on after a restart, whose agent called finish twice
+			// with an unknown outcome
+			f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+			withOutcomes(f)
+			left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+			eng := recovered(t, f)
+			const wrong = `{"outcome":"ship","summary":"Looked it over.","short":"approved it"}`
+			for range 2 {
+				if result := callTool(t, eng, left.token, "finish", wrong); !result.IsError {
+					t.Fatalf("finish = %+v, want refused", result)
+				}
+			}
+
+			// When the engine restarts, or not, the agent calls finish a third time with it, and remoteHolder ends
+			// the turn
+			eng = restartIf(t, f, eng, tt.restart)
+			third := callTool(t, eng, left.token, "finish", wrong)
+			wait := runInBackground(t, eng)
+			report(t, eng, left, 2, "two", endOfTurn)
+			wait()
+
+			// Then the third call told the agent to stop, and the run failed with NoValidOutcomeReason
+			if !third.IsError || !strings.Contains(third.Text, "Stop now") {
+				t.Errorf("third finish = %+v, want an error telling the agent to stop", third)
+			}
+			d := detail(t, f.store)
+			if d.Run.Status != factory.RunFailed || d.Run.FailureReason != engine.NoValidOutcomeReason {
+				t.Errorf("run = %+v, want failed with %q", d.Run, engine.NoValidOutcomeReason)
+			}
+		})
+	}
+}
+
+func TestRecover_KeepsARunWhoseAgentAskedBeforeTheRestartWaitingUntilAReplyResumesIt(t *testing.T) {
+	t.Parallel()
+	for _, tt := range restarts {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1's run at a station listing ask_person going on after a restart, whose agent asks the person
+			f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+			withAskPerson(f)
+			left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+			eng := recovered(t, f)
+			if result := callTool(t, eng, left.token, "ask_person", `{"question":"Which colour?"}`); result.IsError {
+				t.Fatalf("ask_person = %+v, want accepted", result)
+			}
+
+			// When the engine restarts, or not, before the asking turn ends, the agent asks again, the person
+			// replies, remoteHolder ends the turn and takes the next one, whose agent finishes
+			eng = restartIf(t, f, eng, tt.restart)
+			waiting := detail(t, f.store).Run
+			again := callTool(t, eng, left.token, "ask_person", `{"question":"And the size?"}`)
+			if err := eng.Reply(t.Context(), "G", 1, "implement", 1, "Blue", nil); err != nil {
+				t.Fatalf("Reply: %v", err)
+			}
+			wait := runInBackground(t, eng)
+			report(t, eng, left, 2, "two", endOfTurn)
+			jobID, req := takeTurn(t, eng)
+			finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+			wait()
+
+			// Then the run waited with the question, the second ask answered that the agent already asked, the next
+			// turn resumed the session with the reply, and the run ended done
+			if waiting.Status != factory.RunWaiting || waiting.Question != "Which colour?" {
+				t.Errorf("run before the reply = %+v, want waiting with the question", waiting)
+			}
+			wantAgain := engine.ToolResult{Text: "you already asked; end your turn", IsError: true}
+			if diff := cmp.Diff(wantAgain, again); diff != "" {
+				t.Errorf("second ask (-want +got):\n%s", diff)
+			}
+			if req.RunID != left.runID || req.Session != "sess-1" ||
+				!strings.Contains(req.Prompt, "<person_reply>\nBlue\n</person_reply>") {
+				t.Errorf("next turn = run %d, session %q, prompt %q; want run %d resuming sess-1 with the reply",
+					req.RunID, req.Session, req.Prompt, left.runID)
+			}
+			if d := detail(t, f.store); d.Run.ID != left.runID || d.Run.Status != factory.RunDone {
+				t.Errorf("run = %+v, want run %d done", d.Run, left.runID)
+			}
+		})
+	}
+}
+
+func TestRecover_CollectsASpawnerParkedOnItsSpawnsBeforeTheRestartOnceTheyEnd(t *testing.T) {
+	t.Parallel()
+	for _, tt := range restarts {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1's run at build going on after a restart, whose agent spawns a review, which fails as the run
+			// has no worktree to branch it from, and waits for it
+			f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+			withSpawns(t, f)
+			left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+			eng := recovered(t, f)
+			if result := callTool(t, eng, left.token, "spawn", labelSpawnArgs); result.IsError {
+				t.Fatalf("spawn = %+v, want accepted", result)
+			}
+			if result := callTool(t, eng, left.token, "wait", `{}`); result.IsError {
+				t.Fatalf("wait = %+v, want accepted", result)
+			}
+
+			// When the engine restarts, or not, before the waiting turn ends, remoteHolder ends it and takes the
+			// spawner's next turn, whose agent finishes
+			eng = restartIf(t, f, eng, tt.restart)
+			waiting := detail(t, f.store).Run
+			wait := runInBackground(t, eng)
+			report(t, eng, left, 2, "two", endOfTurn)
+			spawnerJob, spawner := takeTurn(t, eng)
+			finishTurn(t, eng, spawnerJob, spawner, fakeclaude.OKFinishArgs)
+			wait()
+
+			// Then the spawner waited on its spawns, its next turn resumed its session with the review's result, and
+			// the run ended done
+			if waiting.Status != factory.RunWaiting || !waiting.WaitsOnSpawns {
+				t.Errorf("spawner before its spawn ended = %+v, want waiting on its spawns", waiting)
+			}
+			result := "Title: Review the label\nOutcome: failed"
+			if spawner.RunID != left.runID || spawner.Session != "sess-1" || !strings.Contains(spawner.Prompt, result) {
+				t.Errorf("spawner's next turn = run %d, session %q, prompt %q; want run %d resuming sess-1 with the "+
+					"review's result", spawner.RunID, spawner.Session, spawner.Prompt, left.runID)
+			}
+			if runs := runsOfG1(t, f); runs[0].ID != left.runID || runs[0].Status != factory.RunDone {
+				t.Errorf("runs = %+v, want run %d done", runs, left.runID)
+			}
+		})
 	}
 }
