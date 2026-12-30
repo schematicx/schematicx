@@ -32,11 +32,14 @@ type HolderBody struct {
 	Holder string `json:"holder"`
 }
 
-// TakeBody is the body of POST jobs/take and actions/take. Take names one take of the runner, the same on each time
-// it is sent again: a take the engine gave a job or an action is answered with that job or action again.
+// TakeBody is the body of POST jobs/take and actions/take. Session names the runner's client, a new one each time it
+// starts, and Take numbers its takes from 1, growing with each new take and the same each time one is sent again: a
+// take the engine gave a job or an action is answered with that job or action again while it lasts, and a take
+// numbered below one the engine saw of the same session is a stale copy that gets nothing.
 type TakeBody struct {
-	Holder string `json:"holder"`
-	Take   string `json:"take,omitempty"`
+	Holder  string `json:"holder"`
+	Session string `json:"session"`
+	Take    int64  `json:"take"`
 }
 
 // TakenJob answers POST jobs/take with a job; no job is 204 No Content.

@@ -267,7 +267,7 @@ func TestClient_GivesUpSendingAgainWhenTheCallsContextEnds(t *testing.T) {
 	}
 }
 
-func TestClient_SendsAnExtensionAgainOnceOneTryOutlastsTheExtendTimeout(t *testing.T) {
+func TestClient_SendsAnExtensionAgainOnceOneTryOutlastsTheHeldTimeout(t *testing.T) {
 	t.Parallel()
 
 	// Given an engine's side whose first answer to an extension never comes and which answers the next at once, and a
@@ -283,7 +283,7 @@ func TestClient_SendsAnExtensionAgainOnceOneTryOutlastsTheExtendTimeout(t *testi
 		writeJSON(t, w, runner.Extension{Extended: true})
 	})
 	client.CallTimeout = time.Minute
-	client.ExtendTimeout = 50 * time.Millisecond
+	client.HeldTimeout = 50 * time.Millisecond
 
 	// When extending job 4 within 10 s, as a lease
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -293,5 +293,83 @@ func TestClient_SendsAnExtensionAgainOnceOneTryOutlastsTheExtendTimeout(t *testi
 	// Then the extension is answered extended
 	if !extended || err != nil {
 		t.Errorf("extend = %t, %v; want extended", extended, err)
+	}
+}
+
+func TestClient_SendsAStalledTakeAgainWithTheSameSessionAndNumberOnceOneTryOutlastsTheHeldTimeout(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that gives job 7 to every take but whose first answer never comes, and a client whose
+	// takes may take 50 ms a try while its other calls may take a minute
+	var mu sync.Mutex
+	var bodies []runner.TakeBody
+	client := serveRunnerCalls(t, "k3y", func(w http.ResponseWriter, r *http.Request) {
+		var body runner.TakeBody
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		bodies = append(bodies, body)
+		first := len(bodies) == 1
+		mu.Unlock()
+		if first {
+			<-r.Context().Done()
+			return
+		}
+		writeJSON(t, w, runner.TakenJob{Job: 7})
+	})
+	client.CallTimeout = time.Minute
+	client.HeldTimeout = 50 * time.Millisecond
+
+	// When taking a job within 10 s, as a lease
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	id, _, ok, err := client.TakeJob(ctx, "r1")
+
+	// Then job 7 is taken by a second try carrying the first one's session and take number
+	if id != 7 || !ok || err != nil {
+		t.Fatalf("take = %d, %t, %v; want job 7", id, ok, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || bodies[0].Session == "" || bodies[0] != bodies[1] {
+		t.Errorf("takes = %+v, want two with the same session and number", bodies)
+	}
+}
+
+func TestClient_NumbersEachNewTakeAboveTheOneBeforeInOneSession(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that gives a job to every take
+	var mu sync.Mutex
+	var bodies []runner.TakeBody
+	client := serveRunnerCalls(t, "k3y", func(w http.ResponseWriter, r *http.Request) {
+		var body runner.TakeBody
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		writeJSON(t, w, runner.TakenJob{Job: 1})
+	})
+
+	// When taking a job, an action and a job
+	for _, take := range []func() error{
+		func() error { _, _, _, err := client.TakeJob(t.Context(), "r1"); return err },
+		func() error { _, _, _, err := client.TakeAction(t.Context(), "r1"); return err },
+		func() error { _, _, _, err := client.TakeJob(t.Context(), "r1"); return err },
+	} {
+		if err := take(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Then the three takes carry one session and growing numbers
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 3 || bodies[0].Session == "" || bodies[1].Session != bodies[0].Session ||
+		bodies[2].Session != bodies[0].Session || bodies[0].Take >= bodies[1].Take || bodies[1].Take >= bodies[2].Take {
+		t.Errorf("takes = %+v, want one session and growing numbers", bodies)
 	}
 }

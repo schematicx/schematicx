@@ -449,6 +449,24 @@ func (r *Engine) TakeAction(ctx context.Context, holder string) (int64, runner.A
 	}
 }
 
+// RetakeAction gives holder action jobID again, which it took, with the time left until its deadline as its
+// TimeLimit, or false when holder did not take it, the action has ended or its deadline passed.
+func (r *Engine) RetakeAction(_ context.Context, holder string, jobID int64) (runner.ActionRequest, bool, error) {
+	w := r.actions.find(jobID)
+	if w == nil {
+		return runner.ActionRequest{}, false, nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	left := w.deadline.Sub(r.now())
+	if w.holder != holder || w.closed || left <= 0 {
+		return runner.ActionRequest{}, false, nil
+	}
+	req := w.req
+	req.TimeLimit = left
+	return req, true, nil
+}
+
 // AnswerAction stores answer as the answer of the action jobID that holder took, ends it and hands the answer to the
 // action's caller. An answer from a runner that did not take the action, or to an action that has ended or whose
 // deadline passed, answers factory.ErrJobRefused and stores nothing.

@@ -45,6 +45,8 @@ type jobWait struct {
 	mcpURL string
 	// authorization is the run's key, kept here as mcpURL is.
 	authorization string
+	// given is the request its runner was given, guarded by mu.
+	given *runner.TurnRequest
 
 	// mu is held while the lease is checked, moved or ended and while a report is stored, so no report is stored
 	// after the lease lapsed and no lease lapses after the last report.
@@ -348,8 +350,29 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 			continue
 		}
 		req.MCPURL, req.Authorization = w.mcpURL, w.authorization
+		w.mu.Lock()
+		w.given = &req
+		w.mu.Unlock()
 		return job.ID, req, true, nil
 	}
+}
+
+// RetakeJob gives holder job jobID again, which it took, with its lease moved to JobLease from now, or false when
+// holder does not hold the job, the job has ended or its lease has passed.
+func (r *Engine) RetakeJob(ctx context.Context, holder string, jobID int64) (runner.TurnRequest, bool, error) {
+	w := r.jobs.find(jobID)
+	if w == nil || !w.heldBy(holder) {
+		return runner.TurnRequest{}, false, nil
+	}
+	if _, ok, err := r.extendLease(ctx, w); err != nil || !ok {
+		return runner.TurnRequest{}, false, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.given == nil {
+		return runner.TurnRequest{}, false, nil
+	}
+	return *w.given, true, nil
 }
 
 // ExtendJob moves the end of holder's lease on job jobID to JobLease from now and answers it, or false when holder

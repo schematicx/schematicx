@@ -269,7 +269,7 @@ func TestRunnerAPI_TakeAnswersNoJobOnceItHasHeldTheCall(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	// When a runner takes a job
-	status, body := postRunner(t, server.URL, "jobs/take", "Bearer "+runnerKey, currentProtocol, `{"holder":"r1"}`)
+	status, body := postRunner(t, server.URL, "jobs/take", "Bearer "+runnerKey, currentProtocol, `{"holder":"r1","session":"s1","take":1}`)
 
 	// Then it answers 204, no job
 	if status != http.StatusNoContent || body != "" {
@@ -280,9 +280,10 @@ func TestRunnerAPI_TakeAnswersNoJobOnceItHasHeldTheCall(t *testing.T) {
 func TestRunnerAPI_TakeHeldOpenGetsAJobThatComesDuringTheHold(t *testing.T) {
 	t.Parallel()
 
-	// Given the fixture's runner, local, whose own takes of jobs are held back, and takes held for up to 20 s
+	// Given the fixture's runner, local, whose own takes of jobs are held back, and a second runner API of the same
+	// engine that holds takes for up to 20 s and tells when one reached the engine
 	release := make(chan struct{})
-	f, api := newServerOverHTTP(t, func(base http.RoundTripper) http.RoundTripper {
+	f, _ := newServerOverHTTP(t, func(base http.RoundTripper) http.RoundTripper {
 		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if strings.HasSuffix(req.URL.Path, "/jobs/take") {
 				select {
@@ -293,21 +294,32 @@ func TestRunnerAPI_TakeHeldOpenGetsAJobThatComesDuringTheHold(t *testing.T) {
 			}
 			return base.RoundTrip(req)
 		})
-	}, func(a *httpapi.RunnerAPI) { a.HoldFor = 20 * time.Second })
+	}, nil)
 	defer close(release)
 	eng, _ := newStreamEngine(t, f)
+	entered := make(chan struct{})
+	api := httpapi.NewRunner(&enteringJobs{Jobs: eng, entered: entered}, runnerKey, slog.New(slog.DiscardHandler))
+	api.HoldFor = 20 * time.Second
+	server := httptest.NewServer(api)
+	t.Cleanup(server.Close)
 	auth := "Bearer " + runnerKey
 
-	// When a take as local is sent before the run that makes a job starts
+	// When a take as local reaches the engine before the run that makes a job starts
 	type answer struct {
 		status int
 		body   string
 	}
 	took := make(chan answer, 1)
 	go func() {
-		status, body := postRunner(t, api.url, "jobs/take", auth, currentProtocol, `{"holder":"local","take":"t1"}`)
+		status, body := postRunner(t, server.URL, "jobs/take", auth, currentProtocol,
+			`{"holder":"local","session":"s1","take":1}`)
 		took <- answer{status, body}
 	}()
+	select {
+	case <-entered:
+	case got := <-took:
+		t.Fatalf("take = %d %q before it reached the engine, want it held", got.status, got.body)
+	}
 	ran := runInBackground(t, eng)
 	got := <-took
 
@@ -317,13 +329,25 @@ func TestRunnerAPI_TakeHeldOpenGetsAJobThatComesDuringTheHold(t *testing.T) {
 		t.Fatalf("take = %d %q, want 200 with G-1's job", got.status, got.body)
 	}
 	reports := "jobs/" + strconv.FormatInt(job.Job, 10) + "/reports"
-	if status, body := postRunner(t, api.url, reports, auth, currentProtocol,
+	if status, body := postRunner(t, server.URL, reports, auth, currentProtocol,
 		`{"holder":"local","number":1,"end":{"StartFailure":"ended by the test"}}`); status != http.StatusOK {
 		t.Fatalf("report the end = %d %q", status, body)
 	}
 	if err := <-ran; err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
+}
+
+// enteringJobs closes entered once a take of a job reached its Jobs.
+type enteringJobs struct {
+	httpapi.Jobs
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (e *enteringJobs) TakeJob(ctx context.Context, holder string) (int64, runner.TurnRequest, bool, error) {
+	e.once.Do(func() { close(e.entered) })
+	return e.Jobs.TakeJob(ctx, holder)
 }
 
 func TestRunnerAPI_RefusesAReportNumberedBelow1AndStillStoresReport1(t *testing.T) {

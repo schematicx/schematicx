@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +19,9 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
-// DefaultHoldFor is how long RunnerAPI holds a take open waiting for a job or an action, when its HoldFor is zero.
-const DefaultHoldFor = 25 * time.Second
+// DefaultHoldFor is how long RunnerAPI holds a take open waiting for a job or an action, when its HoldFor is zero. It
+// stays below runner.DefaultHeldTimeout, so a runner whose answer stalls sends its take again well inside a job's lease.
+const DefaultHoldFor = 10 * time.Second
 
 // DefaultMaxRunnerBody bounds the body of a report or an action's answer, when RunnerAPI's MaxBody is zero; a diff
 // or a design file may be large.
@@ -28,15 +30,26 @@ const DefaultMaxRunnerBody = 64 << 20
 // maxSmallRunnerBody bounds the body of an announcement, a take and an extension.
 const maxSmallRunnerBody = 64 << 10
 
+// Jobs is runner.Jobs with the job or action a runner took given to it again, for a take whose answer was lost.
+type Jobs interface {
+	runner.Jobs
+	// RetakeJob gives holder job jobID again, which it took, with its lease renewed, or false when holder does not hold
+	// it, it has ended or its lease has passed.
+	RetakeJob(ctx context.Context, holder string, jobID int64) (runner.TurnRequest, bool, error)
+	// RetakeAction gives holder action jobID again, which it took, with the time left until its deadline as its
+	// TimeLimit, or false when holder did not take it, it has ended or its deadline passed.
+	RetakeAction(ctx context.Context, holder string, jobID int64) (runner.ActionRequest, bool, error)
+}
+
 // RunnerAPI serves the runner protocol under runner.ProtocolPath: each call carries the key as a bearer token and
 // the runner's protocol version in runner.ProtocolHeader, and is decoded, handed to Jobs and its answer encoded.
 // Set its fields before it serves.
 type RunnerAPI struct {
-	jobs   runner.Jobs
+	jobs   Jobs
 	key    string
 	logger *slog.Logger
 	mux    *http.ServeMux
-	takes  takeReplays
+	takes  takeSequences
 	// HoldFor is how long a take waits for a job or an action before it answers 204; zero means DefaultHoldFor.
 	HoldFor time.Duration
 	// MaxBody bounds the body of a report or an answer; zero means DefaultMaxRunnerBody.
@@ -44,7 +57,7 @@ type RunnerAPI struct {
 }
 
 // NewRunner serves jobs to the runners that hold key, logging the calls refused for their key to logger.
-func NewRunner(jobs runner.Jobs, key string, logger *slog.Logger) *RunnerAPI {
+func NewRunner(jobs Jobs, key string, logger *slog.Logger) *RunnerAPI {
 	a := &RunnerAPI{jobs: jobs, key: key, logger: logger, mux: http.NewServeMux()}
 	p := runner.ProtocolPath
 	a.mux.HandleFunc("POST "+p+"announce", a.announce)
@@ -96,45 +109,46 @@ func (a *RunnerAPI) announce(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *RunnerAPI) takeJob(w http.ResponseWriter, r *http.Request) {
-	a.take(w, r, "jobs", func(ctx context.Context, holder string) (any, bool, error) {
+	a.take(w, r, "jobs", func(ctx context.Context, holder string) (int64, any, bool, error) {
 		id, req, ok, err := a.jobs.TakeJob(ctx, holder)
+		return id, runner.TakenJob{Job: id, Request: req}, ok, err
+	}, func(ctx context.Context, holder string, id int64) (any, bool, error) {
+		req, ok, err := a.jobs.RetakeJob(ctx, holder, id)
 		return runner.TakenJob{Job: id, Request: req}, ok, err
 	})
 }
 
 func (a *RunnerAPI) takeAction(w http.ResponseWriter, r *http.Request) {
-	a.take(w, r, "actions", func(ctx context.Context, holder string) (any, bool, error) {
+	a.take(w, r, "actions", func(ctx context.Context, holder string) (int64, any, bool, error) {
 		id, req, ok, err := a.jobs.TakeAction(ctx, holder)
+		return id, runner.TakenAction{Job: id, Request: req}, ok, err
+	}, func(ctx context.Context, holder string, id int64) (any, bool, error) {
+		req, ok, err := a.jobs.RetakeAction(ctx, holder, id)
 		return runner.TakenAction{Job: id, Request: req}, ok, err
 	})
 }
 
 // take holds a take of kind for up to HoldFor, answering what take gives or 204 when it gives nothing. A take sent
-// again with the id of one that was given something is answered with that again, so a job or an action whose answer
-// was lost on the way is not lost; the takes of one holder and kind run one at a time, so a take sent again while the
-// first is still held waits for its answer.
+// again with the number of one that was given something is answered with what retake gives again, so a job or an
+// action whose answer was lost on the way is not lost; when retake gives nothing, because it ended, the take is
+// served anew. A take numbered below the highest of its runner's session, or of a session that has ended, is a stale
+// copy no runner waits on and answers 204. The takes of one holder and kind run one at a time, so a take sent again
+// while the first is still held waits for it.
 func (a *RunnerAPI) take(w http.ResponseWriter, r *http.Request, kind string,
-	take func(ctx context.Context, holder string) (any, bool, error),
+	take func(ctx context.Context, holder string) (int64, any, bool, error),
+	retake func(ctx context.Context, holder string, id int64) (any, bool, error),
 ) {
 	var body runner.TakeBody
 	if !decodeRunnerBody(w, r, maxSmallRunnerBody, &body) {
 		return
 	}
+	if body.Session == "" || body.Take < 1 {
+		writeRunnerError(w, http.StatusBadRequest, "invalid body: no session or a take numbered below 1")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), a.holdFor())
 	defer cancel()
-	replay := a.takes.of(kind, body.Holder)
-	select {
-	case replay.turn <- struct{}{}:
-	case <-ctx.Done():
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	defer func() { <-replay.turn }()
-	if body.Take != "" && replay.take == body.Take {
-		writeRunnerJSON(w, http.StatusOK, replay.answer)
-		return
-	}
-	answer, ok, err := take(ctx, body.Holder)
+	answer, ok, err := a.takes.of(kind, body.Holder).serve(ctx, body, take, retake)
 	if a.failed(w, r, err) {
 		return
 	}
@@ -142,35 +156,89 @@ func (a *RunnerAPI) take(w http.ResponseWriter, r *http.Request, kind string,
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	replay.take, replay.answer = body.Take, answer
 	writeRunnerJSON(w, http.StatusOK, answer)
 }
 
-// takeReplays holds, by kind of take and holder, the last take that was given something. Its zero value is ready.
-type takeReplays struct {
+// takeSequences holds, by kind of take and holder, the takes seen and given. Its zero value is ready.
+type takeSequences struct {
 	mu   sync.Mutex
-	byID map[[2]string]*takeReplay
+	byID map[[2]string]*takeSequence
 }
 
-// takeReplay is the last take of one holder and kind that was given something, and its answer. Both are read and
-// set only while turn holds a token.
-type takeReplay struct {
-	turn   chan struct{}
-	take   string
-	answer any
-}
-
-func (t *takeReplays) of(kind, holder string) *takeReplay {
+func (t *takeSequences) of(kind, holder string) *takeSequence {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.byID == nil {
-		t.byID = map[[2]string]*takeReplay{}
+		t.byID = map[[2]string]*takeSequence{}
 	}
 	key := [2]string{kind, holder}
 	if t.byID[key] == nil {
-		t.byID[key] = &takeReplay{turn: make(chan struct{}, 1)}
+		t.byID[key] = &takeSequence{turn: make(chan struct{}, 1)}
 	}
 	return t.byID[key]
+}
+
+// maxEndedSessions bounds the sessions of one holder and kind whose stale takes are still told apart from new ones.
+const maxEndedSessions = 8
+
+// takeSequence is the takes of one holder and kind: its runner's session, the highest take number seen in it and the
+// last one given something, with the job's id. Its fields are read and set only while turn holds a token.
+type takeSequence struct {
+	turn    chan struct{}
+	session string
+	ended   []string
+	highest int64
+	given   int64
+	job     int64
+}
+
+func (s *takeSequence) serve(ctx context.Context, body runner.TakeBody,
+	take func(ctx context.Context, holder string) (int64, any, bool, error),
+	retake func(ctx context.Context, holder string, id int64) (any, bool, error),
+) (any, bool, error) {
+	select {
+	case s.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, false, nil
+	}
+	defer func() { <-s.turn }()
+	if !s.admit(body.Session, body.Take) {
+		return nil, false, nil
+	}
+	if body.Take == s.given {
+		answer, ok, err := retake(ctx, body.Holder, s.job)
+		if err != nil || ok {
+			return answer, ok, err
+		}
+	}
+	id, answer, ok, err := take(ctx, body.Holder)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	s.given, s.job = body.Take, id
+	return answer, true, nil
+}
+
+// admit records take of session and reports whether it is current: not below the highest take of session seen, and
+// of no session that ended. A new session ends the one before it.
+func (s *takeSequence) admit(session string, take int64) bool {
+	if session != s.session {
+		if slices.Contains(s.ended, session) {
+			return false
+		}
+		if s.session != "" {
+			s.ended = append(s.ended, s.session)
+			if len(s.ended) > maxEndedSessions {
+				s.ended = s.ended[1:]
+			}
+		}
+		s.session, s.highest, s.given, s.job = session, 0, 0, 0
+	}
+	if take < s.highest {
+		return false
+	}
+	s.highest = take
+	return true
 }
 
 func (a *RunnerAPI) extendJob(w http.ResponseWriter, r *http.Request) {

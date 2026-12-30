@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
@@ -19,13 +20,14 @@ import (
 // RetryWait is zero; each wait after it is twice as long, up to maxRetryWait.
 const DefaultRetryWait = 100 * time.Millisecond
 
-// DefaultCallTimeout is how long one try of a call of Client may take when its CallTimeout is zero: longer than the
-// engine holds a take or an extension.
+// DefaultCallTimeout is how long one try of a call of Client other than a take or an extension may take when its
+// CallTimeout is zero.
 const DefaultCallTimeout = time.Minute
 
-// DefaultExtendTimeout is how long one try of an extension may take when Client's ExtendTimeout is zero: longer than
-// the engine holds an extension, a third of DefaultJobLease, and short enough to try again before the lease ends.
-const DefaultExtendTimeout = 15 * time.Second
+// DefaultHeldTimeout is how long one try of a take or an extension may take when Client's HeldTimeout is zero: longer
+// than the engine holds either, and short enough that a try whose answer stalls is sent again well inside a job's
+// lease of 30 s, which starts when the engine gives the job.
+const DefaultHeldTimeout = 15 * time.Second
 
 // ErrCallRefused is the error of a call the engine refused, with a 4xx answer other than 409, so that sending it again
 // gets the same answer.
@@ -40,8 +42,8 @@ const maxAnswer = 64 << 20
 // A call that fails on the way, by a dropped connection, a timeout or a 5xx answer, is sent again with growing waits
 // until it is answered or its ctx ends, so a report is sent with the same number until the engine confirms it. A 409
 // answer is an error errors.Is reports as factory.ErrJobRefused; any other refusal is an error at once that it reports
-// as ErrCallRefused. A take carries an id it keeps while it is sent again, so the engine answers it with the job or
-// action it gave it even when that answer was lost.
+// as ErrCallRefused. A take carries its client's session and a number it keeps while it is sent again, so the
+// engine answers it with the job or action it gave it even when that answer was lost, and gives a stale copy nothing.
 type Client struct {
 	// BaseURL is the engine's server, as http://host:port, without the protocol's path.
 	BaseURL string
@@ -52,8 +54,12 @@ type Client struct {
 	RetryWait time.Duration
 	// CallTimeout is how long one try of a call may take; zero means DefaultCallTimeout.
 	CallTimeout time.Duration
-	// ExtendTimeout is how long one try of an extension may take; zero means DefaultExtendTimeout.
-	ExtendTimeout time.Duration
+	// HeldTimeout is how long one try of a take or an extension may take; zero means DefaultHeldTimeout.
+	HeldTimeout time.Duration
+
+	mu      sync.Mutex
+	session string
+	takes   int64
 }
 
 // Announce sends holder's announcement.
@@ -78,11 +84,7 @@ func (c *Client) TakeJob(ctx context.Context, holder string) (int64, TurnRequest
 // ExtendJob extends holder's lease on job jobID.
 func (c *Client) ExtendJob(ctx context.Context, holder string, jobID int64) (time.Time, bool, *TurnStop, error) {
 	var e Extension
-	extend := c.ExtendTimeout
-	if extend <= 0 {
-		extend = DefaultExtendTimeout
-	}
-	if _, err := c.call(ctx, jobPath(jobID, "extend"), HolderBody{Holder: holder}, &e, extend); err != nil {
+	if _, err := c.call(ctx, jobPath(jobID, "extend"), HolderBody{Holder: holder}, &e, c.heldTimeout()); err != nil {
 		return time.Time{}, false, nil, fmt.Errorf("extend job %d: %w", jobID, err)
 	}
 	return e.Until, e.Extended, e.Stop, nil
@@ -120,12 +122,12 @@ func (c *Client) AnswerAction(ctx context.Context, holder string, jobID int64, a
 	return nil
 }
 
-// take posts a take for holder to path, under one take id, again each time it answers 204, until it answers 200,
-// decoded into taken, or ctx ends, which is no error.
+// take posts a take for holder to path, under one new take number, again each time it answers 204, until it answers
+// 200, decoded into taken, or ctx ends, which is no error.
 func (c *Client) take(ctx context.Context, path, holder string, taken any) (bool, error) {
-	body := TakeBody{Holder: holder, Take: rand.Text()}
+	body := c.nextTake(holder)
 	for ctx.Err() == nil {
-		status, err := c.call(ctx, path, body, taken, c.callTimeout())
+		status, err := c.call(ctx, path, body, taken, c.heldTimeout())
 		if err != nil && ctx.Err() == nil {
 			return false, err
 		}
@@ -134,6 +136,17 @@ func (c *Client) take(ctx context.Context, path, holder string, taken any) (bool
 		}
 	}
 	return false, nil
+}
+
+// nextTake is a new take for holder: of the client's session, made at its first take, and numbered one above the last.
+func (c *Client) nextTake(holder string) TakeBody {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.session == "" {
+		c.session = rand.Text()
+	}
+	c.takes++
+	return TakeBody{Holder: holder, Session: c.session, Take: c.takes}
 }
 
 func jobPath(jobID int64, action string) string {
@@ -184,6 +197,13 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 		}
 		wait = min(2*wait, maxRetryWait)
 	}
+}
+
+func (c *Client) heldTimeout() time.Duration {
+	if c.HeldTimeout <= 0 {
+		return DefaultHeldTimeout
+	}
+	return c.HeldTimeout
 }
 
 func (c *Client) callTimeout() time.Duration {
