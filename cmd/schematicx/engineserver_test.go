@@ -57,8 +57,11 @@ func TestEngineServer_EndsARequestThatArrivesAfterTheSignalAtOnce(t *testing.T) 
 	// Given the engine's server with the signal already given
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
-	ended := make(chan bool, 1)
-	rest := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { ended <- r.Context().Err() != nil })
+	rest := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Err() != nil {
+			w.WriteHeader(http.StatusGone)
+		}
+	})
 	server := httptest.NewServer(engineServer(ctx, http.NotFoundHandler(), rest, slog.New(slog.DiscardHandler)).Handler)
 	t.Cleanup(server.Close)
 
@@ -74,7 +77,7 @@ func TestEngineServer_EndsARequestThatArrivesAfterTheSignalAtOnce(t *testing.T) 
 	_ = resp.Body.Close()
 
 	// Then its context has already ended when its handler starts
-	if !<-ended {
-		t.Error("the request's context was live when its handler started")
+	if resp.StatusCode != http.StatusGone {
+		t.Errorf("status = %d, want %d: the request's context was live when its handler started", resp.StatusCode, http.StatusGone)
 	}
 }
