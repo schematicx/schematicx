@@ -44,7 +44,7 @@ test("start: Given a binary that prints its address only when asked to stop, Whe
   // Given a binary that prints no address until SIGTERM, then prints one, leaves a marker and lingers before it exits
   const dir = mkdtempSync(path.join(tmpdir(), "schematicx-e2e-engine-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const binary = path.join(dir, "late");
+  const binary = path.join(dir, "late.cjs");
   const printed = path.join(dir, "printed");
   const body = `const fs = require("node:fs");
 const path = require("node:path");
@@ -59,7 +59,7 @@ setInterval(() => {}, 1000);`;
 
   // When its address is due as soon as it is ready for SIGTERM
   const ready = (child) => new Promise((resolve) => child.stderr.on("data", (chunk) => String(chunk).includes("ready") && resolve()));
-  const server = start(binary, dir, process.env, { addressTimeout: 2_000, killAfter: 2_000, addressDeadline: ready });
+  const server = start(binary, dir, process.env, { killAfter: 2_000, addressDeadline: ready });
   t.after(() => running(server.pid) && process.kill(server.pid, "SIGKILL"));
   const failure = await server.address.then(
     (address) => assert.fail(`start resolved ${address}`),
@@ -68,6 +68,6 @@ setInterval(() => {}, 1000);`;
 
   // Then the binary printed its address when asked to stop, yet start fails naming the missing address, and the process is gone
   assert.ok(existsSync(printed), "the binary never printed its address after SIGTERM");
-  assert.match(failure.message, /printed no address within 2 s/);
+  assert.match(failure.message, /printed no address by its deadline/);
   assert.equal(running(server.pid), false, `process ${server.pid} is still running`);
 });

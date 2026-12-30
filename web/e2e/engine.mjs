@@ -67,7 +67,8 @@ export function start(binary, home, env, { addressTimeout = addressLimit, killAf
       settled = true;
       const seen = stderr;
       await stop();
-      reject(new Error(`schematicx start printed no address within ${addressTimeout / 1000} s: ${seen}`));
+      const limit = addressDeadline ? "by its deadline" : `within ${addressTimeout / 1000} s`;
+      reject(new Error(`schematicx start printed no address ${limit}: ${seen}`));
     });
     let stdout = "";
     server.stdout.on("data", (chunk) => {
