@@ -46,6 +46,22 @@ detect_platform() {
   fi
 }
 
+# shell_quote <text>: <text> in single quotes, for a line a person pastes into a shell.
+shell_quote() {
+  rest=$1
+  quoted=
+  while :; do
+    case $rest in
+    *"'"*)
+      quoted="$quoted${rest%%"'"*}'\\''"
+      rest=${rest#*"'"}
+      ;;
+    *) break ;;
+    esac
+  done
+  printf "'%s%s'" "$quoted" "$rest"
+}
+
 resolve_tag() {
   if [ -n "${SCHEMATICX_VERSION:-}" ]; then
     tag=$SCHEMATICX_VERSION
@@ -110,6 +126,7 @@ main() {
   tar -xzf "$tmp/$archive" -C "$tmp" schematicx || die "could not unpack schematicx from $archive"
 
   mkdir -p "$dir" || die "could not make $dir"
+  [ ! -d "$dir/schematicx" ] || die "$dir/schematicx is a folder; move it away or set SCHEMATICX_INSTALL_DIR"
   # A rename within one folder replaces the program in one step, so a running copy is never left half written.
   partial=$dir/.schematicx.install.$$
   cp "$tmp/schematicx" "$partial" || die "could not write to $dir"
@@ -123,7 +140,7 @@ main() {
   *":$dir:"*) ;;
   *)
     say "$dir is not in your PATH; add it with:"
-    say "  export PATH=\"$dir:\$PATH\""
+    say "  export PATH=$(shell_quote "$dir"):\"\$PATH\""
     ;;
   esac
   say "Next, in your repo: schematicx init"

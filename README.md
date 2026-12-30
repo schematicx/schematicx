@@ -6,26 +6,10 @@ do the work and people stay in charge. It is one Go binary with an embedded web 
 ## Requirements
 
 Building from source needs Go at the version [go.mod](go.mod) names (1.27 now) and Node with npm for the web client in
-[web/](web/package.json). The built binary needs neither.
+[web/](web/package.json). The built binary needs neither. `make check` also needs `dash` and `sha256sum`, which macOS
+lacks: install `dash` and `coreutils` with Homebrew.
 
 ## Quick start
-
-The Makefile has no build target. Build the web client first, since the binary embeds `web/dist`, then the binary:
-
-```sh
-cd web && npm ci && npm run build && cd ..
-go build ./cmd/schematicx
-```
-
-Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
-
-```sh
-./schematicx init --example minimal --github <owner/repo>
-./schematicx start
-```
-
-`init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
-`start` prints the address it serves; open it in a browser. `./schematicx` with no command prints the full help.
 
 Install the latest release with:
 
@@ -40,6 +24,24 @@ to install a given release:
 
 ```sh
 curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.1.0 sh
+```
+
+Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
+
+```sh
+schematicx init --example minimal --github <owner/repo>
+schematicx start
+```
+
+`init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
+`start` prints the address it serves; open it in a browser. `schematicx` with no command prints the full help.
+
+To build from source instead: the Makefile has no build target. Build the web client first, since the binary embeds
+`web/dist`, then the binary, and run it as `./schematicx`:
+
+```sh
+cd web && npm ci && npm run build && cd ..
+go build ./cmd/schematicx
 ```
 
 Releases also come as downloads of the built binary for each platform. `schematicx version` prints the release tag and

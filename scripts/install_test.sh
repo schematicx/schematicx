@@ -6,7 +6,7 @@ set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/install.sh
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) || exit 1
 server_pid=
 cleanup() {
   if [ -n "$server_pid" ]; then
@@ -240,12 +240,15 @@ for shell in "$dash" "$bash --posix"; do
   run_install
   [ "$rc" -eq 0 ] || fail "$name: first install's exit status $rc, want 0"
   [ "$("$inst/schematicx" version)" = "schematicx v0.1.0 linux_arm64" ] || fail "$name: first install is not v0.1.0"
+  ln "$inst/schematicx" "$c/running-schematicx"
   # When v0.2.0 becomes the latest and the script runs again
   echo v0.2.0 >"$www/latest"
   run_install
-  # Then the program is replaced by v0.2.0's
+  # Then the program is replaced by v0.2.0's in a new file, leaving the old one, as a running copy sees it, whole
   [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
   [ "$("$inst/schematicx" version)" = "schematicx v0.2.0 linux_arm64" ] || fail "$name: the program is not v0.2.0's"
+  [ "$("$c/running-schematicx" version)" = "schematicx v0.1.0 linux_arm64" ] ||
+    fail "$name: the old program was written over in place"
   expect_only_program_in "$inst"
 
   name="$shell_name default folder out of PATH"
@@ -259,7 +262,7 @@ for shell in "$dash" "$bash --posix"; do
   [ "$("$home/.local/bin/schematicx" version)" = "schematicx v0.2.0 linux_arm64" ] ||
     fail "$name: ~/.local/bin/schematicx is not v0.2.0's"
   case "$out" in
-  *"export PATH=\"$home/.local/bin:\$PATH\""*) ;;
+  *"export PATH='$home/.local/bin':\"\$PATH\""*) ;;
   *) fail "$name: output has no export PATH line for ~/.local/bin" ;;
   esac
   case "$out" in
@@ -268,6 +271,45 @@ for shell in "$dash" "$bash --posix"; do
   esac
   [ "$(home_files)" = "$before" ] || fail "$name: files under HOME changed"
   expect_only_program_in "$home/.local/bin"
+
+  name="$shell_name folder at the program's place"
+  # Given an install folder holding a folder named schematicx
+  new_case
+  mkdir "$inst/schematicx"
+  # When installing
+  run_install
+  # Then it exits non-zero naming the folder, and leaves the folder empty
+  [ "$rc" -ne 0 ] || fail "$name: exit status 0, want non-zero"
+  case "$out" in
+  *"$inst/schematicx is a folder"*) ;;
+  *) fail "$name: output does not name the folder" ;;
+  esac
+  [ "$(cd "$inst/schematicx" && echo .* *)" = ". .. *" ] || fail "$name: the folder holds files"
+  expect_only_program_in "$inst"
+
+  name="$shell_name symlink to a folder at the program's place"
+  # Given an install folder whose schematicx is a symlink to a folder
+  new_case
+  mkdir "$c/checkout"
+  ln -s "$c/checkout" "$inst/schematicx"
+  # When installing
+  run_install
+  # Then it exits non-zero and leaves the linked folder empty
+  [ "$rc" -ne 0 ] || fail "$name: exit status 0, want non-zero"
+  [ "$(cd "$c/checkout" && echo .* *)" = ". .. *" ] || fail "$name: the linked folder holds files"
+
+  name="$shell_name folder name with shell characters"
+  # Given an install folder whose name holds a dollar sign, a command substitution and a single quote
+  new_case
+  odd="$c/tools\$dev \$(touch $c/ran) it's"
+  # When installing into it
+  run_install SCHEMATICX_INSTALL_DIR="$odd"
+  # Then the printed export line, run in a fresh shell, puts the folder itself first in PATH and runs nothing
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  line=$(printf '%s\n' "$out" | grep '^  export PATH=') || fail "$name: output has no export PATH line"
+  got=$(env -i PATH=/rest "$dash" -c "$line; printf '%s' \"\$PATH\"")
+  [ "$got" = "$odd:/rest" ] || fail "$name: the printed line sets PATH to '$got', want '$odd:/rest'"
+  [ ! -e "$c/ran" ] || fail "$name: the printed line ran a command"
 
   name="$shell_name folder in PATH"
   # Given an install folder that is in PATH

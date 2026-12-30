@@ -22,7 +22,9 @@ curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.2.0-rc.1 sh
 
 To install by hand, download the archive for the system and `checksums.txt` from the release, verify them as below,
 unpack `schematicx` and move it onto the `PATH`; on macOS, see [Run a download on macOS](#run-a-download-on-macos).
-`scripts/install_test.sh` tests the script against made-up releases on a local server.
+`scripts/install_test.sh`, part of `make check-go`, tests the script against made-up releases on a local server. It
+needs `dash`, `bash`, `node`, `curl`, `tar`, `gzip` and `sha256sum`; on macOS, install `dash` and `coreutils` (for
+`sha256sum`) with Homebrew.
 
 ## Pick the number
 
