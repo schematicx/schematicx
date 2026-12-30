@@ -243,3 +243,22 @@ func TestPrepare_StartsAMadeBranchOriginLacksFromTheDefaultBranch(t *testing.T) 
 		t.Errorf("HEAD = %s, want origin's main %s", got, want)
 	}
 }
+
+func TestPrepare_ChecksOutAMadeBranchFromOriginsCopyWhenALocalBranchSharesItsShortName(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner's clone without the made branch locally but with a local branch named origin/<branch> at main
+	s := newMadeBranchSetup(t, true)
+	latest := s.push(t, "pushed from another machine")
+	gitIn(t, s.clone, []string{"branch", "origin/" + madeBranch, "main"})
+
+	// When the work item's next run prepares its worktree on the branch an earlier run made
+	err := s.prepareMade(t)
+	// Then the worktree is at the branch's latest commit on origin
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if got := gitIn(t, s.f.Path("G-5", 0), []string{"rev-parse", "HEAD"}); got != latest {
+		t.Errorf("HEAD = %s, want origin's latest %s", got, latest)
+	}
+}

@@ -239,18 +239,20 @@ func (f *Folders) originBranch(ctx context.Context, clone, branch string, fetch 
 		return "", err
 	}
 	remote := "refs/remotes/origin/" + branch
-	if !hasRef(ctx, clone, remote) && fetch {
+	has, err := worktree.HasRef(ctx, clone, remote)
+	if err != nil {
+		return "", err
+	}
+	if !has && fetch {
 		if out, err := f.fetch()(ctx, clone, 0); err != nil {
 			return out, err
 		}
+		if has, err = worktree.HasRef(ctx, clone, remote); err != nil {
+			return "", err
+		}
 	}
-	if !hasRef(ctx, clone, remote) {
+	if !has {
 		return "", nil
 	}
 	return worktree.Git(ctx, clone, "branch", "--no-track", branch, remote)
-}
-
-func hasRef(ctx context.Context, clone, ref string) bool {
-	_, err := worktree.Git(ctx, clone, "rev-parse", "--verify", "--quiet", ref)
-	return err == nil
 }

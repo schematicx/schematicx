@@ -59,25 +59,33 @@ func Add(ctx context.Context, clone, branch, worktreeDir string, branchMade bool
 		return "", err
 	}
 	defer unlock()
-	if branchMade && hasRef(ctx, clone, "refs/heads/"+branch) {
-		return Git(ctx, clone, "worktree", "add", worktreeDir, branch)
+	if branchMade {
+		has, err := HasBranch(ctx, clone, branch)
+		if err != nil {
+			return "", err
+		}
+		if has {
+			return Git(ctx, clone, "worktree", "add", worktreeDir, branch)
+		}
 	}
 	if out, err := fetch(ctx, clone); err != nil {
 		return out, err
 	}
-	if branchMade && hasRef(ctx, clone, "refs/remotes/origin/"+branch) {
-		return Git(ctx, clone, "worktree", "add", "--no-track", "-b", branch, worktreeDir, "origin/"+branch)
+	if branchMade {
+		remote := "refs/remotes/origin/" + branch
+		has, err := HasRef(ctx, clone, remote)
+		if err != nil {
+			return "", err
+		}
+		if has {
+			return Git(ctx, clone, "worktree", "add", "--no-track", "-b", branch, worktreeDir, remote)
+		}
 	}
 	base, err := defaultBranch(ctx, clone)
 	if err != nil {
 		return "", err
 	}
 	return Git(ctx, clone, "worktree", "add", "-b", branch, worktreeDir, "origin/"+base)
-}
-
-func hasRef(ctx context.Context, clone, ref string) bool {
-	_, err := Git(ctx, clone, "rev-parse", "--verify", "--quiet", ref)
-	return err == nil
 }
 
 // AddSpawnCheckout adds worktreeDir in clone, one git call in the clone at a time: on branch, made at commit when
