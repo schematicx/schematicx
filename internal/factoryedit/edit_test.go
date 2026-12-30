@@ -174,3 +174,98 @@ func TestCheck_RefusesAStationUsingAToolOfAnMCPServerConfigDoesNotName(t *testin
 		t.Errorf("problems = %+v, want one problem of build under tools naming MCP server sentry", problems)
 	}
 }
+
+// readOnly makes folder read-only until the test ends; a test using it does not run as root, who writes there anyway.
+func readOnly(t *testing.T, folder string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	if err := os.Chmod(folder, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+}
+
+// tempFiles are the names of the temporary and backup files a save makes under dir.
+func tempFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var temps []string
+	err := filepath.WalkDir(dir, func(path string, _ os.DirEntry, err error) error {
+		if err == nil && (strings.HasSuffix(path, ".tmp") || strings.HasSuffix(path, ".bak")) {
+			temps = append(temps, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return temps
+}
+
+func readFile(t *testing.T, dir, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestSave_LeavesTheFirstFileAsItWasWhenTheSecondCannotBeWritten(t *testing.T) {
+	// Given the full example whose factory folder is read-only while its stations folder is not
+	dir, content := fullExampleWithPriority(t)
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, nil, t.TempDir(), nil)
+	readOnly(t, filepath.Join(dir, "factories", "full"))
+
+	// When saving an edit of build.md and then of pr-summary.md in the factory folder
+	_, err := editor.Save("full", factoryedit.Edit{Changes: []factoryedit.FileChange{
+		{Path: buildPath, Content: strings.Replace(content, "time_limit: 2h", "time_limit: 3h", 1)},
+		{Path: "factories/full/pr-summary.md", Content: "Sum it up.\n"},
+	}}, nil)
+
+	// Then it answers a WriteError naming pr-summary.md, build.md is as it was and no temporary file is left
+	var writeErr *factoryedit.WriteError
+	if !errors.As(err, &writeErr) || writeErr.Path != "factories/full/pr-summary.md" {
+		t.Errorf("Save = %v, want a WriteError naming factories/full/pr-summary.md", err)
+	}
+	if readFile(t, dir, buildPath) != content {
+		t.Errorf("build.md changed, want it as it was")
+	}
+	if temps := tempFiles(t, dir); len(temps) != 0 {
+		t.Errorf("temporary files left: %v", temps)
+	}
+}
+
+func TestSave_LeavesTheChangedFileAndTheFileToDeleteAsTheyWereWhenTheDeleteFails(t *testing.T) {
+	// Given the full example with an extra station nothing leads to, in a stations folder that is read-only
+	dir, _ := fullExampleWithPriority(t)
+	extra := "factories/full/stations/extra.md"
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(extra)), []byte("---\nnext: end\n---\nE.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	summary := readFile(t, dir, "factories/full/pr-summary.md")
+	editor := factoryedit.New(dir, []string{"acme/widgets", "acme/gadgets"}, nil, nil, nil, t.TempDir(), nil)
+	readOnly(t, filepath.Join(dir, "factories", "full", "stations"))
+
+	// When saving an edit that changes pr-summary.md and deletes the extra station
+	_, err := editor.Save("full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: "factories/full/pr-summary.md", Content: "Sum it up.\n"}},
+		Deletes: []string{extra},
+	}, nil)
+
+	// Then it answers a WriteError naming the extra station, pr-summary.md is as it was and the extra station is there
+	var writeErr *factoryedit.WriteError
+	if !errors.As(err, &writeErr) || writeErr.Path != extra {
+		t.Errorf("Save = %v, want a WriteError naming %s", err, extra)
+	}
+	if got := readFile(t, dir, "factories/full/pr-summary.md"); got != summary {
+		t.Errorf("pr-summary.md = %q, want it unchanged", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(extra))); err != nil {
+		t.Errorf("the extra station: %v, want it still there", err)
+	}
+	if temps := tempFiles(t, dir); len(temps) != 0 {
+		t.Errorf("temporary files left: %v", temps)
+	}
+}
