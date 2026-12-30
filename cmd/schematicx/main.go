@@ -38,6 +38,8 @@ commands:
                      engine, and keep the access in the home; stations using it act as whoever signed in
   token reset [--home <dir>]
                      make a new access token, print it once and end every session
+  version
+                     print the release tag and commit this program was built from, or that it was built from source
 `
 
 func main() {
@@ -145,6 +147,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 			return 2
 		}
 		return tokenReset(*home, stdout, stderr, logger)
+	case "version":
+		if len(args) > 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return printVersion(stdout)
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2

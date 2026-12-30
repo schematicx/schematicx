@@ -27,6 +27,12 @@ Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
 `init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
 `start` prints the address it serves; open it in a browser. `./schematicx` with no command prints the full help.
 
+Releases come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
+commit a program was built from, or, for a build from source, that it was built from source and, when available, its
+commit. The macOS binaries are not signed, so after a download in a browser run `xattr -d com.apple.quarantine
+schematicx` on the unpacked program, or download with `curl` or `gh release download`, which don't quarantine it.
+[docs/releasing.md](docs/releasing.md) says how a release is made and how to verify a download.
+
 ## Sandbox
 
 Agents run commands on their own, with your access to your machine. [docs/sandbox.md](docs/sandbox.md) shows how to
@@ -93,6 +99,8 @@ The tools, the access levels and what each override checks are in [docs/factory-
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
 - [docs/factory-mcp.md](docs/factory-mcp.md): the factory's MCP endpoint, signing in, its tools and what each
   override checks.
+- [docs/releasing.md](docs/releasing.md): picking a version, pushing its tag, what the release workflow does and
+  verifying a download.
 - [docs/sandbox.md](docs/sandbox.md): running Schematicx without a sandbox, in one made with `sbx`, or in another tool's.
 - [docs/providers/](docs/providers/): how to install and sign in to each provider's CLI, and the provider's terms.
 

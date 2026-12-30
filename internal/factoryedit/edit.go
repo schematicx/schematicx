@@ -52,6 +52,9 @@ const (
 	RefusedNoChanges
 	// RefusedSymbolicLink is an edit of a definition folder that holds a symbolic link outside .git.
 	RefusedSymbolicLink
+	// RefusedStale is a pull-request edit of a file the live folder holds otherwise than origin's default branch, so the
+	// edit, built from the live file, would undo origin's change.
+	RefusedStale
 )
 
 // RefusalError is an edit refused before anything is copied or written; Message names the rule broken.
@@ -78,6 +81,11 @@ func (e *Editor) Check(key string, edit Edit) ([]EditProblem, error) {
 		return nil, fmt.Errorf("check edit of factory %s: %w", key, err)
 	}
 	defer func() { _ = root.Close() }()
+	return e.checkIn(root, key, edit)
+}
+
+// checkIn is Check on the definition folder root, for a key that matches factoryKey.
+func (e *Editor) checkIn(root *os.Root, key string, edit Edit) ([]EditProblem, error) {
 	if err := refuse(root, key, edit); err != nil {
 		return nil, err
 	}
@@ -294,9 +302,10 @@ func (e *WriteError) Unwrap() error { return e.Err }
 
 // Save checks edit as Check does and, only when it is clean, writes it into the definition folder and reloads def,
 // when def is not nil, so the engine takes it at once. It answers the problems of an edit that is not clean and writes
-// nothing then. Each change is written to a temporary file beside its target and renamed into place,
-// then the deletes are removed; a file that cannot be written or deleted answers a *WriteError naming it, and def is
-// not reloaded.
+// nothing then. The edit is written all or nothing: every change is first written to a temporary file beside its
+// target, then each is renamed into place and the deletes are removed. When a file cannot be written or deleted, every
+// file is put back as it was and no temporary file is left; Save answers a *WriteError naming the file, and def is not
+// reloaded.
 // Saves of one editor run one at a time, so no save writes between another's check and its writes.
 func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProblem, error) {
 	e.saving.Lock()
@@ -310,15 +319,8 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 		return nil, fmt.Errorf("save edit of factory %s: %w", key, err)
 	}
 	defer func() { _ = root.Close() }()
-	for _, c := range edit.Changes {
-		if err := writeAtomically(root, filepath.FromSlash(c.Path), c.Content); err != nil {
-			return nil, &WriteError{Path: c.Path, Err: withoutPath(err)}
-		}
-	}
-	for _, p := range edit.Deletes {
-		if err := removeFile(root, filepath.FromSlash(p)); err != nil {
-			return nil, &WriteError{Path: p, Err: withoutPath(err)}
-		}
+	if err := writeAll(root, edit); err != nil {
+		return nil, err
 	}
 	if def != nil {
 		def.Reload()
@@ -326,17 +328,142 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 	return []EditProblem{}, nil
 }
 
-// writeAtomically renames a finished temporary file over target in root, so a reader never sees a half-written station.
-func writeAtomically(root *os.Root, target, content string) error {
+// folder is the part of *os.Root a save writes through.
+type folder interface {
+	Link(oldname, newname string) error
+	Rename(oldpath, newpath string) error
+	Remove(name string) error
+	Chmod(name string, mode fs.FileMode) error
+	MkdirAll(name string, perm fs.FileMode) error
+	OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error)
+}
+
+// writeAll writes edit into root all or nothing, answering a *WriteError naming the first file that failed. When a
+// file cannot be put back, its error, with the backup that still holds the old file, is joined to the WriteError.
+func writeAll(root folder, edit Edit) error {
+	temps := make([]string, 0, len(edit.Changes))
+	removeTemps := func() {
+		for _, temp := range temps {
+			_ = root.Remove(temp)
+		}
+	}
+	for _, c := range edit.Changes {
+		temp, err := writeTemp(root, filepath.FromSlash(c.Path), c.Content)
+		if err != nil {
+			removeTemps()
+			return &WriteError{Path: c.Path, Err: withoutPath(err)}
+		}
+		temps = append(temps, temp)
+	}
+	var undo, backups []string
+	putBack := func(path string, err error) error {
+		errs := []error{withoutPath(err)}
+		// In reverse, so a path changed twice ends with what it held first.
+		for i := len(undo) - 1; i >= 0; i-- {
+			target, backup := undo[i], backups[i]
+			if backup == "" {
+				if err := root.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("cannot remove %s again: %w", filepath.ToSlash(target), withoutPath(err)))
+				}
+			} else if err := root.Rename(backup, target); err != nil {
+				errs = append(errs, fmt.Errorf("cannot put %s back, its old file is %s: %w",
+					filepath.ToSlash(target), filepath.ToSlash(backup), withoutPath(err)))
+			}
+		}
+		removeTemps()
+		return &WriteError{Path: path, Err: errors.Join(errs...)}
+	}
+	for i, c := range edit.Changes {
+		target := filepath.FromSlash(c.Path)
+		backup, err := keepAside(root, target)
+		if err == nil {
+			if err = root.Rename(temps[i], target); err != nil && backup != "" {
+				_ = root.Remove(backup)
+			}
+		}
+		if err != nil {
+			return putBack(c.Path, err)
+		}
+		undo, backups = append(undo, target), append(backups, backup)
+	}
+	for _, p := range edit.Deletes {
+		target := filepath.FromSlash(p)
+		backup := asideName(target)
+		if err := root.Rename(target, backup); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return putBack(p, err)
+		}
+		undo, backups = append(undo, target), append(backups, backup)
+	}
+	for _, backup := range backups {
+		if backup != "" {
+			_ = root.Remove(backup)
+		}
+	}
+	return nil
+}
+
+// keepAside keeps target's file under a second name beside it, so renaming over target still leaves a way back;
+// it answers "" when target does not exist. It links the file, or copies it where the folder refuses hard links.
+func keepAside(root folder, target string) (string, error) {
+	backup := asideName(target)
+	err := root.Link(target, backup)
+	switch {
+	case err == nil:
+		return backup, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	}
+	return copyAside(root, target, backup)
+}
+
+func copyAside(root folder, target, backup string) (string, error) {
+	src, err := root.OpenFile(target, os.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = src.Close() }()
+	info, err := src.Stat()
+	if err != nil {
+		return "", err
+	}
+	dst, err := root.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(dst, src)
+	if err == nil {
+		err = dst.Chmod(info.Mode().Perm())
+	}
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = root.Remove(backup)
+		return "", err
+	}
+	return backup, nil
+}
+
+// asideName is a free name in target's folder for its backup.
+func asideName(target string) string {
+	dir, _ := filepath.Split(target)
+	return dir + "." + rand.Text() + ".bak"
+}
+
+// writeTemp writes content to a new temporary file in target's folder, creating the folder, and answers its name.
+func writeTemp(root folder, target, content string) (string, error) {
 	dir, _ := filepath.Split(target)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return "", err
 	}
 	// The name does not hold target's, so a target name close to the 255-byte limit still leaves room for it.
 	temp := dir + "." + rand.Text() + ".tmp"
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
 	_, err = file.WriteString(content)
 	if closeErr := file.Close(); err == nil {
@@ -346,13 +473,11 @@ func writeAtomically(root *os.Root, target, content string) error {
 	if err == nil {
 		err = root.Chmod(temp, 0o644)
 	}
-	if err == nil {
-		err = root.Rename(temp, target)
-	}
 	if err != nil {
 		_ = root.Remove(temp)
+		return "", err
 	}
-	return err
+	return temp, nil
 }
 
 // writeThrough writes into an existing file in place, so its mode stays as git has it.
