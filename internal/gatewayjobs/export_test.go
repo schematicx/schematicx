@@ -23,5 +23,8 @@ func AwaitOnBoard(ctx context.Context, b *Board, n int) bool {
 func FoundNone(b *Board) <-chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.foundNone == nil {
+		b.foundNone = make(chan struct{})
+	}
 	return b.foundNone
 }

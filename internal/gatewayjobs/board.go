@@ -79,7 +79,7 @@ type Board struct {
 	// gateway answers it, as the gateway may still carry it out.
 	live    map[int64]*job
 	changed chan struct{}
-	// foundNone is closed, and made anew, each time a take finds no job to hand out and waits for changed.
+	// foundNone, when a test made it, is closed and cleared once a take finds no job to hand out and waits for changed.
 	foundNone chan struct{}
 	closed    bool
 	// grantedAt, endedAt and endedAllAt are the ids of each run's last grant and end and of the last end of every run, so
@@ -145,7 +145,7 @@ type result struct {
 // NewBoard returns an empty board.
 func NewBoard() *Board {
 	return &Board{
-		live: map[int64]*job{}, changed: make(chan struct{}), foundNone: make(chan struct{}),
+		live: map[int64]*job{}, changed: make(chan struct{}),
 		grantedAt: map[int64]int64{}, grantTakenAt: map[int64]int64{}, endedAt: map[int64]int64{},
 	}
 }
@@ -320,8 +320,10 @@ func (b *Board) next() (Job, <-chan struct{}, bool) {
 	first := b.firstUnanswered()
 	i := slices.IndexFunc(b.waiting, first.letsOut)
 	if i < 0 {
-		close(b.foundNone)
-		b.foundNone = make(chan struct{})
+		if b.foundNone != nil {
+			close(b.foundNone)
+			b.foundNone = nil
+		}
 		return Job{}, b.changed, false
 	}
 	j := b.waiting[i]
