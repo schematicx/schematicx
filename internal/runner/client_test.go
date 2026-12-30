@@ -1,10 +1,12 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -142,6 +144,56 @@ func TestClient_SendsAReportAgainWithItsNumberUntilItIsAnswered(t *testing.T) {
 	if stored || expected != 0 || stop == nil || stop.Cause != runner.StopTimeLimit {
 		t.Errorf("answer = %v, %d, %+v; want not stored, 0 and the time limit's stop", stored, expected, stop)
 	}
+}
+
+func TestClient_LogsEachFailedTryWithItsPathAndStatusButNotTheKey(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that fails the first two tries of a call with 500, and a client that logs
+	var tries atomic.Int32
+	client := serveRunnerCalls(t, "s3cret-k3y", func(w http.ResponseWriter, _ *http.Request) {
+		if tries.Add(1) <= 2 {
+			http.Error(w, `{"error":"store failed"}`, http.StatusInternalServerError)
+			return
+		}
+		writeJSON(t, w, runner.ReportReceipt{Stored: true})
+	})
+	var logged syncBuffer
+	client.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+
+	// When sending report 1 of job 9
+	if _, _, _, err := client.ReportJob(t.Context(), "r1", 9, 1, nil, "s", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then each failed try is logged with the path, the status and its try number, and the key is nowhere
+	got := logged.String()
+	for _, want := range []string{"jobs/9/report", "status=500", "try=1", "try=2"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log = %q, want it to hold %q", got, want)
+		}
+	}
+	if strings.Contains(got, "s3cret-k3y") {
+		t.Errorf("log = %q, holds the key", got)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for a logger and a test to use at once.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func TestClient_TurnsAConflictIntoAJobRefusalWithoutSendingAgain(t *testing.T) {

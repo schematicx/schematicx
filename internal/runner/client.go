@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -56,6 +57,8 @@ type Client struct {
 	CallTimeout time.Duration
 	// HeldTimeout is how long one try of a take or an extension may take; zero means DefaultHeldTimeout.
 	HeldTimeout time.Duration
+	// Logger receives each failed try that is sent again; nil discards them.
+	Logger *slog.Logger
 
 	mu      sync.Mutex
 	session string
@@ -172,7 +175,7 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 		return 0, fmt.Errorf("encode %s: %w", path, err)
 	}
 	wait := c.retryWait()
-	for {
+	for try := 1; ; try++ {
 		status, data, err := c.try(ctx, path, payload, timeout)
 		// An answer that came is read even when ctx ended meanwhile: the engine acted on the call, and a take's job or
 		// action is otherwise held for no one until its lease or deadline passes.
@@ -198,11 +201,25 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 				return status, fmt.Errorf("%w: %s answered %d: %s", ErrCallRefused, path, status, refusalText(data))
 			}
 		}
+		c.logFailedTry(path, try, status, err, data)
 		if !sleep(ctx, wait) {
 			return 0, fmt.Errorf("%s: %w", path, ctx.Err())
 		}
 		wait = min(2*wait, maxRetryWait)
 	}
+}
+
+// logFailedTry logs try of a call to path that failed with err, or else answered status with data, and is sent again.
+func (c *Client) logFailedTry(path string, try, status int, err error, data []byte) {
+	if c.Logger == nil {
+		return
+	}
+	if err != nil {
+		c.Logger.Warn("a runner call failed; sending it again", "path", path, "try", try, "err", err)
+		return
+	}
+	c.Logger.Warn("a runner call failed; sending it again", "path", path, "try", try, "status", status,
+		"answer", refusalText(data))
 }
 
 // sleep waits for d and reports true, or false once ctx ends first.

@@ -728,7 +728,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	jobs := &runner.Client{
 		BaseURL: strings.TrimSuffix(browserURL(listener.Addr()), "/"), Key: runnerKey,
-		HTTP: &http.Client{Transport: direct},
+		HTTP: &http.Client{Transport: direct}, Logger: logger,
 	}
 	local := &runner.Local{Jobs: jobs, Work: work, Places: cfg.MaxWorking, Logger: logger}
 	tookJobs := make(chan struct{})

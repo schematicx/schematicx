@@ -64,7 +64,8 @@ report also ends the job, and the waiting turn goes on with its end. A report wh
 answered as confirmed and stores nothing, so one sent twice is stored once. One that skips a number is refused with the
 number the job waits for, and the runner sends again from there. A new report from a runner that is not the job's
 holder, or on a job that has ended, is refused with `factory.ErrJobRefused` and stores nothing, and so is a report whose
-outputs cannot be read. A failing store fails the report and the run, and the runner stops the turn.
+outputs cannot be read. A failing store fails the report and the run: the runner logs the failure and sends the report again, and stops the
+turn once the engine refuses it as one of an ended job.
 
 A refusal is for good; a failure on the way, such as a dropped connection, is not, and `runner.Client` sends the call
 again until it is answered. When the engine refuses a report of the job's own holder for good while the job is going,
