@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -103,8 +104,16 @@ func (s *Server) outcomeUnknown(job gatewayjobs.Job) gatewayjobs.Answer {
 }
 
 // serveJob carries out job for the caller whose key it carries, as the listener would for a caller of its own, and
-// answers what it answered.
-func (s *Server) serveJob(ctx context.Context, job gatewayjobs.Job) gatewayjobs.Answer {
+// answers what it answered. A handler that panics answers that the job's outcome is unknown, as it may have written.
+func (s *Server) serveJob(ctx context.Context, job gatewayjobs.Job) (answer gatewayjobs.Answer) {
+	// net/http recovers a handler's panic for its one request; here the panic would end the engine's whole program.
+	defer func() {
+		if rec := recover(); rec != nil {
+			s.logger.Error("a gateway job's handler panicked", "job", job.ID, "method", job.Method, "path", job.Path,
+				"panic", rec, "stack", string(debug.Stack()))
+			answer = s.outcomeUnknown(job)
+		}
+	}()
 	w := &heldResponse{header: http.Header{}}
 	r, err := http.NewRequestWithContext(ctx, job.Method, job.Path, bytes.NewReader(job.Body))
 	if err != nil {

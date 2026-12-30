@@ -86,3 +86,18 @@ func ServeJob(s *Server, method, path string, header http.Header) gatewayjobs.An
 
 // WaitingOnRestored is the number of g's requests waiting for the engine to renew a grant read at g's start.
 func WaitingOnRestored(g *Copies) int { return g.grants.waitingOnRestored() }
+
+// NewServerPanicking is a gateway whose one endpoint, GET /gateway/v1/panic for the engine, panics.
+func NewServerPanicking() (*Server, error) {
+	return newServerOf(nil, nil, slog.New(slog.DiscardHandler), func(*Server) []endpoint {
+		return []endpoint{{
+			pattern: "GET /gateway/v1/panic", who: byEngine,
+			handle: func(http.ResponseWriter, *http.Request) { panic("a handler's bug") },
+		}}
+	})
+}
+
+// EngineJob is job id, a request of method and path carrying s's key, as the engine's client sends it.
+func EngineJob(s *Server, id int64, method, path string) gatewayjobs.Job {
+	return gatewayjobs.Job{ID: id, Method: method, Path: path, Header: http.Header{"Authorization": {"Bearer " + s.key}}}
+}

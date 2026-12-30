@@ -339,3 +339,46 @@ func TestPull_RefusesAJobWithoutTheGatewaysKey(t *testing.T) {
 		t.Errorf("CreateComment = %v after %d posts, want gateway.ErrKeyRefused after none", err, posted.Load())
 	}
 }
+
+// givingOne gives job once, then waits for ctx to end, and sends each answer handed in to answers.
+type givingOne struct {
+	job     gatewayjobs.Job
+	given   atomic.Bool
+	answers chan gatewayjobs.Answer
+}
+
+func (g *givingOne) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
+	if g.given.CompareAndSwap(false, true) {
+		return g.job, true, nil
+	}
+	<-ctx.Done()
+	return gatewayjobs.Job{}, false, nil
+}
+
+func (g *givingOne) Answer(_ context.Context, _ int64, a gatewayjobs.Answer) (bool, error) {
+	g.answers <- a
+	return true, nil
+}
+
+func TestPull_AnswersAJobWhoseHandlerPanicsAsAnUnknownOutcome(t *testing.T) {
+	// Given a gateway whose handler of GET /gateway/v1/panic panics
+	gw, err := gateway.NewServerPanicking()
+	if err != nil {
+		t.Fatal(err)
+	}
+	taker := &givingOne{job: gateway.EngineJob(gw, 1, http.MethodGet, "/gateway/v1/panic"),
+		answers: make(chan gatewayjobs.Answer, 1)}
+
+	// When it pulls a job of that endpoint
+	pull(t, gw, taker)
+
+	// Then the job is answered that its outcome is unknown
+	select {
+	case a := <-taker.answers:
+		if !strings.Contains(string(a.Body), `"kind":"outcome_unknown"`) {
+			t.Errorf("answer = %d %s, want an outcome_unknown error", a.Status, a.Body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the job was never answered")
+	}
+}
