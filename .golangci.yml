@@ -164,6 +164,9 @@ linters:
             - net$
             - net/url$
             - net/http/httputil$
+            # It holds an MCP call while the engine is away, telling a call never sent from one that may have been.
+            - net/http/httptrace$
+            - sync/atomic$
         runner-tests:
           files:
             - "**/internal/runner/*_test.go"
@@ -195,6 +198,7 @@ linters:
             - io$
             - net/http$
             - net/http/httptest$
+            - net$
             - sync/atomic$
         # internal/mcpclient will run in the gateway, a separate program, so it uses no package of this repo but
         # internal/process. Its tests import the package itself.
