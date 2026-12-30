@@ -123,12 +123,13 @@ async function blankExempt(sides, names) {
   }
 }
 
-// Both pages are fixture pages of the same shape, so both take the live side's selectors.
-async function drive({ page, gotoHash, waitForShown }, state) {
+// Both pages are fixture pages of the same shape, so both take the live side's selectors. `name` is the page's name in
+// the error of a screen that never shows.
+async function drive({ page, gotoHash, waitForShown, waitForScreen }, state, name) {
   await page.evaluate(() => document.fonts.ready);
-  await playSteps(state.steps, (name, arg) => TARGETS[name](page, "live", arg), gotoHash, waitForShown);
+  await playSteps(state.steps, (target, arg) => TARGETS[target](page, "live", arg), gotoHash, waitForShown);
   await page.clock.runFor(state.settle ?? SETTLE);
-  await page.evaluate(() => document.fonts.ready);
+  await waitForScreen(state.expect, `${name} page`);
   await restPointer(page, state.steps, VIEWPORT);
 }
 
@@ -227,8 +228,8 @@ async function compareState(browser, live, { theme, state }) {
     sides.push(ref);
     const cur = await prepare(browser, live, { side: "live", theme, scene: state.scene, start });
     sides.push(cur);
-    await drive(ref, state);
-    await drive(cur, state);
+    await drive(ref, state, "reference");
+    await drive(cur, state, "live");
     const pages = { reference: ref.page.url(), live: cur.page.url() };
     await blankExempt([{ page: ref.page, side: "live" }, { page: cur.page, side: "live" }], state.exempt);
     const a = await shoot(ref.page);

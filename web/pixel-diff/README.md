@@ -14,7 +14,11 @@ the fixture world), then reach the state through its `steps`:
 
 A target is a name in `targets`, a function of the page that returns its locator. Both pages are fixture pages of the
 same shape, so one selector serves both. `clock` fixes the page's time, `exempt` names targets left out of the
-compare, and `route` and `expect` name the state's screen for people; the compare does not use them.
+compare, `route` names the state's screen for people, and `expect` is that screen's test id.
+
+Before a state's picture, each page waits, after the state's steps and settle, until the element with the `expect`
+test id is visible, every linked stylesheet has loaded and the fonts are ready. A page that has not drawn that within
+10 s fails the state with an error naming the page and the test id; check-a11y waits the same way before axe runs.
 
 ## The compare
 

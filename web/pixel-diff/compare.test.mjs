@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { PNG } from "pngjs";
 import {
   choosePort,
   exitDecision,
@@ -22,6 +23,8 @@ import {
 } from "./lib.mjs";
 
 const run = promisify(execFile);
+// A stub design page with the screen the live client shows at an address it does not know.
+const STUB_DESIGN = `<!doctype html><body style="margin:0;background:#336699"><div id="root"><div data-testid="page-issues" style="height:1px"></div></div></body>`;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
 
@@ -443,11 +446,12 @@ describe("design reference run", { skip: reason ? `pixel-diff tests did NOT run:
       stateSetFile,
       `export const targets = { page: async () => ({ x: 0, y: 0, width: 1440, height: 900 }) };
 export default [
-  { name: "match", route: "#match", expect: "stub-match", steps: [{ goto: "#match" }], exempt: ["page"] },
-  { name: "other", route: "#other", expect: "stub-other", steps: [{ goto: "#other" }] },
+  { name: "match", route: "#match", expect: "page-issues", steps: [{ goto: "#match" }], exempt: ["page"] },
+  { name: "other", route: "#other", expect: "page-issues", steps: [{ goto: "#other" }] },
 ];`,
     );
-    writeFileSync(designFile, `<!doctype html><body style="margin:0;background:#336699"><div id="root"><i></i></div></body>`);
+    // The live client shows its Issues page at an address it does not know, so the stub draws that screen too.
+    writeFileSync(designFile, STUB_DESIGN);
     results = await compare();
   });
 
@@ -561,6 +565,63 @@ export default [
     assert.equal(result.code, 2);
     assert.equal(result.lines.length, 1, result.lines.join("\n"));
     assert.ok(result.lines[0].includes("Pick another --port"), result.lines[0]);
+  });
+});
+
+describe("a reference that draws the state's screen late", { skip: reason ? `pixel-diff tests did NOT run: ${reason}` : false }, () => {
+  let dir;
+  let result;
+
+  before(async () => {
+    dir = mkdtempSync(path.join(tmpdir(), "pixel-diff-late-"));
+    // At #late the Issues page, painted green, comes 3 s after the page opens; at #never it never comes. The page's own
+    // clock is paused, so a worker times the delay.
+    const reference = path.join(dir, "late.html");
+    writeFileSync(
+      reference,
+      `<!doctype html><body style="margin:0;background:#336699"><div id="root"><i></i></div>
+<script>
+  if (location.hash === "#late") {
+    new Worker(URL.createObjectURL(new Blob(["setTimeout(() => postMessage(0), 3000)"]))).onmessage = () => {
+      document.getElementById("root").innerHTML = '<div data-testid="page-issues" style="position:fixed;inset:0;background:#00ff00"></div>';
+    };
+  }
+</script></body>`,
+    );
+    const states = path.join(dir, "late.mjs");
+    writeFileSync(
+      states,
+      `export default [
+  { name: "late", route: "#late", expect: "page-issues", steps: [{ goto: "#late" }] },
+  { name: "never", route: "#never", expect: "page-issues", steps: [{ goto: "#never" }] },
+];`,
+    );
+    result = await runCompare(["--reference", reference, "--states", states, "--theme", "dark", "--workers", "2", "--out", dir]);
+  });
+
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("Given a reference whose Issues page comes 3 s after it opens When comparing that state Then the reference's picture shows the Issues page", () => {
+    // Given
+    const picture = PNG.sync.read(readFileSync(path.join(dir, "late.dark.reference.png")));
+
+    // When
+    const centre = ((picture.height / 2) * picture.width + picture.width / 2) * 4;
+
+    // Then
+    assert.deepEqual([...picture.data.subarray(centre, centre + 3)], [0, 255, 0], result.stderr);
+  });
+
+  test("Given a reference that never draws the Issues page When comparing that state Then it fails naming the state and the screen that never showed", () => {
+    // Given
+    const lines = result.stderr.split("\n");
+
+    // When
+    const failed = lines.filter((line) => line.startsWith("FAIL "));
+
+    // Then
+    assert.equal(result.code, 1, result.stderr);
+    assert.deepEqual(failed.map((line) => line.replace(/: .*/, "")), ["FAIL dark never the reference page never showed page-issues with its styles"], result.stderr);
   });
 });
 

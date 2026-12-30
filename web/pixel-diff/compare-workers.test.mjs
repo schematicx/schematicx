@@ -39,7 +39,7 @@ describe("compare on several workers", { skip: reason ? `pixel-diff tests did NO
     const sides = { "#one": { dark: 10, light: 20 }, "#two": { dark: 30, light: 40 }, "#three": { dark: 50, light: 60 }, "#four": { dark: 70, light: 80 } };
     writeFileSync(
       marksFile,
-      `<!doctype html><body style="margin:0;background:#336699"><div id="root"><i></i></div>
+      `<!doctype html><body style="margin:0;background:#336699"><div id="root"><div data-testid="page-issues" style="height:1px"></div></div>
 <script>
   window.drawStubMark = () => {
     const side = ${JSON.stringify(sides)}[location.hash][localStorage.getItem("factoryAppearance")];
@@ -59,16 +59,16 @@ describe("compare on several workers", { skip: reason ? `pixel-diff tests did NO
     return null;
   },
 };
-export default ["one", "two", "three", "four"].map((name) => ({ name, route: "#" + name, expect: "stub", steps: [{ goto: "#" + name }], exempt: ["page", "mark"] }));`,
+export default ["one", "two", "three", "four"].map((name) => ({ name, route: "#" + name, expect: "page-issues", steps: [{ goto: "#" + name }], exempt: ["page", "mark"] }));`,
     );
-    writeFileSync(designFile, `<!doctype html><body style="margin:0;background:#336699"><div id="root"><i></i></div></body>`);
+    writeFileSync(designFile, `<!doctype html><body style="margin:0;background:#336699"><div id="root"><div data-testid="page-issues" style="height:1px"></div></div></body>`);
     writeFileSync(
       stateSetFile,
       `export const targets = { broken: () => { throw new Error("the broken target has no element"); } };
 export default [
-  { name: "first", route: "#first", expect: "stub", steps: [{ goto: "#first" }] },
-  { name: "broken", route: "#broken", expect: "stub", steps: [{ click: "broken" }] },
-  { name: "third", route: "#third", expect: "stub", steps: [{ goto: "#third" }] },
+  { name: "first", route: "#first", expect: "page-issues", steps: [{ goto: "#first" }] },
+  { name: "broken", route: "#broken", expect: "page-issues", steps: [{ click: "broken" }] },
+  { name: "third", route: "#third", expect: "page-issues", steps: [{ goto: "#third" }] },
 ];`,
     );
   });

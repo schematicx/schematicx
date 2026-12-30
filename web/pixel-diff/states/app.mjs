@@ -14,7 +14,7 @@ const floorHit = (hit) => ({
 // States of design/refs/app.html, the design app. Both pages open with the state's scene and no route and reach the
 // state by its steps: { click: target, arg? }, { hover: target, arg? }, { type: text, into: target },
 // { wait: target, arg? } (until it shows), { gone: target, arg? } (until none is left) and { goto: hash }.
-// `route` and `expect` name the state's screen; the compare does not use them.
+// `route` names the state's screen; `expect` is the test id of that screen, which both pages wait for before a picture.
 // Both pages are fixture pages of the same shape, so every target is the live side's selector.
 export const targets = {
   account: (page) => page.getByRole("button", { name: "Account menu" }),
@@ -133,13 +133,18 @@ export const targets = {
   accountName: (page) => page.locator(".account .account-name"),
   sidebarOrg: (page) => page.getByTestId("sidebar-org"),
   // The page's area beside the sidebar and below its top bar, in the old client's main.main and the client's main.app-main.
-  pageArea: Object.assign(async (page) => {
-    const main = await page.locator("main").first().boundingBox({ timeout: 1000 }).catch(() => null);
-    if (!main) return null;
-    const bar = await page.locator("main .top-bar").first().boundingBox({ timeout: 1000 }).catch(() => null);
-    const top = bar ? bar.y + bar.height : main.y;
-    return { x: main.x, y: top, width: main.width, height: main.y + main.height - top };
-  }, { shared: true }),
+  // Measured in one call with no time limit, so a busy page cannot make a top bar that is there count as missing.
+  pageArea: Object.assign(
+    (page) =>
+      page.evaluate(() => {
+        const main = document.querySelector("main")?.getBoundingClientRect();
+        if (!main) return null;
+        const bar = document.querySelector("main .top-bar")?.getBoundingClientRect();
+        const top = bar ? bar.bottom : main.top;
+        return { x: main.left, y: top, width: main.width, height: main.bottom - top };
+      }),
+    { shared: true },
+  ),
 };
 
 const openFloor = (key) => [{ click: "overviewButton" }, { click: "floor", arg: key }];
@@ -157,7 +162,7 @@ const spawnerState = (name, scene) => ({
   name,
   scene: [scene],
   route: "#ticket/12",
-  expect: "status-card",
+  expect: "page-ticket",
   steps: [{ click: "issuesButton" }, runPill, { click: "issuesRow", arg: "12" }],
 });
 
@@ -322,9 +327,9 @@ const states = [
   // ref-0039: a title too long for two lines is cut at the second with …; the full title is its tooltip.
   { name: "ticket-51-long-title-cut", route: "#work-item/B-4", expect: "page-ticket", steps: [{ goto: "#work-item/B-51" }] },
   // ref-0032: one Timeline row per agent, Review (1) and Review (2) around a Fix.
-  { name: "ticket-118-agents", scene: ["agents"], route: "#ticket/118", expect: "ticket-timeline", steps: [{ goto: "#work-item/118" }] },
+  { name: "ticket-118-agents", scene: ["agents"], route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   // ref-0032: the banner names the running agent, Review (2), not the station alone.
-  { name: "ticket-118-agents-banner", scene: ["agents"], route: "#ticket/118", expect: "status-card", steps: [{ goto: "#work-item/118" }] },
+  { name: "ticket-118-agents-banner", scene: ["agents"], route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   // ref-0032: an agent's own page, opening with the handoff from the agent before; Review twice, so each links the other.
   {
     name: "ticket-118-agent-review-2",
