@@ -328,8 +328,19 @@ func (e *Editor) Save(key string, edit Edit, def *definition.Holder) ([]EditProb
 	return []EditProblem{}, nil
 }
 
-// writeAll writes edit into root all or nothing, answering a *WriteError naming the first file that failed.
-func writeAll(root *os.Root, edit Edit) error {
+// folder is the part of *os.Root a save writes through.
+type folder interface {
+	Link(oldname, newname string) error
+	Rename(oldpath, newpath string) error
+	Remove(name string) error
+	Chmod(name string, mode fs.FileMode) error
+	MkdirAll(name string, perm fs.FileMode) error
+	OpenFile(name string, flag int, perm fs.FileMode) (*os.File, error)
+}
+
+// writeAll writes edit into root all or nothing, answering a *WriteError naming the first file that failed. When a
+// file cannot be put back, its error, with the backup that still holds the old file, is joined to the WriteError.
+func writeAll(root folder, edit Edit) error {
 	temps := make([]string, 0, len(edit.Changes))
 	removeTemps := func() {
 		for _, temp := range temps {
@@ -345,29 +356,33 @@ func writeAll(root *os.Root, edit Edit) error {
 		temps = append(temps, temp)
 	}
 	var undo, backups []string
-	putBack := func() {
+	putBack := func(path string, err error) error {
+		errs := []error{withoutPath(err)}
 		// In reverse, so a path changed twice ends with what it held first.
 		for i := len(undo) - 1; i >= 0; i-- {
 			target, backup := undo[i], backups[i]
 			if backup == "" {
-				_ = root.Remove(target)
-			} else {
-				_ = root.Rename(backup, target)
+				if err := root.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					errs = append(errs, fmt.Errorf("cannot remove %s again: %w", filepath.ToSlash(target), withoutPath(err)))
+				}
+			} else if err := root.Rename(backup, target); err != nil {
+				errs = append(errs, fmt.Errorf("cannot put %s back, its old file is %s: %w",
+					filepath.ToSlash(target), filepath.ToSlash(backup), withoutPath(err)))
 			}
 		}
 		removeTemps()
+		return &WriteError{Path: path, Err: errors.Join(errs...)}
 	}
 	for i, c := range edit.Changes {
 		target := filepath.FromSlash(c.Path)
-		backup, err := linkAside(root, target)
+		backup, err := keepAside(root, target)
 		if err == nil {
 			if err = root.Rename(temps[i], target); err != nil && backup != "" {
 				_ = root.Remove(backup)
 			}
 		}
 		if err != nil {
-			putBack()
-			return &WriteError{Path: c.Path, Err: withoutPath(err)}
+			return putBack(c.Path, err)
 		}
 		undo, backups = append(undo, target), append(backups, backup)
 	}
@@ -375,8 +390,7 @@ func writeAll(root *os.Root, edit Edit) error {
 		target := filepath.FromSlash(p)
 		backup := asideName(target)
 		if err := root.Rename(target, backup); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			putBack()
-			return &WriteError{Path: p, Err: withoutPath(err)}
+			return putBack(p, err)
 		}
 		undo, backups = append(undo, target), append(backups, backup)
 	}
@@ -388,14 +402,46 @@ func writeAll(root *os.Root, edit Edit) error {
 	return nil
 }
 
-// linkAside keeps target's file under a second name beside it, so renaming over target still leaves a way back;
-// it answers "" when target does not exist.
-func linkAside(root *os.Root, target string) (string, error) {
+// keepAside keeps target's file under a second name beside it, so renaming over target still leaves a way back;
+// it answers "" when target does not exist. It links the file, or copies it where the folder refuses hard links.
+func keepAside(root folder, target string) (string, error) {
 	backup := asideName(target)
-	if err := root.Link(target, backup); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil
-		}
+	err := root.Link(target, backup)
+	switch {
+	case err == nil:
+		return backup, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	}
+	return copyAside(root, target, backup)
+}
+
+func copyAside(root folder, target, backup string) (string, error) {
+	src, err := root.OpenFile(target, os.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = src.Close() }()
+	info, err := src.Stat()
+	if err != nil {
+		return "", err
+	}
+	dst, err := root.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(dst, src)
+	if err == nil {
+		err = dst.Chmod(info.Mode().Perm())
+	}
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = root.Remove(backup)
 		return "", err
 	}
 	return backup, nil
@@ -408,7 +454,7 @@ func asideName(target string) string {
 }
 
 // writeTemp writes content to a new temporary file in target's folder, creating the folder, and answers its name.
-func writeTemp(root *os.Root, target, content string) (string, error) {
+func writeTemp(root folder, target, content string) (string, error) {
 	dir, _ := filepath.Split(target)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
 		return "", err

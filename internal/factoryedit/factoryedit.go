@@ -194,18 +194,19 @@ func decodeFrontMatter(front []byte) (Map, error) {
 		}
 		return nil, err
 	}
+	// As the definition loader: a document without a node is an empty map, an explicit null is not a map.
+	if len(doc.Content) == 0 {
+		return Map{}, nil
+	}
 	value, err := toValue(&doc)
 	if err != nil {
 		return nil, err
 	}
-	switch v := value.(type) {
-	case Map:
-		return v, nil
-	case nil:
-		return Map{}, nil
-	default:
+	v, ok := value.(Map)
+	if !ok {
 		return nil, errors.New("not a YAML map")
 	}
+	return v, nil
 }
 
 // toValue walks the node rather than decoding it into a Go map, which would lose the key order.

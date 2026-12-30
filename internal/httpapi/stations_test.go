@@ -307,6 +307,31 @@ func TestFactoryStations_AnswersTheReadableStationsAndEachBrokenFilesTextAndProb
 	}
 }
 
+func TestFactoryStations_AnswersAStationWhoseFrontMatterIsNullAsBroken(t *testing.T) {
+	t.Parallel()
+
+	// Given a copy of the full example with a station whose front matter is YAML null, which the loader refuses
+	dir := copyFullExample(t)
+	null := "---\nnull\n---\nNull.\n"
+	if err := os.WriteFile(filepath.Join(dir, "factories", "full", "stations", "probe.md"), []byte(null), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newStationsServer(t, dir)
+
+	// When getting full's stations
+	got := getStations(t, f, "full")
+
+	// Then the file is answered as broken, not as a readable station
+	if len(got.Broken) != 1 || got.Broken[0].Name != "probe" || got.Broken[0].Raw != null {
+		t.Errorf("broken = %+v, want probe.md with its text", got.Broken)
+	}
+	for _, s := range got.Stations {
+		if s.Name == "probe" {
+			t.Errorf("stations hold probe, want it only among the broken files")
+		}
+	}
+}
+
 func TestFactoryStations_AnswersAnEmptyBrokenListWhenEveryFileIsReadable(t *testing.T) {
 	t.Parallel()
 
