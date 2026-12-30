@@ -69,7 +69,7 @@ export function start(binary, home, env, { addressTimeout = addressLimit, killAf
     server.stdout.on("data", (chunk) => {
       stdout += chunk;
       const line = stdout.match(/^(http:\/\/\S+)\n/);
-      if (line) {
+      if (line && !timedOut) {
         clearTimeout(timer);
         resolve(line[1]);
       }
