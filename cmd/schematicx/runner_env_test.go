@@ -68,6 +68,15 @@ func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEngi
 			},
 			want: []string{"URLS", "SPACED"},
 		},
+		{
+			name:   "an engine without a port named in quotes or after a list's space by a URL with an odd password",
+			engine: "https://acme.dev",
+			environ: []string{
+				`CFG={"url":"https://bot:p;w@acme.dev"}`, "SPACED=https://a.dev https://bot:p,w@acme.dev",
+				"GIT_AUTHOR_EMAIL=bot@acme.dev",
+			},
+			want: []string{"CFG", "SPACED"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
