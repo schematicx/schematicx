@@ -821,6 +821,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	select {
 	case err := <-served:
 		fmt.Fprintf(stderr, "serve on %s: %v\n", listener.Addr(), err)
+		// The gateway takes its jobs through the lost listener, so the board closes before the ends wait on it.
+		stopPulling()
 		return 1
 	case err := <-refused:
 		fmt.Fprintln(stderr, err)

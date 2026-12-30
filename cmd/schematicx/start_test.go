@@ -1203,3 +1203,69 @@ func TestLocalWork_HidesGitHubsTokenVariablesTheIdentitiesAndTheMCPServersTokenE
 		}
 	}
 }
+
+func TestStart_ReturnsWhenItsListenerIsLostWhileARunIsLive(t *testing.T) {
+	// Given a server on a home whose work item M-1 has a run held by a hanging claude
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	_, _, _, opts := runHome(t)
+	var lc net.ListenConfig
+	inner, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := &losableListener{Listener: inner, conns: map[net.Conn]bool{}}
+	done := make(chan int, 1)
+	go func() {
+		done <- serveHome(t.Context(), opts, func(string) (net.Listener, error) { return listener, nil },
+			io.Discard, io.Discard, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	waitForFile(t, started)
+
+	// When the listener and every connection it accepted are lost
+	listener.lose()
+
+	// Then the server returns 1 instead of waiting for a gateway that can no longer reach it
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("serveHome = %d, want 1", code)
+		}
+	// The run's turn waits about 30 s for the lease of a runner that can no longer report.
+	case <-time.After(90 * time.Second):
+		t.Fatal("serveHome did not return after its listener was lost")
+	}
+}
+
+// losableListener is a listener that lose closes together with every connection it accepted.
+type losableListener struct {
+	net.Listener
+	mu    sync.Mutex
+	conns map[net.Conn]bool
+	lost  bool
+}
+
+func (l *losableListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lost {
+		_ = c.Close()
+		return nil, net.ErrClosed
+	}
+	l.conns[c] = true
+	return c, nil
+}
+
+func (l *losableListener) lose() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lost = true
+	_ = l.Listener.Close()
+	for c := range l.conns {
+		_ = c.Close()
+	}
+}
