@@ -152,7 +152,7 @@ func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventDat
 		return factory.EventData{}, nil, passReviews{ended: err == nil}, false
 	}
 	reviews, reviewsRead := r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
-	read := passReviews{pr: w.PR, reviews: reviews, read: reviewsRead}
+	read := passReviews{pr: w.PR, head: pr.HeadSHA, reviews: reviews, read: reviewsRead}
 	if pr.Merged && w.WaitFor != factory.WaitPersonReply {
 		return r.event(factory.EventMerged, w), nil, read, true
 	}
@@ -184,9 +184,11 @@ func (r *Engine) event(kind string, w factory.Wait) factory.EventData {
 	return factory.EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
 }
 
-// passReviews are the reviews of a waiting work item's PR, number pr, the pass read for its page, unless read is false.
+// passReviews are the reviews of a waiting work item's PR, number pr at head, the pass read for its page, unless read
+// is false.
 type passReviews struct {
 	pr      int
+	head    string
 	reviews []github.Review
 	read    bool
 	// ended says the work item ended while its PR was read, so nothing more is asked about it in the pass.

@@ -155,7 +155,7 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 			return nil, nil, &unknownTokenLoginError{what: "a person's approval cannot be told apart from the factory's own"}
 		}
 	}
-	reviews, err := s.reviews(ctx, pr.number)
+	reviews, err := s.reviews(ctx, pr.number, pr.head)
 	if err != nil {
 		return nil, nil, &githubUnreadError{what: fmt.Sprintf("the reviews of pull request #%d", pr.number), err: err}
 	}
@@ -193,9 +193,10 @@ func earlierChangesLine(name string, pr prOnGitHub) string {
 		approverName(name), pr.number)
 }
 
-// reviews are the reviews of the run's PR number: those the pass read, else read from GitHub.
-func (s ToolSet) reviews(ctx context.Context, number int) ([]github.Review, error) {
-	if s.read != nil && s.read.read && s.read.pr == number {
+// reviews are the reviews of the run's PR number at head: those the pass read at the same head, else read from GitHub,
+// as reviews read before a push lack those given after it while an outside reviewer's approval counts on any commit.
+func (s ToolSet) reviews(ctx context.Context, number int, head string) ([]github.Review, error) {
+	if s.read != nil && s.read.read && s.read.pr == number && s.read.head == head {
 		return s.read.reviews, nil
 	}
 	return s.engine.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, number)

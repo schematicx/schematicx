@@ -1,11 +1,29 @@
 package engine_test
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/github"
 )
+
+// afterReviewsRead is Pulls that calls then once GitHub answered a read of a PR's reviews.
+type afterReviewsRead struct {
+	engine.Pulls
+	then func()
+}
+
+func (p afterReviewsRead) Reviews(ctx context.Context, repo string, number int) ([]github.Review, error) {
+	reviews, err := p.Pulls.Reviews(ctx, repo, number)
+	p.then()
+	return reviews, err
+}
 
 // waitStationRequiring gives the exit of f's wait station, its second station, which leads to deploy, requires.
 func waitStationRequiring(f fixture, requires factory.Requires) {
@@ -203,4 +221,39 @@ func TestCheckWaits_ReadsTheReviewsOnceInAPassThatMovesAnApprovalWaitStationOnIt
 	if got := gh.reads(); got != 1 {
 		t.Errorf("reviews reads = %d, want 1", got)
 	}
+}
+
+func TestCheckWaits_KeepsAnApprovalWaitStationWaitingWhenItsExitsOutsideReviewerRefusesAHeadPushedDuringThePass(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	// Given G-1 waiting at approve, whose exit requires coderabbit's approval, alice's and coderabbit's approvals of
+	// head abc123, and a push of def456 that coderabbit requests changes on once GitHub answered a read of the reviews
+	headFile := filepath.Join(t.TempDir(), "head")
+	if err := os.WriteFile(headFile, []byte("abc123\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gh := &approvalGitHub{headFile: headFile}
+	f := approvalFixture(t, gh)
+	waitStationRequiring(f, factory.Requires{Approved: []string{"coderabbit"}})
+	f.engine.OutsideReviewers = map[string]string{"coderabbit": coderabbitLogin}
+	f.engine.Trust = github.NewTrust("factory-bot", []string{"alice", coderabbitLogin})
+	gh.review("alice", "APPROVED", "abc123")
+	gh.review(coderabbitLogin, "APPROVED", "abc123")
+	var push sync.Once
+	f.engine.Pulls = afterReviewsRead{Pulls: f.engine.Pulls, then: func() {
+		push.Do(func() {
+			if err := os.WriteFile(headFile, []byte("def456\n"), 0o600); err != nil {
+				t.Error(err)
+			}
+			gh.review(coderabbitLogin, "CHANGES_REQUESTED", "def456")
+		})
+	}}
+
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
+
+	// Then G-1 still waits at approve
+	assertAtApprove(t, f)
 }
