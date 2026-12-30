@@ -85,7 +85,7 @@ func Add(ctx context.Context, clone, branch, worktreeDir string, branchMade bool
 	if err != nil {
 		return "", err
 	}
-	return Git(ctx, clone, "worktree", "add", "-b", branch, worktreeDir, "origin/"+base)
+	return Git(ctx, clone, "worktree", "add", "-b", branch, worktreeDir, "refs/remotes/origin/"+base)
 }
 
 // AddSpawnCheckout adds worktreeDir in clone, one git call in the clone at a time: on branch, made at commit when
