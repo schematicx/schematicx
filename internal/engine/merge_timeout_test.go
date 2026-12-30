@@ -196,23 +196,44 @@ func TestMergePR_AnswersABaseModifiedRefusalWhenTheBudgetCannotHoldARetry(t *tes
 func TestMergePR_AnswersPlainlyWhenTheBudgetRunsOutDuringARead(t *testing.T) {
 	t.Parallel()
 
-	// Given GitHub never answers the read of pull request #5, the first request, with requests timing out after a
-	// minute and a real budget of 50ms, which only that read can reach
-	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5": true}}
-	f := checksFixture(t, gh)
-	f.engine.GitHubRequestTimeout = time.Minute
-	f.engine.MergePRLimit = 50 * time.Millisecond
-
-	// When the agent calls merge_pr
-	answer := callMergePR(t, f, 5, "{}")
-
-	// Then it answers as an error that its time ran out and nothing was merged
-	want := "merge_pr ran out of its 50ms while reading pull request #5; nothing was merged"
-	if !answer.IsError || !strings.Contains(answer.Text, want) {
-		t.Errorf("answer = %+v, want an error containing %q", answer, want)
+	// The files read comes after other reads, so its budget is long enough that only the hanging read can reach it.
+	cases := []struct {
+		name   string
+		path   string
+		budget time.Duration
+		want   string
+	}{
+		{
+			name: "pull request", path: "/repos/acme/widgets/pulls/5", budget: 50 * time.Millisecond,
+			want: "merge_pr ran out of its 50ms while reading pull request #5; nothing was merged",
+		},
+		{
+			name: "files", path: "/repos/acme/widgets/pulls/5/files", budget: 5 * time.Second,
+			want: "merge_pr ran out of its 5s while reading the files of pull request #5; nothing was merged",
+		},
 	}
-	if puts := gh.mergesAsked(); len(puts) != 0 {
-		t.Errorf("merges asked = %v, want none", puts)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given GitHub never answers the case's read, with requests timing out after a minute and a real budget
+			// that only that read can reach
+			gh := &mergeGitHub{hangs: map[string]bool{tc.path: true}}
+			f := checksFixture(t, gh)
+			f.engine.GitHubRequestTimeout = time.Minute
+			f.engine.MergePRLimit = tc.budget
+
+			// When the agent calls merge_pr
+			answer := callMergePR(t, f, 5, "{}")
+
+			// Then it answers as an error that its time ran out while reading what hung, and nothing was merged
+			if !answer.IsError || !strings.Contains(answer.Text, tc.want) {
+				t.Errorf("answer = %+v, want an error containing %q", answer, tc.want)
+			}
+			if puts := gh.mergesAsked(); len(puts) != 0 {
+				t.Errorf("merges asked = %v, want none", puts)
+			}
+		})
 	}
 }
 
