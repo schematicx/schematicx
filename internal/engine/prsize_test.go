@@ -168,7 +168,7 @@ func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f)
 	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
-	gitIn(t, f.clone, "fetch", "--quiet", "origin")
+	gitAsRunner(t, f, "fetch", "--quiet", "origin")
 	setPR(t, f, 7)
 	var logs bytes.Buffer
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
@@ -221,10 +221,12 @@ func TestMeasureUnmeasured_StoresThePullRequestOnceItsSquashCommitIsOnMain(t *te
 func TestMeasureUnmeasured_LeavesAMeasuredPullRequestAsItIs(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 with PR #7 measured by a sweep, after which origin's main got another "Add x (#7)" commit
+	// Given G-1, whose run ended, with PR #7 measured by a sweep, after which origin's main got another "Add x (#7)"
+	// commit
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f)
 	setPR(t, f, 7)
+	endRunOfG1(t, f)
 	pushSquash(t, origin, "Add x (#7)", addXFiles)
 	f.engine.MeasureUnmeasured(t.Context())
 	before, ok := sizeOf(t, f)
@@ -270,12 +272,14 @@ func TestMeasureUnmeasured_SkipsThePullRequestOfARepoNotInTheConfig(t *testing.T
 func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, after which origin is gone
+	// Given G-1, whose run ended, with PR #7, squash-merged on main and fetched into the clone, after which origin is
+	// gone
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f)
 	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
-	gitIn(t, f.clone, "fetch", "--quiet", "origin")
+	gitAsRunner(t, f, "fetch", "--quiet", "origin")
 	setPR(t, f, 7)
+	endRunOfG1(t, f)
 	if err := os.RemoveAll(origin); err != nil {
 		t.Fatal(err)
 	}
@@ -327,13 +331,47 @@ func TestCheckWaits_ReturnsWhileThePRItEndedIsStillBeingMeasured(t *testing.T) {
 	}
 }
 
+func TestStopMeasures_EndsTheMeasuringOfAPRWhoseRunnerStopped(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at review until PR #12 merges, PR #12 merged, and no runner taking actions after the hold
+	gh := &prGitHub{}
+	f := newFixture(t, "")
+	review := station("review", to(factory.End))
+	review.WaitsFor = factory.WaitPRMerged
+	withStations(t, f, review)
+	startedAt(t, f, "review", "factory:ready")
+	setPR(t, f, 12)
+	gh.set("open", false, 0)
+	f.engine.Pulls = githubClient(t, gh)
+	finishHeld(t, f)
+	gh.set("closed", true, 0)
+	f.stopJobs()
+	checkWaits(t, f.engine)
+
+	// When the measures are stopped
+	stopped := make(chan struct{})
+	go func() {
+		f.engine.StopMeasures()
+		close(stopped)
+	}()
+
+	// Then StopMeasures returns, with #12 not measured
+	receive(t, stopped, "return of StopMeasures")
+	if _, err := f.store.PullRequestSize(t.Context(), "acme/widgets", 12); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Errorf("size of #12: err = %v, want not found", err)
+	}
+}
+
 func TestMeasureUnmeasured_AWorkWithNoFetchMeasuresOnlyWhatTheCloneHas(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 with PR #7, squash-merged on origin's main but not fetched into the clone, and a Work with no fetch
+	// Given G-1, whose run ended, with PR #7, squash-merged on origin's main but not fetched into the clone, and a Work
+	// with no fetch
 	f := newFixture(t, "")
 	pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
 	setPR(t, f, 7)
+	endRunOfG1(t, f)
 	workOf(t, f.engine).Fetch = nil
 	var logs bytes.Buffer
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
@@ -353,9 +391,12 @@ func TestMeasureUnmeasured_AWorkWithNoFetchMeasuresOnlyWhatTheCloneHas(t *testin
 func TestMeasurePullRequest_MeasuresGitHubsDefaultBranchWhenOriginHEADIsUnset(t *testing.T) {
 	t.Parallel()
 
-	// Given PR #7 squash-merged on origin's main, a clone whose origin/HEAD was removed, and GitHub naming main
+	// Given G-1, whose run ended, with PR #7 squash-merged on origin's main, a clone whose origin/HEAD was removed, and
+	// GitHub naming main
 	f := newFixture(t, "")
 	sha := pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
 	gitIn(t, f.clone, "remote", "set-head", "origin", "-d")
 	f.engine.Pulls = githubClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"full_name":"acme/widgets","default_branch":"main"}`))
@@ -376,7 +417,7 @@ func TestMeasureUnmeasured_ReportsAPullRequestWhoseDiffFailsAndStoresTheOthers(t
 	t.Parallel()
 
 	// Given origin's main starting over at a root commit "Start (#2)", which has no parent to diff, then "Add x (#7)",
-	// with G-1 on PR #7 and G-2 on PR #2
+	// with G-1 on PR #7, whose run ended, and G-2 on PR #2, with no run
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f)
 	root := t.TempDir()
@@ -395,6 +436,7 @@ func TestMeasureUnmeasured_ReportsAPullRequestWhoseDiffFailsAndStoresTheOthers(t
 		t.Fatalf("insert work item: %v", err)
 	}
 	setPROf(t, f, second, 2)
+	endRunOfG1(t, f)
 	var logs bytes.Buffer
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
@@ -416,7 +458,7 @@ func TestMeasureUnmeasured_ReportsAPullRequestWhoseDiffFailsAndStoresTheOthers(t
 // setPROf records PR number as the work item's of the given number in SQL.
 func setPROf(t *testing.T, f fixture, workItem, number int) {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,5 +466,13 @@ func setPROf(t *testing.T, f fixture, workItem, number int) {
 	if _, err := db.ExecContext(t.Context(), "UPDATE work_items SET pr_number = ? WHERE number = ?",
 		number, workItem); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// endRunOfG1 starts a run of G-1 and ends it done.
+func endRunOfG1(t *testing.T, f fixture) {
+	t.Helper()
+	if _, err := f.store.EndRun(t.Context(), startRunOf(t, f, 1), factory.RunDone, "", now); err != nil {
+		t.Fatalf("end the run of G-1: %v", err)
 	}
 }

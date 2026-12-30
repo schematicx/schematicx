@@ -170,7 +170,7 @@ type signInConnector struct {
 	access *storedAccess
 }
 
-func (c signInConnector) Connect(ctx context.Context, servers []mcpclient.Server) (engine.ToolClient, error) {
+func (c signInConnector) Connect(ctx context.Context, _ int64, servers []mcpclient.Server) (engine.ToolClient, error) {
 	servers = append([]mcpclient.Server(nil), servers...)
 	for i, s := range servers {
 		if _, ok := c.access.token(s.Name); ok && s.URL != "" && s.TokenEnv == "" {
@@ -342,9 +342,10 @@ func TestCheckWaits_ARestartedEngineKeepsTheSignInWaitAndEndsItOnceSignedIn(t *t
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work, Logger: f.engine.Logger, Now: f.engine.Now,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Logger: f.engine.Logger, Now: f.engine.Now,
 		Remote: f.engine.Remote, MCPServers: f.engine.MCPServers, ToolServers: f.engine.ToolServers,
 	}
+	restartJobs(t, f.fixture, restarted, config.DefaultMaxWorking)
 	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -848,7 +849,7 @@ type meetingConnector struct {
 	met   chan struct{}
 }
 
-func (c *meetingConnector) Connect(ctx context.Context, servers []mcpclient.Server) (engine.ToolClient, error) {
+func (c *meetingConnector) Connect(ctx context.Context, runID int64, servers []mcpclient.Server) (engine.ToolClient, error) {
 	c.mu.Lock()
 	c.asked++
 	if c.asked == 2 {
@@ -860,7 +861,7 @@ func (c *meetingConnector) Connect(ctx context.Context, servers []mcpclient.Serv
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	return c.next.Connect(ctx, servers)
+	return c.next.Connect(ctx, runID, servers)
 }
 
 func TestCheckWaits_HoldsTheWorkItemForOneSignInAtATimeWhenTwoAgentsNeedDifferentServers(t *testing.T) {

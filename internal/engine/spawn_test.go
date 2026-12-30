@@ -1,20 +1,24 @@
 package engine_test
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 const (
@@ -435,7 +439,7 @@ func TestSpawn_KeepsAWritingSpawnsBranchLocalAndNamesItInTheSpawnersResults(t *t
 	if list := gitIn(t, f.clone, "worktree", "list", "--porcelain"); strings.Contains(list, implementBranch) {
 		t.Errorf("worktrees = %q, want none on %s", list, implementBranch)
 	}
-	if remote := gitIn(t, f.clone, "ls-remote", "origin", "refs/heads/"+implementBranch); remote != "" {
+	if remote := gitAsRunner(t, f, "ls-remote", "origin", "refs/heads/"+implementBranch); remote != "" {
 		t.Errorf("origin has %q, want no %s", remote, implementBranch)
 	}
 	result := "Station: implement\nTitle: Implement the label\nOutcome: none\nBranch: " + implementBranch +
@@ -486,7 +490,7 @@ func TestSpawn_OffersAWritingSpawnNoToolThatPushes(t *testing.T) {
 		!strings.Contains(answer.Content[0].Text, "push_branch is not offered") {
 		t.Errorf("push_branch answer = %+v, want that it is not offered", answer)
 	}
-	if remote := gitIn(t, f.clone, "ls-remote", "origin", "refs/heads/schematicx/*"); remote != "" {
+	if remote := gitAsRunner(t, f, "ls-remote", "origin", "refs/heads/schematicx/*"); remote != "" {
 		t.Errorf("origin has %q, want no schematicx branch", remote)
 	}
 }
@@ -599,6 +603,39 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 				t.Errorf("G-1 at %s, want build", station)
 			}
 		})
+	}
+}
+
+func TestSpawn_RemovesAWritingSpawnsCleanWorktreeAtOnceWhenItStoppedAtItsTimeLimit(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build, a build agent that spawns a writing review and waits, and a review agent that changes
+	// nothing and runs past its time limit of 1s
+	f := newFixture(t, "")
+	withStations(t, f,
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{Name: "review", Tools: writingTools, TimeLimit: time.Second, Next: factory.Next{
+			Outcomes: map[string]string{"approved": factory.End, "changes": "build"},
+		}},
+	)
+	failingSpawnClaude(t, f.engine, t.TempDir(), "sleep 30")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review failed at its time limit, its worktree is gone and no clean-up is left for a later try
+	const reason = "stopped at the time limit of 1s"
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[1].Status != factory.RunFailed || runs[1].FailureReason != reason {
+		t.Errorf("runs = %+v, want build and a review failed with %q", runs, reason)
+	}
+	left, err := filepath.Glob(filepath.Join(f.home, "checkouts", "G-1-spawn-*"))
+	if err != nil || len(left) != 0 {
+		t.Errorf("spawn worktrees = %v, %v, want none", left, err)
+	}
+	if cleanups := cleanupsLeft(t, f); len(cleanups) != 0 {
+		t.Errorf("clean-ups = %+v, want none", cleanups)
 	}
 }
 
@@ -756,5 +793,59 @@ fi`, "finish_ok")
 	}
 	if n := strings.Count(prompt, "Sub-issue:"); n != 1 {
 		t.Errorf("build's resumed prompt has %d Sub-issue lines, want 1", n)
+	}
+}
+
+func TestSpawn_RefusesAToolCallThatArrivesAfterTheSpawnsAgentEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given a build agent that spawns a writing review, a review agent that runs past its time limit of 1s, and its
+	// question for its changes held, so the review has not ended yet
+	f := newFixture(t, "")
+	withStations(t, f,
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{Name: "review", Tools: writingTools, TimeLimit: time.Second, Next: factory.Next{
+			Outcomes: map[string]string{"approved": factory.End, "changes": "build"},
+		}},
+	)
+	gate := newGatedActions(f.engine)
+	held := make(chan struct{})
+	open := sync.OnceFunc(func() { close(held) })
+	gate.hold = func(req runner.ActionRequest) <-chan struct{} {
+		if req.Kind == runner.ActionHasChanges {
+			return held
+		}
+		return nil
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	t.Cleanup(open)
+	dir := t.TempDir()
+	configFile := filepath.Join(dir, "config")
+	failingSpawnClaude(t, f.engine, dir, `printf '%s' "$mcp_config" > '`+configFile+`'
+sleep 30`)
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	for receive(t, gate.taken, "has changes").Kind != runner.ActionHasChanges {
+	}
+	url := mcpServerURL(t, []string{"--mcp-config", readFile(t, configFile)})
+	tools, ok, err := f.engine.MCPTools(t.Context(), url[strings.LastIndex(url, "/")+1:])
+	if err != nil || !ok {
+		t.Fatalf("MCPTools = %v, %v, want the review's tools", ok, err)
+	}
+
+	// When the review's finish arrives late
+	answer, err := tools.Call(t.Context(), "finish", json.RawMessage(approvedArgs))
+	open()
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then it is refused as a call of a run that has ended
+	if err != nil {
+		t.Fatalf("Call finish: %v", err)
+	}
+	if !answer.IsError || !strings.Contains(answer.Text, "the run has ended") {
+		t.Errorf("answer = %+v, want the run-ended refusal", answer)
 	}
 }

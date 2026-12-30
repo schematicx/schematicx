@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 )
@@ -25,10 +27,15 @@ func (s *stopError) Error() string { return "stopped: " + s.reason }
 // run's end could not be stored.
 type runStop struct {
 	stop       context.CancelCauseFunc
+	deadline   time.Time
 	ended      chan struct{}
 	failedWith string
 	endErr     error
 	stopping   bool
+	// agentDone marks a run whose agent has ended while its end is not stored yet: a late tool call is refused.
+	agentDone bool
+	// calls counts the tool calls admitted before the agent ended that have not returned yet.
+	calls sync.WaitGroup
 	// agentExited marks a run kept stoppable only so its end can still be stored: its agent's turn is over.
 	agentExited bool
 	// reason and history are the stop's, once stopping.
@@ -85,14 +92,61 @@ func (r *Engine) ActiveRuns() []int64 {
 	return ids
 }
 
-// stoppable makes run runID stoppable through stop until forgetStop.
-func (r *Engine) stoppable(runID int64, stop context.CancelCauseFunc) {
+// stoppable makes run runID, whose time limit ends at deadline, stoppable through stop until forgetStop.
+func (r *Engine) stoppable(runID int64, stop context.CancelCauseFunc, deadline time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stops == nil {
 		r.stops = map[int64]*runStop{}
 	}
-	r.stops[runID] = &runStop{stop: stop, ended: make(chan struct{})}
+	r.stops[runID] = &runStop{stop: stop, deadline: deadline, ended: make(chan struct{})}
+}
+
+// runDeadline answers when the time limit of run runID, whose agent is running in this engine, ends.
+func (r *Engine) runDeadline(runID int64) (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stops[runID]
+	if !ok || s.deadline.IsZero() {
+		return time.Time{}, false
+	}
+	return s.deadline, true
+}
+
+// agentEnded drops the time limit of run runID, whose agent has ended: what the engine asks for the run after that,
+// such as its clean-ups, gets an action's own limit and is not cut short by the run's. The run's tools refuse calls
+// from then on, so a late one starts nothing under that longer limit, and it returns once the calls admitted before
+// have returned. A folder or git action a runner already took can still finish after that, in the work item's queue.
+func (r *Engine) agentEnded(runID int64) {
+	r.mu.Lock()
+	s, ok := r.stops[runID]
+	if ok {
+		s.deadline = time.Time{}
+		s.agentDone = true
+	}
+	r.mu.Unlock()
+	if ok {
+		if r.beforeCallsWait != nil {
+			r.beforeCallsWait()
+		}
+		s.calls.Wait()
+	}
+}
+
+// admitCall admits a tool call of run runID and answers the func to call when it returns, or false once the run's
+// agent, still being ended in this engine, has ended.
+func (r *Engine) admitCall(runID int64) (func(), bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stops[runID]
+	if !ok {
+		return func() {}, true
+	}
+	if s.agentDone || s.agentExited {
+		return nil, false
+	}
+	s.calls.Add(1)
+	return s.calls.Done, true
 }
 
 // forgetStop tells a StopRun waiting on run runID that it has ended: stored failed with failedWith unless that is "",

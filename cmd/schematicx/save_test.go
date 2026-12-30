@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,8 +23,10 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	agentrun "github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -201,6 +204,126 @@ func TestSaveEdit_WritesTheFolderAndTheRunningEngineTakesTheNewRoute(t *testing.
 	}
 	if len(route.WorkItems) != 1 || route.WorkItems[0].Station != "triage" {
 		t.Errorf("map work items = %+v, want one admitted at triage", route.WorkItems)
+	}
+}
+
+// triagingHome is a running engine that polls only once, at start, admitting issue 7 into the minimal factory at
+// triage, which goes on to review, which passes to done; it answers the engine's address, sign-in token, definition
+// folder and log.
+func triagingHome(t *testing.T) (string, string, *syncBuffer) {
+	t.Helper()
+	home, logs := t.TempDir(), &syncBuffer{}
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", gitClone(t), "--github", "acme/widgets", "--yes"))
+	var lc net.ListenConfig
+	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dir string
+	rewriteConfig(t, home, func(c *config.Config) {
+		c.Listen = listener.Addr().String()
+		dir = c.Definition
+	})
+	stations := filepath.Join(dir, "factories", "minimal", "stations")
+	if err := os.Remove(filepath.Join(stations, "answer.md")); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"triage.md": "---\nstarts_on: { label: ready }\nnext: review\n---\nTriage it.\n",
+		"review.md": "---\nnext: { pass: done, changes: done }\n---\nReview it.\n",
+		"done.md":   "---\nnext: end\n---\nWrap it up.\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(stations, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveTokensLoginAndLabelEvents(w, r) {
+			return
+		}
+		if r.URL.Query().Get("labels") != "factory:minimal" {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
+		_, _ = io.WriteString(w, `[{"number":7,"title":"Find notes","body":"Please","created_at":"2026-12-01T10:00:00Z",`+
+			`"user":{"login":"octo"},"labels":[{"name":"factory:minimal"},{"name":"ready"}]}]`)
+	}))
+	t.Cleanup(fakeGitHub.Close)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	// No second poll, which would read the definition again on its own, comes within the test.
+	opts := startOptions{
+		gitHubGitURL: cloneOrigin, home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		pollInterval: time.Hour,
+	}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	go func() {
+		defer close(done)
+		serveHome(ctx, opts, func(string) (net.Listener, error) { return listener, nil }, logs, logs, logger)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return "http://" + listener.Addr().String(), token, logs
+}
+
+func TestSaveEdit_AWorkItemThatPassesReviewAfterTheSaveGoesOnToTheNewStation(t *testing.T) {
+	// Given a running engine whose review passes to done, with issue 7 admitted at triage, and a claude that notes
+	// each station it runs at, holds triage until the test lets it go, passes review and finishes probe and done
+	records := t.TempDir()
+	record, release := filepath.Join(records, "stations"), filepath.Join(records, "release")
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+`case "$prompt" in
+  *"Triage it."*) echo triage >> '`+record+`'
+    i=0; while [ ! -f '`+release+`' ] && [ $i -lt 2000 ]; do sleep 0.01; i=$((i+1)); done; finish_ok ;;
+  *"Review it."*) echo review >> '`+record+`'; finish '{"outcome":"pass","summary":"Looks right.","short":"passed it"}' ;;
+  *"Probe it."*) echo probe >> '`+record+`'; finish_ok ;;
+  *"Wrap it up."*) echo done >> '`+record+`'; finish_ok ;;
+  *) exit 0 ;;
+esac
+cat '`+stream+`'`)
+	base, token, logs := triagingHome(t)
+	cookie := signInCookie(t, base, token)
+	for deadline := time.Now().Add(20 * time.Second); readOptional(t, record) == ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("triage did not start; logs %s", logs.String())
+		}
+	}
+
+	// When saving an edit through the API that sends review's pass to a new station probe, then letting triage finish
+	edit, err := json.Marshal(map[string]any{"changes": []map[string]string{
+		{
+			"path":    "factories/minimal/stations/review.md",
+			"content": "---\nnext: { pass: probe, changes: done }\n---\nReview it.\n",
+		},
+		{"path": "factories/minimal/stations/probe.md", "content": "---\nnext: end\n---\nProbe it.\n"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, answer := authed(t, http.MethodPost, base+"/api/factories/minimal/edits", bytes.NewReader(edit), cookie)
+	if code != http.StatusOK {
+		t.Fatalf("POST edits = %d %s, want 200", code, answer)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	detail := getDetail(t, base, cookie)
+	for deadline := time.Now().Add(20 * time.Second); detail.Status != "done"; detail = getDetail(t, base, cookie) {
+		if time.Now().After(deadline) {
+			t.Fatalf("M-1 did not end done; it reads %+v; logs %s", detail, logs.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Then the work item ran at triage, at review and then at probe
+	if got := readOptional(t, record); got != "triage\nreview\nprobe\n" {
+		t.Errorf("stations run = %q, want triage, review, then probe", got)
 	}
 }
 

@@ -18,11 +18,12 @@ func TestHandler_FetchMakesTheCopyOnTheFirstRequest(t *testing.T) {
 	// Given a gateway with no copy of a repo GitHub has
 	gh, work := newGitHub(t)
 	main := strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD"))
-	_, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	grantRun(t, g, 1)
 
-	// When a runner clones the repo from the gateway
+	// When a runner clones the repo from the gateway with run 1's key
 	clone := filepath.Join(t.TempDir(), "clone")
-	gitIn(t, t.TempDir(), "clone", "--quiet", url, clone)
+	gitAsRun1(t, g, t.TempDir(), "clone", "--quiet", url, clone)
 
 	// Then the clone and the new copy have GitHub's main
 	if got := strings.TrimSpace(gitIn(t, clone, "rev-parse", "HEAD")); got != main {
@@ -38,14 +39,15 @@ func TestHandler_FetchBringsTheCopyUpToDateWithGitHub(t *testing.T) {
 
 	// Given a copy made before GitHub's main moved on
 	gh, work := newGitHub(t)
-	_, _, url := localGateway(t, gh, gateway.CopiesConfig{})
+	g, _, url := localGateway(t, gh, gateway.CopiesConfig{})
+	grantRun(t, g, 1)
 	clone := filepath.Join(t.TempDir(), "clone")
-	gitIn(t, t.TempDir(), "clone", "--quiet", url, clone)
+	gitAsRun1(t, g, t.TempDir(), "clone", "--quiet", url, clone)
 	next := commit(t, work, "next")
 	gitIn(t, work, "push", "--quiet", "origin", "main")
 
 	// When the runner fetches from the gateway again
-	gitIn(t, clone, "fetch", "--quiet", "origin")
+	gitAsRun1(t, g, clone, "fetch", "--quiet", "origin")
 
 	// Then it gets GitHub's new main
 	if got := strings.TrimSpace(gitIn(t, clone, "rev-parse", "origin/main")); got != next {
@@ -59,15 +61,16 @@ func TestHandler_FetchMakesTheCopyAgainAfterItWasDeleted(t *testing.T) {
 	// Given a copy that was made and then deleted
 	gh, work := newGitHub(t)
 	main := strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD"))
-	_, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
-	gitIn(t, t.TempDir(), "ls-remote", url)
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	grantRun(t, g, 1)
+	gitAsRun1(t, g, t.TempDir(), "ls-remote", url)
 	if err := os.RemoveAll(copyOf(copies)); err != nil {
 		t.Fatal(err)
 	}
 
 	// When a runner clones the repo from the gateway
 	clone := filepath.Join(t.TempDir(), "clone")
-	gitIn(t, t.TempDir(), "clone", "--quiet", url, clone)
+	gitAsRun1(t, g, t.TempDir(), "clone", "--quiet", url, clone)
 
 	// Then the copy is there again with GitHub's main
 	if got := strings.TrimSpace(gitIn(t, copyOf(copies), "rev-parse", "refs/heads/main")); got != main {
@@ -158,10 +161,11 @@ func TestHandler_FetchIsAnsweredWithARetryableErrorWhenGitHubIsGone(t *testing.T
 	}
 	server.Close()
 	front := newServer(t, g)
+	grantRun(t, g, 1)
 
 	// When the gateway brings its copy up to date, and a runner fetches through it
 	err := g.Update(t.Context(), repo)
-	out, fetchErr := gitTry(t, t.TempDir(), "ls-remote", front+"/"+repo+".git")
+	out, fetchErr := gitTry(t, t.TempDir(), append(asRun(g, 1), "ls-remote", front+"/"+repo+".git")...)
 
 	// Then the update gives the retryable error, and the fetch is answered 503
 	var unreachable *gateway.UnreachableError
@@ -176,7 +180,7 @@ func TestHandler_FetchIsAnsweredWithARetryableErrorWhenGitHubIsGone(t *testing.T
 func TestHandler_AnswersNotFoundForARepoItDoesNotServe(t *testing.T) {
 	t.Parallel()
 
-	// Given a gateway serving only acme/widget, and a repo GitHub also has, with a copy of it already there
+	// Given a gateway serving only acme/widget to run 1, and a repo GitHub also has, with a copy of it already there
 	gh, work := newGitHub(t)
 	other := "acme/private"
 	if err := os.MkdirAll(gh.path(other), 0o700); err != nil {
@@ -184,16 +188,18 @@ func TestHandler_AnswersNotFoundForARepoItDoesNotServe(t *testing.T) {
 	}
 	gitIn(t, gh.path(other), "init", "--quiet", "--bare", "--initial-branch=main")
 	gitIn(t, work, "push", "--quiet", gh.path(other), "main")
-	_, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	grantRun(t, g, 1)
 	gitIn(t, copies, "clone", "--quiet", "--bare", gh.path(other), filepath.Join(copies, other+".git"))
 	otherURL := strings.TrimSuffix(url, repo+".git") + other + ".git"
 
-	// When a runner fetches the other repo, and asks for a pack of it
-	_, lsErr := gitTry(t, t.TempDir(), "ls-remote", otherURL)
+	// When run 1 fetches the other repo, and asks for a pack of it
+	_, lsErr := gitTry(t, t.TempDir(), append(asRun(g, 1), "ls-remote", otherURL)...)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, otherURL+"/git-upload-pack", strings.NewReader("0000"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Authorization", g.RunAuthorization(1))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

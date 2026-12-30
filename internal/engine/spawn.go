@@ -85,8 +85,8 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	}
 	title = truncateRunes(title, spawnTitleLimit)
 	message = truncateRunes(message, spawnMessageLimit)
-	queued := !s.engine.placeFree()
 	ref := factory.Ref(s.run.Letter, s.run.Number)
+	queued := !s.engine.placeFreeFor(ref)
 	unlock := s.engine.lockRef(ref)
 	refusal, err := s.engine.spawnLimit(ctx, s.run, station)
 	var number int
@@ -285,7 +285,7 @@ func spawnResultsPrompt(results []factory.SpawnResult) string {
 // none yet.
 func (r *Engine) spawnBranch(ctx context.Context, sr factory.StationRun, title string) string {
 	ref := factory.Ref(sr.Letter, sr.Number)
-	if found, err := r.Work.FindBranch(ctx, sr.Repo, ref); err == nil && found != "" {
+	if found, err := r.findBranch(ctx, sr.ID, sr.Repo, ref); err == nil && found != "" {
 		return found
 	}
 	return factory.BranchFor(ref, title)
@@ -305,14 +305,16 @@ func (r *Engine) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w fa
 	writes bool, limit time.Duration,
 ) (string, error) {
 	ref := w.Ref()
-	req := runner.FolderRequest{Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID}
+	req := runner.FolderRequest{
+		Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID, Authorization: r.remote().RunAuthorization(runID),
+	}
 	if sp.Depth > 1 {
 		req.SourceSpawnRunID = sp.SpawnedBy.RunID
 	}
 	if writes {
 		req.Branch = factory.SpawnBranchFor(ref, sp.Station, sp.Number)
 	}
-	prepared, err := r.Work.Prepare(runCtx, req)
+	prepared, err := r.prepare(runCtx, req)
 	if err == nil && prepared.Failure == nil {
 		if req.Branch == "" {
 			return "", nil

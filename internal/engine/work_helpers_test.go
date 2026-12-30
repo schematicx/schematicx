@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,45 +15,147 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // testGateway is a gateway.Server's copies served over httptest, as the binary serves them, reaching each repo's
-// stand-in GitHub.
+// stand-in GitHub, and the engine's Remote. restart puts a new gateway over the same home folder in its place.
 type testGateway struct {
-	*gateway.Copies
-	url string
+	url  string
+	home string
 
 	mu       sync.Mutex
+	server   *gateway.Server
+	api      string
 	standIns map[string]string
+	// github is the stand-in of GitHub's HTTP API the gateway's GitHub requests reach, "" for none.
+	github string
 	// fetchGate, when set, holds each fetch's pack until it is closed; arrived gets a value as each one waits.
 	fetchGate chan struct{}
 	arrived   chan struct{}
+	// receives counts the packs runners handed in, each under refs/runs/.
+	receives int
 }
 
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
 func newTestGateway(t *testing.T, home string) *testGateway {
 	t.Helper()
-	g := &testGateway{standIns: map[string]string{}}
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken(testGitHubKey)}, nil,
-		gateway.CopiesConfig{Dir: filepath.Join(home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.Copies = gw.Copies()
-	handler := gw
+	g := &testGateway{standIns: map[string]string{}, home: home}
+	api := httptest.NewServer(http.HandlerFunc(g.toGitHub))
+	t.Cleanup(api.Close)
+	g.api = api.URL
+	g.restart(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
 			g.waitAtGate(r)
 		}
-		handler.ServeHTTP(w, r)
+		if strings.HasSuffix(r.URL.Path, "/git-receive-pack") && r.Method == http.MethodPost {
+			g.mu.Lock()
+			g.receives++
+			g.mu.Unlock()
+		}
+		g.current().ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
 	g.url = server.URL
 	return g
 }
+
+// received is how many packs runners handed in.
+func (g *testGateway) received() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.receives
+}
+
+// restart puts a new gateway over g's home folder in the place of the one serving now, as a gateway's restart does.
+func (g *testGateway) restart(t *testing.T) {
+	t.Helper()
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: g.api, Main: staticToken(testGitHubKey)}, nil,
+		gateway.CopiesConfig{Dir: filepath.Join(g.home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.server = gw
+}
+
+// forgetGrants removes the folder the gateway keeps the runs' grants in, so the next restart knows none of them.
+func (g *testGateway) forgetGrants(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(g.home, "gateway", ".run-grants")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (g *testGateway) current() *gateway.Server {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.server
+}
+
+func (g *testGateway) copies() *gateway.Copies { return g.current().Copies() }
+
+func (g *testGateway) Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error {
+	return g.copies().Push(ctx, repo, runID, ref, branch, commit)
+}
+
+func (g *testGateway) DefaultBranch(ctx context.Context, repo string) (string, error) {
+	return g.copies().DefaultBranch(ctx, repo)
+}
+
+func (g *testGateway) RunAuthorization(runID int64) string { return g.copies().RunAuthorization(runID) }
+
+func (g *testGateway) RunAPIAuthorization(runID int64) string {
+	return g.copies().RunAPIAuthorization(runID)
+}
+
+func (g *testGateway) RunnerAuthorization() string { return g.copies().RunnerAuthorization() }
+
+func (g *testGateway) GrantRun(ctx context.Context, grant factory.RunGrant) error {
+	return g.copies().GrantRun(ctx, grant)
+}
+
+func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+	return g.copies().RenewRun(ctx, grant)
+}
+
+func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
+	return g.copies().EndRun(ctx, runID)
+}
+
+func (g *testGateway) EndAllRuns(ctx context.Context) error { return g.copies().EndAllRuns(ctx) }
+
+// toGitHub passes a request of the gateway to the stand-in GitHub API set with setGitHub, answering 502 without one.
+func (g *testGateway) toGitHub(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	target := g.github
+	g.mu.Unlock()
+	if target == "" {
+		http.Error(w, "no stand-in GitHub", http.StatusBadGateway)
+		return
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	httputil.NewSingleHostReverseProxy(u).ServeHTTP(w, r)
+}
+
+// setGitHub makes the stand-in GitHub API at target the one the gateway's GitHub requests reach from now on.
+func (g *testGateway) setGitHub(target string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.github = target
+}
+
+// engineClient is the engine's client of the gateway, holding its key.
+func (g *testGateway) engineClient() *gateway.Client { return g.current().Client(g.url, nil) }
 
 func (g *testGateway) waitAtGate(r *http.Request) {
 	g.mu.Lock()
@@ -127,13 +231,30 @@ func localWork(home string, logger *slog.Logger, now func() time.Time, clones ..
 	}
 }
 
+// works holds the *runner.Work of each engine a test made, which its runner works on; the engine itself knows only
+// its repos.
+var works sync.Map
+
+// setWork makes work the Work of eng's runners until the test ends.
+func setWork(t *testing.T, eng *engine.Engine, work *runner.Work) {
+	t.Helper()
+	works.Store(eng, work)
+	t.Cleanup(func() { works.Delete(eng) })
+}
+
 // runJobs runs the runner's Local on eng's Work as the binary does, with places places, taking eng's turns as jobs and
 // extending their leases three times a JobLease, until the test ends or the returned stop is called, which waits for
 // its turns to end. It returns once the runner has announced itself.
 func runJobs(t *testing.T, eng *engine.Engine, places int) (stop func()) {
 	t.Helper()
+	return runJobsThrough(t, eng, places, eng)
+}
+
+// runJobsThrough is runJobs with the runner reaching eng through through, which wraps eng.
+func runJobsThrough(t *testing.T, eng *engine.Engine, places int, through runner.Jobs) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
-	jobs := &announcing{Jobs: eng, announced: make(chan struct{})}
+	jobs := &announcing{Jobs: through, announced: make(chan struct{})}
 	local := &runner.Local{
 		Jobs: jobs, Work: workOf(t, eng), Places: places, Logger: eng.Logger, ExtendEvery: eng.JobLease / 3,
 	}
@@ -154,15 +275,17 @@ func runJobs(t *testing.T, eng *engine.Engine, places int) (stop func()) {
 	return stop
 }
 
-// announcing are Jobs that close announced once an announcement was taken.
+// announcing are Jobs that close announced once an announcement was taken. They announce every provider available:
+// the tests set the agents' programs after the runner started, and a turn whose program is missing fails at its start.
 type announcing struct {
 	runner.Jobs
 	announced chan struct{}
 	once      sync.Once
 }
 
-func (a *announcing) Announce(ctx context.Context, holder string, places int) error {
-	err := a.Jobs.Announce(ctx, holder, places)
+func (a *announcing) Announce(ctx context.Context, holder string, announcement runner.Announcement) error {
+	announcement.Unavailable = nil
+	err := a.Jobs.Announce(ctx, holder, announcement)
 	if err == nil {
 		a.once.Do(func() { close(a.announced) })
 	}
@@ -177,19 +300,21 @@ func (f *fixture) setPlaces(t *testing.T, places int) {
 }
 
 // restartJobs stops the runner of f's engine, as a restart ends the process it ran in, and runs one of places places
-// for restarted.
+// on the same Work for restarted.
 func restartJobs(t *testing.T, f fixture, restarted *engine.Engine, places int) {
 	t.Helper()
+	setWork(t, restarted, workOf(t, f.engine))
 	f.stopJobs()
 	runJobs(t, restarted, places)
 }
 
-// workOf is eng's Work, which the test fixtures set to a *runner.Work.
+// workOf is the Work of eng's runners, which setWork set.
 func workOf(t *testing.T, eng *engine.Engine) *runner.Work {
 	t.Helper()
-	w, ok := eng.Work.(*runner.Work)
+	v, _ := works.Load(eng)
+	w, ok := v.(*runner.Work)
 	if !ok {
-		t.Fatalf("engine's Work is %T, want a *runner.Work", eng.Work)
+		t.Fatal("the engine has no Work set")
 	}
 	return w
 }

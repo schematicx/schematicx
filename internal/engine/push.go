@@ -20,8 +20,21 @@ type Remote interface {
 	Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error
 	// DefaultBranch is the name of the branch origin's HEAD points at.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
-	// RunAuthorization is the Authorization header's value that lets run runID hand commits over.
+	// RunAuthorization is the Authorization header's value that lets run runID fetch from the gateway and hand commits
+	// over, while its grant lasts.
 	RunAuthorization(runID int64) string
+	// RunAPIAuthorization is the Authorization header's value that lets the engine call the gateway's API in run runID's
+	// name, within its grant; it never goes to the run's agent or its git.
+	RunAPIAuthorization(runID int64) string
+	// GrantRun lets run grant.RunID reach what grant names with its key until EndRun or grant.Until.
+	GrantRun(ctx context.Context, grant factory.RunGrant) error
+	// RenewRun grants as GrantRun does when the gateway holds no grant of grant.RunID and knows of no end of it, keeps a
+	// grant it holds, and fails for a run whose grant ended, in one step at the gateway.
+	RenewRun(ctx context.Context, grant factory.RunGrant) error
+	// EndRun ends run runID's grant, so its key reaches nothing more.
+	EndRun(ctx context.Context, runID int64) error
+	// EndAllRuns ends every run's grant the gateway holds.
+	EndAllRuns(ctx context.Context) error
 }
 
 // ErrNoRemote is the error of every call to origin by an Engine with no Remote.
@@ -38,6 +51,16 @@ func (noRemote) DefaultBranch(context.Context, string) (string, error) { return 
 
 func (noRemote) RunAuthorization(int64) string { return "" }
 
+func (noRemote) RunAPIAuthorization(int64) string { return "" }
+
+func (noRemote) GrantRun(context.Context, factory.RunGrant) error { return nil }
+
+func (noRemote) RenewRun(context.Context, factory.RunGrant) error { return nil }
+
+func (noRemote) EndRun(context.Context, int64) error { return nil }
+
+func (noRemote) EndAllRuns(context.Context) error { return nil }
+
 func (r *Engine) remote() Remote {
 	if r.Remote != nil {
 		return r.Remote
@@ -49,8 +72,8 @@ func (r *Engine) remote() Remote {
 
 // pushChecks is why the target's main-line worktree's branch cannot be pushed for a PR into its base, or "" when it
 // can: HEAD must be on the branch, the tree clean, and the branch ahead of origin/<base>. It answers what it read.
-func pushChecks(ctx context.Context, f Work, target prTarget) (runner.PushFacts, string) {
-	facts, err := f.PushFacts(ctx, target.pushRequest())
+func (r *Engine) pushChecks(ctx context.Context, target prTarget) (runner.PushFacts, string) {
+	facts, err := r.pushFacts(ctx, target)
 	if err != nil {
 		return facts, "could not read the worktree's status: " + err.Error()
 	}
@@ -77,11 +100,34 @@ func pushChecks(ctx context.Context, f Work, target prTarget) (runner.PushFacts,
 	return facts, ""
 }
 
+// pushFacts reads what a push of the target's branch depends on in its main-line worktree.
+func (r *Engine) pushFacts(ctx context.Context, target prTarget) (runner.PushFacts, error) {
+	answer, err := r.act(ctx, target.ref, target.runID, runner.ActionRequest{
+		Kind: runner.ActionPushFacts, Push: target.pushRequest(),
+	})
+	return answer.PushFacts, failed(answer, err)
+}
+
+// failed is err, or else the error of an action's answer that names a failure.
+func failed(answer runner.ActionAnswer, err error) error {
+	if err == nil && answer.Failure != "" {
+		return errors.New(answer.Failure)
+	}
+	return err
+}
+
+// unknownPush is the refusal of a push whose hand-over or recording was asked for but not answered. The push is not
+// asked again by itself: calling the tool again reads the worktree afresh and pushes, or finds the branch pushed.
+func unknownPush(branch string) string {
+	return "the push of " + branch + " was asked for, but its outcome is unknown: it may or may not have been " +
+		"handed over. Call the tool again to push the branch, or to see that it is already pushed"
+}
+
 // push hands the target's branch's commit over to the gateway from its worktree after pushChecks, running the repo's
 // pre-push hook there, then has the gateway push it to origin, never forcing; it answers the commit it pushed, or why
-// it did not.
-func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, refusal string) {
-	facts, refusal := pushChecks(ctx, f, target)
+// it did not. A hand-over the gateway refuses as an unknown run is asked once more after regrant.
+func (r *Engine) push(ctx context.Context, target prTarget) (commit, refusal string) {
+	facts, refusal := r.pushChecks(ctx, target)
 	if refusal != "" {
 		return "", refusal
 	}
@@ -89,15 +135,25 @@ func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, 
 		return "", "could not read the worktree's HEAD: " + facts.HeadError
 	}
 	commit = facts.Head
-	handed, err := f.HandOver(ctx, runner.HandOverRequest{
-		Repo: target.repo, Ref: target.ref, RunID: target.runID, Branch: target.branch, Commit: commit,
-		Authorization: remote.RunAuthorization(target.runID),
-	})
-	if err != nil {
+	remote := r.remote()
+	handOver := runner.ActionRequest{
+		Kind: runner.ActionHandOver, HandOver: runner.HandOverRequest{
+			Repo: target.repo, Ref: target.ref, RunID: target.runID, Branch: target.branch, Commit: commit,
+			Authorization: remote.RunAuthorization(target.runID),
+		},
+	}
+	answer, err := r.act(ctx, target.ref, target.runID, handOver)
+	if err == nil && answer.UnknownRun && r.regrant(target.runID)(ctx) == nil {
+		answer, err = r.act(ctx, target.ref, target.runID, handOver)
+	}
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return "", unknownPush(target.branch)
+	}
+	if err := failed(answer, err); err != nil {
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}
-	if handed.Refused {
-		return "", "git push was rejected: " + handed.Output
+	if answer.HandedOver.Refused {
+		return "", "git push was rejected: " + answer.HandedOver.Output
 	}
 	err = remote.Push(ctx, target.repo, target.runID, target.ref, target.branch, commit)
 	var rejected *factory.PushError
@@ -107,11 +163,7 @@ func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, 
 	var noAccess *factory.NoAccessError
 	switch {
 	case err == nil:
-		if err := f.Pushed(ctx, target.pushRequest(), commit); err != nil {
-			return "", fmt.Sprintf("pushed %s to %s, but could not record it in the clone: %s", commit,
-				target.branch, err.Error())
-		}
-		return commit, ""
+		return r.recordPush(ctx, target, commit)
 	case errors.As(err, &rejected):
 		return "", "git push was rejected: " + rejected.Output
 	case errors.As(err, &notOwn):
@@ -128,6 +180,22 @@ func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, 
 	default:
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}
+}
+
+// recordPush has the target's clone note that commit was pushed to origin as its branch, and answers push's answer.
+func (r *Engine) recordPush(ctx context.Context, target prTarget, commit string) (string, string) {
+	answer, err := r.act(ctx, target.ref, target.runID, runner.ActionRequest{
+		Kind: runner.ActionPushed, Push: target.pushRequest(), Commit: commit,
+	})
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return "", fmt.Sprintf("pushed %s to %s, but recording it in the clone got no answer, so its outcome is "+
+			"unknown: call the tool again to see that it is pushed", commit, target.branch)
+	}
+	if err := failed(answer, err); err != nil {
+		return "", fmt.Sprintf("pushed %s to %s, but could not record it in the clone: %s", commit, target.branch,
+			err.Error())
+	}
+	return commit, ""
 }
 
 func (t prTarget) pushRequest() runner.PushRequest {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
@@ -12,12 +13,21 @@ import (
 )
 
 // Push pushes commit from repo's copy to GitHub's refs/heads/<branch>, never forced, so GitHub rejects a push that is
-// not a fast-forward. The branch must be the work item ref's own, and the commit the tip of a ref run runID handed in;
-// otherwise nothing is sent. Afterwards the copy's branch is at the commit. A rejected push is a *factory.PushError;
-// GitHub not reached is an *UnreachableError.
+// not a fast-forward. The branch must be the work item ref's own; run runID's live grant must be for repo and branch
+// and name open_pr or push_branch, else it is a *NotGrantedError, or a *factory.UnknownRunError for a run the gateway
+// holds no grant or end of; and the commit must be the tip of a ref run runID handed in. Otherwise nothing is sent.
+// Afterwards the copy's branch is at the commit. A rejected push is a *factory.PushError; GitHub not reached is an *UnreachableError.
 func (g *Copies) Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error {
 	if !factory.IsWorkItemBranch(branch, ref) {
 		return &factory.NotWorkItemBranchError{Ref: ref, Branch: branch}
+	}
+	if g.grants.unknown(runID) {
+		g.logger.Warn("gateway refused a push of an unknown run", "run", runID, "repo", repo, "branch", branch)
+		return &factory.UnknownRunError{RunID: runID}
+	}
+	if missing := g.pushNotGranted(runID, repo, branch); missing != "" {
+		g.logger.Warn("gateway refused a push", "run", runID, "repo", repo, "branch", branch, "missing", missing)
+		return &NotGrantedError{Run: runID, Method: "push", Path: repo + " " + branch, Missing: missing}
 	}
 	path, err := g.copyPath(repo)
 	if err != nil {
@@ -87,4 +97,20 @@ func refsAt(out, commit string) []string {
 		}
 	}
 	return refs
+}
+
+// pushNotGranted is what run runID's live grant misses to cover a push of branch to repo, "" when it covers it.
+func (g *Copies) pushNotGranted(runID int64, repo, branch string) string {
+	grant, ok := g.grants.live(runID)
+	switch {
+	case !ok:
+		return "a live grant: the run has ended or was never granted"
+	case !slices.Contains(grant.Tools, toolOpenPR) && !slices.Contains(grant.Tools, toolPushBranch):
+		return "the tool " + toolOpenPR + " or " + toolPushBranch
+	case !strings.EqualFold(grant.Repo, repo):
+		return "the repo " + repo
+	case grant.Branch == "" || grant.Branch != branch:
+		return "the branch " + branch
+	}
+	return ""
 }

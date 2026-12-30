@@ -40,6 +40,8 @@ type jobWait struct {
 	once    sync.Once
 	// mcpURL holds the run's MCP token, so it is kept here and never in the stored request.
 	mcpURL string
+	// authorization is the run's key, kept here as mcpURL is.
+	authorization string
 
 	// mu is held while the lease is checked, moved or ended and while a report is stored, so no report is stored
 	// after the lease lapsed and no lease lapses after the last report.
@@ -158,7 +160,7 @@ func (b *jobBoard) remove(id int64) {
 // addJob stores a job for t's turn req and wakes the runners waiting in TakeJob.
 func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*jobWait, error) {
 	stored := req
-	stored.MCPURL = ""
+	stored.MCPURL, stored.Authorization = "", ""
 	request, err := json.Marshal(stored)
 	if err != nil {
 		return nil, fmt.Errorf("encode the turn of run %d: %w", t.runID, err)
@@ -173,7 +175,8 @@ func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*j
 	}
 	w := &jobWait{
 		id: id, t: t, takenCh: make(chan struct{}), ended: make(chan jobEnd, 1), mcpURL: req.MCPURL,
-		stoppedCh: make(chan struct{}), lapsedCh: make(chan struct{}),
+		authorization: req.Authorization,
+		stoppedCh:     make(chan struct{}), lapsedCh: make(chan struct{}),
 	}
 	if b.waiting == nil {
 		b.waiting = map[int64]*jobWait{}
@@ -317,7 +320,7 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 			}
 			continue
 		}
-		req.MCPURL = w.mcpURL
+		req.MCPURL, req.Authorization = w.mcpURL, w.authorization
 		return job.ID, req, true, nil
 	}
 }

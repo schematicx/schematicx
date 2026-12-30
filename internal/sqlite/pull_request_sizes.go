@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/usage"
 )
 
@@ -53,4 +54,20 @@ func (s *Store) UnmeasuredPullRequests(ctx context.Context, repos []string) (map
 		numbers[row.Repo] = append(numbers[row.Repo], int(row.PrNumber.Int64))
 	}
 	return numbers, nil
+}
+
+// LatestRunOfPullRequest returns the id of the latest run, not a spawn, of the work item whose pull request is repo's
+// number, repo matched case-insensitively, and that work item's ref; a pull request of no work item with a run answers
+// ErrNotFound.
+func (s *Store) LatestRunOfPullRequest(ctx context.Context, repo string, number int) (int64, string, error) {
+	row, err := New(s.reader).LatestRunOfPullRequest(ctx, LatestRunOfPullRequestParams{
+		Repo: repo, PrNumber: sql.NullInt64{Int64: int64(number), Valid: true},
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return 0, "", fmt.Errorf("read the latest run of %s#%d: %w", repo, number, err)
+	}
+	return row.ID, factory.Ref(row.Letter, int(row.Number)), nil
 }

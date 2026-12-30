@@ -215,6 +215,50 @@ func TestEditFactory_AnswersConflictWhileTheFactoryHasAnOpenEditPullRequest(t *t
 	}
 }
 
+func TestEditFactory_AnswersConflictToASecondEditAfterARealFirstOne(t *testing.T) {
+	t.Parallel()
+
+	// Given a session, the full example in a clone of acme/factory and a first edit opened as PR #7
+	f := newPullRequestEditServer(t)
+	if code, answer := postEdit(t, f.editFixture, "full", moreReview(t, f)); code != http.StatusCreated {
+		t.Fatalf("first POST edits = %d %s, want 201", code, answer)
+	}
+
+	// When posting a second edit of full, which sends review's pass to a station that does not exist
+	review := strings.Replace(liveFile(t, f.dir, reviewPath), "pass: merge", "pass: nowhere", 1)
+	code, answer := postEdit(t, f.editFixture, "full", editJSON(t, editBody{Changes: []fileChange{{
+		Path: reviewPath, Content: review,
+	}}}))
+
+	// Then it answers 409 naming PR #7, not 422
+	want := `{"error":"the factory 'full' has an open edit pull request: #7 https://github.com/acme/factory/pull/7; ` +
+		`merge or close it first"}`
+	if code != http.StatusConflict || answer != want {
+		t.Errorf("POST edits = %d %s, want 409 %s", code, answer, want)
+	}
+}
+
+func TestEditFactory_AnswersConflictRatherThanProblemsWhileTheFactoryHasAnOpenEditPullRequest(t *testing.T) {
+	t.Parallel()
+
+	// Given a session, the full example in a clone of acme/factory and an open edit PR #7 for full
+	f := newPullRequestEditServer(t)
+	f.github.add(7, "factory-edit/full-1", "open")
+
+	// When posting an edit that sends review's pass to a station that does not exist
+	review := strings.Replace(liveFile(t, f.dir, reviewPath), "pass: merge", "pass: nowhere", 1)
+	code, answer := postEdit(t, f.editFixture, "full", editJSON(t, editBody{Changes: []fileChange{{
+		Path: reviewPath, Content: review,
+	}}}))
+
+	// Then it answers 409 naming the open PR, not 422
+	want := `{"error":"the factory 'full' has an open edit pull request: #7 https://github.com/acme/factory/pull/7; ` +
+		`merge or close it first"}`
+	if code != http.StatusConflict || answer != want {
+		t.Errorf("POST edits = %d %s, want 409 %s", code, answer, want)
+	}
+}
+
 func TestEditFactory_AnswersBadGatewayNamingTheBranchWhenThePullRequestIsNotOpened(t *testing.T) {
 	t.Parallel()
 

@@ -32,9 +32,11 @@ const maxPRDiffStatBytes = 4 << 10
 const prSummaryNoTools = "You have no tools: do not run commands or read files. Write the description only from the " +
 	"issue, the diff and the diff stat above; when the diff is cut off, use the stat for the files it does not show."
 
-// prSummaryInput's change is the one in the main-line worktree of the work item ref since origin/<base>.
+// prSummaryInput's change is the one in the main-line worktree of the work item ref since origin/<base>, read for run
+// runID.
 type prSummaryInput struct {
 	ref, base, factory string
+	runID              int64
 	issue              int
 	title, body        string
 }
@@ -65,14 +67,18 @@ func (r *Engine) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 }
 
 func (r *Engine) prSummary(ctx context.Context, in prSummaryInput, log *slog.Logger) (string, error) {
-	f := r.Work
-	diffBytes, err := f.Diff(ctx, in.ref, 0, in.base)
-	if err != nil {
+	diffAnswer, err := r.act(ctx, in.ref, in.runID, runner.ActionRequest{
+		Kind: runner.ActionDiff, Ref: in.ref, Base: in.base,
+	})
+	if err := failed(diffAnswer, err); err != nil {
 		log.Warn("pr summary without the diff", "err", err)
 	}
-	diff := string(diffBytes)
-	stat, err := f.DiffStat(ctx, in.ref, 0, in.base)
-	if err != nil {
+	diff := string(diffAnswer.Bytes)
+	statAnswer, err := r.act(ctx, in.ref, in.runID, runner.ActionRequest{
+		Kind: runner.ActionDiffStat, Ref: in.ref, Base: in.base,
+	})
+	stat := statAnswer.Text
+	if err := failed(statAnswer, err); err != nil {
 		log.Warn("pr summary without the diff stat", "err", err)
 		stat = ""
 	}
@@ -80,13 +86,15 @@ func (r *Engine) prSummary(ctx context.Context, in prSummaryInput, log *slog.Log
 	if limit == 0 {
 		limit = DefaultPRSummaryLimit
 	}
-	out, err := r.Work.Summarize(ctx, runner.SummaryRequest{
-		Ref: in.ref, Prompt: []byte(r.prSummaryPrompt(in, diff, stat)), TimeLimit: limit,
+	out, err := r.act(ctx, in.ref, in.runID, runner.ActionRequest{
+		Kind: runner.ActionSummarize, Summary: runner.SummaryRequest{
+			Ref: in.ref, Prompt: []byte(r.prSummaryPrompt(in, diff, stat)), TimeLimit: limit,
+		},
 	})
-	if err != nil {
+	if err := failed(out, err); err != nil {
 		return "", err
 	}
-	summary := strings.TrimSpace(out)
+	summary := strings.TrimSpace(out.Text)
 	if summary == "" {
 		return "", errors.New("claude wrote no summary")
 	}

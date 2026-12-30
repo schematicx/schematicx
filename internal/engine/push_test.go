@@ -1,16 +1,19 @@
 package engine_test
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -76,7 +79,7 @@ func TestPushBranch_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *test
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	bare := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now,
 		Pulls: f.engine.Pulls,
 	}
@@ -116,7 +119,7 @@ func TestOpenPR_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	bare := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now,
 		Pulls: f.engine.Pulls,
 	}
@@ -144,5 +147,81 @@ func TestOpenPR_AnEngineWithNoRemoteRefusesItAndSendsNothingToOrigin(t *testing.
 		if req.Method == http.MethodPost {
 			t.Errorf("GitHub got %s %s, want no pull request created", req.Method, req.Path)
 		}
+	}
+}
+
+func TestPushBranch_AnswersAnUnknownOutcomeWhenTheHandOversAnswerIsLostAndPushesWhenCalledAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, a runner that loses the first hand-over's answer, actions answered within 5 s, and a claude
+	// that, in its first turn, commits and calls push_branch twice, then finishes
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	f.engine.ActionLimit = 5 * time.Second
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, nth int) bool { return req.Kind == runner.ActionHandOver && nth == 1 }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	dir := t.TempDir()
+	head, first, second := filepath.Join(dir, "head"), filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	fakeClaude(t, f.engine, "if [ ! -e '"+first+"' ]; then "+commitScript(head)+"\ntool push_branch '{}' '"+first+
+		"'\ntool push_branch '{}' '"+second+"'\nfi")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the first call answers that the push's outcome is unknown, each call handed over once, the gateway got the
+	// commit at most once, and the second call pushed it to origin
+	if answer := readToolAnswer(t, first); !answer.IsError || !strings.Contains(answer.Content[0].Text,
+		"outcome is unknown") {
+		t.Errorf("first answer = %+v, want that the push's outcome is unknown", answer)
+	}
+	if n := gate.takes(runner.ActionHandOver); n != 2 {
+		t.Errorf("the runner handed over %d times, want once per call", n)
+	}
+	if n := f.gateway.received(); n > 1 {
+		t.Errorf("the gateway got %d packs, want at most 1", n)
+	}
+	commit := readFileTrimmed(t, head)
+	if answer := readToolAnswer(t, second); answer.IsError || !strings.Contains(answer.Content[0].Text,
+		fmt.Sprintf("Pushed %s to %s", commit, branch)) {
+		t.Errorf("second answer = %+v, want %s pushed", answer, commit)
+	}
+	if got := originBranch(t, f); got != commit {
+		t.Errorf("origin's %s = %s, want %s", branch, got, commit)
+	}
+}
+
+func TestPushBranch_GivesTheHandOverNoLongerThanTheRunsTimeLimit(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, a station whose time limit is 2 minutes, no action limit set, and a claude that commits and
+	// calls push_branch
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Minute
+	gate := newGatedActions(f.engine)
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	dir := t.TempDir()
+	head, answer := filepath.Join(dir, "head"), filepath.Join(dir, "answer")
+	fakeClaude(t, f.engine, "if [ ! -e '"+answer+"' ]; then "+commitScript(head)+"\ntool push_branch '{}' '"+answer+
+		"'\nfi")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the runner got the hand-over with a time limit of at most the run's 2 minutes
+	for {
+		req := receive(t, gate.taken, "hand-over")
+		if req.Kind != runner.ActionHandOver {
+			continue
+		}
+		if req.TimeLimit > 2*time.Minute {
+			t.Errorf("the hand-over's time limit = %v, want at most the run's %v", req.TimeLimit, 2*time.Minute)
+		}
+		return
 	}
 }

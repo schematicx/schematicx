@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -39,6 +40,9 @@ type Work struct {
 	Fetch Fetch
 	// DefaultBranch names origin's default branch, which a new branch is made from; nil fails such a Prepare.
 	DefaultBranch DefaultBranch
+	// Authorization is the value of the Authorization header of the fetches from origin that no run's request names a
+	// key for: finding a work item's branch and measuring merged PRs.
+	Authorization string
 	// Logger receives what could not be cleaned up and the output lines a turn skips; nil discards them.
 	Logger *slog.Logger
 	// Now dates the turns' outputs; nil means time.Now.
@@ -75,7 +79,8 @@ func (w *Work) folders() *Folders {
 	}
 	return &Folders{
 		Home: w.Home, Clones: w.Clones, WorktreeRemoveLimit: limit, Logger: w.Logger,
-		RemoveTree: w.RemoveTree, Fetch: w.Fetch, DefaultBranch: w.DefaultBranch, HiddenEnvs: w.hiddenEnvs(),
+		RemoveTree: w.RemoveTree, Fetch: w.Fetch, DefaultBranch: w.DefaultBranch,
+		Authorization: w.Authorization, HiddenEnvs: w.hiddenEnvs(),
 	}
 }
 
@@ -113,10 +118,10 @@ func (w *Work) PrepareTmp(runID int64) error {
 }
 
 // ReleaseTmp kills what works in the run runID's temporary folder and removes it, as Folders.ReleaseTmp does.
-func (w *Work) ReleaseTmp(ref string, runID int64) { w.folders().ReleaseTmp(ref, runID) }
+func (w *Work) ReleaseTmp(ref string, runID int64) error { return w.folders().ReleaseTmp(ref, runID) }
 
 // RemoveLeftovers removes every run's temporary folder, as Folders.RemoveLeftovers does.
-func (w *Work) RemoveLeftovers() { w.folders().RemoveLeftovers() }
+func (w *Work) RemoveLeftovers() error { return w.folders().RemoveLeftovers() }
 
 // Exists reports whether the run's worktree is there and not empty.
 func (w *Work) Exists(ref string, spawnRunID int64) bool { return w.folders().Exists(ref, spawnRunID) }
@@ -139,17 +144,17 @@ func (w *Work) Discard(ctx context.Context, req FolderRequest, prepared Prepared
 }
 
 // Release ends the run's use of its worktree, as Folders.Release does.
-func (w *Work) Release(ctx context.Context, req FolderRequest, keepWork bool) {
-	w.folders().Release(w.gitContext(ctx), req, keepWork)
+func (w *Work) Release(ctx context.Context, req FolderRequest, keepWork bool) error {
+	return w.folders().Release(w.gitContext(ctx), req, keepWork)
 }
 
 // Remove removes the run's worktree, as Folders.Remove does.
-func (w *Work) Remove(ctx context.Context, repo, ref string, spawnRunID int64) {
-	w.folders().Remove(w.gitContext(ctx), repo, ref, spawnRunID)
+func (w *Work) Remove(ctx context.Context, repo, ref string, spawnRunID int64) error {
+	return w.folders().Remove(w.gitContext(ctx), repo, ref, spawnRunID)
 }
 
 // Prune prunes each clone's worktree list, as Folders.Prune does.
-func (w *Work) Prune(ctx context.Context) { w.folders().Prune(w.gitContext(ctx)) }
+func (w *Work) Prune(ctx context.Context) error { return w.folders().Prune(w.gitContext(ctx)) }
 
 // HasChanges reports whether the run's worktree holds changes git status shows.
 func (w *Work) HasChanges(ctx context.Context, ref string, spawnRunID int64) (bool, error) {
@@ -193,7 +198,7 @@ func (w *Work) DiffStat(ctx context.Context, ref string, spawnRunID int64, base 
 }
 
 // OnBranchWithPrefix reports whether the work item ref's worktree has a branch starting with prefix checked out.
-func (w *Work) OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool {
+func (w *Work) OnBranchWithPrefix(ctx context.Context, ref, prefix string) (bool, error) {
 	return w.folders().OnBranchWithPrefix(w.gitContext(ctx), ref, prefix)
 }
 
@@ -217,6 +222,12 @@ func (w *Work) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult, e
 	return w.folders().MergeSpawn(w.gitContext(ctx), req)
 }
 
+// MergedSpawnLeft reports whether a spawned run's worktree is left with all its work merged, as
+// Folders.MergedSpawnLeft does.
+func (w *Work) MergedSpawnLeft(ctx context.Context, req MergeRequest) (bool, error) {
+	return w.folders().MergedSpawnLeft(w.gitContext(ctx), req)
+}
+
 // PrepareDesignFolder makes the run's design folder, git-ignored, as Folders.PrepareDesignFolder does.
 func (w *Work) PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error {
 	return w.folders().PrepareDesignFolder(w.gitContext(ctx), ref, spawnRunID)
@@ -229,6 +240,21 @@ func (w *Work) SaveDesignFile(ref string, spawnRunID int64, name string, content
 
 // Unavailable is why provider's program cannot be found, "" when it can.
 func (w *Work) Unavailable(provider string) string { return w.agents().Unavailable(provider) }
+
+// Announcement is the announcement of a runner on w with places places: why each provider's program that cannot be
+// found cannot, as found now.
+func (w *Work) Announcement(places int) Announcement {
+	a := Announcement{Places: places}
+	for _, provider := range []string{agentcli.ProviderClaude, agentcli.ProviderCodex} {
+		if reason := w.Unavailable(provider); reason != "" {
+			if a.Unavailable == nil {
+				a.Unavailable = map[string]string{}
+			}
+			a.Unavailable[provider] = reason
+		}
+	}
+	return a
+}
 
 // Start starts the turn req under ctx, as Agents.Start does.
 func (w *Work) Start(ctx context.Context, req TurnRequest) *Turn {

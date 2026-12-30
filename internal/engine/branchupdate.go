@@ -50,7 +50,7 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 		return refused(reason + "; the run has failed and nothing was merged. Stop now: end your turn without " +
 			"another tool call."), nil
 	}
-	answer, err := s.engine.Pulls.UpdatePullRequestBranch(s.githubCtx(ctx), s.run.Repo, number, head)
+	answer, err := s.pulls().UpdatePullRequestBranch(s.githubCtx(ctx), s.run.Repo, number, head)
 	switch {
 	case err != nil && ctx.Err() != nil && !spent(ctx):
 		return ToolResult{}, ctx.Err()
@@ -104,7 +104,7 @@ func updateConflicts(answer github.UpdateAnswer) bool {
 // of it, so the next merge_pr judges every gate on that head; a PR that now conflicts is refused for the conflict.
 func (s ToolSet) holdForPushedHead(ctx context.Context, number int) ToolResult {
 	pushed := "a new commit"
-	pr, err := s.engine.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	pr, err := s.pulls().PullRequest(s.githubCtx(ctx), s.run.Repo, number)
 	if err == nil {
 		if hasConflicts(pr) {
 			return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: it has conflicts with its base",

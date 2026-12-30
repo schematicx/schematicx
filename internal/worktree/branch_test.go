@@ -60,3 +60,36 @@ func TestFindBranch_SkipsTheBranchesOfSpawnedAgents(t *testing.T) {
 		t.Errorf("FindBranch(G-1) = %q, %v; want schematicx/G-1-the-button", got, err)
 	}
 }
+
+func TestOnBranchWithPrefix_AnswersFalseWithoutAnErrorForADetachedHead(t *testing.T) {
+	t.Parallel()
+
+	// Given a clone whose HEAD is detached
+	clone := cloneWithCommit(t)
+	if out, err := Git(t.Context(), clone, "checkout", "--quiet", "--detach"); err != nil {
+		t.Fatalf("detach: %v\n%s", err, out)
+	}
+
+	// When reading it for a branch with G-1's prefix
+	on, err := OnBranchWithPrefix(t.Context(), clone, "schematicx/G-1-")
+
+	// Then it is not on one, and no error is returned
+	if on || err != nil {
+		t.Errorf("OnBranchWithPrefix = %v, %v; want false, nil", on, err)
+	}
+}
+
+func TestOnBranchWithPrefix_AnswersFalseWithoutAnErrorForAMissingWorktree(t *testing.T) {
+	t.Parallel()
+
+	// Given a path where no worktree is
+	missing := t.TempDir() + "/gone"
+
+	// When reading it for a branch with G-1's prefix
+	on, err := OnBranchWithPrefix(t.Context(), missing, "schematicx/G-1-")
+
+	// Then it is not on one, and no error is returned
+	if on || err != nil {
+		t.Errorf("OnBranchWithPrefix = %v, %v; want false, nil", on, err)
+	}
+}

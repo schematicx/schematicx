@@ -43,11 +43,12 @@ func TestPush_RefusesABranchThatIsNotTheWorkItemsOwnAndSendsNothing(t *testing.T
 func TestPush_RefusesACommitAnotherRunHandedInAndSendsNothing(t *testing.T) {
 	t.Parallel()
 
-	// Given a commit only run 2 handed in
+	// Given a commit only run 2 handed in, and run 1 granted
 	gh, work := newGitHub(t)
 	g, _, url := localGateway(t, gh, gateway.CopiesConfig{})
 	head := commit(t, work, "work")
 	handIn(t, g, work, url, 2, head)
+	grantRun(t, g, 1)
 	before := gh.refs(t)
 
 	// When the gateway is asked to push it for run 1
@@ -183,5 +184,31 @@ func TestPush_AnswersNoAccessNamingTheRepoWhenTheKeyCannotBeRead(t *testing.T) {
 	var noAccess *gateway.NoAccessError
 	if !errors.As(err, &noAccess) || noAccess.Repo != repo {
 		t.Errorf("Push() = %v, want a *gateway.NoAccessError for %s", err, repo)
+	}
+}
+
+func TestPush_RefusesACommitOfARunThatEndedAfterHandingItInAndSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	// Given a commit run 1 handed in, after which the run ended
+	gh, work := newGitHub(t)
+	g, _, url := localGateway(t, gh, gateway.CopiesConfig{})
+	head := commit(t, work, "work")
+	handIn(t, g, work, url, 1, head)
+	if err := g.EndRun(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	before := gh.refs(t)
+
+	// When the gateway is asked to push it for run 1
+	err := g.Push(t.Context(), repo, 1, ref, branch, head)
+
+	// Then it refuses for want of a live grant and GitHub's refs are as they were
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) || !strings.Contains(refused.Missing, "live grant") {
+		t.Errorf("Push() = %v, want a *gateway.NotGrantedError naming a live grant", err)
+	}
+	if after := gh.refs(t); after != before {
+		t.Errorf("GitHub's refs changed:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }

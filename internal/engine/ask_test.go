@@ -159,7 +159,7 @@ func TestAskPerson_CutsAQuestionOver4000CharactersThere(t *testing.T) {
 	}
 }
 
-// waitForFile waits up to 10 seconds for path to exist.
+// waitForFile waits up to 10 seconds for path to exist. Its contents may still be incomplete.
 func waitForFile(path string) error {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -306,7 +306,7 @@ func TestAskPerson_RefusesWhenTheWorkItemHasMovedOffTheRunsStationAndParksNothin
 			if err := fs.Store.SetRunMCPTokenHash(ctx, runID, hash); err != nil {
 				return err
 			}
-			db, err := sql.Open("sqlite", dbPath)
+			db, err := sql.Open("sqlite", rawDSN(dbPath))
 			if err != nil {
 				return err
 			}

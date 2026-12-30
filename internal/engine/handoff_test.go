@@ -60,7 +60,7 @@ type storedEntry struct {
 // latest run's.
 func entriesByRun(t *testing.T, f fixture) [][]storedEntry {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

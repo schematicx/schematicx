@@ -338,7 +338,7 @@ export function createApi(
     },
 
     /**
-     * GET /api/factories/{key}/stations: 200 `{ stations, saveBy }`, the factory's station files as they are on disk
+     * GET /api/factories/{key}/stations: 200 `{ stations, broken, saveBy }`, the factory's station files as they are on disk
      * (see FactoryStationsResponse), 404 no factory with that key.
      */
     async getStations(key) {

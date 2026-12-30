@@ -84,8 +84,16 @@ func runnerClone(t *testing.T, work *runner.Work, repo string) string {
 	if err := os.MkdirAll(filepath.Dir(clone), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gitIn(t, filepath.Dir(clone), "clone", "--quiet", url, clone)
+	gitIn(t, filepath.Dir(clone), "-c", "http.extraHeader=Authorization: "+work.Authorization, "clone", "--quiet",
+		url, clone)
 	return clone
+}
+
+// gitAsRunner runs git in f's runner clone with args, sending the runner's own key to the gateway.
+func gitAsRunner(t *testing.T, f fixture, args ...string) string {
+	t.Helper()
+	return gitIn(t, f.clone, append([]string{"-c", "http.extraHeader=Authorization: " + workOf(t, f.engine).Authorization},
+		args...)...)
 }
 
 // branch is the name of G-1's branch in the fixture, from its title "Label the button".
@@ -182,17 +190,19 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 	clock := func() time.Time { return now }
 	gw := newTestGateway(t, home)
 	work := localWork(home, logger, clock, gw.clone("Acme/Widgets", origin, old))
+	work.Authorization = gw.RunnerAuthorization()
 	clone := runnerClone(t, work, "Acme/Widgets")
 	eng := &engine.Engine{
 		Remote:     gw,
-		Work:       work,
+		Repos:      work.Repos(),
 		Store:      runStore,
 		Definition: definition.Fixed(def),
 		Logger:     logger,
 		Now:        clock,
 	}
+	setWork(t, eng, work)
 	serveMCP(t, s, eng)
-	t.Cleanup(eng.WaitMeasures)
+	t.Cleanup(eng.StopMeasures)
 	return fixture{
 		store: s, engine: eng, clone: clone, personClone: old, home: home, dbPath: dbPath, origin: origin, gateway: gw,
 		stopJobs: func() {},

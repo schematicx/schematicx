@@ -9,10 +9,11 @@ import (
 )
 
 // Jobs hands agent turns to runners as jobs and takes their output back as reports, numbered from 1 for each job, the
-// last carrying the turn's end. The answers to extensions and reports carry the job's stop once the turn is to end.
+// last carrying the turn's end. The answers to extensions and reports carry the job's stop once the turn is to end. It
+// also hands out actions in the runner's folders as jobs, each answered once.
 type Jobs interface {
-	// Announce tells that holder takes jobs, for at most places runs at once; a later announcement replaces the places.
-	Announce(ctx context.Context, holder string, places int) error
+	// Announce tells that holder takes jobs as its announcement says; a later announcement replaces the earlier one.
+	Announce(ctx context.Context, holder string, a Announcement) error
 	// TakeJob gives holder a job no runner took, waiting for one until ctx ends: its id and its turn's request, or
 	// false when ctx ended first.
 	TakeJob(ctx context.Context, holder string) (jobID int64, req TurnRequest, ok bool, err error)
@@ -25,6 +26,20 @@ type Jobs interface {
 	// the number the job waits for when this one came too early, and the turn's stop once it is to end.
 	ReportJob(ctx context.Context, holder string, jobID, number int64, outputs []Output, session string, end *TurnEnd,
 	) (stored bool, expected int64, stop *TurnStop, err error)
+	// TakeAction gives holder an action no runner took, waiting for one until ctx ends: its job's id and its request,
+	// or false when ctx ended first.
+	TakeAction(ctx context.Context, holder string) (jobID int64, req ActionRequest, ok bool, err error)
+	// AnswerAction stores answer as the answer of the action jobID that holder took and ends it; an answer from
+	// another holder, or to an action that has ended or whose deadline passed, is refused.
+	AnswerAction(ctx context.Context, holder string, jobID int64, answer ActionAnswer) error
+}
+
+// Announcement is what a runner tells of itself when it starts taking jobs.
+type Announcement struct {
+	// Places is how many runs it works for at once.
+	Places int
+	// Unavailable is, by provider, why that provider's program cannot be found; a provider not in it can be started.
+	Unavailable map[string]string
 }
 
 // TurnStop is why the turn of a held job is to end. Its runner ends the turn's program and still sends its last
@@ -66,7 +81,8 @@ const maxRefusals = 3
 // Local is the program's own runner: it announces itself to Jobs as Holder with Places, then takes Jobs' jobs and starts
 // each turn with Work.Start, many at once, sending each event's outputs as one report and the turn's end as the last. It extends each job's lease while
 // the turn runs, again as soon as an extension is answered and at most once every ExtendEvery, and stops the turn when
-// an extension is refused or an answer carries a stop.
+// an extension is refused or an answer carries a stop. Beside the turns it takes Jobs' actions, as many at once as
+// come, since they hold no place, and carries out each with Work.Do within its time limit.
 type Local struct {
 	Jobs   Jobs
 	Work   *Work
@@ -89,11 +105,18 @@ func (l *Local) Run(ctx context.Context) error {
 	if places <= 0 {
 		places = 1
 	}
-	if err := l.Jobs.Announce(ctx, l.holder(), places); err != nil {
+	if err := l.Jobs.Announce(ctx, l.holder(), l.Work.Announcement(places)); err != nil {
 		return fmt.Errorf("announce runner %s: %w", l.holder(), err)
 	}
 	var turns sync.WaitGroup
 	defer turns.Wait()
+	takingCtx, stopTaking := context.WithCancel(ctx)
+	var actions sync.WaitGroup
+	actions.Go(func() { l.takeActions(ctx, takingCtx, &actions) })
+	defer func() {
+		stopTaking()
+		actions.Wait()
+	}()
 	for {
 		jobID, req, ok, err := l.Jobs.TakeJob(ctx, l.holder())
 		if err != nil {
@@ -107,6 +130,38 @@ func (l *Local) Run(ctx context.Context) error {
 			return nil
 		}
 		turns.Go(func() { l.run(ctx, jobID, req) })
+	}
+}
+
+// takeActions takes actions until takingCtx ends and carries out each in its own goroutine under ctx, counted in
+// actions. A failed take is logged and tried again after TakeRetry.
+func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGroup) {
+	for {
+		jobID, req, ok, err := l.Jobs.TakeAction(takingCtx, l.holder())
+		if err != nil {
+			l.logger().Error("take an action; trying again", "err", err)
+			if !l.waitToRetry(takingCtx) {
+				return
+			}
+			continue
+		}
+		if !ok {
+			return
+		}
+		actions.Go(func() { l.act(ctx, jobID, req) })
+	}
+}
+
+// act carries out the action of job jobID within its time limit and answers it; a refused answer is logged.
+func (l *Local) act(ctx context.Context, jobID int64, req ActionRequest) {
+	actCtx, cancel := ctx, context.CancelFunc(func() {})
+	if req.TimeLimit > 0 {
+		actCtx, cancel = context.WithTimeout(ctx, req.TimeLimit)
+	}
+	defer cancel()
+	answer := l.Work.Do(actCtx, req)
+	if err := l.Jobs.AnswerAction(context.WithoutCancel(ctx), l.holder(), jobID, answer); err != nil {
+		l.logger().Error("answer an action", "job", jobID, "action", req.Kind, "work_item", req.Ref, "err", err)
 	}
 }
 

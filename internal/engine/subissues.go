@@ -67,17 +67,17 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []fa
 	if s.run.TicketKey == "" {
 		return nil, nil, noIssue, false
 	}
-	if s.engine.Tickets == nil {
+	if s.tickets() == nil {
 		return nil, nil, refused(tool + " cannot reach GitHub: no GitHub client is set up."), false
 	}
-	subs, err := s.engine.Tickets.SubTasks(ctx, s.run.TicketKey)
+	subs, err := s.tickets().SubTasks(ctx, s.run.TicketKey)
 	if errors.Is(err, ticket.ErrUnsupported) {
 		return nil, nil, refused(tool + ": " + noSubTasksReadable), false
 	}
 	if err != nil {
 		return nil, nil, refused(tool + " could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), false
 	}
-	return s.engine.Tickets, subs, ToolResult{}, true
+	return s.tickets(), subs, ToolResult{}, true
 }
 
 // subTask is the sub-task of subs numbered number in the repo of the work item's ticket, or tool's refusal when there is
@@ -391,6 +391,21 @@ func (s ToolSet) trackerCannotCreateSubTasks(ctx context.Context) (bool, error) 
 	}), nil
 }
 
+// recordedMerged reports whether the run recorded sub-issue number as merged.
+func (s ToolSet) recordedMerged(ctx context.Context, number int) (bool, error) {
+	entries, err := s.engine.Store.RunEntries(ctx, s.run.ID)
+	if err != nil {
+		return false, fmt.Errorf("read the entries of run %d: %w", s.run.ID, err)
+	}
+	return slices.ContainsFunc(entries, func(e factory.Entry) bool {
+		if e.Kind != factory.KindSubissue {
+			return false
+		}
+		var data factory.SubissueData
+		return json.Unmarshal(e.Data, &data) == nil && data.Action == factory.SubissueMerged && data.Number == number
+	}), nil
+}
+
 // Recreates SubIssue.progress and list_subissues of the old engine at 723c29a5.
 
 const listSubissuesName = "list_subissues"
@@ -465,7 +480,7 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 func (s ToolSet) stillBlocking(ctx context.Context, sub factory.Ticket, subs []factory.Ticket, doneLabel string,
 	merged map[int]bool,
 ) ([]string, error) {
-	blockers, err := s.engine.Tickets.Blockers(ctx, sub.Key)
+	blockers, err := s.tickets().Blockers(ctx, sub.Key)
 	if err != nil {
 		return nil, fmt.Errorf("read the blockers of %s: %w", sub.Key, err)
 	}
@@ -508,7 +523,14 @@ func (s ToolSet) subissueDoneLabel() string {
 // mergedSubtasks is the numbers that commits of the work item's branch name in a `Subtask: #<n>` trailer; none when
 // the branch is not there yet.
 func (s ToolSet) mergedSubtasks(ctx context.Context) (map[int]bool, error) {
-	return s.engine.Work.MergedSubtasks(ctx, s.run.Repo, factory.Ref(s.run.Letter, s.run.Number), s.spawnRunID())
+	ref := factory.Ref(s.run.Letter, s.run.Number)
+	read, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionMergedSubtasks, Repo: s.run.Repo, Ref: ref, SpawnRunID: s.spawnRunID(),
+	})
+	if err == nil && read.Failure != "" {
+		err = errors.New(read.Failure)
+	}
+	return read.Merged, err
 }
 
 // Recreates start_subissue and its finish check of BuildSubIssues of the old engine at 723c29a5.
@@ -692,6 +714,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refusal, nil
 	}
 	number := keyNumber(sub.Key)
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
 		return refused(mergeSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
@@ -713,25 +736,62 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		if !slices.Contains(sub.Labels, doneLabel) {
 			text += s.addDoneLabel(ctx, sub, doneLabel)
 		}
+		// A merge whose answer was lost was made but never recorded, which the work item page reads it from.
+		recorded, err := s.recordedMerged(ctx, number)
+		if err == nil && !recorded {
+			err = s.recordSubissue(ctx, factory.SubissueMerged, sub)
+		}
+		if err != nil {
+			return ToolResult{}, err
+		}
+		if problem == "" {
+			if err := s.removeMergedSpawnLeft(ctx, spawn); err != nil {
+				return ToolResult{}, err
+			}
+		}
 		return ToolResult{Text: text}, nil
 	}
 	if problem != "" {
 		return refused(problem), nil
 	}
-	ref := factory.Ref(s.run.Letter, s.run.Number)
-	if !s.engine.Work.Exists(ref, s.spawnRunID()) {
+	exists, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionExists, Ref: ref, SpawnRunID: s.spawnRunID(),
+	})
+	if err != nil {
+		return refused(mergeSubissueName + " could not look for the work item's worktree: " +
+			commandoutput.FirstLine(err.Error(), err)), nil
+	}
+	if !exists.Bool {
 		return refused(mergeSubissueName + " needs the work item's worktree, which is not there."), nil
 	}
 	if _, ok := s.engine.repo(s.run.Repo); !ok {
 		return refused(fmt.Sprintf("No clone of %s is in the config.", s.run.Repo)), nil
 	}
-	res, err := s.engine.Work.MergeSpawn(ctx, runner.MergeRequest{
-		Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
-		Number: number, Title: sub.Title,
+	merge, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionMergeSpawn, Merge: runner.MergeRequest{
+			Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
+			Number: number, Title: sub.Title, Authorization: s.engine.remote().RunAuthorization(s.run.ID),
+		},
 	})
+	if errors.Is(err, ErrOutcomeUnknown) {
+		return refused(fmt.Sprintf("The merge of %s for #%d was asked for, but its outcome is unknown: it may or may "+
+			"not have been made. Call %s again to see what the work item's branch holds.", spawn.Branch, number,
+			mergeSubissueName)), nil
+	}
+	if err == nil && merge.Merge.SpawnLeft != "" {
+		if err := s.engine.cleanUp(ctx, factory.Cleanup{
+			Kind: factory.CleanupRemove, WorkItem: ref, Repo: s.run.Repo, RunID: s.run.ID, SpawnRunID: spawn.RunID,
+		}); err != nil {
+			return ToolResult{}, fmt.Errorf("store the removal of spawn %d's worktree: %w", spawn.RunID, err)
+		}
+	}
+	if err == nil && merge.Failure != "" {
+		err = errors.New(merge.Failure)
+	}
 	if err != nil {
 		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil
 	}
+	res := merge.Merge
 	if res.NothingNew {
 		return refused(fmt.Sprintf("%s holds nothing that is not already on the work item's branch, so #%d is not "+
 			"merged. Spawn implement for it again, or skip it.", spawn.Branch, number)), nil
@@ -749,6 +809,35 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	return ToolResult{Text: fmt.Sprintf("Merged %s as %s: sub-issue #%d %s is done.%s", spawn.Branch, res.Commit,
 		number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
+}
+
+// removeMergedSpawnLeft stores the removal of the ended spawn's worktree when it is still there with all its work
+// merged: a merge whose answer was lost may have failed to remove it, and its answer was the only word of that.
+func (s ToolSet) removeMergedSpawnLeft(ctx context.Context, spawn factory.Spawn) error {
+	ref := factory.Ref(s.run.Letter, s.run.Number)
+	left, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
+		Kind: runner.ActionMergedSpawnLeft, Merge: runner.MergeRequest{
+			Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
+		},
+	})
+	if err == nil && left.Failure != "" {
+		err = errors.New(left.Failure)
+	}
+	if err != nil {
+		// The sub-issue is merged either way, and a later call reads the worktree again.
+		s.engine.logger().Warn("could not read whether a merged spawn's worktree is left", "work_item", ref,
+			"spawn", spawn.RunID, "err", err)
+		return nil
+	}
+	if !left.Bool {
+		return nil
+	}
+	if err := s.engine.cleanUp(ctx, factory.Cleanup{
+		Kind: factory.CleanupRemove, WorkItem: ref, Repo: s.run.Repo, RunID: s.run.ID, SpawnRunID: spawn.RunID,
+	}); err != nil {
+		return fmt.Errorf("store the removal of spawn %d's worktree: %w", spawn.RunID, err)
+	}
+	return nil
 }
 
 // ownSpawn is the latest spawn of the run's agent on branch, and why it is refused: no spawn of the agent works on
@@ -866,7 +955,8 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err := tracker.Comment(ctx, sub.Key, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
 		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
 	}
-	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}); err != nil {
+	// Closing the sub-issue moves its ticket, which is the engine's to do, not the run's.
+	if err := s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}); err != nil {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
 			commandoutput.FirstLine(err.Error(), err))), nil
 	}

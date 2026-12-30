@@ -263,7 +263,7 @@ func TestCreateSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) 
 	// Given a plan station and a work item without a ticket
 	gh := newSubIssuesGitHub()
 	f := planFixture(t, gh)
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ fi`)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	restarted := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work, Tickets: tracker,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos, Tickets: tracker,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: f.engine.Now,
 		Remote: f.engine.Remote,
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -74,10 +75,11 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-B", branch, worktree)
 
-	// When the engine recovers
+	// When the engine recovers and its clean-ups have been tried
 	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
+	f.engine.WaitForCleanups()
 
 	// Then the worktree folder is gone and the clone's worktree list no longer names it
 	if _, err := os.Stat(worktree); !errors.Is(err, fs.ErrNotExist) {
@@ -232,7 +234,47 @@ func TestRecover_LetsARetryGoOnFromTheBranchWhenATagSharesItsName(t *testing.T) 
 	}
 }
 
-func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
+func TestRecover_LetsARetryGoOnFromTheUnrecordedBranchOnceARunnerIsAnnouncedAfterIt(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running whose worktree committed on the branch before the branch was recorded, no
+	// runner announced, and a claude that notes the commit it starts on
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	startRunningRun(t, f)
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
+	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "stopped run")
+	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
+	seen := filepath.Join(t.TempDir(), "seen")
+	fakeClaudeScript(t, f.engine, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+
+	// When the engine recovers, a runner is announced, G-1 is retried and the engine runs once
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	runJobs(t, f.engine, config.DefaultMaxWorking)
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the retry started on the stopped run's commit and ended done
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("read the commit the retry saw: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != stopped {
+		t.Errorf("retry started on %s, want the stopped run's commit %s", got, stopped)
+	}
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Errorf("retry run = %+v, want done", d.Run)
+	}
+}
+
+func TestRecover_KeepsTheWorktreeAndOwesItsRemovalWhenRecordingTheBranchFails(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 with a run left running whose worktree is on its branch, and a store that fails to record branches
@@ -243,21 +285,26 @@ func TestRecover_KeepsTheRunRunningWhenRecordingTheBranchFails(t *testing.T) {
 	worktree := filepath.Join(f.home, "checkouts", "G-1")
 	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
 
-	// When the engine recovers
-	err := f.engine.Recover(t.Context())
+	// When the engine recovers and runs once
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
 
-	// Then Recover fails and the run is still running with no failed entry
-	if err == nil {
-		t.Fatal("Recover = nil, want an error")
+	// Then the worktree is still there, and its removal is owed with the failure
+	if _, err := os.Stat(worktree); err != nil {
+		t.Errorf("worktree: %v, want it kept", err)
 	}
-	d := detail(t, f.store)
-	if d.Run.Status != factory.RunRunning {
-		t.Errorf("run = %+v, want running", d.Run)
-	}
-	for _, e := range d.Entries {
-		if e.Kind == factory.KindFailed {
-			t.Errorf("entries hold a failed entry %+v, want none", e)
+	var owed []string
+	for _, c := range cleanupsLeft(t, f) {
+		if c.Kind == factory.CleanupRemove {
+			owed = append(owed, c.LastError)
 		}
+	}
+	if len(owed) != 1 || !strings.Contains(owed[0], "disk full") {
+		t.Errorf("owed removals' errors = %q, want one with %q", owed, "disk full")
 	}
 }
 
@@ -298,7 +345,7 @@ func restartedEngineWithPlaces(t *testing.T, f fixture, places int) *engine.Engi
 	t.Helper()
 	eng := &engine.Engine{
 		Remote:     f.engine.Remote,
-		Work:       f.engine.Work,
+		Repos:      f.engine.Repos,
 		Store:      f.store,
 		Definition: f.engine.Definition,
 		Logger:     f.engine.Logger,
@@ -586,10 +633,12 @@ func TestRecover_RemovesTheTmpFoldersOfTheRunningAndTheWaitingRunAndKeepsTheWait
 	waitingDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(detail(t, f.store).Run.ID, 10))
 	runningDir := leaveReadOnlyTmpFolder(t, f, strconv.FormatInt(startG2Running(t, f), 10))
 
-	// When a restarted engine recovers
-	if err := restartedEngine(t, f).Recover(t.Context()); err != nil {
+	// When a restarted engine recovers and its clean-ups have been tried
+	restarted := restartedEngine(t, f)
+	if err := restarted.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
+	restarted.WaitForCleanups()
 
 	// Then both folders are gone, and G-1 is still waiting with its worktree in place
 	assertGone(t, waitingDir)
@@ -643,10 +692,11 @@ func TestRecover_RemovesALeftoverTmpFolderWhenNoRunWasRunning(t *testing.T) {
 	f := newFixture(t, "")
 	dir := leaveReadOnlyTmpFolder(t, f, "7")
 
-	// When the engine recovers
+	// When the engine recovers and its clean-ups have been tried
 	if err := f.engine.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
+	f.engine.WaitForCleanups()
 
 	// Then the folder is gone
 	assertGone(t, dir)
@@ -662,8 +712,9 @@ func TestRecover_LogsATmpFolderItCannotRemoveAndRemovesTheOthers(t *testing.T) {
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	workOf(t, f.engine).Logger = f.engine.Logger
 
-	// When the engine recovers
+	// When the engine recovers and its clean-ups have been tried
 	err := f.engine.Recover(t.Context())
+	f.engine.WaitForCleanups()
 	// Then it returns nil, logs the failed removal of 2 and removes 1 and 3
 	if err != nil {
 		t.Fatalf("Recover: %v, want nil", err)
@@ -709,10 +760,13 @@ func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 	runID := detail(t, f.store).Run.ID
+	var left []int64
 	for range 2 {
-		if _, err := f.store.CreateJob(t.Context(), runID, []byte(`{}`), now.Add(-time.Hour)); err != nil {
+		id, err := f.store.CreateJob(t.Context(), runID, []byte(`{}`), now.Add(-time.Hour))
+		if err != nil {
 			t.Fatal(err)
 		}
+		left = append(left, id)
 	}
 	if _, ok, err := f.store.TakeJob(t.Context(), "local", []int64{runID}, now.Add(time.Hour)); err != nil || !ok {
 		t.Fatalf("take = %t, %v", ok, err)
@@ -723,16 +777,141 @@ func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
 		t.Fatalf("Recover: %v", err)
 	}
 
-	// Then both jobs have ended
+	// Then both jobs have ended, whatever jobs the clean-ups Recover starts add to the run
 	jobs, err := f.store.JobsOfRun(t.Context(), runID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ended []bool
+	ended := map[int64]bool{}
 	for _, j := range jobs {
-		ended = append(ended, j.Ended)
+		ended[j.ID] = j.Ended
 	}
-	if diff := cmp.Diff([]bool{true, true}, ended); diff != "" {
+	want := map[int64]bool{left[0]: true, left[1]: true}
+	got := map[int64]bool{left[0]: ended[left[0]], left[1]: ended[left[1]]}
+	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("ended (-want +got):\n%s", diff)
+	}
+}
+
+func TestRecover_LetsARetryGoOnFromTheUnrecordedBranchAfterASecondRestartBeforeAnyRunnerWasAnnounced(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running whose worktree committed on the branch before the branch was recorded, an
+	// engine that recovered it with no runner announced and then stopped, and a claude that notes the commit it starts
+	// on
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	startRunningRun(t, f)
+	worktree := filepath.Join(f.home, "checkouts", "G-1")
+	gitIn(t, f.clone, "worktree", "add", "--quiet", "-b", branch, worktree)
+	gitIn(t, worktree, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--allow-empty",
+		"-m", "stopped run")
+	stopped := strings.TrimSpace(gitIn(t, worktree, "rev-parse", "HEAD"))
+	seen := filepath.Join(t.TempDir(), "seen")
+	fakeClaudeScript(t, f.engine, "git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// When a restarted engine with a runner recovers, G-1 is retried and the engine runs once
+	restarted := restartedEngine(t, f)
+	if err := restarted.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	if err := restarted.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	runOnce(t, restarted)
+
+	// Then the retry started on the stopped run's commit and ended done
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("read the commit the retry saw: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != stopped {
+		t.Errorf("retry started on %s, want the stopped run's commit %s", got, stopped)
+	}
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Errorf("retry run = %+v, want done", d.Run)
+	}
+}
+
+// grantAcrossRestart grants run runID PR #12 with comment_pr at f's gateway until an hour from now, and restarts the
+// gateway over its grants.
+func grantAcrossRestart(t *testing.T, f fixture, runID int64) {
+	t.Helper()
+	grant := factory.RunGrant{
+		RunID: runID, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}, Until: time.Now().Add(time.Hour),
+	}
+	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
+	f.gateway.restart(t)
+}
+
+func TestRecover_EndsTheGrantOfARunningRunThatTheGatewayKeptAcrossTheRestart(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running whose grant the restarted gateway kept
+	f := newFixture(t, "")
+	startRunningRun(t, f)
+	runID := detail(t, f.store).Run.ID
+	grantAcrossRestart(t, f, runID)
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the run's key is refused at the gateway
+	err := f.gateway.engineClient().ForRun(runID, f.gateway.RunAPIAuthorization(runID)).
+		CreateComment(t.Context(), "acme/widgets", 12, "late")
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
+	}
+}
+
+func TestRecover_EndsTheGrantOfARunningSpawnThatTheGatewayKeptAcrossTheRestart(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build waiting on a review left running, whose grant the restarted gateway kept
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	review := spawnerWaitingOn(t, f, true)
+	grantAcrossRestart(t, f, review)
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the review's key is refused at the gateway
+	err := f.gateway.engineClient().ForRun(review, f.gateway.RunAPIAuthorization(review)).
+		CreateComment(t.Context(), "acme/widgets", 12, "late")
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
+	}
+}
+
+func TestRecover_EndsAGrantTheGatewayKeptForARunThatIsNoLongerRunning(t *testing.T) {
+	t.Parallel()
+
+	// Given a run that is not running, whose grant the restarted gateway kept as its end could not be kept before
+	f := newFixture(t, "")
+	const ended = 99
+	grantAcrossRestart(t, f, ended)
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the run's key is refused at the gateway
+	err := f.gateway.engineClient().ForRun(ended, f.gateway.RunAPIAuthorization(ended)).
+		CreateComment(t.Context(), "acme/widgets", 12, "late")
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("err = %v, want a *gateway.NotGrantedError", err)
 	}
 }

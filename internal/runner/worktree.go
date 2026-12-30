@@ -32,6 +32,8 @@ type FolderRequest struct {
 	BranchMade bool
 	// SourceSpawnRunID is the spawned run whose checkout a spawn starts from, or 0 for the work item's own worktree.
 	SourceSpawnRunID int64
+	// Authorization is the value of the Authorization header the run's fetches from origin send: the run's key.
+	Authorization string
 }
 
 // PrepareStep is the step of Prepare that failed.
@@ -48,8 +50,6 @@ const (
 	StepClone PrepareStep = "clone"
 	// StepOldWork is finding work an earlier version left in an old worktree or the old clone, as an *OldWorkError.
 	StepOldWork PrepareStep = "old work"
-	// StepOrigin is making a branch an earlier run made from origin's, in a clone that does not have it.
-	StepOrigin PrepareStep = "origin"
 )
 
 // PrepareError is why Prepare could not check the branch out.
@@ -89,24 +89,26 @@ func (f *Folders) logger() *slog.Logger {
 	return f.Logger
 }
 
-// Fetch runs git fetch from origin with refspecs in clone, within limit when it is positive, and returns git's output.
-type Fetch func(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
+// Fetch runs git fetch from origin with refspecs in clone, within limit when it is positive, sending authorization as
+// each request's Authorization header when it is set, and returns git's output.
+type Fetch func(ctx context.Context, clone, authorization string, limit time.Duration, refspecs ...string) (string,
+	error)
 
 func (f *Folders) fetch() Fetch {
 	if f.Fetch != nil {
 		return f.Fetch
 	}
-	return func(context.Context, string, time.Duration, ...string) (string, error) { return "", ErrNoFetch }
+	return func(context.Context, string, string, time.Duration, ...string) (string, error) { return "", ErrNoFetch }
 }
 
-// DefaultBranch reads the name of the branch origin's HEAD points at for clone.
-type DefaultBranch func(ctx context.Context, clone string) (string, error)
+// DefaultBranch reads the name of the branch origin's HEAD points at for clone, sending authorization as Fetch does.
+type DefaultBranch func(ctx context.Context, clone, authorization string) (string, error)
 
 func (f *Folders) defaultBranch() DefaultBranch {
 	if f.DefaultBranch != nil {
 		return f.DefaultBranch
 	}
-	return func(context.Context, string) (string, error) { return "", ErrNoDefaultBranch }
+	return func(context.Context, string, string) (string, error) { return "", ErrNoDefaultBranch }
 }
 
 func (f *Folders) runLog(req FolderRequest) *slog.Logger {
@@ -133,7 +135,7 @@ func (f *Folders) Exists(ref string, spawnRunID int64) bool {
 // item an earlier version left outside the runner's clone fails it first, as checkOldWork says. A failed add is undone
 // unless the clone was busy. Its error is a *PrepareError, or ErrNoClone.
 func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, error) {
-	clone, err := f.readyClone(ctx, req.Repo)
+	clone, err := f.readyClone(ctx, req.Repo, req.Authorization)
 	if errors.Is(err, ErrNoClone) {
 		return Prepared{}, fmt.Errorf("prepare worktree of %s: %w", req.Ref, err)
 	}
@@ -142,7 +144,7 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 	}
 	log := f.runLog(req)
 	c, _ := f.config(req.Repo)
-	if err := f.checkOldWork(ctx, clone, c, req.Ref); err != nil {
+	if err := f.checkOldWork(ctx, clone, c, req.Ref, req.Authorization); err != nil {
 		log.Error("find old work", "err", err)
 		return Prepared{}, &PrepareError{Step: StepOldWork, FirstLine: err.Error(), Err: err}
 	}
@@ -150,12 +152,6 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		return f.prepareSpawn(ctx, clone, req, log)
 	}
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
-	if req.BranchMade {
-		if out, err := f.branchFromOrigin(ctx, clone, req.Branch); err != nil {
-			log.Error("make the branch from origin's", "err", err, "output", out)
-			return Prepared{}, &PrepareError{Step: StepOrigin, FirstLine: commandoutput.FirstLine(out, err), Err: err}
-		}
-	}
 	branchExisted, err := worktree.HasBranch(ctx, clone, req.Branch)
 	if err != nil {
 		branchExisted = true
@@ -165,8 +161,13 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
 	prepared := Prepared{BranchExisted: branchExisted, WorktreeExisted: worktree.Occupied(worktreeDir)}
-	fetchAll := func(ctx context.Context, clone string) (string, error) { return f.fetch()(ctx, clone, 0) }
-	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, fetchAll, f.defaultBranch()); err != nil {
+	fetchAll := func(ctx context.Context, clone string) (string, error) {
+		return f.fetch()(ctx, clone, req.Authorization, 0)
+	}
+	defaultBranch := func(ctx context.Context, clone string) (string, error) {
+		return f.defaultBranch()(ctx, clone, req.Authorization)
+	}
+	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, fetchAll, defaultBranch); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
 		if !errors.Is(err, worktree.ErrCloneBusy) {
 			f.revertAdd(ctx, f.addition(clone, req, prepared), log)
@@ -195,65 +196,69 @@ func (f *Folders) addition(clone string, req FolderRequest, prepared Prepared) w
 }
 
 // Release ends the run's use of its worktree: it kills the processes working in it and keeps it when keepWork, or else
-// removes it, holding the clone's lock either way so a spawn's git read in the worktree is never cut off.
-func (f *Folders) Release(ctx context.Context, req FolderRequest, keepWork bool) {
+// removes it, holding the clone's lock either way so a spawn's git read in the worktree is never cut off. Its error is
+// a removal that failed, also logged step by step, or a repo with no clone.
+func (f *Folders) Release(ctx context.Context, req FolderRequest, keepWork bool) error {
 	log := f.runLog(req)
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
-		log.Error("release worktree", "err", "no clone of "+req.Repo+" is in the config")
-		return
+		return fmt.Errorf("release worktree of %s: %w %s", req.Ref, ErrNoClone, req.Repo)
 	}
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
 	if keepWork {
 		f.killRunProcesses(ctx, clone, worktreeDir, log)
-		return
+		return nil
 	}
-	f.removeRunWorktree(ctx, clone, worktreeDir, log)
+	return f.removeRunWorktree(ctx, clone, worktreeDir, log)
 }
 
 // Remove removes the run's worktree from the clone of repo, when it is still there, without taking the clone's lock.
-func (f *Folders) Remove(ctx context.Context, repo, ref string, spawnRunID int64) {
+// Its error is a removal that failed, also logged step by step, or a repo with no clone.
+func (f *Folders) Remove(ctx context.Context, repo, ref string, spawnRunID int64) error {
 	worktreeDir := f.Path(ref, spawnRunID)
 	if _, err := os.Stat(worktreeDir); errors.Is(err, fs.ErrNotExist) {
-		return
+		return nil
 	}
 	clone, ok := f.ClonePath(repo)
 	if !ok {
-		f.logger().Error("remove worktree", "work_item", ref, "err", "no clone of "+repo+" is in the config")
-		return
+		return fmt.Errorf("remove worktree of %s: %w %s", ref, ErrNoClone, repo)
 	}
-	f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("work_item", ref))
+	return f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("work_item", ref))
 }
 
-// removeMerged removes the spawned run's worktree from the clone of repo after its branch was merged, for a caller
+// removeMerged removes the spawned run's worktree from the clone of repo once its work is committed, for a caller
 // that already holds the clone's lock.
-func (f *Folders) removeMerged(ctx context.Context, repo, ref string, spawnRunID int64) {
+func (f *Folders) removeMerged(ctx context.Context, repo, ref string, spawnRunID int64) error {
 	worktreeDir := f.Path(ref, spawnRunID)
 	clone, ok := f.ClonePath(repo)
 	if !ok {
-		f.logger().Error("remove worktree", "worktree", worktreeDir, "err", "no clone of "+repo+" is in the config")
-		return
+		return fmt.Errorf("remove worktree %s: %w %s", worktreeDir, ErrNoClone, repo)
 	}
-	f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("worktree", worktreeDir))
+	return f.gitRemoveWorktree(ctx, clone, worktreeDir, f.logger().With("worktree", worktreeDir))
 }
 
-// Prune removes each of the runner's clones' records of worktrees whose folders are gone, logging a clone it fails in.
-func (f *Folders) Prune(ctx context.Context) {
+// Prune removes each of the runner's clones' records of worktrees whose folders are gone, going on past a clone it
+// fails in. Its error joins those failures.
+func (f *Folders) Prune(ctx context.Context) error {
+	var errs []error
 	for _, c := range f.Clones {
 		clone, ok := f.ClonePath(c.Repo)
 		if !ok || !isClone(clone) {
 			continue
 		}
 		if out, err := worktree.Prune(ctx, clone); err != nil {
-			f.logger().Error("prune worktrees", "clone", clone, "err", err, "output", out)
+			errs = append(errs, fmt.Errorf("prune worktrees of %s: %s", clone, commandoutput.FirstLine(out, err)))
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // removeRunWorktree is gitRemoveWorktree holding the clone's lock, so a spawn never reads its source commit from the
 // worktree while git removes it.
-func (f *Folders) removeRunWorktree(ctx context.Context, clone, worktreeDir string, log *slog.Logger) {
-	f.underCloneLock(ctx, clone, log, func() { f.gitRemoveWorktree(ctx, clone, worktreeDir, log) })
+func (f *Folders) removeRunWorktree(ctx context.Context, clone, worktreeDir string, log *slog.Logger) error {
+	var err error
+	f.underCloneLock(ctx, clone, log, func() { err = f.gitRemoveWorktree(ctx, clone, worktreeDir, log) })
+	return err
 }
 
 // killRunProcesses is process.KillProcessesIn holding the clone's lock, so a spawn's git read in the worktree is never
@@ -275,9 +280,14 @@ func (f *Folders) underCloneLock(ctx context.Context, clone string, log *slog.Lo
 }
 
 // gitRemoveWorktree kills the processes working inside worktreeDir, then force-removes it from clone within the
-// removal limit, even after ctx is done, logging a failure.
-func (f *Folders) gitRemoveWorktree(ctx context.Context, clone, worktreeDir string, log *slog.Logger) {
-	logCleanup(log, worktree.Remove(ctx, clone, worktreeDir, f.WorktreeRemoveLimit, log))
+// removal limit, even after ctx is done, logging and returning a failure.
+func (f *Folders) gitRemoveWorktree(ctx context.Context, clone, worktreeDir string, log *slog.Logger) error {
+	err := worktree.Remove(ctx, clone, worktreeDir, f.WorktreeRemoveLimit, log)
+	logCleanup(log, err)
+	if err != nil {
+		return fmt.Errorf("remove worktree %s: %w", worktreeDir, err)
+	}
+	return nil
 }
 
 // revertAdd is worktree.Undo within the removal limit, logging each step that failed.

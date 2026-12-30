@@ -54,6 +54,33 @@ func (q *Queries) IsPullRequestMerged(ctx context.Context, arg IsPullRequestMerg
 	return exists, err
 }
 
+const latestRunOfPullRequest = `-- name: LatestRunOfPullRequest :one
+SELECT r.id, w.letter, w.number
+FROM runs r
+JOIN work_items w ON w.id = r.work_item_id
+WHERE w.repo = ?1 AND w.pr_number = ?2 AND r.parent_run_id IS NULL
+ORDER BY r.id DESC
+LIMIT 1
+`
+
+type LatestRunOfPullRequestParams struct {
+	Repo     string
+	PrNumber sql.NullInt64
+}
+
+type LatestRunOfPullRequestRow struct {
+	ID     int64
+	Letter string
+	Number int64
+}
+
+func (q *Queries) LatestRunOfPullRequest(ctx context.Context, arg LatestRunOfPullRequestParams) (LatestRunOfPullRequestRow, error) {
+	row := q.db.QueryRowContext(ctx, latestRunOfPullRequest, arg.Repo, arg.PrNumber)
+	var i LatestRunOfPullRequestRow
+	err := row.Scan(&i.ID, &i.Letter, &i.Number)
+	return i, err
+}
+
 const listMergedWorkItemIDs = `-- name: ListMergedWorkItemIDs :many
 SELECT w.id
 FROM work_items w
