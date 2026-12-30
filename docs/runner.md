@@ -1,7 +1,8 @@
 # Runner
 
 How the engine hands agents' turns and the work in their folders to runners. [engine.md](engine.md) describes the rest
-of the engine, and [runner-program.md](runner-program.md) the runner as a program of its own, `schematicx runner start`.
+of the engine, and [runner-program.md](runner-program.md) the runner as a program of its own, `schematicx runner start`,
+with its relay, which holds agents' MCP calls while the engine is away.
 
 The engine calls nothing in `internal/runner`: it names only the data of its requests, answers and announcements, and
 reaches a runner only through the jobs below, so a runner can be another program. A forbidigo rule in `.golangci.yml`
