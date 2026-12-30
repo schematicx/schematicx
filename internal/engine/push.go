@@ -20,8 +20,21 @@ type Remote interface {
 	Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error
 	// DefaultBranch is the name of the branch origin's HEAD points at.
 	DefaultBranch(ctx context.Context, repo string) (string, error)
-	// RunAuthorization is the Authorization header's value that lets run runID hand commits over.
+	// RunAuthorization is the Authorization header's value that lets run runID fetch from the gateway and hand commits
+	// over, while its grant lasts.
 	RunAuthorization(runID int64) string
+	// RunAPIAuthorization is the Authorization header's value that lets the engine call the gateway's API in run runID's
+	// name, within its grant; it never goes to the run's agent or its git.
+	RunAPIAuthorization(runID int64) string
+	// GrantRun lets run grant.RunID reach what grant names with its key until EndRun or grant.Until.
+	GrantRun(ctx context.Context, grant factory.RunGrant) error
+	// RenewRun grants as GrantRun does when the gateway holds no grant of grant.RunID and knows of no end of it, keeps a
+	// grant it holds, and fails for a run whose grant ended, in one step at the gateway.
+	RenewRun(ctx context.Context, grant factory.RunGrant) error
+	// EndRun ends run runID's grant, so its key reaches nothing more.
+	EndRun(ctx context.Context, runID int64) error
+	// EndAllRuns ends every run's grant the gateway holds.
+	EndAllRuns(ctx context.Context) error
 }
 
 // ErrNoRemote is the error of every call to origin by an Engine with no Remote.
@@ -37,6 +50,16 @@ func (noRemote) Push(context.Context, string, int64, string, string, string) err
 func (noRemote) DefaultBranch(context.Context, string) (string, error) { return "", ErrNoRemote }
 
 func (noRemote) RunAuthorization(int64) string { return "" }
+
+func (noRemote) RunAPIAuthorization(int64) string { return "" }
+
+func (noRemote) GrantRun(context.Context, factory.RunGrant) error { return nil }
+
+func (noRemote) RenewRun(context.Context, factory.RunGrant) error { return nil }
+
+func (noRemote) EndRun(context.Context, int64) error { return nil }
+
+func (noRemote) EndAllRuns(context.Context) error { return nil }
 
 func (r *Engine) remote() Remote {
 	if r.Remote != nil {
@@ -79,8 +102,9 @@ func pushChecks(ctx context.Context, f Work, target prTarget) (runner.PushFacts,
 
 // push hands the target's branch's commit over to the gateway from its worktree after pushChecks, running the repo's
 // pre-push hook there, then has the gateway push it to origin, never forcing; it answers the commit it pushed, or why
-// it did not.
-func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, refusal string) {
+// it did not. A hand-over the gateway refuses with a *factory.UnknownRunError is tried once more after regrant.
+func push(ctx context.Context, f Work, remote Remote, regrant func(context.Context) error, target prTarget,
+) (commit, refusal string) {
 	facts, refusal := pushChecks(ctx, f, target)
 	if refusal != "" {
 		return "", refusal
@@ -89,10 +113,14 @@ func push(ctx context.Context, f Work, remote Remote, target prTarget) (commit, 
 		return "", "could not read the worktree's HEAD: " + facts.HeadError
 	}
 	commit = facts.Head
-	handed, err := f.HandOver(ctx, runner.HandOverRequest{
+	req := runner.HandOverRequest{
 		Repo: target.repo, Ref: target.ref, RunID: target.runID, Branch: target.branch, Commit: commit,
 		Authorization: remote.RunAuthorization(target.runID),
-	})
+	}
+	handed, err := f.HandOver(ctx, req)
+	if unknown := (*factory.UnknownRunError)(nil); errors.As(err, &unknown) && regrant(ctx) == nil {
+		handed, err = f.HandOver(ctx, req)
+	}
 	if err != nil {
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}

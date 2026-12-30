@@ -3,6 +3,7 @@ package runner_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -154,6 +155,48 @@ func TestAgentsStart_GivesClaudeItsArgumentsAndEnvironment(t *testing.T) {
 	}
 	if n := strings.Count(env, "\nTMPDIR="); n != 1 {
 		t.Errorf("env has %d TMPDIR, want 1", n)
+	}
+}
+
+func TestAgentsStart_GivesTheAgentsGitTheRunsKey(t *testing.T) {
+	// Given a claude, and a git setting of the engine's own in its environment
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
+	t.Setenv("GIT_CONFIG_VALUE_0", "engine")
+	agents := newAgents(t)
+	program, records := fakeProgram(t, claudeLines)
+	agents.ClaudeCommand = program
+	const origin = "http://127.0.0.1:9/git/acme/widgets.git"
+	dir := agents.Folders.Path("G-1", 0)
+	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", origin}} {
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// When a claude turn of run 7 starts with the run's key, in a worktree whose origin is the gateway
+	_, end := runTurn(t, agents, runner.TurnRequest{
+		RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude, Prompt: "Do it.", MCPURL: "http://127.0.0.1:1/mcp/tok",
+		TimeLimit: time.Minute, Authorization: "Basic run-7-key",
+	})
+
+	// Then claude's git sends the key as the Authorization header to origin alone, as its only setting from the
+	// environment
+	if end.StartFailure != "" {
+		t.Fatalf("StartFailure = %q", end.StartFailure)
+	}
+	env := readRecord(t, records, "env")
+	for _, want := range []string{
+		"GIT_CONFIG_COUNT=1\n", "GIT_CONFIG_KEY_0=http." + origin + ".extraHeader\n",
+		"GIT_CONFIG_VALUE_0=Authorization: Basic run-7-key\n",
+	} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %q", want)
+		}
+	}
+	if strings.Contains(env, "GIT_CONFIG_VALUE_0=engine") {
+		t.Error("env keeps the engine's git setting")
 	}
 }
 

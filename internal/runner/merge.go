@@ -21,6 +21,8 @@ type MergeRequest struct {
 	Branch     string
 	Number     int
 	Title      string
+	// Authorization is the value of the Authorization header a fetch from origin sends: the merging run's key.
+	Authorization string
 }
 
 // MergeResult is a merge of a spawn's branch: the merge commit's short name, git's message when it conflicted and was
@@ -70,7 +72,7 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (MergeResult
 		}
 		f.removeMerged(ctx, req.Repo, req.Ref, req.SpawnRunID)
 	}
-	if out, err := f.originBranch(ctx, clone, req.Branch, true); err != nil {
+	if out, err := f.originBranch(ctx, clone, req.Branch, true, req.Authorization); err != nil {
 		return MergeResult{}, fmt.Errorf("make %s from origin's: %s", req.Branch, commandoutput.FirstLine(out, err))
 	}
 	// git merge --no-ff makes no commit for a branch HEAD already holds, which would leave #<n> without its trailer.

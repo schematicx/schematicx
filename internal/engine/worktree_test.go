@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 )
@@ -469,5 +470,45 @@ func TestRunOnce_StopsABackgroundProcessTheAgentLeftBehind(t *testing.T) {
 			t.Fatalf("claude's background sleep %s is still alive", pid)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// findBranchFailingOnce is a Work whose first FindBranch fails, as a fetch from the gateway that fails for a moment.
+type findBranchFailingOnce struct {
+	engine.Work
+	calls atomic.Int32
+}
+
+func (w *findBranchFailingOnce) FindBranch(ctx context.Context, repo, ref string) (string, error) {
+	if w.calls.Add(1) == 1 {
+		return "", errors.New("fetch failed for a moment")
+	}
+	return w.Work.FindBranch(ctx, repo, ref)
+}
+
+func TestRetry_FailsTheRunWhenItsBranchCannotBeFoundAtItsStart(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose failed first run made its branch, retried while the first lookup of its branch fails
+	f := newFixture(t, "")
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	fakeClaude(t, f.engine, "")
+	f.engine.Work = &findBranchFailingOnce{Work: f.engine.Work}
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// When the engine runs the retry
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the retry failed naming the lookup, rather than going on with a grant that names no branch
+	want := "Could not find the branch of G-1: fetch failed for a moment"
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %s %q, want failed with %q", d.Run.Status, d.Run.FailureReason, want)
 	}
 }

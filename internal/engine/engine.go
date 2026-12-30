@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -320,6 +321,10 @@ type Engine struct {
 	// branch; with nil, open_pr and push_branch are refused and every fetch and default-branch read fails with
 	// ErrNoRemote.
 	Remote Remote
+	// ForRun turns run runID and its Authorization header into the GitHub clients its tools act with, in its name,
+	// calling regrant to send the run's grant again when the gateway answers a *factory.UnknownRunError, and then the
+	// call once more; nil acts with Pulls, Posters, Tickets and Issues, in the engine's.
+	ForRun func(runID int64, authorization string, regrant func(context.Context) error) RunClients
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
 	// IdentityOrder are the names of Posters in config.yaml's order, which a PR's reviewers are listed in; names it
@@ -369,6 +374,17 @@ type Engine struct {
 	// servers are the MCP servers each running run is connected to, by run ID.
 	servers map[int64]*runServers
 	stops   map[int64]*runStop
+	// grants are the grants the gateway was given for the runs that are running, by run ID, to send again when it
+	// answers that it holds none, as after it started again.
+	grants map[int64]factory.RunGrant
+	// unended are the runs whose grant the gateway did not answer ended, to end again on each pass until it does.
+	unended map[int64]bool
+	// granting is held around giving a run its grant and around ending again grants that did not end, so an end sent
+	// again never lands on the grant of the same run's next turn.
+	granting sync.Mutex
+	// grantLocks serializes, per run, sending its grant again with ending it, so a renewal never brings back a grant
+	// that ended while the gateway could not be told.
+	grantLocks map[int64]*grantLock
 	// refLocks holds one lock per work item ref, taken around each store change and its publication so subscribers
 	// see them in seq order. Never hold one while waiting on claude or git.
 	refLocks map[string]*sync.Mutex
@@ -490,8 +506,11 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 // others from starting; its error is returned after them. While paused, only the work of agents still running starts:
 // their replied spawned runs, collectable spawners and queued spawns; each main-line start goes through Admit, and one
 // it holds does not keep the others from starting. Work held by the pause is not left, as only Resume, which wakes the
-// engine, can start it.
+// engine, can start it. First it ends again the grants whose end the gateway failed, with endUnended, and renews those
+// of the runs going on, with renewHeld.
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
+	r.endUnended(ctx)
+	r.renewHeld(ctx)
 	if !r.placeFree() {
 		return true, nil
 	}
@@ -838,7 +857,8 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 }
 
 // Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
-// It ends every run left running by an earlier process as failed with RestartReason and a failed entry saying it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
+// It ends every grant the gateway holds, then every run left running by an earlier process as failed with RestartReason
+// and a failed entry saying it, then removes those runs' worktrees and prunes each clone's worktree list. It then removes everything under
 // <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run keeps anything there. Waiting
 // runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them from the
 // stored session with a new TMPDIR. Call it before Run or RunOnce: a run they started would be failed too. Its error is
@@ -850,6 +870,10 @@ func (r *Engine) Recover(ctx context.Context) error {
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("recover running runs: %w", err)
+	}
+	// No run of an earlier process goes on, so every grant the gateway kept is ended, also one whose end it could not keep.
+	if err := r.remote().EndAllRuns(ctx); err != nil {
+		r.Logger.Error("end every run's grant at the gateway", "err", err)
 	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
@@ -1317,6 +1341,26 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
+	branchMade, err := r.Store.BranchMade(storeCtx, runID)
+	if err != nil {
+		return "", nil, err
+	}
+	branch, err := r.branchOf(runCtx, w, branchMade)
+	if err != nil {
+		log.Error("find branch", "err", err)
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		}
+		return orStopped(runCtx, fmt.Sprintf("Could not find the branch of %s: %v", ref, err)), nil, nil
+	}
+	grant, err := r.runGrant(storeCtx, runID, w, branch, station, limit)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := r.giveGrant(runCtx, grant); err != nil {
+		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
+	}
+	defer r.endGrant(storeCtx, runID, log)
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
 	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
 		return "", nil, nil
@@ -1338,7 +1382,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return orStopped(runCtx, reason), nil, err
 		}
 	default:
-		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, limit, log); reason != "" ||
+		if reason, err := r.addRunWorktree(ctx, runCtx, runID, w, branch, branchMade, limit); reason != "" ||
 			err != nil {
 			return orStopped(runCtx, reason), nil, err
 		}
@@ -1404,6 +1448,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	req := runner.TurnRequest{
 		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
 		Session: session, AllowedTools: allowedTools(station, r.serverTools(runID)), MCPURL: r.mcpURL(token), TimeLimit: limit,
+		Authorization: r.remote().RunAuthorization(runID),
 	}
 	var total factory.Usage
 	var fallback string
@@ -1486,25 +1531,174 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 }
 
+// runGrant is what run runID of w at station may reach at the gateway for limit from now: w's repo, branch and PR, the
+// station's tools and the identity it posts as. Its error is only a failing store.
+func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, branch string, station factory.Station,
+	limit time.Duration,
+) (factory.RunGrant, error) {
+	pr, _, err := r.Store.PullRequest(ctx, runID)
+	if err != nil {
+		return factory.RunGrant{}, err
+	}
+	tools := make([]string, 0, len(station.Tools))
+	for _, tool := range station.Tools {
+		tools = append(tools, tool.Name)
+	}
+	if len(station.Spawns) > 0 {
+		for _, tool := range offeredTools {
+			if tool.spawning {
+				tools = append(tools, tool.name)
+			}
+		}
+	}
+	return factory.RunGrant{
+		// The gateway ends the grant by its own clock, so Until is read from it and not from r.now.
+		RunID: runID, Repo: w.Repo, Branch: branch, PR: pr, Issue: github.IssueNumber(w.Ticket), Tools: tools,
+		Identity: station.PostsAs,
+		Until:    time.Now().Add(limit),
+	}, nil
+}
+
+// giveGrant grants grant at the gateway and keeps it until endGrant, so regrant can send it again.
+func (r *Engine) giveGrant(ctx context.Context, grant factory.RunGrant) error {
+	r.granting.Lock()
+	defer r.granting.Unlock()
+	if err := r.remote().GrantRun(ctx, grant); err != nil {
+		return err
+	}
+	r.holdGrant(grant)
+	return nil
+}
+
+// holdGrant keeps grant, given to the gateway, until endGrant, so regrant can send it again.
+func (r *Engine) holdGrant(grant factory.RunGrant) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.grants == nil {
+		r.grants = map[int64]factory.RunGrant{}
+	}
+	r.grants[grant.RunID] = grant
+	delete(r.unended, grant.RunID)
+}
+
+// endGrant ends run runID's grant at the gateway. A failure is logged and the end is sent again by endUnended.
+func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
+	defer r.lockGrant(runID)()
+	r.mu.Lock()
+	delete(r.grants, runID)
+	r.mu.Unlock()
+	if err := r.remote().EndRun(ctx, runID); err != nil {
+		log.Error("end the run's grant at the gateway", "err", err)
+		r.noteUnended(runID)
+	}
+}
+
+// noteUnended keeps run runID for endUnended to end its grant again.
+func (r *Engine) noteUnended(runID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.unended == nil {
+		r.unended = map[int64]bool{}
+	}
+	r.unended[runID] = true
+}
+
+// endUnended ends again at the gateway the grants of runs whose end failed, keeping those that fail again for the next
+// pass: a gateway that could not keep an end, and started again since, would otherwise hold the grant until its Until.
+func (r *Engine) endUnended(ctx context.Context) {
+	r.granting.Lock()
+	defer r.granting.Unlock()
+	r.mu.Lock()
+	ids := slices.Sorted(maps.Keys(r.unended))
+	r.mu.Unlock()
+	for _, id := range ids {
+		if err := r.remote().EndRun(ctx, id); err != nil {
+			r.Logger.Error("end the run's grant at the gateway again", "run", id, "err", err)
+			continue
+		}
+		r.mu.Lock()
+		delete(r.unended, id)
+		r.mu.Unlock()
+	}
+}
+
+// renewHeld renews at the gateway the grant of each run going on. A gateway that started again uses a grant it read
+// from its files only once renewed, as the file may hold a grant whose end it could not write, and a run's git cannot
+// send its grant again itself.
+func (r *Engine) renewHeld(ctx context.Context) {
+	r.granting.Lock()
+	defer r.granting.Unlock()
+	r.mu.Lock()
+	ids := slices.Sorted(maps.Keys(r.grants))
+	r.mu.Unlock()
+	for _, id := range ids {
+		if err := r.renewGrant(ctx, id); err != nil && !errors.Is(err, errNotRunning) {
+			r.Logger.Error("renew the run's grant at the gateway", "run", id, "err", err)
+		}
+	}
+}
+
+// renewGrant renews run runID's grant at the gateway, as it was given at the start of the run's turn, and fails with
+// errNotRunning when the engine keeps no grant of the run. An end of the run waits for it, and it for an end.
+func (r *Engine) renewGrant(ctx context.Context, runID int64) error {
+	defer r.lockGrant(runID)()
+	r.mu.Lock()
+	grant, ok := r.grants[runID]
+	r.mu.Unlock()
+	if !ok {
+		return errNotRunning
+	}
+	return r.remote().RenewRun(ctx, grant)
+}
+
+type grantLock struct {
+	sync.Mutex
+	users int
+}
+
+// lockGrant locks run runID's grant lock and returns its unlock, which drops the lock once nobody waits for it.
+func (r *Engine) lockGrant(runID int64) (unlock func()) {
+	r.mu.Lock()
+	if r.grantLocks == nil {
+		r.grantLocks = map[int64]*grantLock{}
+	}
+	l := r.grantLocks[runID]
+	if l == nil {
+		l = &grantLock{}
+		r.grantLocks[runID] = l
+	}
+	l.users++
+	r.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if l.users--; l.users == 0 {
+			delete(r.grantLocks, runID)
+		}
+	}
+}
+
+// errNotRunning is a grant not sent again because its run is not running.
+var errNotRunning = errors.New("the run is not running, so its grant is not sent again")
+
+// regrant renews run runID's grant at the gateway, as renewGrant does. The gateway refuses the renewal of a run it saw
+// end.
+func (r *Engine) regrant(runID int64) func(context.Context) error {
+	return func(ctx context.Context) error { return r.renewGrant(ctx, runID) }
+}
+
 // addRunWorktree checks the work item w's branch out at its worktree in its repo's clone under runCtx, making the
 // branch when no earlier run did and recording it, and returns why it could not. Its error is only a failing store.
-func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, limit time.Duration,
-	log *slog.Logger,
+func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w factory.WorkItem, branch string,
+	branchMade bool, limit time.Duration,
 ) (string, error) {
 	storeCtx := context.WithoutCancel(ctx)
-	branchMade, err := r.Store.BranchMade(storeCtx, runID)
-	if err != nil {
-		return "", err
+	req := runner.FolderRequest{
+		Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade,
+		Authorization: r.remote().RunAuthorization(runID),
 	}
-	branch, err := r.branchOf(runCtx, w, branchMade)
-	if err != nil {
-		log.Error("find branch", "err", err)
-		if errors.Is(context.Cause(runCtx), errTimeLimit) {
-			return "stopped at the time limit of " + formatLimit(limit), nil
-		}
-		return fmt.Sprintf("Could not add a git worktree for %s: %v", w.Ref(), err), nil
-	}
-	req := runner.FolderRequest{Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade}
 	prepared, err := r.Work.Prepare(runCtx, req)
 	if err != nil || prepared.Failure != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {

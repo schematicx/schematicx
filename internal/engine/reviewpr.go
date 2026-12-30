@@ -185,7 +185,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 		return refused(refusal), nil
 	}
 	event := reviewEvents[in.Verdict]
-	if s.engine.Pulls == nil {
+	if s.pulls() == nil {
 		return refused("review_pr cannot reach GitHub: no GitHub client is set up."), nil
 	}
 	poster, ok := s.poster()
@@ -202,7 +202,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 	if number == 0 {
 		return refused("review_pr: the work item has no pull request yet."), nil
 	}
-	pr, err := s.engine.Pulls.PullRequest(ctx, s.run.Repo, number)
+	pr, err := s.pulls().PullRequest(ctx, s.run.Repo, number)
 	if err != nil {
 		return refused("review_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
@@ -256,7 +256,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 			first.Verdict, first.URL)}, nil
 	}
 	if len(in.Comments) > 0 {
-		diff, err := s.engine.Pulls.CompareDiff(ctx, s.run.Repo, pr.BaseSHA, read)
+		diff, err := s.pulls().CompareDiff(ctx, s.run.Repo, pr.BaseSHA, read)
 		if err != nil {
 			return refused("review_pr could not read the diff from GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 		}
@@ -302,7 +302,7 @@ func callReviewPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRes
 func (s ToolSet) landedReview(ctx context.Context, number int, commit, login, signature string) (*github.Review,
 	string,
 ) {
-	reviews, err := s.engine.Pulls.Reviews(ctx, s.run.Repo, number)
+	reviews, err := s.pulls().Reviews(ctx, s.run.Repo, number)
 	if err != nil {
 		return nil, "review_pr could not check whether your last review reached GitHub: " + commandoutput.FirstLine(err.Error(), err) +
 			"; call review_pr again."

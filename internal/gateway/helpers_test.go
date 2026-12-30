@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
 )
 
@@ -70,6 +71,14 @@ func (gh gitHub) path(name string) string { return filepath.Join(gh.root, name+"
 // gateway sends it.
 func (gh gitHub) serve(t *testing.T, key string) *httptest.Server {
 	t.Helper()
+	server := httptest.NewServer(gh.handler(t, key))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// handler is serve's handler.
+func (gh gitHub) handler(t *testing.T, key string) http.Handler {
+	t.Helper()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -80,16 +89,14 @@ func (gh gitHub) serve(t *testing.T, key string) *httptest.Server {
 		Env:  []string{"GIT_PROJECT_ROOT=" + gh.root, "GIT_HTTP_EXPORT_ALL=1"},
 	}
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+key))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != want {
 			w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
 			http.Error(w, "no access", http.StatusUnauthorized)
 			return
 		}
 		backend.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	return server
+	})
 }
 
 func (gh gitHub) refs(t *testing.T) string {
@@ -148,18 +155,39 @@ func pushAs(t *testing.T, clone, url string, run int64, key, src, dst string) (s
 	return gitTry(t, clone, append(args, "push", url, src+":"+dst)...)
 }
 
-// handIn hands commit in to the gateway as run, at refs/runs/<run>/work.
+// grantRun grants run repo with no time limit.
+func grantRun(t *testing.T, g *gateway.Copies, run int64) {
+	t.Helper()
+	grant := factory.RunGrant{RunID: run, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}}
+	if err := g.GrantRun(t.Context(), grant); err != nil {
+		t.Fatalf("grant run %d: %v", run, err)
+	}
+}
+
+// asRun are git's arguments that send run's RunAuthorization with each request.
+func asRun(g *gateway.Copies, run int64) []string {
+	return []string{"-c", "http.extraHeader=Authorization: " + g.RunAuthorization(run)}
+}
+
+// gitAsRun1 runs git in dir with args, sending run 1's RunAuthorization.
+func gitAsRun1(t *testing.T, g *gateway.Copies, dir string, args ...string) string {
+	t.Helper()
+	return gitIn(t, dir, append(asRun(g, 1), args...)...)
+}
+
+// handIn grants run repo and hands commit in to the gateway as run, at refs/runs/<run>/work.
 func handIn(t *testing.T, g *gateway.Copies, clone, url string, run int64, commit string) {
 	t.Helper()
+	grantRun(t, g, run)
 	if out, err := pushAs(t, clone, url, run, g.RunKey(run), commit, gateway.RunPlace(run)+"work"); err != nil {
 		t.Fatalf("hand in %s as run %d: %v\n%s", commit, run, err, out)
 	}
 }
 
-// newServer serves g's handler and returns its URL.
+// newServer serves g behind a gateway server and returns the URL its copies are served at.
 func newServer(t *testing.T, g *gateway.Copies) string {
 	t.Helper()
-	server := httptest.NewServer(g.Handler())
+	server := httptest.NewServer(gateway.ServerOf(g))
 	t.Cleanup(server.Close)
-	return server.URL
+	return server.URL + strings.TrimSuffix(gateway.GitPrefix, "/")
 }
