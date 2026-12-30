@@ -227,8 +227,12 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
           clearKeptDraft(factoryKey);
           setDroppedNotice(factoryKey);
         }
-        const restored =
-          kept !== null && !stale ? { ...kept.draft, brokenDeletes: (kept.draft.brokenDeletes ?? []).filter((p) => brokenPaths.has(p)) } : null;
+        // A broken file that has left the folder since it was marked can no longer be deleted.
+        const withLiveDeletes = (draft: StationFiles): StationFiles => ({
+          ...draft,
+          brokenDeletes: (draft.brokenDeletes ?? []).filter((p) => brokenPaths.has(p)),
+        });
+        const restored = kept !== null && !stale ? withLiveDeletes(kept.draft) : null;
         if (kept !== null && restored !== null) {
           const draftNames = new Set(restored.stations.map((s) => s.name));
           const positions = Object.fromEntries(
@@ -237,7 +241,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
           setDraftPos((all) => ({ ...all, [factoryKey]: positions }));
         }
         setDrafts((all) => {
-          if (all[factoryKey]) return all;
+          const current = all[factoryKey];
+          if (current) return { ...all, [factoryKey]: withLiveDeletes(current) };
           const start = restored ?? copyOf(files);
           return { ...all, [factoryKey]: boot.draftAdd ? addStation(start, factoryKey, brokenNames) : start };
         });
