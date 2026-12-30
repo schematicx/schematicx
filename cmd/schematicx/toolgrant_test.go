@@ -14,6 +14,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/mcpauth"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 )
@@ -101,9 +102,9 @@ func (s *toolServer) seen() (methods, called []string) {
 	return append([]string(nil), s.methods...), append([]string(nil), s.called...)
 }
 
-// grantedToolServers are toolServers checking runs against a gateway whose run toolRun is granted tools, the gateway's
-// copies and its log.
-func grantedToolServers(t *testing.T, tools ...string) (toolServers, *gateway.Copies, *lockedBuffer) {
+// grantedToolServers are toolServers checking runs, as start wires them, against a gateway that takes the engine's
+// calls as jobs and whose run toolRun is granted tools, the engine's client of the gateway and the gateway's log.
+func grantedToolServers(t *testing.T, tools ...string) (toolServers, *gateway.Client, *lockedBuffer) {
 	t.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, nil))
@@ -112,10 +113,19 @@ func grantedToolServers(t *testing.T, tools ...string) (toolServers, *gateway.Co
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := gw.Copies().GrantRun(t.Context(), factory.RunGrant{RunID: toolRun, Repo: "acme/widget", Tools: tools}); err != nil {
+	board := gatewayjobs.NewBoard()
+	jobs := httptest.NewServer(gatewayjobs.NewHandler(board, "jobs-key", logger))
+	t.Cleanup(jobs.Close)
+	stop := pullGatewayJobs(t.Context(), gw, board, &gatewayjobs.Taker{
+		BaseURL: jobs.URL, Key: "jobs-key", HTTP: jobs.Client(),
+	}, logger)
+	t.Cleanup(stop)
+	client := gw.Client(board)
+	grant := factory.RunGrant{RunID: toolRun, Repo: "acme/widget", Tools: tools}
+	if _, err := client.GrantRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}
-	return toolServers{log: logger, access: mcpauth.NewStore(t.TempDir()), allows: gw.AllowsTool}, gw.Copies(), logs
+	return toolServers{log: logger, access: mcpauth.NewStore(t.TempDir()), allows: client.AllowsTool}, client, logs
 }
 
 func TestToolServersConnect_RefusesAToolTheRunsGrantDoesNotNameBeforeReachingTheServer(t *testing.T) {
@@ -145,7 +155,7 @@ func TestToolServersConnect_RefusesTheCallsOfARunThatEnded(t *testing.T) {
 	t.Parallel()
 	// Given a run granted srv/read and connected to srv's read, whose grant then ended
 	srv := startToolServer(t)
-	servers, copies, logs := grantedToolServers(t, "srv/read")
+	servers, gw, logs := grantedToolServers(t, "srv/read")
 	client, err := servers.Connect(t.Context(), toolRun, []mcpclient.Server{
 		{Name: "srv", URL: srv.url, Tools: []string{"read"}},
 	})
@@ -153,7 +163,7 @@ func TestToolServersConnect_RefusesTheCallsOfARunThatEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	if err := copies.EndRun(t.Context(), toolRun); err != nil {
+	if err := gw.EndRun(t.Context(), toolRun); err != nil {
 		t.Fatal(err)
 	}
 	methodsBefore, _ := srv.seen()

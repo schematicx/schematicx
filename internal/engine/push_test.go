@@ -1,6 +1,8 @@
 package engine_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +15,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
@@ -223,5 +226,31 @@ func TestPushBranch_GivesTheHandOverNoLongerThanTheRunsTimeLimit(t *testing.T) {
 			t.Errorf("the hand-over's time limit = %v, want at most the run's %v", req.TimeLimit, 2*time.Minute)
 		}
 		return
+	}
+}
+
+// losingPushAnswers is a Remote whose pushes reach the gateway and whose answers are lost on the way back.
+type losingPushAnswers struct{ engine.Remote }
+
+func (l losingPushAnswers) Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error {
+	if err := l.Remote.Push(ctx, repo, runID, ref, branch, commit); err != nil {
+		return err
+	}
+	return &gateway.OutcomeUnknownError{Method: http.MethodPost, Path: "push", Err: errors.New("answer lost")}
+}
+
+func TestPushBranch_AnswersAnUnknownOutcomeWhenThePushsAnswerIsLost(t *testing.T) {
+	t.Parallel()
+
+	// Given an open PR, and a gateway whose push reaches origin and whose answer is lost
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	f.engine.Remote = losingPushAnswers{Remote: f.engine.Remote}
+
+	// When the agent commits and calls push_branch
+	answer := pushBranchRun(t, f, commitScript("/dev/null"), "{}")
+
+	// Then it is answered that the push's outcome is unknown
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, "outcome is unknown") {
+		t.Errorf("answer = %+v, want that the push's outcome is unknown", answer)
 	}
 }

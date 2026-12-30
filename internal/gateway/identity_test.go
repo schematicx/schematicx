@@ -109,8 +109,11 @@ func (s *switchableToken) Token(context.Context) (string, error) {
 	return s.token, nil
 }
 
-// requestRecorder sends with http.DefaultTransport and keeps every request's headers and body as text.
-type requestRecorder struct{ requests safeBuffer }
+// requestRecorder sends with next and keeps every request's headers and body as text.
+type requestRecorder struct {
+	next     http.RoundTripper
+	requests safeBuffer
+}
 
 func (r *requestRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	_ = req.Header.Write(&r.requests)
@@ -123,7 +126,7 @@ func (r *requestRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		_, _ = r.requests.Write(body)
 		req.Body = io.NopCloser(strings.NewReader(string(body)))
 	}
-	return http.DefaultTransport.RoundTrip(req)
+	return r.next.RoundTrip(req)
 }
 
 // identityGateway serves a gateway made by gateway.New for standIn, with main as the main token and identities, logging
@@ -137,9 +140,7 @@ func identityGateway(t *testing.T, standIn *httptest.Server, main github.TokenSo
 	if err != nil {
 		t.Fatal(err)
 	}
-	served := httptest.NewServer(server)
-	t.Cleanup(served.Close)
-	return server.Client(served.URL, served.Client())
+	return engineClient(t, server)
 }
 
 func TestGateway_PostsAsANamedIdentityWithItsTokenAndTheRequestHoldsOnlyItsName(t *testing.T) {
@@ -162,7 +163,10 @@ func TestGateway_PostsAsANamedIdentityWithItsTokenAndTheRequestHoldsOnlyItsName(
 			client := identityGateway(t, standIn.Server, staticTokenSource("ghp_main_secret"),
 				map[string]config.Identity{"altair": tc.identity(t)}, io.Discard)
 			var sent requestRecorder
-			client.HTTP = &http.Client{Transport: &sent}
+			client = gateway.Through(client, func(jobs http.RoundTripper) http.RoundTripper {
+				sent.next = jobs
+				return &sent
+			})
 
 			// When posting a comment as altair
 			err := client.As("altair").CreateComment(t.Context(), "acme/widgets", 5, "Looks good")
@@ -372,8 +376,7 @@ func TestGateway_AnswersNoIdentityTokenGitHubEchoes(t *testing.T) {
 			var logs safeBuffer
 			client := identityGateway(t, standIn.Server, staticTokenSource("ghp_main_secret"),
 				map[string]config.Identity{"altair": tc.identity(t)}, &logs)
-			var bodies recordingTransport
-			client.HTTP = &http.Client{Transport: &bodies}
+			client, bodies := recorded(client)
 
 			// When calling the action as altair
 			err := tc.call(t.Context(), client.As("altair"))

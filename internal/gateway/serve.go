@@ -14,7 +14,8 @@ import (
 )
 
 // RunHeader carries the id of the run a push hands commits in for, and RunKeyHeader its RunKey; RunAuthorization
-// carries both in one Authorization header instead.
+// carries both in one Authorization header instead. Beside the engine's key, RunHeader names the run a call of the API
+// is made in the name of.
 const (
 	RunHeader    = "Schematicx-Run"
 	RunKeyHeader = "Schematicx-Run-Key"

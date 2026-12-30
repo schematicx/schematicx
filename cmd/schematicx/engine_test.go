@@ -63,6 +63,20 @@ func TestRun_EngineStartRefusesWithoutTheRunnerKeyVariable(t *testing.T) {
 	}
 }
 
+// waitRecovered waits until the engine at base serves the app, which it holds until its recovery at start has ended.
+func waitRecovered(t *testing.T, base string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+}
+
 func announce(t *testing.T, base, key string) int {
 	t.Helper()
 	body, err := json.Marshal(runner.AnnounceBody{Holder: "visitor", Places: 1, Protocol: runner.ProtocolVersion})
@@ -95,6 +109,7 @@ func TestEngineStart_AnswersTheRunnerAPIOnlyWithTheKeyFromTheVariable(t *testing
 	// When a runner announces with another key and with the variable's
 	wrong := announce(t, base, "another-key")
 	right := announce(t, base, "the-runners-key")
+	waitRecovered(t, base)
 
 	// Then the first answers 401, the second 204, and the engine printed its address
 	if wrong != http.StatusUnauthorized || right != http.StatusNoContent {

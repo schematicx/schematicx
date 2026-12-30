@@ -30,6 +30,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
 )
@@ -1012,12 +1013,14 @@ func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
 	fakeGitHub := httptest.NewServer(mux)
 	t.Cleanup(fakeGitHub.Close)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	_, reads, stop, err := startGateway(t.Context(), gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
-		nil, noCopies(t), logger)
+	gw, _, stop, err := startGateway(t.Context(), gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		nil, noCopies(t), nil, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
+	reads, stopPulling := gatewayJobsClient(t.Context(), t, gw)
 	stopOnce := sync.OnceFunc(func() {
+		stopPulling()
 		if err := stop(t.Context()); err != nil {
 			t.Error(err)
 		}
@@ -1102,6 +1105,20 @@ func TestStart_ReadsTheDefinitionEditorsPullRequestsThroughTheGateway(t *testing
 	}
 }
 
+// gatewayJobsClient is the engine's client of gw, putting its calls on a board that gw takes jobs from, as start wires
+// them, until the stop it answers; ctx is the start's.
+func gatewayJobsClient(ctx context.Context, t *testing.T, gw *gateway.Server) (*gateway.Client, func()) {
+	t.Helper()
+	board := gatewayjobs.NewBoard()
+	jobs := httptest.NewServer(gatewayjobs.NewHandler(board, "jobs-key", slog.New(slog.DiscardHandler)))
+	t.Cleanup(jobs.Close)
+	stop := pullGatewayJobs(ctx, gw, board, &gatewayjobs.Taker{
+		BaseURL: jobs.URL, Key: "jobs-key", HTTP: jobs.Client(), RetryWait: time.Millisecond,
+	}, slog.New(slog.DiscardHandler))
+	t.Cleanup(stop)
+	return gw.Client(board), stop
+}
+
 func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
 	// Given a gateway started under a context the signal has since canceled, in front of a GitHub taking comments
 	var posted atomic.Int32
@@ -1116,11 +1133,13 @@ func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
 	}))
 	t.Cleanup(fakeGitHub.Close)
 	signalled, signal := context.WithCancel(t.Context())
-	_, client, stop, err := startGateway(signalled, gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
-		nil, noCopies(t), slog.New(slog.DiscardHandler))
+	gw, _, stop, err := startGateway(signalled, gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+		nil, noCopies(t), nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
+	client, stopPulling := gatewayJobsClient(signalled, t, gw)
+	t.Cleanup(stopPulling)
 	t.Cleanup(func() {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), shutdownTimeout)
 		defer cancel()
@@ -1141,14 +1160,14 @@ func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
 
 func TestStartGateway_StopsWithoutWaitingOnAConnectionThatSentNothing(t *testing.T) {
 	// Given a started gateway with a connection open to it on which nothing was sent
-	_, client, stop, err := startGateway(t.Context(),
-		gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, nil, noCopies(t),
+	_, url, stop, err := startGateway(t.Context(),
+		gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, nil, noCopies(t), nil,
 		slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(t.Context(), "tcp", strings.TrimPrefix(client.BaseURL, "http://"))
+	conn, err := dialer.DialContext(t.Context(), "tcp", strings.TrimPrefix(url, "http://"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1182,5 +1201,72 @@ func TestLocalWork_HidesGitHubsTokenVariablesTheIdentitiesAndTheMCPServersTokenE
 		if !slices.Contains(work.HiddenEnvs, name) {
 			t.Errorf("HiddenEnvs = %v, want it to hold %s", work.HiddenEnvs, name)
 		}
+	}
+}
+
+func TestStart_ReturnsWhenItsListenerIsLostWhileARunIsLive(t *testing.T) {
+	// Given a server on a home whose work item M-1 has a run held by a hanging claude
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	_, _, _, opts := runHome(t)
+	opts.jobLease = 3 * time.Second
+	var lc net.ListenConfig
+	inner, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := &losableListener{Listener: inner, conns: map[net.Conn]bool{}}
+	done := make(chan int, 1)
+	go func() {
+		done <- serveHome(t.Context(), opts, func(string) (net.Listener, error) { return listener, nil },
+			io.Discard, io.Discard, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	waitForFile(t, started)
+
+	// When the listener and every connection it accepted are lost
+	listener.lose()
+
+	// Then the server returns 1 instead of waiting for a gateway that can no longer reach it
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("serveHome = %d, want 1", code)
+		}
+	// The run's turn waits for the lease of a runner that can no longer report.
+	case <-time.After(30 * time.Second):
+		t.Fatal("serveHome did not return after its listener was lost")
+	}
+}
+
+// losableListener is a listener that lose closes together with every connection it accepted.
+type losableListener struct {
+	net.Listener
+	mu    sync.Mutex
+	conns map[net.Conn]bool
+	lost  bool
+}
+
+func (l *losableListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lost {
+		_ = c.Close()
+		return nil, net.ErrClosed
+	}
+	l.conns[c] = true
+	return c, nil
+}
+
+func (l *losableListener) lose() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lost = true
+	_ = l.Close()
+	for c := range l.conns {
+		_ = c.Close()
 	}
 }

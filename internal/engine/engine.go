@@ -355,10 +355,10 @@ type Engine struct {
 	// branch; with nil, open_pr and push_branch are refused and every fetch and default-branch read fails with
 	// ErrNoRemote.
 	Remote Remote
-	// ForRun turns run runID and its Authorization header into the GitHub clients its tools act with, in its name,
-	// calling regrant to send the run's grant again when the gateway answers a *factory.UnknownRunError, and then the
-	// call once more; nil acts with Pulls, Posters, Tickets and Issues, in the engine's.
-	ForRun func(runID int64, authorization string, regrant func(context.Context) error) RunClients
+	// ForRun turns run runID into the GitHub clients its tools act with, in its name, calling regrant to send the run's
+	// grant again when the gateway answers a *factory.UnknownRunError, and then the call once more; nil acts with
+	// Pulls, Posters, Tickets and Issues, in the engine's.
+	ForRun func(runID int64, regrant func(context.Context) error) RunClients
 	// Posters post as the config.yaml identity each is named after, for a station whose posts_as names it.
 	Posters map[string]Identity
 	// IdentityOrder are the names of Posters in config.yaml's order, which a PR's reviewers are listed in; names it
@@ -425,6 +425,9 @@ type Engine struct {
 	// grants are the grants the gateway was given for the runs that are running, by run ID, to send again when it
 	// answers that it holds none, as after it started again.
 	grants map[int64]factory.RunGrant
+	// authorizations are the Authorization headers for git the gateway answered the grants of the runs that are running
+	// with, by run ID.
+	authorizations map[int64]string
 	// unended are the runs whose grant the gateway did not answer ended, to end again on each pass until it does.
 	unended map[int64]bool
 	// endAllOwed says that ending every grant at Recover failed, so it is sent again before any grant is given.
@@ -1606,7 +1609,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	req := runner.TurnRequest{
 		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
 		Session: session, AllowedTools: allowedTools(station, r.serverTools(runID)), MCPURL: r.mcpURL(token), TimeLimit: limit,
-		Authorization: r.remote().RunAuthorization(runID),
+		Authorization: r.runAuthorization(runID),
 	}
 	var total factory.Usage
 	var fallback string
@@ -1724,22 +1727,35 @@ func (r *Engine) giveGrant(ctx context.Context, grant factory.RunGrant) error {
 	if err := r.endAllIfOwed(ctx); err != nil {
 		return fmt.Errorf("end every grant of the earlier process first: %w", err)
 	}
-	if err := r.remote().GrantRun(ctx, grant); err != nil {
+	authorization, err := r.remote().GrantRun(ctx, grant)
+	if err != nil {
+		// The gateway may have stored the grant though its answer did not come back.
+		r.noteUnended(grant.RunID)
 		return err
 	}
-	r.holdGrant(grant)
+	r.holdGrant(grant, authorization)
 	return nil
 }
 
-// holdGrant keeps grant, given to the gateway, until endGrant, so regrant can send it again.
-func (r *Engine) holdGrant(grant factory.RunGrant) {
+// holdGrant keeps grant, given to the gateway, and the run's authorization it answered until endGrant, so regrant can
+// send it again.
+func (r *Engine) holdGrant(grant factory.RunGrant, authorization string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.grants == nil {
 		r.grants = map[int64]factory.RunGrant{}
+		r.authorizations = map[int64]string{}
 	}
 	r.grants[grant.RunID] = grant
+	r.authorizations[grant.RunID] = authorization
 	delete(r.unended, grant.RunID)
+}
+
+// runAuthorization is the Authorization header for git that run runID's live grant answered, "" for a run with none.
+func (r *Engine) runAuthorization(runID int64) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.authorizations[runID]
 }
 
 // endGrant ends run runID's grant at the gateway. A failure is logged and the end is sent again by endUnended.
@@ -1747,6 +1763,7 @@ func (r *Engine) endGrant(ctx context.Context, runID int64, log *slog.Logger) {
 	defer r.lockGrant(runID)()
 	r.mu.Lock()
 	delete(r.grants, runID)
+	delete(r.authorizations, runID)
 	r.mu.Unlock()
 	if err := r.remote().EndRun(ctx, runID); err != nil {
 		log.Error("end the run's grant at the gateway", "err", err)
@@ -1835,7 +1852,16 @@ func (r *Engine) renewGrant(ctx context.Context, runID int64) error {
 	if !ok {
 		return errNotRunning
 	}
-	return r.remote().RenewRun(ctx, grant)
+	authorization, err := r.remote().RenewRun(ctx, grant)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, held := r.grants[runID]; held {
+		r.authorizations[runID] = authorization
+	}
+	return nil
 }
 
 type grantLock struct {
@@ -1884,7 +1910,7 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 	storeCtx := context.WithoutCancel(ctx)
 	req := runner.FolderRequest{
 		Repo: w.Repo, Ref: w.Ref(), RunID: runID, Branch: branch, BranchMade: branchMade,
-		Authorization: r.remote().RunAuthorization(runID),
+		Authorization: r.runAuthorization(runID),
 	}
 	prepared, err := r.prepare(runCtx, req)
 	if errors.Is(err, ErrOutcomeUnknown) {
