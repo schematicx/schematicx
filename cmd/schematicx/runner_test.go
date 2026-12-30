@@ -186,7 +186,11 @@ func TestRunnerStart_RefusesASecondRunnerOnTheSameFolder(t *testing.T) {
 	announced := make(chan struct{}, 1)
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/announce") {
-			announced <- struct{}{}
+			// An announcement sent again, as the client does after a slow answer, must not hold up the server's close.
+			select {
+			case announced <- struct{}{}:
+			default:
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
