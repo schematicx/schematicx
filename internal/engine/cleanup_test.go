@@ -397,3 +397,61 @@ func TestHeldPlaces_CountsARunsFolderRemovalsUntilTheyAreAnswered(t *testing.T) 
 		t.Errorf("places held = %d while a removal was held, %d after; want some, then 0", whileHeld, after)
 	}
 }
+
+func TestHeldPlaces_CountsARunEndingWhileItIsAskedAsHoldingAPlaceOrHavingRemovalsGoing(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run is held as its agent ends, and a runner that holds the answers to the removals of its folders
+	f := newFixture(t, "")
+	removals, releaseRemovals := releaser(t)
+	gate := newGatedActions(f.engine)
+	gate.hold = func(req runner.ActionRequest) <-chan struct{} {
+		if req.Kind == runner.ActionRelease || req.Kind == runner.ActionReleaseTmp {
+			return removals
+		}
+		return nil
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	fakeClaude(t, f.engine, "")
+	ending := make(chan struct{}, 1)
+	goOn, letItGoOn := releaser(t)
+	f.engine.BeforeCallsWait(func() {
+		offer(ending, struct{}{})
+		<-goOn
+	})
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	receive(t, ending, "the agent's end")
+
+	// When the run goes on to end while HeldPlaces is between reading the clean-ups going and the places held
+	f.engine.AfterHeldCleanupsRead(func() {
+		letItGoOn()
+		freed := make(chan struct{})
+		go func() {
+			for f.engine.Working() != 0 {
+				time.Sleep(time.Millisecond)
+			}
+			close(freed)
+		}()
+		// The run cannot free its place while HeldPlaces counts, so this waits its whole bound when HeldPlaces is right.
+		select {
+		case <-freed:
+		case <-time.After(time.Second):
+		}
+	})
+	held, err := f.engine.HeldPlaces(t.Context(), runner.DefaultHolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.engine.AfterHeldCleanupsRead(nil)
+	releaseRemovals()
+	if err := receive(t, ran, "end of RunOnce"); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run's place or its removals count as held
+	if held == 0 {
+		t.Errorf("places held = 0 while the run handed its place to the removals of its folders; want some")
+	}
+}

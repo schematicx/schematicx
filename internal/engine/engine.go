@@ -397,6 +397,8 @@ type Engine struct {
 	cleanups cleanupBoard
 	// afterRunsOn, when set, is called in TakeJob between reading the holder's runs and looking for their jobs.
 	afterRunsOn func()
+	// afterHeldCleanupsRead, when set, is called in HeldPlaces between reading the clean-ups going and the places held.
+	afterHeldCleanupsRead func()
 	// afterActionAsked, when set, is called in act with the work item's ref before it waits for the ref's queue.
 	afterActionAsked func(ref string)
 	// beforeCallsWait, when set, is called in agentEnded once the agent counts as ended, before it waits for its calls.

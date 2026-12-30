@@ -54,6 +54,11 @@ func (r *Engine) AfterRunsOn(f func()) {
 	r.afterRunsOn = f
 }
 
+// AfterHeldCleanupsRead has HeldPlaces call f between reading the clean-ups going and the places runs hold.
+func (r *Engine) AfterHeldCleanupsRead(f func()) {
+	r.afterHeldCleanupsRead = f
+}
+
 // WaitForCleanups waits until every clean-up the engine sent has been tried.
 func (r *Engine) WaitForCleanups() {
 	r.cleanups.wait()

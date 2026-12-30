@@ -57,9 +57,14 @@ func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcemen
 // going there, so that a draining runner does not stop before the folders of its last runs are cleaned up; 0 for a
 // holder that never announced itself.
 func (r *Engine) HeldPlaces(_ context.Context, holder string) (int, error) {
-	refs := r.cleanups.goingRefs()
+	// r.mu is held through the clean-ups' read: a run's end marks its clean-ups going before it frees its place under
+	// r.mu, so the count sees one or the other, never neither.
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	refs := r.cleanups.goingRefs()
+	if r.afterHeldCleanupsRead != nil {
+		r.afterHeldCleanupsRead()
+	}
 	p := r.runners[holder]
 	if p == nil {
 		return 0, nil
