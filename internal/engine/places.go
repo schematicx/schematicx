@@ -328,3 +328,39 @@ func (r *Engine) runsOn(holder string) []int64 {
 	}
 	return ids
 }
+
+// holdReattachedPlace gives run runID of the work item ref, which Recover went on with, a place on the runner holder,
+// which holds its job, and returns the function that frees it. The runner need not have announced itself: the place
+// sends the run's later turns and ref's actions to it, and counts as working, but takes none of its announced places.
+func (r *Engine) holdReattachedPlace(runID int64, ref, holder string) (release func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.working++
+	if r.refHolders == nil {
+		r.refHolders = map[string]string{}
+	}
+	r.refHolders[ref] = holder
+	if r.placesHeld == nil {
+		r.placesHeld = map[int64]*heldPlace{}
+	}
+	place := &heldPlace{holder: holder}
+	r.placesHeld[runID] = place
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.working--
+		if r.placesHeld[runID] == place {
+			delete(r.placesHeld, runID)
+		}
+	}
+}
+
+// forgetRefHolder stops sending the work item ref's actions to holder, a runner that did not come back, so they go
+// to whichever runner is announced.
+func (r *Engine) forgetRefHolder(ref, holder string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refHolders[ref] == holder {
+		delete(r.refHolders, ref)
+	}
+}

@@ -203,3 +203,17 @@ type RepliedRun struct {
 	Usage   Usage
 	Spawn   *QueuedSpawn
 }
+
+// RunResume is what a running run's turns keep, stored so a restarted engine can go on with them: the end of its time
+// limit, zero while it waits outside it, whether its agent was reminded to call finish, the prompt of the fresh session
+// it falls back to, the branch its gateway grant names, the SHA-256 hex of its MCP token, its stored session and the
+// tokens it used so far.
+type RunResume struct {
+	Deadline     time.Time
+	Reminded     bool
+	Fallback     string
+	Branch       string
+	MCPTokenHash string
+	Session      string
+	Usage        Usage
+}

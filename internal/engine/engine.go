@@ -220,8 +220,19 @@ type Store interface {
 	UntakeJob(ctx context.Context, id int64, holder string) error
 	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
 	EndJob(ctx context.Context, id int64) error
-	// EndUnendedJobs marks every job that has not ended as ended, taken or not, turn or action.
-	EndUnendedJobs(ctx context.Context) error
+	// EndUnresumableJobs marks every job that has not ended as ended, but the turn jobs a runner took of running runs;
+	// ResumableJobs returns those, oldest first.
+	EndUnresumableJobs(ctx context.Context) error
+	ResumableJobs(ctx context.Context) ([]factory.ResumableJob, error)
+	// SetRunDeadline stores deadline as the end of run runID's time limit, the zero time for none; SetRunReminded stores
+	// that its agent was reminded to call finish; SetRunFallback stores the prompt of the fresh session it falls back
+	// to, "" for none; SetRunGrantBranch stores the branch its gateway grant names. RunResume returns what they stored,
+	// with the run's MCP token hash, session and tokens.
+	SetRunDeadline(ctx context.Context, runID int64, deadline time.Time) error
+	SetRunReminded(ctx context.Context, runID int64) error
+	SetRunFallback(ctx context.Context, runID int64, prompt string) error
+	SetRunGrantBranch(ctx context.Context, runID int64, branch string) error
+	RunResume(ctx context.Context, runID int64) (factory.RunResume, error)
 	// CreateActionJob stores an untaken action of run runID on the work item ref, request being the action's request
 	// as JSON, answered by deadline at the latest.
 	CreateActionJob(ctx context.Context, runID int64, ref string, request []byte, deadline, at time.Time) (int64, error)
@@ -333,6 +344,9 @@ type Engine struct {
 	Listen string
 	// JobLease is how long a runner holds a job it took or extended; zero means DefaultJobLease.
 	JobLease time.Duration
+	// RunnerReturnWait is how long Recover waits for the runner of a run it goes on with to extend or report on the
+	// run's job; zero means DefaultRunnerReturnWait.
+	RunnerReturnWait time.Duration
 	// ActionLimit is how long a runner has to answer any action; zero means DefaultActionLimit, or DefaultTimeLimit for
 	// the actions that may run a repo's hooks or a clone.
 	ActionLimit time.Duration
@@ -401,6 +415,8 @@ type Engine struct {
 	jobs     jobBoard
 	actions  actionBoard
 	cleanups cleanupBoard
+	// reattached are the runs Recover went on with, going until they end.
+	reattached sync.WaitGroup
 	// afterRunsOn, when set, is called in TakeJob between reading the holder's runs and looking for their jobs.
 	afterRunsOn func()
 	// afterHeldCleanupsRead, when set, is called in HeldPlaces between reading the clean-ups going and the places held.
@@ -550,6 +566,7 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 		left, err := r.startWaiting(ctx, &runs, failed)
 		if err != nil || failedErr() != nil || (!left && idle && r.startedCount() == started && r.workingCount() == 0) {
 			runs.Wait()
+			r.reattached.Wait()
 			r.cleanups.wait()
 			r.measures.Wait()
 			return errors.Join(err, failedErr())
@@ -947,56 +964,80 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 	return changed, nil
 }
 
-// Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
-// It ends every grant the gateway holds, then every run left running by an earlier process as failed with RestartReason
-// and a failed entry saying it, and stores the removal of those runs' worktrees and a prune of each clone's worktree
-// list as clean-ups. It also stores the removal of everything under <home>/tmp, whether or not any run was left
-// running: no turn runs yet, and no waiting run keeps anything there. Waiting runs, and their worktrees, are left as
-// they are: no process of theirs was lost, and a reply resumes them from the stored session with a new TMPDIR. It then
-// sends the due clean-ups, those left from before the restart too, without waiting for them: with no runner announced
-// yet, they go once one is. Call it before Run or RunOnce: a run they started would be failed too. Its error is only a
-// failing store.
+// Recover goes on with each run left running by an earlier process whose turn's job a runner took and has not ended:
+// the run keeps its grant at the gateway, which is renewed, and its MCP token, and waits up to RunnerReturnWait for
+// that runner to extend or report on the job, after which it goes on as it would have without the restart, or fails
+// with RunnerLostReason. Recover ends every other job left by an earlier process, taken or not, so no runner takes one
+// and no report is stored on one, and every other grant the gateway holds. It ends every other run left running as
+// failed with RestartReason and a failed entry saying it, and stores the removal of those runs' worktrees and a prune
+// of each clone's worktree list as clean-ups. It also stores the removal of everything under <home>/tmp when it goes
+// on with no run, whether or not any run was left running, and else the removal of each failed run's temporary folder.
+// Waiting runs, and their worktrees, are left as they are: no process of theirs was lost, and a reply resumes them
+// from the stored session with a new TMPDIR. It then sends the due clean-ups, those left from before the restart too,
+// without waiting for them: with no runner announced yet, they go once one is. Call it before Run or RunOnce, with the
+// context the runs it goes on with run under: a run they started would be failed too. Its error is only a failing
+// store.
 func (r *Engine) Recover(ctx context.Context) error {
-	if err := r.Store.EndUnendedJobs(ctx); err != nil {
+	if err := r.Store.EndUnresumableJobs(ctx); err != nil {
+		return fmt.Errorf("recover jobs: %w", err)
+	}
+	resumable, err := r.Store.ResumableJobs(ctx)
+	if err != nil {
 		return fmt.Errorf("recover jobs: %w", err)
 	}
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("recover running runs: %w", err)
 	}
-	// No run of an earlier process goes on, so every grant the gateway kept is ended, also one whose end it could not keep.
-	if err := r.remote().EndAllRuns(ctx); err != nil {
+	live := map[int64]factory.ResumableJob{}
+	for _, job := range resumable {
+		if older, ok := live[job.RunID]; ok {
+			if err := r.Store.EndJob(ctx, older.ID); err != nil {
+				return fmt.Errorf("recover jobs: %w", err)
+			}
+		}
+		live[job.RunID] = job
+	}
+	// No other run of an earlier process goes on, so every other grant the gateway kept is ended, also one whose end it
+	// could not keep.
+	if err := r.remote().EndAllRuns(ctx, slices.Sorted(maps.Keys(live))); err != nil {
 		r.Logger.Error("end every run's grant at the gateway", "err", err)
 		r.mu.Lock()
 		r.endAllOwed = true
 		r.mu.Unlock()
 	}
+	var failing []factory.RunningRun
+	wentOn := false
 	for _, rr := range running {
-		ref := factory.Ref(rr.Letter, rr.Number)
-		if rr.ParentRunID != 0 {
-			if err := r.cleanUp(ctx, factory.Cleanup{
-				Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, SpawnRunID: rr.ID,
-			}); err != nil {
-				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
-			}
-			// Nothing subscribes before the engine starts, so the ended run's agent need not be named.
-			if err := r.endSpawned(ctx, rr.ID, ref, nil, RestartReason, nil); err != nil {
-				return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
-			}
+		job, ok := live[rr.ID]
+		if !ok {
+			failing = append(failing, rr)
 			continue
 		}
-		if err := r.cleanUp(ctx, factory.Cleanup{
-			Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, ClaimBranch: true,
-		}); err != nil {
-			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		went, err := r.reattach(ctx, rr, job)
+		if err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, factory.Ref(rr.Letter, rr.Number), err)
 		}
-		w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
-		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
-			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		if went {
+			wentOn = true
+			continue
+		}
+		if err := r.Store.EndJob(ctx, job.ID); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, factory.Ref(rr.Letter, rr.Number), err)
+		}
+		r.endGrant(ctx, rr.ID, r.Logger)
+		failing = append(failing, rr)
+	}
+	for _, rr := range failing {
+		if err := r.failRecovered(ctx, rr, wentOn); err != nil {
+			return err
 		}
 	}
-	if err := r.cleanUp(ctx, factory.Cleanup{Kind: factory.CleanupRemoveLeftovers}); err != nil {
-		return fmt.Errorf("recover temporary folders: %w", err)
+	// The removal of every temporary folder would end the processes of the runs that go on.
+	if !wentOn {
+		if err := r.cleanUp(ctx, factory.Cleanup{Kind: factory.CleanupRemoveLeftovers}); err != nil {
+			return fmt.Errorf("recover temporary folders: %w", err)
+		}
 	}
 	if len(running) > 0 {
 		if err := r.cleanUp(ctx, factory.Cleanup{Kind: factory.CleanupPrune}); err != nil {
@@ -1005,6 +1046,37 @@ func (r *Engine) Recover(ctx context.Context) error {
 	}
 	if err := r.sendDueCleanups(ctx); err != nil {
 		return fmt.Errorf("recover clean-ups: %w", err)
+	}
+	return nil
+}
+
+// failRecovered stores the removal of the worktree of rr, a run left running by an earlier process, and, when
+// releaseTmp, of its temporary folder as clean-ups, and ends it failed with RestartReason.
+func (r *Engine) failRecovered(ctx context.Context, rr factory.RunningRun, releaseTmp bool) error {
+	ref := factory.Ref(rr.Letter, rr.Number)
+	remove := factory.Cleanup{Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, ClaimBranch: true}
+	if rr.ParentRunID != 0 {
+		remove.ClaimBranch, remove.SpawnRunID = false, rr.ID
+	}
+	cleanups := []factory.Cleanup{remove}
+	if releaseTmp {
+		cleanups = append(cleanups, factory.Cleanup{Kind: factory.CleanupReleaseTmp, WorkItem: ref, RunID: rr.ID})
+	}
+	for _, c := range cleanups {
+		if err := r.cleanUp(ctx, c); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
+	}
+	if rr.ParentRunID != 0 {
+		// Nothing subscribes before the engine starts, so the ended run's agent need not be named.
+		if err := r.endSpawned(ctx, rr.ID, ref, nil, RestartReason, nil); err != nil {
+			return fmt.Errorf("recover spawned run %d of %s: %w", rr.ID, ref, err)
+		}
+		return nil
+	}
+	w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
+	if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
+		return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
 	}
 	return nil
 }
@@ -1172,39 +1244,52 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 	var endErr error
 	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
 	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
-	var reason string
-	var finish *factory.Finish
-	if !found {
-		reason = fmt.Sprintf("Station %s of factory %s is not in the definition.", stationName, w.Factory)
-	} else {
-		var err error
-		reason, finish, err = r.runAgent(ctx, runID, w, start, fac, station, configured, box, log)
-		if box.hasAsked() {
-			// The run waits for the person's reply; returning frees its working slot.
-			return err
+	if found {
+		reason, finish, err := r.runAgent(ctx, runID, w, start, fac, station, configured, box, log)
+		var runErr error
+		failedWith, endErr, runErr = r.settleRun(ctx, runID, w, spawnAgent(start.spawn), box, reason, finish, err, end)
+		return runErr
+	}
+	reason := fmt.Sprintf("Station %s of factory %s is not in the definition.", stationName, w.Factory)
+	if endErr = end(context.WithoutCancel(ctx), reason, nil); endErr != nil {
+		return endErr
+	}
+	failedWith = reason
+	return nil
+}
+
+// settleRun ends run runID of w, whose agent ended with reason, finish and err as runAgent returns them, through end,
+// or leaves it to wait: for the person's reply when its agent asked, for a sign-in when box holds it for one, or for
+// the restart when ctx ended. It returns the reason the run was stored failed with, "" when it was not, the store's
+// error when the run's end could not be stored, and the error the run's goroutine returns.
+func (r *Engine) settleRun(ctx context.Context, runID int64, w factory.WorkItem, agent *AgentRef, box *finishBox,
+	reason string, finish *factory.Finish, err error, end func(context.Context, string, *factory.Finish) error,
+) (failedWith string, endErr, runErr error) {
+	if box.hasAsked() {
+		// The run waits for the person's reply; returning frees its working slot.
+		return "", nil, err
+	}
+	if server, resume := box.signInHold(); server != "" && err == nil {
+		endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, agent, server, resume)
+		return "", endErr, endErr
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", nil, err
 		}
-		if server, resume := box.signInHold(); server != "" && err == nil {
-			endErr = r.holdForSignIn(context.WithoutCancel(ctx), runID, w, spawnAgent(start.spawn), server, resume)
-			return endErr
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return err
-			}
-			endErr = endFailed("Could not store the run's output: " + err.Error())
-			return errors.Join(err, endErr)
-		}
-		if reason != "" && ctx.Err() != nil {
-			return ctx.Err()
-		}
+		endErr = end(context.WithoutCancel(ctx), "Could not store the run's output: "+err.Error(), nil)
+		return "", endErr, errors.Join(err, endErr)
+	}
+	if reason != "" && ctx.Err() != nil {
+		return "", nil, ctx.Err()
 	}
 	if endErr = end(context.WithoutCancel(ctx), reason, finish); endErr != nil {
-		return endErr
+		return "", endErr, endErr
 	}
 	if finish == nil {
 		failedWith = reason
 	}
-	return nil
+	return failedWith, nil, nil
 }
 
 // end stores the run of w as done with a done entry holding finish's summary when reason is empty, moving w to
@@ -1446,6 +1531,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	runDeadline, _ := runCtx.Deadline()
 	r.stoppable(runID, stopRun, runDeadline)
 	defer r.agentEnded(runID)
+	if err := r.Store.SetRunDeadline(storeCtx, runID, runDeadline); err != nil {
+		return "", nil, err
+	}
 	// A recovered run's clean-up may record the branch as made (claimBranch) before it removes the worktree.
 	if err := r.cleanups.waitRef(runCtx, ref); err != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
@@ -1472,6 +1560,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	grant, err := r.runGrant(storeCtx, runID, w, branch, station, limit)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := r.Store.SetRunGrantBranch(storeCtx, runID, branch); err != nil {
 		return "", nil, err
 	}
 	if err := r.giveGrant(runCtx, grant); err != nil {
@@ -1530,34 +1621,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
-	defer func() {
-		r.agentEnded(runID)
-		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
-		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
-		keepsWork := false
-		if start.spawn != nil && writesCode(station) {
-			// Asked under ctx, so a shutdown, after which no runner takes it, never waits for its answer: a failure keeps
-			// the work.
-			answer, err := r.act(ctx, ref, runID, runner.ActionRequest{
-				Kind: runner.ActionHasChanges, Ref: ref, SpawnRunID: spawnRunID,
-			})
-			keepsWork = answer.Bool || failed(answer, err) != nil
-		}
-		// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
-		heldInPlace := box.signInServer() != ""
-		// Not asked through act, so a removal that fails is tried again later and never holds the run's end up.
-		for _, c := range []factory.Cleanup{
-			{
-				Kind: factory.CleanupRelease, WorkItem: ref, Repo: w.Repo, RunID: runID, SpawnRunID: spawnRunID,
-				KeepWork: box.hasAsked() || keepsWork || heldInPlace,
-			},
-			{Kind: factory.CleanupReleaseTmp, WorkItem: ref, RunID: runID},
-		} {
-			if err := r.cleanUpNow(ctx, storeCtx, c); err != nil {
-				log.Error("store a clean-up of the run's folders", "kind", c.Kind, "err", err)
-			}
-		}
-	}()
+	defer r.releaseFolders(ctx, runID, w, station, spawnRunID, box, log)
 	answer, err := r.act(runCtx, ref, runID, runner.ActionRequest{Kind: runner.ActionPrepareTmp, Ref: ref, RunID: runID})
 	if err := failed(answer, err); err != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
@@ -1611,84 +1675,183 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		Session: session, AllowedTools: allowedTools(station, r.serverTools(runID)), MCPURL: r.mcpURL(token), TimeLimit: limit,
 		Authorization: r.runAuthorization(runID),
 	}
-	var total factory.Usage
-	var fallback string
-	if start.resume != nil {
-		total, fallback = start.resume.usage, start.resume.fallback
+	turns := &agentTurns{
+		t: t, req: req, prompt: prompt, session: session, station: station, spawnRunID: spawnRunID, box: box, log: log,
 	}
-	for reminded := false; ; {
-		end, err := r.runTurn(ctx, procCtx, t, req, &total)
+	if start.resume != nil {
+		turns.total, turns.fallback = start.resume.usage, start.resume.fallback
+		if turns.fallback != "" {
+			if err := r.Store.SetRunFallback(storeCtx, runID, turns.fallback); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	return r.runTurns(ctx, runCtx, procCtx, turns, nil)
+}
+
+// agentTurns is what the turns of one run carry from one to the next: the next turn's request, the prompt the run's
+// session started with, its session, the prompt of the fresh session it falls back to while that is not "", whether
+// its agent was reminded to call finish and the tokens it used so far.
+type agentTurns struct {
+	t          turn
+	req        runner.TurnRequest
+	prompt     string
+	session    string
+	fallback   string
+	reminded   bool
+	total      factory.Usage
+	station    factory.Station
+	spawnRunID int64
+	box        *finishBox
+	log        *slog.Logger
+}
+
+// runTurns runs a's turns under procCtx, within the run's runCtx, until one ends the run, and returns as runAgent
+// does. When job is not nil, the first turn is that job, which a runner already took, else a new turn of a.req.
+func (r *Engine) runTurns(ctx, runCtx, procCtx context.Context, a *agentTurns, job *jobWait) (string, *factory.Finish,
+	error,
+) {
+	storeCtx := context.WithoutCancel(ctx)
+	for {
+		var end runner.TurnEnd
+		var err error
+		if job != nil {
+			end, err = r.awaitTurn(storeCtx, procCtx, a.t, job, &a.total)
+			job = nil
+		} else {
+			end, err = r.runTurn(ctx, procCtx, a.t, a.req, &a.total)
+		}
 		if err != nil {
 			return "", nil, err
 		}
-		if end.StartFailure != "" {
-			if errors.Is(context.Cause(runCtx), errTimeLimit) {
-				return "stopped at the time limit of " + formatLimit(limit), nil, nil
+		reason, finish, again, err := r.afterTurn(storeCtx, runCtx, a, end)
+		if !again || err != nil {
+			return reason, finish, err
+		}
+	}
+}
+
+// afterTurn decides what follows the turn of a that ended with end: the run's end, why it failed or what its agent
+// handed in through finish, or with again a next turn, which it sets up in a.req: a fresh session when claude could
+// not resume a's, or one reminder to call finish. Its error is only a failing store.
+func (r *Engine) afterTurn(storeCtx, runCtx context.Context, a *agentTurns, end runner.TurnEnd) (
+	reason string, finish *factory.Finish, again bool, err error,
+) {
+	runID, ref, provider, limit := a.t.runID, a.t.ref, a.req.Provider, a.req.TimeLimit
+	if end.StartFailure != "" {
+		if errors.Is(context.Cause(runCtx), errTimeLimit) {
+			return "stopped at the time limit of " + formatLimit(limit), nil, false, nil
+		}
+		return orStopped(runCtx, end.StartFailure), nil, false, nil
+	}
+	if a.box.hasAsked() || a.box.signInServer() != "" {
+		return "", nil, false, nil
+	}
+	if reason := a.box.failed(); reason != "" {
+		return reason, nil, false, nil
+	}
+	if finish, ok := a.box.result(); ok {
+		return "", &finish, false, nil
+	}
+	if why, ok := stopReason(runCtx); ok {
+		return why, nil, false, nil
+	}
+	if a.fallback != "" && end.ResumeRefused && !errors.Is(context.Cause(runCtx), errTimeLimit) {
+		a.log.Warn("could not resume the station's last session; starting a fresh one", "session", a.session,
+			"reason", end.RefusalReason)
+		at := r.now()
+		event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
+		if err != nil {
+			return "", nil, false, fmt.Errorf("fall back from session %s: %w", a.session, err)
+		}
+		if err := r.addRunEntry(storeCtx, runID, ref, event, a.t.agent); err != nil {
+			return "", nil, false, err
+		}
+		if err := r.Store.SetRunFallback(storeCtx, runID, ""); err != nil {
+			return "", nil, false, err
+		}
+		a.prompt, a.session, a.fallback = a.fallback, "", ""
+		a.t.session.stored = false
+		a.req.Prompt, a.req.Session = a.prompt, ""
+		return "", nil, true, nil
+	}
+	if a.fallback != "" {
+		if err := r.Store.SetRunFallback(storeCtx, runID, ""); err != nil {
+			return "", nil, false, err
+		}
+		a.fallback = ""
+	}
+	switch {
+	case errors.Is(context.Cause(runCtx), errTimeLimit):
+		return "stopped at the time limit of " + formatLimit(limit), nil, false, nil
+	case end.ResultError != "":
+		return end.ResultError, nil, false, nil
+	case end.ExitFailed:
+		return end.ExitReason, nil, false, nil
+	case !end.SawResult:
+		return provider + " exited without a result", nil, false, nil
+	}
+	last := strings.TrimSpace(end.LastMessage)
+	if strings.HasPrefix(last, "I stopped:") {
+		return last, nil, false, nil
+	}
+	if named := end.Session; named != "" {
+		a.session = named
+	}
+	if a.reminded || (a.session == "" && provider != factory.ProviderCodex) {
+		return "the agent ended its turn without calling finish", nil, false, nil
+	}
+	switch {
+	case provider == factory.ProviderCodex && a.session == "":
+		// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
+		a.req.Prompt, a.req.Session = a.prompt+"\n\n"+finishReminder, ""
+		if a.station.IsReviewStation() {
+			if err := r.storeCheckoutHead(storeCtx, runID, ref, a.spawnRunID, a.log); err != nil {
+				return "", nil, false, err
 			}
-			return orStopped(runCtx, end.StartFailure), nil, nil
 		}
-		if box.hasAsked() || box.signInServer() != "" {
-			return "", nil, nil
+	default:
+		a.req.Prompt, a.req.Session = finishReminder, a.session
+	}
+	if err := r.Store.SetRunReminded(storeCtx, runID); err != nil {
+		return "", nil, false, err
+	}
+	a.reminded = true
+	return "", nil, true, nil
+}
+
+// releaseFolders ends run runID's agent and stores the release of its worktree and temporary folder as clean-ups sent at
+// once, keeping the agent's work in the worktree where a later turn goes on with it. spawnRunID is the run's id when it
+// is spawned, else 0.
+func (r *Engine) releaseFolders(ctx context.Context, runID int64, w factory.WorkItem, station factory.Station,
+	spawnRunID int64, box *finishBox, log *slog.Logger,
+) {
+	r.agentEnded(runID)
+	ref := w.Ref()
+	// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
+	// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
+	keepsWork := false
+	if spawnRunID != 0 && writesCode(station) {
+		// Asked under ctx, so a shutdown, after which no runner takes it, never waits for its answer: a failure keeps
+		// the work.
+		answer, err := r.act(ctx, ref, runID, runner.ActionRequest{
+			Kind: runner.ActionHasChanges, Ref: ref, SpawnRunID: spawnRunID,
+		})
+		keepsWork = answer.Bool || failed(answer, err) != nil
+	}
+	// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
+	heldInPlace := box.signInServer() != ""
+	// Not asked through act, so a removal that fails is tried again later and never holds the run's end up.
+	for _, c := range []factory.Cleanup{
+		{
+			Kind: factory.CleanupRelease, WorkItem: ref, Repo: w.Repo, RunID: runID, SpawnRunID: spawnRunID,
+			KeepWork: box.hasAsked() || keepsWork || heldInPlace,
+		},
+		{Kind: factory.CleanupReleaseTmp, WorkItem: ref, RunID: runID},
+	} {
+		if err := r.cleanUpNow(ctx, context.WithoutCancel(ctx), c); err != nil {
+			log.Error("store a clean-up of the run's folders", "kind", c.Kind, "err", err)
 		}
-		if reason := box.failed(); reason != "" {
-			return reason, nil, nil
-		}
-		if finish, ok := box.result(); ok {
-			return "", &finish, nil
-		}
-		if why, ok := stopReason(runCtx); ok {
-			return why, nil, nil
-		}
-		if fallback != "" && end.ResumeRefused && !errors.Is(context.Cause(runCtx), errTimeLimit) {
-			log.Warn("could not resume the station's last session; starting a fresh one", "session", session,
-				"reason", end.RefusalReason)
-			at := r.now()
-			event, err := factory.NewEntry(factory.KindEvent, factory.EventData{Event: factory.EventSessionNotResumed, At: formatTime(at)}, at)
-			if err != nil {
-				return "", nil, fmt.Errorf("fall back from session %s: %w", session, err)
-			}
-			if err := r.addRunEntry(storeCtx, runID, ref, event, t.agent); err != nil {
-				return "", nil, err
-			}
-			prompt, session, fallback = fallback, "", ""
-			t.session.stored = false
-			req.Prompt, req.Session = prompt, ""
-			continue
-		}
-		fallback = ""
-		switch {
-		case errors.Is(context.Cause(runCtx), errTimeLimit):
-			return "stopped at the time limit of " + formatLimit(limit), nil, nil
-		case end.ResultError != "":
-			return end.ResultError, nil, nil
-		case end.ExitFailed:
-			return end.ExitReason, nil, nil
-		case !end.SawResult:
-			return provider + " exited without a result", nil, nil
-		}
-		last := strings.TrimSpace(end.LastMessage)
-		if strings.HasPrefix(last, "I stopped:") {
-			return last, nil, nil
-		}
-		if named := end.Session; named != "" {
-			session = named
-		}
-		if reminded || (session == "" && provider != factory.ProviderCodex) {
-			return "the agent ended its turn without calling finish", nil, nil
-		}
-		switch {
-		case provider == factory.ProviderCodex && session == "":
-			// A fresh thread holds none of the turn's work, so it gets the turn's prompt before the reminder.
-			req.Prompt, req.Session = prompt+"\n\n"+finishReminder, ""
-			if station.IsReviewStation() {
-				if err := r.storeCheckoutHead(storeCtx, runID, ref, spawnRunID, log); err != nil {
-					return "", nil, err
-				}
-			}
-		default:
-			req.Prompt, req.Session = finishReminder, session
-		}
-		reminded = true
 	}
 }
 
@@ -1811,13 +1974,17 @@ func (r *Engine) endAllStillOwed() bool {
 	return r.endAllOwed
 }
 
-// endAllIfOwed ends every grant at the gateway again when ending them at Recover failed. Hold granting around it: once
-// a grant of this process is given, ending every grant would end that one too, so none is given while it is owed.
+// endAllIfOwed ends every grant at the gateway again, but those of the runs Recover went on with, when ending them at
+// Recover failed. Hold granting around it: once a grant of this process is given, ending every grant would end that one
+// too, so none is given while it is owed.
 func (r *Engine) endAllIfOwed(ctx context.Context) error {
 	if !r.endAllStillOwed() {
 		return nil
 	}
-	if err := r.remote().EndAllRuns(ctx); err != nil {
+	r.mu.Lock()
+	keep := slices.Sorted(maps.Keys(r.grants))
+	r.mu.Unlock()
+	if err := r.remote().EndAllRuns(ctx, keep); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -1959,6 +2126,10 @@ func (r *Engine) afterCloneWait(stopCtx context.Context, runID int64, w factory.
 	}
 	deadline := time.Now().Add(left)
 	r.setRunDeadline(runID, deadline)
+	if err := r.Store.SetRunDeadline(context.WithoutCancel(stopCtx), runID, deadline); err != nil {
+		// Only a restart reads it; the run then keeps the deadline stored before, which is earlier, as a restart's limit.
+		r.Logger.Error("store the run's moved deadline", "run", runID, "err", err)
+	}
 	moved, cancel := context.WithDeadlineCause(stopCtx, deadline, errTimeLimit)
 	if grant == nil {
 		return moved, cancel, nil
@@ -2079,12 +2250,18 @@ type sessionStore struct {
 func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
 ) (runner.TurnEnd, error) {
 	storeCtx := context.WithoutCancel(ctx)
-	turnCtx, stopTurn := context.WithCancelCause(procCtx)
-	defer stopTurn(nil)
 	job, err := r.addJob(storeCtx, t, req)
 	if err != nil {
 		return runner.TurnEnd{}, err
 	}
+	return r.awaitTurn(storeCtx, procCtx, t, job, total)
+}
+
+// awaitTurn waits under procCtx for the last report of job, t's turn, and goes on as runTurn does.
+func (r *Engine) awaitTurn(storeCtx, procCtx context.Context, t turn, job *jobWait, total *factory.Usage,
+) (runner.TurnEnd, error) {
+	turnCtx, stopTurn := context.WithCancelCause(procCtx)
+	defer stopTurn(nil)
 	defer r.jobs.remove(job.id)
 	got, failure, err := r.waitForJob(storeCtx, turnCtx, job)
 	if err != nil {

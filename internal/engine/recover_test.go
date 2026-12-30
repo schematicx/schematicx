@@ -755,7 +755,8 @@ func TestRecover_LeavesTheTargetOfAHomeTmpThatIsALink(t *testing.T) {
 func TestRecover_EndsTheJobsLeftTakenAndUntaken(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 with a run left running and two jobs of it left by an earlier process, one taken and one untaken
+	// Given G-1 with a run left running with no MCP token, which a restart cannot go on with, and two jobs of it left by
+	// an earlier process, one taken and one untaken
 	f := newFixture(t, "")
 	startRunningRun(t, f)
 	runID := detail(t, f.store).Run.ID

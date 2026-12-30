@@ -794,6 +794,83 @@ func (s *Store) SetRunProvider(ctx context.Context, runID int64, provider, model
 	return nil
 }
 
+// SetRunDeadline stores deadline as the end of run runID's time limit; the zero time stores none.
+func (s *Store) SetRunDeadline(ctx context.Context, runID int64, deadline time.Time) error {
+	text := ""
+	if !deadline.IsZero() {
+		text = formatLease(deadline)
+	}
+	n, err := New(s.writer).SetRunDeadline(ctx, SetRunDeadlineParams{Deadline: text, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set deadline of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunReminded stores that run runID's agent was reminded to call finish.
+func (s *Store) SetRunReminded(ctx context.Context, runID int64) error {
+	n, err := New(s.writer).SetRunReminded(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set run %d reminded: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunFallback stores prompt as the prompt of the fresh session run runID falls back to; "" stores none.
+func (s *Store) SetRunFallback(ctx context.Context, runID int64, prompt string) error {
+	n, err := New(s.writer).SetRunFallback(ctx, SetRunFallbackParams{FallbackPrompt: prompt, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set fallback of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunGrantBranch stores branch as the branch run runID's gateway grant names.
+func (s *Store) SetRunGrantBranch(ctx context.Context, runID int64, branch string) error {
+	n, err := New(s.writer).SetRunGrantBranch(ctx, SetRunGrantBranchParams{GrantBranch: branch, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set grant branch of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// RunResume returns what run runID's turns stored for a restarted engine to go on with them, or ErrNotFound.
+func (s *Store) RunResume(ctx context.Context, runID int64) (factory.RunResume, error) {
+	row, err := New(s.reader).GetRunResume(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return factory.RunResume{}, fmt.Errorf("read what run %d keeps to resume: %w", runID, err)
+	}
+	resume := factory.RunResume{
+		Reminded: row.Reminded != 0, Fallback: row.FallbackPrompt, Branch: row.GrantBranch, MCPTokenHash: row.McpTokenHash,
+		Session: row.SessionID,
+		Usage: factory.Usage{
+			InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+			CacheCreationTokens: row.CacheCreationTokens,
+		},
+	}
+	if row.Deadline != "" {
+		if resume.Deadline, err = time.Parse(time.RFC3339, row.Deadline); err != nil {
+			return factory.RunResume{}, fmt.Errorf("read the deadline of run %d: %w", runID, err)
+		}
+	}
+	return resume, nil
+}
+
 // ListRunningRuns returns every running run with its work item's reference and repository, oldest first.
 func (s *Store) ListRunningRuns(ctx context.Context) ([]factory.RunningRun, error) {
 	rows, err := New(s.reader).ListRunningRuns(ctx)

@@ -50,3 +50,13 @@ type JobReceipt struct {
 
 // Refused tells that the report came before the one the job waits for.
 func (r JobReceipt) Refused() bool { return r.Expected != 0 }
+
+// ResumableJob is a turn job a runner took and that has not ended, of a run that is running: what a restarted engine
+// waits on to go on with the run. LastReport is the number of its last stored report.
+type ResumableJob struct {
+	ID         int64
+	RunID      int64
+	Holder     string
+	LastReport int64
+	Request    []byte
+}

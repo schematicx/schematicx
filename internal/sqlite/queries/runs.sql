@@ -494,3 +494,19 @@ WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number)
     AND COALESCE((SELECT p.station = sqlc.arg(station) AND p.status = 'failed' FROM runs p
         WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
         ORDER BY p.id DESC LIMIT 1), 0) = 0;
+
+-- name: SetRunDeadline :execrows
+UPDATE runs SET deadline = ? WHERE id = ?;
+
+-- name: SetRunReminded :execrows
+UPDATE runs SET reminded = 1 WHERE id = ?;
+
+-- name: SetRunFallback :execrows
+UPDATE runs SET fallback_prompt = ? WHERE id = ?;
+
+-- name: SetRunGrantBranch :execrows
+UPDATE runs SET grant_branch = ? WHERE id = ?;
+
+-- name: GetRunResume :one
+SELECT deadline, reminded, fallback_prompt, grant_branch, mcp_token_hash, session_id, input_tokens, output_tokens,
+    cache_read_tokens, cache_creation_tokens FROM runs WHERE id = ?;
