@@ -15,7 +15,8 @@ test("Given the pixel-diff states When the list is drawn Then each state links t
   render(<StateIndex />);
 
   // Then each state has a link, and overview-core's opens the overview scene at core's floor
-  for (const name of new Set(named)) expect(screen.getAllByRole("link", { name })).not.toHaveLength(0);
+  const linked = new Set(screen.getAllByRole("link").map((link) => link.textContent));
+  expect(named.filter((name) => !linked.has(name))).toEqual([]);
   expect(linkOf("overview-core").getAttribute("href")).toBe("fixtures.html?scene=overview#overview/factory=core");
   expect(linkOf("overview-layout").getAttribute("href")).toBe("fixtures.html?scene=overview,layout#overview/factory=core/layout=shaped");
 });
