@@ -366,6 +366,7 @@ export const FACTORY_STATIONS: Record<string, FactoryStationsResponse> = {
   full: {
     saveBy: 'folder',
     model: 'claude-sonnet-5-5',
+    broken: [],
     stations: [
       station('full', 'build', [BUILD_TOOLS, 'next: review', 'spawns: [implement]', 'model: claude-opus-5-5', 'time_limit: 2h'], BUILD_PROMPT),
       station('full', 'implement', ['tools: [Edit, Write]', 'next: end', 'model: claude-opus-5-5'], IMPLEMENT_PROMPT),
@@ -377,6 +378,7 @@ export const FACTORY_STATIONS: Record<string, FactoryStationsResponse> = {
   minimal: {
     saveBy: 'pull_request',
     model: 'claude-sonnet-5-5',
+    broken: [],
     stations: [station('minimal', 'answer', ['starts_on:', '  label: ready', 'next: end'], 'Read the issue and answer it in a short summary.')],
   },
 };

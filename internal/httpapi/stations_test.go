@@ -23,10 +23,18 @@ type stationFileWire struct {
 	Raw         string          `json:"raw"`
 }
 
+type brokenStationWire struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Raw     string `json:"raw"`
+	Problem string `json:"problem"`
+}
+
 type factoryStationsResponse struct {
-	Stations []stationFileWire `json:"stations"`
-	SaveBy   string            `json:"saveBy"`
-	Model    string            `json:"model"`
+	Stations []stationFileWire   `json:"stations"`
+	Broken   []brokenStationWire `json:"broken"`
+	SaveBy   string              `json:"saveBy"`
+	Model    string              `json:"model"`
 }
 
 // copyFullExample copies examples/full into a new folder and returns it, outside any git work tree above it.
@@ -251,5 +259,90 @@ func TestFactoryStations_AnswersTheFactorysModel(t *testing.T) {
 	// Then the answer carries the factory's model, the one a station without its own runs on
 	if got.Model != "claude-sonnet-5-5" {
 		t.Errorf("model = %q, want claude-sonnet-5-5", got.Model)
+	}
+}
+
+func TestFactoryStations_AnswersTheReadableStationsAndEachBrokenFilesTextAndProblem(t *testing.T) {
+	t.Parallel()
+
+	// Given a copy of the full example with a station whose front matter never closes and one with invalid YAML
+	dir := copyFullExample(t)
+	stations := filepath.Join(dir, "factories", "full", "stations")
+	unclosed := "---\nnext: end\nNo closing line.\n"
+	badYAML := "---\nnext: [end\n---\nBad.\n"
+	for name, text := range map[string]string{"aaa-unclosed.md": unclosed, "zzz-bad-yaml.md": badYAML} {
+		if err := os.WriteFile(filepath.Join(stations, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newStationsServer(t, dir)
+
+	// When getting full's stations
+	got := getStations(t, f, "full")
+
+	// Then the five readable stations are answered and both broken files with their text and a problem naming the fault
+	var names []string
+	for _, s := range got.Stations {
+		names = append(names, s.Name)
+	}
+	if diff := cmp.Diff([]string{"build", "implement", "merge", "review", "triage"}, names); diff != "" {
+		t.Errorf("stations (-want +got):\n%s", diff)
+	}
+	if len(got.Broken) != 2 {
+		t.Fatalf("broken = %+v, want two files", got.Broken)
+	}
+	wantBroken := []brokenStationWire{
+		{Name: "aaa-unclosed", Path: "factories/full/stations/aaa-unclosed.md", Raw: unclosed},
+		{Name: "zzz-bad-yaml", Path: "factories/full/stations/zzz-bad-yaml.md", Raw: badYAML},
+	}
+	ignoreProblem := cmp.FilterPath(func(p cmp.Path) bool { return p.Last().String() == ".Problem" }, cmp.Ignore())
+	if diff := cmp.Diff(wantBroken, got.Broken, ignoreProblem); diff != "" {
+		t.Errorf("broken (-want +got):\n%s", diff)
+	}
+	if !strings.Contains(got.Broken[0].Problem, "no closing --- line") {
+		t.Errorf("unclosed file's problem = %q, want it to name the missing closing line", got.Broken[0].Problem)
+	}
+	if !strings.Contains(got.Broken[1].Problem, "front matter: yaml:") {
+		t.Errorf("bad YAML file's problem = %q, want it to name the YAML fault", got.Broken[1].Problem)
+	}
+}
+
+func TestFactoryStations_AnswersAStationWhoseFrontMatterIsNullAsBroken(t *testing.T) {
+	t.Parallel()
+
+	// Given a copy of the full example with a station whose front matter is YAML null, which the loader refuses
+	dir := copyFullExample(t)
+	null := "---\nnull\n---\nNull.\n"
+	if err := os.WriteFile(filepath.Join(dir, "factories", "full", "stations", "probe.md"), []byte(null), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newStationsServer(t, dir)
+
+	// When getting full's stations
+	got := getStations(t, f, "full")
+
+	// Then the file is answered as broken, not as a readable station
+	if len(got.Broken) != 1 || got.Broken[0].Name != "probe" || got.Broken[0].Raw != null {
+		t.Errorf("broken = %+v, want probe.md with its text", got.Broken)
+	}
+	for _, s := range got.Stations {
+		if s.Name == "probe" {
+			t.Errorf("stations hold probe, want it only among the broken files")
+		}
+	}
+}
+
+func TestFactoryStations_AnswersAnEmptyBrokenListWhenEveryFileIsReadable(t *testing.T) {
+	t.Parallel()
+
+	// Given a session and a copy of the full example
+	f := newStationsServer(t, copyFullExample(t))
+
+	// When getting full's stations
+	code, body := getAuthed(t, f, "/api/factories/full/stations")
+
+	// Then broken is an empty list
+	if code != http.StatusOK || !strings.Contains(body, `"broken":[]`) {
+		t.Errorf("GET /api/factories/full/stations = %d %q, want 200 with broken: []", code, body)
 	}
 }

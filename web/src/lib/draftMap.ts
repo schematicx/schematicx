@@ -36,9 +36,9 @@ export function draftGraph(files: StationFiles): { stations: StationInfo[]; edge
   return { stations, edges, final: END };
 }
 
-/** The files plus a new agent station named after the first free `station-N`, with an empty prompt. */
-export function addStation(files: StationFiles, factoryKey: string): StationFiles {
-  const used = new Set(files.stations.map((f) => f.name));
+/** The files plus a new agent station named after the first `station-N` that neither a station nor `reserved` holds, with an empty prompt. */
+export function addStation(files: StationFiles, factoryKey: string, reserved: Iterable<string> = []): StationFiles {
+  const used = new Set([...files.stations.map((f) => f.name), ...reserved]);
   let n = 1;
   while (used.has(`station-${n}`)) n += 1;
   const name = `station-${n}`;

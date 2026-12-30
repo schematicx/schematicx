@@ -136,12 +136,16 @@ Pixel-diff compares the states `overview`, `overview-station`, `overview-zoom`, 
 ## Definition editor
 
 `GET /api/factories/{key}/stations` answers the factory's station files as they are on disk, which the definition
-editor starts from: `{ stations, saveBy }`. An unknown key answers 404 `{ "error": "no factory <key> in the definition" }`.
+editor starts from: `{ stations, broken, saveBy }`. An unknown key answers 404 `{ "error": "no factory <key> in the definition" }`.
 
 - `stations`: `[{ name, path, frontMatter, prompt, raw }]`, one per `factories/<key>/stations/<name>.md`, in file-name
   order. `path` is relative to the definition folder. `frontMatter` is the YAML front matter as a JSON object with the
   file's key order, lists as arrays and maps as objects. `prompt` is the text after the closing `---` line, and `raw`
-  the whole file.
+  the whole file. A file whose front matter cannot be read is in `broken` instead.
+- `broken`: `[{ name, path, raw, problem }]`, one per station file whose front matter has no closing `---` line or is
+  not a YAML map, in file-name order, so the editor can still open the factory and show what to fix. `raw` is the whole
+  file and `problem` what is wrong with it, such as `front matter has no closing --- line`. An empty array when every
+  file is readable. A station file that cannot be read at all answers 500.
 - `saveBy`: how a save reaches the definition. `pull_request` when the definition folder is inside a git work tree whose
   `origin` is a GitHub repository, so a save opens a pull request there; else `folder`, and a save writes the files.
 
@@ -158,18 +162,28 @@ check that each `starts_on.repos` is served; the copy is removed whatever the ou
   item moves on the new route without a restart, and it answers 200 `{ key, problems: [] }`. A file that cannot be
   written or deleted answers 500 `{ "error": "cannot write <path>: <reason>" }`, and the engine keeps its definition.
   Saves run one at a time.
-- A clean edit when `saveBy` is `pull_request` opens a pull request instead of writing the live checkout. While an open
+- When `saveBy` is `pull_request` an edit opens a pull request instead of writing the live checkout. While an open
   pull request of the repository has the head `factory-edit/<key>-<n>` for exactly this key, it answers 409
-  `{ "error": "the factory '<key>' has an open edit pull request: #<n> <url>; merge or close it first" }`. Otherwise
-  it fetches `origin/<default branch>`, adds a temporary `git worktree` of it on a new branch `factory-edit/<key>-<n>`,
-  `n` the first from 1 that neither the remote nor the clone has, applies the changes and deletes under the
-  definition's path in the repository, commits them as `Edit the <key> factory` and pushes the branch, never forcing.
+  `{ "error": "the factory '<key>' has an open edit pull request: #<n> <url>; merge or close it first" }` before any
+  check, so also for an edit with problems. Otherwise it fetches `origin/<default branch>`, adds a temporary
+  `git worktree` of it on a new branch `factory-edit/<key>-<n>`, `n` the first from 1 that neither the remote nor the
+  clone has, and runs the refusals below and the check on the definition folder in that worktree, not the live one:
+  a live checkout behind origin neither hides origin's newer files nor their problems. A refusal or a problem there
+  answers as for any edit (an edit whose files already match origin answers 400 `the edit changes nothing`, and a
+  factory origin lacks answers 404) and nothing is committed or pushed. After those refusals, a changed or deleted
+  file that the live folder holds otherwise than origin, when the edit does not set it to origin's content, answers
+  400 `the live definition folder's <path> differs from origin/<default branch>'s: pull the live checkout, then edit
+  again`, since the edit was built from the live file and would undo origin's change. A clean edit's changes and
+  deletes are applied under the definition's path in the repository, each path staged by name, also a new file the
+  repository's `.gitignore` matches, committed as `Edit the <key> factory` by `Schematicx
+  <schematicx@example.com>`, whatever git identity the host has, and the branch is pushed, never forcing.
   It then opens the pull request `Edit factory: <key>` into the default branch, with the body
   ``Edits `<path in repo>/factories/<key>/`. Merge it to change the factory.``, and answers 201
   `{ key, problems: [], pullRequest, url }`. A refused push answers 502 `{ "error": "git push was rejected: <git's
   message>" }`; a pull request GitHub does not open after the push answers 502
-  `{ "error": "branch <branch> was pushed but the pull request was not opened: <why>" }`. The worktree is removed
-  whatever the outcome, and the live checkout's files and HEAD never change. A dry run makes no GitHub call.
+  `{ "error": "branch <branch> was pushed but the pull request was not opened: <why>" }`. The worktree and its local
+  branch are removed whatever the outcome, and the live checkout's files, HEAD, branches and config never change. A
+  dry run checks the live folder and makes no GitHub call.
 - `problems`: `[{ file, station?, key?, message }]`, every fault the loader finds, in other factories' files too (a
   letter clash). `file` is relative to the definition folder; `station` is set when the file is
   `factories/<k>/stations/<name>.md`; `key` is the front-matter key at fault, such as `next.pass` or `starts_on.label`.

@@ -1,10 +1,11 @@
 import { UnexpectedResponseError, type Api } from "../api";
 import type { StationFiles } from "../issueTypes";
-import type { SaveBy } from "../types";
+import type { BrokenStationFile, SaveBy } from "../types";
 
-/** A factory's station files as Go's server answers them, and how a save reaches the definition. */
+/** A factory's readable station files as Go's server answers them, its broken ones, and how a save reaches the definition. */
 export interface LoadedStationFiles {
   files: StationFiles;
+  broken: BrokenStationFile[];
   saveBy: SaveBy;
 }
 
@@ -16,5 +17,5 @@ export async function fetchStationFiles(key: string, api: Pick<Api, "getStations
   });
   if (result.kind === "not-found") throw failed(404);
   if (result.kind === "offline") throw failed("offline");
-  return { files: { stations: result.files.stations }, saveBy: result.files.saveBy };
+  return { files: { stations: result.files.stations }, broken: result.files.broken, saveBy: result.files.saveBy };
 }
