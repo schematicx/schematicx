@@ -1369,9 +1369,10 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	stopCtx, stopRun := context.WithCancelCause(ctx)
 	defer stopRun(nil)
-	r.stoppable(runID, stopRun)
 	runCtx, cancel := context.WithTimeoutCause(stopCtx, limit, errTimeLimit)
 	defer cancel()
+	runDeadline, _ := runCtx.Deadline()
+	r.stoppable(runID, stopRun, runDeadline)
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
 	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
 		return "", nil, nil

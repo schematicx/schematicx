@@ -207,8 +207,9 @@ func (r *Engine) actionLimit(kind runner.ActionKind) time.Duration {
 // at once, but ref's next action waits until that runner answered or req's deadline passed, as it may still be at
 // work. It refuses with errRunEnded once the run has ended, except for the read-only MeasureMerged, which is asked
 // after a work item's end with its latest run (usedAfterEnd). An action not answered by its deadline, its limit
-// (actionLimit) after it was asked or ctx's deadline when that comes sooner, is ended; a read-only one is asked once
-// more, and a changing one answers ErrOutcomeUnknown, as it may have been carried out.
+// (actionLimit) after it was asked, or ctx's deadline or the running run's time limit when that comes sooner, is
+// ended; a read-only one is asked once more, and a changing one answers ErrOutcomeUnknown, as it may have been carried
+// out.
 func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (runner.ActionAnswer,
 	error,
 ) {
@@ -302,8 +303,12 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 		return runner.ActionAnswer{}, false, nil, fmt.Errorf("encode the action: %w", err)
 	}
 	limit := r.actionLimit(req.Kind)
-	// The runner stops the action at its deadline, so a run's time limit also stops the git it started.
+	// The runner stops the action at its deadline, so a run's time limit also stops the git it started, also when an
+	// agent's tool asks for it on a context that carries no deadline.
 	if at, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(at))
+	}
+	if at, ok := r.runDeadline(runID); ok {
 		limit = min(limit, time.Until(at))
 	}
 	asked := r.now()

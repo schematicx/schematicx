@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 )
@@ -25,6 +26,7 @@ func (s *stopError) Error() string { return "stopped: " + s.reason }
 // run's end could not be stored.
 type runStop struct {
 	stop       context.CancelCauseFunc
+	deadline   time.Time
 	ended      chan struct{}
 	failedWith string
 	endErr     error
@@ -85,14 +87,25 @@ func (r *Engine) ActiveRuns() []int64 {
 	return ids
 }
 
-// stoppable makes run runID stoppable through stop until forgetStop.
-func (r *Engine) stoppable(runID int64, stop context.CancelCauseFunc) {
+// stoppable makes run runID, whose time limit ends at deadline, stoppable through stop until forgetStop.
+func (r *Engine) stoppable(runID int64, stop context.CancelCauseFunc, deadline time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.stops == nil {
 		r.stops = map[int64]*runStop{}
 	}
-	r.stops[runID] = &runStop{stop: stop, ended: make(chan struct{})}
+	r.stops[runID] = &runStop{stop: stop, deadline: deadline, ended: make(chan struct{})}
+}
+
+// runDeadline answers when the time limit of run runID, whose agent is running in this engine, ends.
+func (r *Engine) runDeadline(runID int64) (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stops[runID]
+	if !ok || s.deadline.IsZero() {
+		return time.Time{}, false
+	}
+	return s.deadline, true
 }
 
 // forgetStop tells a StopRun waiting on run runID that it has ended: stored failed with failedWith unless that is "",

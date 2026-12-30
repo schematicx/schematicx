@@ -192,3 +192,36 @@ func TestPushBranch_AnswersAnUnknownOutcomeWhenTheHandOversAnswerIsLostAndPushes
 		t.Errorf("origin's %s = %s, want %s", branch, got, commit)
 	}
 }
+
+func TestPushBranch_GivesTheHandOverNoLongerThanTheRunsTimeLimit(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, a station whose time limit is 2 minutes, no action limit set, and a claude that commits and
+	// calls push_branch
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Minute
+	gate := newGatedActions(f.engine)
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, config.DefaultMaxWorking, gate)
+	dir := t.TempDir()
+	head, answer := filepath.Join(dir, "head"), filepath.Join(dir, "answer")
+	fakeClaude(t, f.engine, "if [ ! -e '"+answer+"' ]; then "+commitScript(head)+"\ntool push_branch '{}' '"+answer+
+		"'\nfi")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the runner got the hand-over with a time limit of at most the run's 2 minutes
+	for {
+		req := receive(t, gate.taken, "hand-over")
+		if req.Kind != runner.ActionHandOver {
+			continue
+		}
+		if req.TimeLimit > 2*time.Minute {
+			t.Errorf("the hand-over's time limit = %v, want at most the run's %v", req.TimeLimit, 2*time.Minute)
+		}
+		return
+	}
+}
