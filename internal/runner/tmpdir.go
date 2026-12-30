@@ -148,32 +148,33 @@ func (f *Folders) removeRunTmp(dir string) error {
 	return RemoveTmpDir(f.Home, dir)
 }
 
-// RemoveLeftovers kills the processes working in each entry of <home>/tmp, then removes it, logging each that will
-// not go; a missing folder is fine.
-func (f *Folders) RemoveLeftovers() {
+// RemoveLeftovers kills the processes working in each entry of <home>/tmp, then removes it, going on past one that
+// will not go; a missing folder is fine. Its error joins the folders that could not be listed or removed.
+func (f *Folders) RemoveLeftovers() error {
 	log := f.logger()
 	tmpRoot := filepath.Join(f.Home, "tmp")
 	root, err := openTmpRoot(f.Home)
 	if err != nil {
-		log.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
-		return
+		return fmt.Errorf("list leftover temporary folders in %s: %w", tmpRoot, err)
 	}
 	if root == nil {
-		return
+		return nil
 	}
 	entries, err := fs.ReadDir(root.FS(), ".")
 	_ = root.Close()
 	if err != nil {
-		log.Error("list leftover temporary folders", "path", tmpRoot, "err", err)
-		return
+		return fmt.Errorf("list leftover temporary folders in %s: %w", tmpRoot, err)
 	}
+	var errs []error
 	for _, e := range entries {
 		dir := filepath.Join(tmpRoot, e.Name())
 		killTmpProcesses(f.Home, e.Name(), log)
 		if err := f.removeRunTmp(dir); err != nil {
 			log.Error("remove leftover temporary folder", "path", dir, "err", err)
+			errs = append(errs, fmt.Errorf("remove leftover temporary folder %s: %w", dir, err))
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // tmpPath is the run runID's TMPDIR. It stays short: a socket path under it, such as Chromium's SingletonSocket, has
@@ -206,24 +207,27 @@ func (f *Folders) PrepareTmp(runID int64) (string, error) {
 	return dir, nil
 }
 
-// ReleaseTmp kills the processes working inside the run runID's temporary folder, then removes it, logging a failure
-// with the work item ref. A <home>/tmp that is a link or no folder is refused before any process is killed.
-func (f *Folders) ReleaseTmp(ref string, runID int64) {
+// ReleaseTmp kills the processes working inside the run runID's temporary folder, then removes it, logging and
+// returning a failure, logged with the work item ref. A <home>/tmp that is a link or no folder is refused before any
+// process is killed.
+func (f *Folders) ReleaseTmp(ref string, runID int64) error {
 	log := f.logger().With("work_item", ref, "run", runID)
 	dir := f.tmpPath(runID)
 	root, err := openTmpRoot(f.Home)
 	if err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
-		return
+		return fmt.Errorf("remove run temporary folder %s: %w", dir, err)
 	}
 	if root == nil {
-		return
+		return nil
 	}
 	_ = root.Close()
 	killTmpProcesses(f.Home, filepath.Base(dir), log)
 	if err := f.removeRunTmp(dir); err != nil {
 		log.Error("remove run temporary folder", "path", dir, "err", err)
+		return err
 	}
+	return nil
 }
 
 // killTmpProcesses kills the processes working in <home>/tmp/<name>. Only home is resolved: resolving tmp as well

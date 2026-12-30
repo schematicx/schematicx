@@ -105,7 +105,9 @@ func TestKillRunProcesses_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	// When the run's processes are killed
 	done := make(chan struct{})
 	go func() {
-		f.Release(t.Context(), runner.FolderRequest{Repo: "o/r", Ref: "G-4", RunID: 1}, true)
+		if err := f.Release(t.Context(), runner.FolderRequest{Repo: "o/r", Ref: "G-4", RunID: 1}, true); err != nil {
+			t.Error(err)
+		}
 		close(done)
 	}()
 
@@ -124,7 +126,9 @@ func TestRemoveRunWorktree_WaitsForTheClonesLockBeforeKilling(t *testing.T) {
 	// When the run's worktree is removed
 	done := make(chan struct{})
 	go func() {
-		f.Release(t.Context(), runner.FolderRequest{Repo: "o/r", Ref: "G-4", RunID: 1}, false)
+		if err := f.Release(t.Context(), runner.FolderRequest{Repo: "o/r", Ref: "G-4", RunID: 1}, false); err != nil {
+			t.Error(err)
+		}
 		close(done)
 	}()
 

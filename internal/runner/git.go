@@ -32,8 +32,8 @@ func (f *Folders) Head(ctx context.Context, ref string, spawnRunID int64) (strin
 }
 
 // OnBranchWithPrefix reports whether the work item ref's own worktree is there with a branch whose name starts with
-// prefix checked out.
-func (f *Folders) OnBranchWithPrefix(ctx context.Context, ref, prefix string) bool {
+// prefix checked out; its error means it could not tell.
+func (f *Folders) OnBranchWithPrefix(ctx context.Context, ref, prefix string) (bool, error) {
 	return worktree.OnBranchWithPrefix(ctx, f.Path(ref, 0), prefix)
 }
 

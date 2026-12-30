@@ -19,6 +19,21 @@ type AnsweredComment struct {
 	CommentID  string
 }
 
+type Cleanup struct {
+	ID          int64
+	WorkItem    string
+	Repo        string
+	RunID       int64
+	SpawnRunID  int64
+	Kind        string
+	KeepWork    int64
+	ClaimBranch int64
+	Attempts    int64
+	NextTry     string
+	LastError   string
+	CreatedAt   string
+}
+
 type Connection struct {
 	ID        int64
 	Name      string
@@ -52,7 +67,11 @@ type FactoryLayout struct {
 type Job struct {
 	ID         int64
 	RunID      int64
+	Kind       string
+	WorkItem   string
 	Request    string
+	Answer     sql.NullString
+	Deadline   string
 	Holder     string
 	LeaseUntil string
 	LastReport int64

@@ -34,7 +34,7 @@ web/                   the React client, built into the binary with `embed`
 
 **Engine, runner and gateway:** the code is split along three future programs, and a new feature belongs to one of them.
 
-- The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, `engine.Work` for folders, turns and the git work between them.
+- The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, and for folders, turns and the git work between them only through turn and action jobs that runners take (`runner.Jobs`).
 - The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
 - The gateway (`internal/gitremote`, `internal/github`, `internal/gateway`) holds the keys: it is the only place git or HTTP reaches GitHub. `internal/gateway` is the only place that reads GitHub tokens, the main one and each identity's; the engine reaches GitHub through its client and names an identity (`gateway.Client.As`), never sending a token, and runners fetch from and hand commits in to the gateway's copies of the repos, served by the same server. A forbidigo rule in `.golangci.yml` fails on a token source or `github.Client` in any other non-test file.
 
@@ -57,7 +57,7 @@ Packages are named after what they're about, not after a layer: no `utils`, `com
 - Each test is Given / When / Then, written as three comment lines, and named after the behaviour: `TestStartRun_RefusesWhenTheStationIsBusy`.
 - Tests that touch the database use a real SQLite file in `t.TempDir()`, migrated by the real migrations. No mocked database. They get it from `internal/sqlite/sqlitetest` (`Path` or `Open`): a copy of one file migrated once per test program. `internal/sqlite`'s own tests use its in-package `openMigrated`. Only tests about opening or migrating a database run the migrations themselves.
 - HTTP handlers are tested through `httptest` against the real router.
-- `claude -p` is replaced in tests by a script that prints a recorded result, set through `runner.Work.ClaudeCommand` (the engine's `Work`), which the binary leaves empty to find `claude` on `PATH`.
+- `claude -p` is replaced in tests by a script that prints a recorded result, set through `runner.Work.ClaudeCommand` (the `Work` of the local runner the tests run), which the binary leaves empty to find `claude` on `PATH`.
 - Table tests where cases share one shape; separate tests where they don't.
 
 **Linting:** golangci-lint v2 with `.golangci.yml`: the default linters (errcheck, govet, ineffassign, staticcheck, unused) plus `errorlint`, `bodyclose`, `noctx`, `sqlclosecheck`, `rowserrcheck`, `nilerr`, `misspell`, `revive` (exported names documented). Formatting with `gofumpt` and `goimports` through `golangci-lint fmt`. No `//nolint` without a reason after it.

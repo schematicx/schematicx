@@ -20,7 +20,7 @@ func (s *Store) CreateJob(ctx context.Context, runID int64, request []byte, at t
 	return id, nil
 }
 
-// TakeJob gives the oldest untaken job of one of the runs runIDs to holder until leaseUntil and returns it, or false
+// TakeJob gives the oldest untaken turn of one of the runs runIDs to holder until leaseUntil and returns it, or false
 // when there is none.
 func (s *Store) TakeJob(ctx context.Context, holder string, runIDs []int64, leaseUntil time.Time) (factory.Job, bool,
 	error,
@@ -38,7 +38,8 @@ func (s *Store) TakeJob(ctx context.Context, holder string, runIDs []int64, leas
 		return factory.Job{}, false, fmt.Errorf("take a job for %s: %w", holder, err)
 	}
 	return factory.Job{
-		ID: row.ID, RunID: row.RunID, Request: []byte(row.Request), Holder: holder, LeaseUntil: leaseUntil.UTC(),
+		ID: row.ID, RunID: row.RunID, Kind: factory.JobTurn, Request: []byte(row.Request), Holder: holder,
+		LeaseUntil: leaseUntil.UTC(),
 	}, true, nil
 }
 
@@ -168,13 +169,83 @@ func storeJobReport(ctx context.Context, q *Queries, jobID int64, holder string,
 
 func jobOf(j Job) factory.Job {
 	job := factory.Job{
-		ID: j.ID, RunID: j.RunID, Request: []byte(j.Request), Holder: j.Holder, LastReport: j.LastReport,
-		Ended: j.Ended != 0,
+		ID: j.ID, RunID: j.RunID, Kind: factory.JobKind(j.Kind), WorkItem: j.WorkItem, Request: []byte(j.Request),
+		Holder: j.Holder, LastReport: j.LastReport, Ended: j.Ended != 0,
+	}
+	if j.Answer.Valid {
+		job.Answer = []byte(j.Answer.String)
 	}
 	if until, err := time.Parse(time.RFC3339, j.LeaseUntil); err == nil {
 		job.LeaseUntil = until
 	}
+	if deadline, err := time.Parse(time.RFC3339, j.Deadline); err == nil {
+		job.Deadline = deadline
+	}
 	return job
+}
+
+// CreateActionJob stores an untaken action of run runID on the work item ref, request being the action's request as
+// JSON, answered by deadline at the latest, and returns its id.
+func (s *Store) CreateActionJob(ctx context.Context, runID int64, ref string, request []byte, deadline, at time.Time,
+) (int64, error) {
+	id, err := New(s.writer).CreateActionJob(ctx, CreateActionJobParams{
+		RunID: runID, WorkItem: ref, Request: string(request), Deadline: formatLease(deadline), CreatedAt: formatTime(at),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("create action of run %d: %w", runID, err)
+	}
+	return id, nil
+}
+
+// TakeActionJob gives holder the oldest untaken action of one of the work items refs and returns it, or false when
+// there is none.
+func (s *Store) TakeActionJob(ctx context.Context, holder string, refs []string) (factory.Job, bool, error) {
+	if len(refs) == 0 {
+		return factory.Job{}, false, nil
+	}
+	row, err := New(s.writer).TakeActionJob(ctx, TakeActionJobParams{Holder: holder, WorkItems: refs})
+	if errors.Is(err, sql.ErrNoRows) {
+		return factory.Job{}, false, nil
+	}
+	if err != nil {
+		return factory.Job{}, false, fmt.Errorf("take an action for %s: %w", holder, err)
+	}
+	job := factory.Job{
+		ID: row.ID, RunID: row.RunID, Kind: factory.JobAction, WorkItem: row.WorkItem, Request: []byte(row.Request),
+		Holder: holder,
+	}
+	if deadline, err := time.Parse(time.RFC3339, row.Deadline); err == nil {
+		job.Deadline = deadline
+	}
+	return job, true, nil
+}
+
+// AnswerActionJob stores answer, as JSON, as the answer of the action jobID that holder holds and ends it, in one
+// change. An action held by another runner, one that has ended or one whose deadline is not after at answers
+// factory.ErrJobRefused and stores nothing.
+func (s *Store) AnswerActionJob(ctx context.Context, jobID int64, holder string, answer []byte, at time.Time) error {
+	n, err := New(s.writer).AnswerActionJob(ctx, AnswerActionJobParams{
+		Answer: sql.NullString{String: string(answer), Valid: true}, ID: jobID, Holder: holder, At: formatLease(at),
+	})
+	if err != nil {
+		return fmt.Errorf("answer action %d: %w", jobID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("answer action %d from %s: %w", jobID, holder, factory.ErrJobRefused)
+	}
+	return nil
+}
+
+// RunEnded reports whether run runID is done or failed, or ErrNotFound.
+func (s *Store) RunEnded(ctx context.Context, runID int64) (bool, error) {
+	ended, err := New(s.reader).RunEnded(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read whether run %d ended: %w", runID, err)
+	}
+	return ended != 0, nil
 }
 
 // formatLease writes a lease end to the millisecond, at a fixed width so that lease ends compare as text.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,10 @@ type fakeJobs struct {
 	holdFirst func()
 	// failTakes is how many takes fail before one gives the job.
 	failTakes int
+	// actions are handed out in order, job ids from 100 up, before TakeAction waits for its context to end.
+	actions []runner.ActionRequest
+	// refuseAnswers refuses every action's answer.
+	refuseAnswers bool
 
 	mu      sync.Mutex
 	given   bool
@@ -39,14 +44,52 @@ type fakeJobs struct {
 	end     *runner.TurnEnd
 	refused []int64
 	// announced are the announcements, as holder:places; takenAfter those made before the first take.
-	announced  []string
-	takenAfter []string
+	announced []string
+	// unavailable is the Unavailable of each announcement.
+	unavailable []map[string]string
+	takenAfter  []string
+	// givenActions counts the actions handed out; answers are the answers stored, by job id, and answered gets a
+	// value as each arrives.
+	givenActions int
+	answers      map[int64]runner.ActionAnswer
+	answered     chan struct{}
 }
 
-func (f *fakeJobs) Announce(_ context.Context, holder string, places int) error {
+func (f *fakeJobs) TakeAction(ctx context.Context, _ string) (int64, runner.ActionRequest, bool, error) {
+	f.mu.Lock()
+	if f.givenActions < len(f.actions) {
+		req := f.actions[f.givenActions]
+		f.givenActions++
+		id := int64(99 + f.givenActions)
+		f.mu.Unlock()
+		return id, req, true, nil
+	}
+	f.mu.Unlock()
+	<-ctx.Done()
+	return 0, runner.ActionRequest{}, false, nil
+}
+
+func (f *fakeJobs) AnswerAction(_ context.Context, _ string, jobID int64, answer runner.ActionAnswer) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.announced = append(f.announced, fmt.Sprintf("%s:%d", holder, places))
+	if f.refuseAnswers {
+		return errors.New("job refused")
+	}
+	if f.answers == nil {
+		f.answers = map[int64]runner.ActionAnswer{}
+	}
+	f.answers[jobID] = answer
+	if f.answered != nil {
+		f.answered <- struct{}{}
+	}
+	return nil
+}
+
+func (f *fakeJobs) Announce(_ context.Context, holder string, a runner.Announcement) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.announced = append(f.announced, fmt.Sprintf("%s:%d", holder, a.Places))
+	f.unavailable = append(f.unavailable, a.Unavailable)
 	return nil
 }
 
@@ -140,6 +183,30 @@ func TestLocal_AnnouncesItsHolderAndPlacesBeforeItTakesAJob(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"laptop:3"}, jobs.announced); diff != "" {
 		t.Errorf("announced (-want +got):\n%s", diff)
+	}
+}
+
+func TestLocal_AnnouncesWhyAProvidersProgramCannotBeStarted(t *testing.T) {
+	// Given a local runner whose claude is a program that exists and whose codex names none
+	claude, _ := fakeProgram(t, "")
+	missing := filepath.Join(t.TempDir(), "codex")
+	jobs := &fakeJobs{given: true}
+	local := &runner.Local{Jobs: jobs, Work: &runner.Work{Home: t.TempDir(), ClaudeCommand: claude, CodexCommand: missing}}
+
+	// When the local runner runs until Jobs have no job for it
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then its announcement names codex alone as unavailable, with why it cannot be started
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if len(jobs.unavailable) != 1 {
+		t.Fatalf("announcements = %d, want 1", len(jobs.unavailable))
+	}
+	got := jobs.unavailable[0]
+	if _, ok := got["claude"]; ok || len(got) != 1 || !strings.HasPrefix(got["codex"], "cannot start codex: ") {
+		t.Errorf("unavailable = %q, want codex alone, starting %q", got, "cannot start codex: ")
 	}
 }
 
@@ -346,4 +413,122 @@ func TestLocal_StopsTheTurnWhenAnExtensionOfItsLeaseIsRefused(t *testing.T) {
 	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
 		t.Errorf("stored texts (-want +got):\n%s", diff)
 	}
+}
+
+// waitForAnswers waits up to 10 s for n answers to arrive at jobs.
+func waitForAnswers(t *testing.T, jobs *fakeJobs, n int) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for range n {
+		select {
+		case <-jobs.answered:
+		case <-timeout:
+			t.Errorf("fewer than %d actions were answered in 10 s", n)
+			return
+		}
+	}
+}
+
+func TestLocal_AnswersActionsWhileATurnHoldsItsOnlyPlace(t *testing.T) {
+	// Given a turn of G-1's run 1 holding Local's only place, whose first report waits for two actions' answers and
+	// whose extensions then answer a stop, and two actions: whether G-1's worktree, holding a file, exists, and one of
+	// an unknown kind
+	work := pausingClaude(t)
+	writeFile(t, filepath.Join(work.WorktreePath("G-1"), "a.txt"), "a\n")
+	jobs := &fakeJobs{
+		req:  runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		stop: &runner.TurnStop{Cause: runner.StopRequested, Reason: "Done"},
+		actions: []runner.ActionRequest{
+			{Kind: runner.ActionExists, Ref: "G-1"},
+			{Kind: "nope", Ref: "G-1"},
+		},
+		answered: make(chan struct{}, 2),
+	}
+	jobs.holdFirst = func() { waitForAnswers(t, jobs, 2) }
+
+	// When the local runner of one place runs until Jobs have no more jobs and its turn has ended
+	local := &runner.Local{Jobs: jobs, Work: work, Places: 1, ExtendEvery: 10 * time.Millisecond}
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then both actions were answered with what Work did, while the turn was still going
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	want := map[int64]runner.ActionAnswer{100: {Bool: true}, 101: {Failure: `unknown action kind "nope"`}}
+	if diff := cmp.Diff(want, jobs.answers); diff != "" {
+		t.Errorf("answers (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"one"}, jobs.texts); diff != "" {
+		t.Errorf("stored texts (-want +got):\n%s", diff)
+	}
+}
+
+func TestLocal_EndsAnActionAtItsTimeLimit(t *testing.T) {
+	// Given a summary whose claude sleeps 20 s, as an action of a 200 ms time limit
+	program := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\nsleep 20\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := &runner.Work{Home: t.TempDir(), ClaudeCommand: program}
+	if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	jobs := &fakeJobs{
+		given: true,
+		actions: []runner.ActionRequest{{
+			Kind: runner.ActionSummarize, Ref: "G-1", TimeLimit: 200 * time.Millisecond,
+			Summary: runner.SummaryRequest{Ref: "G-1", Prompt: []byte("Sum up."), TimeLimit: time.Minute},
+		}},
+		answered: make(chan struct{}, 1),
+	}
+
+	// When the local runner runs until the action is answered
+	started := time.Now()
+	if err := (&runner.Local{Jobs: jobs, Work: work}).Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	waitForAnswers(t, jobs, 1)
+
+	// Then the action was answered with a failure well inside claude's 20 s
+	if took := time.Since(started); took > 10*time.Second {
+		t.Errorf("the action took %s, want it ended at its 200 ms limit", took)
+	}
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if a := jobs.answers[100]; a.Failure == "" {
+		t.Errorf("answer = %+v, want a failure", a)
+	}
+}
+
+func TestLocal_LogsARefusedAnswer(t *testing.T) {
+	// Given an action whose answer Jobs refuse
+	var logs strings.Builder
+	var logsMu sync.Mutex
+	jobs := &fakeJobs{given: true, refuseAnswers: true, actions: []runner.ActionRequest{{Kind: "nope", Ref: "G-1"}}}
+	logger := slog.New(slog.NewTextHandler(lockedWriter{w: &logs, mu: &logsMu}, nil))
+
+	// When the local runner runs until it has carried the action out
+	local := &runner.Local{Jobs: jobs, Work: &runner.Work{Home: t.TempDir()}, Logger: logger}
+	if err := local.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then the refusal is logged
+	logsMu.Lock()
+	defer logsMu.Unlock()
+	if !strings.Contains(logs.String(), "answer an action") || !strings.Contains(logs.String(), "job refused") {
+		t.Errorf("logs = %q, want the refused answer", logs.String())
+	}
+}
+
+type lockedWriter struct {
+	w  *strings.Builder
+	mu *sync.Mutex
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

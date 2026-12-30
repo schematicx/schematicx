@@ -36,6 +36,8 @@ type testGateway struct {
 	// fetchGate, when set, holds each fetch's pack until it is closed; arrived gets a value as each one waits.
 	fetchGate chan struct{}
 	arrived   chan struct{}
+	// receives counts the packs runners handed in, each under refs/runs/.
+	receives int
 }
 
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
@@ -50,11 +52,23 @@ func newTestGateway(t *testing.T, home string) *testGateway {
 		if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
 			g.waitAtGate(r)
 		}
+		if strings.HasSuffix(r.URL.Path, "/git-receive-pack") && r.Method == http.MethodPost {
+			g.mu.Lock()
+			g.receives++
+			g.mu.Unlock()
+		}
 		g.current().ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
 	g.url = server.URL
 	return g
+}
+
+// received is how many packs runners handed in.
+func (g *testGateway) received() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.receives
 }
 
 // restart puts a new gateway over g's home folder in the place of the one serving now, as a gateway's restart does.
@@ -217,13 +231,30 @@ func localWork(home string, logger *slog.Logger, now func() time.Time, clones ..
 	}
 }
 
+// works holds the *runner.Work of each engine a test made, which its runner works on; the engine itself knows only
+// its repos.
+var works sync.Map
+
+// setWork makes work the Work of eng's runners until the test ends.
+func setWork(t *testing.T, eng *engine.Engine, work *runner.Work) {
+	t.Helper()
+	works.Store(eng, work)
+	t.Cleanup(func() { works.Delete(eng) })
+}
+
 // runJobs runs the runner's Local on eng's Work as the binary does, with places places, taking eng's turns as jobs and
 // extending their leases three times a JobLease, until the test ends or the returned stop is called, which waits for
 // its turns to end. It returns once the runner has announced itself.
 func runJobs(t *testing.T, eng *engine.Engine, places int) (stop func()) {
 	t.Helper()
+	return runJobsThrough(t, eng, places, eng)
+}
+
+// runJobsThrough is runJobs with the runner reaching eng through through, which wraps eng.
+func runJobsThrough(t *testing.T, eng *engine.Engine, places int, through runner.Jobs) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
-	jobs := &announcing{Jobs: eng, announced: make(chan struct{})}
+	jobs := &announcing{Jobs: through, announced: make(chan struct{})}
 	local := &runner.Local{
 		Jobs: jobs, Work: workOf(t, eng), Places: places, Logger: eng.Logger, ExtendEvery: eng.JobLease / 3,
 	}
@@ -244,15 +275,17 @@ func runJobs(t *testing.T, eng *engine.Engine, places int) (stop func()) {
 	return stop
 }
 
-// announcing are Jobs that close announced once an announcement was taken.
+// announcing are Jobs that close announced once an announcement was taken. They announce every provider available:
+// the tests set the agents' programs after the runner started, and a turn whose program is missing fails at its start.
 type announcing struct {
 	runner.Jobs
 	announced chan struct{}
 	once      sync.Once
 }
 
-func (a *announcing) Announce(ctx context.Context, holder string, places int) error {
-	err := a.Jobs.Announce(ctx, holder, places)
+func (a *announcing) Announce(ctx context.Context, holder string, announcement runner.Announcement) error {
+	announcement.Unavailable = nil
+	err := a.Jobs.Announce(ctx, holder, announcement)
 	if err == nil {
 		a.once.Do(func() { close(a.announced) })
 	}
@@ -267,19 +300,21 @@ func (f *fixture) setPlaces(t *testing.T, places int) {
 }
 
 // restartJobs stops the runner of f's engine, as a restart ends the process it ran in, and runs one of places places
-// for restarted.
+// on the same Work for restarted.
 func restartJobs(t *testing.T, f fixture, restarted *engine.Engine, places int) {
 	t.Helper()
+	setWork(t, restarted, workOf(t, f.engine))
 	f.stopJobs()
 	runJobs(t, restarted, places)
 }
 
-// workOf is eng's Work, which the test fixtures set to a *runner.Work.
+// workOf is the Work of eng's runners, which setWork set.
 func workOf(t *testing.T, eng *engine.Engine) *runner.Work {
 	t.Helper()
-	w, ok := eng.Work.(*runner.Work)
+	v, _ := works.Load(eng)
+	w, ok := v.(*runner.Work)
 	if !ok {
-		t.Fatalf("engine's Work is %T, want a *runner.Work", eng.Work)
+		t.Fatal("the engine has no Work set")
 	}
 	return w
 }

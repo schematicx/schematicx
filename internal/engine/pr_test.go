@@ -167,6 +167,26 @@ func TestOpenPR_PushesTheBranchOpensAPRThatClosesTheIssueAndLetsFinishThrough(t 
 	}
 }
 
+func TestOpenPR_PushesAndOpensThePRWhileTheTurnHoldsTheRunnersOnlyPlace(t *testing.T) {
+	t.Parallel()
+
+	// Given a station listing open_pr, a runner of one place, and a claude that commits a file and calls open_pr
+	f := prFixture(t, &pullsGitHub{})
+	f.setPlaces(t, 1)
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent, in the only place, calls open_pr
+	answer := openPRRun(t, f, commitScript(head), "{}")
+
+	// Then the PR is answered open and origin has the branch at the commit
+	if answer.IsError || answer.Content[0].Text != "PR #12 is open: https://github.com/acme/widgets/pull/12" {
+		t.Errorf("open_pr answer = %+v, want PR #12 with its URL", answer)
+	}
+	if got, commit := originBranch(t, f), readFileTrimmed(t, head); got != commit {
+		t.Errorf("origin's %s = %s, want the commit %s", branch, got, commit)
+	}
+}
+
 func TestOpenPR_StoresThePRNumberAndURLOnTheWorkItem(t *testing.T) {
 	t.Parallel()
 

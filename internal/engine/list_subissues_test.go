@@ -162,7 +162,7 @@ func TestListSubissues_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 
 	// Given a work item without a ticket
 	f := buildFixture(t, newSubIssuesGitHub("Add the label"), "")
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

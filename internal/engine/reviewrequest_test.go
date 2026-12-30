@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
@@ -392,11 +393,12 @@ func restartedOnNewStore(t *testing.T, f fixture, clock *testClock) *engine.Engi
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	r := &engine.Engine{
-		Store: s, Definition: f.engine.Definition, Work: f.engine.Work,
+		Store: s, Definition: f.engine.Definition, Repos: f.engine.Repos,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: clock.now, Pulls: f.engine.Pulls,
 		Trust: f.engine.Trust, MayMerge: f.engine.MayMerge,
 		Remote: f.engine.Remote,
 	}
+	restartJobs(t, f, r, config.DefaultMaxWorking)
 	if err := r.Recover(t.Context()); err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -545,7 +547,7 @@ func heldInRepos(t *testing.T, items ...heldItem) (fixture, *reviewPulls, *testC
 // holdForApproval sets G-number's PR to item's and holds it at implement for a person's approval from item.heldAt.
 func holdForApproval(t *testing.T, f fixture, number int, item heldItem) int64 {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

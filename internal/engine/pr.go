@@ -156,12 +156,12 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
 	}
-	if _, refusal := push(ctx, s.engine.Work, s.engine.remote(), s.engine.regrant(target.runID), target); refusal != "" {
+	if _, refusal := s.engine.push(ctx, target); refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}
 	if existing == nil {
 		body := s.engine.prBodyWithSummary(ctx, prSummaryInput{
-			ref: target.ref, base: target.base, factory: s.run.Factory,
+			ref: target.ref, runID: target.runID, base: target.base, factory: s.run.Factory,
 			issue: box.issue, title: box.title, body: box.body,
 		})
 		opened, err := s.pulls().OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base, body)
@@ -216,7 +216,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
-	if _, refusal := pushChecks(ctx, s.engine.Work, target); refusal != "" {
+	if _, refusal := s.engine.pushChecks(ctx, target); refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
 	pr, err := s.pulls().FindPullRequest(ctx, s.run.Repo, target.owner, target.branch)
@@ -227,7 +227,7 @@ func callPushBranch(ctx context.Context, s ToolSet, args json.RawMessage) (ToolR
 		return refused(fmt.Sprintf("push_branch: %s has no open PR to push onto: call open_pr to open one",
 			target.branch)), nil
 	}
-	head, refusal := push(ctx, s.engine.Work, s.engine.remote(), s.engine.regrant(target.runID), target)
+	head, refusal := s.engine.push(ctx, target)
 	if refusal != "" {
 		return refused("push_branch: " + refusal), nil
 	}
@@ -246,7 +246,7 @@ func (s ToolSet) needsPush(ctx context.Context) string {
 	if problem != "" {
 		return refusal + "; " + problem
 	}
-	facts, err := s.engine.Work.PushFacts(ctx, target.pushRequest())
+	facts, err := s.engine.pushFacts(ctx, target)
 	if err != nil {
 		return refusal + "; could not read the worktree's status: " + err.Error()
 	}
@@ -280,7 +280,7 @@ func (s ToolSet) prTarget(ctx context.Context) (prTarget, string) {
 		return prTarget{}, "no clone of " + s.run.Repo + " is in the config"
 	}
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	branch, err := s.engine.Work.FindBranch(ctx, s.run.Repo, ref)
+	branch, err := s.engine.findBranch(ctx, s.run.ID, s.run.Repo, ref)
 	if err != nil {
 		return prTarget{}, err.Error()
 	}

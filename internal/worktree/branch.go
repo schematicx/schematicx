@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -55,12 +56,23 @@ func HasRef(ctx context.Context, clone, ref string) (bool, error) {
 	return false, err
 }
 
-// OnBranchWithPrefix reports whether worktree is there with a branch whose name starts with prefix checked out.
-func OnBranchWithPrefix(ctx context.Context, worktree, prefix string) bool {
-	if _, err := os.Stat(worktree); err != nil {
-		return false
+// OnBranchWithPrefix reports whether worktree is there with a branch whose name starts with prefix checked out; a
+// missing worktree or a detached HEAD is false. Its error means it could not tell.
+func OnBranchWithPrefix(ctx context.Context, worktree, prefix string) (bool, error) {
+	if _, err := os.Stat(worktree); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
-	// Not --short: git prints heads/<branch> for it when a tag shares the branch's name.
-	out, err := Git(ctx, worktree, "symbolic-ref", "HEAD")
-	return err == nil && strings.HasPrefix(strings.TrimSpace(out), "refs/heads/"+prefix)
+	// Not --short: git prints heads/<branch> for it when a tag shares the branch's name. --quiet makes a detached HEAD
+	// exit 1 with no output, apart from git's other failures.
+	out, err := Git(ctx, worktree, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		var exitErr *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(out) == "" {
+			return false, nil
+		}
+		return false, fmt.Errorf("read the branch of %s: %s", worktree, commandoutput.FirstLine(out, err))
+	}
+	return strings.HasPrefix(strings.TrimSpace(out), "refs/heads/"+prefix), nil
 }

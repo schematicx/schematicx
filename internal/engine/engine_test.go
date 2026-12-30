@@ -194,14 +194,15 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 	clone := runnerClone(t, work, "Acme/Widgets")
 	eng := &engine.Engine{
 		Remote:     gw,
-		Work:       work,
+		Repos:      work.Repos(),
 		Store:      runStore,
 		Definition: definition.Fixed(def),
 		Logger:     logger,
 		Now:        clock,
 	}
+	setWork(t, eng, work)
 	serveMCP(t, s, eng)
-	t.Cleanup(eng.WaitMeasures)
+	t.Cleanup(eng.StopMeasures)
 	return fixture{
 		store: s, engine: eng, clone: clone, personClone: old, home: home, dbPath: dbPath, origin: origin, gateway: gw,
 		stopJobs: func() {},

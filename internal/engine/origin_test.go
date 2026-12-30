@@ -76,7 +76,7 @@ func TestRetry_KeepsTheFirstBranchNameAfterTheTitleIsEdited(t *testing.T) {
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("first RunOnce: %v", err)
 	}
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -252,8 +252,8 @@ func (s ToolSet) List() []ToolInfo {
 	return infos
 }
 
-// Call runs the tool name with args. A tool that is not offered, arguments it refuses, or any call once the run has
-// finished answer an error result; the error is only a failing store.
+// Call runs the tool name with args. A tool that is not offered, arguments it refuses, or any call once the run or its
+// agent has ended answer an error result; the error is only a failing store.
 func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (ToolResult, error) {
 	box, hasBox := s.engine.finishBox(s.run.ID)
 	switch {
@@ -266,6 +266,11 @@ func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) (T
 	case hasBox && box.hasAsked():
 		return runEnded, nil
 	}
+	done, admitted := s.engine.admitCall(s.run.ID)
+	if !admitted {
+		return runEnded, nil
+	}
+	defer done()
 	for _, t := range offeredAt(s.station) {
 		if t.name == name {
 			return t.call(ctx, s, args)

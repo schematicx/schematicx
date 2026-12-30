@@ -118,8 +118,8 @@ func TestStoreJobReport_EndsTheJobAndStoresTheSessionOnTheLastReport(t *testing.
 		t.Fatal(err)
 	}
 	want := []factory.Job{{
-		ID: jobID, RunID: runID, Request: []byte(`{"RunID":1}`), Holder: "local", LeaseUntil: admitted, LastReport: 1,
-		Ended: true,
+		ID: jobID, RunID: runID, Kind: factory.JobTurn, Request: []byte(`{"RunID":1}`), Holder: "local",
+		LeaseUntil: admitted, LastReport: 1, Ended: true,
 	}}
 	if diff := cmp.Diff(want, jobs); diff != "" {
 		t.Errorf("jobs (-want +got):\n%s", diff)
@@ -313,5 +313,228 @@ func TestTakeJob_TakesOnlyAJobOfTheRunsNamed(t *testing.T) {
 	}
 	if j, err := s.Job(t.Context(), jobs[0]); err != nil || j.Holder != "" {
 		t.Errorf("G-1's job held by %q, %v; want untaken", j.Holder, err)
+	}
+}
+
+// actionDeadline is the deadline of the action jobs the tests create, a minute after admitted.
+var actionDeadline = admitted.Add(time.Minute)
+
+// runningRun is the id of a running run of G-1.
+func runningRun(t *testing.T, s *Store) int64 {
+	t.Helper()
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	return runID
+}
+
+// takenAction is an action job of a running run of G-1, taken by "local".
+func takenAction(t *testing.T) (s *Store, jobID int64) {
+	t.Helper()
+	s = openRunStore(t)
+	runID := runningRun(t, s)
+	jobID, err := s.CreateActionJob(t.Context(), runID, "G-1", []byte(`{"Kind":"head"}`), actionDeadline, admitted)
+	if err != nil {
+		t.Fatalf("create action: %v", err)
+	}
+	if _, ok, err := s.TakeActionJob(t.Context(), "local", []string{"G-1"}); err != nil || !ok {
+		t.Fatalf("take action = %v, %v; want it taken", ok, err)
+	}
+	return s, jobID
+}
+
+func TestCreateActionJob_StoresAnUntakenActionOfTheWorkItem(t *testing.T) {
+	// Given a running run of G-1
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+
+	// When an action of G-1 is created
+	jobID, err := s.CreateActionJob(t.Context(), runID, "G-1", []byte(`{"Kind":"head"}`), actionDeadline, admitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the job is an untaken, unanswered action of G-1 with its deadline
+	got, err := s.Job(t.Context(), jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := factory.Job{
+		ID: jobID, RunID: runID, Kind: factory.JobAction, WorkItem: "G-1", Request: []byte(`{"Kind":"head"}`),
+		Deadline: actionDeadline,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("job (-want +got):\n%s", diff)
+	}
+}
+
+func TestTakeActionJob_TakesTheOldestActionOfTheWorkItemsNamedOnce(t *testing.T) {
+	// Given G-1 and G-2 running, an action of G-1 created before two of G-2's, and a turn of G-2
+	s := openRunStore(t)
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 8, admitted)); err != nil {
+		t.Fatal(err)
+	}
+	var runs []int64
+	for number := 1; number <= 2; number++ {
+		runID, _, err := s.StartRun(t.Context(), "g", number, admitted, newEntry(t, factory.KindIssue))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, runID)
+	}
+	if _, err := s.CreateActionJob(t.Context(), runs[0], "G-1", []byte(`{}`), actionDeadline, admitted); err != nil {
+		t.Fatal(err)
+	}
+	var g2 []int64
+	for range 2 {
+		id, err := s.CreateActionJob(t.Context(), runs[1], "G-2", []byte(`{}`), actionDeadline, admitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g2 = append(g2, id)
+	}
+	if _, err := s.CreateJob(t.Context(), runs[1], []byte(`{}`), admitted); err != nil {
+		t.Fatal(err)
+	}
+
+	// When actions of G-2 are taken three times
+	var taken []int64
+	for range 3 {
+		j, ok, err := s.TakeActionJob(t.Context(), "remote", []string{"G-2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			taken = append(taken, j.ID)
+		}
+	}
+
+	// Then G-2's two actions are taken in order, and neither G-1's action nor the turn
+	if diff := cmp.Diff(g2, taken); diff != "" {
+		t.Errorf("taken (-want +got):\n%s", diff)
+	}
+}
+
+func TestTakeJob_TakesNoAction(t *testing.T) {
+	// Given a running run with an action only
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	if _, err := s.CreateActionJob(t.Context(), runID, "G-1", []byte(`{}`), actionDeadline, admitted); err != nil {
+		t.Fatal(err)
+	}
+
+	// When a turn of the run is taken
+	_, ok, err := s.TakeJob(t.Context(), "local", []int64{runID}, admitted)
+
+	// Then there is none
+	if err != nil || ok {
+		t.Errorf("take turn = %v, %v; want none", ok, err)
+	}
+}
+
+func TestAnswerActionJob_StoresTheAnswerAndEndsTheAction(t *testing.T) {
+	// Given an action taken by "local"
+	s, jobID := takenAction(t)
+
+	// When "local" answers it before its deadline
+	err := s.AnswerActionJob(t.Context(), jobID, "local", []byte(`{"Text":"abc123"}`), admitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the action holds the answer and has ended
+	j, err := s.Job(t.Context(), jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(j.Answer) != `{"Text":"abc123"}` || !j.Ended {
+		t.Errorf("job = %+v, want answered and ended", j)
+	}
+}
+
+func TestAnswerActionJob_RefusesAndStoresNothing(t *testing.T) {
+	tests := []struct {
+		name   string
+		holder string
+		at     time.Time
+		ended  bool
+	}{
+		{name: "another holder", holder: "other", at: admitted},
+		{name: "an ended action", holder: "local", at: admitted, ended: true},
+		{name: "a passed deadline", holder: "local", at: actionDeadline},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given an action taken by "local", ended when the case says so
+			s, jobID := takenAction(t)
+			if tt.ended {
+				if err := s.EndJob(t.Context(), jobID); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// When the case's holder answers it at the case's time
+			err := s.AnswerActionJob(t.Context(), jobID, tt.holder, []byte(`{"Text":"abc123"}`), tt.at)
+
+			// Then the answer is refused and the action holds none
+			if !errors.Is(err, factory.ErrJobRefused) {
+				t.Errorf("answer = %v, want %v", err, factory.ErrJobRefused)
+			}
+			j, err := s.Job(t.Context(), jobID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if j.Answer != nil || j.Ended != tt.ended {
+				t.Errorf("job = %+v, want no answer, ended %v", j, tt.ended)
+			}
+		})
+	}
+}
+
+func TestEndUnendedJobs_EndsAnUnansweredAction(t *testing.T) {
+	// Given an action taken by "local" and not answered
+	s, jobID := takenAction(t)
+
+	// When every unended job is ended
+	if err := s.EndUnendedJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the action has ended and its answer is refused
+	j, err := s.Job(t.Context(), jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !j.Ended {
+		t.Errorf("job = %+v, want ended", j)
+	}
+	err = s.AnswerActionJob(t.Context(), jobID, "local", []byte(`{}`), admitted)
+	if !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("answer = %v, want %v", err, factory.ErrJobRefused)
+	}
+}
+
+func TestRunEnded_TellsARunningRunFromAnEndedOne(t *testing.T) {
+	// Given a running run of G-1
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+
+	// When it is read before and after it ends
+	before, err := s.RunEnded(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EndRun(t.Context(), runID, factory.RunDone, "", admitted); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.RunEnded(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it has not ended before and has after
+	if before || !after {
+		t.Errorf("ended before = %v, after = %v; want false, true", before, after)
 	}
 }

@@ -144,3 +144,63 @@ func TestMergeSpawn_CommitsTheSpawnsUncommittedWorkWithTheTrailerFirst(t *testin
 		t.Error("the spawn's worktree is still there")
 	}
 }
+
+func TestMergedSpawnLeft_AnswersWhetherTheSpawnsWorktreeIsLeftWithAllItsWorkMerged(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// setUp changes the spawn's committed worktree spawn and the work item's worktree main.
+		setUp func(t *testing.T, f *runner.Folders, main, spawn string)
+		want  bool
+	}{
+		{
+			name: "merged and clean",
+			setUp: func(t *testing.T, _ *runner.Folders, main, _ string) {
+				gitIn(t, main, []string{"merge", "--quiet", "--no-ff", "--no-edit", "schematicx/G-40-spawn"})
+			},
+			want: true,
+		},
+		{
+			name:  "not merged",
+			setUp: func(*testing.T, *runner.Folders, string, string) {},
+		},
+		{
+			name: "merged with work left uncommitted",
+			setUp: func(t *testing.T, _ *runner.Folders, main, spawn string) {
+				gitIn(t, main, []string{"merge", "--quiet", "--no-ff", "--no-edit", "schematicx/G-40-spawn"})
+				writeFile(t, filepath.Join(spawn, "c.txt"), "c\n")
+			},
+		},
+		{
+			name: "merged and removed",
+			setUp: func(t *testing.T, f *runner.Folders, main, _ string) {
+				gitIn(t, main, []string{"merge", "--quiet", "--no-ff", "--no-edit", "schematicx/G-40-spawn"})
+				if err := f.Remove(t.Context(), "o/r", "G-40", 3); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// Given a spawn whose branch holds a commit, changed as the case says
+			f, main, spawn := mergeSetup(t, "G-40", 3, "schematicx/G-40-spawn")
+			writeFile(t, filepath.Join(spawn, "b.txt"), "b\n")
+			gitIn(t, spawn, []string{"add", "b.txt"}, append(commitArgs, "add b"))
+			tt.setUp(t, f, main, spawn)
+
+			// When asking whether its worktree is left with all its work merged
+			got, err := f.MergedSpawnLeft(t.Context(), runner.MergeRequest{
+				Repo: "o/r", Ref: "G-40", SpawnRunID: 3, Branch: "schematicx/G-40-spawn",
+			})
+			// Then it answers so
+			if err != nil {
+				t.Fatalf("merged spawn left: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("merged spawn left = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

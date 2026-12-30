@@ -75,7 +75,7 @@ func buildAndReview(t *testing.T, f fixture, buildContext string) {
 // execSQL runs query on f's database.
 func execSQL(t *testing.T, f fixture, query string, args ...any) {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ type storedRun struct {
 // storedRuns reads G-1's runs, oldest first, from SQL.
 func storedRuns(t *testing.T, f fixture) []storedRun {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

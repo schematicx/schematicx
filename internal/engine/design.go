@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // Recreates DesignFetcher and FactoryTools.fetchDesign of the old engine at 723c29a5.
@@ -52,7 +53,29 @@ type designSkip struct {
 // designFolders prepares a run's design folder and saves design files into it.
 type designFolders interface {
 	PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error
-	SaveDesignFile(ref string, spawnRunID int64, name string, content []byte) error
+	SaveDesignFile(ctx context.Context, ref string, spawnRunID int64, name string, content []byte) error
+}
+
+// actionDesignFolders are the design folders of run runID's work item, reached through actions.
+type actionDesignFolders struct {
+	engine *Engine
+	runID  int64
+}
+
+func (a actionDesignFolders) PrepareDesignFolder(ctx context.Context, ref string, spawnRunID int64) error {
+	answer, err := a.engine.act(ctx, ref, a.runID, runner.ActionRequest{
+		Kind: runner.ActionPrepareDesignFolder, Ref: ref, SpawnRunID: spawnRunID,
+	})
+	return failed(answer, err)
+}
+
+func (a actionDesignFolders) SaveDesignFile(ctx context.Context, ref string, spawnRunID int64, name string,
+	content []byte,
+) error {
+	answer, err := a.engine.act(ctx, ref, a.runID, runner.ActionRequest{
+		Kind: runner.ActionSaveDesignFile, Ref: ref, SpawnRunID: spawnRunID, Name: name, Content: content,
+	})
+	return failed(answer, err)
 }
 
 // designFetcher downloads the design files an issue names into the design folder of the run of ref and spawnRunID.
@@ -135,7 +158,7 @@ func (f designFetcher) fetch(ctx context.Context, ref designRef) (name, reason s
 	if resp.ContentLength > maxDesignBytes {
 		return "", "the file is over 10 MB"
 	}
-	if reason := f.save(resp.Body, name, want); reason != "" {
+	if reason := f.save(ctx, resp.Body, name, want); reason != "" {
 		return "", reason
 	}
 	return name, ""
@@ -154,7 +177,7 @@ func (f designFetcher) refuse(u *url.URL) string {
 
 // save writes body to the design folder as name when it is at most maxDesignBytes and its SHA-256 is want, and
 // answers why it wrote nothing otherwise.
-func (f designFetcher) save(body io.Reader, name string, want []byte) string {
+func (f designFetcher) save(ctx context.Context, body io.Reader, name string, want []byte) string {
 	content, err := io.ReadAll(io.LimitReader(body, maxDesignBytes+1))
 	switch {
 	case err != nil:
@@ -166,7 +189,7 @@ func (f designFetcher) save(body io.Reader, name string, want []byte) string {
 		return fmt.Sprintf("the sha256 is %s, not the %s the issue names", hex.EncodeToString(got[:]),
 			hex.EncodeToString(want))
 	}
-	if err := f.folders.SaveDesignFile(f.ref, f.spawnRunID, name, content); err != nil {
+	if err := f.folders.SaveDesignFile(ctx, f.ref, f.spawnRunID, name, content); err != nil {
 		return fmt.Sprintf("could not write the file: %v", err)
 	}
 	return ""
@@ -202,7 +225,8 @@ func callFetchDesign(ctx context.Context, s ToolSet, args json.RawMessage) (Tool
 	}
 	fetcher := designFetcher{
 		client: client, hosts: s.engine.DesignHosts,
-		folders: s.engine.Work, ref: factory.Ref(s.run.Letter, s.run.Number), spawnRunID: s.spawnRunID(),
+		folders: actionDesignFolders{engine: s.engine, runID: s.run.ID},
+		ref:     factory.Ref(s.run.Letter, s.run.Number), spawnRunID: s.spawnRunID(),
 	}
 	return designResult(fetcher.fetchAll(ctx, box.body)), nil
 }
