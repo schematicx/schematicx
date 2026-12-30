@@ -315,28 +315,61 @@ func TestBoard_HandsOutARunsGrantRenewalsAndEndInTheOrderAsked(t *testing.T) {
 	}
 }
 
-func TestBoard_HandsOutARunsEndPastAnActionWhoseTakeWasLostAndWhoseCallerGaveUp(t *testing.T) {
+func TestBoard_HandsOutARunsEndOnceTheGatewayAnswersAnActionWhoseTakeWasLostAndWhoseCallerGaveUp(t *testing.T) {
 	// Given an action of run 6 taken by take 1, whose answer the gateway never read, and whose caller then gave up
 	board, server := served(t, 50*time.Millisecond)
 	gw := gatewayOf(t, server)
+	action := abandonedTakenAction(t, board, gw)
+
+	// When the gateway sends take 1 again, answers the job it gets, and takes after the run's end comes on the board
+	status, data := gw.post("take", []byte(`{"session":"the-gateway","take":1}`))
+	var again gatewayjobs.Job
+	if status == http.StatusOK {
+		if err := json.Unmarshal(data, &again); err != nil {
+			t.Fatal(err)
+		}
+		gw.answer(again, "done")
+	}
+	onBoard(t, board, [2]string{gatewayjobs.EndOf(6), "/end"})
+	end, ok := gw.take()
+
+	// Then the resent take gives the action again, and the end is handed out
+	if status != http.StatusOK || again.ID != action.ID || !ok || end.Path != "/end" {
+		t.Errorf("resent take answered %d with job %d, then took %q (%v); want 200 with job %d, then the end", status,
+			again.ID, end.Path, ok, action.ID)
+	}
+}
+
+func TestBoard_HoldsARunsEndWhileAnActionWhoseCallerGaveUpIsUnansweredAfterALateCopyOfItsTake(t *testing.T) {
+	// Given an action of run 6 the gateway took with take 1 and carries out, whose caller then gave up
+	board, server := served(t, 50*time.Millisecond)
+	gw := gatewayOf(t, server)
+	abandonedTakenAction(t, board, gw)
+
+	// When a late copy of take 1 arrives and the run's end comes on the board
+	gw.post("take", []byte(`{"session":"the-gateway","take":1}`))
+	onBoard(t, board, [2]string{gatewayjobs.EndOf(6), "/end"})
+	got, ok := gw.take()
+
+	// Then the end is not handed out while the action is unanswered
+	if ok {
+		t.Errorf("took %q while the action was unanswered, want nothing", got.Path)
+	}
+}
+
+// abandonedTakenAction puts an action of run 6 on board, has gw take it with its take 1, and then gives up its caller.
+func abandonedTakenAction(t *testing.T, board *gatewayjobs.Board, gw *gateway) gatewayjobs.Job {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	action := sendOrdered(ctx, board, gatewayjobs.InRun(6), "/action")
 	if !gatewayjobs.AwaitOnBoard(t.Context(), board, 1) {
 		t.Fatal("the action never came on the board")
 	}
-	if _, ok := gw.take(); !ok {
+	j, ok := gw.take()
+	if !ok {
 		t.Fatal("take 1 got no job")
 	}
 	cancel()
 	<-action
-
-	// When the gateway sends take 1 again, is refused, and then takes after the run's end comes on the board
-	status, _ := gw.post("take", []byte(`{"session":"the-gateway","take":1}`))
-	onBoard(t, board, [2]string{gatewayjobs.EndOf(6), "/end"})
-	end, ok := gw.take()
-
-	// Then the resent take is answered 410 and the end is handed out
-	if status != http.StatusGone || !ok || end.Path != "/end" {
-		t.Errorf("resent take answered %d, then took %q (%v); want 410, then the end", status, end.Path, ok)
-	}
+	return j
 }

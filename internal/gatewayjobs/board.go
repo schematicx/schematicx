@@ -76,7 +76,7 @@ type Board struct {
 	last    int64
 	waiting []*job
 	// live holds every job not yet answered nor withdrawn, taken or not; a taken job its caller gave up stays until the
-	// gateway answers it or asks for it again, as the gateway may still carry it out.
+	// gateway answers it, as the gateway may still carry it out.
 	live    map[int64]*job
 	changed chan struct{}
 	// foundNone is closed, and made anew, each time a take finds no job to hand out and waits for changed.
@@ -310,9 +310,9 @@ func (b *Board) next() (Job, <-chan struct{}, bool) {
 	return j.Job, nil, true
 }
 
-// retake is job id again, which was taken, while its caller still waits for its answer. A job its caller gave up is
-// taken off the board instead: the gateway asks again because it never read the take's answer, so it never started
-// the job, and none of the jobs ordered after it need wait for it.
+// retake is job id again, which was taken and not yet answered. A job its caller gave up is given too, with the least
+// time left: a copy of the take may have reached the gateway, which may be carrying it out, so the jobs ordered after it
+// wait until the gateway answers it.
 func (b *Board) retake(id int64) (Job, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -320,12 +320,10 @@ func (b *Board) retake(id int64) (Job, bool) {
 	if !ok || !j.taken {
 		return Job{}, false
 	}
-	if j.abandoned {
-		delete(b.live, id)
-		b.wake()
-		return Job{}, false
-	}
 	j.TimeoutMS = timeLeft(j.deadline)
+	if j.abandoned {
+		j.TimeoutMS = 1
+	}
 	return j.Job, true
 }
 
