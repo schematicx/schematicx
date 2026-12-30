@@ -57,6 +57,8 @@ jobs:
           args: release --clean --skip=publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Else GoReleaser takes the highest tag on HEAD: v0.2.0-rc.1 when v0.2.0 is pushed on it.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
 
       - uses: actions/upload-artifact@v7
         with:
