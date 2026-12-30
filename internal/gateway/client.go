@@ -3,7 +3,9 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -24,6 +27,11 @@ type Client struct {
 	HTTP     *http.Client
 	key      string
 	identity string
+	// runID and authorization, when set, are the run c acts for and its Authorization header, sent instead of the key.
+	runID         int64
+	authorization string
+	// regrant, when set, sends the run's grant again after the gateway answered that it holds none for the run.
+	regrant func(context.Context) error
 }
 
 // PullRequest returns pull request number of repo (owner/repo); one GitHub does not have is an error wrapping
@@ -342,6 +350,52 @@ func (c *Client) ReopenIssue(ctx context.Context, repo string, number int) error
 	return nil
 }
 
+// GrantRun lets run grant.RunID fetch grant.Repo from the gateway's copies and hand commits in to it with its key until
+// EndRun or grant.Until, replacing an earlier grant of the run.
+func (c *Client) GrantRun(ctx context.Context, grant factory.RunGrant) error {
+	body := runGrantWire{
+		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
+		Identity: grant.Identity, Until: grant.Until,
+	}
+	if err := c.send(ctx, http.MethodPut, runGrantPath(grant.RunID), body, &doneWire{}); err != nil {
+		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
+	}
+	return nil
+}
+
+// RenewRun grants run grant.RunID as GrantRun does when the gateway holds no grant of it and knows of no end of it; it
+// keeps a grant the gateway holds, and is refused for a run whose grant ended.
+func (c *Client) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+	body := runGrantWire{
+		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
+		Identity: grant.Identity, Until: grant.Until, Renew: true,
+	}
+	if err := c.send(ctx, http.MethodPut, runGrantPath(grant.RunID), body, &doneWire{}); err != nil {
+		return fmt.Errorf("renew run %d's grant: %w", grant.RunID, err)
+	}
+	return nil
+}
+
+// EndRun ends run runID's grant at the gateway, so its key fetches and hands in nothing more.
+func (c *Client) EndRun(ctx context.Context, runID int64) error {
+	if err := c.send(ctx, http.MethodDelete, runGrantPath(runID), nil, &doneWire{}); err != nil {
+		return fmt.Errorf("end run %d's grant: %w", runID, err)
+	}
+	return nil
+}
+
+// EndAllRuns ends every run's grant the gateway holds, as EndRun does for each.
+func (c *Client) EndAllRuns(ctx context.Context) error {
+	if err := c.send(ctx, http.MethodDelete, "/gateway/v1/runs/grants", nil, &doneWire{}); err != nil {
+		return fmt.Errorf("end every run's grant: %w", err)
+	}
+	return nil
+}
+
+func runGrantPath(runID int64) string {
+	return "/gateway/v1/runs/" + strconv.FormatInt(runID, 10) + "/grant"
+}
+
 func issuePath(number int, rest string) string { return "/issues/" + strconv.Itoa(number) + rest }
 
 func pullPath(number int, rest string) string { return "/pulls/" + strconv.Itoa(number) + rest }
@@ -362,7 +416,23 @@ func (c *Client) call(ctx context.Context, method, repo, path string, body, into
 // send sends one method request for the action, with body as JSON when it is not nil, and decodes the answer into
 // into. An error answer is the Go error it stands for; an answer lost after the request went out is an
 // *OutcomeUnknownError.
+//
+// A run's client with a regrant whose call the gateway answers with a *factory.UnknownRunError, which it does before
+// anything reaches GitHub, grants the run again with it and sends the call once more; when regrant fails, the answer is
+// the first one.
 func (c *Client) send(ctx context.Context, method, action string, body, into any) error {
+	err := c.sendOnce(ctx, method, action, body, into)
+	var unknown *factory.UnknownRunError
+	if c.regrant == nil || !errors.As(err, &unknown) {
+		return err
+	}
+	if c.regrant(ctx) != nil {
+		return err
+	}
+	return c.sendOnce(ctx, method, action, body, into)
+}
+
+func (c *Client) sendOnce(ctx context.Context, method, action string, body, into any) error {
 	var reqBody io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
@@ -383,7 +453,14 @@ func (c *Client) send(ctx context.Context, method, action string, body, into any
 	// net/http sends a GET again on its own when a reused connection breaks before the answer; a fresh connection
 	// each time keeps every action sent once.
 	req.Close = true
-	req.Header.Set("Authorization", "Bearer "+c.key)
+	switch {
+	case c.runID != 0 && authorizedRun(c.authorization) != c.runID:
+		return &RunKeyError{Run: c.runID, Method: method, Path: action}
+	case c.authorization != "":
+		req.Header.Set("Authorization", c.authorization)
+	default:
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
 	req.Header.Set("Accept", "application/json")
 	if c.identity != "" {
 		req.Header.Set(identityHeader, c.identity)
@@ -421,4 +498,33 @@ func (c *Client) send(ctx context.Context, method, action string, body, into any
 		return &OutcomeUnknownError{Method: method, Path: action, Err: err}
 	}
 	return nil
+}
+
+// RunKeyError is a run's client whose authorization is missing or names another run, so it sent nothing.
+type RunKeyError struct {
+	Run          int64
+	Method, Path string
+}
+
+func (e *RunKeyError) Error() string {
+	return fmt.Sprintf("%s %s for run %d: the client holds no key of run %d, so nothing was sent", e.Method, e.Path,
+		e.Run, e.Run)
+}
+
+// authorizedRun is the run whose id Basic authorization names as its user, 0 for none.
+func authorizedRun(authorization string) int64 {
+	encoded, ok := strings.CutPrefix(authorization, "Basic ")
+	if !ok {
+		return 0
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return 0
+	}
+	user, _, _ := strings.Cut(string(decoded), ":")
+	runID, err := strconv.ParseInt(user, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return runID
 }

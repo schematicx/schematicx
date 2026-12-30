@@ -56,13 +56,13 @@ func newOldSetup(t *testing.T, files map[string]string) oldSetup {
 	gitIn(t, seed, []string{"add", "-A"}, append(commitArgs, "init"), []string{"push", "--quiet", origin, "main"})
 	gitIn(t, old, []string{"clone", "--quiet", origin, "."}, []string{"config", "user.name", "test"},
 		[]string{"config", "user.email", "test@example.com"})
-	fetch := func(ctx context.Context, clone string, _ time.Duration, refspecs ...string) (string, error) {
+	fetch := func(ctx context.Context, clone, _ string, _ time.Duration, refspecs ...string) (string, error) {
 		return worktree.Git(ctx, clone, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
 	}
 	f := &runner.Folders{
 		Home: t.TempDir(), Clones: []runner.Clone{{Repo: "o/r", URL: origin, Path: old}},
 		WorktreeRemoveLimit: 5 * time.Second, Fetch: fetch,
-		DefaultBranch: func(context.Context, string) (string, error) { return "main", nil },
+		DefaultBranch: func(context.Context, string, string) (string, error) { return "main", nil },
 	}
 	return oldSetup{origin: origin, old: old, f: f}
 }

@@ -19,8 +19,9 @@ import (
 // ToolServers connects to the MCP servers other than the factory's that a station's tools name. It holds their access,
 // so the agent never has it: their tools reach the agent only through the factory's MCP endpoint.
 type ToolServers interface {
-	// Connect starts or reaches each server and returns a client of their allowed tools, which the caller closes.
-	Connect(ctx context.Context, servers []mcpclient.Server) (ToolClient, error)
+	// Connect starts or reaches each server for run runID and returns a client of their allowed tools, which the caller
+	// closes. Run 0 is none: the servers are reached only to check their access, and the client lists and calls nothing.
+	Connect(ctx context.Context, runID int64, servers []mcpclient.Server) (ToolClient, error)
 }
 
 // ToolClient is connected to MCP servers and lists and calls only their allowed tools, as mcpclient.Client does.
@@ -102,7 +103,7 @@ func (r *Engine) connectServers(ctx context.Context, runID int64, station factor
 		return fmt.Sprintf("station %s names MCP servers, but this engine cannot connect to any", station.Name), ""
 	}
 	// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
-	client, err := r.ToolServers.Connect(ctx, servers)
+	client, err := r.ToolServers.Connect(ctx, runID, servers)
 	if signInErr, ok := errors.AsType[*mcpclient.SignInNeededError](err); ok {
 		return signInReason(signInErr.Server), signInErr.Server
 	}

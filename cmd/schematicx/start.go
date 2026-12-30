@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -208,6 +209,21 @@ func identityClients(client *gateway.Client, names []string) map[string]*gateway
 	return clients
 }
 
+// runClients turns a run and its Authorization header into the gateway's clients its tools act with, in its name,
+// sending the run's grant again with regrant when the gateway holds none for it.
+func runClients(client *gateway.Client, identities map[string]*gateway.Client,
+) func(runID int64, authorization string, regrant func(context.Context) error) agentrun.RunClients {
+	return func(runID int64, authorization string, regrant func(context.Context) error) agentrun.RunClients {
+		run := client.ForRun(runID, authorization).WithRegrant(regrant)
+		posters := make(map[string]agentrun.Poster, len(identities))
+		for name := range identities {
+			posters[name] = run.As(name)
+		}
+		tracker := github.NewIssueTracker(run)
+		return agentrun.RunClients{Pulls: run, Posters: posters, Tickets: tracker, Issues: tracker}
+	}
+}
+
 func identityPosters(clients map[string]*gateway.Client) map[string]agentrun.Identity {
 	posters := make(map[string]agentrun.Identity, len(clients))
 	for name, client := range clients {
@@ -296,12 +312,26 @@ type toolServers struct {
 	hidden []string
 	// access holds the access of the servers signed in to with `schematicx mcp connect`.
 	access mcpauth.Store
+	// allows is nil when a run's live grant at the gateway names a server's tool, and logs a refusal.
+	allows func(runID int64, server, tool string) error
 }
 
 // Connect connects to servers with mcpclient.Connect, giving a server at a URL without token_env its stored access
 // when it was signed in to. Such a server that refuses its access, or has none, answers a *mcpclient.SignInNeededError
-// naming it, which the engine holds the run for.
-func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (agentrun.ToolClient, error) {
+// naming it, which the engine holds the run for. A tool the run's grant does not name is refused before anything is
+// connected, and the client checks each listing and call against the grant as it is then.
+func (t toolServers) Connect(ctx context.Context, runID int64, servers []mcpclient.Server) (agentrun.ToolClient,
+	error,
+) {
+	if runID != 0 {
+		for _, s := range servers {
+			for _, tool := range s.Tools {
+				if err := t.allows(runID, s.Name, tool); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	servers = slices.Clone(servers)
 	for i, s := range servers {
 		if s.URL == "" || s.TokenEnv != "" {
@@ -317,8 +347,56 @@ func (t toolServers) Connect(ctx context.Context, servers []mcpclient.Server) (a
 	if err != nil {
 		return nil, err
 	}
-	return client, nil
+	return grantedTools{client: client, runID: runID, servers: servers, allows: t.allows}, nil
 }
+
+// grantedTools lists and calls only the tools of client that run runID's grant names at the time, so a run that ended
+// loses them while still connected.
+type grantedTools struct {
+	client  *mcpclient.Client
+	runID   int64
+	servers []mcpclient.Server
+	allows  func(runID int64, server, tool string) error
+}
+
+// Tools lists nothing, without asking any server, once run runID's grant no longer names every tool it connected to,
+// as after the run ended.
+func (g grantedTools) Tools(ctx context.Context) ([]mcpclient.Tool, error) {
+	if !g.stillGranted() {
+		return nil, nil
+	}
+	tools, err := g.client.Tools(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(tools, func(tool mcpclient.Tool) bool {
+		return g.allows(g.runID, tool.Server, tool.Name) != nil
+	}), nil
+}
+
+// stillGranted reports whether run runID's grant still names every tool it connected to; true outside a run.
+func (g grantedTools) stillGranted() bool {
+	if g.runID == 0 {
+		return true
+	}
+	for _, s := range g.servers {
+		for _, tool := range s.Tools {
+			if g.allows(g.runID, s.Name, tool) != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (g grantedTools) Call(ctx context.Context, server, tool string, args json.RawMessage) (mcpclient.Result, error) {
+	if err := g.allows(g.runID, server, tool); err != nil {
+		return mcpclient.Result{}, err
+	}
+	return g.client.Call(ctx, server, tool, args)
+}
+
+func (g grantedTools) Close() error { return g.client.Close() }
 
 func mcpServerNames(cfg config.Config) []string {
 	return mcpNames(cfg.MCPServers)
@@ -336,8 +414,8 @@ func servedRepos(cfg config.Config) []string {
 	return served
 }
 
-// gatewayListen is the gateway's address: only this machine may reach it. Its API answers only a holder of its key, but
-// a git fetch under gateway.GitPrefix needs no key.
+// gatewayListen is the gateway's address: only this machine may reach it. Its API answers only a holder of its key, and
+// a git fetch under gateway.GitPrefix only a granted run's key or the runner's own.
 const gatewayListen = "127.0.0.1:0"
 
 // gitHubGitURL gives the address of a repo on GitHub for git, <root>/<owner>/<repo>.git from its owner/repo and never
@@ -525,6 +603,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	identities := identityClients(throughGateway, gw.Identities())
 	work := localWork(home, cfg, throughGateway.BaseURL, logger)
 	work.CurrentHiddenEnvs = servers.HiddenEnvs
+	work.Authorization = gw.Copies().RunnerAuthorization()
 	for _, hook := range work.HooksLeftBehind(ctx) {
 		fmt.Fprintf(stderr, "warning: %s does not run before pushes; only a pre-push hook under a core.hooksPath inside "+
 			"the repo does\n", hook)
@@ -533,12 +612,13 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
-		Remote: gw.Copies(), Trust: trust,
+		Remote: gw.Copies(), Trust: trust, ForRun: runClients(throughGateway, identities),
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 		MCPServers: servers.Servers, ToolServers: toolServers{
 			log: logger, hidden: gateway.TokenEnvs(cfg.Identities), access: mcpauth.NewStore(home),
+			allows: gw.AllowsTool,
 		},
 	}
 	if err := engine.Recover(ctx); err != nil {

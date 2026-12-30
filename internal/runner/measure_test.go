@@ -69,7 +69,7 @@ func measuredRepo(t *testing.T) (f *runner.Folders, clone, origin string) {
 	f, clone = clonedRepo(t)
 	origin = gitIn(t, clone, []string{"remote", "get-url", "origin"})
 	gitIn(t, origin, []string{"config", "receive.denyCurrentBranch", "ignore"})
-	f.Fetch = func(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error) {
+	f.Fetch = func(ctx context.Context, clone, _ string, limit time.Duration, refspecs ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		return worktree.Git(ctx, clone, append([]string{"fetch", "--quiet", "origin"}, refspecs...)...)
@@ -148,7 +148,7 @@ func TestMeasureMerged_HoldsTheClonesLockWhileFetching(t *testing.T) {
 	// Given a clone of G/repo whose fetch tries the clone's lock
 	f, clone, _ := measuredRepo(t)
 	var tried error
-	f.Fetch = func(ctx context.Context, _ string, _ time.Duration, _ ...string) (string, error) {
+	f.Fetch = func(ctx context.Context, _, _ string, _ time.Duration, _ ...string) (string, error) {
 		unlock, err := worktree.LockCloneWithin(ctx, clone, 50*time.Millisecond)
 		if err == nil {
 			unlock()
@@ -214,7 +214,7 @@ func TestMeasureMerged_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T
 	f, clone, origin := measuredRepo(t)
 	commit := pushSquash(t, origin, "Add a (#3)", "a\n")
 	gitIn(t, clone, []string{"fetch", "--quiet", "origin"})
-	f.Fetch = func(context.Context, string, time.Duration, ...string) (string, error) {
+	f.Fetch = func(context.Context, string, string, time.Duration, ...string) (string, error) {
 		return "fatal: origin is gone\n", errors.New("exit status 128")
 	}
 
@@ -272,5 +272,34 @@ func TestMeasureMerged_FailsForARepoWithoutAClone(t *testing.T) {
 	// Then it fails
 	if err == nil {
 		t.Error("measure in a repo without a clone: no error")
+	}
+}
+
+func TestMeasureMerged_FetchesWithTheRunnersOwnKey(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #3 squash-merged on origin's main after the clone was made, and an origin that serves only the runner's
+	// own key
+	f, _, origin := measuredRepo(t)
+	commit := pushSquash(t, origin, "Add a (#3)", "a\n")
+	f.Authorization = "Basic runner-key"
+	fetch := f.Fetch
+	f.Fetch = func(ctx context.Context, clone, authorization string, limit time.Duration, refspecs ...string) (string,
+		error,
+	) {
+		if authorization != "Basic runner-key" {
+			return "fatal: the requested URL returned error: 403\n", errors.New("exit status 128")
+		}
+		return fetch(ctx, clone, authorization, limit, refspecs...)
+	}
+
+	// When measuring PR #3, which no run asks for
+	measured, err := f.MeasureMerged(t.Context(), runner.MeasureRequest{Repo: "G/repo", Numbers: []int{3}})
+	// Then the fetch brought #3's squash commit in
+	if err != nil {
+		t.Fatalf("measure merged: %v", err)
+	}
+	if measured.FetchFailure != "" || len(measured.PullRequests) != 1 || measured.PullRequests[0].MergeCommit != commit {
+		t.Errorf("measured = %+v, want #3 at %s with no fetch failure", measured, commit)
 	}
 }

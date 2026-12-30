@@ -51,7 +51,7 @@ func (f *Folders) oldWorktrees(ref string) []string {
 // with commits that are on no branch of origin, which is fetched once to tell; or when one of them cannot be read. The
 // old clone is read only until the runner's clone has ref's branch, which a check that passed came before, so the
 // person's later work there is theirs. The old worktrees and the old clone are only read.
-func (f *Folders) checkOldWork(ctx context.Context, clone string, c Clone, ref string) error {
+func (f *Folders) checkOldWork(ctx context.Context, clone string, c Clone, ref, authorization string) error {
 	for _, dir := range f.oldWorktrees(ref) {
 		if !worktree.Occupied(dir) {
 			continue
@@ -89,7 +89,7 @@ func (f *Folders) checkOldWork(ctx context.Context, clone string, c Clone, ref s
 		}
 		if !fetched {
 			fetched = true
-			if out, err := f.lockedFetch(ctx, clone); err != nil {
+			if out, err := f.lockedFetch(ctx, clone, authorization); err != nil {
 				return fmt.Errorf("fetch to compare the old clone's branches with: %s", commandoutput.FirstLine(out, err))
 			}
 			if onOrigin(ctx, clone, commit) {
@@ -110,13 +110,13 @@ func onOrigin(ctx context.Context, clone, commit string) bool {
 	return err == nil && strings.TrimSpace(out) != ""
 }
 
-func (f *Folders) lockedFetch(ctx context.Context, clone string) (string, error) {
+func (f *Folders) lockedFetch(ctx context.Context, clone, authorization string) (string, error) {
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	return f.fetch()(ctx, clone, 0)
+	return f.fetch()(ctx, clone, authorization, 0)
 }
 
 // HooksLeftBehind are the pre-push hooks of the old clones that the runner's clones do not run: one in the clone's

@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -12,8 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -313,7 +317,12 @@ func TestRemotePush_RefusesACommitAnotherRunHandedOverAndLeavesGitHubAsItWas(t *
 	// Given G-1's branch with a commit that run 1 handed over to the gateway
 	f := newFixture(t, "")
 	work := workOf(t, f.engine)
-	prepared, err := work.Prepare(t.Context(), runner.FolderRequest{Repo: "Acme/Widgets", Ref: "G-1", RunID: 1, Branch: branch})
+	if err := f.engine.Remote.GrantRun(t.Context(), factory.RunGrant{RunID: 1, Repo: "Acme/Widgets"}); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := work.Prepare(t.Context(), runner.FolderRequest{
+		Repo: "Acme/Widgets", Ref: "G-1", RunID: 1, Branch: branch, Authorization: f.engine.Remote.RunAuthorization(1),
+	})
 	if err != nil || prepared.Failure != nil {
 		t.Fatalf("Prepare = %+v, %v", prepared, err)
 	}
@@ -327,9 +336,13 @@ func TestRemotePush_RefusesACommitAnotherRunHandedOverAndLeavesGitHubAsItWas(t *
 	if err != nil || handed.Refused {
 		t.Fatalf("HandOver = %+v, %v", handed, err)
 	}
+	grant := factory.RunGrant{RunID: 2, Repo: "Acme/Widgets", Branch: branch, Tools: []string{"push_branch"}}
+	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
 	before := refsOf(t, f.origin)
 
-	// When the engine's remote is asked to push that commit for run 2
+	// When the engine's remote is asked to push that commit for run 2, granted the branch with push_branch
 	err = f.engine.Remote.Push(t.Context(), "Acme/Widgets", 2, "G-1", branch, commit)
 
 	// Then it is refused as not run 2's, and the stand-in's refs are as they were
@@ -426,5 +439,246 @@ func TestPushBranch_AnswersThatTheKeyHasNoAccessNamingTheRepoWhenTheGatewayCanno
 	text := answer.Content[0].Text
 	if !answer.IsError || !strings.Contains(text, "no access to Acme/Widgets") || strings.Contains(text, "try again") {
 		t.Errorf("answer = %+v, want an error saying the key has no access to Acme/Widgets", answer)
+	}
+}
+
+func TestRunOnce_EndsTheRunsGrantSoItsKeyFetchesNothingAfterTheRun(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, and a claude that fetches from origin in its worktree before it finishes, failing when it cannot
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "git fetch --quiet origin || exit 1")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run, which fetched with its key, is done, and a fetch with its key afterwards is answered 403
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	key := "http.extraHeader=Authorization: " + f.engine.Remote.RunAuthorization(d.Run.ID)
+	out, err := exec.CommandContext(t.Context(), "git", "-C", f.clone, "-c", key, "fetch", "--quiet", "origin").
+		CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "403") {
+		t.Errorf("fetch after the run = %v\n%s, want it answered 403", err, out)
+	}
+}
+
+// failingFirstEnd is a Remote whose first EndRun fails without reaching the gateway, as an end a gateway could not keep
+// before it started again.
+type failingFirstEnd struct {
+	engine.Remote
+	once *sync.Once
+}
+
+func (f failingFirstEnd) EndRun(ctx context.Context, runID int64) error {
+	failed := false
+	f.once.Do(func() { failed = true })
+	if failed {
+		return errors.New("the gateway answered: read-only file system")
+	}
+	return f.Remote.EndRun(ctx, runID)
+}
+
+func TestRunOnce_EndsAgainARunsGrantWhoseEndFailedSoItsKeyFetchesNothing(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a claude that finishes, and a gateway whose first end of a grant fails
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "")
+	f.engine.Remote = failingFirstEnd{Remote: f.engine.Remote, once: &sync.Once{}}
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then a fetch with the run's key is answered 403
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	key := "http.extraHeader=Authorization: " + f.engine.Remote.RunAuthorization(d.Run.ID)
+	out, err := exec.CommandContext(t.Context(), "git", "-C", f.clone, "-c", key, "fetch", "--quiet", "origin").
+		CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "403") {
+		t.Errorf("fetch after the run = %v\n%s, want it answered 403", err, out)
+	}
+}
+
+// refusingGrants is a Remote whose gateway refuses every grant.
+type refusingGrants struct{ engine.Remote }
+
+func (refusingGrants) GrantRun(context.Context, factory.RunGrant) error {
+	return errors.New("the gateway answered: the gateway is closing")
+}
+
+func TestRunOnce_FailsTheRunWithTheGatewaysMessageWhenTheGrantIsRefused(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a claude that would finish, and a gateway that refuses every grant
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "")
+	f.engine.Remote = refusingGrants{Remote: f.engine.Remote}
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed with the gateway's message
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed || !strings.Contains(d.Run.FailureReason, "the gateway is closing") {
+		t.Errorf("run = %+v, want failed with the gateway's message", d.Run)
+	}
+}
+
+// restartingBeforeFirstTool makes f's gateway start again over its home folder just before the run's first tool call
+// reaches it, and answers what the engine gave ForRun for the last tool call: the run's id, key and regrant.
+func restartingBeforeFirstTool(t *testing.T, f fixture) func() (int64, string, func(context.Context) error) {
+	t.Helper()
+	forRun := f.engine.ForRun
+	var once sync.Once
+	var mu sync.Mutex
+	var id int64
+	var key string
+	var again func(context.Context) error
+	f.engine.ForRun = func(runID int64, authorization string, regrant func(context.Context) error) engine.RunClients {
+		once.Do(func() { f.gateway.restart(t) })
+		mu.Lock()
+		id, key, again = runID, authorization, regrant
+		mu.Unlock()
+		return forRun(runID, authorization, regrant)
+	}
+	return func() (int64, string, func(context.Context) error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return id, key, again
+	}
+}
+
+func TestGatewayRestart_ARunningAgentsToolCallAndFetchWorkAgainWithNoOtherStep(t *testing.T) {
+	t.Parallel()
+
+	// Given a station listing comment_pr whose work item's PR #12 is open, reached through the gateway in the run's
+	// name, and a gateway that starts again over the same home folder once the run is going
+	gh := &commentPRGitHub{state: "open"}
+	f := grantedCommentFixture(t, gh)
+	f.gateway.setStandIn("Acme/Widgets", serveStandIn(t, f.origin, testGitHubKey, ""))
+	setPR(t, f, 12)
+	restartingBeforeFirstTool(t, f)
+	dir := t.TempDir()
+	answer, fetched := filepath.Join(dir, "answer"), filepath.Join(dir, "fetched")
+
+	// When the agent comments on its PR and then fetches from origin
+	fakeClaude(t, f.engine, "tool comment_pr '"+textArgs(t, "@coderabbitai review")+"' '"+answer+"'\n"+
+		"git fetch --quiet origin > '"+fetched+"' 2>&1 && echo fetched >> '"+fetched+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the comment is posted on #12 and the fetch succeeds
+	if got := readToolAnswer(t, answer); got.IsError {
+		t.Errorf("comment_pr = %+v, want the comment posted", got)
+	}
+	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review" {
+		t.Errorf("comments = %q, want one with the text", got)
+	}
+	if got := readFileTrimmed(t, fetched); got != "fetched" {
+		t.Errorf("git fetch said %q, want it done", got)
+	}
+}
+
+func TestGatewayRestart_ARunningAgentsPushIsHandedOverAgainAndReachesGitHub(t *testing.T) {
+	t.Parallel()
+
+	// Given PR #5 open, and a gateway that starts again over the same home folder just before the agent's push
+	f := pushFixture(t, &pullsGitHub{pulls: []map[string]any{ghPull(5, "open", false)}})
+	pulls := f.engine.Pulls
+	f.engine.ForRun = func(int64, string, func(context.Context) error) engine.RunClients {
+		return engine.RunClients{Pulls: pulls}
+	}
+	restartingBeforeFirstTool(t, f)
+	head := filepath.Join(t.TempDir(), "head")
+
+	// When the agent commits and calls push_branch
+	answer := pushBranchRun(t, f, commitScript(head), "{}")
+
+	// Then the push is done and the stand-in has the branch at the agent's commit
+	if answer.IsError {
+		t.Errorf("push_branch = %+v, want the commit pushed", answer)
+	}
+	if got, want := originBranch(t, f), readFileTrimmed(t, head); got != want {
+		t.Errorf("the stand-in's %s = %q, want the agent's commit %s", branch, got, want)
+	}
+}
+
+func TestGatewayRestart_ARunThatEndedBeforeItIsNotGrantedAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given a run at a station listing comment_pr that commented on PR #12 and ended, and then a gateway that started
+	// again over the same home folder having lost its file of grants, so it knows nothing of the run
+	gh := &commentPRGitHub{state: "open"}
+	f := grantedCommentFixture(t, gh)
+	setPR(t, f, 12)
+	lastRun := restartingBeforeFirstTool(t, f)
+	commentPRRun(t, f, textArgs(t, "first"))
+	f.gateway.forgetGrants(t)
+	f.gateway.restart(t)
+	runID, key, regrant := lastRun()
+
+	// When the ended run's client, with the regrant the engine gave it, comments on #12 again
+	err := f.gateway.engineClient().ForRun(runID, key).WithRegrant(regrant).
+		CreateComment(t.Context(), "acme/widgets", 12, "second")
+
+	// Then the gateway refuses it as an unknown run, and only the first comment was posted
+	var unknown *factory.UnknownRunError
+	if !errors.As(err, &unknown) {
+		t.Errorf("err = %v, want an *factory.UnknownRunError", err)
+	}
+	if got := gh.posted(); len(got) != 1 || got[0] != "first" {
+		t.Errorf("comments = %q, want the first alone", got)
+	}
+}
+
+func TestRunOnce_RenewsAGoingRunsGrantSoItsGitFetchesAfterTheGatewayStartsAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, and a claude that waits while the gateway starts again, then fetches from origin, failing when it
+	// cannot
+	f := newFixture(t, "")
+	waiting := filepath.Join(t.TempDir(), "waiting")
+	restarted := filepath.Join(t.TempDir(), "restarted")
+	fakeClaude(t, f.engine, "touch '"+waiting+"'\nwhile [ ! -e '"+restarted+"' ]; do sleep 0.01; done\n"+
+		"git fetch --quiet origin || exit 1")
+	done := make(chan error, 1)
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
+	for {
+		if _, err := os.Stat(waiting); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("RunOnce ended before the claude waited: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	// When the gateway starts again over its home folder, and the engine makes another pass
+	f.gateway.restart(t)
+	if err := os.WriteFile(restarted, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.Wake()
+
+	// Then the run, which fetched with its key, is done
+	if err := <-done; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
 	}
 }

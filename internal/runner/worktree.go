@@ -32,6 +32,8 @@ type FolderRequest struct {
 	BranchMade bool
 	// SourceSpawnRunID is the spawned run whose checkout a spawn starts from, or 0 for the work item's own worktree.
 	SourceSpawnRunID int64
+	// Authorization is the value of the Authorization header the run's fetches from origin send: the run's key.
+	Authorization string
 }
 
 // PrepareStep is the step of Prepare that failed.
@@ -89,24 +91,26 @@ func (f *Folders) logger() *slog.Logger {
 	return f.Logger
 }
 
-// Fetch runs git fetch from origin with refspecs in clone, within limit when it is positive, and returns git's output.
-type Fetch func(ctx context.Context, clone string, limit time.Duration, refspecs ...string) (string, error)
+// Fetch runs git fetch from origin with refspecs in clone, within limit when it is positive, sending authorization as
+// each request's Authorization header when it is set, and returns git's output.
+type Fetch func(ctx context.Context, clone, authorization string, limit time.Duration, refspecs ...string) (string,
+	error)
 
 func (f *Folders) fetch() Fetch {
 	if f.Fetch != nil {
 		return f.Fetch
 	}
-	return func(context.Context, string, time.Duration, ...string) (string, error) { return "", ErrNoFetch }
+	return func(context.Context, string, string, time.Duration, ...string) (string, error) { return "", ErrNoFetch }
 }
 
-// DefaultBranch reads the name of the branch origin's HEAD points at for clone.
-type DefaultBranch func(ctx context.Context, clone string) (string, error)
+// DefaultBranch reads the name of the branch origin's HEAD points at for clone, sending authorization as Fetch does.
+type DefaultBranch func(ctx context.Context, clone, authorization string) (string, error)
 
 func (f *Folders) defaultBranch() DefaultBranch {
 	if f.DefaultBranch != nil {
 		return f.DefaultBranch
 	}
-	return func(context.Context, string) (string, error) { return "", ErrNoDefaultBranch }
+	return func(context.Context, string, string) (string, error) { return "", ErrNoDefaultBranch }
 }
 
 func (f *Folders) runLog(req FolderRequest) *slog.Logger {
@@ -133,7 +137,7 @@ func (f *Folders) Exists(ref string, spawnRunID int64) bool {
 // item an earlier version left outside the runner's clone fails it first, as checkOldWork says. A failed add is undone
 // unless the clone was busy. Its error is a *PrepareError, or ErrNoClone.
 func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, error) {
-	clone, err := f.readyClone(ctx, req.Repo)
+	clone, err := f.readyClone(ctx, req.Repo, req.Authorization)
 	if errors.Is(err, ErrNoClone) {
 		return Prepared{}, fmt.Errorf("prepare worktree of %s: %w", req.Ref, err)
 	}
@@ -142,7 +146,7 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 	}
 	log := f.runLog(req)
 	c, _ := f.config(req.Repo)
-	if err := f.checkOldWork(ctx, clone, c, req.Ref); err != nil {
+	if err := f.checkOldWork(ctx, clone, c, req.Ref, req.Authorization); err != nil {
 		log.Error("find old work", "err", err)
 		return Prepared{}, &PrepareError{Step: StepOldWork, FirstLine: err.Error(), Err: err}
 	}
@@ -151,7 +155,7 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 	}
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
 	if req.BranchMade {
-		if out, err := f.branchFromOrigin(ctx, clone, req.Branch); err != nil {
+		if out, err := f.branchFromOrigin(ctx, clone, req.Branch, req.Authorization); err != nil {
 			log.Error("make the branch from origin's", "err", err, "output", out)
 			return Prepared{}, &PrepareError{Step: StepOrigin, FirstLine: commandoutput.FirstLine(out, err), Err: err}
 		}
@@ -165,8 +169,13 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 		return Prepared{}, &PrepareError{Step: StepClear, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
 	prepared := Prepared{BranchExisted: branchExisted, WorktreeExisted: worktree.Occupied(worktreeDir)}
-	fetchAll := func(ctx context.Context, clone string) (string, error) { return f.fetch()(ctx, clone, 0) }
-	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, fetchAll, f.defaultBranch()); err != nil {
+	fetchAll := func(ctx context.Context, clone string) (string, error) {
+		return f.fetch()(ctx, clone, req.Authorization, 0)
+	}
+	defaultBranch := func(ctx context.Context, clone string) (string, error) {
+		return f.defaultBranch()(ctx, clone, req.Authorization)
+	}
+	if out, err := worktree.Add(ctx, clone, req.Branch, worktreeDir, req.BranchMade, fetchAll, defaultBranch); err != nil {
 		log.Error("add worktree", "err", err, "output", out)
 		if !errors.Is(err, worktree.ErrCloneBusy) {
 			f.revertAdd(ctx, f.addition(clone, req, prepared), log)
