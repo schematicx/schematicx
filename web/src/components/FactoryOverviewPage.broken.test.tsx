@@ -118,6 +118,33 @@ describe("Factory overview edit mode with a broken station file", () => {
     expect(saves(fetcher).map((s) => s.deletes)).toEqual([[]]);
   });
 
+  it("Given audit.md marked for deletion in a held draft that changes review's time limit When audit.md is replaced with other broken text and the floor is edited again Then the save sends no deletes", async () => {
+    // Given
+    let broken = [TORN];
+    const fetcher = vi.fn<Fetcher>((url: string, init?: RequestInit) => {
+      if (url !== EDITS) return reply(200, { ...files(), broken });
+      if (sentBody(init).dryRun === true) return reply(200, { key: "core", problems: [] });
+      return reply(201, { key: "core", problems: [], pullRequest: 12, url: "https://github.com/acme/defs/pull/12" });
+    });
+    mountEditable(fetcher);
+    fireEvent.click(screen.getByTestId("edit-floor"));
+    fireEvent.click(await screen.findByTestId("fe-broken-delete-audit"));
+    fireEvent.click(screen.getByTestId("station-review"));
+    await screen.findByTestId("fe-properties");
+    fireEvent.change(screen.getByTestId("fe-time_limit"), { target: { value: "45m" } });
+    fireEvent.click(screen.getByTestId("fe-done"));
+    broken = [{ ...TORN, raw: "---\nnext: [end\nA newer audit.\n" }];
+
+    // When
+    fireEvent.click(screen.getByTestId("edit-floor"));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("fe-open-pr").disabled).toBe(false));
+    fireEvent.click(screen.getByTestId("fe-open-pr"));
+
+    // Then
+    await waitFor(() => expect(screen.getByTestId("fe-pending")).toBeTruthy());
+    expect(saves(fetcher).map((s) => s.deletes)).toEqual([[]]);
+  });
+
   it("Given a broken station-1.md and no readable station-1 When Add station is clicked Then the new station is station-2", async () => {
     // Given
     mountEditable(tornServer([{ ...TORN, name: "station-1", path: "factories/core/stations/station-1.md" }]));

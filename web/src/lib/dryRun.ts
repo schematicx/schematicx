@@ -16,7 +16,7 @@ export function editBody(draft: StationFiles, loaded: StationFiles): EditBody | 
   const changes = draft.stations
     .filter((f) => JSON.stringify({ ...f, raw: "" }) !== JSON.stringify({ ...before.get(f.name), raw: "" }))
     .map((f) => ({ path: f.path, content: serializeStation({ frontMatter: f.frontMatter, prompt: f.prompt }) }));
-  const deletes = [...loaded.stations.filter((f) => !kept.has(f.name)).map((f) => f.path), ...(draft.brokenDeletes ?? [])];
+  const deletes = [...loaded.stations.filter((f) => !kept.has(f.name)).map((f) => f.path), ...(draft.brokenDeletes ?? []).map((d) => d.path)];
   return changes.length === 0 && deletes.length === 0 ? null : { changes, deletes };
 }
 

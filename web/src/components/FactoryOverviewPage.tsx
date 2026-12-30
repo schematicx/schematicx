@@ -205,7 +205,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         const held = draftsRef.current[factoryKey];
         const heldBase = loadedRef.current[factoryKey];
         const brokenNames = new Set(brokenFiles.map((b) => b.name));
-        const brokenPaths = new Set(brokenFiles.map((b) => b.path));
+        const brokenRaws = new Map(brokenFiles.map((b) => [b.path, b.raw]));
         // A draft station named as a broken file would be written over that file, unread.
         const collides = (draft: StationFiles) => draft.stations.some((s) => brokenNames.has(s.name));
         // A draft built on older files, held or kept, would quietly undo the upstream changes in the next pull request.
@@ -227,10 +227,10 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
           clearKeptDraft(factoryKey);
           setDroppedNotice(factoryKey);
         }
-        // A broken file that has left the folder since it was marked can no longer be deleted.
+        // A broken file that has left the folder or changed since it was marked is not the one chosen for deletion.
         const withLiveDeletes = (draft: StationFiles): StationFiles => ({
           ...draft,
-          brokenDeletes: (draft.brokenDeletes ?? []).filter((p) => brokenPaths.has(p)),
+          brokenDeletes: (draft.brokenDeletes ?? []).filter((d) => brokenRaws.get(d.path) === d.raw),
         });
         const restored = kept !== null && !stale ? withLiveDeletes(kept.draft) : null;
         if (kept !== null && restored !== null) {
@@ -743,7 +743,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         {editing && (broken[factoryKey]?.length ?? 0) > 0 && (
           <div className="fe-broken" data-testid="fe-broken" role="region" aria-label="Station files that cannot be read">
             {broken[factoryKey]!.map((b) => {
-              const deleting = draft?.brokenDeletes?.includes(b.path) ?? false;
+              const deleting = draft?.brokenDeletes?.some((d) => d.path === b.path) ?? false;
               return (
                 <div className="fe-broken-file" key={b.path} data-testid={`fe-broken-${b.name}`}>
                   <span className="fe-broken-head">
@@ -756,8 +756,8 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
                       disabled={draft === undefined || locked}
                       onClick={() =>
                         editDraft((files) => {
-                          const rest = (files.brokenDeletes ?? []).filter((p) => p !== b.path);
-                          return { ...files, brokenDeletes: deleting ? rest : [...rest, b.path] };
+                          const rest = (files.brokenDeletes ?? []).filter((d) => d.path !== b.path);
+                          return { ...files, brokenDeletes: deleting ? rest : [...rest, { path: b.path, raw: b.raw }] };
                         })
                       }
                     >

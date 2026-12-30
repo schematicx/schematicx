@@ -1,4 +1,4 @@
-import type { StationFile, StationFiles } from "../issueTypes";
+import type { BrokenDelete, StationFile, StationFiles } from "../issueTypes";
 import { readStored, removeStored, writeStored } from "./storage";
 
 /** A floor's unsaved station draft, kept with the files it was copied from and the positions of added stations. */
@@ -26,6 +26,9 @@ const isStationFile = (value: unknown): value is StationFile =>
 const isStationFiles = (value: unknown): value is StationFiles =>
   isObject(value) && Array.isArray(value['stations']) && value['stations'].every(isStationFile);
 
+const isBrokenDelete = (value: unknown): value is BrokenDelete =>
+  isObject(value) && typeof value['path'] === "string" && typeof value['raw'] === "string";
+
 const isPoint = (value: unknown): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number" && Number.isFinite(n));
 
@@ -45,7 +48,7 @@ export function readKeptDraft(factoryKey: string): KeptDraft | null {
   if (!isObject(value) || value['version'] !== 1) return null;
   if (!isStationFiles(value['base']) || !isStationFiles(value['draft']) || !isPositions(value['positions'])) return null;
   const brokenDeletes = value['draft']['brokenDeletes'];
-  const deletes = Array.isArray(brokenDeletes) && brokenDeletes.every((p) => typeof p === "string") ? { brokenDeletes } : {};
+  const deletes = Array.isArray(brokenDeletes) && brokenDeletes.every(isBrokenDelete) ? { brokenDeletes } : {};
   return { version: 1, base: { stations: value['base'].stations }, draft: { stations: value['draft'].stations, ...deletes }, positions: value['positions'] };
 }
 

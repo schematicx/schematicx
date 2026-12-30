@@ -382,7 +382,6 @@ export interface StationFileWire {
 /** How a save reaches the definition: written into the folder, or opened as a pull request on its GitHub repo. */
 export type SaveBy = "folder" | "pull_request";
 
-/** GET /api/factories/{key}/stations's body with status 200: the station files in file-name order. */
 /** A station file whose front matter has no closing `---` line or is not a YAML map, as it is on disk. */
 export interface BrokenStationFile {
   /** The file name without `.md`. */
@@ -395,6 +394,7 @@ export interface BrokenStationFile {
   problem: string;
 }
 
+/** GET /api/factories/{key}/stations's body with status 200: the station files in file-name order. */
 export interface FactoryStationsResponse {
   stations: StationFileWire[];
   /** The station files whose front matter cannot be read, in file-name order; empty when there are none. */

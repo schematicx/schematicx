@@ -31,6 +31,30 @@ describe("kept drafts", () => {
     expect(read).toEqual(kept);
   });
 
+  it("Given a written entry whose draft deletes a broken file When it is read Then the deletion comes back with the file's text", () => {
+    // Given
+    const kept = entry({ ...files("Edited.\n"), brokenDeletes: [{ path: "factories/core/stations/audit.md", raw: "---\nAudit.\n" }] });
+    writeKeptDraft("core", kept);
+
+    // When
+    const read = readKeptDraft("core");
+
+    // Then
+    expect(read).toStrictEqual(kept);
+  });
+
+  it("Given a stored draft whose broken-file deletions are bare paths When core's entry is read Then it loads without them", () => {
+    // Given
+    const draft = { ...files("Edited.\n"), brokenDeletes: ["factories/core/stations/audit.md"] };
+    localStorage.setItem("factoryDraft.core", JSON.stringify({ version: 1, base: files(), draft, positions: {} }));
+
+    // When
+    const read = readKeptDraft("core");
+
+    // Then
+    expect(read).toStrictEqual(entry(files("Edited.\n")));
+  });
+
   it("Given nothing stored When core's entry is read Then it is null", () => {
     // Given
     localStorage.clear();

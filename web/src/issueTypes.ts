@@ -198,6 +198,12 @@ export type StationFile = StationFileWire;
 /** A factory's station files, as loaded or as a draft of them. */
 export interface StationFiles {
   stations: StationFile[];
-  /** In a draft, the paths of broken station files, ones the server could not read, that the edit deletes. */
-  brokenDeletes?: string[];
+  /** In a draft, the broken station files, ones the server could not read, that the edit deletes. */
+  brokenDeletes?: BrokenDelete[];
+}
+
+/** A broken station file an edit deletes, with the text it had when it was marked, so a replaced file is not deleted. */
+export interface BrokenDelete {
+  path: string;
+  raw: string;
 }
