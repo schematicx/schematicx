@@ -1928,8 +1928,13 @@ func (r *Engine) outsideCloneWaits(stopCtx context.Context, runCtx *context.Cont
 		try := &cloneTry{}
 		step(context.WithValue(*runCtx, cloneTryKey{}, try))
 		left := time.Until(deadlineOf(*runCtx))
-		if !try.busy || left <= 0 || (*runCtx).Err() != nil {
+		if !try.busy || left <= 0 {
 			return nil
+		}
+		select {
+		case <-(*runCtx).Done():
+			return nil
+		default:
 		}
 		r.Logger.Info("another git call held the clone; the run waits for it outside its time limit and tries again",
 			"run", runID, "work_item", w.Ref())
