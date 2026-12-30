@@ -63,6 +63,21 @@ deciding review was submitted, in ms since the epoch, left out for a request, as
 Agents come first, then apps, then people; within each kind, the ones `config.yaml` names in the order it writes them,
 then the requested reviewers, then the others in the order they first reviewed.
 
+## Reading GitHub
+
+`GET /api/work-items` has `github` and `unreadableRepos` beside its items, both from the poll of labelled issues.
+
+- `github` is `{ "ok": true }` while GitHub can be read, and `{ "ok": false, "error": { "tool", "fix" } }` when the
+  last poll could not reach GitHub or GitHub refused it as a whole: no token, a token refused (401), a rate limit or
+  refusal (403, 429), GitHub failing (5xx), or a lost connection. `tool` is what is not signed in or cannot be reached
+  (`gh`, `GITHUB_TOKEN`, `github.com`) and `fix` says what fixes it. Such a failure ends the poll at once. `github`
+  is ok again after a poll that reaches every repo without one, even when other things failed in it, such as a 404.
+- `unreadableRepos` is always there: the repos, as `owner/repo` in the order of the configured repos, whose listing of
+  labelled issues GitHub answered 404 in the last poll that reached every repo, as for a repo the token cannot see or a
+  misspelled name; `[]` when none. A labelled issue in such a repo is never started. A 404 is about one repo, so it is
+  in `unreadableRepos` and never in `github`. A repo leaves it after a poll in which GitHub answers for it. A poll that
+  `github`'s failure ended early leaves `unreadableRepos` as it was; the page shows only `github`'s warning then.
+
 ## The work items stream
 
 `GET /api/work-items/stream` is server-sent events of `GET /api/work-items`'s body, so the client need not poll it. With
@@ -70,7 +85,7 @@ then the requested reviewers, then the others in the order they first reviewed.
 
 - `event: work-items` carries the snapshot as its data. One is sent on connect, and a fresh one about 150 ms after any
   change to the list: a work item's run changes (a new entry, a move to the next station, a new status), a work item is
-  created from an issue or a schedule, its pull request is recorded or updated, or reading GitHub fails or recovers. A
+  created from an issue or a schedule, its pull request is recorded or updated, reading GitHub fails or recovers, or `unreadableRepos` changes. A
   burst of changes gives one snapshot.
 - `event: ping` with the data `{}`, after a `: keep-alive` comment line, is sent after 5 seconds without another event,
   so a quiet stream is still heard: EventSource listeners never see comment lines.

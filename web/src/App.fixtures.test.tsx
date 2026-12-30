@@ -901,6 +901,15 @@ test("Given the fixtures with GitHub unreadable When #work-items/github-error op
   await waitFor(() => expect(issueRowIds().length).toBeGreaterThan(0));
 });
 
+test("Given the fixtures with a repository GitHub can't read When #work-items/unreadable-repo opens Then the line names it above the listed rows", async () => {
+  // When
+  renderFixtures("#work-items/unreadable-repo");
+
+  // Then
+  expect((await screen.findByTestId("work-items-unreadable-repos")).textContent).toContain("Can’t read example/example");
+  await waitFor(() => expect(issueRowIds().length).toBeGreaterThan(0));
+});
+
 test("Given the fixtures with no work items When #work-items/empty opens Then it says no work items yet and lists no row", async () => {
   // When
   renderFixtures("#work-items/empty");

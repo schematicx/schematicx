@@ -117,6 +117,7 @@ describe("sameServer", () => {
     ["#issues", "#issues/state=run/q=seat/sort-menu", true],
     ["#issues", "#issues/empty", false],
     ["#issues/state=run", "#issues/github-error", false],
+    ["#issues", "#issues/unreadable-repo", false],
     ["#work-items", "#issues", false],
     ["#prs", "#prs/state=all/sort=biggest/sort-menu", true],
     ["#prs", "#issues", false],

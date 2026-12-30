@@ -796,12 +796,12 @@ func TestPollOnce_ASuccessfulPollClearsTheProblem(t *testing.T) {
 	}
 }
 
-func TestPollOnce_TellsProblemChangedWhenGitHubFailsAndRecoversOnly(t *testing.T) {
+func TestPollOnce_TellsReadingChangedWhenGitHubFailsAndRecoversOnly(t *testing.T) {
 	// Given a poller counting its problem changes
 	fake := &fakeGitHub{}
 	f := newPoller(t, fake)
 	changes := 0
-	f.poller.ProblemChanged = func() { changes++ }
+	f.poller.ReadingChanged = func() { changes++ }
 
 	// When GitHub answers 401 twice, then answers again twice
 	fake.answerWith(http.StatusUnauthorized)
@@ -929,7 +929,7 @@ func (s failingStore) InsertWorkItem(ctx context.Context, w factory.WorkItem) (i
 	return s.Store.InsertWorkItem(ctx, w)
 }
 
-func TestPollOnce_AStoreFailureAfterAGitHubProblemKeepsTheProblem(t *testing.T) {
+func TestPollOnce_AStoreFailureOnceGitHubAnswersAgainClearsTheProblem(t *testing.T) {
 	cases := []struct {
 		name  string
 		store failingStore
@@ -951,15 +951,12 @@ func TestPollOnce_AStoreFailureAfterAGitHubProblemKeepsTheProblem(t *testing.T) 
 			// When polling again
 			err := f.poller.PollOnce(t.Context())
 
-			// Then the poll fails with the store error and the 503 problem is still stored
+			// Then the poll fails with the store error and, since GitHub answered, the 503 problem is cleared
 			if !errors.Is(err, errDiskFull) {
 				t.Errorf("PollOnce error = %v, want the store's error", err)
 			}
-			want := &workitem.GitHubProblem{
-				Tool: "github.com", Fix: "wait for GitHub to answer again; it answered 503 Service Unavailable",
-			}
-			if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
-				t.Errorf("problem (-want +got):\n%s", diff)
+			if problem := f.poller.Problem(); problem != nil {
+				t.Errorf("problem = %+v, want nil", problem)
 			}
 		})
 	}

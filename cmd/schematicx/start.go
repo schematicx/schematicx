@@ -114,17 +114,18 @@ func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int
 
 // workItemsSettings gives GET /api/work-items and GET /api/usage the config's repositories and the definition's
 // factories, and the trigger label of the first labelled station with its factory's label in the current definition,
-// taking factories by key; GitHub reads as ok until a poller's status is set.
+// taking factories by key; GitHub reads as ok, with no repo unreadable, until a poller's status is set.
 func workItemsSettings(cfg config.Config, def *definition.Holder) httpapi.WorkItems {
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		repos = append(repos, r.GitHub)
 	}
 	return httpapi.WorkItems{
-		Repos:         repos,
-		TriggerLabels: func() (string, string) { return triggerLabels(*def.Current()) },
-		GitHub:        func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
-		Definition:    def,
+		Repos:           repos,
+		TriggerLabels:   func() (string, string) { return triggerLabels(*def.Current()) },
+		GitHub:          func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+		UnreadableRepos: func() []string { return nil },
+		Definition:      def,
 	}
 }
 
@@ -684,7 +685,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return paused
 	}
 	poller.Admit = engine.Admit
-	poller.ProblemChanged = func() { events.Changed("") }
+	poller.ReadingChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {
 		servers.Servers()
 		if err := engine.CheckWaits(ctx); err != nil && ctx.Err() == nil {
@@ -692,6 +693,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
+	workItems.UnreadableRepos = poller.UnreadableRepos
 	runnerKey := rand.Text()
 	gatewayJobsKey := rand.Text()
 	rest := http.NewServeMux()

@@ -56,6 +56,9 @@ const ISSUES_START = { repositories: ["acme/layout-studio", "acme/billing"], fac
 // `#…/github-error`: GitHub can't be read, as Go's fixtures page answers with that flag.
 const githubError = hashFlag("github-error") ? { tool: "gh", fix: "gh auth login" } : null;
 
+// `#…/unreadable-repo`: a repository GitHub can't read, as Go's fixtures page answers with that flag.
+const unreadableRepos = hashFlag("unreadable-repo") ? ["example/example"] : [];
+
 // How far Go's `scroll=mid` scrolls the chat's output, in px.
 const SCROLL_MID = 509;
 
@@ -93,6 +96,7 @@ createRoot(root).render(
       repos={FIXTURE_REPOS}
       issuesStart={ISSUES_START}
       githubError={githubError}
+      unreadableRepos={unreadableRepos}
       routedPage={goWorkItemPage()}
       account={<AccountMenu onChangePassword={() => undefined} onSignOut={() => undefined} />}
     />

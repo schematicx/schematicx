@@ -250,6 +250,7 @@ function workItemsAnswer(route: Route, world: World, { scenes }: OldWorld): Answ
     factoryLabel: FACTORY_LABEL,
     triggerLabel: TRIGGER_LABEL,
     github: route.flags.has("github-error") ? { ok: false, error: GITHUB_ERROR } : { ok: true },
+    unreadableRepos: route.flags.has("unreadable-repo") ? ["example/example"] : [],
   };
   return { status: 200, body };
 }
@@ -437,7 +438,8 @@ export interface FakeApiOptions {
 
 /**
  * The server with Go's sample on every page, `#issues`, `#inbox` and `#prs` included.
- * The flag `empty` empties the work items list (on `#issues` and `#inbox` too); `github-error` makes GitHub unreadable; `scheduled`
+ * The flag `empty` empties the work items list (on `#issues` and `#inbox` too); `github-error` makes GitHub unreadable; `unreadable-repo`
+ * names example/example as a repository GitHub can't read; `scheduled`
  * adds a scheduled work item at the top of the list. On `#issues` and `#inbox` the list also holds WAITING_ITEM, so every
  * status has a row.
  * `#work-item/<id>` answers from the sample's work item details, 404 for any other id, and each agent with the
@@ -481,7 +483,7 @@ function fakeServer(route: Route, world: World, old: OldWorld = { scenes: [] }):
 }
 
 // The flags that change what fakeApi answers on #issues and #prs; the pages' filters, sort and open menu do not.
-const LIST_SERVER_FLAGS = ["empty", "github-error", "offline"];
+const LIST_SERVER_FLAGS = ["empty", "github-error", "unreadable-repo", "offline"];
 const LIST_PAGES = ["issues", "prs", "activity"];
 
 // A floor writes its own hashes as it opens a station, zooms, or enters and leaves edit mode; they drop the segments that
