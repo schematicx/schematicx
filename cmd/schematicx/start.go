@@ -693,6 +693,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			allows: throughGateway.AllowsTool,
 		},
 	}
+	if work != nil {
+		// The program's own runner stops with it, so its runs cannot go on after a restart.
+		engine.ProcessHolder = runner.DefaultHolder
+	}
 	poller := newPoller(throughGateway, opts, cfg, def, s, logger)
 	poller.Created = events.Changed
 	poller.Paused = func() bool {
@@ -711,10 +715,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems.UnreadableRepos = poller.UnreadableRepos
 	gatewayJobsKey := rand.Text()
 	rest := http.NewServeMux()
-	rest.Handle(runner.ProtocolPath, httpapi.NewRunner(engine, runnerKey, logger))
+	recovered := make(chan struct{})
+	// A runner's call on a job it took before the restart would be refused for good before Recover restored the job.
+	rest.Handle(runner.ProtocolPath, afterClosed(recovered, httpapi.NewRunner(engine, runnerKey, logger)))
 	// Runners fetch from and hand in to the gateway's copies at the engine's one address, under the gateway's own auth.
 	rest.Handle(gateway.GitPrefix, gw)
-	recovered := make(chan struct{})
 	rest.Handle("/", afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
 		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine)))
 	unused := newConns{conns: map[net.Conn]struct{}{}}

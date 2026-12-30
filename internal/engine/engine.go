@@ -350,6 +350,9 @@ type Engine struct {
 	// RunnerReturnWait is how long Recover waits for the runner of a run it goes on with to extend or report on the
 	// run's job; zero means DefaultRunnerReturnWait.
 	RunnerReturnWait time.Duration
+	// ProcessHolder is the holder of a runner that ends with this process; Recover fails at once each run whose live
+	// job it holds, as no runner of that name comes back. "" goes on with every run.
+	ProcessHolder string
 	// ActionLimit is how long a runner has to answer any action; zero means DefaultActionLimit, or DefaultTimeLimit for
 	// the actions that may run a repo's hooks or a clone.
 	ActionLimit time.Duration
@@ -970,8 +973,9 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 // Recover goes on with each run left running by an earlier process whose turn's job a runner took and has not ended:
 // the run keeps its grant at the gateway, which is renewed, and its MCP token, and waits up to RunnerReturnWait for
 // that runner to extend or report on the job, after which it goes on as it would have without the restart, or fails
-// with RunnerLostReason. Recover ends every other job left by an earlier process, taken or not, so no runner takes one
-// and no report is stored on one, and every other grant the gateway holds. It ends every other run left running as
+// with RunnerLostReason; a job ProcessHolder holds is ended as if no runner had taken it. Recover ends every other
+// job left by an earlier process, taken or not, so no runner takes one and no report is stored on one, and every
+// other grant the gateway holds. It ends every other run left running as
 // failed with RestartReason and a failed entry saying it, and stores the removal of those runs' worktrees and a prune
 // of each clone's worktree list as clean-ups. It also stores the removal of everything under <home>/tmp when it goes
 // on with no run, whether or not any run was left running, and else the removal of each failed run's temporary folder.
@@ -999,6 +1003,12 @@ func (r *Engine) Recover(ctx context.Context) error {
 	}
 	live := map[int64]factory.ResumableJob{}
 	for _, job := range resumable {
+		if r.ProcessHolder != "" && job.Holder == r.ProcessHolder {
+			if err := r.Store.EndJob(ctx, job.ID); err != nil {
+				return fmt.Errorf("recover jobs: %w", err)
+			}
+			continue
+		}
 		if older, ok := live[job.RunID]; ok {
 			if err := r.Store.EndJob(ctx, older.ID); err != nil {
 				return fmt.Errorf("recover jobs: %w", err)

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	agentrun "github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
@@ -82,6 +84,12 @@ func startWithOptions(t *testing.T, opts startOptions) (string, func() startResu
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startOnListener(t, opts, listener)
+}
+
+// startOnListener is startWithOptions serving on listener, which it closes once the server returned.
+func startOnListener(t *testing.T, opts startOptions, listener net.Listener) (string, func() startResult) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	var out, errOut bytes.Buffer
 	done := make(chan int, 1)
@@ -858,6 +866,47 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 	}
 	if data, err := os.ReadFile(calls); err != nil || strings.Count(string(data), "call") != 1 {
 		t.Errorf("claude calls after the restart = %q, %v; want one", data, err)
+	}
+}
+
+func TestStart_FailsARunOfItsOwnRunnerWhoseTurnAKilledStartLeftLiveAtOnce(t *testing.T) {
+	// Given a home whose work item M-1 has a run held by a hanging claude, and its turn's job left live by a start
+	// that was killed instead of stopped
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	home, _, token, opts := runHome(t)
+	_, stop := startWithOptions(t, opts)
+	waitForFile(t, started)
+	if result := stop(); result.code != 0 {
+		t.Fatalf("first stop = %d, stderr %q", result.code, result.stderr)
+	}
+	reopenTurnJobs(t, filepath.Join(home, "schematicx.db"))
+
+	// When starting again and reading M-1
+	base, _ := startWithOptions(t, opts)
+	recovered := getDetail(t, base, signInCookie(t, base, token))
+
+	// Then M-1 reads failed by the restart, without waiting for its runner to come back
+	if recovered.Status != "failed" || recovered.Run.FailureReason != agentrun.RestartReason {
+		t.Errorf("M-1 after the restart = %+v, want failed with %q", recovered, agentrun.RestartReason)
+	}
+}
+
+// reopenTurnJobs marks the turn jobs in the database at path not ended, as a process killed before it ended them
+// leaves them.
+func reopenTurnJobs(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	res, err := db.ExecContext(t.Context(), "UPDATE jobs SET ended = 0 WHERE kind = 'turn'")
+	if err != nil {
+		t.Fatalf("reopen turn jobs: %v", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		t.Fatalf("reopen turn jobs: %d rows, %v; want some", n, err)
 	}
 }
 
