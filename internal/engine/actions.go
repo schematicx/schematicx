@@ -295,6 +295,8 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 	stored := req
 	// The runner is handed the request from memory, so the run's key for origin is never stored, nor is a design
 	// file's content or a summary's prompt with its diff, which would grow the database by up to their size each time.
+	stored.Folder.Authorization = ""
+	stored.Merge.Authorization = ""
 	stored.HandOver.Authorization = ""
 	stored.Content = nil
 	stored.Summary.Prompt = nil

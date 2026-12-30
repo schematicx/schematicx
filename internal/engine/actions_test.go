@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -515,6 +516,42 @@ func TestAct_StoresASummarizeRequestWithoutItsPrompt(t *testing.T) {
 	var stored runner.ActionRequest
 	if len(jobs) == 0 || json.Unmarshal(jobs[0].Request, &stored) != nil || stored.Summary.Prompt != nil {
 		t.Errorf("stored requests of %d jobs, the first %q; want it without a prompt", len(jobs), firstRequest(jobs))
+	}
+}
+
+func TestAct_StoresAKeyedRequestWithoutTheRunsKeyAndHandsTheRunnerTheKey(t *testing.T) {
+	t.Parallel()
+
+	const key = "Basic a-live-key"
+	for _, req := range []runner.ActionRequest{
+		{Kind: runner.ActionPrepare, Ref: "G-1", Folder: runner.FolderRequest{Ref: "G-1", Authorization: key}},
+		{Kind: runner.ActionDiscard, Ref: "G-1", Folder: runner.FolderRequest{Ref: "G-1", Authorization: key}},
+		{Kind: runner.ActionMergeSpawn, Ref: "G-1", Merge: runner.MergeRequest{Branch: "b", Authorization: key}},
+		{Kind: runner.ActionHandOver, Ref: "G-1", HandOver: runner.HandOverRequest{Authorization: key}},
+	} {
+		t.Run(string(req.Kind), func(t *testing.T) {
+			t.Parallel()
+
+			// Given a runner of one place, with actions answered within a minute
+			f, gate, runID := actFixture(t, time.Minute, nil)
+
+			// When an action carrying the run's key is asked for and a runner takes it
+			go func() { _, _ = f.engine.Act(t.Context(), "G-1", runID, req) }()
+			taken := receive(t, gate.taken, "action")
+
+			// Then the runner gets the key, and the stored request holds none
+			if got := taken.Folder.Authorization + taken.Merge.Authorization + taken.HandOver.Authorization; got != key {
+				t.Errorf("runner got key %q, want %q", got, key)
+			}
+			jobs, err := f.store.JobsOfRun(t.Context(), runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs) != 1 || strings.Contains(string(jobs[0].Request), key) {
+				t.Errorf("stored requests of %d jobs, the first %q; want one without the key", len(jobs),
+					firstRequest(jobs))
+			}
+		})
 	}
 }
 
