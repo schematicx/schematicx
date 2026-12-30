@@ -13,7 +13,9 @@ curl -fsSL https://schematicx.ai/install.sh | sh
 `scripts/install.sh` picks the archive for the system (`uname`; a shell under Rosetta on an Apple chip gets the arm64
 one), downloads it and `checksums.txt` from the latest release, stops unless the archive's SHA-256 matches its line,
 and installs `schematicx` into `~/.local/bin`, or into `SCHEMATICX_INSTALL_DIR` when that is set. It replaces an
-installed program in one rename, never uses `sudo` and changes no shell file. Set `SCHEMATICX_VERSION` to install a
+installed program in one rename, never uses `sudo` and changes no shell file. When a bare `schematicx` would not run it, it
+prints one command that adds the folder to the `PATH` in the startup file of the shell in `$SHELL` (`~/.zshrc`;
+`~/.bash_profile` on macOS and `~/.bashrc` on Linux for bash), or for another shell the `export` line alone. Set `SCHEMATICX_VERSION` to install a
 given release, pre-releases included:
 
 ```sh

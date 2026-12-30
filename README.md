@@ -6,8 +6,8 @@ do the work and people stay in charge. It is one Go binary with an embedded web 
 ## Requirements
 
 Building from source needs Go at the version [go.mod](go.mod) names (1.27 now) and Node with npm for the web client in
-[web/](web/package.json). The built binary needs neither. `make check` also needs `dash` and `sha256sum`, which macOS
-lacks: install `dash` and `coreutils` with Homebrew.
+[web/](web/package.json). The built binary needs neither. `make check` also needs `dash`, `zsh` and `sha256sum`: on macOS,
+install `dash` and `coreutils` with Homebrew.
 
 ## Quick start
 
@@ -19,9 +19,11 @@ curl -fsSL https://schematicx.ai/install.sh | sh
 
 The script picks the download for your system (macOS or Linux, arm64 or amd64), checks it against the release's
 checksums and installs `schematicx` into `~/.local/bin`, or into `SCHEMATICX_INSTALL_DIR` when that is set. It
-changes no shell file; when the folder is not first in your `PATH` for `schematicx`, it prints an `export PATH` line:
-run it in your shell before the commands below, and add it to your shell's profile to keep it. Set `SCHEMATICX_VERSION`
-to install a given release:
+changes no shell file itself. When a bare `schematicx` would not run the program it installed, because the folder is
+not on your `PATH` or an older copy comes first, it prints one command that fixes this for good, chosen by the shell
+in `$SHELL`: for zsh it adds an `export PATH` line to `~/.zshrc`, for bash to `~/.bash_profile` on macOS or `~/.bashrc`
+on Linux, and for any other shell it prints the line for you to add to that shell's own startup file. Run it, then open
+a new terminal for the commands below. Set `SCHEMATICX_VERSION` to install a given release:
 
 ```sh
 curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.1.0 sh

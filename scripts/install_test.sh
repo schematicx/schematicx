@@ -25,22 +25,31 @@ fail() {
   exit 1
 }
 
-for tool in dash bash node curl tar gzip sha256sum; do
+for tool in dash bash zsh node curl tar gzip sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed; this test needs it"
 done
 dash=$(command -v dash)
 bash=$(command -v bash)
+zsh=$(command -v zsh)
 sha256sum=$(command -v sha256sum)
 
 # bin: the commands install.sh may call, with uname and sysctl faked from FAKE_OS, FAKE_ARCH and FAKE_TRANSLATED.
 # gzip is there for tar -z. bin_shasum is the same without sha256sum and with shasum, as on macOS.
+# mktemp refuses to run without a template, since macOS's then ignores TMPDIR.
 bin=$tmp/bin
 bin_shasum=$tmp/bin-shasum
 mkdir "$bin" "$bin_shasum"
-for tool in curl tar gzip mktemp mkdir cp chmod mv rm; do
+for tool in curl tar gzip mkdir cp chmod mv rm; do
   ln -s "$(command -v "$tool")" "$bin/$tool"
   ln -s "$(command -v "$tool")" "$bin_shasum/$tool"
 done
+cat >"$bin/mktemp" <<END
+#!/bin/sh
+case "\$*" in
+*XXXXXX*) exec "$(command -v mktemp)" "\$@" ;;
+*) echo "mktemp: no template" >&2 && exit 1 ;;
+esac
+END
 ln -s "$sha256sum" "$bin/sha256sum"
 cat >"$bin/uname" <<'EOF'
 #!/bin/sh
@@ -64,8 +73,9 @@ cat >"$bin_shasum/shasum" <<EOF
 [ "\$1 \$2" = "-a 256" ] || exit 2
 exec "$sha256sum" "\$3"
 EOF
-cp "$bin/uname" "$bin/sysctl" "$bin_shasum/"
-chmod 755 "$bin/uname" "$bin/sysctl" "$bin_shasum/uname" "$bin_shasum/sysctl" "$bin_shasum/shasum"
+cp "$bin/uname" "$bin/sysctl" "$bin/mktemp" "$bin_shasum/"
+chmod 755 "$bin/uname" "$bin/sysctl" "$bin/mktemp" "$bin_shasum/uname" "$bin_shasum/sysctl" "$bin_shasum/mktemp" \
+  "$bin_shasum/shasum"
 
 # make_release <tag>: builds <tag>'s four archives and checksums.txt under $www/download/<tag>.
 www=$tmp/www
@@ -117,10 +127,10 @@ new_case() {
   inst=$c/inst
   work=$c/work
   mkdir -p "$home/.config/fish" "$tmpdir" "$inst" "$work"
-  echo "profile" >"$home/.profile"
-  echo "bashrc" >"$home/.bashrc"
-  echo "zshrc" >"$home/.zshrc"
-  echo "fish" >"$home/.config/fish/config.fish"
+  echo "# profile" >"$home/.profile"
+  echo "# bashrc" >"$home/.bashrc"
+  echo "# zshrc" >"$home/.zshrc"
+  echo "# fish" >"$home/.config/fish/config.fish"
   echo "sentinel readme" >"$work/README.md"
   echo "sentinel license" >"$work/LICENSE"
   old=$c/old-schematicx
@@ -192,6 +202,24 @@ expect_refuses() {
   esac
   cmp -s "$old" "$inst/schematicx" || fail "$name: the program installed earlier changed"
   expect_only_program_in "$inst"
+}
+
+# new_terminal_finds <shell> <system> <path>: whether a new terminal's <shell> on <system> finds schematicx at <path>,
+# reading the startup files in $home as that system's terminal does: bash on macOS starts as a login shell.
+new_terminal_finds() {
+  case "$1 $2" in
+  *"bash Darwin") flag=-l ;;
+  *) flag=-i ;;
+  esac
+  # The last line, since a system's own startup files may print a greeting.
+  found=$(cd "$home" && env -i HOME="$home" PATH=/usr/bin:/bin ENV="$home/.shrc" "$1" $flag -c 'command -v schematicx' \
+    2>/dev/null | tail -n 1)
+  [ "$found" = "$3" ]
+}
+
+# run_fix <shell>: runs the printed command in $fix as it stands in <shell>.
+run_fix() {
+  (cd "$home" && env -i HOME="$home" PATH=/usr/bin:/bin "$1" -c "$fix") || fail "$name: the printed command failed"
 }
 
 home_files() {
@@ -269,7 +297,7 @@ for shell in "$dash" "$bash --posix"; do
   [ "$("$home/.local/bin/schematicx" version)" = "schematicx v0.2.0 linux_arm64" ] ||
     fail "$name: ~/.local/bin/schematicx is not v0.2.0's"
   case "$out" in
-  *"export PATH='$home/.local/bin':\"\$PATH\""*) ;;
+  *'export PATH="$HOME/.local/bin:$PATH"'*) ;;
   *) fail "$name: output has no export PATH line for ~/.local/bin" ;;
   esac
   case "$out" in
@@ -305,18 +333,83 @@ for shell in "$dash" "$bash --posix"; do
   [ "$rc" -ne 0 ] || fail "$name: exit status 0, want non-zero"
   [ -z "$(ls -A "$c/checkout")" ] || fail "$name: the linked folder holds files"
 
-  name="$shell_name folder name with shell characters"
-  # Given an install folder whose name holds a dollar sign, a command substitution and a single quote
+  for system in Linux Darwin; do
+    for login in "$zsh" "$bash"; do
+      name="$shell_name ${login##*/} on $system"
+      # Given the default folder, out of PATH, and a SHELL naming zsh or bash
+      new_case
+      # When installing
+      run_install SCHEMATICX_INSTALL_DIR= SHELL="/bin/${login##*/}" FAKE_OS=$system
+      # Then the printed command, run as it stands, makes a new terminal's shell find the program
+      [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+      fix=$(printf '%s\n' "$out" | grep '^  echo ') || fail "$name: output has no echo command"
+      run_fix "$login"
+      new_terminal_finds "$login" "$system" "$home/.local/bin/schematicx" ||
+        fail "$name: a new shell finds '$found', want $home/.local/bin/schematicx"
+    done
+  done
+
+  name="$shell_name zsh command"
+  # Given the default folder, out of PATH, and a SHELL naming zsh
   new_case
-  odd="$c/tools\$dev \$(touch $c/ran) it's"
-  # When installing into it
-  run_install SCHEMATICX_INSTALL_DIR="$odd"
-  # Then the printed export line, run in a fresh shell, puts the folder itself first in PATH and runs nothing
+  # When installing
+  run_install SCHEMATICX_INSTALL_DIR= SHELL=/usr/bin/zsh
+  # Then it prints to open a new terminal after the command that adds the folder to ~/.zshrc
+  case "$out" in
+  *"new terminal"*"  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"*) ;;
+  *) fail "$name: output has no command adding ~/.local/bin to ~/.zshrc after the new terminal note" ;;
+  esac
+
+  name="$shell_name unknown shell"
+  # Given the default folder, out of PATH, and a SHELL the script does not know
+  new_case
+  # When installing
+  run_install SCHEMATICX_INSTALL_DIR= SHELL="$dash"
+  # Then the printed line, added to that shell's own startup file, makes a new terminal find the program
   [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  case "$out" in
+  *"shell's own startup file"*) ;;
+  *) fail "$name: output does not say the line goes in the shell's own startup file" ;;
+  esac
   line=$(printf '%s\n' "$out" | grep '^  export PATH=') || fail "$name: output has no export PATH line"
-  got=$(env -i PATH=/rest "$dash" -c "$line; printf '%s' \"\$PATH\"")
-  [ "$got" = "$odd:/rest" ] || fail "$name: the printed line sets PATH to '$got', want '$odd:/rest'"
-  [ ! -e "$c/ran" ] || fail "$name: the printed line ran a command"
+  printf '%s\n' "$line" >>"$home/.shrc"
+  new_terminal_finds "$dash" Linux "$home/.local/bin/schematicx" ||
+    fail "$name: a new dash finds '$found', want $home/.local/bin/schematicx"
+
+  name="$shell_name chosen folder with zsh"
+  # Given a chosen install folder of plain characters, and a SHELL naming zsh
+  new_case
+  # When installing into it
+  run_install SHELL=/bin/zsh
+  # Then the printed command, run as it stands, makes a new zsh find the program there
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  fix=$(printf '%s\n' "$out" | grep '^  echo ') || fail "$name: output has no echo command"
+  run_fix "$zsh"
+  new_terminal_finds "$zsh" Linux "$inst/schematicx" || fail "$name: a new zsh finds '$found', want $inst/schematicx"
+
+  name="$shell_name folder name with shell characters"
+  # Given an install folder whose name holds a dollar sign, a command substitution, a quote and a backslash, and zsh
+  new_case
+  odd="$c/tools\$dev \$(touch $c/ran) it's a\\n"
+  # When installing into it
+  run_install SCHEMATICX_INSTALL_DIR="$odd" SHELL=/bin/zsh
+  # Then the printed command, run as it stands, makes a new zsh find the program in that folder and runs nothing else
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  fix=$(printf '%s\n' "$out" | grep -e '^  echo ' -e '^  printf ') || fail "$name: output has no command"
+  run_fix "$zsh"
+  new_terminal_finds "$zsh" Linux "$odd/schematicx" || fail "$name: a new zsh finds '$found', want $odd/schematicx"
+  [ ! -e "$c/ran" ] || fail "$name: the printed command ran a command"
+
+  name="$shell_name folder in PATH, named with a trailing slash"
+  # Given an install folder first in PATH
+  new_case
+  # When installing into it, named with a trailing slash
+  run_install PATH="$inst:$bin" SCHEMATICX_INSTALL_DIR="$inst/"
+  # Then it prints no export PATH line
+  [ "$rc" -eq 0 ] || fail "$name: exit status $rc, want 0"
+  case "$out" in
+  *"export PATH"*) fail "$name: output has an export PATH line" ;;
+  esac
 
   name="$shell_name folder in PATH"
   # Given an install folder that is in PATH

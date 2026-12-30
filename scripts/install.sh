@@ -62,6 +62,32 @@ shell_quote() {
   printf "'%s%s'" "$quoted" "$rest"
 }
 
+# path_fix: sets fix to a command keeping $dir first in PATH for $SHELL's shell, and rc_file to the file it writes.
+path_fix() {
+  if [ -z "${SCHEMATICX_INSTALL_DIR:-}" ]; then
+    line='export PATH="$HOME/.local/bin:$PATH"'
+  else
+    case $dir in
+    *[\\\$\`\"]*) line="export PATH=$(shell_quote "$dir"):\"\$PATH\"" ;;
+    *) line="export PATH=\"$dir:\$PATH\"" ;;
+    esac
+  fi
+  case ${SHELL:-} in
+  */zsh | zsh) rc_file='~/.zshrc' ;;
+  */bash | bash) if [ "$os" = darwin ]; then rc_file='~/.bash_profile'; else rc_file='~/.bashrc'; fi ;;
+  *) rc_file= ;;
+  esac
+  if [ -z "$rc_file" ]; then
+    fix=$line
+    return
+  fi
+  # zsh's echo turns backslashes into escapes, so a line holding one is written with printf.
+  case $line in
+  *\\*) fix="printf '%s\\n' $(shell_quote "$line") >> $rc_file" ;;
+  *) fix="echo $(shell_quote "$line") >> $rc_file" ;;
+  esac
+}
+
 resolve_tag() {
   if [ -n "${SCHEMATICX_VERSION:-}" ]; then
     tag=$SCHEMATICX_VERSION
@@ -130,19 +156,25 @@ main() {
   tar -xzf "$tmp/$archive" -C "$tmp" schematicx || die "could not unpack schematicx from $archive"
 
   mkdir -p "$dir" || die "could not make $dir"
+  dir=$(cd "$dir" && pwd) || die "could not open $dir"
   [ ! -d "$dir/schematicx" ] || die "$dir/schematicx is a folder; move it away or set SCHEMATICX_INSTALL_DIR"
-  # The staging folder is in the install folder, so the final rename stays on one file system and replaces the
-  # program in one step: a running copy is never left half written.
+  # Staged on the install folder's file system, so the rename replaces a running program in one step.
   stage=$(mktemp -d "$dir/.schematicx-install.XXXXXX") || die "could not write to $dir"
   cp "$tmp/schematicx" "$stage/schematicx" || die "could not write to $dir"
   chmod 755 "$stage/schematicx" || die "could not make $stage/schematicx executable"
-  version=$("$stage/schematicx" version) || die "the downloaded schematicx did not run; kept the installed one"
+  version=$("$stage/schematicx" version) || die "the downloaded schematicx did not run; installed nothing"
   mv -f "$stage/schematicx" "$dir/schematicx" || die "could not move the program to $dir/schematicx"
 
   say "$version"
   if [ "$(command -v schematicx 2>/dev/null || true)" != "$dir/schematicx" ]; then
-    say "$dir is not first in your PATH for schematicx; put it first with:"
-    say "  export PATH=$(shell_quote "$dir"):\"\$PATH\""
+    path_fix
+    say "$dir is not first in your PATH for schematicx."
+    if [ -n "$rc_file" ]; then
+      say "Run this once to put it first, then open a new terminal:"
+    else
+      say "Add this line to your shell's own startup file to put it first, then open a new terminal:"
+    fi
+    say "  $fix"
   fi
   say "Next, in your repo: schematicx init"
 }
