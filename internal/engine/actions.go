@@ -304,15 +304,18 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 	if err != nil {
 		return runner.ActionAnswer{}, false, nil, fmt.Errorf("encode the action: %w", err)
 	}
-	limit := r.actionLimit(req.Kind)
+	until := time.Now().Add(r.actionLimit(req.Kind))
 	// The runner stops the action at its deadline, so a run's time limit also stops the git it started, also when an
 	// agent's tool asks for it on a context that carries no deadline.
-	if at, ok := ctx.Deadline(); ok {
-		limit = min(limit, time.Until(at))
+	ctxUntil, ctxEnds := ctx.Deadline()
+	if ctxEnds && ctxUntil.Before(until) {
+		until = ctxUntil
 	}
-	if at, ok := r.runDeadline(runID); ok {
-		limit = min(limit, time.Until(at))
+	if at, ok := r.runDeadline(runID); ok && at.Before(until) {
+		until = at
 	}
+	limit := time.Until(until)
+	untilCtxEnds := ctxEnds && !ctxUntil.After(until)
 	asked := r.now()
 	// The store keeps the deadline to the millisecond, so a whole millisecond lets the store, the runner's time limit and
 	// AnswerAction refuse a late answer at the same instant.
@@ -339,6 +342,10 @@ func (r *Engine) ask(ctx context.Context, ref string, runID int64, req runner.Ac
 		return w.answer, true, nil, nil
 	case <-timer.C:
 		expired = true
+		// Cut to the millisecond, the timer can fire just before ctx's deadline; the caller needs ctx's cause.
+		if untilCtxEnds {
+			<-ctx.Done()
+		}
 	case <-ctx.Done():
 	}
 	answer, answered, err = r.closeAction(context.WithoutCancel(ctx), w)

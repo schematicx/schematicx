@@ -164,8 +164,8 @@ func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "AtTheTimeLimit", limit: 200 * time.Millisecond, stream: "success.jsonl", script: "exec sleep 30",
-			want: "stopped at the time limit of 200ms",
+			name: "AtTheTimeLimit", limit: 2 * time.Second, stream: "success.jsonl", script: "exec sleep 30",
+			want: "stopped at the time limit of 2s",
 		},
 		{name: "WhenClaudeCrashes", stream: "success.jsonl", script: "exit 3", want: "claude exited with code 3"},
 		{
@@ -181,7 +181,7 @@ func TestRunOnce_FailsAScheduledItemsRunAsAnIssueItems(t *testing.T) {
 			fakeClaudeStream(t, f.engine, tt.stream, tt.script)
 
 			// When the engine runs it
-			runOnceWithin(t, f, 5*time.Second)
+			runOnceWithin(t, f, 10*time.Second)
 
 			// Then the run is failed with the case's reason
 			d := detail(t, f.store)
