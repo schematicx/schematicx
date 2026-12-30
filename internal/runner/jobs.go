@@ -109,6 +109,9 @@ type Local struct {
 	ShutdownReportLimit time.Duration
 	// Logger receives the reports that could not be sent and the takes that failed; nil discards them.
 	Logger *slog.Logger
+	// Relay, when set, is started by Run and stopped once every turn ended, and each turn's MCP calls go through it.
+	// When its Engine is set, Run sets Work.Origin to it, so repos not in Work.Clones are cloned with it as origin.
+	Relay *Relay
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
@@ -118,6 +121,15 @@ func (l *Local) Run(ctx context.Context) error {
 	places := l.Places
 	if places <= 0 {
 		places = 1
+	}
+	if l.Relay != nil {
+		if err := l.Relay.Start(ctx); err != nil {
+			return err
+		}
+		defer l.Relay.Stop()
+		if l.Relay.Engine != "" {
+			l.Work.Origin = l.Relay.URL()
+		}
 	}
 	if err := l.Jobs.Announce(ctx, l.holder(), l.Work.Announcement(places)); err != nil {
 		return fmt.Errorf("announce runner %s: %w", l.holder(), err)
@@ -193,7 +205,19 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 	log := l.logger().With("job", jobID, "work_item", req.Ref, "run", req.RunID)
 	go l.extend(turnCtx, jobID, stop, log)
 	s := &reports{jobs: l.Jobs, holder: l.holder(), jobID: jobID}
-	turn := l.Work.Start(turnCtx, req)
+	var turn *Turn
+	if l.Relay != nil && req.MCPURL != "" {
+		local, unregister, err := l.Relay.Register(turnCtx, req.MCPURL, req.TimeLimit)
+		if err != nil {
+			turn = failedTurn(TurnEnd{StartFailure: fmt.Sprintf("Could not relay the MCP endpoint: %v", err)})
+		} else {
+			defer unregister()
+			req.MCPURL = local
+		}
+	}
+	if turn == nil {
+		turn = l.Work.Start(turnCtx, req)
+	}
 	// The program's output is only read for process.DrainDelay after it exits, less than a slow report may take, so
 	// its events are queued as they come rather than read once each report is answered.
 	queue := &eventQueue{ready: make(chan struct{}, 1)}

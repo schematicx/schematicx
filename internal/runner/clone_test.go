@@ -837,3 +837,35 @@ func TestMergeSpawn_MergesASpawnBranchTheClonesOriginRefsAlreadyHold(t *testing.
 		t.Errorf("spawn.txt after the merge: %v", err)
 	}
 }
+
+func TestPrepare_TakesARepoOutsideTheClonesFromOriginUsingTheCloneInTheFolderWithOriginItsOrigin(t *testing.T) {
+	t.Parallel()
+
+	// Given Folders with no configured repo and an Origin, and a clone of acme/widgets already in its folder
+	origin := originWithMain(t)
+	home := t.TempDir()
+	clone := runnerClonePath(t, home, "acme/widgets")
+	gitIn(t, clone, []string{"clone", "--quiet", origin, "."}, []string{"config", "user.name", "test"},
+		[]string{"config", "user.email", "test@example.com"})
+	f := &runner.Folders{
+		Home: home, Origin: "http://127.0.0.1:41234", WorktreeRemoveLimit: 5 * time.Second,
+		Fetch:         func(context.Context, string, string, time.Duration, ...string) (string, error) { return "", nil },
+		DefaultBranch: func(context.Context, string, string) (string, error) { return "main", nil },
+	}
+
+	// When a run of acme/widgets prepares its worktree on a new branch
+	req := runner.FolderRequest{Repo: "acme/widgets", Ref: "G-5", RunID: 1, Branch: "schematicx/G-5-work"}
+	if _, err := f.Prepare(t.Context(), req); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+
+	// Then the worktree is of the clone in the folder, whose origin is Origin's address of the repo
+	want := "http://127.0.0.1:41234/git/acme/widgets.git"
+	if got := gitIn(t, f.Path("G-5", 0), []string{"config", "--get", "remote.origin.url"}); got != want {
+		t.Errorf("worktree's remote.origin.url = %s, want %s", got, want)
+	}
+	common := gitIn(t, f.Path("G-5", 0), []string{"rev-parse", "--path-format=absolute", "--git-common-dir"})
+	if resolved(t, common) != resolved(t, filepath.Join(clone, ".git")) {
+		t.Errorf("worktree's clone = %s, want the one in the folder, %s", common, clone)
+	}
+}

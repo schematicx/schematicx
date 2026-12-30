@@ -124,6 +124,12 @@ func (t *Turn) End() TurnEnd {
 	return t.end
 }
 
+func failedTurn(end TurnEnd) *Turn {
+	t := &Turn{events: make(chan Event), done: make(chan struct{})}
+	t.finish(end)
+	return t
+}
+
 func (t *Turn) finish(end TurnEnd) {
 	t.end = end
 	close(t.done)
