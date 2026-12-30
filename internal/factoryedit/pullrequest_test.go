@@ -254,6 +254,29 @@ func TestSavePullRequest_NamesThePushedBranchWhenThePullRequestIsNotOpened(t *te
 	}
 }
 
+func TestSavePullRequest_OpensThePullRequestWhenAHookKeepsThePushsOutputOpen(t *testing.T) {
+	// Given a definition clone whose pre-push hook exits 0 but leaves a process holding git's output open
+	d := newDefinitionClone(t)
+	hooks := filepath.Join(d.clone, ".git", "hooks")
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 3 &\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, d.clone, "config", "core.hooksPath", hooks)
+
+	// When saving a clean edit by pull request
+	problems, pr, err := d.editor.SavePullRequest(t.Context(), "full", factoryedit.Edit{
+		Changes: []factoryedit.FileChange{{Path: reviewPath, Content: d.live(t, reviewPath) + "\nMore.\n"}},
+	})
+	// Then the remote has factory-edit/full-1 and PR #7 is opened for it
+	if err != nil || len(problems) > 0 {
+		t.Fatalf("SavePullRequest = %v, %v", problems, err)
+	}
+	git(t, d.bare, "rev-parse", "--verify", "factory-edit/full-1")
+	if pr.Number != 7 || len(d.github.opened) != 1 || d.github.opened[0]["head"] != "factory-edit/full-1" {
+		t.Errorf("PR = %+v, opened = %v, want #7 for factory-edit/full-1", pr, d.github.opened)
+	}
+}
+
 func TestSavePullRequest_AnswersGitsMessageWhenThePushIsRefused(t *testing.T) {
 	// Given a definition clone whose remote refuses every push with a message
 	d := newDefinitionClone(t)
