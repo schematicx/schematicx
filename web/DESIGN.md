@@ -27,7 +27,8 @@ A screen the engine doesn't serve yet needs data the fake server makes up:
 
 A scene varies the data, as `?scene=<name>`: add its name to `OldScene` and `OLD_SCENES` in
 `web/src/fixtures/oldWorld.ts` (and a case in `withScene`, which `tsc` asks for), then read `old.scenes` in the answer.
-The scene shows up in the list at `#states`.
+Give it the page it changes in `OLD_SCENE_PAGES` in `web/src/fixtures/stateIndex.tsx` (`"<name>": "#<page>"`; `tsc`
+asks for that too), so the list at `#states` links the scene to that page.
 
 ## A state
 
