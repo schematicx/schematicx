@@ -98,7 +98,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 			})
 		},
 		"MergeResult": func(t *testing.T) {
-			roundTrip(t, runner.MergeResult{Commit: "abc1234", Conflict: "CONFLICT (content)", NothingNew: true})
+			roundTrip(t, runner.MergeResult{Commit: "abc1234", Conflict: "CONFLICT (content)", NothingNew: true, SpawnLeft: "remove worktree: locked"})
 		},
 		"PushRequest": func(t *testing.T) {
 			roundTrip(t, runner.PushRequest{Repo: "acme/widgets", Ref: "G-1", Branch: "schematicx/G-1-work", Base: "main"})

@@ -326,9 +326,10 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    clone records `origin/<branch>` at the commit. A ref whose push failed stays, so the push can be tried again, until
    the gateway's next start removes every run ref left in its copies.
 
-`internal/engine` runs no git at all: it reaches the runs' folders and the git work between turns only through `Work`
-(`internal/engine/work.go`), and the agents' turns only as jobs ([Jobs and reports](runner.md#jobs-and-reports)); the requests
-and answers of both are plain data. `runner.Work` is the one.
+`internal/engine` runs no git at all: it reaches the runs' folders and the git work between turns only as actions
+([Actions](runner.md#actions)), and the agents' turns only as jobs ([Jobs and reports](runner.md#jobs-and-reports)); the
+requests and answers of both are plain data, which a runner carries out with `runner.Work`. The engine's own `Repos`,
+set from the config's `repos`, are the repos runs may work on.
 `Work.Prepare` fetches before it makes a work item's new branch from the default branch, passing the fetch to
 `worktree.Add`, and without a `Fetch` it makes no new branch. `Work.MeasureMerged` (`internal/runner/measure.go`)
 fetches the default branch before it reads the squash commits of merged pull requests, and without a `Fetch` measures

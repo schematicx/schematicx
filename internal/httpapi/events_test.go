@@ -151,7 +151,7 @@ func newStreamEngineOf(t *testing.T, f fixture, stations ...factory.Station) (en
 	eng.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
 		Key: "gizmo", Letter: "G", Stations: stations,
 	}}})
-	workOf(t, eng).Clones = []runner.Clone{{Repo: "acme/widgets", URL: origin}}
+	serveRepos(t, eng, runner.Clone{Repo: "acme/widgets", URL: origin})
 	eng.Now = time.Now
 	return eng, gate
 }

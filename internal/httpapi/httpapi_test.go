@@ -116,9 +116,11 @@ func newRouterPinging(t *testing.T, listen string, workItems httpapi.WorkItems, 
 		t.Fatal(err)
 	}
 	eng := &engine.Engine{
-		Store: s, Work: work, Remote: gw, Logger: logger, Now: c.now,
+		Store: s, Remote: gw, Logger: logger, Now: c.now,
 		Events: events, Listen: listen,
 	}
+	works.Store(eng, work)
+	t.Cleanup(func() { works.Delete(eng) })
 	runJobs(t, eng, work)
 	h := httpapi.New(logger, s, events, listen, 90, c.now, workItems, eng, eng, eng)
 	if pingEvery != 0 {
@@ -1093,26 +1095,62 @@ func TestListWorkItems_NamesEachItemsFactory(t *testing.T) {
 	}
 }
 
-// runJobs runs the runner's Local on work, taking eng's turns as jobs as the binary does, until the test ends.
+// runJobs runs the runner's Local on work, taking eng's turns as jobs as the binary does, until the test ends; it
+// returns once the runner has announced itself.
 func runJobs(t *testing.T, eng *engine.Engine, work *runner.Work) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	done := make(chan error, 1)
-	go func() { done <- (&runner.Local{Jobs: eng, Work: work}).Run(ctx) }()
+	jobs := allAvailable{Jobs: eng, announced: make(chan struct{})}
+	go func() { done <- (&runner.Local{Jobs: jobs, Work: work}).Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("run jobs: %v", err)
 		}
 	})
+	select {
+	case <-jobs.announced:
+	case err := <-done:
+		t.Fatalf("the runner ended before it announced itself: %v", err)
+	}
 }
 
-// workOf is eng's Work, which newRouterPinging sets to a *runner.Work.
+// allAvailable are Jobs that close announced once their one announcement was taken. They announce every provider
+// available: the tests set the agents' programs after the runner started, and a turn whose program is missing fails
+// at its start.
+type allAvailable struct {
+	runner.Jobs
+	announced chan struct{}
+}
+
+func (a allAvailable) Announce(ctx context.Context, holder string, announcement runner.Announcement) error {
+	announcement.Unavailable = nil
+	err := a.Jobs.Announce(ctx, holder, announcement)
+	if err == nil {
+		close(a.announced)
+	}
+	return err
+}
+
+// works holds the *runner.Work of each engine newRouterPinging made, which its runner works on.
+var works sync.Map
+
+// workOf is the Work of eng's runner.
 func workOf(t *testing.T, eng *engine.Engine) *runner.Work {
 	t.Helper()
-	w, ok := eng.Work.(*runner.Work)
+	v, _ := works.Load(eng)
+	w, ok := v.(*runner.Work)
 	if !ok {
-		t.Fatalf("engine's Work is %T, want a *runner.Work", eng.Work)
+		t.Fatal("the engine has no Work set")
 	}
 	return w
+}
+
+// serveRepos makes clones the only repos eng's runs work on and its runner has clones of.
+func serveRepos(t *testing.T, eng *engine.Engine, clones ...runner.Clone) {
+	t.Helper()
+	work := workOf(t, eng)
+	work.Clones = clones
+	eng.Repos = work.Repos()
 }

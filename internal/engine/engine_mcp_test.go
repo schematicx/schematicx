@@ -74,7 +74,7 @@ func TestRunOnce_StoresOnlyTheSHA256OfTheRunsMCPToken(t *testing.T) {
 
 	// Then the runs table holds the SHA-256 hex of the token claude got, and not the token, and no job's request holds it
 	token := strings.TrimPrefix(mcpServerURL(t, called().args), "http://"+f.engine.Listen+"/mcp/")
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

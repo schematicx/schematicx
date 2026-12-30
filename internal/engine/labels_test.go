@@ -210,7 +210,7 @@ func startedAt(t *testing.T, f fixture, station, trigger string) {
 			f.engine.Definition.Current().Factories[0].Stations[i].StartsOn.Label = trigger
 		}
 	}
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

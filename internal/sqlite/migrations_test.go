@@ -372,3 +372,44 @@ func TestTicketsMigration_MovesEachIssueToAGitHubTicketAndKeepsRunsAndWaits(t *t
 		t.Errorf("waits (-want +got):\n%s", diff)
 	}
 }
+
+func TestJobActionsMigration_KeepsTheTurnJobsAsTurns(t *testing.T) {
+	// Given a database at migration 0047 holding a running run of G-1 with a taken turn job
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 47))
+	if err != nil {
+		t.Fatalf("open at 0047: %v", err)
+	}
+	if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 7, admitted)); err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobID int64
+	if err := s.writer.QueryRowContext(t.Context(), "INSERT INTO jobs (run_id, request, holder, lease_until, "+
+		"last_report, created_at) VALUES (?, '{\"RunID\":1}', 'local', ?, 2, ?) RETURNING id", runID,
+		formatLease(admitted), formatTime(admitted)).Scan(&jobID); err != nil {
+		t.Fatalf("insert job: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// When opening it with every migration
+	s, _ = openFS(t, path, migrationFiles)
+
+	// Then the job is kept as a turn with every column
+	got, err := s.Job(t.Context(), jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := factory.Job{
+		ID: jobID, RunID: runID, Kind: factory.JobTurn, Request: []byte(`{"RunID":1}`), Holder: "local",
+		LeaseUntil: admitted, LastReport: 2,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("job (-want +got):\n%s", diff)
+	}
+}

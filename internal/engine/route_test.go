@@ -36,7 +36,7 @@ func withStations(t *testing.T, f fixture, stations ...factory.Station) {
 // setStation puts G-1 at station in SQL, as the store admits work items only at their factory's first station.
 func setStation(t *testing.T, f fixture, station string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

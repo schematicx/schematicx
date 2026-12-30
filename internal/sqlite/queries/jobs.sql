@@ -5,12 +5,13 @@ RETURNING id;
 -- name: TakeJob :one
 UPDATE jobs SET holder = sqlc.arg(holder), lease_until = sqlc.arg(lease_until)
 WHERE id = (
-    SELECT o.id FROM jobs o WHERE o.holder = '' AND o.ended = 0 AND o.run_id IN (sqlc.slice(run_ids)) ORDER BY o.id LIMIT 1
+    SELECT o.id FROM jobs o
+    WHERE o.kind = 'turn' AND o.holder = '' AND o.ended = 0 AND o.run_id IN (sqlc.slice(run_ids)) ORDER BY o.id LIMIT 1
 )
 RETURNING id, run_id, request;
 
 -- name: GetJob :one
-SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs WHERE id = sqlc.arg(id);
+SELECT id, run_id, kind, work_item, request, answer, deadline, holder, lease_until, last_report, ended, created_at FROM jobs WHERE id = sqlc.arg(id);
 
 -- name: AdvanceJobReport :execrows
 UPDATE jobs SET last_report = sqlc.arg(number)
@@ -20,7 +21,7 @@ WHERE id = sqlc.arg(id) AND last_report = sqlc.arg(number) - 1 AND ended = 0;
 UPDATE jobs SET ended = 1 WHERE id = sqlc.arg(id);
 
 -- name: ListJobsOfRun :many
-SELECT id, run_id, request, holder, lease_until, last_report, ended, created_at FROM jobs
+SELECT id, run_id, kind, work_item, request, answer, deadline, holder, lease_until, last_report, ended, created_at FROM jobs
 WHERE run_id = sqlc.arg(run_id) ORDER BY id;
 
 -- name: ExtendJobLease :execrows
@@ -29,3 +30,25 @@ WHERE id = sqlc.arg(id) AND holder = sqlc.arg(holder) AND holder <> '' AND ended
 
 -- name: EndUnendedJobs :exec
 UPDATE jobs SET ended = 1 WHERE ended = 0;
+
+-- name: CreateActionJob :one
+INSERT INTO jobs (run_id, kind, work_item, request, deadline, created_at)
+VALUES (sqlc.arg(run_id), 'action', sqlc.arg(work_item), sqlc.arg(request), sqlc.arg(deadline), sqlc.arg(created_at))
+RETURNING id;
+
+-- name: TakeActionJob :one
+UPDATE jobs SET holder = sqlc.arg(holder)
+WHERE id = (
+    SELECT o.id FROM jobs o
+    WHERE o.kind = 'action' AND o.holder = '' AND o.ended = 0 AND o.work_item IN (sqlc.slice(work_items))
+    ORDER BY o.id LIMIT 1
+)
+RETURNING id, run_id, work_item, request, deadline;
+
+-- name: AnswerActionJob :execrows
+UPDATE jobs SET answer = sqlc.arg(answer), ended = 1
+WHERE id = sqlc.arg(id) AND kind = 'action' AND holder = sqlc.arg(holder) AND holder <> '' AND ended = 0
+    AND deadline > sqlc.arg(at);
+
+-- name: RunEnded :one
+SELECT CAST(status IN ('done', 'failed') AS INTEGER) AS ended FROM runs WHERE id = sqlc.arg(id);

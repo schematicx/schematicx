@@ -192,7 +192,7 @@ func TestSkipSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 	// Given a work item without a ticket
 	gh := newSubIssuesGitHub("Add the label")
 	f := skipFixture(t, gh)
-	db, err := sql.Open("sqlite", f.dbPath)
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}

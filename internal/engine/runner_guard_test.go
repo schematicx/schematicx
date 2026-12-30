@@ -13,8 +13,9 @@ import (
 
 const runnerPath = "github.com/schematicx/schematicx/internal/runner"
 
-// runnerDataNames are what internal/engine may name from internal/runner: the types Work's requests and answers and
-// the jobs' requests, reports and answers are made of, and the constants of those types or of the data they carry.
+// runnerDataNames are what internal/engine may name from internal/runner: the types Work's requests and answers,
+// the jobs' requests, reports and answers and the actions' requests and answers are made of, and the constants of
+// those types or of the data they carry.
 var runnerDataNames = map[string]bool{
 	"FolderRequest": true, "Prepared": true, "PrepareFailure": true, "PrepareStep": true,
 	"MergeRequest": true, "MergeResult": true, "PushRequest": true, "PushFacts": true, "SummaryRequest": true,
@@ -23,6 +24,14 @@ var runnerDataNames = map[string]bool{
 	"MeasureRequest": true, "Measured": true, "HandOverRequest": true, "HandedOver": true,
 	"TurnStop": true, "StopCause": true, "StopRequested": true, "StopTimeLimit": true, "StopFinished": true,
 	"StopAbandoned": true,
+	"ActionRequest": true, "ActionAnswer": true, "ActionKind": true, "Announcement": true,
+	"ActionPrepareTmp": true, "ActionReleaseTmp": true, "ActionRemoveLeftovers": true, "ActionExists": true,
+	"ActionPrepare": true, "ActionDiscard": true, "ActionRelease": true, "ActionRemove": true, "ActionPrune": true,
+	"ActionHasChanges": true, "ActionHead": true, "ActionPushFacts": true, "ActionHandOver": true,
+	"ActionPushed": true, "ActionDiff": true, "ActionDiffStat": true, "ActionOnBranchWithPrefix": true,
+	"ActionMergedSubtasks": true, "ActionFindBranch": true, "ActionMergeSpawn": true, "ActionMergedSpawnLeft": true,
+	"ActionPrepareDesignFolder": true, "ActionSaveDesignFile": true, "ActionMeasureMerged": true,
+	"ActionSummarize": true,
 }
 
 func TestEngine_NamesOnlyWorksDataFromTheRunner(t *testing.T) {

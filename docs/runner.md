@@ -1,15 +1,26 @@
 # Runner
 
-How the engine hands agents' turns to runners. [engine.md](engine.md) describes the rest of the engine.
+How the engine hands agents' turns and the work in their folders to runners. [engine.md](engine.md) describes the rest
+of the engine.
+
+The engine calls nothing in `internal/runner`: it names only the data of its requests, answers and announcements, and
+reaches a runner only through the jobs below, so a runner can be another program. A forbidigo rule in `.golangci.yml`
+fails on `runner.Work`, `runner.Local`, `runner.Folders` or `runner.Agents` in `internal/engine`'s non-test files, and
+`internal/engine/runner_guard_test.go` on any other use of `internal/runner` beyond its data.
 
 ## Runners and places
 
-A runner announces itself with `Engine.Announce`: its holder name and how many runs it works for at once, its places.
-`runner.Local` announces itself as it starts, before it takes a job; `cmd/schematicx/start.go` gives it `max_working`
-places. A later announcement of the same holder replaces its places, and every announcement wakes the engine. A run
+A runner announces itself with `Engine.Announce`: its holder name and a `runner.Announcement`, how many runs it works for
+at once, its places, and, by provider, why it cannot start that provider's program (`Unavailable`). `runner.Local`
+announces itself as it starts, before it takes a job, with what `Work.Unavailable` says of claude and codex then;
+`cmd/schematicx/start.go` gives it `max_working` places. A later announcement of the same holder replaces the earlier
+one, and every announcement wakes the engine. A run whose runner announced its station's provider unavailable fails with
+that reason before its folder is prepared or its turn is given out. A run
 starts only while some runner has a place no run holds; with no runner announced, waiting work starts nothing and stays
-waiting. A starting run takes a place on the runner with the most free places, the first by name among equal ones, and
-holds it from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
+waiting. A starting run of a work item whose folders an announced runner has, the runner where a run of it last took a
+place, waits for a free place on that runner, even when another has more, as only that one holds its checkouts. Any
+other starting run takes a place on the runner with the most free places, the first by name among equal ones. A run
+holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
 goes to that runner only: `Engine.TakeJob` gives a holder only the jobs of runs holding its places. The places live in
 the engine's memory, so after a restart each runner announces itself again.
 
@@ -19,8 +30,8 @@ The engine starts no agent's turn itself: it stores each turn as a job, a row of
 `runner.TurnRequest` as JSON, and waits for a runner to take it and report how it went. `runner.Local`
 (`internal/runner/jobs.go`) is the program's own runner, started with the engine in `cmd/schematicx/start.go`; it takes
 jobs through `Engine.TakeJob` as the holder `local`, which waits until a turn of a run holding one of its places has a
-job no runner took, gives the oldest, and records the holder and a lease. The runner starts the turn with `runner.Work.Start`, many at once,
-and ends it when the answer to one of its extensions or reports carries the job's stop.
+job no runner took, gives the oldest, and records the holder and a lease. The runner starts the turn with `runner.Work.Start`, many at
+once, and ends it when the answer to one of its extensions or reports carries the job's stop.
 
 The engine stops a turn by cancelling its context, with the cause `StopRun`'s reason, the station's time limit or the
 end of `FinishGrace` after finish. Once that context ends, the waiting turn records the cause on the job as a
@@ -52,3 +63,49 @@ the report and the run, and the runner stops the turn.
 
 A turn whose job no runner took when the turn is stopped ends the job untaken and starts no agent. `Engine.Recover`
 ends every job left by an earlier process, taken or not, before any runner can take one: no turn waits on it any more.
+
+## Actions
+
+Everything done in the runs' folders between turns, preparing and removing worktrees and temporary folders, reading
+diffs and heads, handing commits over to the gateway, merging spawns, saving design files and writing PR summaries, is
+an action: a `runner.ActionRequest`, which names one `runner.Work` method and its arguments as plain data, answered
+with a `runner.ActionAnswer`, that method's result and the text of its failure. `Engine.act` stores each as a job of the
+kind `action` and waits for its answer; a runner takes it with `Engine.TakeAction` and answers it with
+`Engine.AnswerAction`. `runner.Local` takes actions beside its turns, as many at once as come, since they hold no place,
+and carries out each with `Work.Do`.
+
+- **Routing.** An action of a work item goes to the runner where a run of that work item last took a place, as that
+  runner has its folder; before any did, to the announced runner with the most places, the first by name among equal
+  ones. With no runner announced, an action waits until one is.
+- **Order.** A work item's actions are asked one at a time, in the order asked, and after the clean-ups of that work
+  item going; actions of different work items go at once. When an action's caller stops waiting after a runner took
+  it, as when its agent is stopped, the caller is answered at once, but the work item's next action or clean-up waits
+  until that runner answered or the action's deadline passed, as the runner may still be carrying it out.
+- **Time limit.** A runner has `Engine.ActionLimit` to answer an action. When it is not set, that is 10 minutes
+  (`engine.DefaultActionLimit`), and an hour (`engine.DefaultTimeLimit`, a run's own default) for a push, a merge of a
+  spawn and preparing a worktree, which run the repo's hooks or a clone. It is less when the caller's context ends
+  sooner, or the time limit of the action's run while its agent runs, also for an action an agent's tool asks for.
+  What the engine asks once the agent has ended, such as the run's clean-ups, gets its own limit, and the run's tools
+  refuse a call from then on, so a late one starts nothing under that limit. The engine goes on with the run's end
+  only once the calls admitted before have returned, so a call such as `comment_pr` finishes before it. A folder or
+  git action that a runner already took can still finish after the end is stored; the run's clean-ups wait for it in
+  the work item's queue. The deadline is kept to the millisecond, as the store keeps it. The request carries the time left, and the runner stops the action's git at that deadline. An answer after it, or from a runner that did not take the action, is refused with
+  `factory.ErrJobRefused` and stores nothing.
+- **Unknown outcome.** An action not answered in time is ended. One that only reads is asked once more; one that
+  changes something fails with `engine.ErrOutcomeUnknown`, as it may or may not have been carried out. A merge of a
+  spawn whose answer was lost is not asked again: calling `merge_subissue` again reads the work item's branch, answers
+  that the sub-issue is merged when it is, and stores the removal of the spawn's worktree when the runner finds it left
+  with nothing uncommitted and its branch merged, since the lost answer was the only word of a failed removal.
+- **Ended runs.** An action of a run that has ended is refused before it is stored, so a stopped or failed run's late
+  work changes no folder; only measuring a merged PR, asked after a work item's end, is taken for an ended run.
+- **Clean-ups.** Releasing and removing worktrees and temporary folders and pruning worktree lists are stored in the
+  `cleanups` table first and sent as actions without the caller waiting for them, also for an ended run. Each is carried
+  out in its work item's queue, after the actions asked before it, and the work item's actions asked while it goes wait
+  for it. One that fails or is not answered is kept with its error and tried again on a later wake, a minute after its
+  first failure and twice as long after each further one, up to an hour, without holding up the ticket. One whose
+  folder a later run uses again is dropped, except the removal of every run's temporary folder, which is put off to
+  its next try while any run is running, as it would remove that run's temporary folder. `Engine.Recover` stores the clean-ups of the runs an earlier process left and sends them once a runner is
+  announced. Before the removal of a recovered run's worktree, the runner reads whether the worktree has a branch with
+  the work item's prefix checked out, and the engine records the branch as made when it has, so a run stopped between
+  making its branch and recording it does not leave every retry refusing the branch; when that read or record fails,
+  the worktree stays and the removal is tried again later. A new run's worktree waits for its work item's clean-ups.

@@ -609,7 +609,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			"the repo does\n", hook)
 	}
 	engine := &agentrun.Engine{
-		Store: s, Definition: def, Work: work, Logger: logger, Now: time.Now,
+		Store: s, Definition: def, Repos: repoNames(cfg), Logger: logger, Now: time.Now,
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
 		Remote: gw.Copies(), Trust: trust, ForRun: runClients(throughGateway, identities),
@@ -651,8 +651,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures.
-	defer engine.WaitMeasures()
+	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures, whose actions no
+	// runner answers any more by then.
+	defer engine.StopMeasures()
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
 	refused := make(chan error, 1)
@@ -754,6 +755,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	return code
+}
+
+// repoNames are the owner/repo names of cfg's repos, in its order.
+func repoNames(cfg config.Config) []string {
+	names := make([]string, 0, len(cfg.Repos))
+	for _, repo := range cfg.Repos {
+		names = append(names, repo.GitHub)
+	}
+	return names
 }
 
 // localWork is the runner's Work on this machine: its own clones of cfg's repos, whose origin is the gateway's copies
