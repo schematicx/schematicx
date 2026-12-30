@@ -143,3 +143,7 @@ the refused report's number, the turn's end failing with that refusal instead, s
 
 Once Local's context has ended, a turn's reports together, then its end, and each action's answer it still sends may
 each take `ShutdownReportLimit` (5 s by default), so one the engine never answers does not hold up the shutdown.
+
+A turn's end has `TimedOut` set when the runner ended the program at the turn's `TimeLimit`, counted from when it
+took the job. The engine still reads a time-limit stop from its own deadline, which started before it gave the job
+and so is never later.
