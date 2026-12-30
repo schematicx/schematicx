@@ -1154,9 +1154,9 @@ runner `schematicx start` runs in its own process stops with it, so its runs sti
 stopped engine first stops its runs' turns, which ends their jobs.
 
 The restart fails every other run it finds running, one whose job no runner took or whose job had ended, with
-`RestartReason`, `stopped by a restart`, so each of those turns ends unfinished and has to be retried. A run's
-finish result, question or wait for its spawns is not kept across a restart, nor does a runner keep its reports while
-the engine is away. To restart without losing any of that:
+`RestartReason`, `stopped by a restart`, so each of those turns ends unfinished and has to be retried. A stopped
+engine, and `schematicx start` with its own runner, still end their runs that way. To restart those without losing
+any run:
 
 1. Call `pause` with a reason. No new run starts; running agents and their spawns go on.
 2. Call `factory_status` until `paused` is true and `runningAgents` is 0. `runningAgents` counts running agents,
