@@ -1209,6 +1209,7 @@ func TestStart_ReturnsWhenItsListenerIsLostWhileARunIsLive(t *testing.T) {
 	started := filepath.Join(t.TempDir(), "started")
 	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
 	_, _, _, opts := runHome(t)
+	opts.jobLease = 3 * time.Second
 	var lc net.ListenConfig
 	inner, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -1231,8 +1232,8 @@ func TestStart_ReturnsWhenItsListenerIsLostWhileARunIsLive(t *testing.T) {
 		if code != 1 {
 			t.Errorf("serveHome = %d, want 1", code)
 		}
-	// The run's turn waits about 30 s for the lease of a runner that can no longer report.
-	case <-time.After(90 * time.Second):
+	// The run's turn waits for the lease of a runner that can no longer report.
+	case <-time.After(30 * time.Second):
 		t.Fatal("serveHome did not return after its listener was lost")
 	}
 }

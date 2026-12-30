@@ -127,7 +127,7 @@ func (h *Handler) wanted(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid job id")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.holdFor())
+	ctx, cancel := context.WithTimeout(r.Context(), h.holdFor())
 	defer cancel()
 	writeJSON(w, http.StatusOK, WantedReceipt{Wanted: h.board.wanted(ctx, id)})
 }

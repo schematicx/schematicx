@@ -50,6 +50,8 @@ type startOptions struct {
 	gitHubGitURL func(repo config.Repo) string
 	// gatewayListener wraps the handler of the gateway's listener; nil serves the gateway as it is.
 	gatewayListener func(http.Handler) http.Handler
+	// jobLease is how long the local runner holds a job it took or extended; zero means engine.DefaultJobLease.
+	jobLease time.Duration
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -667,7 +669,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
 		Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities),
-		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
+		MayMerge: cfg.MayMerge, Posters: identityPosters(identities), JobLease: opts.jobLease,
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 		MCPServers: servers.Servers, ToolServers: toolServers{
@@ -795,7 +797,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		BaseURL: engineURL, Key: runnerKey,
 		HTTP: &http.Client{Transport: direct}, Logger: logger,
 	}
-	local := &runner.Local{Jobs: jobs, Work: work, Places: cfg.MaxWorking, Logger: logger}
+	local := &runner.Local{Jobs: jobs, Work: work, Places: cfg.MaxWorking, ExtendEvery: opts.jobLease / 3, Logger: logger}
 	tookJobs := make(chan struct{})
 	go func() {
 		defer close(tookJobs)
