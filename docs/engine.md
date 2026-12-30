@@ -66,7 +66,7 @@ Agents and station texts should write temporary files under `$TMPDIR`, not `/tmp
 
 `start` reads the definition folder once and keeps it as the current definition, which the engine, the poller and the
 API all read. Every poll pass first checks the folder's fingerprint, the path, size and modification time of every
-file outside `.git`, and reads the folder again when it changed, so a saved edit or a `git pull` in the definition
+file outside `.git`, and the path of the folder a definition path that is a link points to, and reads the folder again when it changed, so a saved edit or a `git pull` in the definition
 checkout is taken up within one poll interval, without a restart.
 
 A definition that does not read, or that `schematicx check` would refuse, is not taken: the engine logs
@@ -268,7 +268,8 @@ up to 30 seconds for the renewal. A run's renewal and its end wait for each othe
 grant that ended while the gateway was down. A grant is used only once it is kept in its file. An end empties the run's file, which needs
 no free space and no write access to the folder, and never touches another run's. The emptied file then names the grant's time limit, when it has one, and the gateway's start removes the file once that has passed: a renewal carries the same limit, so it could not bring the run back. An end the gateway answers with an
 error is sent again by the engine on each pass until the gateway keeps it, and when it starts, the engine ends every
-grant the gateway holds: no run of an earlier process goes on. A run the gateway holds no grant and no end of, as when its file is lost, is answered
+grant the gateway holds: no run of an earlier process goes on. When that fails, it is sent again on each pass, and no
+run starts until it works, so a queued run waits instead of failing at its grant. A run the gateway holds no grant and no end of, as when its file is lost, is answered
 428 at git's copies and an unknown run at the API; the engine's run clients and its hand-over then renew the run's
 grant and try once more, unless the run has ended. The gateway refuses the renewal of a run it saw end and keeps a
 grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
