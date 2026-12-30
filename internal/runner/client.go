@@ -57,7 +57,7 @@ type Client struct {
 	CallTimeout time.Duration
 	// HeldTimeout is how long one try of a take or an extension may take; zero means DefaultHeldTimeout.
 	HeldTimeout time.Duration
-	// Logger receives each failed try that is sent again; nil discards them.
+	// Logger receives each failed try that is sent again and each ended take that is sent anew; nil discards them.
 	Logger *slog.Logger
 
 	mu      sync.Mutex
@@ -137,6 +137,9 @@ func (c *Client) take(ctx context.Context, path, holder string, taken any) (bool
 		case status == http.StatusOK:
 			return true, nil
 		case status == http.StatusGone:
+			if c.Logger != nil {
+				c.Logger.Warn("a runner's take has ended; sending a new one", "path", path, "status", status, "err", err)
+			}
 			if !sleep(ctx, wait) {
 				return false, nil
 			}

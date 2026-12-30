@@ -443,6 +443,36 @@ func TestClient_SendsATakeThatEndedAgainUnderANewNumber(t *testing.T) {
 	}
 }
 
+func TestClient_LogsATakeThatEndedBeforeSendingANewOne(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that answers the first take that it has ended and gives job 7 to the next, and a client
+	// that logs
+	var tries atomic.Int32
+	client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+		if tries.Add(1) == 1 {
+			http.Error(w, `{"error":"session ended"}`, http.StatusGone)
+			return
+		}
+		writeJSON(t, w, runner.TakenJob{Job: 7})
+	})
+	var logged strings.Builder
+	client.Logger = slog.New(slog.NewTextHandler(&logged, nil))
+
+	// When taking a job
+	if _, _, _, err := client.TakeJob(t.Context(), "r1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the ended take is logged with the path and its status
+	got := logged.String()
+	for _, want := range []string{"jobs/take", "status=410"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log = %q, want it to hold %q", got, want)
+		}
+	}
+}
+
 func TestClient_WaitsBeforeSendingATakeThatEndedAgain(t *testing.T) {
 	t.Parallel()
 

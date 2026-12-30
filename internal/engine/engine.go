@@ -571,7 +571,7 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		return true, nil
 	}
 	// Without a free place only a run that no runner can run starts, to fail with why.
-	if !r.placeFree() && !r.someProviderUnavailable() {
+	if !r.placeFree() && !r.someProviderUnrunnable() {
 		return true, nil
 	}
 	starts, err := r.waitingStarts(ctx, runs, failed)
