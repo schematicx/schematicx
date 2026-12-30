@@ -36,6 +36,12 @@ const (
 	kindOutcomeUnknown    = "outcome_unknown"
 	kindBadRequest        = "bad_request"
 	kindFailed            = "failed"
+	kindNotWorkItemBranch = "not_work_item_branch"
+	kindNotRunCommit      = "not_run_commit"
+	kindPushRejected      = "push_rejected"
+	kindRepoUnreachable   = "repo_unreachable"
+	kindNoAccess          = "no_access"
+	kindUnknownRepo       = "unknown_repo"
 )
 
 // errorWire is an error as the gateway answers it. Of GitHub's text it holds only a refusal's messages.
@@ -59,6 +65,12 @@ type errorWire struct {
 	Other    string `json:"other,omitempty"`
 	// Run is the run whose grant did not cover a request, or that the gateway holds no grant for.
 	Run int64 `json:"run,omitempty"`
+	// Repo, Ref, Branch, Commit and Output are what a push or a read of a copy names: git's output, which holds no key.
+	Repo   string `json:"repo,omitempty"`
+	Ref    string `json:"ref,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Output string `json:"output,omitempty"`
 }
 
 // wireOf is err, from a *github.Client, as the gateway answers it.
@@ -110,6 +122,40 @@ func wireOf(err error) errorWire {
 	return errorWire{Kind: kindFailed, Message: "GitHub could not be read"}
 }
 
+// copyWireOf is err, from Copies' push or read of origin, as the gateway answers it.
+func copyWireOf(err error) errorWire {
+	var notOwn *factory.NotWorkItemBranchError
+	var notRun *factory.NotRunCommitError
+	var rejected *factory.PushError
+	var unreachable *factory.UnreachableError
+	var noAccess *factory.NoAccessError
+	var unknownRun *factory.UnknownRunError
+	var notGranted *NotGrantedError
+	var unknownRepo *UnknownRepoError
+	switch {
+	case errors.As(err, &notOwn):
+		return errorWire{Kind: kindNotWorkItemBranch, Ref: notOwn.Ref, Branch: notOwn.Branch}
+	case errors.As(err, &notRun):
+		return errorWire{Kind: kindNotRunCommit, Run: notRun.RunID, Commit: notRun.Commit}
+	case errors.As(err, &rejected):
+		return errorWire{Kind: kindPushRejected, Branch: rejected.Branch, Output: rejected.Output}
+	case errors.As(err, &unreachable):
+		return errorWire{Kind: kindRepoUnreachable, Repo: unreachable.Repo, Output: unreachable.Output}
+	case errors.As(err, &noAccess):
+		return errorWire{Kind: kindNoAccess, Repo: noAccess.Repo, Output: noAccess.Output}
+	case errors.As(err, &unknownRun):
+		return errorWire{Kind: kindUnknownRun, Run: unknownRun.RunID}
+	case errors.As(err, &notGranted):
+		return errorWire{
+			Kind: kindNotGranted, Run: notGranted.Run, Method: notGranted.Method, Path: notGranted.Path,
+			Message: notGranted.Missing,
+		}
+	case errors.As(err, &unknownRepo):
+		return errorWire{Kind: kindUnknownRepo, Repo: unknownRepo.Repo}
+	}
+	return errorWire{Kind: kindFailed, Message: err.Error()}
+}
+
 // writeWireOf is err, from a *github.Client's write, as the gateway answers it: GitHub's answer lost after the
 // request may have gone out, or a successful answer that cannot be decoded, leaves the write's outcome unknown.
 func writeWireOf(err error) errorWire {
@@ -136,7 +182,7 @@ func (w errorWire) httpStatus() int {
 	switch w.Kind {
 	case kindKeyRefused:
 		return http.StatusUnauthorized
-	case kindNotGranted:
+	case kindNotGranted, kindNotWorkItemBranch, kindNotRunCommit:
 		return http.StatusForbidden
 	case kindUnknownRun:
 		return http.StatusPreconditionRequired
@@ -189,6 +235,18 @@ func (w errorWire) err() error {
 		return &factory.UnknownRunError{RunID: w.Run}
 	case kindNotGranted:
 		return &NotGrantedError{Run: w.Run, Method: w.Method, Path: w.Path, Missing: w.Message}
+	case kindNotWorkItemBranch:
+		return &factory.NotWorkItemBranchError{Ref: w.Ref, Branch: w.Branch}
+	case kindNotRunCommit:
+		return &factory.NotRunCommitError{RunID: w.Run, Commit: w.Commit}
+	case kindPushRejected:
+		return &factory.PushError{Branch: w.Branch, Output: w.Output}
+	case kindRepoUnreachable:
+		return &factory.UnreachableError{Repo: w.Repo, Output: w.Output}
+	case kindNoAccess:
+		return &factory.NoAccessError{Repo: w.Repo, Output: w.Output}
+	case kindUnknownRepo:
+		return &UnknownRepoError{Repo: w.Repo}
 	}
 	if w.Message == "" {
 		return fmt.Errorf("the gateway answered an error of kind %q", w.Kind)

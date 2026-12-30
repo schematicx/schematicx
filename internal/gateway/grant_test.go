@@ -311,7 +311,7 @@ func TestServer_GrantsAndEndsARunForItsClient(t *testing.T) {
 
 	// When the client grants run 7 repo, run 7 fetches, the client ends the run, and run 7 fetches again
 	grant := factory.RunGrant{RunID: 7, Repo: repo, Tools: []string{"Edit"}, Until: time.Now().Add(time.Hour)}
-	if err := client.GrantRun(t.Context(), grant); err != nil {
+	if _, err := client.GrantRun(t.Context(), grant); err != nil {
 		t.Fatalf("GrantRun() = %v", err)
 	}
 	granted := fetch()
@@ -343,7 +343,7 @@ func TestServer_RefusesAGrantOfARepoThatIsNoOwnerRepo(t *testing.T) {
 	client := server.Client(served.URL, served.Client())
 
 	// When the client grants run 3 a repo name that is not owner/repo
-	err = client.GrantRun(t.Context(), factory.RunGrant{RunID: 3, Repo: "no-slash"})
+	_, err = client.GrantRun(t.Context(), factory.RunGrant{RunID: 3, Repo: "no-slash"})
 
 	// Then the grant fails with the gateway's message
 	if err == nil || !strings.Contains(err.Error(), strconv.Quote("no-slash")) {

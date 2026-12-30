@@ -110,6 +110,19 @@ type runGrantWire struct {
 	Renew bool `json:"renew,omitempty"`
 }
 
+// grantedWire answers a GrantRun action with the run's Authorization for git.
+type grantedWire struct {
+	Authorization string `json:"authorization"`
+}
+
+// pushWire is the body of a Push action; the run's id is in the path.
+type pushWire struct {
+	Repo   string `json:"repo"`
+	Ref    string `json:"ref"`
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+}
+
 // doneWire is the answer to a write that answers nothing but that it was done.
 type doneWire struct{}
 
@@ -250,14 +263,22 @@ type caller struct {
 type callerKey struct{}
 
 // callerOf is the caller whose key r carries, or why it carries none that is right: the gateway's key as a bearer
-// token, a run's id and its RunKey or API key in RunHeader and RunKeyHeader or as Basic authorization, or
-// RunnerAuthorization.
+// token, with a run's id in RunHeader for a call in the run's name, a run's id and its RunKey in RunHeader and
+// RunKeyHeader or as Basic authorization, or RunnerAuthorization.
 func (s *Server) callerOf(r *http.Request) (caller, string) {
 	if given, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		if subtle.ConstantTimeCompare([]byte(given), []byte(s.key)) != 1 {
 			return caller{}, "wrong key"
 		}
-		return caller{who: byEngine}, ""
+		named := r.Header.Get(RunHeader)
+		if named == "" {
+			return caller{who: byEngine}, ""
+		}
+		runID, err := strconv.ParseInt(named, 10, 64)
+		if err != nil || runID <= 0 {
+			return caller{}, "a run header that names no run"
+		}
+		return caller{who: byRun, runID: runID}, ""
 	}
 	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
 	if user, password, ok := r.BasicAuth(); ok && id == "" {
@@ -279,8 +300,6 @@ func (s *Server) callerOf(r *http.Request) (caller, string) {
 	switch {
 	case err != nil || runID <= 0:
 		return caller{}, "wrong key"
-	case hmac.Equal([]byte(key), []byte(s.copies.runAPIKey(runID))):
-		return caller{who: byRun, runID: runID}, ""
 	case hmac.Equal([]byte(key), []byte(s.copies.RunKey(runID))):
 		return caller{who: byRunGit, runID: runID}, ""
 	}
@@ -360,7 +379,50 @@ func (s *Server) grantRun(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, errorWire{Kind: kindBadRequest, Message: err.Error()})
 		return
 	}
-	s.answerValue(w, "grant run", doneWire{})
+	s.answerValue(w, "grant run", grantedWire{Authorization: s.copies.RunAuthorization(runID)})
+}
+
+func (s *Server) pushRun(w http.ResponseWriter, r *http.Request) {
+	runID, ok := s.runOf(w, r)
+	var body pushWire
+	if !ok || !s.decode(w, r, "Push", &body) {
+		return
+	}
+	err := s.copies.Push(r.Context(), body.Repo, runID, body.Ref, body.Branch, body.Commit)
+	if err != nil {
+		s.writeError(w, copyWireOf(err))
+		return
+	}
+	s.answerValue(w, "push", doneWire{})
+}
+
+func (s *Server) allowsRunTool(w http.ResponseWriter, r *http.Request) {
+	runID, ok := s.runOf(w, r)
+	if !ok {
+		return
+	}
+	server, tool := r.URL.Query().Get("server"), r.URL.Query().Get("tool")
+	if missing := s.toolNotGranted(runID, server, tool); missing != "" {
+		s.logger.Warn("gateway refused an MCP tool", "run", runID, "server", server, "tool", tool, "missing", missing)
+		s.writeError(w, errorWire{
+			Kind: kindNotGranted, Run: runID, Method: "MCP tool", Path: server + "/" + tool, Message: missing,
+		})
+		return
+	}
+	s.answerValue(w, "tool check", doneWire{})
+}
+
+func (s *Server) originHead(w http.ResponseWriter, r *http.Request) {
+	if s.copies == nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: "the gateway keeps no copies of the repos"})
+		return
+	}
+	branch, err := s.copies.DefaultBranch(r.Context(), repoOf(r))
+	if err != nil {
+		s.writeError(w, copyWireOf(err))
+		return
+	}
+	s.answerValue(w, "origin's default branch", defaultBranchWire{DefaultBranch: branch})
 }
 
 func (s *Server) endRun(w http.ResponseWriter, r *http.Request) {

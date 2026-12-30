@@ -94,13 +94,11 @@ func (c *Client) As(identity string) *Client {
 	return &as
 }
 
-// ForRun is c acting in the name of run runID, sending authorization, the run's RunAPIAuthorization, instead of the
-// engine's key, so the gateway refuses what the run's grant does not cover; the identity c names stays. It holds no
-// engine key: a call with an authorization that is not run runID's sends nothing and fails with a *RunKeyError.
-func (c *Client) ForRun(runID int64, authorization string) *Client {
+// ForRun is c acting in the name of run runID, naming the run in RunHeader, so the gateway refuses what the run's grant
+// does not cover and a board of gateway jobs orders the call among the run's; the identity c names stays.
+func (c *Client) ForRun(runID int64) *Client {
 	run := *c
-	run.key = ""
-	run.runID, run.authorization = runID, authorization
+	run.runID = runID
 	return &run
 }
 

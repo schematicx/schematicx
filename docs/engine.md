@@ -237,10 +237,11 @@ an identity with `As` and never sending a token:
 - `TicketTracker` (`internal/engine/issues.go`), with `Labeler` and `Trust`: tickets, their states, sub-issues, comments
   and labels. `github.IssueTracker` (`internal/github/tracker.go`) and `*github.Trust` (`internal/github/trust.go`)
   are the GitHub ones.
-- `Remote` (`internal/engine/push.go`): the gateway (`internal/gateway`). It pushes a commit a run handed over to it to
-  GitHub as the work item's branch, reads the branch GitHub's HEAD points at, and gives each run the key it hands
-  commits over with. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Copies`, the gateway
-  server's copies of the repos, is the one.
+- `Remote` (`internal/engine/push.go`): the gateway (`internal/gateway`). It grants, renews and ends runs, answering a
+  grant or renewal with the key the run hands commits over with, which the engine keeps in memory while the run goes
+  on, pushes a commit a run handed over to it to GitHub as the work item's branch and reads the branch GitHub's HEAD
+  points at. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Client`, sending through the
+  board of gateway jobs, is the one; so is the MCP tool check of the run's grant (`Client.AllowsTool`).
 
 ### The gateway
 
@@ -251,9 +252,13 @@ clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://g
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
 and `git-upload-pack`, and a push both need a run's git key (`Copies.RunAuthorization`) and that run's grant for the
-repo; the gateway's own key opens neither. Each run has a second key, for the gateway's API (`Copies.RunAPIAuthorization`),
-which the engine alone holds and calls the run's tools with; git's copies refuse it, and the API refuses the git key,
-so an agent that reads its git key from its environment cannot call GitHub's API with it. The engine grants a run when it starts, before its first turn, naming the work
+repo; the gateway's own key opens neither. The engine calls the run's tools in the run's name with the gateway's own
+key and the run's id in `Schematicx-Run`; git's copies refuse the gateway's key, and the API refuses the git key, so an
+agent that reads its git key from its environment cannot call GitHub's API with it. The board of gateway jobs
+(`internal/gatewayjobs`) orders each run's jobs: its grant, renewals and end go out one at a time in the order asked, a
+job in its name only once the grants and renewals before it are answered, and its end only once its jobs taken before
+it are answered; once its end is on the board, a job in its name is refused there as not granted. Jobs of different
+runs, and the engine's own, never wait for each other. The engine grants a run when it starts, before its first turn, naming the work
 item's repo, branch and PR, the station's tools, its `posts_as` identity and the end of its time limit, and ends the
 grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or
 push without a key, with a wrong one, after the run's grant ended or its time limit passed, or of another repo than the

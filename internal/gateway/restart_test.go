@@ -81,7 +81,7 @@ func endedWithLimit(t *testing.T, r restartable, until time.Time) *gateway.Serve
 	engine := server.Client(url, nil)
 	grant := commentGrant
 	grant.Until = until
-	if err := engine.GrantRun(t.Context(), grant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.EndRun(t.Context(), grantedRun); err != nil {
@@ -114,7 +114,7 @@ func TestNew_KeepsTheRunAndEngineKeysOfTheGatewayBeforeItOverTheSameHome(t *test
 	if got := after.Copies().RunAuthorization(grantedRun); got != key {
 		t.Errorf("run 7's key after the restart = %q, want the one before it, %q", got, key)
 	}
-	if err := before.Client(url, nil).GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := before.Client(url, nil).GrantRun(t.Context(), commentGrant); err != nil {
 		t.Errorf("GrantRun with the engine's client of the gateway before = %v, want it taken", err)
 	}
 }
@@ -130,19 +130,19 @@ func TestGateway_KeepsARunsGrantAndThePRItOpenedAcrossARestart(t *testing.T) {
 	grant := factory.RunGrant{
 		RunID: grantedRun, Repo: widgets, Branch: grantedBranch, Tools: []string{"open_pr", "comment_pr"},
 	}
-	if err := engine.GrantRun(t.Context(), grant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}
-	opened, err := engine.ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun)).
+	opened, err := engine.ForRun(grantedRun).
 		OpenPullRequest(t.Context(), widgets, "Add login", grantedBranch, "main", "")
 	if err != nil || opened.Number != openedPR {
 		t.Fatalf("OpenPullRequest = #%d, %v, want #%d", opened.Number, err, openedPR)
 	}
 	after, url := r.start(t)
-	if err := after.Client(url, nil).RenewRun(t.Context(), grant); err != nil {
+	if _, err := after.Client(url, nil).RenewRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}
-	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
+	run := after.Client(url, nil).ForRun(grantedRun)
 
 	// When the run comments on the PR it opened through the new gateway
 	err = run.CreateComment(t.Context(), widgets, openedPR, "Looks good")
@@ -161,14 +161,14 @@ func TestGateway_AnswersAnUnknownRunToARunGrantedBeforeItsGrantsWereLost(t *test
 	// Given run 7 granted at a gateway, and a new gateway over the same home folder whose file of grants is gone
 	r := newRestartable(t)
 	before, beforeURL := r.start(t)
-	if err := before.Client(beforeURL, nil).GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := before.Client(beforeURL, nil).GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(r.grantsDir()); err != nil {
 		t.Fatal(err)
 	}
 	after, url := r.start(t)
-	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
+	run := after.Client(url, nil).ForRun(grantedRun)
 
 	// When the run comments on its PR through the new gateway
 	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
@@ -190,14 +190,14 @@ func TestGateway_RefusesAnEndedRunAfterARestart(t *testing.T) {
 	r := newRestartable(t)
 	before, beforeURL := r.start(t)
 	engine := before.Client(beforeURL, nil)
-	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.EndRun(t.Context(), grantedRun); err != nil {
 		t.Fatal(err)
 	}
 	after, url := r.start(t)
-	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
+	run := after.Client(url, nil).ForRun(grantedRun)
 
 	// When the run comments on its PR through the new gateway
 	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
@@ -235,11 +235,11 @@ func TestNew_KeepsTheEndOfARunWhoseTimeLimitHasNotPassed(t *testing.T) {
 	// Given run 7 granted with a time limit an hour from now and then ended at a gateway
 	r := newRestartable(t)
 	until := time.Now().Add(time.Hour)
-	before := endedWithLimit(t, r, until)
+	endedWithLimit(t, r, until)
 
 	// When a new gateway starts over the same home folder before the time limit, and the run comments on its PR there
 	after, url := r.startAt(t, func() time.Time { return until.Add(-time.Minute) })
-	run := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun))
+	run := after.Client(url, nil).ForRun(grantedRun)
 	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 
 	// Then the gateway refuses it as not granted rather than as a run it never heard of, and GitHub got nothing
@@ -283,13 +283,13 @@ func TestGateway_RefusesARunWhoseGrantEndedAsNotGrantedRatherThanUnknown(t *test
 	r := newRestartable(t)
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
-	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.EndRun(t.Context(), grantedRun); err != nil {
 		t.Fatal(err)
 	}
-	run := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun))
+	run := engine.ForRun(grantedRun)
 
 	// When the run comments on its PR
 	err := run.CreateComment(t.Context(), widgets, grantedPR, "Looks good")
@@ -310,10 +310,11 @@ func TestClient_GrantsTheRunAgainAndRetriesOnceOnAnUnknownRun(t *testing.T) {
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
 	var regrants atomic.Int64
-	run := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
+	run := engine.ForRun(grantedRun).
 		WithRegrant(func(ctx context.Context) error {
 			regrants.Add(1)
-			return engine.GrantRun(ctx, commentGrant)
+			_, err := engine.GrantRun(ctx, commentGrant)
+			return err
 		})
 
 	// When the run comments on its PR
@@ -333,7 +334,7 @@ func TestClient_AnswersTheUnknownRunWhenTheRunCannotBeGrantedAgain(t *testing.T)
 	// Given a run's client of a gateway that never heard of run 7, whose engine no longer has the run
 	r := newRestartable(t)
 	server, url := r.start(t)
-	run := server.Client(url, nil).ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
+	run := server.Client(url, nil).ForRun(grantedRun).
 		WithRegrant(func(context.Context) error { return errors.New("the run has ended") })
 
 	// When the run comments on its PR
@@ -456,10 +457,10 @@ func TestGateway_RefusesARunWhoseGrantCouldNotBeKept(t *testing.T) {
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
 	readOnly(t, r.grantsDir())
-	grantErr := engine.GrantRun(t.Context(), commentGrant)
+	_, grantErr := engine.GrantRun(t.Context(), commentGrant)
 
 	// When the run comments on its PR
-	err := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
+	err := engine.ForRun(grantedRun).
 		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 
 	// Then the grant failed, and the comment is refused before reaching GitHub
@@ -482,7 +483,7 @@ func TestGateway_RefusesAnEndedRunAfterARestartWhenItsGrantsFolderCouldNotBeWrit
 	r := newRestartable(t)
 	before, beforeURL := r.start(t)
 	engine := before.Client(beforeURL, nil)
-	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(r.grantsDir(), 0o500); err != nil {
@@ -495,7 +496,7 @@ func TestGateway_RefusesAnEndedRunAfterARestartWhenItsGrantsFolderCouldNotBeWrit
 	after, url := r.start(t)
 
 	// When the run comments on its PR through the new gateway
-	err := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun)).
+	err := after.Client(url, nil).ForRun(grantedRun).
 		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 
 	// Then the end was kept, and the comment is refused as not granted before reaching GitHub
@@ -548,7 +549,7 @@ func TestGateway_RefusesARunWhoseEndCouldNotBeKept(t *testing.T) {
 	r := newRestartable(t)
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
-	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
 	readOnly(t, filepath.Join(r.grantsDir(), strconv.FormatInt(grantedRun, 10)+".json"))
@@ -556,7 +557,7 @@ func TestGateway_RefusesARunWhoseEndCouldNotBeKept(t *testing.T) {
 	endErr := engine.EndRun(t.Context(), grantedRun)
 
 	// When the run comments on its PR
-	err := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
+	err := engine.ForRun(grantedRun).
 		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 
 	// Then the end failed to be kept, and the comment is refused as not granted before reaching GitHub
@@ -581,7 +582,7 @@ func TestClient_EndAllRunsRefusesEveryRunTheGatewayKeptAcrossARestart(t *testing
 	for _, id := range []int64{grantedRun, grantedRun + 1} {
 		grant := commentGrant
 		grant.RunID = id
-		if err := before.Client(beforeURL, nil).GrantRun(t.Context(), grant); err != nil {
+		if _, err := before.Client(beforeURL, nil).GrantRun(t.Context(), grant); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -596,7 +597,7 @@ func TestClient_EndAllRunsRefusesEveryRunTheGatewayKeptAcrossARestart(t *testing
 		t.Fatalf("EndAllRuns = %v", endErr)
 	}
 	for _, id := range []int64{grantedRun, grantedRun + 1} {
-		err := engine.ForRun(id, before.Copies().RunAPIAuthorization(id)).
+		err := engine.ForRun(id).
 			CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 		var refused *gateway.NotGrantedError
 		if !errors.As(err, &refused) {
@@ -615,19 +616,19 @@ func TestClient_RenewRunKeepsTheGrantTheGatewayHolds(t *testing.T) {
 	r := newRestartable(t)
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
-	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
 
 	// When the engine renews run 7's grant with PR #9
 	renewed := commentGrant
 	renewed.PR = 9
-	if err := engine.RenewRun(t.Context(), renewed); err != nil {
+	if _, err := engine.RenewRun(t.Context(), renewed); err != nil {
 		t.Fatalf("RenewRun = %v, want it taken", err)
 	}
 
 	// Then a comment on PR #5 still reaches GitHub
-	err := engine.ForRun(grantedRun, server.Copies().RunAPIAuthorization(grantedRun)).
+	err := engine.ForRun(grantedRun).
 		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 	if err != nil {
 		t.Errorf("CreateComment = %v, want it done", err)
@@ -640,7 +641,7 @@ func endUnkept(t *testing.T, r restartable) *gateway.Server {
 	t.Helper()
 	server, url := r.start(t)
 	engine := server.Client(url, nil)
-	if err := engine.GrantRun(t.Context(), commentGrant); err != nil {
+	if _, err := engine.GrantRun(t.Context(), commentGrant); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(r.grantsDir(), strconv.FormatInt(grantedRun, 10)+".json")
@@ -666,11 +667,11 @@ func TestGateway_RefusesTheFirstCommentOfARunWhoseEndCouldNotBeKeptAfterARestart
 	// Given run 7 ended at a gateway that could write neither its file nor its folder of grants, and a new gateway over
 	// the same home folder, before the engine sends the end again
 	r := newRestartable(t)
-	before := endUnkept(t, r)
+	endUnkept(t, r)
 	after, url := r.start(t)
 
 	// When the run's old key comments on its PR, as the new gateway's first request
-	err := after.Client(url, nil).ForRun(grantedRun, before.Copies().RunAPIAuthorization(grantedRun)).
+	err := after.Client(url, nil).ForRun(grantedRun).
 		CreateComment(t.Context(), widgets, grantedPR, "Looks good")
 
 	// Then the comment is refused before reaching GitHub

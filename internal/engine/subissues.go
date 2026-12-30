@@ -770,7 +770,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	merge, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
 		Kind: runner.ActionMergeSpawn, Merge: runner.MergeRequest{
 			Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
-			Number: number, Title: sub.Title, Authorization: s.engine.remote().RunAuthorization(s.run.ID),
+			Number: number, Title: sub.Title, Authorization: s.engine.runAuthorization(s.run.ID),
 		},
 	})
 	if errors.Is(err, ErrOutcomeUnknown) {

@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -34,25 +36,96 @@ type Answer struct {
 // ErrNotSent is the error of a request whose job the gateway never took, so nothing of it was carried out.
 var ErrNotSent = errors.New("the gateway did not take the job, so nothing was sent")
 
+// ErrRunEnded is the error of a job in a run's name sent once the run's end is on the board, or not yet taken when it
+// came: nothing of it was sent.
+var ErrRunEnded = errors.New("the run's grant has ended, so nothing more is done in its name")
+
+// OrderHeader names the run a job is about, so that the board orders it among the run's jobs: InRun, GrantOf, RenewOf,
+// EndOf or EndOfAll. A job without it is the engine's own, which waits for no other job.
+const OrderHeader = "Schematicx-Run-Order"
+
+// EndOfAll is OrderHeader's value for the end of every run's grant, which orders as an end of each run.
+const EndOfAll = "end *"
+
+// InRun is OrderHeader's value for a job in run runID's name: it is handed out once the run's grants and renewals asked
+// before it are answered, and refused once the run's end is on the board.
+func InRun(runID int64) string { return "run " + strconv.FormatInt(runID, 10) }
+
+// GrantOf is OrderHeader's value for run runID's grant, which also lets the run's jobs in again after its end.
+func GrantOf(runID int64) string { return "grant " + strconv.FormatInt(runID, 10) }
+
+// RenewOf is OrderHeader's value for the renewal of run runID's grant.
+func RenewOf(runID int64) string { return "renew " + strconv.FormatInt(runID, 10) }
+
+// EndOf is OrderHeader's value for the end of run runID's grant: it is handed out once the run's jobs taken before it
+// are answered.
+func EndOf(runID int64) string { return "end " + strconv.FormatInt(runID, 10) }
+
 // errClosed is the error of a job on a closed board.
 var errClosed = errors.New("the board of gateway jobs is closed")
 
-// Board holds the jobs the engine asks the gateway to carry out until the gateway answers them. Use NewBoard.
+// Board holds the jobs the engine asks the gateway to carry out until the gateway answers them. A run's grant, renewals
+// and end are handed out one at a time in the order asked, a job in the run's name only after the grants and renewals
+// asked before it are answered, and the run's end only after its jobs taken before it are answered; jobs of different
+// runs and the engine's own never wait for each other. Use NewBoard.
 type Board struct {
 	mu      sync.Mutex
 	last    int64
 	waiting []*job
-	// live holds every job not yet answered nor given up by its caller, taken or not.
+	// live holds every job not yet answered nor withdrawn, taken or not; a taken job its caller gave up stays until the
+	// gateway answers it, as the gateway may still carry it out.
 	live    map[int64]*job
 	changed chan struct{}
 	closed  bool
+	// grantedAt, endedAt and endedAllAt are the ids of each run's last grant and end and of the last end of every run, so
+	// a run is ended when an end came after its last grant.
+	grantedAt  map[int64]int64
+	endedAt    map[int64]int64
+	endedAllAt int64
 }
 
 type job struct {
 	Job
-	taken   bool
-	gotConn func(httptrace.GotConnInfo)
-	ended   chan result
+	order     order
+	taken     bool
+	abandoned bool
+	gotConn   func(httptrace.GotConnInfo)
+	ended     chan result
+}
+
+type orderKind uint8
+
+const (
+	ownJob orderKind = iota
+	inRunJob
+	grantJob
+	renewJob
+	endJob
+	endAllJob
+)
+
+// order is what OrderHeader says of a job: its kind and run.
+type order struct {
+	kind orderKind
+	run  int64
+}
+
+// orderOf reads OrderHeader's value; one it cannot read is the engine's own job, which the gateway checks as any other.
+func orderOf(value string) order {
+	if value == EndOfAll {
+		return order{kind: endAllJob}
+	}
+	word, id, _ := strings.Cut(value, " ")
+	run, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || run <= 0 {
+		return order{}
+	}
+	kinds := map[string]orderKind{"run": inRunJob, "grant": grantJob, "renew": renewJob, "end": endJob}
+	kind, ok := kinds[word]
+	if !ok {
+		return order{}
+	}
+	return order{kind: kind, run: run}
 }
 
 type result struct {
@@ -62,11 +135,14 @@ type result struct {
 
 // NewBoard returns an empty board.
 func NewBoard() *Board {
-	return &Board{live: map[int64]*job{}, changed: make(chan struct{})}
+	return &Board{
+		live: map[int64]*job{}, changed: make(chan struct{}), grantedAt: map[int64]int64{}, endedAt: map[int64]int64{},
+	}
 }
 
 // RoundTrip puts req on the board as a job and waits for the gateway's answer or for req's context to end. A job not
-// taken by then is withdrawn and its error wraps ErrNotSent. Once the gateway takes the job, req's httptrace GotConn
+// taken by then is withdrawn and its error wraps ErrNotSent; a job in the name of a run whose end is on the board is
+// refused with an error wrapping ErrNotSent and ErrRunEnded. Once the gateway takes the job, req's httptrace GotConn
 // is called, as a transport does once it has a connection to send on.
 func (b *Board) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, err := readBody(req)
@@ -75,13 +151,14 @@ func (b *Board) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	j := &job{
 		Job:   Job{Method: req.Method, Path: req.URL.RequestURI(), Header: req.Header.Clone(), Body: body},
+		order: orderOf(req.Header.Get(OrderHeader)),
 		ended: make(chan result, 1),
 	}
 	if trace := httptrace.ContextClientTrace(req.Context()); trace != nil {
 		j.gotConn = trace.GotConn
 	}
-	if !b.add(j) {
-		return nil, fmt.Errorf("%s %s: %w: %w", req.Method, req.URL.Path, ErrNotSent, errClosed)
+	if err := b.add(j); err != nil {
+		return nil, fmt.Errorf("%s %s: %w: %w", req.Method, req.URL.Path, ErrNotSent, err)
 	}
 	var r result
 	select {
@@ -124,48 +201,93 @@ func response(req *http.Request, a Answer) *http.Response {
 	}
 }
 
-// add numbers j and puts it on the board, waking the takes that wait, or reports false when the board is closed.
-func (b *Board) add(j *job) bool {
+// add numbers j and puts it on the board, waking the takes that wait. It refuses j on a closed board, and a job in the
+// name of a run whose end is on the board. An end withdraws the jobs in its runs' names not yet taken.
+func (b *Board) add(j *job) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return false
+		return errClosed
+	}
+	if j.order.kind == inRunJob && b.ended(j.order.run) {
+		return ErrRunEnded
 	}
 	b.last++
 	j.ID = b.last
+	switch j.order.kind {
+	case ownJob, inRunJob, renewJob:
+	case grantJob:
+		b.grantedAt[j.order.run] = j.ID
+	case endJob:
+		b.endedAt[j.order.run] = j.ID
+		b.refuseWaiting(func(o order) bool { return o.run == j.order.run })
+	case endAllJob:
+		b.endedAllAt = j.ID
+		b.refuseWaiting(func(order) bool { return true })
+	}
 	b.waiting = append(b.waiting, j)
 	b.live[j.ID] = j
-	close(b.changed)
-	b.changed = make(chan struct{})
-	return true
+	b.wake()
+	return nil
 }
 
-// giveUp takes j off the board for a caller that no longer waits, and reports whether the gateway had taken it.
+// ended reports whether an end of run, or of every run, came after the run's last grant; b.mu is held.
+func (b *Board) ended(run int64) bool {
+	return max(b.endedAt[run], b.endedAllAt) > b.grantedAt[run]
+}
+
+// refuseWaiting withdraws the jobs in a run's name not yet taken whose order of matches, refusing them with
+// ErrRunEnded; b.mu is held.
+func (b *Board) refuseWaiting(of func(order) bool) {
+	b.waiting = slices.DeleteFunc(b.waiting, func(w *job) bool {
+		if w.order.kind != inRunJob || !of(w.order) {
+			return false
+		}
+		delete(b.live, w.ID)
+		w.ended <- result{err: fmt.Errorf("%w: %w", ErrNotSent, ErrRunEnded)}
+		return true
+	})
+}
+
+// wake wakes the takes waiting for a change; b.mu is held.
+func (b *Board) wake() {
+	close(b.changed)
+	b.changed = make(chan struct{})
+}
+
+// giveUp takes j off the board for a caller that no longer waits, and reports whether the gateway had taken it. A taken
+// job stays on the board until the gateway answers it, so the jobs ordered after it still wait for it.
 func (b *Board) giveUp(j *job) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.live, j.ID)
 	if j.taken {
+		j.abandoned = true
 		return true
 	}
-	for i, w := range b.waiting {
-		if w == j {
-			b.waiting = append(b.waiting[:i], b.waiting[i+1:]...)
-			break
-		}
+	if _, ok := b.live[j.ID]; !ok {
+		return false
 	}
+	delete(b.live, j.ID)
+	b.waiting = slices.DeleteFunc(b.waiting, func(w *job) bool { return w == j })
+	b.wake()
 	return false
 }
 
-// next takes the first job waiting, or reports false with the change to wait for before asking again.
+// next takes the first job waiting that its order lets out, or reports false with the change to wait for before asking
+// again.
 func (b *Board) next() (Job, <-chan struct{}, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed || len(b.waiting) == 0 {
+	if b.closed {
 		return Job{}, b.changed, false
 	}
-	j := b.waiting[0]
-	b.waiting = b.waiting[1:]
+	first := b.firstUnanswered()
+	i := slices.IndexFunc(b.waiting, first.letsOut)
+	if i < 0 {
+		return Job{}, b.changed, false
+	}
+	j := b.waiting[i]
+	b.waiting = slices.Delete(b.waiting, i, i+1)
 	j.taken = true
 	// Called before the take can be answered, so a caller giving up after it sees its job as sent.
 	if j.gotConn != nil {
@@ -179,10 +301,73 @@ func (b *Board) retake(id int64) (Job, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	j, ok := b.live[id]
-	if !ok || !j.taken {
+	if !ok || !j.taken || j.abandoned {
 		return Job{}, false
 	}
 	return j.Job, true
+}
+
+// unanswered are the lowest ids of the jobs on the board not yet answered, waiting or taken, that the order of a job
+// waiting depends on; 0 is none.
+type unanswered struct {
+	// grants are each run's grants and renewals, controls its grants, renewals and ends, and ofRun every job of it.
+	grants, controls, ofRun map[int64]int64
+	// endAll is the ends of every run, and anyRun every job about a run.
+	endAll, anyRun int64
+}
+
+// firstUnanswered reads unanswered from b.live; b.mu is held.
+func (b *Board) firstUnanswered() unanswered {
+	u := unanswered{grants: map[int64]int64{}, controls: map[int64]int64{}, ofRun: map[int64]int64{}}
+	lower := func(at *int64, id int64) {
+		if *at == 0 || id < *at {
+			*at = id
+		}
+	}
+	lowerIn := func(m map[int64]int64, run, id int64) {
+		at := m[run]
+		lower(&at, id)
+		m[run] = at
+	}
+	for id, j := range b.live {
+		o := j.order
+		switch o.kind {
+		case ownJob:
+			continue
+		case endAllJob:
+			lower(&u.anyRun, id)
+			lower(&u.endAll, id)
+			continue
+		case inRunJob:
+		case grantJob, renewJob:
+			lowerIn(u.grants, o.run, id)
+			lowerIn(u.controls, o.run, id)
+		case endJob:
+			lowerIn(u.controls, o.run, id)
+		}
+		lower(&u.anyRun, id)
+		lowerIn(u.ofRun, o.run, id)
+	}
+	return u
+}
+
+// letsOut reports whether j's order lets it out now, the jobs it waits for answered.
+func (u unanswered) letsOut(j *job) bool {
+	before := func(first int64) bool { return first != 0 && first < j.ID }
+	o := j.order
+	switch o.kind {
+	case ownJob:
+		return true
+	case inRunJob:
+		return !before(u.grants[o.run])
+	case grantJob, renewJob:
+		return !before(u.controls[o.run]) && !before(u.endAll)
+	case endJob:
+		return !before(u.ofRun[o.run]) && !before(u.endAll)
+	case endAllJob:
+		return !before(u.anyRun)
+	}
+	return false
 }
 
 var (
@@ -205,6 +390,10 @@ func (b *Board) answer(id int64, a Answer) (bool, error) {
 		return false, errNotTaken
 	}
 	delete(b.live, id)
+	b.wake()
+	if j.abandoned {
+		return false, nil
+	}
 	j.ended <- result{answer: a}
 	return true, nil
 }

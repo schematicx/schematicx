@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -28,8 +29,8 @@ func grantedCommentFixture(t *testing.T, gh *commentPRGitHub) fixture {
 	f.gateway.setGitHub(server.URL)
 	client := f.gateway.engineClient()
 	f.engine.Pulls = client
-	f.engine.ForRun = func(runID int64, authorization string, regrant func(context.Context) error) engine.RunClients {
-		run := client.ForRun(runID, authorization).WithRegrant(regrant)
+	f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
+		run := client.ForRun(runID).WithRegrant(regrant)
 		tracker := github.NewIssueTracker(run)
 		return engine.RunClients{Pulls: run, Tickets: tracker, Issues: tracker}
 	}
@@ -65,9 +66,9 @@ func TestCommentPR_AnswersTheGatewaysRefusalWhenTheRunsGrantDoesNotCoverThePR(t 
 	gh := &commentPRGitHub{state: "open"}
 	f := grantedCommentFixture(t, gh)
 	forRun := f.engine.ForRun
-	f.engine.ForRun = func(runID int64, authorization string, regrant func(context.Context) error) engine.RunClients {
+	f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
 		setPR(t, f, 12)
-		return forRun(runID, authorization, regrant)
+		return forRun(runID, regrant)
 	}
 
 	// When the agent calls comment_pr with a text
@@ -90,7 +91,7 @@ type pausingRemote struct {
 	renewing, release chan struct{}
 }
 
-func (p pausingRemote) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+func (p pausingRemote) RenewRun(ctx context.Context, grant factory.RunGrant) (string, error) {
 	if grant.RunID == p.pause {
 		close(p.renewing)
 		<-p.release
@@ -111,7 +112,7 @@ func TestRegrant_LeavesARunThatEndedWhileItsGrantWasOnTheWayRefused(t *testing.T
 	// Given run 1 granted PR #12 with comment_pr, its grant held, and a renewal of it paused on its way to the gateway
 	f := newFixture(t, "")
 	grant := factory.RunGrant{RunID: 1, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}}
-	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+	if _, err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}
 	f.engine.HoldGrant(grant)
@@ -135,7 +136,7 @@ func TestRegrant_LeavesARunThatEndedWhileItsGrantWasOnTheWayRefused(t *testing.T
 	<-ended
 
 	// Then the run's key is refused at the gateway
-	run := f.gateway.engineClient().ForRun(1, f.gateway.RunAPIAuthorization(1))
+	run := f.gateway.engineClient().ForRun(1)
 	err := run.CreateComment(t.Context(), "acme/widgets", 12, "late")
 	var refused *gateway.NotGrantedError
 	if !errors.As(err, &refused) {
@@ -154,7 +155,7 @@ type downRemote struct {
 	endOnce           *sync.Once
 }
 
-func (d downRemote) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+func (d downRemote) RenewRun(ctx context.Context, grant factory.RunGrant) (string, error) {
 	if grant.RunID == d.pause {
 		close(d.renewing)
 		<-d.release
@@ -178,7 +179,7 @@ func TestRegrant_EndOfTheRunWaitsForARenewalAlreadyOnItsWay(t *testing.T) {
 	gh := &commentPRGitHub{state: "open"}
 	f := grantedCommentFixture(t, gh)
 	grant := factory.RunGrant{RunID: 1, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}}
-	if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+	if _, err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}
 	f.engine.HoldGrant(grant)
@@ -211,7 +212,7 @@ func TestRegrant_EndOfTheRunWaitsForARenewalAlreadyOnItsWay(t *testing.T) {
 	<-ended
 
 	// Then the run's key is refused at the gateway, and nothing is posted
-	run := f.gateway.engineClient().ForRun(1, f.gateway.RunAPIAuthorization(1))
+	run := f.gateway.engineClient().ForRun(1)
 	if err := run.CreateComment(t.Context(), "acme/widgets", 12, "late"); err == nil {
 		t.Error("err = nil, want the ended run's comment refused")
 	}
@@ -247,7 +248,7 @@ func TestRenewHeld_DoesNotBringBackARunThatEndedWhileTheGatewayWasDown(t *testin
 	f := grantedCommentFixture(t, gh)
 	for _, id := range []int64{1, 2} {
 		grant := factory.RunGrant{RunID: id, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}}
-		if err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
+		if _, err := f.engine.Remote.GrantRun(t.Context(), grant); err != nil {
 			t.Fatal(err)
 		}
 		f.engine.HoldGrant(grant)
@@ -270,7 +271,7 @@ func TestRenewHeld_DoesNotBringBackARunThatEndedWhileTheGatewayWasDown(t *testin
 	<-renewed
 
 	// Then run 2's key is refused as an unknown run, and nothing is posted
-	run := f.gateway.engineClient().ForRun(2, f.gateway.RunAPIAuthorization(2))
+	run := f.gateway.engineClient().ForRun(2)
 	err := run.CreateComment(t.Context(), "acme/widgets", 12, "late")
 	var unknown *factory.UnknownRunError
 	if !errors.As(err, &unknown) {
@@ -278,5 +279,86 @@ func TestRenewHeld_DoesNotBringBackARunThatEndedWhileTheGatewayWasDown(t *testin
 	}
 	if got := gh.posted(); len(got) != 0 {
 		t.Errorf("comments = %q, want none", got)
+	}
+}
+
+// answeringGrants is a Remote whose grants and renewals answer authorization as the run's key for git.
+type answeringGrants struct {
+	engine.Remote
+	authorization string
+}
+
+func (a answeringGrants) GrantRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if _, err := a.Remote.GrantRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return a.authorization, nil
+}
+
+func (a answeringGrants) RenewRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if _, err := a.Remote.RenewRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return a.authorization, nil
+}
+
+func TestRunOnce_GivesTheAgentsGitTheAuthorizationTheRunsGrantAnswered(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a gateway whose grants answer the key of run 99, granted the repo too, and a claude that writes its
+	// git's Authorization
+	f := newFixture(t, "")
+	if _, err := f.engine.Remote.GrantRun(t.Context(), factory.RunGrant{RunID: 99, Repo: "Acme/Widgets"}); err != nil {
+		t.Fatal(err)
+	}
+	key := f.gateway.RunAuthorization(99)
+	f.engine.Remote = answeringGrants{Remote: f.engine.Remote, authorization: key}
+	seen := filepath.Join(t.TempDir(), "authorization")
+	fakeClaude(t, f.engine, `printf '%s' "$GIT_CONFIG_VALUE_0" > '`+seen+`'`)
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the agent's git sends the key the grant answered
+	if got := readFileTrimmed(t, seen); got != "Authorization: "+key {
+		t.Errorf("the agent's git sends %q, want the grant's Authorization", got)
+	}
+}
+
+func TestRenewHeld_KeepsTheAuthorizationTheRenewalAnswered(t *testing.T) {
+	t.Parallel()
+
+	// Given run 1's grant held with no key, as before a renewal, and a gateway whose renewals answer a key
+	f := newFixture(t, "")
+	grant := factory.RunGrant{RunID: 1, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}}
+	f.engine.HoldGrant(grant)
+	f.engine.Remote = answeringGrants{Remote: f.engine.Remote, authorization: "Basic cmVuZXdlZA=="}
+
+	// When a pass renews the grants of the runs going on
+	f.engine.RenewHeld(t.Context())
+
+	// Then the engine keeps the key the renewal answered for run 1
+	if got := f.engine.RunAuthorization(1); got != "Basic cmVuZXdlZA==" {
+		t.Errorf("run 1's key = %q, want the renewal's", got)
+	}
+}
+
+func TestEndGrant_ForgetsTheRunsAuthorization(t *testing.T) {
+	t.Parallel()
+
+	// Given run 1 granted with a key and its grant held
+	f := newFixture(t, "")
+	f.engine.Remote = answeringGrants{Remote: f.engine.Remote, authorization: "Basic cmVuZXdlZA=="}
+	f.engine.HoldGrant(factory.RunGrant{RunID: 1, Repo: "Acme/Widgets"})
+	f.engine.RenewHeld(t.Context())
+
+	// When the run's grant ends
+	f.engine.EndGrant(t.Context(), 1)
+
+	// Then the engine keeps no key of the run
+	if got := f.engine.RunAuthorization(1); got != "" {
+		t.Errorf("run 1's key = %q, want none", got)
 	}
 }

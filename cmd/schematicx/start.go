@@ -211,12 +211,12 @@ func identityClients(client *gateway.Client, names []string) map[string]*gateway
 	return clients
 }
 
-// runClients turns a run and its Authorization header into the gateway's clients its tools act with, in its name,
-// sending the run's grant again with regrant when the gateway holds none for it.
+// runClients turns a run into the gateway's clients its tools act with, in its name, sending the run's grant again with
+// regrant when the gateway holds none for it.
 func runClients(client *gateway.Client, identities map[string]*gateway.Client,
-) func(runID int64, authorization string, regrant func(context.Context) error) agentrun.RunClients {
-	return func(runID int64, authorization string, regrant func(context.Context) error) agentrun.RunClients {
-		run := client.ForRun(runID, authorization).WithRegrant(regrant)
+) func(runID int64, regrant func(context.Context) error) agentrun.RunClients {
+	return func(runID int64, regrant func(context.Context) error) agentrun.RunClients {
+		run := client.ForRun(runID).WithRegrant(regrant)
 		posters := make(map[string]agentrun.Poster, len(identities))
 		for name := range identities {
 			posters[name] = run.As(name)
@@ -314,8 +314,17 @@ type toolServers struct {
 	hidden []string
 	// access holds the access of the servers signed in to with `schematicx mcp connect`.
 	access mcpauth.Store
-	// allows is nil when a run's live grant at the gateway names a server's tool, and logs a refusal.
-	allows func(runID int64, server, tool string) error
+	// allows is nil when a run's live grant at the gateway names a server's tool.
+	allows func(ctx context.Context, runID int64, server, tool string) error
+}
+
+// allowsLogged is allows logging each refusal: one of a run that ended is refused before it reaches the gateway.
+func (t toolServers) allowsLogged(ctx context.Context, runID int64, server, tool string) error {
+	err := t.allows(ctx, runID, server, tool)
+	if err != nil {
+		t.log.Warn("refused an MCP tool", "run", runID, "server", server, "tool", tool, "err", err)
+	}
+	return err
 }
 
 // Connect connects to servers with mcpclient.Connect, giving a server at a URL without token_env its stored access
@@ -328,7 +337,7 @@ func (t toolServers) Connect(ctx context.Context, runID int64, servers []mcpclie
 	if runID != 0 {
 		for _, s := range servers {
 			for _, tool := range s.Tools {
-				if err := t.allows(runID, s.Name, tool); err != nil {
+				if err := t.allowsLogged(ctx, runID, s.Name, tool); err != nil {
 					return nil, err
 				}
 			}
@@ -349,7 +358,7 @@ func (t toolServers) Connect(ctx context.Context, runID int64, servers []mcpclie
 	if err != nil {
 		return nil, err
 	}
-	return grantedTools{client: client, runID: runID, servers: servers, allows: t.allows}, nil
+	return grantedTools{client: client, runID: runID, servers: servers, allows: t.allowsLogged}, nil
 }
 
 // grantedTools lists and calls only the tools of client that run runID's grant names at the time, so a run that ended
@@ -358,13 +367,13 @@ type grantedTools struct {
 	client  *mcpclient.Client
 	runID   int64
 	servers []mcpclient.Server
-	allows  func(runID int64, server, tool string) error
+	allows  func(ctx context.Context, runID int64, server, tool string) error
 }
 
 // Tools lists nothing, without asking any server, once run runID's grant no longer names every tool it connected to,
 // as after the run ended.
 func (g grantedTools) Tools(ctx context.Context) ([]mcpclient.Tool, error) {
-	if !g.stillGranted() {
+	if !g.stillGranted(ctx) {
 		return nil, nil
 	}
 	tools, err := g.client.Tools(ctx)
@@ -372,18 +381,18 @@ func (g grantedTools) Tools(ctx context.Context) ([]mcpclient.Tool, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(tools, func(tool mcpclient.Tool) bool {
-		return g.allows(g.runID, tool.Server, tool.Name) != nil
+		return g.allows(ctx, g.runID, tool.Server, tool.Name) != nil
 	}), nil
 }
 
 // stillGranted reports whether run runID's grant still names every tool it connected to; true outside a run.
-func (g grantedTools) stillGranted() bool {
+func (g grantedTools) stillGranted(ctx context.Context) bool {
 	if g.runID == 0 {
 		return true
 	}
 	for _, s := range g.servers {
 		for _, tool := range s.Tools {
-			if g.allows(g.runID, s.Name, tool) != nil {
+			if g.allows(ctx, g.runID, s.Name, tool) != nil {
 				return false
 			}
 		}
@@ -392,7 +401,7 @@ func (g grantedTools) stillGranted() bool {
 }
 
 func (g grantedTools) Call(ctx context.Context, server, tool string, args json.RawMessage) (mcpclient.Result, error) {
-	if err := g.allows(g.runID, server, tool); err != nil {
+	if err := g.allows(ctx, g.runID, server, tool); err != nil {
 		return mcpclient.Result{}, err
 	}
 	return g.client.Call(ctx, server, tool, args)
@@ -507,6 +516,18 @@ func pullGatewayJobs(ctx context.Context, gw *gateway.Server, board *gatewayjobs
 	return sync.OnceFunc(func() {
 		stop()
 		<-pulled
+	})
+}
+
+// afterClosed is h serving each request once ready is closed, or answering 503 when its context ends first.
+func afterClosed(ready <-chan struct{}, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-ready:
+			h.ServeHTTP(w, r)
+		case <-r.Context().Done():
+			http.Error(w, "the engine is still starting", http.StatusServiceUnavailable)
+		}
 	})
 }
 
@@ -639,19 +660,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Store: s, Definition: def, Repos: repoNames(cfg), Logger: logger, Now: time.Now,
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
-		Remote: gw.Copies(), Trust: trust, ForRun: runClients(throughGateway, identities),
+		Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities),
 		MayMerge: cfg.MayMerge, Posters: identityPosters(identities),
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 		MCPServers: servers.Servers, ToolServers: toolServers{
 			log: logger, hidden: gateway.TokenEnvs(cfg.Identities), access: mcpauth.NewStore(home),
-			allows: gw.AllowsTool,
+			allows: throughGateway.AllowsTool,
 		},
-	}
-	if err := engine.Recover(ctx); err != nil {
-		_ = listener.Close()
-		fmt.Fprintln(stderr, err)
-		return 1
 	}
 	poller := newPoller(throughGateway, opts, cfg, def, s, logger)
 	poller.Created = events.Changed
@@ -673,8 +689,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	mux := http.NewServeMux()
 	mux.Handle(runner.ProtocolPath, httpapi.NewRunner(engine, runnerKey, logger))
 	mux.Handle(gatewayjobs.ProtocolPath, gatewayjobs.NewHandler(board, gatewayJobsKey, logger))
-	mux.Handle("/", httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now,
-		workItems, engine, engine, engine))
+	recovered := make(chan struct{})
+	mux.Handle("/", afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
+		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine)))
 	unused := newConns{conns: map[net.Conn]struct{}{}}
 	server := &http.Server{
 		Handler:           mux,
@@ -702,6 +719,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures, whose actions no
 	// runner answers any more by then.
 	defer engine.StopMeasures()
+	// Recover's calls to the gateway go as jobs it takes from this server, so the server serves and the gateway pulls
+	// first, while the app's requests wait for Recover.
+	if err := engine.Recover(ctx); err != nil {
+		_ = listener.Close()
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	close(recovered)
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
 	refused := make(chan error, 1)
