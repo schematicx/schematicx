@@ -21,9 +21,7 @@ func TestTakeAction_GivesBackAnActionClaimedAsItsTakeEnded(t *testing.T) {
 	go func() {
 		_, _ = f.engine.Act(t.Context(), "G-1", runID, runner.ActionRequest{Kind: runner.ActionPrepareTmp, RunID: runID})
 	}()
-	for len(jobsOf(t, f, runID)) == 0 {
-		time.Sleep(time.Millisecond)
-	}
+	waitFor(t, "the action's job", func() bool { return len(jobsOf(t, f, runID)) > 0 })
 
 	// When remote-1 takes an action on a context that has ended
 	ended, cancel := context.WithCancel(t.Context())
@@ -56,9 +54,7 @@ func TestTakeJob_GivesBackAJobClaimedAsItsTakeEnded(t *testing.T) {
 	defer cancel()
 	ran := make(chan error, 1)
 	go func() { ran <- f.engine.RunOnce(ctx) }()
-	for len(turnJobsOf(t, f.store, 1)) == 0 {
-		time.Sleep(time.Millisecond)
-	}
+	waitFor(t, "G-1's turn job", func() bool { return len(turnJobsOf(t, f.store, 1)) > 0 })
 
 	// When remote-1 takes a job on a context that has ended
 	ended, end := context.WithCancel(ctx)
