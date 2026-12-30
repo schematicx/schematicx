@@ -32,9 +32,6 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+# release.yml publishes the archives itself, with GitHub's notes from the merged pull requests' titles.
 changelog:
-  use: github-native
-
-release:
-  # A tag with a pre-release part, such as v0.1.0-rc.1, gives a pre-release, which GitHub never marks latest.
-  prerelease: auto
+  disable: true

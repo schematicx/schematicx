@@ -1,6 +1,6 @@
 # Publishes a GitHub release when a version tag is pushed; docs/releasing.md says how to pick and push one.
-# Nothing is published unless CI's checks pass on the tagged commit and a snapshot build of every archive starts and
-# serves the client on its own system.
+# Nothing is published unless CI's checks pass on the tagged commit and every archive starts and serves the client on its
+# own system; the archives published are the same files the smoke test started.
 name: Release
 
 on:
@@ -32,7 +32,7 @@ jobs:
           path: web/dist
           if-no-files-found: error
 
-  snapshot:
+  build:
     needs: web
     runs-on: ubuntu-24.04-arm
     steps:
@@ -49,21 +49,26 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Builds the tag-stamped archives without publishing; the release job publishes these same files.
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
           version: '~> v2'
-          args: release --snapshot --clean --skip=publish
+          args: release --clean --skip=publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: snapshot-archives
-          path: dist/*.tar.gz
+          name: archives
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
           if-no-files-found: error
 
   # Each runner sets up no Go or Node, as a person who downloads the program has neither.
   smoke:
-    needs: snapshot
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -85,52 +90,52 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: snapshot-archives
+          name: archives
           path: archives
 
       - name: Start the ${{ matrix.system }} archive and fetch the client page
         env:
           SYSTEM: ${{ matrix.system }}
           REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
         run: |
           set -- archives/*_"$SYSTEM".tar.gz
           if [ $# -ne 1 ] || [ ! -f "$1" ]; then
             echo "want one archive for $SYSTEM, found: $*" >&2
             exit 1
           fi
-          scripts/release-smoke.sh "$1" "$REPO"
+          scripts/release-smoke.sh "$1" "$REPO" "$TAG" "$COMMIT"
 
   release:
-    needs: [checks, web, smoke]
+    needs: [checks, smoke]
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
       - uses: actions/download-artifact@v8
         with:
-          name: web-dist
-          path: web/dist
+          name: archives
+          path: dist
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
-      - uses: goreleaser/goreleaser-action@v7
-        with:
-          distribution: goreleaser
-          version: '~> v2'
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+      # Attested before the release exists, so no published download is ever without its attestation.
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/*.tar.gz
             dist/checksums.txt
+
+      # gh uploads the assets to a draft and publishes it only once every upload succeeded. A tag with a pre-release
+      # part, such as v0.1.0-rc.1, gives a pre-release, which GitHub never marks latest.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          prerelease=
+          case $TAG in *-*) prerelease=--prerelease ;; esac
+          gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" --generate-notes $prerelease \
+            dist/*.tar.gz dist/checksums.txt

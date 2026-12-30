@@ -30,13 +30,14 @@ git push origin v0.1.0
 1. `checks` runs CI (`.github/workflows/ci.yml`) on the tagged commit: the same check-go, check-web and check-design
    jobs and `check` gate as a pull request.
 2. `web` builds the client once; every build below embeds that same `web/dist`.
-3. `snapshot` builds every archive with GoReleaser (`.goreleaser.yaml`) without publishing, and `smoke` unpacks each
-   on a runner of its own system with no Go or Node set up, checks that `schematicx version` names a stamped version,
-   makes a home from the minimal example, starts it and fetches the client page from the address it prints
-   (`scripts/release-smoke.sh`).
-4. `release` runs only when all of the above passed. GoReleaser builds the archives again with the tag stamped in, so
-   `schematicx version` prints it, and publishes them to a GitHub release with `checksums.txt` and notes from the
-   merged pull requests' titles. Then the archives and the checksums file get a build provenance attestation.
+3. `build` builds every archive with GoReleaser (`.goreleaser.yaml`), with the tag stamped in, without publishing.
+4. `smoke` unpacks each archive on a runner of its own system with no Go or Node set up, checks that
+   `schematicx version` prints the tag and the tagged commit, makes a home from the minimal example, starts it and
+   fetches the client page from the address it prints (`scripts/release-smoke.sh`).
+5. `release` runs only when all of the above passed. It attests the build provenance of the archives and the
+   checksums file, then publishes those same files, the ones the smoke test started, to a GitHub release with
+   `checksums.txt` and notes from the merged pull requests' titles. A tag with a pre-release part is published as a
+   pre-release.
 
 When the checks or a smoke test fail, there is no release. Fix the cause on `main` and tag a new version; a tag that
 was pushed is not moved.
@@ -70,11 +71,26 @@ A newer version may migrate the database when it first opens it, and an older ve
 with a migration it doesn't know. So an older version can't use a database a newer one has opened: going back means
 restoring the backup of the database made before the update (see Migrations in [CLAUDE.md](../CLAUDE.md)).
 
-Back up the home's database before updating. It runs in WAL mode, so committed writes can still sit in
-`schematicx.db-wal` next to it, and a copy of `schematicx.db` alone can miss them. Either stop `schematicx start`
-first (Ctrl-C, or `SIGTERM`), then copy `schematicx.db` together with any `schematicx.db-wal` and `schematicx.db-shm`
-beside it; or take a consistent copy, also while it runs, with SQLite's backup command:
+Back up the home's database before updating. It is `schematicx.db` in the home: the folder you pass as `--home`, or
+else `$SCHEMATICX_HOME`, or else `~/.schematicx`. Set `home` to that folder first, so the commands below name the
+database by its full path wherever you run them:
 
 ```sh
-sqlite3 schematicx.db ".backup schematicx-backup.db"
+home=${SCHEMATICX_HOME:-$HOME/.schematicx}   # or the folder you pass as --home
+ls "$home/schematicx.db"                     # check that this is the database
+```
+
+The database runs in WAL mode, so committed writes can still sit in `schematicx.db-wal` next to it, and a copy of
+`schematicx.db` alone can miss them. Either stop `schematicx start` first (Ctrl-C, or `SIGTERM`), then copy the
+database together with any `-wal` and `-shm` file beside it:
+
+```sh
+mkdir "$home/backup"
+cp "$home"/schematicx.db* "$home/backup/"
+```
+
+or take a consistent copy, also while it runs, with SQLite's backup command:
+
+```sh
+sqlite3 "$home/schematicx.db" ".backup '$home/schematicx-backup.db'"
 ```

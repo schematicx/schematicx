@@ -1,16 +1,17 @@
 #!/bin/sh
 # Smoke test of one release archive, run by .github/workflows/release.yml on a runner of the archive's system, with no
-# Go or Node set up: unpacks it, prints its version, makes a home from the minimal example, starts it and fails unless
-# the printed address serves the client's page.
-# Usage: scripts/release-smoke.sh <archive.tar.gz> <owner/repo>
+# Go or Node set up: unpacks it, checks that its version names the tag and commit, makes a home from the minimal
+# example, starts it and fails unless the printed address serves the client's page.
+# Usage: scripts/release-smoke.sh <archive.tar.gz> <owner/repo> <tag> <commit>
 set -eu
 
-if [ $# -ne 2 ]; then
-  echo "usage: $0 <archive.tar.gz> <owner/repo>" >&2
+if [ $# -ne 4 ]; then
+  echo "usage: $0 <archive.tar.gz> <owner/repo> <tag> <commit>" >&2
   exit 2
 fi
 archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 github=$2
+want_version="schematicx $3 (commit $4)"
 
 tmp=$(mktemp -d)
 pid=
@@ -27,14 +28,12 @@ mkdir "$tmp/unpacked" "$tmp/repo"
 tar -xzf "$archive" -C "$tmp/unpacked"
 bin=$tmp/unpacked/schematicx
 
-# A release build is stamped with its version; an unstamped one says it was built from source.
 version_out=$("$bin" version)
 echo "$version_out"
-case $version_out in
-  "schematicx built from source"*) echo "the archive's program is not stamped with a version" >&2; exit 1 ;;
-  "schematicx "*) ;;
-  *) echo "unexpected version output" >&2; exit 1 ;;
-esac
+if [ "$version_out" != "$want_version" ]; then
+  echo "want version output '$want_version'" >&2
+  exit 1
+fi
 
 # init takes the working directory as the repo; --yes asks nothing.
 (cd "$tmp/repo" && "$bin" init --yes --example minimal --github "$github" --home "$tmp/sxhome")
