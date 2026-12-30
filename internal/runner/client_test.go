@@ -1,7 +1,6 @@
 package runner_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -178,10 +177,10 @@ func TestClient_LogsEachFailedTryWithItsPathAndStatusButNotTheKey(t *testing.T) 
 	}
 }
 
-// syncBuffer is a bytes.Buffer safe for a logger and a test to use at once.
+// syncBuffer is a strings.Builder safe for a logger and a test to use at once.
 type syncBuffer struct {
 	mu  sync.Mutex
-	buf bytes.Buffer
+	buf strings.Builder
 }
 
 func (b *syncBuffer) Write(p []byte) (int, error) {
