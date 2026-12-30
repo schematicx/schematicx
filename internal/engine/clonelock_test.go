@@ -184,7 +184,6 @@ func TestStopRun_EndsARunWaitingForTheClonesLockBeforeItsAgentStarts(t *testing.
 	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	err := f.engine.StopRun(stopCtx, runID, "It looks stuck", nil)
-
 	// Then the stop is accepted, the run ends while the lock is still held, failed with its reason, and the agent never
 	// ran
 	if err != nil {

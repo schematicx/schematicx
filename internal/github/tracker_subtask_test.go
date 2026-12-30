@@ -103,7 +103,6 @@ func TestIssueTrackerLinkSubTask_MarksTheLinkedIssueBlockedByEachBlocker(t *test
 
 	// When linking #150 as a sub-task of #7 blocked by #101
 	err = tracker.LinkSubTask(t.Context(), "acme/widgets#7", "acme/widgets#150", []string{first.Key})
-
 	// Then GitHub marked #150 blocked by #101's id
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +128,6 @@ func TestIssueTrackerLinkSubTask_LeavesABlockerTheIssueIsAlreadyMarkedBlockedByA
 
 	// When linking #102 again blocked by #101
 	err = tracker.LinkSubTask(t.Context(), "acme/widgets#7", second.Key, []string{first.Key})
-
 	// Then GitHub was asked to mark #102 blocked by #101 only once, at its creation
 	if err != nil {
 		t.Fatal(err)
