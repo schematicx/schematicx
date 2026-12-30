@@ -17,6 +17,8 @@ import (
 type Jobs interface {
 	// Announce tells that holder takes jobs as its announcement says; a later announcement replaces the earlier one.
 	Announce(ctx context.Context, holder string, a Announcement) error
+	// HeldPlaces answers how many runs hold a place on holder, so that a draining holder learns when none does.
+	HeldPlaces(ctx context.Context, holder string) (int, error)
 	// TakeJob gives holder a job no runner took, waiting for one until ctx ends: its id and its turn's request, or
 	// false when ctx ended first.
 	TakeJob(ctx context.Context, holder string) (jobID int64, req TurnRequest, ok bool, err error)
@@ -43,6 +45,8 @@ type Announcement struct {
 	Places int
 	// Unavailable is, by provider, why that provider's program cannot be found; a provider not in it can be started.
 	Unavailable map[string]string
+	// Draining is that it takes no new run's place, while the runs holding its places keep them until they end.
+	Draining bool
 }
 
 // TurnStop is why the turn of a held job is to end. Its runner ends the turn's program and still sends its last
