@@ -532,3 +532,93 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.w.Write(p)
 }
+
+// unansweredReports hands out one job of turn req, extends its lease, and never answers a report: each waits until
+// its context ends. attempts gets each report's number as it is sent, negative for one carrying the turn's end.
+type unansweredReports struct {
+	req      runner.TurnRequest
+	given    bool
+	attempts chan int64
+}
+
+func (u *unansweredReports) Announce(context.Context, string, runner.Announcement) error { return nil }
+
+func (u *unansweredReports) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
+	if !u.given {
+		u.given = true
+		return 1, u.req, true, nil
+	}
+	<-ctx.Done()
+	return 0, runner.TurnRequest{}, false, nil
+}
+
+func (u *unansweredReports) ExtendJob(context.Context, string, int64) (time.Time, bool, *runner.TurnStop, error) {
+	return time.Now().Add(time.Minute), true, nil, nil
+}
+
+func (u *unansweredReports) ReportJob(ctx context.Context, _ string, _, number int64, _ []runner.Output, _ string,
+	end *runner.TurnEnd,
+) (bool, int64, *runner.TurnStop, error) {
+	if end != nil {
+		number = -number
+	}
+	u.attempts <- number
+	<-ctx.Done()
+	return false, 0, nil, ctx.Err()
+}
+
+func (u *unansweredReports) TakeAction(ctx context.Context, _ string) (int64, runner.ActionRequest, bool, error) {
+	<-ctx.Done()
+	return 0, runner.ActionRequest{}, false, nil
+}
+
+func (u *unansweredReports) AnswerAction(context.Context, string, int64, runner.ActionAnswer) error {
+	return nil
+}
+
+func TestLocal_ReturnsWithinTheShutdownLimitAfterTryingTheLastReportWhenReportsAreNeverAnswered(t *testing.T) {
+	// Given a job of G-1's run 1 whose claude says one, then waits 20 s, Jobs that never answer a report, and a local
+	// runner with a shutdown report limit of 300 ms whose first report is under way
+	work := pausingClaude(t)
+	jobs := &unansweredReports{
+		req:      runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."},
+		attempts: make(chan int64, 16),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() {
+		ran <- (&runner.Local{Jobs: jobs, Work: work, ShutdownReportLimit: 300 * time.Millisecond}).Run(ctx)
+	}()
+	if first := <-jobs.attempts; first != 1 {
+		t.Fatalf("first report sent = %d, want 1", first)
+	}
+
+	// When the runner's context ends
+	cancel()
+	ended := time.Now()
+
+	// Then Run returns within a few limits, well before claude's pause ends, having tried the report with the
+	// turn's end
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return within 10 s after its context ended")
+	}
+	if took := time.Since(ended); took > 5*time.Second {
+		t.Errorf("Run returned %s after its context ended, want within a few shutdown limits", took)
+	}
+	close(jobs.attempts)
+	var ends []int64
+	for n := range jobs.attempts {
+		if n < 0 {
+			ends = append(ends, -n)
+		}
+	}
+	if diff := cmp.Diff([]int64{2}, ends); diff != "" {
+		t.Errorf("reports sent with the turn's end (-want +got):\n%s", diff)
+	}
+}

@@ -62,8 +62,20 @@ entries as the run's entries, published as they are, the session once, and its n
 report also ends the job, and the waiting turn goes on with its end. A report whose number was stored already is
 answered as confirmed and stores nothing, so one sent twice is stored once. One that skips a number is refused with the
 number the job waits for, and the runner sends again from there. A new report from a runner that is not the job's
-holder, or on a job that has ended, is refused with `factory.ErrJobRefused` and stores nothing. A failing store fails
-the report and the run, and the runner stops the turn.
+holder, or on a job that has ended, is refused with `factory.ErrJobRefused` and stores nothing, and so is a report whose
+outputs cannot be read. A failing store fails the report and the run, and the runner stops the turn.
+
+A refusal is for good; a failure on the way, such as a dropped connection, is not, and `runner.Client` sends the call
+again until it is answered. When the engine refuses a report of the job's own holder for good while the job is going,
+it ends the job and the run fails at once with the refusal as its reason, `runner <holder>'s report was refused: …`,
+rather than when the lease lapses; a refusal of another runner's report leaves the run alone. `runner.Local` stops the
+turn, and with it the extensions, on a refusal for good: `factory.ErrJobRefused` from Jobs, or its own giving up after
+three refusals in a row or an expected number it cannot send from, which answers `factory.ErrJobRefused` too.
+
+Reports are not cancelled with the runner's context, so the turns' last reports are still sent at shutdown. Once that
+context has ended, each report gets `ShutdownReportLimit` (5 s by default) so one that cannot be delivered does not
+hold up the shutdown: when one runs out of it, the runner logs it and still tries the last report with the turn's
+end, within its own limit, and logs that too when it cannot be sent.
 
 A turn whose job no runner took when the turn is stopped ends the job untaken and starts no agent. `Engine.Recover`
 ends every job left by an earlier process, taken or not, before any runner can take one: no turn waits on it any more.

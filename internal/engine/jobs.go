@@ -13,7 +13,10 @@ import (
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
-var errLeaseLapsed = errors.New("the job's lease lapsed")
+var (
+	errLeaseLapsed   = errors.New("the job's lease lapsed")
+	errReportRefused = errors.New("a report of the job was refused for good")
+)
 
 // DefaultJobLease is how long a runner holds a job it took or extended. runner.DefaultExtendEvery stays well inside it.
 const DefaultJobLease = 30 * time.Second
@@ -58,9 +61,11 @@ type jobWait struct {
 	stoppedOnce sync.Once
 }
 
+// jobEnd is how a job ended: its last report's end, a failure of the run, or a failing store.
 type jobEnd struct {
-	end runner.TurnEnd
-	err error
+	end     runner.TurnEnd
+	failure string
+	err     error
 }
 
 func (w *jobWait) end(e jobEnd) {
@@ -75,6 +80,16 @@ func (w *jobWait) stop(cause error) {
 		w.mu.Unlock()
 		close(w.stoppedCh)
 	})
+}
+
+// heldBy reports whether a runner took the job as holder.
+func (w *jobWait) heldBy(holder string) bool {
+	select {
+	case <-w.takenCh:
+		return w.holder == holder
+	default:
+		return false
+	}
 }
 
 // stopped is why the job's turn is to end, or nil while it is not.
@@ -190,7 +205,8 @@ func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*j
 }
 
 // waitForJob waits until job's last report arrives, and answers it, or a failure: no runner took the job before the
-// turn was stopped, or its runner did not extend the lease in time, which ends the job. Once turnCtx ends, its cause is
+// turn was stopped, its runner did not extend the lease in time, which ends the job, or a report of its runner was
+// refused for good. Once turnCtx ends, its cause is
 // recorded on the job as its stop, for the answers to its runner.
 func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jobEnd, string, error) {
 	taken := job.takenCh
@@ -205,6 +221,9 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 	for {
 		select {
 		case got := <-job.ended:
+			if got.failure != "" {
+				return jobEnd{}, got.failure, nil
+			}
 			return got, "", nil
 		case <-taken:
 			taken = nil
@@ -375,8 +394,9 @@ func (r *Engine) extendLease(ctx context.Context, w *jobWait) (time.Time, bool, 
 // result's End output, session once it is named, and with end, the turn's end, as the job's last report. It answers
 // stored, or not stored with expected 0 when report number was stored before, or with the number the job waits for
 // when this one comes too early, and the turn's stop once it is to end. A new report from a runner that is not the
-// job's holder, or on a job that has ended, as one whose lease lapsed, answers factory.ErrJobRefused. Stored entries
-// are published on Events.
+// job's holder, or on a job that has ended, as one whose lease lapsed, answers factory.ErrJobRefused. So does a report
+// whose outputs cannot be read; when such a refusal is the holder's, while the job is going, it ends the job and fails
+// the run with the refusal as its reason. Stored entries are published on Events.
 func (r *Engine) ReportJob(ctx context.Context, holder string, jobID, number int64, outputs []runner.Output,
 	session string, end *runner.TurnEnd,
 ) (stored bool, expected int64, stop *runner.TurnStop, err error) {
@@ -395,6 +415,11 @@ func (r *Engine) ReportJob(ctx context.Context, holder string, jobID, number int
 	}
 	receipt, err := r.storeReport(storeCtx, w, holder, number, outputs, session, end != nil)
 	if errors.Is(err, factory.ErrJobRefused) {
+		if w.heldBy(holder) {
+			if err := r.refuseForGood(storeCtx, w, err); err != nil {
+				return false, 0, nil, err
+			}
+		}
 		return false, 0, nil, err
 	}
 	if err != nil {
@@ -417,7 +442,8 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 		}
 		e, err := OutputEntry(o)
 		if err != nil {
-			return factory.JobReceipt{}, fmt.Errorf("read output of run %d: %w", w.t.runID, err)
+			return factory.JobReceipt{}, fmt.Errorf("report %d: %w: read output of run %d: %w", number,
+				factory.ErrJobRefused, w.t.runID, err)
 		}
 		entries = append(entries, e)
 	}
@@ -449,4 +475,23 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 		r.Events.Publish(Event{WorkItem: w.t.ref, Seq: e.Seq, Entry: &e, Agent: w.t.agent})
 	}
 	return receipt, nil
+}
+
+// refuseForGood ends w's going job and fails its run with refusal, the refusal of a report of its holder, as the
+// reason. A job whose lease lapsed or whose last report was stored keeps the end it has.
+func (r *Engine) refuseForGood(ctx context.Context, w *jobWait, refusal error) error {
+	w.mu.Lock()
+	if w.lapsed || w.lastStored {
+		w.mu.Unlock()
+		return nil
+	}
+	err := r.Store.EndJob(ctx, w.id)
+	w.mu.Unlock()
+	if err != nil {
+		w.end(jobEnd{err: err})
+		return err
+	}
+	w.end(jobEnd{failure: fmt.Sprintf("runner %s's report was refused: %v", w.holder, refusal)})
+	w.stop(errReportRefused)
+	return nil
 }

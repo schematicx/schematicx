@@ -619,3 +619,84 @@ func TestRunOnce_FailsTheRunWithAnUnreadableRequestAsItsReason(t *testing.T) {
 		t.Errorf("run = %+v, want failed because the turn's request could not be read", d.Run)
 	}
 }
+
+func TestRunOnce_FailsTheRunAtOnceWithTheRefusalWhenItsRunnerSendsAReportThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a job lease of 5 s on the real clock, and a runner "remote-1" of 1 place that took the turn's job
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
+	lease := 5 * time.Second
+	f.engine.JobLease = lease
+	f.engine.Now = time.Now
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+	if err != nil || !ok {
+		t.Fatalf("take = %t, %v; want a job", ok, err)
+	}
+	taken := time.Now()
+
+	// When remote-1 sends a report with an output of a kind the engine does not know
+	stored, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
+		[]runner.Output{{Kind: runner.Kind(99), Text: "?"}}, "", nil)
+
+	// Then the report is refused for good, and the run fails before the lease ended, naming the refusal
+	if stored || !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("report = %t, %v; want refused with ErrJobRefused", stored, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if took := time.Since(taken); took >= lease {
+		t.Errorf("the run ended %v after the take, want before the lease of %v ended", took, lease)
+	}
+	d := detail(t, f.store)
+	if d.Run == nil || d.Run.Status != factory.RunFailed ||
+		!strings.HasPrefix(d.Run.FailureReason, "runner remote-1's report was refused: ") ||
+		!strings.Contains(d.Run.FailureReason, "unknown kind 99") {
+		t.Errorf("run = %+v, want failed with remote-1's refused report as the reason", d.Run)
+	}
+}
+
+func TestReportJob_RefusesAnUnreadableReportFromAnotherRunnerWithoutEndingTheRun(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose turn's job runner remote-1 of 1 place took, with a job lease of an hour
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
+	f.engine.JobLease = time.Hour
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+	if err != nil || !ok {
+		t.Fatalf("take = %t, %v; want a job", ok, err)
+	}
+
+	// When remote-2 sends a report on the job with an output of a kind the engine does not know, then remote-1 sends
+	// the turn's last report
+	stored, _, _, err := f.engine.ReportJob(t.Context(), "remote-2", jobID, 1,
+		[]runner.Output{{Kind: runner.Kind(99), Text: "?"}}, "", nil)
+	if stored || !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("remote-2's report = %t, %v; want refused with ErrJobRefused", stored, err)
+	}
+	stored, _, _, err = f.engine.ReportJob(t.Context(), "remote-1", jobID, 1,
+		[]runner.Output{{Kind: runner.Text, Text: "Labelled the button."}}, "", &runner.TurnEnd{SawResult: true})
+
+	// Then remote-1's report is stored and the run's end does not name the refusal
+	if !stored || err != nil {
+		t.Errorf("remote-1's report = %t, %v; want stored", stored, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if d := detail(t, f.store); d.Run == nil || strings.Contains(d.Run.FailureReason, "refused") {
+		t.Errorf("run = %+v, want an end that does not name the refused report", d.Run)
+	}
+}
