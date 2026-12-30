@@ -144,6 +144,16 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	for _, sub := range subs {
 		if s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title {
+			// GitHub may have made a link it answered with an error, which left the issue recorded as unlinked.
+			unlinked, err := s.unlinkedSubissue(ctx, in.Title)
+			if err != nil {
+				return ToolResult{}, err
+			}
+			if unlinked == keyNumber(sub.Key) {
+				if err := s.recordSubissue(ctx, factory.SubissuePlanned, factory.Ticket{Key: sub.Key, Title: in.Title}); err != nil {
+					return ToolResult{}, err
+				}
+			}
 			return ToolResult{Text: fmt.Sprintf("#%d %s already exists as a sub-issue; it is not filed again.",
 				keyNumber(sub.Key), sub.Title)}, nil
 		}

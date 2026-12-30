@@ -235,6 +235,32 @@ func TestCreateSubissue_LinksTheIssueCreatedEarlierWhenATaskIsFiledAgainAfterIts
 	}
 }
 
+func TestCreateSubissue_RecordsAsPlannedAnIssueGitHubLinkedThoughItAnsweredTheLinkWithAnError(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, and GitHub answering the first sub-issue link with an error though it made the link
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusBadGateway, message: "Bad gateway"}
+	gh.refuseLinks = 1
+	gh.linkRefused = true
+	f := planFixture(t, gh)
+
+	// When the agent files the task, whose link answers the error, and then files it again
+	createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the latest subissue entry of #20 records it as planned, so the work item's page shows it
+	action := ""
+	for _, e := range detail(t, f.store).Entries {
+		var data factory.SubissueData
+		if e.Kind == factory.KindSubissue && json.Unmarshal(e.Data, &data) == nil && data.Number == 20 {
+			action = data.Action
+		}
+	}
+	if action != factory.SubissuePlanned {
+		t.Errorf("latest action of #20 = %q, want %q", action, factory.SubissuePlanned)
+	}
+}
+
 func TestCreateSubissue_LinksTheIssueCreatedInAnEarlierRunWhenARetryFilesTheTaskAgain(t *testing.T) {
 	t.Parallel()
 

@@ -56,6 +56,8 @@ type subIssuesGitHub struct {
 	blockerStates map[string]string
 	// refuseBlocks is how many POSTs to an issue's blocked_by are answered with a 500 before the rest are accepted.
 	refuseBlocks int
+	// linkRefused has a POST that refuseLink refuses add the issue all the same, as when GitHub's answer was lost.
+	linkRefused bool
 }
 
 type githubRefusal struct {
@@ -95,6 +97,9 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(issue)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues" && g.refuseLink != nil:
 		refusal := g.refuseLink
+		if id, ok := in["sub_issue_id"].(float64); ok && g.linkRefused {
+			g.subs = append(g.subs, g.created[int64(id)])
+		}
 		if g.refuseLinks--; g.refuseLinks == 0 {
 			g.refuseLink = nil
 		}
