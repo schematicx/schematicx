@@ -10,7 +10,8 @@ cd web && npm ci && npm run dev
 ```
 
 Open `/fixtures.html` on the address Vite prints. `fixtures.html#states` lists every scene and every state, each a link
-that opens it, with the clicks and typing a state needs beyond its address.
+that opens it, with the clicks and typing a state needs beyond its address. The build the binary embeds leaves the list
+out.
 
 ## Made-up data and a scene
 

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { check, checkStates } from "./check-demo-file.mjs";
 import { browserUnavailable } from "./lib.mjs";
@@ -93,9 +93,13 @@ describe("the demo file check on a page", { skip: reason ? `check-demo-file brow
 
   after(() => rmSync(dir, { recursive: true, force: true }));
 
-  const page = (name, body) => {
+  // A probe page whose list of states links `state` to `href`, on every hash, as #states does on the demo page, and
+  // which shows the address it opened at, as the demo page marks it.
+  const page = (name, body, state, href = "?world=old") => {
     const file = path.join(dir, `${name}.html`);
-    writeFileSync(file, `<!doctype html><html lang="en"><head><title>Probe</title></head><body><div id="root"><p>Probe</p></div>${body}</body></html>`);
+    const list = `<ul aria-label="States"><li><a href="${href}">${state}</a></li></ul>`;
+    const shown = "<script>document.documentElement.dataset.shown = location.hash;</script>";
+    writeFileSync(file, `<!doctype html><html lang="en"><head><title>Probe</title>${shown}</head><body><div id="root"><p>Probe</p>${list}</div>${body}</body></html>`);
     return file;
   };
   const stateSet = (name, steps) => {
@@ -115,7 +119,7 @@ export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: "[data
 
   test("Given a page on disk that makes no request and a state with no steps When checking it Then it passes", async () => {
     // Given
-    const file = page("quiet", "");
+    const file = page("quiet", "", "quiet-state");
 
     // When
     const result = await checkPage(file, stateSet("quiet-state", []));
@@ -126,7 +130,7 @@ export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: "[data
 
   test("Given a page on disk that fetches https://example.com When checking it Then it fails with the state's name and that URL", async () => {
     // Given
-    const file = page("online", '<img src="https://example.com/probe.png" alt="">');
+    const file = page("online", '<img src="https://example.com/probe.png" alt="">', "online-state");
 
     // When
     const result = await checkPage(file, stateSet("online-state", []));
@@ -141,7 +145,7 @@ export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: "[data
 
   test("Given a page on disk that throws When checking it Then it fails with the state's name and the error", async () => {
     // Given
-    const file = page("throwing", '<script>throw new Error("probe broke");</script>');
+    const file = page("throwing", '<script>throw new Error("probe broke");</script>', "throwing-state");
 
     // When
     const result = await checkPage(file, stateSet("throwing-state", []));
@@ -154,9 +158,25 @@ export default [{ name: ${JSON.stringify(name)}, route: "#probe", expect: "[data
     );
   });
 
+  test("Given a list whose link leaves out the old world When checking it Then it fails with the link and the address it should open", async () => {
+    // Given a page whose list links worldless-state to the page with no query
+    const file = page("worldless", "", "worldless-state", "worldless.html#probe");
+
+    // When
+    const result = await checkPage(file, stateSet("worldless-state", []));
+
+    // Then
+    const url = pathToFileURL(file).href;
+    assert.equal(result.code, 1);
+    assert.deepEqual(
+      result.failures,
+      ["dark", "light"].map((theme) => `FAIL ${theme} worldless-state its link on #states opens ${url}#probe, not ${url}?world=old`),
+    );
+  });
+
   test("Given a state whose step waits on a target that never shows When checking it Then it fails with the state's name", async () => {
     // Given
-    const file = page("still", "");
+    const file = page("still", "", "unreachable-state");
 
     // When
     const result = await checkPage(file, stateSet("unreachable-state", [{ wait: "missing" }]));

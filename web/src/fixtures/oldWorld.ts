@@ -197,7 +197,7 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 
 /** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
 export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held" | "empty" | "one-floor";
-export const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held", "empty", "one-floor"];
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held", "empty", "one-floor"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {

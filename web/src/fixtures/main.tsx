@@ -12,9 +12,11 @@ import { KEPT_DRAFTS } from "./sample";
 import { oldScenes } from "./oldWorld";
 import { AllowFixture, allowFixtureState } from "./allow";
 import { INLINED_AVATARS } from "./avatars";
-import { StateIndex } from "./stateIndex";
 
 pageTheme().start();
+
+// Only the dev server and the one-file demo carry the list, so web/dist, which the binary embeds, stays as small.
+const stateIndex = __DEMO_INDEX__ ? await import("./stateIndex") : undefined;
 
 // The demo page (`web/fixtures.html`): the App over a fake server, which pixel-diff compares with the design.
 // Each state is reached the way a user reaches it, through the DOM, so the components have no fixture branches.
@@ -139,8 +141,8 @@ function show() {
   root.render(
     <StrictMode>
       <RecordShown>
-        {route.page === "states" ? (
-          <StateIndex />
+        {stateIndex !== undefined && route.page === "states" ? (
+          <stateIndex.StateIndex />
         ) : allow !== null ? (
           <AllowFixture state={allow} />
         ) : (
@@ -159,10 +161,10 @@ if (query.get("static") === "1") {
   document.documentElement.classList.add("static");
 }
 // Only on asking, outside #root: the compare and the axe check screenshot and scan the whole page, so it would show.
-if (query.get("index") === "1") {
+if (stateIndex !== undefined && query.get("index") === "1") {
   const link = document.createElement("a");
   link.className = "state-index-link";
-  link.href = "fixtures.html#states";
+  link.href = "#states";
   link.textContent = "All states";
   document.body.append(link);
 }

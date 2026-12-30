@@ -1,14 +1,16 @@
 // Builds the demo page into one file (npm run build:demo in web/) and opens it over file:// in every state of
-// states/app.mjs, in dark and in light. A state fails on a request whose URL is not file: or data: (each is blocked),
-// on a page error or on a step that cannot be played. Without Chromium it fails, unless PIXEL_DIFF_ALLOW_SKIP=1 (a
-// person's own machine only, never CI or the factory) lets it skip loudly.
+// states/app.mjs, in dark and in light, each from its link on the page's list of states (#states). A state fails on a
+// request whose URL is not file: or data: (each is blocked), on a page error or on a step that cannot be played.
+// Without Chromium it fails, unless PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only, never CI or the factory)
+// lets it skip loudly.
 // Usage: node check-demo-file.mjs [--file <path>] [--only <state,...>] [--workers <n>]
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { browserUnavailable, defaultWorkers, loadStateSet, openStatePage, parseWorkers, playSteps, runPool, SETTLE, START, stateStart } from "./lib.mjs";
+import { browserUnavailable, defaultWorkers, liveAddress, loadStateSet, openStatePage, parseWorkers, playSteps, runPool, SETTLE, START, STEP_WAIT_MS, stateStart } from "./lib.mjs";
+import { startOf } from "./states/start.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.join(here, "..");
@@ -50,8 +52,17 @@ async function stateProblem(browser, url, state, theme, targets) {
       watchErrors: true,
       showsAddress: true,
     });
-    const { page, gotoHash, waitForShown } = opened;
-    await playSteps(state.steps, (name, arg) => targets[name](page, "live", arg), gotoHash, waitForShown);
+    const { page, gotoAddress, gotoHash, waitForShown } = opened;
+    // From its link on the page's own list, which must open where the state's steps go last, in the old world.
+    const start = startOf(state.steps);
+    await gotoHash("#states");
+    const link = page.getByRole("list", { name: "States" }).getByRole("link", { name: state.name, exact: true });
+    const linked = new URL(await link.getAttribute("href", { timeout: STEP_WAIT_MS }), page.url()).href;
+    const expected = liveAddress(url, { scene: state.scene, world: "old", route: start.hash });
+    if (linked !== expected) throw new Error(`its link on #states opens ${linked}, not ${expected}`);
+    await gotoAddress(linked);
+    await waitForShown();
+    await playSteps(start.steps, (name, arg) => targets[name](page, "live", arg), gotoHash, waitForShown);
     await page.clock.runFor(state.settle ?? SETTLE);
   } catch (error) {
     seen.steps = firstLine(error);

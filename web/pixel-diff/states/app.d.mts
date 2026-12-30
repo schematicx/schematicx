@@ -13,7 +13,7 @@ export interface State {
   route?: string;
   expect?: string;
   clock?: string;
-  exempt: string[];
+  exempt?: string[];
   steps: Step[];
 }
 

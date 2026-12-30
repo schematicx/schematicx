@@ -26,6 +26,7 @@ const inlinePublicFiles: Plugin = {
 
 export default defineConfig({
   plugins: [inlinePublicFiles, react(), viteSingleFile()],
+  define: { __DEMO_INDEX__: "true" },
   publicDir: false,
   build: {
     outDir: "dist-demo",

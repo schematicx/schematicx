@@ -7,30 +7,55 @@ afterEach(cleanup);
 
 const linkOf = (name: string) => screen.getByRole("link", { name });
 
-test("Given the pixel-diff states When the list is drawn Then each state links to its scene and route", () => {
+test("Given the pixel-diff states When the list is drawn Then each state has a link", () => {
   // Given every state of states/app.mjs
   const named = states.map((state) => state.name);
 
   // When the list is drawn
   render(<StateIndex />);
 
-  // Then each state has a link, and overview-core's opens the overview scene at core's floor
+  // Then each state has a link
   const linked = new Set(screen.getAllByRole("link").map((link) => link.textContent));
   expect(named.filter((name) => !linked.has(name))).toEqual([]);
-  expect(linkOf("overview-core").getAttribute("href")).toBe("fixtures.html?scene=overview#overview/factory=core");
-  expect(linkOf("overview-layout").getAttribute("href")).toBe("fixtures.html?scene=overview,layout#overview/factory=core/layout=shaped");
 });
 
-test("Given a state with no scene When the list is drawn Then its link has no scene query", () => {
-  // Given the inbox state, which names no scene
-  const inbox = states.find((state) => state.name === "inbox");
-
+test("Given a state reached by a goto When the list is drawn Then its link opens the goto's page in the old world", () => {
+  // Given ticket-118, reached by going to #work-item/118, which its descriptive route #ticket/118 is not
   // When the list is drawn
   render(<StateIndex />);
 
-  // Then its link is the route alone
-  expect(inbox?.scene).toBeUndefined();
-  expect(linkOf("inbox").getAttribute("href")).toBe("fixtures.html#inbox");
+  // Then its link opens #work-item/118 in the old world, as the checks open it
+  expect(linkOf("ticket-118").getAttribute("href")).toBe("?world=old#work-item/118");
+});
+
+test("Given a state reached by clicks When the list is drawn Then its link opens its scenes in the old world with no route", () => {
+  // Given edit-minimal, reached from the start page by opening the Minimal floor and its editor
+  // When the list is drawn
+  render(<StateIndex />);
+
+  // Then its link opens the start page in the old world, and its entry lists every click from there
+  const entry = linkOf("edit-minimal").closest("li")!;
+  expect(linkOf("edit-minimal").getAttribute("href")).toBe("?world=old");
+  expect(entry.textContent).toBe("edit-minimal then click overviewButton, click floor minimal, click editFloor, click stationCard review");
+});
+
+test("Given a state with scenes When the list is drawn Then its link names the scenes and the old world", () => {
+  // Given overview-layout, which needs the overview and layout scenes
+  // When the list is drawn
+  render(<StateIndex />);
+
+  // Then its link asks for both scenes and the old world
+  expect(linkOf("overview-layout").getAttribute("href")).toBe("?scene=overview,layout&world=old");
+});
+
+test("Given clicks before a goto When the list is drawn Then the entry lists only the steps after the goto", () => {
+  // Given metrics-hover, which clicks to Metrics and then goes to #metrics/hover=2002
+  // When the list is drawn
+  render(<StateIndex />);
+
+  // Then its link opens #metrics/hover=2002 and its entry names no click
+  expect(linkOf("metrics-hover").getAttribute("href")).toBe("?world=old#metrics/hover=2002");
+  expect(linkOf("metrics-hover").closest("li")!.textContent).toBe("metrics-hover");
 });
 
 test("Given a state reached by typing When the list is drawn Then its entry names the steps beyond the route", () => {
@@ -44,12 +69,12 @@ test("Given a state reached by typing When the list is drawn Then its entry name
   expect(linkOf("token").closest("li")!.textContent).toBe("token");
 });
 
-test("Given the fixture scenes When the list is drawn Then each scene links to the page with it", () => {
-  // Given the scenes the fixture world understands
+test("Given the fixture scenes When the list is drawn Then each scene links to a page it changes", () => {
+  // Given the layout scene, which shapes core's floor, and go-floors, which keeps Go's sample floors
   // When the list is drawn
   render(<StateIndex />);
 
-  // Then the old world's scenes and go-floors each have a link
-  expect(linkOf("agents").getAttribute("href")).toBe("fixtures.html?scene=agents");
-  expect(linkOf("go-floors").getAttribute("href")).toBe("fixtures.html?scene=go-floors");
+  // Then each opens in the old world at the floor it changes
+  expect(linkOf("layout").getAttribute("href")).toBe("?scene=layout&world=old#overview/factory=core");
+  expect(linkOf("go-floors").getAttribute("href")).toBe("?scene=go-floors&world=old#overview/factory=full");
 });
