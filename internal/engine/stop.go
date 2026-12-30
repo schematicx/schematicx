@@ -108,6 +108,16 @@ func (r *Engine) runDeadline(runID int64) (time.Time, bool) {
 	return s.deadline, true
 }
 
+// agentEnded drops the time limit of run runID, whose agent has ended: what the engine asks for the run after that,
+// such as its clean-ups, gets an action's own limit and is not cut short by the run's.
+func (r *Engine) agentEnded(runID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s, ok := r.stops[runID]; ok {
+		s.deadline = time.Time{}
+	}
+}
+
 // forgetStop tells a StopRun waiting on run runID that it has ended: stored failed with failedWith unless that is "",
 // or not stored at all when endErr is not nil. A run not stored is still running with no agent left to end it, so it
 // stays stoppable: a later StopRun stores it failed with that stop's reason through endFailed.

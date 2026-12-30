@@ -602,6 +602,35 @@ func TestSpawn_ResumesTheSpawnerWithAFailedSpawnsReasonWhileTheWorkItemStaysAtBu
 	}
 }
 
+func TestSpawn_RemovesAWritingSpawnsCleanWorktreeAtOnceWhenItStoppedAtItsTimeLimit(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build, a build agent that spawns a writing review and waits, and a review agent that changes
+	// nothing and runs past its time limit of 1s
+	f := newFixture(t, "")
+	withStations(t, f,
+		factory.Station{Name: "build", Next: to(factory.End), Spawns: []string{"review"}},
+		factory.Station{Name: "review", Tools: writingTools, TimeLimit: time.Second, Next: factory.Next{
+			Outcomes: map[string]string{"approved": factory.End, "changes": "build"},
+		}},
+	)
+	failingSpawnClaude(t, f.engine, t.TempDir(), "sleep 30")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review's worktree is gone and no clean-up is left for a later try
+	left, err := filepath.Glob(filepath.Join(f.home, "checkouts", "G-1-spawn-*"))
+	if err != nil || len(left) != 0 {
+		t.Errorf("spawn worktrees = %v, %v, want none", left, err)
+	}
+	if cleanups := cleanupsLeft(t, f); len(cleanups) != 0 {
+		t.Errorf("clean-ups = %+v, want none", cleanups)
+	}
+}
+
 // askingSpawnClaude puts a claude first on PATH, writing what it sees into dir. Build, started fresh, spawns a label
 // review and waits; resumed, it notes its prompt in build-prompt and finishes. The review notes its branch and folder
 // in review-start and asks the person; resumed with the reply, it notes its --resume, branch and folder in

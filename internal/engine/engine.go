@@ -1373,6 +1373,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	defer cancel()
 	runDeadline, _ := runCtx.Deadline()
 	r.stoppable(runID, stopRun, runDeadline)
+	defer r.agentEnded(runID)
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
 	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
 		return "", nil, nil
@@ -1410,6 +1411,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		}
 	}
 	defer func() {
+		r.agentEnded(runID)
 		// A waiting run's resumed turn goes on with the agent's uncommitted work in the same worktree, and a writing
 		// spawn's uncommitted work stays for merge_subissue to commit onto its branch, as does a checkout git cannot read.
 		keepsWork := false
