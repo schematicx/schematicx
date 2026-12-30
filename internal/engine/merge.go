@@ -726,6 +726,9 @@ func (s ToolSet) githubTimeout() time.Duration {
 
 // githubCtx is ctx under which each HTTP exchange of a GitHub request, a page included, gets the request timeout.
 func (s ToolSet) githubCtx(ctx context.Context) context.Context {
+	if s.engine.exchangeTimeout != nil {
+		return s.engine.exchangeTimeout(ctx, s.githubTimeout())
+	}
 	return github.WithExchangeTimeout(ctx, s.githubTimeout())
 }
 

@@ -554,9 +554,9 @@ func TestRetry_PreparesTheWorktreeAgainAfterTheFirstPrepareWasMadeButItsAnswerLo
 	t.Parallel()
 
 	// Given G-1 whose first run failed because the runner made its worktree and branch but lost the prepare's answer,
-	// with actions answered within 300 ms
+	// with actions answered within 3s, long enough that only the lost answer runs out of it
 	f := newFixture(t, "")
-	f.engine.ActionLimit = 300 * time.Millisecond
+	f.engine.ActionLimit = 3 * time.Second
 	gate := newGatedActions(f.engine)
 	gate.drop = func(req runner.ActionRequest, nth int) bool { return req.Kind == runner.ActionPrepare && nth == 1 }
 	f.stopJobs()
@@ -615,5 +615,66 @@ func TestRetry_FailsTheRunWhenItsBranchCannotBeFoundAtItsStart(t *testing.T) {
 	want := "Could not find the branch of G-1: fetch failed for a moment"
 	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("run = %s %q, want failed with %q", d.Run.Status, d.Run.FailureReason, want)
+	}
+}
+
+func TestRunOnce_FailsTheRunAtTheTimeLimitWhenItCameWhileTheFolderWasBeingPrepared(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a station with a time limit of 2s, a runner whose prepare action's answer never reaches the engine,
+	// a wait for that answer that ends a second before the time limit, and a claude that counts its calls
+	f := newFixture(t, "")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Second
+	f.engine.ActionTimersFireEarly(runner.ActionPrepare, time.Second)
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool { return req.Kind == runner.ActionPrepare }
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run failed at the time limit and claude never ran
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 2s"
+	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+}
+
+func TestSpawn_FailsTheSpawnAtTheTimeLimitWhenItCameWhileItsFolderWasBeingPrepared(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at build, a build agent that spawns a review with a time limit of 2s and waits, a runner whose review's
+	// prepare action's answer never reaches the engine, a wait for that answer that ends a second before the time
+	// limit, and a review agent that would finish approved
+	f := newFixture(t, "")
+	withSpawns(t, f)
+	f.engine.Definition.Current().Factories[0].Stations[1].TimeLimit = 2 * time.Second
+	f.engine.ActionTimersFireEarly(runner.ActionPrepare, time.Second)
+	gate := newGatedActions(f.engine)
+	gate.drop = func(req runner.ActionRequest, _ int) bool {
+		return req.Kind == runner.ActionPrepare && req.Folder.SpawnRunID != 0
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 2, gate)
+	failingSpawnClaude(t, f.engine, t.TempDir(), "finish '"+approvedArgs+"'")
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the review run failed at its time limit
+	want := "stopped at the time limit of 2s"
+	if runs := runsOfG1(t, f); len(runs) != 2 || runs[1].Status != factory.RunFailed || runs[1].FailureReason != want {
+		t.Errorf("runs = %+v, want build and a review failed with %q", runs, want)
 	}
 }

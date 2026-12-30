@@ -116,10 +116,10 @@ func TestRunOnce_StartsNoTurnWhileItsRunnerTakesNoJob(t *testing.T) {
 func TestRunOnce_FailsARunWhoseJobNoRunnerTookAtTheTimeLimit(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, a station time limit of 100 ms and a runner remote-1 of 1 place that takes no job
+	// Given G-1, a station time limit of 2s and a runner remote-1 of 1 place that takes no job
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
 	announce(t, f.engine, "remote-1")
-	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 100 * time.Millisecond
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Second
 	fakeClaude(t, f.engine, "")
 
 	// When the engine runs once
@@ -129,7 +129,7 @@ func TestRunOnce_FailsARunWhoseJobNoRunnerTookAtTheTimeLimit(t *testing.T) {
 
 	// Then the run failed at the time limit
 	d := detail(t, f.store)
-	want := "stopped at the time limit of 100ms"
+	want := "stopped at the time limit of 2s"
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Errorf("run = %+v, want failed with %q", d.Run, want)
 	}
@@ -237,13 +237,14 @@ func TestRunOnce_FailsTheRunWhenItsRunnerDoesNotExtendTheJobInTime(t *testing.T)
 func TestRunOnce_EndsATurnLongerThanTheJobLeaseNormallyWhenItsRunnerExtendsIt(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, a job lease of 150 ms on the real clock, the local runner extending it every 50 ms, and a claude that
-	// takes 600 ms, then calls finish and prints the recorded successful stream
+	// Given G-1, a job lease of 1.2s on the real clock, the local runner extending it every 400 ms, and a claude that
+	// goes on until the runner has extended its lease 4 times, past the lease's first end, then calls finish
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
-	f.engine.JobLease = 150 * time.Millisecond
+	f.engine.JobLease = 1200 * time.Millisecond
 	f.engine.Now = time.Now
-	runJobs(t, f.engine, config.DefaultMaxWorking)
-	fakeClaude(t, f.engine, "sleep 0.6")
+	extended := filepath.Join(t.TempDir(), "extended")
+	runJobsThrough(t, f.engine, config.DefaultMaxWorking, &extensionCounter{Jobs: f.engine, t: t, after: 4, file: extended})
+	fakeClaude(t, f.engine, "while [ ! -e '"+extended+"' ]; do sleep 0.05; done")
 
 	// When the engine runs once
 	if err := f.engine.RunOnce(t.Context()); err != nil {
@@ -254,6 +255,33 @@ func TestRunOnce_EndsATurnLongerThanTheJobLeaseNormallyWhenItsRunnerExtendsIt(t 
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
 	}
+}
+
+// extensionCounter is the engine's jobs, writing file once after extensions of a job's lease went through.
+type extensionCounter struct {
+	runner.Jobs
+	t     *testing.T
+	after int
+	file  string
+	mu    sync.Mutex
+	count int
+}
+
+func (e *extensionCounter) ExtendJob(ctx context.Context, holder string, jobID int64) (time.Time, bool, *runner.TurnStop,
+	error,
+) {
+	until, ok, stop, err := e.Jobs.ExtendJob(ctx, holder, jobID)
+	if ok && err == nil {
+		e.mu.Lock()
+		e.count++
+		if e.count == e.after {
+			if err := os.WriteFile(e.file, nil, 0o600); err != nil {
+				e.t.Errorf("write %s: %v", e.file, err)
+			}
+		}
+		e.mu.Unlock()
+	}
+	return until, ok, stop, err
 }
 
 // stopRecorder is the engine's jobs, recording each stop an answer to an extension carried.
@@ -285,10 +313,10 @@ func (s *stopRecorder) extensionStops() []runner.TurnStop {
 func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnswer(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 at a station with a time limit of 300ms, a claude that hangs saying nothing, and the local runner
+	// Given G-1 at a station with a time limit of 5s, a claude that hangs saying nothing, and the local runner
 	// taking its job through jobs that record the stops the extensions' answers carry
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
-	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 300 * time.Millisecond
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 5 * time.Second
 	fakeClaudeScript(t, f.engine, "exec sleep 30")
 	jobs := &stopRecorder{Jobs: f.engine}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
@@ -310,13 +338,13 @@ func TestRunOnce_FailsTheRunAtTheTimeLimitThatReachedTheRunnerInAnExtensionsAnsw
 		if err != nil {
 			t.Fatalf("RunOnce: %v", err)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the run is still running 10s after a time limit of 300ms")
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run is still running 20s after a time limit of 5s")
 	}
 
 	// Then the run is failed at the time limit, which an extension's answer carried to the runner
 	d := detail(t, f.store)
-	want := "stopped at the time limit of 300ms"
+	want := "stopped at the time limit of 5s"
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
