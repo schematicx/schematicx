@@ -10,6 +10,7 @@ check: check-go check-web-unit check-design check-web-e2e
 paths:
 	./scripts/no-local-paths.sh
 	./scripts/no-local-paths_test.sh
+	./scripts/install_test.sh
 	node --test scripts/dependency-age.test.mjs
 
 # web/embed.go embeds web/dist, so every Go step and the binary e2e runs need the built client.

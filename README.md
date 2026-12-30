@@ -6,30 +6,50 @@ do the work and people stay in charge. It is one Go binary with an embedded web 
 ## Requirements
 
 Building from source needs Go at the version [go.mod](go.mod) names (1.27 now) and Node with npm for the web client in
-[web/](web/package.json). The built binary needs neither.
+[web/](web/package.json). The built binary needs neither. `make check` also needs `dash` and `sha256sum`: on macOS,
+install `dash` and `coreutils` with Homebrew.
 
 ## Quick start
 
-The Makefile has no build target. Build the web client first, since the binary embeds `web/dist`, then the binary:
+Install the latest release with:
+
+```sh
+curl -fsSL https://schematicx.ai/install.sh | sh
+```
+
+The script picks the download for your system (macOS or Linux, arm64 or amd64), checks it against the release's
+checksums and installs `schematicx` into `~/.local/bin`, or into `SCHEMATICX_INSTALL_DIR` when that is set. It
+changes no shell file itself. When a bare `schematicx` would not run the program it installed, because the folder is
+not on your `PATH` or an older copy comes first, it prints one command that fixes this for good, chosen by the shell
+in `$SHELL`: for zsh it adds an `export PATH` line to `~/.zshrc`, for bash to `~/.bash_profile` on macOS or `~/.bashrc`
+on Linux, and for any other shell it prints the line for you to add to that shell's own startup file. Run it, then open
+a new terminal for the commands below. Set `SCHEMATICX_VERSION` to install a given release:
+
+```sh
+curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.1.0 sh
+```
+
+Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
+
+```sh
+schematicx init --example minimal --github <owner/repo>
+schematicx start
+```
+
+`init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
+`start` prints the address it serves; open it in a browser. `schematicx` with no command prints the full help.
+`schematicx engine start` serves the same without a runner of its own, for runners in other programs, which call it
+with the key in `SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
+
+To build from source instead: the Makefile has no build target. Build the web client first, since the binary embeds
+`web/dist`, then the binary, and run it as `./schematicx`:
 
 ```sh
 cd web && npm ci && npm run build && cd ..
 go build ./cmd/schematicx
 ```
 
-Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
-
-```sh
-./schematicx init --example minimal --github <owner/repo>
-./schematicx start
-```
-
-`init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
-`start` prints the address it serves; open it in a browser. `./schematicx` with no command prints the full help.
-`./schematicx engine start` serves the same without a runner of its own, for runners in other programs, which call it
-with the key in `SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
-
-Releases come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
+Releases also come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
 commit a program was built from, or, for a build from source, that it was built from source and, when available, its
 commit. The macOS binaries are not signed, so after a download in a browser run `xattr -d com.apple.quarantine
 schematicx` on the unpacked program, or download with `curl` or `gh release download`, which don't quarantine it.
