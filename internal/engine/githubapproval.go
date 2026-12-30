@@ -155,7 +155,7 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 			return nil, nil, &unknownTokenLoginError{what: "a person's approval cannot be told apart from the factory's own"}
 		}
 	}
-	reviews, err := s.engine.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, pr.number)
+	reviews, err := s.reviews(ctx, pr.number)
 	if err != nil {
 		return nil, nil, &githubUnreadError{what: fmt.Sprintf("the reviews of pull request #%d", pr.number), err: err}
 	}
@@ -179,6 +179,14 @@ func (s ToolSet) unmetGitHubApprovals(ctx context.Context, names []string, pr pr
 		}
 	}
 	return changed, missing, nil
+}
+
+// reviews are the reviews of the run's PR number: those the pass read, else read from GitHub.
+func (s ToolSet) reviews(ctx context.Context, number int) ([]github.Review, error) {
+	if s.read != nil && s.read.read && s.read.pr == number {
+		return s.read.reviews, nil
+	}
+	return s.engine.Pulls.Reviews(s.githubCtx(ctx), s.run.Repo, number)
 }
 
 // approvalsOver reports whether w, a hold for the approvals on GitHub its exit requires, is over: pr conflicts with its

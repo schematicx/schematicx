@@ -34,6 +34,7 @@ func (r *Engine) CheckWaits(ctx context.Context) error {
 		return fmt.Errorf("check waits: %w", err)
 	}
 	var held []factory.Wait
+	read := map[string]bool{}
 	for _, w := range waits {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -44,8 +45,9 @@ func (r *Engine) CheckWaits(ctx context.Context) error {
 			}
 			continue
 		}
-		event, threads, over := r.waitOver(ctx, w)
-		if !over || !r.waitStationExitAllows(ctx, w) {
+		event, threads, reviews, over := r.waitOver(ctx, w)
+		read[w.Item.Ref()] = reviews.read
+		if !over || !r.waitStationExitAllows(ctx, w, reviews) {
 			held = append(held, w)
 			continue
 		}
@@ -63,13 +65,14 @@ func (r *Engine) CheckWaits(ctx context.Context) error {
 		}
 	}
 	r.askReviewersAgain(ctx, held)
-	return r.refreshPullRequests(ctx)
+	return r.refreshPullRequests(ctx, read)
 }
 
 // waitStationExitAllows reports whether the conditions on the exit of w's wait station hold, as no agent there calls
 // finish to have them judged. Unmet, only waited for or unread, the work item keeps waiting for the next pass, logged.
 // Any other wait is judged by its agent's finish.
-func (r *Engine) waitStationExitAllows(ctx context.Context, w factory.Wait) bool {
+// The reviews of w's PR the pass read stand for its GitHub approvals.
+func (r *Engine) waitStationExitAllows(ctx context.Context, w factory.Wait, pass passReviews) bool {
 	_, st, found := r.findStation(w.Item.Factory, w.Item.Station)
 	if !found || !st.IsWaitStation() || st.Next.ExitRequires("") == nil {
 		return true
@@ -79,7 +82,7 @@ func (r *Engine) waitStationExitAllows(ctx context.Context, w factory.Wait) bool
 		RunningRun: factory.RunningRun{ID: w.RunID, Letter: w.Item.Letter, Number: w.Item.Number, Repo: w.Item.Repo},
 		Factory:    w.Item.Factory, Station: w.Item.Station, RunStation: w.Item.Station, Issue: github.IssueNumber(w.Item.Ticket),
 		TicketKey: ticketKey(w.Item.Ticket),
-	}, station: st, engine: r}
+	}, station: st, engine: r, read: &pass}
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	pr, err := s.workItemPR(ctx, requires)
 	var unmet []string
@@ -116,61 +119,64 @@ func (r *Engine) atWaitStation(w factory.Wait) bool {
 // own agent station, as merge_pr's hold is: moving a forward exit on them would skip the approval. A conflict with the
 // base ends such a hold too, and comes first, as merge_pr then refuses and its agent picks the exit. A github_approvals
 // wait ends as approvalsOver says: on a conflict first, by the same rule, then on its approvals.
-func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventData, []github.ReviewThread, bool) {
+func (r *Engine) waitOver(ctx context.Context, w factory.Wait) (factory.EventData, []github.ReviewThread, passReviews,
+	bool,
+) {
 	log := r.Logger.With("work_item", w.Item.Ref(), "waits_for", w.WaitFor, "pr", w.PR)
 	if w.WaitFor != factory.WaitPRMerged && w.WaitFor != factory.WaitPersonApproval && w.WaitFor != factory.WaitPersonReply &&
 		w.WaitFor != factory.WaitPRSettled && w.WaitFor != factory.WaitGitHubApprovals {
 		log.Error("cannot check the wait: unknown waits_for value")
-		return factory.EventData{}, nil, false
+		return factory.EventData{}, nil, passReviews{}, false
 	}
 	if w.PR == 0 {
 		log.Warn("the work item has no PR; it keeps waiting")
-		return factory.EventData{}, nil, false
+		return factory.EventData{}, nil, passReviews{}, false
 	}
 	if r.Pulls == nil {
 		log.Error("cannot check the wait: no GitHub client is set up")
-		return factory.EventData{}, nil, false
+		return factory.EventData{}, nil, passReviews{}, false
 	}
 	pr, err := r.Pulls.PullRequest(ctx, w.Item.Repo, w.PR)
 	if err != nil {
 		log.Error("read PR of a waiting work item", "err", err)
-		return factory.EventData{}, nil, false
+		return factory.EventData{}, nil, passReviews{}, false
 	}
 	reviews, reviewsRead := r.recordPullRequest(ctx, w.RunID, w.Item.Repo, w.Item.Ref(), pr, log)
-	read := passReviews{reviews: reviews, read: reviewsRead}
+	read := passReviews{pr: w.PR, reviews: reviews, read: reviewsRead}
 	if pr.Merged && w.WaitFor != factory.WaitPersonReply {
-		return r.event(factory.EventMerged, w), nil, true
+		return r.event(factory.EventMerged, w), nil, read, true
 	}
 	if pr.State == "closed" && !pr.Merged && w.WaitFor == factory.WaitPRSettled {
-		return r.event(factory.EventClosed, w), nil, true
+		return r.event(factory.EventClosed, w), nil, read, true
 	}
 	if pr.State == "closed" && !pr.Merged {
 		log.Warn("PR closed without merging; the work item keeps waiting")
-		return factory.EventData{}, nil, false
+		return factory.EventData{}, nil, read, false
 	}
 	switch w.WaitFor {
 	case factory.WaitPersonApproval:
 		event, over := r.approvalVerdict(ctx, w, pr, read, log)
-		return event, nil, over
+		return event, nil, read, over
 	case factory.WaitPersonReply:
 		threads := r.repliedThreads(ctx, w, log)
-		return r.event(factory.EventReplied, w), threads, len(threads) > 0
+		return r.event(factory.EventReplied, w), threads, read, len(threads) > 0
 	case factory.WaitPRSettled:
 		event, over := r.settled(ctx, w, pr, log)
-		return event, nil, over
+		return event, nil, read, over
 	case factory.WaitGitHubApprovals:
 		event, over := r.approvalsOver(ctx, w, pr, read, log)
-		return event, nil, over
+		return event, nil, read, over
 	}
-	return factory.EventData{}, nil, false
+	return factory.EventData{}, nil, read, false
 }
 
 func (r *Engine) event(kind string, w factory.Wait) factory.EventData {
 	return factory.EventData{Event: kind, PR: w.PR, At: formatTime(r.now())}
 }
 
-// passReviews are the reviews of a waiting work item's PR the pass read for its page, unless read is false.
+// passReviews are the reviews of a waiting work item's PR, number pr, the pass read for its page, unless read is false.
 type passReviews struct {
+	pr      int
 	reviews []github.Review
 	read    bool
 }

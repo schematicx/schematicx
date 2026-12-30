@@ -182,3 +182,25 @@ func TestCheckWaits_KeepsAWaitStationWaitingAfterAMergeOnAPersonsEarlierApproval
 	// Then G-1 still waits at approve
 	assertAtApprove(t, f)
 }
+
+func TestCheckWaits_ReadsTheReviewsOnceInAPassThatMovesAnApprovalWaitStationOnItsExitsPersonApproval(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting at approve, whose exit requires a person's approval, and alice's approval of the head
+	gh := &approvalGitHub{}
+	f := approvalFixture(t, gh)
+	waitStationRequiring(f, factory.Requires{Approved: []string{factory.PersonApprover}})
+	gh.review("alice", "APPROVED", "abc123")
+	gh.reads()
+
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
+
+	// Then G-1 moved on to deploy, and PR #12's reviews were read once
+	if d := detail(t, f.store); d.Item.Station != "deploy" {
+		t.Errorf("G-1 at %q, want deploy", d.Item.Station)
+	}
+	if got := gh.reads(); got != 1 {
+		t.Errorf("reviews reads = %d, want 1", got)
+	}
+}

@@ -230,10 +230,10 @@ func (r *Engine) storeReviews(readCtx, storeCtx context.Context, runID int64, pr
 }
 
 // refreshPullRequests reads the PR of every work item that no wait holds, so its reviewers show on the next pass at
-// any station, as CheckWaits reads the waiting ones. An ended work item's PR is not read, also when it ended during
-// the pass: its last reviewers read stay.
+// any station, as CheckWaits reads the waiting ones, other than those of the work items in read, whose PR the pass
+// read already. An ended work item's PR is not read, also when it ended during the pass: its last reviewers read stay.
 // A failed read is logged and keeps what was stored.
-func (r *Engine) refreshPullRequests(ctx context.Context) error {
+func (r *Engine) refreshPullRequests(ctx context.Context, read map[string]bool) error {
 	if r.Pulls == nil {
 		return nil
 	}
@@ -246,6 +246,9 @@ func (r *Engine) refreshPullRequests(ctx context.Context) error {
 			return err
 		}
 		ref := factory.Ref(p.Letter, p.Number)
+		if read[ref] {
+			continue
+		}
 		log := r.Logger.With("work_item", ref, "pr", p.PR)
 		// The list may be stale by now: a work item ended or held since is no longer read.
 		followed, err := r.Store.PullRequestFollowed(ctx, p.RunID)
