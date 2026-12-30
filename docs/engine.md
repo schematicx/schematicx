@@ -250,8 +250,31 @@ configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from 
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
-and `git-upload-pack`, needs no key, so any process on the machine can read the configured repos through it; a push
-needs its run's key, and the gateway's own key opens neither. A request whose `Host` is not `localhost` or a loopback
+and `git-upload-pack`, and a push both need a run's git key (`Copies.RunAuthorization`) and that run's grant for the
+repo; the gateway's own key opens neither. Each run has a second key, for the gateway's API (`Copies.RunAPIAuthorization`),
+which the engine alone holds and calls the run's tools with; git's copies refuse it, and the API refuses the git key,
+so an agent that reads its git key from its environment cannot call GitHub's API with it. The engine grants a run when it starts, before its first turn, naming the work
+item's repo, branch and PR, the station's tools, its `posts_as` identity and the end of its time limit, and ends the
+grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or
+push without a key, with a wrong one, after the run's grant ended or its time limit passed, or of another repo than the
+run's is answered 403, saying which, before anything reaches GitHub, and the refusal is logged with the run. The gateway
+keeps each run's grant, what the run learnt through it (the PRs it opened or found, the review threads it read, the
+issues it created or listed) and its end in a file of its own under `<home>/gateway/.run-grants/`, so a gateway that
+starts again goes on with them once the engine renews them: running agents' fetches and tool calls work again with no
+step of their own, and an ended run stays refused. A grant read from its file at the gateway's start is used only once
+the engine renews it, as the file may hold a grant whose end could not be written: the engine renews the grant of each
+run going on at every pass, a tool call before that is answered as an unknown run, and a run's git fetch or push waits
+up to 30 seconds for the renewal. A run's renewal and its end wait for each other, so a renewal never brings back a
+grant that ended while the gateway was down. A grant is used only once it is kept in its file. An end empties the run's file, which needs
+no free space and no write access to the folder, and never touches another run's. The emptied file then names the grant's time limit, when it has one, and the gateway's start removes the file once that has passed: a renewal carries the same limit, so it could not bring the run back. An end the gateway answers with an
+error is sent again by the engine on each pass until the gateway keeps it, and when it starts, the engine ends every
+grant the gateway holds: no run of an earlier process goes on. A run the gateway holds no grant and no end of, as when its file is lost, is answered
+428 at git's copies and an unknown run at the API; the engine's run clients and its hand-over then renew the run's
+grant and try once more, unless the run has ended. The gateway refuses the renewal of a run it saw end and keeps a
+grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused. The runner's own fetches that no run makes, finding a work item's branch and measuring merged PRs, send the
+runner's key (`Copies.RunnerAuthorization`), which fetches but never pushes. The agent's program gets its run's git key
+in its git's environment, as a header for its worktree's origin alone, so a `git fetch` in its worktree works while the
+run lasts and no other server it fetches from gets the key. A request whose `Host` is not `localhost` or a loopback
 address is answered 421 before anything is read or fetched, so a web page that points its own name at this machine
 cannot read the repos. It serves the configured repos alone: a request for any other is answered 404, without
 reaching GitHub, also when a copy of it is there. The key is given to the gateway's git only through its environment, as
@@ -267,7 +290,8 @@ renamed on GitHub is never taken for the work item's. Each time it is used it ta
 in the configured clone, its own settings first and then the global ones, an `includeIf` that matches that folder
 included, so commits are made as the person's clone makes them, also after they were set there for a retry, and one removed there is removed from the runner's clone too; without them, git's
 global settings must name both, and a spawn's merge fails with a message that says so. `runner.Work`'s `Fetch` and `DefaultBranch`
-(`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin. A fetch from the
+(`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin, with the key the
+request names in an `Authorization` header given in that git's environment only. A fetch from the
 gateway first brings its copy up to date from GitHub, making the copy when it is missing or was deleted, so a repo the
 gateway has no copy of works on its first ticket. When GitHub refuses the key, the fetch fails with the gateway's
 message, which names the repo, and so does the run's failure on the work item; when GitHub cannot be reached, the
@@ -293,8 +317,9 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    reaches GitHub. The gateway takes a push only to refs under the run's own `refs/runs/<run id>/`, and never a
    deletion. Fetches from the gateway do not list `refs/runs`.
 2. The engine asks the gateway to push the commit, naming the run. Before it sends anything, the gateway checks that the
-   branch is the work item's own (not `main`, not another work item's, not a spawn's) and that the commit is the tip of
-   a ref the same run handed over; then it pushes to GitHub, never forced, and runs no hook. A refusal is the tool's
+   branch is the work item's own (not `main`, not another work item's, not a spawn's), that the run's grant is live
+   and covers the repo and the branch with `open_pr` or `push_branch`, and that the commit is the tip of a ref the same
+   run handed over; then it pushes to GitHub, never forced, and runs no hook. A refusal is the tool's
    answer: not the work item's branch, a commit another run handed over, a push GitHub rejected with git's message,
    GitHub not reachable (the answer says it can be tried again), or no access to the repo (the answer names it), also
    when the GitHub key cannot be read. After a push, the gateway removes the run's ref of the commit, and the runner's
@@ -375,9 +400,12 @@ servers' access.
   replaced by `[hidden]`, each as it is and as it is written inside a JSON string, the longest first, so neither the
   agent nor the run's entries get them. Shorter values, such as the profile `default`, are ordinary words in answers and
   are left as they are. Every bearer token sent to a server reached by URL, whatever its length, also one renewed during
-  the call, is hidden too, in the answer and in what the server said in an error. Only answers to calls are changed: a
-  tool list reaches the agent as the server sends it, and any other form, such as `\u0026` for `&`, base64 or a value
-  split in two, is not hidden either.
+  the call, is hidden too, in the answer and in what the server said in an error. A tool list keeps the access
+  variables' values, but leaves out a tool whose name holds a bearer token, which can then not be called and is no
+  missing tool when the station names it exactly, and has every
+  bearer token hidden in each other tool's description and input schema, its keys included; a number that holds one
+  becomes the string `[hidden]`. The schema is sent on as decoded, so a duplicate member cannot keep one. Any other
+  form, such as `\u0026` for `&`, base64 or a value split in two, is not hidden.
 - **Turns.** A request to the run's endpoint gets the server tools of the turn whose token let it in. Once that turn
   is over, it lists none of them and a call answers an error, also when a reply has resumed the run with new tools.
 - **Errors.** A call that fails, also one to a server that stopped, gives the agent an error result and the run goes
@@ -447,7 +475,11 @@ schematicx mcp remove sentry
 Only the entry's own lines go, from its key to its last setting, with the comments inside it, inline ones too; the
 comment lines above its key and after its last setting stay byte for byte. When it was the last server, `mcp_servers:` stays, empty. It is refused, and `config.yaml` left as it was, when `mcp_servers` has no such server, when a station's `tools`
 name it, naming each such station, or when the definition does not read, as whether a station uses it is then not
-known.
+known. Its signed-in access is deleted once the edit of `config.yaml` is known to be allowed, just before the file is
+written: when the access cannot be deleted, or the edit is refused, such as for a flow-style `mcp_servers`, nothing is
+removed and `mcp remove` can be run again. When only the writing of the file fails, it says that the signed-in access,
+if there was one, was deleted before the write failed and the server is still in `config.yaml`, so that `mcp remove`
+can be run again. A sign-in that `mcp connect` saves after that deletion is not deleted.
 
 ### Signing in to a server
 
@@ -499,7 +531,12 @@ gets a `sign_in_needed` event entry naming the server, and the work item's ticke
 to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects to that server alone,
 with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the queued run starts by
 itself; a sign-in to another server leaves it waiting. A spawned run is held the same way, and its queued spawns with
-it; its spawner keeps waiting and collects it once it ends. When the access ends during a run and cannot be renewed,
+it; its spawner keeps waiting and collects it once it ends. A work item waits for one server at a time: a second agent
+of it that needs another server while it waits is queued again with its own `sign_in_needed` entry, but the wait, and
+the one comment, stay the first server's; once that wait ends, the second agent starts again and, when it still needs
+its server, is held for it, with a comment then. A spawned agent that needs a sign-in while the work item waits
+for something else, such as its pull request's merge, is queued again the same way, keeps that wait, and starts again
+once it ends. When the access ends during a run and cannot be renewed,
 the agent's call of the server's tool answers an error naming `schematicx mcp connect <server>` and telling it to end
 its turn, and the run is held as above: once signed in, the run, main-line or spawned, resumes its agent's session in
 the worktree it left. A turn held before its agent starts keeps what it was resuming with, such as the person's reply

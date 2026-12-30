@@ -168,7 +168,7 @@ func TestEnd_MeasuresWithWhatTheCloneHasWhenTheFetchFails(t *testing.T) {
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f)
 	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
-	gitIn(t, f.clone, "fetch", "--quiet", "origin")
+	gitAsRunner(t, f, "fetch", "--quiet", "origin")
 	setPR(t, f, 7)
 	var logs bytes.Buffer
 	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
@@ -277,7 +277,7 @@ func TestMeasureUnmeasured_LogsAFailedFetchAndMeasuresWithWhatTheCloneHas(t *tes
 	f := newFixture(t, "")
 	origin := squashOrigin(t, f)
 	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
-	gitIn(t, f.clone, "fetch", "--quiet", "origin")
+	gitAsRunner(t, f, "fetch", "--quiet", "origin")
 	setPR(t, f, 7)
 	endRunOfG1(t, f)
 	if err := os.RemoveAll(origin); err != nil {

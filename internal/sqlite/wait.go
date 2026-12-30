@@ -154,48 +154,51 @@ func settleWait(ctx context.Context, q *Queries, runID int64, event factory.Entr
 // HoldRunForSignIn queues the running run runID again, to resume its session with resumePrompt when it has one and
 // resumePrompt is not "", else to start afresh, appends event to it and holds its work item at its station until the
 // MCP server has usable access, in one transaction. The held work item's queued run, and its queued spawned runs,
-// start only once ReleaseSignInWait ends the wait. It returns the event's seq and the seq after the whole change. A run
-// no longer running answers ErrNotFound and nothing changes.
+// start only once ReleaseSignInWait ends the wait. A work item waits for one sign-in at a time: when it is already
+// waiting, its wait is kept, so run runID stays queued until that wait ends, and held is false. It returns the event's
+// seq, the seq after the whole change and whether this call held the work item. A run no longer running answers
+// ErrNotFound and nothing changes.
 func (s *Store) HoldRunForSignIn(ctx context.Context, runID int64, event factory.Entry, server, resumePrompt string,
 	at time.Time,
-) (eventSeq, endSeq int64, err error) {
+) (eventSeq, endSeq int64, held bool, err error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err == nil {
-		eventSeq, endSeq, err = holdRunForSignIn(ctx, New(tx), runID, event, server, resumePrompt, at)
+		eventSeq, endSeq, held, err = holdRunForSignIn(ctx, New(tx), runID, event, server, resumePrompt, at)
 		if err != nil {
 			err = errors.Join(err, tx.Rollback())
 		} else if err = tx.Commit(); err == nil {
-			return eventSeq, endSeq, nil
+			return eventSeq, endSeq, held, nil
 		}
 	}
-	return 0, 0, fmt.Errorf("hold run %d for a sign-in to %s: %w", runID, server, err)
+	return 0, 0, false, fmt.Errorf("hold run %d for a sign-in to %s: %w", runID, server, err)
 }
 
 func holdRunForSignIn(ctx context.Context, q *Queries, runID int64, event factory.Entry, server, resumePrompt string,
 	at time.Time,
-) (eventSeq, endSeq int64, err error) {
+) (eventSeq, endSeq int64, held bool, err error) {
 	n, err := q.RequeueRunningRun(ctx, RequeueRunningRunParams{ResumePrompt: resumePrompt, ID: runID})
 	if err != nil {
-		return 0, 0, fmt.Errorf("queue: %w", err)
+		return 0, 0, false, fmt.Errorf("queue: %w", err)
 	}
 	if n == 0 {
-		return 0, 0, ErrNotFound
+		return 0, 0, false, ErrNotFound
 	}
 	eventSeq, err = addEntry(ctx, q, runID, event)
 	if err != nil {
-		return 0, 0, fmt.Errorf("add %s entry: %w", event.Kind, err)
+		return 0, 0, false, fmt.Errorf("add %s entry: %w", event.Kind, err)
 	}
-	if _, err := q.HoldWorkItemForSignIn(ctx, HoldWorkItemForSignInParams{
+	n, err = q.HoldWorkItemForSignIn(ctx, HoldWorkItemForSignInParams{
 		WaitFor: factory.WaitMCPSignIn, WaitServer: server, RunID: sql.NullInt64{Int64: runID, Valid: true},
 		HeldAt: sql.NullString{String: formatPreciseTime(at), Valid: true},
-	}); err != nil {
-		return 0, 0, fmt.Errorf("hold: %w", err)
+	})
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("hold: %w", err)
 	}
 	endSeq, err = q.BumpWorkItemSeqForRun(ctx, runID)
 	if err != nil {
-		return 0, 0, fmt.Errorf("bump seq: %w", err)
+		return 0, 0, false, fmt.Errorf("bump seq: %w", err)
 	}
-	return eventSeq, endSeq, nil
+	return eventSeq, endSeq, n > 0, nil
 }
 
 // ReleaseSignInWait ends the mcp_sign_in wait of the work item held by run runID, in one transaction: it clears the

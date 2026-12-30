@@ -26,6 +26,7 @@ type gatedActions struct {
 	runner.Jobs
 	hold         func(req runner.ActionRequest) <-chan struct{}
 	drop         func(req runner.ActionRequest, nth int) bool
+	fail         func(req runner.ActionRequest, nth int) string
 	beforeAnswer func(jobID int64)
 
 	mu     sync.Mutex
@@ -74,6 +75,11 @@ func (g *gatedActions) AnswerAction(ctx context.Context, holder string, jobID in
 	}
 	if g.drop != nil && g.drop(req, nth) {
 		return nil
+	}
+	if g.fail != nil {
+		if failure := g.fail(req, nth); failure != "" {
+			answer = runner.ActionAnswer{Failure: failure}
+		}
 	}
 	if g.beforeAnswer != nil {
 		g.beforeAnswer(jobID)

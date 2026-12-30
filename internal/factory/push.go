@@ -57,3 +57,14 @@ type NotRunCommitError struct {
 func (e *NotRunCommitError) Error() string {
 	return fmt.Sprintf("%s was not handed in by run %d, so it is not pushed", e.Commit, e.RunID)
 }
+
+// UnknownRunError is the gateway refusing run RunID's valid key because it holds no grant for the run and no word of
+// its end, as after the gateway restarted; nothing reached GitHub, so the run's grant may be sent again and the call
+// tried again.
+type UnknownRunError struct {
+	RunID int64
+}
+
+func (e *UnknownRunError) Error() string {
+	return fmt.Sprintf("the gateway holds no grant for run %d and knows of no end of it", e.RunID)
+}

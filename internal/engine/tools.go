@@ -158,6 +158,41 @@ type ToolSet struct {
 	continuing string
 	// servers are the MCP servers of the turn whose token let the request in; nil for none.
 	servers *runServers
+	// clients act on GitHub in the run's name; nil acts with the engine's own.
+	clients *RunClients
+}
+
+// RunClients are the GitHub clients a run's tools act with in the run's name, so the gateway refuses what the run's
+// grant does not cover.
+type RunClients struct {
+	Pulls   Pulls
+	Posters map[string]Poster
+	Tickets TicketTracker
+	Issues  TicketLister
+}
+
+// pulls reads and changes the run's PR for its tools.
+func (s ToolSet) pulls() Pulls {
+	if s.clients != nil {
+		return s.clients.Pulls
+	}
+	return s.engine.Pulls
+}
+
+// tickets reads and changes the run's tickets for its tools; a ticket's state is the engine's to set.
+func (s ToolSet) tickets() TicketTracker {
+	if s.clients != nil {
+		return s.clients.Tickets
+	}
+	return s.engine.Tickets
+}
+
+// issues lists the run's repo's tickets for its tools.
+func (s ToolSet) issues() TicketLister {
+	if s.clients != nil {
+		return s.clients.Issues
+	}
+	return s.engine.Issues
 }
 
 // spawnRunID is the run's number when it is spawned and works in its own checkout, else 0.
@@ -191,7 +226,12 @@ func (r *Engine) MCPTools(ctx context.Context, token string) (ToolSet, bool, err
 	if rr.Spawner != nil {
 		station = spawnedStation(station)
 	}
-	return ToolSet{run: rr, station: station, engine: r, servers: r.turnServers(rr.ID, hashToken(token))}, true, nil
+	tools := ToolSet{run: rr, station: station, engine: r, servers: r.turnServers(rr.ID, hashToken(token))}
+	if r.ForRun != nil {
+		clients := r.ForRun(rr.ID, r.remote().RunAPIAuthorization(rr.ID), r.regrant(rr.ID))
+		tools.clients = &clients
+	}
+	return tools, true, nil
 }
 
 // List returns the offered tools: the engine's, then the allowed tools of the run's MCP servers as <server>__<tool>.

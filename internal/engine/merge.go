@@ -58,11 +58,11 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	if number == 0 {
 		return mergeRefused("the work item has no pull request, so there is nothing to merge"), nil
 	}
-	if s.engine.Pulls == nil {
+	if s.pulls() == nil {
 		return mergeRefused("merge_pr cannot reach GitHub: no GitHub client is set up"), nil
 	}
 	reqCtx := s.githubCtx(ctx)
-	pr, err := s.engine.Pulls.PullRequest(reqCtx, s.run.Repo, number)
+	pr, err := s.pulls().PullRequest(reqCtx, s.run.Repo, number)
 	if errors.Is(err, github.ErrNoSuchPullRequest) {
 		return mergeRefused(fmt.Sprintf("pull request #%d does not exist", number)), nil
 	}
@@ -98,7 +98,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 			number)}, nil
 	}
 	reqCtx = s.githubCtx(ctx)
-	files, err := s.engine.Pulls.PullRequestFiles(reqCtx, s.run.Repo, number)
+	files, err := s.pulls().PullRequestFiles(reqCtx, s.run.Repo, number)
 	if err != nil {
 		return s.readFailed(ctx, err, fmt.Sprintf("the files of pull request #%d", number),
 			"merge_pr could not read the pull request's files")
@@ -133,7 +133,7 @@ func callMergePR(runCtx context.Context, s ToolSet, args json.RawMessage) (ToolR
 	var approvalWanted string
 	if required {
 		reqCtx := s.githubCtx(ctx)
-		reviews, err := s.engine.Pulls.Reviews(reqCtx, s.run.Repo, number)
+		reviews, err := s.pulls().Reviews(reqCtx, s.run.Repo, number)
 		if err != nil {
 			return s.readFailed(ctx, err, fmt.Sprintf("the reviews of pull request #%d", number),
 				"merge_pr could not read the pull request's reviews")
@@ -297,7 +297,7 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 				s.mergePRLimit())), nil
 		}
 		reqCtx := s.githubCtx(ctx)
-		answer, err := s.engine.Pulls.MergePullRequest(reqCtx, s.run.Repo, number, head)
+		answer, err := s.pulls().MergePullRequest(reqCtx, s.run.Repo, number, head)
 		// GitHub's answer that it merged holds even when the budget ran out as it arrived.
 		if err == nil && answer.Merged {
 			s.recordMergedReviews(ctx, number)
@@ -354,7 +354,7 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 // recordMergedReviews stores the reviewers of PR number, which merge_pr just merged, as they stand at the merge. A
 // failed read keeps the ones last read.
 func (s ToolSet) recordMergedReviews(ctx context.Context, number int) {
-	pr, err := s.engine.Pulls.PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	pr, err := s.pulls().PullRequest(s.githubCtx(ctx), s.run.Repo, number)
 	if err != nil {
 		s.engine.Logger.Error("read the merged PR for its reviewers at the merge", "work_item",
 			factory.Ref(s.run.Letter, s.run.Number), "pr", number, "err", err)
@@ -390,7 +390,7 @@ func (s ToolSet) roomFor(ctx context.Context, wait time.Duration) bool {
 // the budget running out after it; an open PR may still merge from the unanswered request.
 func (s ToolSet) mergeUnanswered(ctx context.Context, number int, noAnswer string) (ToolResult, error) {
 	reqCtx := s.githubCtx(ctx)
-	pr, err := s.engine.Pulls.PullRequest(reqCtx, s.run.Repo, number)
+	pr, err := s.pulls().PullRequest(reqCtx, s.run.Repo, number)
 	switch {
 	case err == nil && pr.Merged:
 		s.recordFinalReviews(ctx, pr)
@@ -693,12 +693,12 @@ func (s ToolSet) repoSettings(ctx context.Context) (settings repoyaml.Settings, 
 		return settings, "the server's may_merge does not list " + repo, nil
 	}
 	reqCtx := s.githubCtx(ctx)
-	base, err := s.engine.Pulls.DefaultBranch(reqCtx, repo)
+	base, err := s.pulls().DefaultBranch(reqCtx, repo)
 	if err != nil {
 		return settings, "", err
 	}
 	reqCtx = s.githubCtx(ctx)
-	content, found, err := s.engine.Pulls.FileAt(reqCtx, repo, repoyaml.Path, base)
+	content, found, err := s.pulls().FileAt(reqCtx, repo, repoyaml.Path, base)
 	if err != nil {
 		return settings, "", err
 	}

@@ -581,3 +581,38 @@ func TestRetry_PreparesTheWorktreeAgainAfterTheFirstPrepareWasMadeButItsAnswerLo
 		t.Errorf("run = %+v, want done", r)
 	}
 }
+
+func TestRetry_FailsTheRunWhenItsBranchCannotBeFoundAtItsStart(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose failed first run made its branch, retried while the first lookup of its branch fails
+	f := newFixture(t, "")
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	fakeClaude(t, f.engine, "")
+	gate := newGatedActions(f.engine)
+	gate.fail = func(req runner.ActionRequest, nth int) string {
+		if req.Kind == runner.ActionFindBranch && nth == 1 {
+			return "fetch failed for a moment"
+		}
+		return ""
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// When the engine runs the retry
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the retry failed naming the lookup, rather than going on with a grant that names no branch
+	want := "Could not find the branch of G-1: fetch failed for a moment"
+	if d := detail(t, f.store); d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("run = %s %q, want failed with %q", d.Run.Status, d.Run.FailureReason, want)
+	}
+}

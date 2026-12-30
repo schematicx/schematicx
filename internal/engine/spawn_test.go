@@ -439,7 +439,7 @@ func TestSpawn_KeepsAWritingSpawnsBranchLocalAndNamesItInTheSpawnersResults(t *t
 	if list := gitIn(t, f.clone, "worktree", "list", "--porcelain"); strings.Contains(list, implementBranch) {
 		t.Errorf("worktrees = %q, want none on %s", list, implementBranch)
 	}
-	if remote := gitIn(t, f.clone, "ls-remote", "origin", "refs/heads/"+implementBranch); remote != "" {
+	if remote := gitAsRunner(t, f, "ls-remote", "origin", "refs/heads/"+implementBranch); remote != "" {
 		t.Errorf("origin has %q, want no %s", remote, implementBranch)
 	}
 	result := "Station: implement\nTitle: Implement the label\nOutcome: none\nBranch: " + implementBranch +
@@ -490,7 +490,7 @@ func TestSpawn_OffersAWritingSpawnNoToolThatPushes(t *testing.T) {
 		!strings.Contains(answer.Content[0].Text, "push_branch is not offered") {
 		t.Errorf("push_branch answer = %+v, want that it is not offered", answer)
 	}
-	if remote := gitIn(t, f.clone, "ls-remote", "origin", "refs/heads/schematicx/*"); remote != "" {
+	if remote := gitAsRunner(t, f, "ls-remote", "origin", "refs/heads/schematicx/*"); remote != "" {
 		t.Errorf("origin has %q, want no schematicx branch", remote)
 	}
 }

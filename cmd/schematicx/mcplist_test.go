@@ -359,3 +359,108 @@ func TestMCPRemove_RemovesTheSignedInAccessOfTheServer(t *testing.T) {
 	}
 	assertNoAccessFile(t, f.home)
 }
+
+func TestMCPRemove_KeepsTheServerInTheConfigWhenItsAccessCannotBeDeleted(t *testing.T) {
+	// Given notes, used by no station, whose access file is a folder that cannot be deleted
+	f := connectHome(t)
+	connectNotes(t, f)
+	rewriteConfig(t, f.home, func(c *config.Config) { c.Definition = mcpDefinition(t, "read_pr") })
+	if err := os.Remove(accessFile(f.home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(accessFile(f.home), "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(f.home, "config.yaml")
+	before := readBytes(t, configPath)
+
+	// When removing notes
+	code, _, stderr := runCommand("mcp", "remove", "notes", "--home", f.home)
+
+	// Then it exits 1 saying the access could not be deleted and nothing was removed, and config.yaml is unchanged
+	if code != 1 {
+		t.Fatalf("mcp remove = %d; want 1", code)
+	}
+	for _, want := range []string{"signed-in access of mcp server notes could not be deleted", "nothing was removed"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q; want it to contain %q", stderr, want)
+		}
+	}
+	if diff := cmp.Diff(before, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+}
+
+func TestMCPRemove_RemovesTheServerWhenRunAgainAfterItsAccessCouldNotBeDeleted(t *testing.T) {
+	// Given notes, used by no station, whose first removal failed on an access file that could not be deleted
+	f := connectHome(t)
+	connectNotes(t, f)
+	rewriteConfig(t, f.home, func(c *config.Config) { c.Definition = mcpDefinition(t, "read_pr") })
+	if err := os.Remove(accessFile(f.home)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(accessFile(f.home), "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCommand("mcp", "remove", "notes", "--home", f.home); code != 1 {
+		t.Fatalf("first mcp remove = %d, stderr %q; want 1", code, stderr)
+	}
+	if err := os.RemoveAll(accessFile(f.home)); err != nil {
+		t.Fatal(err)
+	}
+
+	// When removing notes again
+	code, _, stderr := runCommand("mcp", "remove", "notes", "--home", f.home)
+
+	// Then it exits 0, no access is stored and the config has no server notes
+	if code != 0 {
+		t.Fatalf("mcp remove = %d, stderr %q; want 0", code, stderr)
+	}
+	assertNoAccessFile(t, f.home)
+	cfg, err := config.Load(filepath.Join(f.home, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.MCPServers["notes"]; ok {
+		t.Errorf("config.yaml still has mcp server notes")
+	}
+}
+
+func TestMCPRemove_KeepsTheSignedInAccessWhenTheConfigEditIsRefused(t *testing.T) {
+	// Given notes, signed in to and used by no station, in a config.yaml whose mcp_servers is flow style
+	f := connectHome(t)
+	connectNotes(t, f)
+	rewriteConfig(t, f.home, func(c *config.Config) { c.Definition = mcpDefinition(t, "read_pr") })
+	configPath := filepath.Join(f.home, "config.yaml")
+	var kept []string
+	inServers := false
+	for line := range strings.Lines(string(readBytes(t, configPath))) {
+		switch {
+		case strings.HasPrefix(line, "mcp_servers:"):
+			inServers = true
+			kept = append(kept, fmt.Sprintf("mcp_servers: {notes: {url: %q}}\n", f.oauth.MCPURL))
+		case inServers && strings.HasPrefix(line, " "):
+		default:
+			inServers = false
+			kept = append(kept, line)
+		}
+	}
+	if err := os.WriteFile(configPath, []byte(strings.Join(kept, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := readBytes(t, configPath)
+
+	// When removing notes
+	code, _, stderr := runCommand("mcp", "remove", "notes", "--home", f.home)
+
+	// Then it exits 1, config.yaml is unchanged and the access is still stored
+	if code != 1 {
+		t.Fatalf("mcp remove = %d, stderr %q; want 1", code, stderr)
+	}
+	if diff := cmp.Diff(before, readBytes(t, configPath)); diff != "" {
+		t.Errorf("config.yaml (-before +after):\n%s", diff)
+	}
+	if _, err := os.Stat(accessFile(f.home)); err != nil {
+		t.Errorf("access file: %v, want it kept", err)
+	}
+}

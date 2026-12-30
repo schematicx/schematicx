@@ -46,7 +46,7 @@ func isCommitName(s string) bool {
 // key nor HiddenEnvs in its environment; when it passes, it pushes req's commit from there to its clone's origin as
 // refs/runs/<RunID>/<Branch>, with the key given to that git alone, through its environment, and written nowhere. The
 // push may move the run's own ref to a commit that does not descend from it, as after a rebase. A gateway answering
-// 503 is a *factory.UnreachableError and 502 a *factory.NoAccessError; any other error is that of a request that could
+// 503 is a *factory.UnreachableError, 502 a *factory.NoAccessError and 428 a *factory.UnknownRunError; any other error is that of a request that could
 // not be tried.
 func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver, error) {
 	clone, ok := f.ClonePath(req.Repo)
@@ -77,7 +77,8 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	}
 	env := agentcli.WithoutEnv(os.Environ(), f.HiddenEnvs...)
 	refspec := "+" + req.Commit + ":" + ref
-	out, err := gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "-c", "core.abbrev=no", "push", "--dry-run",
+	keyed := worktree.KeyEnv(env, c.URL, req.Authorization)
+	out, err := gitWithEnv(ctx, dir, keyed, "-c", "core.abbrev=no", "push", "--dry-run",
 		"--porcelain", "--no-verify", "origin", refspec)
 	if err != nil {
 		return pushFailed(ctx, req, out, err)
@@ -86,7 +87,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 	if err != nil {
 		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, err)
 	}
-	out, err = f.runPrePush(ctx, dir, req.Commit, ref, tip, keyEnv(env, ""))
+	out, err = f.runPrePush(ctx, dir, req.Commit, ref, tip, worktree.KeyEnv(env, "", ""))
 	if err != nil {
 		var exitErr *exec.ExitError
 		if ctx.Err() != nil || !errors.As(err, &exitErr) {
@@ -96,7 +97,7 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 		return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
 	}
 	// The hook ran above, without the key, so the git that holds the key runs none.
-	out, err = gitWithEnv(ctx, dir, keyEnv(env, req.Authorization), "push", "--no-verify", "origin", refspec)
+	out, err = gitWithEnv(ctx, dir, keyed, "push", "--no-verify", "origin", refspec)
 	if err != nil {
 		return pushFailed(ctx, req, out, err)
 	}
@@ -104,7 +105,8 @@ func (f *Folders) HandOver(ctx context.Context, req HandOverRequest) (HandedOver
 }
 
 // pushFailed is the answer to a git push to the gateway that failed with out: the gateway's 503 is GitHub not
-// reachable, its 502 a key with no access to the repo, and any other refusal git's output.
+// reachable, its 502 a key with no access to the repo, its 428 a run it holds no grant for, and any other refusal
+// git's output.
 func pushFailed(ctx context.Context, req HandOverRequest, out string, err error) (HandedOver, error) {
 	if ctx.Err() != nil {
 		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, context.Cause(ctx))
@@ -120,6 +122,8 @@ func pushFailed(ctx context.Context, req HandOverRequest, out string, err error)
 	case strings.Contains(out, "returned error: 502"):
 		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref,
 			&factory.NoAccessError{Repo: req.Repo, Output: commandoutput.FirstLine(out, err)})
+	case strings.Contains(out, "returned error: 428"):
+		return HandedOver{}, fmt.Errorf("hand over %s: %w", req.Ref, &factory.UnknownRunError{RunID: req.RunID})
 	}
 	return HandedOver{Refused: true, Output: strings.TrimSpace(out)}, nil
 }
@@ -220,24 +224,4 @@ func (f *Folders) Pushed(ctx context.Context, req PushRequest, commit string) er
 		return fmt.Errorf("record the push of %s: %s", req.Ref, commandoutput.FirstLine(out, err))
 	}
 	return nil
-}
-
-// keyEnv is env with git's settings from the environment replaced by an Authorization header of key, when it is set;
-// git reads GIT_CONFIG_COUNT's settings as if they were given with -c, so the key is in no file.
-func keyEnv(env []string, key string) []string {
-	kept := make([]string, 0, len(env)+4)
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "GIT_CONFIG_COUNT" || strings.HasPrefix(name, "GIT_CONFIG_KEY_") ||
-			strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
-			continue
-		}
-		kept = append(kept, kv)
-	}
-	kept = append(kept, "GIT_TERMINAL_PROMPT=0")
-	if key == "" {
-		return kept
-	}
-	return append(kept, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader",
-		"GIT_CONFIG_VALUE_0=Authorization: "+key)
 }

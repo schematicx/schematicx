@@ -67,17 +67,17 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []fa
 	if s.run.TicketKey == "" {
 		return nil, nil, noIssue, false
 	}
-	if s.engine.Tickets == nil {
+	if s.tickets() == nil {
 		return nil, nil, refused(tool + " cannot reach GitHub: no GitHub client is set up."), false
 	}
-	subs, err := s.engine.Tickets.SubTasks(ctx, s.run.TicketKey)
+	subs, err := s.tickets().SubTasks(ctx, s.run.TicketKey)
 	if errors.Is(err, ticket.ErrUnsupported) {
 		return nil, nil, refused(tool + ": " + noSubTasksReadable), false
 	}
 	if err != nil {
 		return nil, nil, refused(tool + " could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), false
 	}
-	return s.engine.Tickets, subs, ToolResult{}, true
+	return s.tickets(), subs, ToolResult{}, true
 }
 
 // subTask is the sub-task of subs numbered number in the repo of the work item's ticket, or tool's refusal when there is
@@ -480,7 +480,7 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 func (s ToolSet) stillBlocking(ctx context.Context, sub factory.Ticket, subs []factory.Ticket, doneLabel string,
 	merged map[int]bool,
 ) ([]string, error) {
-	blockers, err := s.engine.Tickets.Blockers(ctx, sub.Key)
+	blockers, err := s.tickets().Blockers(ctx, sub.Key)
 	if err != nil {
 		return nil, fmt.Errorf("read the blockers of %s: %w", sub.Key, err)
 	}
@@ -770,7 +770,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	merge, err := s.engine.act(ctx, ref, s.run.ID, runner.ActionRequest{
 		Kind: runner.ActionMergeSpawn, Merge: runner.MergeRequest{
 			Repo: s.run.Repo, Ref: ref, IntoRunID: s.spawnRunID(), SpawnRunID: spawn.RunID, Branch: spawn.Branch,
-			Number: number, Title: sub.Title,
+			Number: number, Title: sub.Title, Authorization: s.engine.remote().RunAuthorization(s.run.ID),
 		},
 	})
 	if errors.Is(err, ErrOutcomeUnknown) {
@@ -955,7 +955,8 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	if err := tracker.Comment(ctx, sub.Key, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
 		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
 	}
-	if err := tracker.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}); err != nil {
+	// Closing the sub-issue moves its ticket, which is the engine's to do, not the run's.
+	if err := s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}); err != nil {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
 			commandoutput.FirstLine(err.Error(), err))), nil
 	}

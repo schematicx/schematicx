@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,19 +15,24 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // testGateway is a gateway.Server's copies served over httptest, as the binary serves them, reaching each repo's
-// stand-in GitHub.
+// stand-in GitHub, and the engine's Remote. restart puts a new gateway over the same home folder in its place.
 type testGateway struct {
-	*gateway.Copies
-	url string
+	url  string
+	home string
 
 	mu       sync.Mutex
+	server   *gateway.Server
+	api      string
 	standIns map[string]string
+	// github is the stand-in of GitHub's HTTP API the gateway's GitHub requests reach, "" for none.
+	github string
 	// fetchGate, when set, holds each fetch's pack until it is closed; arrived gets a value as each one waits.
 	fetchGate chan struct{}
 	arrived   chan struct{}
@@ -36,14 +43,11 @@ type testGateway struct {
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
 func newTestGateway(t *testing.T, home string) *testGateway {
 	t.Helper()
-	g := &testGateway{standIns: map[string]string{}}
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken(testGitHubKey)}, nil,
-		gateway.CopiesConfig{Dir: filepath.Join(home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.Copies = gw.Copies()
-	handler := gw
+	g := &testGateway{standIns: map[string]string{}, home: home}
+	api := httptest.NewServer(http.HandlerFunc(g.toGitHub))
+	t.Cleanup(api.Close)
+	g.api = api.URL
+	g.restart(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/git-upload-pack") {
 			g.waitAtGate(r)
@@ -53,7 +57,7 @@ func newTestGateway(t *testing.T, home string) *testGateway {
 			g.receives++
 			g.mu.Unlock()
 		}
-		handler.ServeHTTP(w, r)
+		g.current().ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
 	g.url = server.URL
@@ -66,6 +70,92 @@ func (g *testGateway) received() int {
 	defer g.mu.Unlock()
 	return g.receives
 }
+
+// restart puts a new gateway over g's home folder in the place of the one serving now, as a gateway's restart does.
+func (g *testGateway) restart(t *testing.T) {
+	t.Helper()
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: g.api, Main: staticToken(testGitHubKey)}, nil,
+		gateway.CopiesConfig{Dir: filepath.Join(g.home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.server = gw
+}
+
+// forgetGrants removes the folder the gateway keeps the runs' grants in, so the next restart knows none of them.
+func (g *testGateway) forgetGrants(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(g.home, "gateway", ".run-grants")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (g *testGateway) current() *gateway.Server {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.server
+}
+
+func (g *testGateway) copies() *gateway.Copies { return g.current().Copies() }
+
+func (g *testGateway) Push(ctx context.Context, repo string, runID int64, ref, branch, commit string) error {
+	return g.copies().Push(ctx, repo, runID, ref, branch, commit)
+}
+
+func (g *testGateway) DefaultBranch(ctx context.Context, repo string) (string, error) {
+	return g.copies().DefaultBranch(ctx, repo)
+}
+
+func (g *testGateway) RunAuthorization(runID int64) string { return g.copies().RunAuthorization(runID) }
+
+func (g *testGateway) RunAPIAuthorization(runID int64) string {
+	return g.copies().RunAPIAuthorization(runID)
+}
+
+func (g *testGateway) RunnerAuthorization() string { return g.copies().RunnerAuthorization() }
+
+func (g *testGateway) GrantRun(ctx context.Context, grant factory.RunGrant) error {
+	return g.copies().GrantRun(ctx, grant)
+}
+
+func (g *testGateway) RenewRun(ctx context.Context, grant factory.RunGrant) error {
+	return g.copies().RenewRun(ctx, grant)
+}
+
+func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
+	return g.copies().EndRun(ctx, runID)
+}
+
+func (g *testGateway) EndAllRuns(ctx context.Context) error { return g.copies().EndAllRuns(ctx) }
+
+// toGitHub passes a request of the gateway to the stand-in GitHub API set with setGitHub, answering 502 without one.
+func (g *testGateway) toGitHub(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	target := g.github
+	g.mu.Unlock()
+	if target == "" {
+		http.Error(w, "no stand-in GitHub", http.StatusBadGateway)
+		return
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	httputil.NewSingleHostReverseProxy(u).ServeHTTP(w, r)
+}
+
+// setGitHub makes the stand-in GitHub API at target the one the gateway's GitHub requests reach from now on.
+func (g *testGateway) setGitHub(target string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.github = target
+}
+
+// engineClient is the engine's client of the gateway, holding its key.
+func (g *testGateway) engineClient() *gateway.Client { return g.current().Client(g.url, nil) }
 
 func (g *testGateway) waitAtGate(r *http.Request) {
 	g.mu.Lock()

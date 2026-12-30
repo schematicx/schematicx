@@ -209,6 +209,10 @@ linters:
         - pattern: ^runner\.(Work|Local|Folders|Agents)\b
           pkg: ^github\.com/schematicx/schematicx/internal/runner$
           msg: internal/engine reaches a runner only through engine actions (Engine.act) and turn jobs, never runner.Work.
+        # Limited by the exclusions below to internal/gateway's non-test files other than endpoints.go.
+        - pattern: ^http\.(ServeMux\.)?Handle(Func)?$
+          pkg: ^net/http$
+          msg: the gateway's endpoints are registered only from its list in internal/gateway/endpoints.go.
     errcheck:
       # A failed write to stdout or stderr leaves nowhere to report it.
       exclude-functions:
@@ -246,6 +250,13 @@ linters:
       - path: _test\.go$
         linters: [forbidigo]
         text: internal/engine reaches a runner only
+      # The endpoint ban applies only to internal/gateway's non-test files other than endpoints.go, which keeps the list.
+      - path-except: ^internal/gateway/[^/]+\.go$
+        linters: [forbidigo]
+        text: the gateway's endpoints are registered only
+      - path: ^internal/gateway/(endpoints|.*_test)\.go$
+        linters: [forbidigo]
+        text: the gateway's endpoints are registered only
       # Tests write fixtures under t.TempDir(), start git and fake binaries themselves, and hold test-only secrets.
       - path: _test\.go$
         linters: [gosec]

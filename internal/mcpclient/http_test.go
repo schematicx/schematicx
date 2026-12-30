@@ -47,6 +47,10 @@ type httpServer struct {
 	echoAuth bool
 	// echoAuthInKey answers tools/call with no content and structured content keyed by the request's Authorization header.
 	echoAuthInKey bool
+	// listTools, when set, gives tools/list's tools from the request's Authorization header.
+	listTools func(auth string) []map[string]any
+	// callResult, when set, gives tools/call's result from the request's Authorization header.
+	callResult func(auth string) map[string]any
 	// leakPadding is how many bytes of filler follow the Authorization header in leak's message.
 	leakPadding int
 	// escapeSlashes writes each / in an answer as \/, as JSON allows.
@@ -226,6 +230,12 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"content":           []map[string]any{},
 			"structuredContent": map[string]any{r.Header.Get("Authorization"): "ok"},
 		}
+	}
+	if s.listTools != nil && msg.Method == "tools/list" {
+		result = map[string]any{"tools": s.listTools(r.Header.Get("Authorization"))}
+	}
+	if s.callResult != nil && msg.Method == "tools/call" {
+		result = s.callResult(r.Header.Get("Authorization"))
 	}
 	if initialized, ok := result.(map[string]any); ok && s.version != "" && msg.Method == "initialize" {
 		initialized["protocolVersion"] = s.version

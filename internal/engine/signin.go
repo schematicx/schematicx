@@ -18,8 +18,10 @@ func signedInPrompt(server string) string {
 
 // holdForSignIn queues run runID of w again and holds w at its station until server has usable access, publishing the
 // sign_in_needed entry and the queued status, as agent's when the run is a spawned one, then comments on w's ticket
-// with the command that signs in. A run whose agent has a session resumes it with resume once signed in, in the
-// worktree it left; any other run starts afresh. A failing comment is logged, not returned.
+// with the command that signs in. When w already waits, for a sign-in or anything else, that wait is kept and there is
+// no comment; the run starts again once it ends, and is held then if it still needs server. A run whose agent has a
+// session resumes it with resume once signed in, in the worktree it left; any other run starts afresh. A failing
+// comment is logged, not returned.
 func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkItem, agent *AgentRef,
 	server, resume string,
 ) error {
@@ -32,7 +34,7 @@ func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkI
 	}
 	ref := w.Ref()
 	unlock := r.lockRef(ref)
-	entrySeq, endSeq, err := r.Store.HoldRunForSignIn(ctx, runID, entry, server, resume, at)
+	entrySeq, endSeq, held, err := r.Store.HoldRunForSignIn(ctx, runID, entry, server, resume, at)
 	if err != nil {
 		unlock()
 		return err
@@ -42,7 +44,7 @@ func (r *Engine) holdForSignIn(ctx context.Context, runID int64, w factory.WorkI
 	r.Events.Publish(Event{WorkItem: ref, Seq: endSeq, Status: factory.RunQueued, Agent: agent})
 	unlock()
 	// Outside lockRef: the tracker may be slow, and a failed comment must not undo the hold.
-	if r.Tickets == nil || w.Ticket == nil {
+	if !held || r.Tickets == nil || w.Ticket == nil {
 		return nil
 	}
 	text := fmt.Sprintf("Waiting for a sign-in to MCP server %s: run `schematicx mcp connect %s`.", server, server)
@@ -71,7 +73,7 @@ func (r *Engine) checkSignIn(ctx context.Context, w factory.Wait) error {
 			log.Error("cannot check the sign-in: this engine cannot connect to MCP servers")
 			return nil
 		}
-		client, err := r.ToolServers.Connect(ctx, servers[i:i+1])
+		client, err := r.ToolServers.Connect(ctx, 0, servers[i:i+1])
 		if errors.Is(err, mcpclient.ErrSignInNeeded) {
 			return nil
 		}

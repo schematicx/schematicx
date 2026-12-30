@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
@@ -37,7 +39,17 @@ type CopiesConfig struct {
 	Token github.TokenSource
 	// MaxPushSize is the largest pack a runner may hand in, in bytes; 0 is DefaultMaxPushSize.
 	MaxPushSize int64
+	// Now is the clock the runs' grants end by; nil is time.Now.
+	Now func() time.Time
+	// Logger logs what the copies refuse a run; nil logs nothing.
+	Logger *slog.Logger
+	// RestoredWait is how long a run's git waits for the engine to renew a grant read at the gateway's start;
+	// 0 is DefaultRestoredWait.
+	RestoredWait time.Duration
 }
+
+// DefaultRestoredWait is long enough for a few of the engine's passes, each of which renews the grants it keeps.
+const DefaultRestoredWait = 30 * time.Second
 
 // Copies are the gateway's bare copies of GitHub's repos, which runners fetch from and hand their commits in to over
 // git's HTTP protocol, each under its run's place, and the pushes of those commits to GitHub.
@@ -50,12 +62,17 @@ type Copies struct {
 	gitPath     string
 	hooks       string
 	making      string
+	grants      *runGrants
+	logger      *slog.Logger
+	// restoredWait is CopiesConfig.RestoredWait.
+	restoredWait time.Duration
 
 	mu    sync.Mutex
 	locks map[string]chan struct{}
 }
 
-// NewCopies makes the copies, with their home folder and a new secret for the run keys they give out.
+// NewCopies makes the copies, with their home folder, the secret of the run keys they give out and the runs' grants,
+// both kept in the home folder so running runs' keys and grants stay valid when the gateway starts again.
 func NewCopies(c CopiesConfig) (*Copies, error) {
 	if c.Dir == "" || c.URL == nil {
 		return nil, errors.New("new gateway: a home folder and a URL for each repo are needed")
@@ -76,23 +93,37 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 			return nil, fmt.Errorf("new gateway: %w", err)
 		}
 	}
-	secret := make([]byte, 32)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, fmt.Errorf("new gateway: make the secret: %w", err)
+	secret, err := runKeySecret(filepath.Join(dir, ".run-key-secret"))
+	if err != nil {
+		return nil, fmt.Errorf("new gateway: %w", err)
+	}
+	grants, err := newRunGrants(c.Now, filepath.Join(dir, ".run-grants"))
+	if err != nil {
+		return nil, fmt.Errorf("new gateway: %w", err)
+	}
+	logger := c.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
 	}
 	limit := c.MaxPushSize
 	if limit <= 0 {
 		limit = DefaultMaxPushSize
 	}
+	wait := c.RestoredWait
+	if wait <= 0 {
+		wait = DefaultRestoredWait
+	}
 	g := &Copies{
-		dir: dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
-		hooks: hooks, making: making, locks: map[string]chan struct{}{},
+		restoredWait: wait,
+		dir:          dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
+		hooks: hooks, making: making, grants: grants, logger: logger, locks: map[string]chan struct{}{},
 	}
 	return g, nil
 }
 
 // DropRunRefs removes from every copy what runs handed in before g was made: a run hands its commit in just before
-// the gateway pushes it, and its key was made from another secret, so no such ref is pushed or moved again.
+// the gateway pushes it, so a ref left by an earlier start is never pushed, and a run that goes on hands its commit in
+// again before its next push.
 func (g *Copies) DropRunRefs(ctx context.Context) error {
 	copies, err := filepath.Glob(filepath.Join(g.dir, "*", "*.git"))
 	if err != nil {
@@ -121,6 +152,48 @@ func (g *Copies) DropRunRefs(ctx context.Context) error {
 	return nil
 }
 
+// secretSize is the run-key secret's size in bytes.
+const secretSize = 32
+
+// runKeySecret reads the run-key secret from path, making it with mode 0600 when it is missing. A file of another size,
+// or one others may read or write, is refused.
+func runKeySecret(path string) ([]byte, error) {
+	secret := make([]byte, secretSize)
+	if _, err := rand.Read(secret); err != nil {
+		return nil, fmt.Errorf("make the run-key secret: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // path is under the home folder
+	if err == nil {
+		_, err = f.Write(secret)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(path)
+			return nil, fmt.Errorf("write the run-key secret %s: %w", path, err)
+		}
+		return secret, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("make the run-key secret %s: %w", path, err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read the run-key secret %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("the run-key secret %s must be a file of mode 0600, not %v", path, info.Mode())
+	}
+	kept, err := os.ReadFile(path) //nolint:gosec // path is under the home folder
+	if err != nil {
+		return nil, fmt.Errorf("read the run-key secret %s: %w", path, err)
+	}
+	if len(kept) != secretSize {
+		return nil, fmt.Errorf("the run-key secret %s holds %d bytes, not %d", path, len(kept), secretSize)
+	}
+	return kept, nil
+}
+
 // RunKey is the key that lets run runID hand in commits under refs/runs/<runID>/, sent in RunKeyHeader.
 func (g *Copies) RunKey(runID int64) string {
 	mac := hmac.New(sha256.New, g.secret)
@@ -128,14 +201,97 @@ func (g *Copies) RunKey(runID int64) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// RunAuthorization is the value of an Authorization header that lets run runID hand in commits as RunKey does: Basic,
-// with the run's id as the user and its RunKey as the password.
+// RunAuthorization is the value of an Authorization header that lets run runID fetch and hand in commits as RunKey
+// does: Basic, with the run's id as the user and its RunKey as the password. The gateway's API refuses it, so the
+// agent's git may hold it.
 func (g *Copies) RunAuthorization(runID int64) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.RunKey(runID)))
 }
 
-func (g *Copies) runKeyValid(runID int64, key string) bool {
-	return runID > 0 && hmac.Equal([]byte(key), []byte(g.RunKey(runID)))
+// apiKeyLabel sets a run's API key apart from its RunKey, so neither can be made from the other.
+const apiKeyLabel = "api:"
+
+func (g *Copies) runAPIKey(runID int64) string {
+	mac := hmac.New(sha256.New, g.secret)
+	mac.Write([]byte(apiKeyLabel + strconv.FormatInt(runID, 10)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// RunAPIAuthorization is the value of an Authorization header that lets the engine call the gateway's API in run
+// runID's name, within its grant; git's copies refuse it. It never goes to the run's agent.
+func (g *Copies) RunAPIAuthorization(runID int64) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(strconv.FormatInt(runID, 10)+":"+g.runAPIKey(runID)))
+}
+
+// runnerUser is the user name of RunnerAuthorization, which no run's id can be.
+const runnerUser = "runner"
+
+func (g *Copies) runnerKey() string {
+	mac := hmac.New(sha256.New, g.secret)
+	mac.Write([]byte(runnerUser))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// engineUser names the engine's key, which no run's id can be.
+const engineUser = "engine"
+
+// engineKey is the key of the engine's client of the gateway serving g, the same at each start over g's home folder.
+func (g *Copies) engineKey() string {
+	mac := hmac.New(sha256.New, g.secret)
+	mac.Write([]byte(engineUser))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// RunnerAuthorization is the value of an Authorization header that lets the runner itself fetch every repo the copies
+// serve, for the fetches no run makes, such as measuring merged PRs; it hands nothing in.
+func (g *Copies) RunnerAuthorization() string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(runnerUser+":"+g.runnerKey()))
+}
+
+// GrantRun lets run grant.RunID fetch grant.Repo and hand commits in to it with its key until EndRun or grant.Until,
+// replacing what an earlier grant of the run let it do.
+func (g *Copies) GrantRun(_ context.Context, grant factory.RunGrant) error {
+	if grant.RunID <= 0 {
+		return fmt.Errorf("grant run %d: not a run's id", grant.RunID)
+	}
+	if _, err := g.copyPath(grant.Repo); err != nil {
+		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
+	}
+	if err := g.grants.grant(grant); err != nil {
+		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
+	}
+	return nil
+}
+
+// RenewRun grants run grant.RunID as GrantRun does when the gateway holds no grant of it and knows of no end of it, as
+// after its file of grants was lost; it keeps a grant it holds, and refuses a run whose grant ended.
+func (g *Copies) RenewRun(_ context.Context, grant factory.RunGrant) error {
+	if grant.RunID <= 0 {
+		return fmt.Errorf("renew run %d: not a run's id", grant.RunID)
+	}
+	if _, err := g.copyPath(grant.Repo); err != nil {
+		return fmt.Errorf("renew run %d: %w", grant.RunID, err)
+	}
+	if err := g.grants.renew(grant); err != nil {
+		return fmt.Errorf("renew run %d: %w", grant.RunID, err)
+	}
+	return nil
+}
+
+// EndRun ends run runID's grant, so its key fetches and hands in nothing more; a run with none is left as it is.
+func (g *Copies) EndRun(_ context.Context, runID int64) error {
+	if err := g.grants.end(runID); err != nil {
+		return fmt.Errorf("end run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// EndAllRuns ends every run's grant the gateway holds, as EndRun does for each.
+func (g *Copies) EndAllRuns(_ context.Context) error {
+	if err := g.grants.endAll(); err != nil {
+		return fmt.Errorf("end every run: %w", err)
+	}
+	return nil
 }
 
 // RunPlace is the prefix of the refs run runID may hand commits in to.

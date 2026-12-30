@@ -2,8 +2,11 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // ActionKind names the Work method an action calls.
@@ -74,6 +77,8 @@ type ActionRequest struct {
 // error, "" when it had none.
 type ActionAnswer struct {
 	Failure string
+	// UnknownRun is a Failure that is a *factory.UnknownRunError: the gateway held no grant of the run.
+	UnknownRun bool
 
 	// Bool is Exists', HasChanges', OnBranchWithPrefix's and MergedSpawnLeft's answer.
 	Bool bool
@@ -149,6 +154,7 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 	}
 	if err != nil {
 		a.Failure = err.Error()
+		a.UnknownRun = errors.As(err, new(*factory.UnknownRunError))
 	}
 	return a
 }
