@@ -98,11 +98,13 @@ func TestMergeStation_SendsAWorkItemWhoseChecksFailedWhileHeldBackToBuild(t *tes
 	t.Parallel()
 
 	// Given G-1 at review with PR #5 at head abc in a repo the factory may merge without approval, its test check
-	// running on the first read and failed on the next, and a merge station whose check_failed outcome leads to build
+	// running on the first two reads (read_pr's and merge_pr's) and failed on the next, and a merge station whose
+	// check_failed outcome leads to build
 	pull := mergePull(branch, "open", false)
 	gh := &mergeGitHub{
 		pull: pull, files: map[string]string{"main": mergesWithoutReview},
 		checkRuns: [][]map[string]any{
+			{checkRun("test", "in_progress", "")},
 			{checkRun("test", "in_progress", "")},
 			{checkRun("test", "completed", "failure")},
 		},

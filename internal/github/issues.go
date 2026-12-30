@@ -445,6 +445,9 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
+	if ctx.Value(offHostKey{}) != nil {
+		httpClient = withoutTokenOnRedirect(httpClient)
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		notSent = !connected.Load()
