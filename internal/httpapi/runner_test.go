@@ -726,10 +726,11 @@ func TestRunnerAPI_RefusesAnAnnouncementWithAnUnknownOrWronglyTypedDrainingAndCh
 	jobs, url := serveRecordedRunnerAPI(t, 0)
 	auth := "Bearer " + runnerKey
 
-	// When announcements with a draining that is a string, a number, and a misspelled draining come in
+	// When announcements with a draining that is a string, a number, null, and a misspelled draining come in
 	var statuses []int
 	for _, body := range []string{
 		`{"holder":"r1","places":1,"draining":"yes"}`,
+		`{"holder":"r1","places":1,"draining":null}`,
 		`{"holder":"r1","places":1,"draining":1}`,
 		`{"holder":"r1","places":1,"drain":true}`,
 	} {
@@ -738,7 +739,7 @@ func TestRunnerAPI_RefusesAnAnnouncementWithAnUnknownOrWronglyTypedDrainingAndCh
 	}
 
 	// Then each answers 400, and no announcement reached the engine
-	if diff := cmp.Diff([]int{400, 400, 400}, statuses); diff != "" {
+	if diff := cmp.Diff([]int{400, 400, 400, 400}, statuses); diff != "" {
 		t.Errorf("statuses (-want +got):\n%s", diff)
 	}
 	if got := jobs.announcements(); len(got) != 0 {

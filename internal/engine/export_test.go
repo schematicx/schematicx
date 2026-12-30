@@ -59,6 +59,11 @@ func (r *Engine) WaitForCleanups() {
 	r.cleanups.wait()
 }
 
+// Working is how many runs hold a place, on a runner or none.
+func (r *Engine) Working() int {
+	return r.workingCount()
+}
+
 // SendDueCleanups is sendDueCleanups: it sends each due clean-up not going yet.
 func (r *Engine) SendDueCleanups(ctx context.Context) error {
 	return r.sendDueCleanups(ctx)

@@ -188,3 +188,27 @@ func TestRelay_ForwardsGitToTheEngineWithTheCallersAuthorizationOnly(t *testing.
 			gotPath, gotQuery, gotAuth, resp.StatusCode)
 	}
 }
+
+func TestRelay_ForwardsAnMCPCallToTheEngineItWasGivenWhateverHostTheTurnsURLNames(t *testing.T) {
+	// Given a relay for an engine, and a turn whose MCP URL names a host other than the engine's address
+	var gotPath string
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	defer engine.Close()
+	relay := startRelay(t, engine.URL)
+	local, unregister, err := relay.Register(t.Context(), "http://engine.invalid:9/mcp/the-runs-token", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unregister()
+
+	// When the agent posts a call to its local endpoint
+	status, _ := postMCP(t, local)
+
+	// Then the engine at the relay's address got it at the run's endpoint
+	if status != http.StatusOK || gotPath != "/mcp/the-runs-token" {
+		t.Errorf("call = %d, engine got %q; want 200 with the call at /mcp/the-runs-token", status, gotPath)
+	}
+}

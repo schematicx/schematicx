@@ -141,3 +141,55 @@ func TestRunOnce_GivesARunHoldingADrainingRunnersPlaceItsTurnAndActionsThereUnti
 		t.Errorf("jobs = %+v, want a turn and actions after it", jobs)
 	}
 }
+
+func TestRunOnce_CountsThePlaceOfARunBeingAdmittedWhenItsRunnerBeginsDraining(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 waiting, a claude that succeeds, the only runner, local, of 1 place, and local announcing itself
+	// draining while G-1's run is being admitted, before the run is stored
+	var f fixture
+	var heldWhileDraining atomic.Int64
+	heldWhileDraining.Store(-1)
+	f = newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, queuedResume: func(ctx context.Context, letter string, number int) (
+			factory.QueuedResume, error,
+		) {
+			if heldWhileDraining.Load() < 0 {
+				if err := f.engine.Announce(ctx, runner.DefaultHolder, runner.Announcement{
+					Places: 1, Draining: true,
+				}); err != nil {
+					return factory.QueuedResume{}, err
+				}
+				held, err := f.engine.HeldPlaces(ctx, runner.DefaultHolder)
+				if err != nil {
+					return factory.QueuedResume{}, err
+				}
+				heldWhileDraining.Store(int64(held))
+			}
+			return s.QueuedResume(ctx, letter, number)
+		}}
+	})
+	fakeClaude(t, f.engine, "")
+	runJobs(t, f.engine, 1)
+
+	// When the engine runs until G-1's run ended
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	waitFor(t, "G-1's run to end", func() bool {
+		run := detail(t, f.store).Run
+		return run != nil && run.Status != factory.RunRunning
+	})
+	cancel()
+	if err := <-ran; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then local read the run's place held as it began draining, and the run is done
+	if held := heldWhileDraining.Load(); held != 1 {
+		t.Errorf("places held on local as it began draining = %d, want 1", held)
+	}
+	if run := detail(t, f.store).Run; run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", run)
+	}
+}

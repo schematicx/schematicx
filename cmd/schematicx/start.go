@@ -785,18 +785,20 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	return code
 }
 
-// runLocal runs the program's own runner on work with places until ctx ends, taking the jobs of the engine served at
-// addr with key.
-func runLocal(ctx context.Context, addr net.Addr, key string, work *runner.Work, places int, logger *slog.Logger) {
-	// The runner calls this server directly, so neither its calls nor the key go through a proxy.
+// runnerClient is the runner's client of the engine at baseURL. The runner calls the engine directly, so neither its
+// calls nor the key go through a proxy.
+func runnerClient(baseURL, key string, logger *slog.Logger) *runner.Client {
 	direct := &http.Transport{
 		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
 	}
-	jobs := &runner.Client{
-		BaseURL: strings.TrimSuffix(browserURL(addr), "/"), Key: key,
-		HTTP: &http.Client{Transport: direct}, Logger: logger,
-	}
+	return &runner.Client{BaseURL: baseURL, Key: key, HTTP: &http.Client{Transport: direct}, Logger: logger}
+}
+
+// runLocal runs the program's own runner on work with places until ctx ends, taking the jobs of the engine served at
+// addr with key.
+func runLocal(ctx context.Context, addr net.Addr, key string, work *runner.Work, places int, logger *slog.Logger) {
+	jobs := runnerClient(strings.TrimSuffix(browserURL(addr), "/"), key, logger)
 	// The agents reach the engine's MCP endpoints through the relay; their clones keep the gateway's listener as origin.
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Places: places, Logger: logger, Relay: &runner.Relay{Logger: logger},

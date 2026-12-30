@@ -81,6 +81,17 @@ func (b *cleanupBoard) finish(c factory.Cleanup) {
 	b.all.Done()
 }
 
+// goingRefs is the work item ref of each clean-up going, once per clean-up.
+func (b *cleanupBoard) goingRefs() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	refs := make([]string, 0, len(b.going))
+	for _, c := range b.going {
+		refs = append(refs, c.WorkItem)
+	}
+	return refs
+}
+
 // busy reports whether a clean-up of ref is going.
 func (b *cleanupBoard) busy(ref string) bool {
 	b.mu.Lock()

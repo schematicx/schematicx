@@ -35,8 +35,8 @@ The announcement gives these fields:
   keep them until they end. Left out, it is `false`.
 - `protocol`: the protocol version the runner speaks.
 
-`places` answers `held`, how many runs hold a place on the runner, so a draining runner learns when none does and it
-may exit.
+`places` answers `held`, how many runs hold a place on the runner, counting each clean-up of a run's folders still
+under way there as one, so a draining runner learns when none does and it may exit.
 
 The data inside the bodies is a turn's request, its outputs, its end and its stop, and an action's request and
 answer. It uses encoding/json's default shape, keyed by the Go field names of `runner.TurnRequest`, `runner.Output`,

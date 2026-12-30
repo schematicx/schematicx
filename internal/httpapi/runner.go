@@ -100,7 +100,7 @@ func (a *RunnerAPI) announce(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := a.jobs.Announce(r.Context(), body.Holder, runner.Announcement{
-		Places: body.Places, Unavailable: body.Unavailable, Draining: body.Draining,
+		Places: body.Places, Unavailable: body.Unavailable, Draining: bool(body.Draining),
 	})
 	if a.failed(w, r, err) {
 		return

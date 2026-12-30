@@ -125,8 +125,9 @@ type Local struct {
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
 // has sent its end, or failed to within twice ShutdownReportLimit. Once Drain closes it returns, as well, when its
-// drain is over. Its error is only Jobs' failing to take the announcement; a failed take is logged and tried again
-// after TakeRetry, since the engine goes on counting Local's places.
+// drain is over, or at once when Drain closes before the announcement was taken. Its error is only Jobs' failing to
+// take the announcement; a failed take is logged and tried again after TakeRetry, since the engine goes on counting
+// Local's places.
 func (l *Local) Run(ctx context.Context) error {
 	places := l.Places
 	if places <= 0 {
@@ -142,8 +143,8 @@ func (l *Local) Run(ctx context.Context) error {
 		}
 	}
 	announcement := l.Work.Announcement(places)
-	if err := l.Jobs.Announce(ctx, l.holder(), announcement); err != nil {
-		return fmt.Errorf("announce runner %s: %w", l.holder(), err)
+	if announced, err := l.announce(ctx, announcement); err != nil || !announced {
+		return err
 	}
 	var turns sync.WaitGroup
 	defer turns.Wait()
@@ -180,6 +181,38 @@ func (l *Local) Run(ctx context.Context) error {
 			l.run(ctx, jobID, req)
 		})
 	}
+}
+
+// announce sends Local's first announcement, a, unless Drain closes first: a runner told to stop before the engine
+// heard of it offers it no places, and answers false without error.
+func (l *Local) announce(ctx context.Context, a Announcement) (bool, error) {
+	announceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-l.Drain:
+			cancel()
+		case <-announceCtx.Done():
+		}
+	}()
+	select {
+	case <-l.Drain:
+		return false, nil
+	default:
+	}
+	err := l.Jobs.Announce(announceCtx, l.holder(), a)
+	select {
+	case <-l.Drain:
+		if err != nil && ctx.Err() == nil {
+			l.logger().Info("stopped before the engine took the runner's announcement")
+			return false, nil
+		}
+	default:
+	}
+	if err != nil {
+		return false, fmt.Errorf("announce runner %s: %w", l.holder(), err)
+	}
+	return true, nil
 }
 
 // drain waits for Drain to close, then announces a, draining, and ends the taking with stopTaking once Jobs answer

@@ -21,17 +21,18 @@ const relayGitPrefix = "/git/"
 const relayMCPPrefix = "/mcp/"
 
 // Relay is the runner's address on this machine for its agents, so that none of them learns the engine's address: each
-// turn's MCP calls go to a path of the relay's own, forwarded to the turn's MCP URL, and git's requests under /git/ are
-// forwarded to Engine. It passes on each caller's own Authorization and adds none. A call the engine refuses or drops
+// turn's MCP calls go to a path of the relay's own, forwarded to the turn's MCP URL's path at Engine (or to the URL
+// itself without Engine), and git's requests under /git/ are forwarded to Engine. It passes on each caller's own Authorization and adds none. A call the engine refuses or drops
 // answers 502 at once, and an MCP call is cut at its turn's time limit and when its turn ends.
 type Relay struct {
-	// Engine is the engine's address, such as http://engine:8080, that git's requests are forwarded to; "" answers them
-	// 404.
+	// Engine is the engine's address, such as http://engine:8080, that git's requests and MCP calls are forwarded to;
+	// "" answers git 404 and sends MCP calls to the turn's MCP URL as it is.
 	Engine string
 	// Logger receives the calls that could not be forwarded; nil discards them.
 	Logger *slog.Logger
 
 	mu        sync.Mutex
+	engine    *url.URL
 	listener  net.Listener
 	server    *http.Server
 	transport *http.Transport
@@ -77,7 +78,7 @@ func (r *Relay) Start(ctx context.Context) error {
 	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	r.mu.Lock()
-	r.listener, r.server, r.transport, r.turns = listener, server, transport, map[string]relayTurn{}
+	r.engine, r.listener, r.server, r.transport, r.turns = engine, listener, server, transport, map[string]relayTurn{}
 	r.mu.Unlock()
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -117,6 +118,14 @@ func (r *Relay) Register(ended context.Context, mcpURL string, limit time.Durati
 	}
 	id := rand.Text()
 	r.mu.Lock()
+	// The engine builds the URL from its own listen address, which names its own machine, not the one the runner reaches.
+	if r.engine != nil {
+		path := target.Path
+		target = &url.URL{
+			Scheme: r.engine.Scheme, Host: r.engine.Host, User: r.engine.User,
+			Path: strings.TrimSuffix(r.engine.Path, "/") + path, RawQuery: target.RawQuery,
+		}
+	}
 	r.turns[id] = relayTurn{target: target, limit: limit, ended: ended}
 	base := "http://" + r.listener.Addr().String()
 	r.mu.Unlock()

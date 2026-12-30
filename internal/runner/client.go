@@ -68,7 +68,7 @@ type Client struct {
 // Announce sends holder's announcement.
 func (c *Client) Announce(ctx context.Context, holder string, a Announcement) error {
 	body := AnnounceBody{
-		Holder: holder, Places: a.Places, Unavailable: a.Unavailable, Draining: a.Draining, Protocol: ProtocolVersion,
+		Holder: holder, Places: a.Places, Unavailable: a.Unavailable, Draining: StrictBool(a.Draining), Protocol: ProtocolVersion,
 	}
 	if _, err := c.call(ctx, "announce", body, nil, c.callTimeout()); err != nil {
 		return fmt.Errorf("announce %s: %w", holder, err)

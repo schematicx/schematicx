@@ -53,7 +53,8 @@ schematicx runner stop [--dir <folder>]
 
 The first Ctrl-C (SIGINT) or SIGTERM drains the runner: it announces itself draining, so the engine gives it no new
 run, and the tickets waiting for a place stay waiting. The running agents finish, and the runner goes on taking the
-turns and actions of the runs that hold its places, until no run holds one. Then it exits 0.
+turns and actions of the runs that hold its places, until no run holds one and their folders are cleaned up. Then it
+exits 0. Stopped before the engine took its first announcement, it exits at once without taking a job.
 
 A second Ctrl-C during the drain stops the running agents at once, as a run's stop does: each agent's program and its
 children are killed with their process group, the turns' ends are sent to the engine, and the runner exits. Either

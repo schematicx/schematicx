@@ -8,8 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -135,13 +133,8 @@ func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions,
 	}
 	// GitHub's keys and the runner's own are left out before the scan, as from every agent.
 	agentEnv := agentcli.WithoutEnv(os.Environ(), append(slices.Clip(runner.GitHubKeyEnvs), work.HiddenEnvs...)...)
-	work.HiddenEnvs = append(work.HiddenEnvs, envsNaming(agentEnv, engine.Host)...)
-	// The runner calls the engine directly, so neither its calls nor the key go through a proxy.
-	direct := &http.Transport{
-		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
-	}
-	jobs := &runner.Client{BaseURL: engine.String(), Key: key, HTTP: &http.Client{Transport: direct}, Logger: logger}
+	work.HiddenEnvs = append(work.HiddenEnvs, hiddenFromAgents(agentEnv, key, engine)...)
+	jobs := runnerClient(engine.String(), key, logger)
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Holder: name, Places: opts.maxAgents, Logger: logger,
 		Relay: &runner.Relay{Engine: engine.String(), Logger: logger}, Drain: drain,
@@ -234,29 +227,58 @@ func engineURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// runnerDir is dir, else $SCHEMATICX_RUNNER_HOME, else ~/.schematicx-runner.
+// runnerDir is dir, else $SCHEMATICX_RUNNER_HOME, else ~/.schematicx-runner, made absolute, since git and the agents
+// each use it from a working directory of their own.
 func runnerDir(dir string) (string, error) {
-	if dir != "" {
-		return dir, nil
+	if dir == "" {
+		dir = os.Getenv(runnerHomeEnv)
 	}
-	if env := os.Getenv(runnerHomeEnv); env != "" {
-		return env, nil
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("find the runner's folder: give --dir or set %s: %w", runnerHomeEnv, err)
+		}
+		return filepath.Join(home, ".schematicx-runner"), nil
 	}
-	home, err := os.UserHomeDir()
+	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return "", fmt.Errorf("find the runner's folder: give --dir or set %s: %w", runnerHomeEnv, err)
+		return "", fmt.Errorf("find the runner's folder %s: %w", dir, err)
 	}
-	return filepath.Join(home, ".schematicx-runner"), nil
+	return abs, nil
 }
 
-// envsNaming are the names of environ's variables whose value names host, which no agent's program, git or hook gets.
-func envsNaming(environ []string, host string) []string {
+// hiddenFromAgents are the names of environ's variables whose value holds key or names engine's address, which no
+// agent's program, git or hook gets. The address is named by engine's host after "//", or, with a port, standing alone,
+// so that a path or a list holding the host's name as a word, such as HOME=/home/engine, is kept.
+func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
 	var names []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
-		if ok && strings.Contains(strings.ToLower(value), strings.ToLower(host)) {
+		if ok && (strings.Contains(value, key) || namesAddress(value, engine.Host, engine.Port() != "")) {
 			names = append(names, name)
 		}
 	}
 	return names
+}
+
+func namesAddress(value, host string, withPort bool) bool {
+	value, host = strings.ToLower(value), strings.ToLower(host)
+	for from := 0; ; {
+		i := strings.Index(value[from:], host)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(host)
+		standsAlone := start == 0 || !hostChar(value[start-1])
+		if end == len(value) || !hostChar(value[end]) {
+			if strings.HasSuffix(value[:start], "//") || withPort && standsAlone {
+				return true
+			}
+		}
+		from = start + 1
+	}
+}
+
+func hostChar(c byte) bool {
+	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '.' || c == '-' || c == '_'
 }

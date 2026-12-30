@@ -1,0 +1,85 @@
+package main
+
+import (
+	"net/url"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEnginesAddress(t *testing.T) {
+	tests := []struct {
+		name    string
+		engine  string
+		environ []string
+		want    []string
+	}{
+		{
+			name:    "the key under a second name",
+			engine:  "http://engine:8080",
+			environ: []string{"RUNNER_SECRET=the-runners-key", "SHELL=/bin/sh"},
+			want:    []string{"RUNNER_SECRET"},
+		},
+		{
+			name:   "an engine without a port next to paths holding its name",
+			engine: "http://engine",
+			environ: []string{
+				"HOME=/home/engine", "PATH=/opt/engine/bin:/usr/bin", "NO_PROXY=engine.local,127.0.0.1",
+				"ENGINE_URL=http://engine/api", "ENGINE_TOO=https://ENGINE",
+			},
+			want: []string{"ENGINE_URL", "ENGINE_TOO"},
+		},
+		{
+			name:    "an engine with a port, named bare or in a URL",
+			engine:  "http://10.0.0.5:8080",
+			environ: []string{"A=10.0.0.5:8080", "B=x,10.0.0.5:8080,y", "C=http://10.0.0.5:8080/", "D=110.0.0.5:80800"},
+			want:    []string{"A", "B", "C"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given the runner's key, the engine's address and an environment
+			engine, err := url.Parse(tt.engine)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// When choosing what to hide from the agents
+			got := hiddenFromAgents(tt.environ, "the-runners-key", engine)
+
+			// Then only the variables holding the key or naming the engine's address are hidden
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("hidden (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestRunnerDir_MakesARelativeFolderAbsolute(t *testing.T) {
+	tests := []struct {
+		name, dir, env string
+	}{
+		{name: "from --dir", dir: "worker"},
+		{name: "from the home variable", env: "worker"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a relative folder in the working directory
+			t.Chdir(t.TempDir())
+			t.Setenv(runnerHomeEnv, tt.env)
+			want, err := filepath.Abs("worker")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// When reading the runner's folder
+			got, err := runnerDir(tt.dir)
+
+			// Then it is the folder's absolute path
+			if err != nil || got != want {
+				t.Errorf("runnerDir = %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
