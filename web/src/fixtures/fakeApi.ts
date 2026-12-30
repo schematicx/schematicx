@@ -419,13 +419,16 @@ export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overvi
   return fakeServer(route, old ? "old" : "go", { scenes, pageStart });
 }
 
+/** The scene that keeps Go's sample on the building and floors when the old world is asked for. */
+export const GO_FLOORS_SCENE = "go-floors";
+
 /**
  * The world the building and floors answer for a fixtures page's query: `?world=old` asks for the old world, as the
  * compare does, but the `go-floors` scene keeps Go's sample, as the old world has no Full and a different Minimal.
  */
 export function overviewWorldOf(search: string): World {
   const query = new URLSearchParams(search);
-  const goFloors = (query.get("scene") ?? "").split(",").includes("go-floors");
+  const goFloors = (query.get("scene") ?? "").split(",").includes(GO_FLOORS_SCENE);
   return query.get("world") === "old" && !goFloors ? "old" : "go";
 }
 
