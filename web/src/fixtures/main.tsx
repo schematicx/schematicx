@@ -12,6 +12,7 @@ import { KEPT_DRAFTS } from "./sample";
 import { oldScenes } from "./oldWorld";
 import { AllowFixture, allowFixtureState } from "./allow";
 import { INLINED_AVATARS } from "./avatars";
+import { StateIndex } from "./stateIndex";
 
 pageTheme().start();
 
@@ -138,7 +139,13 @@ function show() {
   root.render(
     <StrictMode>
       <RecordShown>
-        {allow !== null ? <AllowFixture state={allow} /> : <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />}
+        {route.page === "states" ? (
+          <StateIndex />
+        ) : allow !== null ? (
+          <AllowFixture state={allow} />
+        ) : (
+          <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />
+        )}
       </RecordShown>
     </StrictMode>,
   );
@@ -147,8 +154,17 @@ function show() {
   if (route.page === "token" && state !== undefined && SIGN_IN_STATES.includes(state)) void signInThroughTheDom();
 }
 
-if (new URLSearchParams(window.location.search).get("static") === "1") {
+const query = new URLSearchParams(window.location.search);
+if (query.get("static") === "1") {
   document.documentElement.classList.add("static");
+}
+// Only on asking, outside #root: the compare and the axe check screenshot and scan the whole page, so it would show.
+if (query.get("index") === "1") {
+  const link = document.createElement("a");
+  link.className = "state-index-link";
+  link.href = "fixtures.html#states";
+  link.textContent = "All states";
+  document.body.append(link);
 }
 window.addEventListener("hashchange", show);
 show();

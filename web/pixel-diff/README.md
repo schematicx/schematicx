@@ -16,6 +16,10 @@ A target is a name in `targets`, a function of the page that returns its locator
 same shape, so one selector serves both. `clock` fixes the page's time, `exempt` names targets left out of the
 compare, and `route` and `expect` name the state's screen for people; the compare does not use them.
 
+The demo page lists every scene and every state of `states/app.mjs` at `fixtures.html#states`, each a link to its
+scene and route, with the clicks and typing a state needs beyond its route next to it; `fixtures.html?index=1` adds a
+link to the list in a corner, which the compare leaves off.
+
 ## The compare
 
 ```
