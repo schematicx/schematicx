@@ -192,13 +192,6 @@ func (f *Folders) WaitForClone(ctx context.Context, repo string) error {
 	return nil
 }
 
-// CloneBusy reports whether a git call, such as another work item's clean-up, holds repo's clone now. A repo with no
-// clone path has none.
-func (f *Folders) CloneBusy(repo string) bool {
-	clone, ok := f.ClonePath(repo)
-	return ok && worktree.CloneBusy(clone)
-}
-
 // Discard undoes what Prepare did for req: the worktree and the branch it made, unless prepared says they were there.
 func (f *Folders) Discard(ctx context.Context, req FolderRequest, prepared Prepared) {
 	log := f.runLog(req)

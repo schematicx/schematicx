@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,6 +202,86 @@ func TestStopRun_EndsARunWaitingForTheClonesLockBeforeItsAgentStarts(t *testing.
 	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed ||
 		d.Run.FailureReason != "It looks stuck" {
 		t.Errorf("run = %+v, want failed with %q", d.Run, "It looks stuck")
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+}
+
+func TestRetry_GivesTheAgentTheWholeTimeLimitAfterAShortWaitForTheClonesLock(t *testing.T) {
+	// Given G-1, whose failed first run made its branch, which is now only on origin, retried at a station with a time
+	// limit of 2s, a claude that takes 1s and records its call, and the clone's lock held by another work item's
+	// clean-up
+	f := newFixture(t, "")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 2 * time.Second
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	f.engine.WaitForCleanups()
+	branch := "schematicx/G-1-label-the-button"
+	gitIn(t, f.clone, "push", f.origin, branch)
+	gitIn(t, f.clone, "branch", "-D", branch)
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "sleep 1\necho call >> '"+calls+"'")
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	release := holdClone(t, f)
+
+	// When the engine runs the retry and the lock is released 1.5s after the run started, within its time limit
+	done := runOnceInBackground(t, f)
+	time.Sleep(1500 * time.Millisecond)
+	release()
+
+	// Then the agent ran and the run is done
+	assertRunDoneByAgent(t, f, done, calls)
+}
+
+func TestRunOnce_FailsAtTheTimeLimitWhenItsFetchHangsWhileAnotherGitCallWaitsForTheClone(t *testing.T) {
+	// Given a station with a time limit of 1s, a fetch that hangs until its context ends, and a claude that records
+	// its call
+	f := newFixture(t, "")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Second
+	fetching := make(chan struct{})
+	var once sync.Once
+	workOf(t, f.engine).Fetch = func(ctx context.Context, _, _ string, _ time.Duration, _ ...string) (string, error) {
+		once.Do(func() { close(fetching) })
+		<-ctx.Done()
+		return "", context.Cause(ctx)
+	}
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
+
+	// When the engine runs once and another work item's clean-up waits for the clone's lock during the run's fetch and
+	// holds it from then on
+	done := runOnceInBackground(t, f)
+	select {
+	case <-fetching:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not fetch within 5s")
+	}
+	go func() {
+		unlock, err := worktree.LockClone(t.Context(), f.clone)
+		if err != nil {
+			return
+		}
+		<-t.Context().Done()
+		unlock()
+	}()
+
+	// Then the run ends failed at its time limit and the agent never ran
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run is still running 10s later")
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunFailed ||
+		d.Run.FailureReason != "stopped at the time limit of 1s" {
+		t.Errorf("run = %+v, want failed at the time limit of 1s", d.Run)
 	}
 	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("claude calls file: %v, want claude never run", err)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/worktree"
 )
 
 // ActionKind names the Work method an action calls.
@@ -40,7 +41,6 @@ const (
 	ActionMeasureMerged       ActionKind = "measure_merged"
 	ActionSummarize           ActionKind = "summarize"
 	ActionWaitClone           ActionKind = "wait_clone"
-	ActionCloneBusy           ActionKind = "clone_busy"
 )
 
 // ActionRequest is one call of a Work method as plain data: Kind names the method, and the fields it takes are set.
@@ -48,6 +48,8 @@ type ActionRequest struct {
 	Kind ActionKind
 	// TimeLimit is how long the action may take, ending at its deadline; zero means no limit.
 	TimeLimit time.Duration
+	// NoCloneWait has the action fail at once with CloneBusy where it finds its clone held by another git call.
+	NoCloneWait bool
 
 	// Repo, Ref, RunID and SpawnRunID name the folder of the methods that take them so.
 	Repo       string
@@ -81,8 +83,11 @@ type ActionAnswer struct {
 	Failure string
 	// UnknownRun is a Failure that is a *factory.UnknownRunError: the gateway held no grant of the run.
 	UnknownRun bool
+	// CloneBusy is a Failure, or Prepared's, of an action under NoCloneWait that found its clone held by another git
+	// call.
+	CloneBusy bool
 
-	// Bool is Exists', HasChanges', OnBranchWithPrefix's, MergedSpawnLeft's and CloneBusy's answer.
+	// Bool is Exists', HasChanges', OnBranchWithPrefix's, and MergedSpawnLeft's answer.
 	Bool bool
 	// Text is Head's, DiffStat's, FindBranch's and Summarize's answer, and Bytes Diff's.
 	Text  string
@@ -100,6 +105,9 @@ type ActionAnswer struct {
 func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 	var a ActionAnswer
 	var err error
+	if req.NoCloneWait {
+		ctx = worktree.WithoutCloneWait(ctx)
+	}
 	switch req.Kind {
 	case ActionPrepareTmp:
 		err = w.PrepareTmp(req.RunID)
@@ -153,8 +161,6 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 		a.Text, err = w.Summarize(ctx, req.Summary)
 	case ActionWaitClone:
 		err = w.WaitForClone(ctx, req.Repo)
-	case ActionCloneBusy:
-		a.Bool = w.CloneBusy(req.Repo)
 	default:
 		err = fmt.Errorf("unknown action kind %q", req.Kind)
 	}
@@ -162,5 +168,6 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 		a.Failure = err.Error()
 		a.UnknownRun = errors.As(err, new(*factory.UnknownRunError))
 	}
+	a.CloneBusy = errors.Is(err, worktree.ErrCloneBusy) || a.Prepared.Failure != nil && a.Prepared.Failure.CloneBusy
 	return a
 }

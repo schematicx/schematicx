@@ -1917,25 +1917,21 @@ func (r *Engine) afterCloneWait(stopCtx context.Context, runID int64, w factory.
 	return moved, cancel, r.giveGrant(moved, *grant)
 }
 
-// outsideCloneWaits runs step under *runCtx, the context of run runID, and again for as long as it is stopped at the
-// time limit while another git call holds w's clone: that try spent its time waiting for the clone, so the run waits
-// for the clone outside its time limit, as afterCloneWait does, and tries again with the time it had when the try
-// began. *runCtx is the context of the last try, whose cancel is added to cancels. Its error is a failed grant.
+// outsideCloneWaits runs step under *runCtx, the context of run runID, and again for as long as a try of it finds w's
+// clone held by another git call: the clone's lock is tried, never waited for, inside the try, so the run waits for the
+// clone outside its time limit, as afterCloneWait does, and tries again with the time it had left when it found the
+// clone held. *runCtx is the context of the last try, whose cancel is added to cancels. Its error is a failed grant.
 func (r *Engine) outsideCloneWaits(stopCtx context.Context, runCtx *context.Context, cancels *[]context.CancelFunc,
 	runID int64, w factory.WorkItem, grant *factory.RunGrant, step func(ctx context.Context),
 ) error {
 	for {
-		deadline := deadlineOf(*runCtx)
-		left := time.Until(deadline)
-		step(*runCtx)
-		if !errors.Is(context.Cause(*runCtx), errTimeLimit) {
+		try := &cloneTry{}
+		step(context.WithValue(*runCtx, cloneTryKey{}, try))
+		left := time.Until(deadlineOf(*runCtx))
+		if !try.busy || left <= 0 || (*runCtx).Err() != nil {
 			return nil
 		}
-		if !r.cloneBusy(stopCtx, runID, w) {
-			r.setRunDeadline(runID, deadline)
-			return nil
-		}
-		r.Logger.Info("the run's time limit ended while another git call held the clone; it tries again",
+		r.Logger.Info("another git call held the clone; the run waits for it outside its time limit and tries again",
 			"run", runID, "work_item", w.Ref())
 		ctx, cancel, err := r.afterCloneWait(stopCtx, runID, w, left, grant)
 		*cancels = append(*cancels, cancel)
@@ -1946,16 +1942,20 @@ func (r *Engine) outsideCloneWaits(stopCtx context.Context, runCtx *context.Cont
 	}
 }
 
-// cloneBusy reports whether another git call holds w's clone now, asked as an action of run runID, whose spent time
-// limit it leaves out. A failed ask reports false.
-func (r *Engine) cloneBusy(stopCtx context.Context, runID int64, w factory.WorkItem) bool {
-	r.setRunDeadline(runID, time.Time{})
-	answer, err := r.act(stopCtx, w.Ref(), runID, runner.ActionRequest{Kind: runner.ActionCloneBusy, Repo: w.Repo})
-	if busyErr := failed(answer, err); busyErr != nil {
-		r.Logger.Warn("ask whether another git call holds the clone", "run", runID, "err", busyErr)
-		return false
+type cloneTryKey struct{}
+
+// cloneTry is one try of an outsideCloneWaits step: busy is set when one of its actions found the clone held.
+type cloneTry struct{ busy bool }
+
+// withCloneTry is req asked under ctx: inside an outsideCloneWaits step, it fails at once where it finds the clone held,
+// and answer records that on the try.
+func withCloneTry(ctx context.Context, req runner.ActionRequest) (runner.ActionRequest, func(runner.ActionAnswer)) {
+	try, ok := ctx.Value(cloneTryKey{}).(*cloneTry)
+	if !ok {
+		return req, func(runner.ActionAnswer) {}
 	}
-	return answer.Bool
+	req.NoCloneWait = true
+	return req, func(answer runner.ActionAnswer) { try.busy = try.busy || answer.CloneBusy }
 }
 
 // deadlineOf is the deadline of ctx, which has one.
@@ -1966,14 +1966,18 @@ func deadlineOf(ctx context.Context) time.Time {
 
 // prepare has the runner holding req's folder check req's branch out there, as an action of req's run.
 func (r *Engine) prepare(ctx context.Context, req runner.FolderRequest) (runner.Prepared, error) {
-	answer, err := r.act(ctx, req.Ref, req.RunID, runner.ActionRequest{Kind: runner.ActionPrepare, Folder: req})
+	action, answered := withCloneTry(ctx, runner.ActionRequest{Kind: runner.ActionPrepare, Folder: req})
+	answer, err := r.act(ctx, req.Ref, req.RunID, action)
+	answered(answer)
 	return answer.Prepared, failed(answer, err)
 }
 
 // findBranch is the branch of the work item ref in repo's clone, or "" when it has none, asked as an action of run
 // runID.
 func (r *Engine) findBranch(ctx context.Context, runID int64, repo, ref string) (string, error) {
-	answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionFindBranch, Repo: repo, Ref: ref})
+	action, answered := withCloneTry(ctx, runner.ActionRequest{Kind: runner.ActionFindBranch, Repo: repo, Ref: ref})
+	answer, err := r.act(ctx, ref, runID, action)
+	answered(answer)
 	return answer.Text, failed(answer, err)
 }
 
