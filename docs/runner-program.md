@@ -11,6 +11,8 @@ SCHEMATICX_RUNNER_KEY=<key> schematicx runner start --engine http://<engine-host
 ```
 
 - `--engine` is the engine's address. Without it the command exits 1 naming `--engine`.
+  It must reach the engine directly, or through a proxy that passes `Host` on: git requests go to it as requests
+  to `localhost`.
 - `SCHEMATICX_RUNNER_KEY` holds the key the engine was started with. Without it the command exits 1 naming the
   variable.
 - `--dir` is the runner's folder, `$SCHEMATICX_RUNNER_HOME` when not given, then `~/.schematicx-runner`. It holds the

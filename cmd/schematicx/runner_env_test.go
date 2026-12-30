@@ -42,6 +42,15 @@ func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEngi
 			environ: []string{"ENGINE_URL=https://user:pw@engine.example", "HOME=/srv/engine.example"},
 			want:    []string{"ENGINE_URL"},
 		},
+		{
+			name:   "an engine without a port next to Git identities at its domain",
+			engine: "https://example.org",
+			environ: []string{
+				"GIT_AUTHOR_EMAIL=bot@example.org", "GIT_COMMITTER_EMAIL=bot@example.org",
+				"MAILTO=a@x.net,bot@example.org", "REMOTE=https://bot:pw@example.org/repo",
+			},
+			want: []string{"REMOTE"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -260,8 +260,8 @@ func runnerDir(dir string) (string, error) {
 }
 
 // hiddenFromAgents are the names of environ's variables whose value holds key or names engine's address, which no
-// agent's program, git or hook gets. The address is named by engine's host after "//" or a URL's "@", or, with a port,
-// standing alone, so that a path or a list holding the host's name as a word, such as HOME=/srv/engine, is kept.
+// agent's program, git or hook gets. The address is named by engine's host after "//" or a URL's userinfo, or, with a
+// port, standing alone, so that a path or a list holding the host's name as a word, such as HOME=/srv/engine, is kept.
 func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
 	var names []string
 	for _, kv := range environ {
@@ -283,13 +283,23 @@ func namesAddress(value, host string, withPort bool) bool {
 		start, end := from+i, from+i+len(host)
 		standsAlone := start == 0 || !hostChar(value[start-1])
 		if end == len(value) || !hostChar(value[end]) {
-			afterURLStart := strings.HasSuffix(value[:start], "//") || strings.HasSuffix(value[:start], "@")
+			afterURLStart := strings.HasSuffix(value[:start], "//") || afterUserinfo(value[:start])
 			if afterURLStart || withPort && standsAlone {
 				return true
 			}
 		}
 		from = start + 1
 	}
+}
+
+// afterUserinfo is whether before ends in a URL's "//user:pw@", so that a bare e-mail address at the host is kept.
+func afterUserinfo(before string) bool {
+	userinfo, ok := strings.CutSuffix(before, "@")
+	if !ok {
+		return false
+	}
+	i := strings.LastIndex(userinfo, "//")
+	return i >= 0 && !strings.ContainsAny(userinfo[i+2:], "/?#@ ,;")
 }
 
 func hostChar(c byte) bool {
