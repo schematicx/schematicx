@@ -211,6 +211,9 @@ func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.
 		next := time.NewTimer(every)
 		_, ok, turnStop, err := l.Jobs.ExtendJob(ctx, l.holder(), jobID)
 		switch {
+		case err != nil && ctx.Err() != nil:
+			next.Stop()
+			return
 		case err != nil:
 			log.Error("extend the job's lease", "err", err)
 		case !ok:

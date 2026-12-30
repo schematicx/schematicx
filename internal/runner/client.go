@@ -1,0 +1,210 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
+)
+
+// DefaultRetryWait is the first wait of Client before it sends a call again after a transient failure, when its
+// RetryWait is zero; each wait after it is twice as long, up to maxRetryWait.
+const DefaultRetryWait = 100 * time.Millisecond
+
+// DefaultCallTimeout is how long one try of a call of Client may take when its CallTimeout is zero: longer than the
+// engine holds a take or an extension.
+const DefaultCallTimeout = time.Minute
+
+const maxRetryWait = 5 * time.Second
+
+// maxAnswer bounds the answer Client reads; an action's request may carry a design file.
+const maxAnswer = 64 << 20
+
+// Client is Jobs over the runner protocol's HTTP endpoints at BaseURL, each call carrying Key and ProtocolVersion.
+// A call that fails on the way, by a dropped connection, a timeout or a 5xx answer, is sent again with growing waits
+// until it is answered or its ctx ends, so a report is sent with the same number until the engine confirms it. A 409
+// answer is an error errors.Is reports as factory.ErrJobRefused; any other refusal is an error at once.
+type Client struct {
+	// BaseURL is the engine's server, as http://host:port, without the protocol's path.
+	BaseURL string
+	Key     string
+	// HTTP sends the calls; nil means http.DefaultClient.
+	HTTP *http.Client
+	// RetryWait is the first wait before a failed call is sent again; zero means DefaultRetryWait.
+	RetryWait time.Duration
+	// CallTimeout is how long one try of a call may take; zero means DefaultCallTimeout.
+	CallTimeout time.Duration
+}
+
+// Announce sends holder's announcement.
+func (c *Client) Announce(ctx context.Context, holder string, a Announcement) error {
+	body := AnnounceBody{Holder: holder, Places: a.Places, Unavailable: a.Unavailable, Protocol: ProtocolVersion}
+	if _, err := c.call(ctx, "announce", body, nil); err != nil {
+		return fmt.Errorf("announce %s: %w", holder, err)
+	}
+	return nil
+}
+
+// TakeJob asks for a job for holder again each time the engine answers that none came, until one comes or ctx ends.
+func (c *Client) TakeJob(ctx context.Context, holder string) (int64, TurnRequest, bool, error) {
+	var taken TakenJob
+	ok, err := c.take(ctx, "jobs/take", holder, &taken)
+	if err != nil {
+		return 0, TurnRequest{}, false, fmt.Errorf("take a job for %s: %w", holder, err)
+	}
+	return taken.Job, taken.Request, ok, nil
+}
+
+// ExtendJob extends holder's lease on job jobID.
+func (c *Client) ExtendJob(ctx context.Context, holder string, jobID int64) (time.Time, bool, *TurnStop, error) {
+	var e Extension
+	if _, err := c.call(ctx, jobPath(jobID, "extend"), HolderBody{Holder: holder}, &e); err != nil {
+		return time.Time{}, false, nil, fmt.Errorf("extend job %d: %w", jobID, err)
+	}
+	return e.Until, e.Extended, e.Stop, nil
+}
+
+// ReportJob sends report number of job jobID.
+func (c *Client) ReportJob(ctx context.Context, holder string, jobID, number int64, outputs []Output, session string,
+	end *TurnEnd,
+) (bool, int64, *TurnStop, error) {
+	body := ReportBody{Holder: holder, Number: number, Outputs: outputs, Session: session, End: end}
+	var r ReportReceipt
+	if _, err := c.call(ctx, jobPath(jobID, "reports"), body, &r); err != nil {
+		return false, 0, nil, fmt.Errorf("report %d of job %d: %w", number, jobID, err)
+	}
+	return r.Stored, r.Expected, r.Stop, nil
+}
+
+// TakeAction asks for an action for holder again each time the engine answers that none came, until one comes or ctx
+// ends.
+func (c *Client) TakeAction(ctx context.Context, holder string) (int64, ActionRequest, bool, error) {
+	var taken TakenAction
+	ok, err := c.take(ctx, "actions/take", holder, &taken)
+	if err != nil {
+		return 0, ActionRequest{}, false, fmt.Errorf("take an action for %s: %w", holder, err)
+	}
+	return taken.Job, taken.Request, ok, nil
+}
+
+// AnswerAction sends the answer of action jobID.
+func (c *Client) AnswerAction(ctx context.Context, holder string, jobID int64, answer ActionAnswer) error {
+	path := "actions/" + strconv.FormatInt(jobID, 10) + "/answer"
+	if _, err := c.call(ctx, path, AnswerBody{Holder: holder, Answer: answer}, nil); err != nil {
+		return fmt.Errorf("answer action %d: %w", jobID, err)
+	}
+	return nil
+}
+
+// take posts a take for holder to path again each time it answers 204, until it answers 200, decoded into taken, or
+// ctx ends, which is no error.
+func (c *Client) take(ctx context.Context, path, holder string, taken any) (bool, error) {
+	for ctx.Err() == nil {
+		status, err := c.call(ctx, path, HolderBody{Holder: holder}, taken)
+		if err != nil && ctx.Err() == nil {
+			return false, err
+		}
+		if status == http.StatusOK {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func jobPath(jobID int64, action string) string {
+	return "jobs/" + strconv.FormatInt(jobID, 10) + "/" + action
+}
+
+// call posts body to path under the protocol's path, sending it again after each transient failure until it is
+// answered or ctx ends, and decodes a 200 answer into answer unless that is nil. It answers the status.
+func (c *Client) call(ctx context.Context, path string, body, answer any) (int, error) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return 0, fmt.Errorf("encode %s: %w", path, err)
+	}
+	wait := c.RetryWait
+	if wait <= 0 {
+		wait = DefaultRetryWait
+	}
+	for {
+		status, data, err := c.try(ctx, path, payload)
+		if ctx.Err() != nil {
+			return 0, fmt.Errorf("%s: %w", path, ctx.Err())
+		}
+		if err == nil {
+			switch {
+			case status == http.StatusOK:
+				if answer == nil {
+					return status, nil
+				}
+				if err := json.Unmarshal(data, answer); err != nil {
+					return 0, fmt.Errorf("read the answer to %s: %w", path, err)
+				}
+				return status, nil
+			case status >= 200 && status < 300:
+				return status, nil
+			case status == http.StatusConflict:
+				return status, fmt.Errorf("%w: %s", factory.ErrJobRefused, refusalText(data))
+			case status < 500:
+				return status, fmt.Errorf("%s answered %d: %s", path, status, refusalText(data))
+			}
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return 0, fmt.Errorf("%s: %w", path, ctx.Err())
+		case <-t.C:
+		}
+		wait = min(2*wait, maxRetryWait)
+	}
+}
+
+// try sends one try of a call, within CallTimeout, and answers its status and body; its error is a failure on the way.
+func (c *Client) try(ctx context.Context, path string, payload []byte) (int, []byte, error) {
+	timeout := c.CallTimeout
+	if timeout <= 0 {
+		timeout = DefaultCallTimeout
+	}
+	tryCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(tryCtx, http.MethodPost, c.BaseURL+ProtocolPath+path,
+		bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
+	req.Header.Set("Content-Type", "application/json")
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, data, nil
+}
+
+// refusalText is the error a refusal's body names, or the body itself when it names none.
+func refusalText(data []byte) string {
+	var e ProtocolError
+	if err := json.Unmarshal(data, &e); err == nil && e.Error != "" {
+		return e.Error
+	}
+	return string(bytes.TrimSpace(data))
+}
+
+var _ Jobs = (*Client)(nil)
