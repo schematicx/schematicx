@@ -1264,7 +1264,7 @@ func (l *losableListener) lose() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lost = true
-	_ = l.Listener.Close()
+	_ = l.Close()
 	for c := range l.conns {
 		_ = c.Close()
 	}
