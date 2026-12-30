@@ -2,12 +2,14 @@ package definition_test
 
 import (
 	"bytes"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/definition"
 )
@@ -164,6 +166,48 @@ func TestFingerprint_ChangesWhenAFileIsAdded(t *testing.T) {
 	// Then the fingerprint differs
 	if before == after {
 		t.Error("fingerprint unchanged after adding a file")
+	}
+}
+
+func TestFingerprint_ChangesWhenTheLinkPointsToAnotherFolderWithTheSameFiles(t *testing.T) {
+	// Given a link to one of two copies of the minimal example whose files have the same sizes and times
+	first, _ := minimalCopy(t)
+	second, _ := minimalCopy(t)
+	when := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for _, dir := range []string{first, second} {
+		if err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Chtimes(path, when, when)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "definition")
+	if err := os.Symlink(first, link); err != nil {
+		t.Fatal(err)
+	}
+	before, err := definition.Fingerprint(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When the link is made to point to the other copy
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(second, link); err != nil {
+		t.Fatal(err)
+	}
+	after, err := definition.Fingerprint(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the fingerprint differs
+	if before == after {
+		t.Error("fingerprint unchanged after the link points to another folder")
 	}
 }
 

@@ -149,13 +149,14 @@ func (h *Holder) read() (factory.Definition, error) {
 
 // Fingerprint sums the path, size and modification time of every file under dir except .git, which Read never reads,
 // so it changes when a file is added, removed or written. A dir that is a symbolic link is resolved on every call, so
-// the folder it points to now is the one walked.
+// the folder it points to now is the one walked, and that folder's path is summed too.
 func Fingerprint(dir string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", fmt.Errorf("fingerprint definition %s: %w", dir, err)
 	}
 	sum := sha256.New()
+	fmt.Fprintf(sum, "%s\x00\n", resolved)
 	err = filepath.WalkDir(resolved, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
