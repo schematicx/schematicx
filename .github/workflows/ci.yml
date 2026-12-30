@@ -1,5 +1,6 @@
 # Runs make check's three targets, the same ones people and the factory run, as parallel jobs on every PR and push to
 # main; the `check` job gathers them, since the rules for main require a status named check. Also runs govulncheck.
+# release.yml calls it on a version tag; there the event is the tag's push, so the PR-only steps skip.
 # On PRs, dependency-review also fails a PR that adds a vulnerable or disallowed-licence dependency.
 # The Go tools are set up only once go.mod exists; until then the check has no Go steps.
 name: CI
@@ -8,6 +9,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
