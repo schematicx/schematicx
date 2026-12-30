@@ -85,9 +85,9 @@ and carries out each with `Work.Do`.
   (`engine.DefaultActionLimit`), and an hour (`engine.DefaultTimeLimit`, a run's own default) for a push, a merge of a
   spawn and preparing a worktree, which run the repo's hooks or a clone. It is less when the caller's context ends
   sooner, or the time limit of the action's run while its agent runs, also for an action an agent's tool asks for.
-  What the engine asks once the agent has ended, such as the run's clean-ups, gets its own limit. The deadline is kept
-  to the millisecond, as the store keeps it. The request carries the time left, and the runner stops the action's
-  git at that deadline. An answer after it, or from a runner that did not take the action, is refused with
+  What the engine asks once the agent has ended, such as the run's clean-ups, gets its own limit, and the run's tools
+  refuse a call from then on, so a late one starts nothing under that limit. The deadline is kept to the millisecond,
+  as the store keeps it. The request carries the time left, and the runner stops the action's git at that deadline. An answer after it, or from a runner that did not take the action, is refused with
   `factory.ErrJobRefused` and stores nothing.
 - **Unknown outcome.** An action not answered in time is ended. One that only reads is asked once more; one that
   changes something fails with `engine.ErrOutcomeUnknown`, as it may or may not have been carried out. A merge of a

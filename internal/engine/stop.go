@@ -31,6 +31,8 @@ type runStop struct {
 	failedWith string
 	endErr     error
 	stopping   bool
+	// agentDone marks a run whose agent has ended while its end is not stored yet: a late tool call is refused.
+	agentDone bool
 	// agentExited marks a run kept stoppable only so its end can still be stored: its agent's turn is over.
 	agentExited bool
 	// reason and history are the stop's, once stopping.
@@ -109,13 +111,23 @@ func (r *Engine) runDeadline(runID int64) (time.Time, bool) {
 }
 
 // agentEnded drops the time limit of run runID, whose agent has ended: what the engine asks for the run after that,
-// such as its clean-ups, gets an action's own limit and is not cut short by the run's.
+// such as its clean-ups, gets an action's own limit and is not cut short by the run's. The run's tools refuse calls
+// from then on, so a late one starts nothing under that longer limit.
 func (r *Engine) agentEnded(runID int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s, ok := r.stops[runID]; ok {
 		s.deadline = time.Time{}
+		s.agentDone = true
 	}
+}
+
+// agentHasEnded reports whether the agent of run runID, still being ended in this engine, has ended.
+func (r *Engine) agentHasEnded(runID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stops[runID]
+	return ok && (s.agentDone || s.agentExited)
 }
 
 // forgetStop tells a StopRun waiting on run runID that it has ended: stored failed with failedWith unless that is "",
