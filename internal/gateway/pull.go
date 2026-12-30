@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -23,11 +24,15 @@ type JobTaker interface {
 // answerTimeout bounds the handing in of an answer once Pull's ctx has ended.
 const answerTimeout = 10 * time.Second
 
+// jobTimeLimit bounds the carrying out of a job whose caller waits without a limit, so that a GitHub or origin that
+// stops answering cannot hold a repo's lock, the run's end or Pull's return for good.
+const jobTimeLimit = 10 * time.Minute
+
 // Pull takes jobs from taker one after another until ctx ends, carrying out each in its own goroutine for the caller
-// whose key it carries, and hands in what it answered. A job id it has started is not carried out again, also when a
-// take gives it again: its kept answer is sent instead, until the board has stored one, after which no take gives the
-// job. A job started runs to its end after ctx ends, and Pull returns once every answer is handed in. Its error is a
-// take taker refused.
+// whose key it carries, within the time its caller still waits, and hands in what it answered. A job id it has started
+// is not carried out again, also when a take gives it again: its kept answer is sent instead, until the board has
+// stored one, after which no take gives the job. A job started runs to its end after ctx ends, and Pull returns once
+// every answer is handed in. Its error is a take taker refused.
 func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 	started := &startedJobs{byID: map[int64]*startedJob{}}
 	var wg sync.WaitGroup
@@ -40,28 +45,61 @@ func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 		if !ok {
 			return nil
 		}
-		wg.Go(func() { s.carryOut(ctx, taker, started, job) })
+		sj, isNew := started.start(job.ID)
+		wg.Go(func() { s.carryOut(ctx, taker, started, job, sj, isNew) })
 	}
 	return nil
 }
 
-func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJobs, job gatewayjobs.Job) {
-	sj, isNew := started.start(job.ID)
+func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJobs, job gatewayjobs.Job,
+	sj *startedJob, isNew bool,
+) {
 	if isNew {
-		sj.answer = s.serveJob(context.WithoutCancel(ctx), job)
+		limit := jobTimeLimit
+		if job.TimeoutMS > 0 {
+			limit = min(limit, time.Duration(job.TimeoutMS)*time.Millisecond)
+		}
+		jobCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		sj.answer = s.serveJob(jobCtx, job)
+		cancel()
 		close(sj.done)
 	} else {
 		<-sj.done
 	}
-	answerCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
-	defer cancel()
-	if _, err := taker.Answer(answerCtx, job.ID, sj.answer); err != nil {
+	err := handIn(ctx, taker, job.ID, sj.answer)
+	if errors.Is(err, gatewayjobs.ErrCallRefused) {
+		s.logger.Error("the engine refused a gateway job's answer; handing in that its outcome is unknown", "job",
+			job.ID, "method", job.Method, "path", job.Path, "err", err)
+		err = handIn(ctx, taker, job.ID, s.outcomeUnknown(job))
+	}
+	if err != nil {
 		s.logger.Error("hand in a gateway job's answer", "job", job.ID, "method", job.Method, "path", job.Path,
 			"err", err)
 		return
 	}
 	// The board gives no job again once it holds an answer to it.
 	started.forget(job.ID)
+}
+
+// handIn hands in answer as the answer of job id, trying again while ctx lasts and for answerTimeout once it has
+// ended, so that a board slow to take it still frees the job.
+func handIn(ctx context.Context, taker JobTaker, id int64, answer gatewayjobs.Answer) error {
+	_, err := taker.Answer(ctx, id, answer)
+	if err == nil || ctx.Err() == nil || errors.Is(err, gatewayjobs.ErrCallRefused) {
+		return err
+	}
+	late, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
+	defer cancel()
+	_, err = taker.Answer(late, id, answer)
+	return err
+}
+
+// outcomeUnknown is the answer to job when the engine refused the one the gateway made: the job was carried out, but
+// what came of it cannot reach the engine.
+func (s *Server) outcomeUnknown(job gatewayjobs.Job) gatewayjobs.Answer {
+	w := &heldResponse{header: http.Header{}}
+	s.writeError(w, errorWire{Kind: kindOutcomeUnknown, Method: job.Method, Path: job.Path})
+	return w.answer()
 }
 
 // serveJob carries out job for the caller whose key it carries, as the listener would for a caller of its own, and

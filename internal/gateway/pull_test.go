@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,18 +38,21 @@ func takerAt(server *httptest.Server, url string) *gatewayjobs.Taker {
 	return &gatewayjobs.Taker{BaseURL: url, Key: jobsKey, HTTP: server.Client(), RetryWait: time.Millisecond}
 }
 
-// pull runs gw.Pull with taker until the test ends.
-func pull(t *testing.T, gw *gateway.Server, taker gateway.JobTaker) {
+// pull runs gw.Pull with taker until the test ends, or until the stop it gives is called, which waits for Pull to
+// return.
+func pull(t *testing.T, gw *gateway.Server, taker gateway.JobTaker) (stop func()) {
 	t.Helper()
-	ctx, stop := context.WithCancel(context.WithoutCancel(t.Context()))
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	pulled := make(chan error, 1)
 	go func() { pulled <- gw.Pull(ctx, taker) }()
-	t.Cleanup(func() {
-		stop()
+	stop = sync.OnceFunc(func() {
+		cancel()
 		if err := <-pulled; err != nil {
 			t.Errorf("Pull = %v", err)
 		}
 	})
+	t.Cleanup(stop)
+	return stop
 }
 
 func newPullServer(t *testing.T, gh *httptest.Server) *gateway.Server {
@@ -159,10 +164,12 @@ func TestPull_CarriesOutAWriteOnceWhenItsTakesAnswerIsLost(t *testing.T) {
 	}
 }
 
-// twice gives each job its taker gives two times over.
+// twice gives each job its taker gives two times over, and closes gaveAgain once Pull asks for a take after the second.
 type twice struct {
 	*gatewayjobs.Taker
-	again *gatewayjobs.Job
+	again     *gatewayjobs.Job
+	gaveAgain chan struct{}
+	given     bool
 }
 
 func (tw *twice) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
@@ -171,26 +178,105 @@ func (tw *twice) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 		tw.again = nil
 		return j, true, nil
 	}
+	if tw.given && tw.gaveAgain != nil {
+		close(tw.gaveAgain)
+		tw.gaveAgain = nil
+	}
 	j, ok, err := tw.Taker.Take(ctx)
 	if ok {
 		tw.again = &j
+		tw.given = true
 	}
 	return j, ok, err
 }
 
 func TestPull_CarriesOutAJobGivenAgainOnce(t *testing.T) {
-	// Given a gateway pulling jobs from a taker that gives each job two times
-	standin, posted := comments(t, nil, nil)
+	// Given a gateway pulling jobs from a taker that gives each job two times, in front of a GitHub that holds a comment
+	// on issue 5 until both are given
+	hold := make(chan struct{})
+	standin, posted := comments(t, nil, hold)
 	gw := newPullServer(t, standin)
 	client, served, _ := jobBoard(t, gw)
-	pull(t, gw, &twice{Taker: takerAt(served, served.URL)})
+	tw := &twice{Taker: takerAt(served, served.URL), gaveAgain: make(chan struct{})}
+	gaveAgain := tw.gaveAgain
+	stop := pull(t, gw, tw)
+	go func() {
+		<-gaveAgain
+		close(hold)
+	}()
 
-	// When the engine comments on issue 6
-	err := client.CreateComment(t.Context(), "acme/widgets", 6, "once")
+	// When the engine comments on issue 5, and the gateway has stopped and every job it started has ended
+	err := client.CreateComment(t.Context(), "acme/widgets", 5, "once")
+	stop()
 
 	// Then the comment is posted once and the engine gets its answer
 	if err != nil || posted.Load() != 1 {
 		t.Errorf("CreateComment = %v after %d posts, want nil after 1", err, posted.Load())
+	}
+}
+
+// refusingFirstAnswer refuses the first answer Pull hands in, as the engine does one over its size limit.
+type refusingFirstAnswer struct {
+	*gatewayjobs.Taker
+	refused atomic.Bool
+}
+
+func (r *refusingFirstAnswer) Answer(ctx context.Context, id int64, a gatewayjobs.Answer) (bool, error) {
+	if r.refused.CompareAndSwap(false, true) {
+		return false, fmt.Errorf("%w: answered 413", gatewayjobs.ErrCallRefused)
+	}
+	return r.Taker.Answer(ctx, id, a)
+}
+
+func TestPull_AnswersAJobWhoseAnswerTheEngineRefusedAsAnUnknownOutcome(t *testing.T) {
+	// Given a gateway pulling jobs from a taker whose engine refuses the first answer
+	standin, _ := comments(t, nil, nil)
+	gw := newPullServer(t, standin)
+	client, served, _ := jobBoard(t, gw)
+	pull(t, gw, &refusingFirstAnswer{Taker: takerAt(served, served.URL)})
+
+	// When the engine comments on issue 6, waiting without a limit
+	done := make(chan error, 1)
+	go func() { done <- client.CreateComment(context.WithoutCancel(t.Context()), "acme/widgets", 6, "big") }()
+
+	// Then it is answered that the comment's outcome is unknown
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the comment was never answered")
+	}
+	var unknown *gateway.OutcomeUnknownError
+	if !errors.As(err, &unknown) {
+		t.Errorf("CreateComment = %v, want *gateway.OutcomeUnknownError", err)
+	}
+}
+
+func TestPull_EndsAJobAtGitHubOnceItsCallerStopsWaiting(t *testing.T) {
+	// Given a gateway pulling jobs in front of a GitHub that never answers, telling when a request's context ends
+	cancelled := make(chan struct{})
+	var once sync.Once
+	standin := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The server notices a client gone only once the request's body is read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+		once.Do(func() { close(cancelled) })
+	}))
+	t.Cleanup(standin.Close)
+	gw := newPullServer(t, standin)
+	client, served, _ := jobBoard(t, gw)
+	pull(t, gw, takerAt(served, served.URL))
+
+	// When the engine comments on issue 6 under a context that ends after 200ms
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_ = client.CreateComment(ctx, "acme/widgets", 6, "slow")
+
+	// Then GitHub's request is ended too
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Error("GitHub's request was still open 5s after its caller stopped waiting")
 	}
 }
 

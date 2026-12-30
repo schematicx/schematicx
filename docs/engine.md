@@ -262,7 +262,12 @@ call GitHub's API with it. The board of gateway jobs
 (`internal/gatewayjobs`) orders each run's jobs: its grant, renewals and end go out one at a time in the order asked, a
 job in its name only once the grants and renewals before it are answered, and its end only once its jobs taken before
 it are answered; once its end is on the board, a job in its name is refused there as not granted. Jobs of different
-runs, and the engine's own, never wait for each other. The engine grants a run when it starts, before its first turn, naming the work
+runs, and the engine's own, never wait for each other. The gateway carries a job out within the time its caller still
+waits, and within 10 minutes when it waits without a limit, so a GitHub or origin that stops answering holds no run's
+end; it hands the answer in until the board takes it, and when the board refuses an answer, it hands in that the job's
+outcome is unknown instead. A taken job whose caller gave up leaves the board once the gateway asks for it again, as
+it then never read the take's answer. A grant whose answer did not come is ended again on each pass, as a failed end
+is. The engine grants a run when it starts, before its first turn, naming the work
 item's repo, branch and PR, the station's tools, its `posts_as` identity and the end of its time limit, and ends the
 grant on every way out of the run, also when it waits for a person; a run that resumes is granted again. A fetch or
 push without a key, with a wrong one, after the run's grant ended or its time limit passed, or of another repo than the

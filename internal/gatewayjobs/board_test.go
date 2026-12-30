@@ -23,18 +23,13 @@ import (
 
 const key = "the-key"
 
-// served is a board served by its handler, holding takes for holdFor, with every request to it passed to seen first.
-func served(t *testing.T, holdFor time.Duration, seen func(*http.Request)) (*gatewayjobs.Board, *httptest.Server) {
+// served is a board served by its handler, holding takes for holdFor.
+func served(t *testing.T, holdFor time.Duration) (*gatewayjobs.Board, *httptest.Server) {
 	t.Helper()
 	board := gatewayjobs.NewBoard()
 	h := gatewayjobs.NewHandler(board, key, slog.New(slog.DiscardHandler))
 	h.HoldFor = holdFor
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if seen != nil {
-			seen(r)
-		}
-		h.ServeHTTP(w, r)
-	}))
+	server := httptest.NewServer(h)
 	t.Cleanup(func() {
 		board.Close()
 		server.Close()
@@ -75,36 +70,51 @@ func send(ctx context.Context, board *gatewayjobs.Board, method, path, body stri
 }
 
 func TestHandler_AnswersAHeldTakeWithAJobAddedWhileItWaits(t *testing.T) {
-	// Given a take held open for up to 10 s on an empty board
-	arrived := make(chan struct{}, 1)
-	board, server := served(t, 10*time.Second, func(r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/take") {
-			arrived <- struct{}{}
-		}
-	})
-	type taken struct {
-		job gatewayjobs.Job
-		at  time.Time
+	// Given one take held open for up to 10 s, waiting on an empty board
+	board, server := served(t, 10*time.Second)
+	foundNone := gatewayjobs.FoundNone(board)
+	type answered struct {
+		status int
+		job    gatewayjobs.Job
+		err    error
 	}
-	got := make(chan taken, 1)
+	got := make(chan answered, 1)
 	go func() {
-		j, _, _ := takerOf(server, server.URL).Take(t.Context())
-		got <- taken{job: j, at: time.Now()}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+gatewayjobs.ProtocolPath+"take",
+			strings.NewReader(`{"session":"s","take":1}`))
+		if err != nil {
+			got <- answered{err: err}
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			got <- answered{err: err}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var j gatewayjobs.Job
+		_ = json.NewDecoder(resp.Body).Decode(&j)
+		got <- answered{status: resp.StatusCode, job: j}
 	}()
-	<-arrived
+	<-foundNone
 
 	// When the engine sends a request through the board
-	added := time.Now()
 	send(t.Context(), board, http.MethodPost, "/gateway/v1/repos/acme/widgets/issues/5/comments?x=1", `{"body":"hi"}`)
 
-	// Then the held take is answered with it well inside the hold
-	result := <-got
-	if wait := result.at.Sub(added); wait > 100*time.Millisecond {
-		t.Errorf("the take was answered %v after the job was added, want under 100ms", wait)
+	// Then that same take is answered 200 with it, well inside its hold
+	var result answered
+	select {
+	case result = <-got:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the held take was not woken by the job added while it waited")
 	}
 	want := gatewayjobs.Job{
 		ID: 1, Method: http.MethodPost, Path: "/gateway/v1/repos/acme/widgets/issues/5/comments?x=1",
 		Header: http.Header{"Authorization": {"Bearer gateway-key"}}, Body: []byte(`{"body":"hi"}`),
+	}
+	if result.err != nil || result.status != http.StatusOK {
+		t.Fatalf("the take answered %d, %v; want 200", result.status, result.err)
 	}
 	if diff := cmp.Diff(want, result.job); diff != "" {
 		t.Errorf("taken job (-want +got):\n%s", diff)
@@ -113,7 +123,7 @@ func TestHandler_AnswersAHeldTakeWithAJobAddedWhileItWaits(t *testing.T) {
 
 func TestBoard_GivesTheCallerTheAnswerTheGatewayHandsIn(t *testing.T) {
 	// Given a request sent through the board and taken by the gateway
-	board, server := served(t, time.Second, nil)
+	board, server := served(t, time.Second)
 	answered := send(t.Context(), board, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/5", "")
 	taker := takerOf(server, server.URL)
 	j, _, err := taker.Take(t.Context())
@@ -158,7 +168,7 @@ func losingFirstTake(t *testing.T, target string) *httptest.Server {
 
 func TestTaker_GetsTheJobAgainWhenItsTakesAnswerIsLost(t *testing.T) {
 	// Given a request on the board, and a Taker whose first take that gets a job loses its answer on the way
-	board, server := served(t, time.Second, nil)
+	board, server := served(t, time.Second)
 	answered := send(t.Context(), board, http.MethodPost, "/gateway/v1/repos/acme/widgets/issues", `{}`)
 	proxy := losingFirstTake(t, server.URL)
 	taker := takerOf(proxy, proxy.URL)
@@ -181,7 +191,7 @@ func TestTaker_GetsTheJobAgainWhenItsTakesAnswerIsLost(t *testing.T) {
 
 func TestHandler_StoresTheFirstAnswerAndTakesASecondAsAlreadyStored(t *testing.T) {
 	// Given a request taken by the gateway and answered once
-	board, server := served(t, time.Second, nil)
+	board, server := served(t, time.Second)
 	answered := send(t.Context(), board, http.MethodPost, "/gateway/v1/repos/acme/widgets/issues", `{}`)
 	taker := takerOf(server, server.URL)
 	j, _, err := taker.Take(t.Context())
@@ -206,7 +216,7 @@ func TestHandler_StoresTheFirstAnswerAndTakesASecondAsAlreadyStored(t *testing.T
 
 func TestBoard_WithdrawsAJobNotTakenWhenItsCallerGivesUp(t *testing.T) {
 	// Given a request sent through the board under a context
-	board, server := served(t, 50*time.Millisecond, nil)
+	board, server := served(t, 50*time.Millisecond)
 	ctx, cancel := context.WithCancel(t.Context())
 	answered := send(ctx, board, http.MethodPost, "/gateway/v1/repos/acme/widgets/issues", `{}`)
 
@@ -225,7 +235,7 @@ func TestBoard_WithdrawsAJobNotTakenWhenItsCallerGivesUp(t *testing.T) {
 
 func TestHandler_AnswersAStaleTake410(t *testing.T) {
 	// Given a session that has sent its take number 2
-	_, server := served(t, 10*time.Millisecond, nil)
+	_, server := served(t, 10*time.Millisecond)
 	if status := post(t, server, key, "take", `{"session":"s","take":2}`); status != http.StatusNoContent {
 		t.Fatalf("take 2 answered %d, want 204", status)
 	}
@@ -243,7 +253,7 @@ func TestHandler_RefusesACallWithoutTheKeyBeforeItReachesTheBoard(t *testing.T) 
 	for _, given := range []string{"", "wrong"} {
 		t.Run("key "+given, func(t *testing.T) {
 			// Given a request on the board, taken with the key
-			board, server := served(t, time.Second, nil)
+			board, server := served(t, time.Second)
 			answered := send(t.Context(), board, http.MethodPost, "/gateway/v1/repos/acme/widgets/issues", `{}`)
 			taker := takerOf(server, server.URL)
 			j, _, err := taker.Take(t.Context())

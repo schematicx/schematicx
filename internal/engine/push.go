@@ -168,6 +168,9 @@ func (r *Engine) push(ctx context.Context, target prTarget) (commit, refusal str
 	case errors.As(err, &noAccess):
 		return "", fmt.Sprintf("could not push %s: the GitHub key has no access to %s, or it does not exist: %s",
 			target.branch, noAccess.Repo, noAccess.Output)
+	case outcomeUnknown(err):
+		return "", "the push of " + target.branch + " to GitHub was asked for, but its outcome is unknown: it may " +
+			"or may not have reached GitHub. Call the tool again to push the branch, or to see that it is already pushed"
 	default:
 		return "", "could not push " + target.branch + ": " + err.Error()
 	}

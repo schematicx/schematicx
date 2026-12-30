@@ -18,3 +18,10 @@ func AwaitOnBoard(ctx context.Context, b *Board, n int) bool {
 		}
 	}
 }
+
+// FoundNone is closed once a take next finds no job on b to hand out, and so waits for one.
+func FoundNone(b *Board) <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.foundNone
+}

@@ -362,3 +362,36 @@ func TestEndGrant_ForgetsTheRunsAuthorization(t *testing.T) {
 		t.Errorf("run 1's key = %q, want none", got)
 	}
 }
+
+// losingGrantAnswers is a Remote whose grants reach the gateway and whose answers are lost on the way back.
+type losingGrantAnswers struct{ engine.Remote }
+
+func (l losingGrantAnswers) GrantRun(ctx context.Context, grant factory.RunGrant) (string, error) {
+	if _, err := l.Remote.GrantRun(ctx, grant); err != nil {
+		return "", err
+	}
+	return "", errors.New("the grant's answer was lost")
+}
+
+func TestEndUnended_EndsAGrantWhoseAnswerWasLost(t *testing.T) {
+	t.Parallel()
+
+	// Given run 1's grant of PR #12 with comment_pr stored at the gateway, its answer lost on the way to the engine
+	gh := &commentPRGitHub{state: "open"}
+	f := grantedCommentFixture(t, gh)
+	f.engine.Remote = losingGrantAnswers{Remote: f.engine.Remote}
+	grant := factory.RunGrant{RunID: 1, Repo: "Acme/Widgets", PR: 12, Tools: []string{"comment_pr"}}
+	if err := f.engine.GiveGrant(t.Context(), grant); err == nil {
+		t.Fatal("GiveGrant = nil, want the lost answer's error")
+	}
+
+	// When a pass ends again the grants whose end failed
+	f.engine.EndUnended(t.Context())
+
+	// Then the run's grant is ended at the gateway, and a comment in its name is refused
+	err := f.gateway.engineClient().ForRun(1).CreateComment(t.Context(), "acme/widgets", 12, "late")
+	var notGranted *gateway.NotGrantedError
+	if !errors.As(err, &notGranted) || len(gh.posted()) != 0 {
+		t.Errorf("err = %v after comments %q, want a *gateway.NotGrantedError and none", err, gh.posted())
+	}
+}

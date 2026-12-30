@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Job is a request the engine asks the gateway to carry out.
@@ -24,6 +25,8 @@ type Job struct {
 	Path   string      `json:"path"`
 	Header http.Header `json:"header,omitempty"`
 	Body   []byte      `json:"body,omitempty"`
+	// TimeoutMS is how long, in milliseconds, its caller still waits for the answer as it is handed out; 0 is no limit.
+	TimeoutMS int64 `json:"timeout_ms,omitempty"`
 }
 
 // Answer is what the gateway answered a Job.
@@ -73,10 +76,12 @@ type Board struct {
 	last    int64
 	waiting []*job
 	// live holds every job not yet answered nor withdrawn, taken or not; a taken job its caller gave up stays until the
-	// gateway answers it, as the gateway may still carry it out.
+	// gateway answers it or asks for it again, as the gateway may still carry it out.
 	live    map[int64]*job
 	changed chan struct{}
-	closed  bool
+	// foundNone is closed, and made anew, each time a take finds no job to hand out and waits for changed.
+	foundNone chan struct{}
+	closed    bool
 	// grantedAt, endedAt and endedAllAt are the ids of each run's last grant and end and of the last end of every run, so
 	// a run is ended when an end came after its last grant.
 	grantedAt  map[int64]int64
@@ -89,8 +94,10 @@ type job struct {
 	order     order
 	taken     bool
 	abandoned bool
-	gotConn   func(httptrace.GotConnInfo)
-	ended     chan result
+	// deadline is when its caller stops waiting; zero is never.
+	deadline time.Time
+	gotConn  func(httptrace.GotConnInfo)
+	ended    chan result
 }
 
 type orderKind uint8
@@ -136,7 +143,8 @@ type result struct {
 // NewBoard returns an empty board.
 func NewBoard() *Board {
 	return &Board{
-		live: map[int64]*job{}, changed: make(chan struct{}), grantedAt: map[int64]int64{}, endedAt: map[int64]int64{},
+		live: map[int64]*job{}, changed: make(chan struct{}), foundNone: make(chan struct{}),
+		grantedAt: map[int64]int64{}, endedAt: map[int64]int64{},
 	}
 }
 
@@ -153,6 +161,9 @@ func (b *Board) RoundTrip(req *http.Request) (*http.Response, error) {
 		Job:   Job{Method: req.Method, Path: req.URL.RequestURI(), Header: req.Header.Clone(), Body: body},
 		order: orderOf(req.Header.Get(OrderHeader)),
 		ended: make(chan result, 1),
+	}
+	if deadline, ok := req.Context().Deadline(); ok {
+		j.deadline = deadline
 	}
 	if trace := httptrace.ContextClientTrace(req.Context()); trace != nil {
 		j.gotConn = trace.GotConn
@@ -284,11 +295,14 @@ func (b *Board) next() (Job, <-chan struct{}, bool) {
 	first := b.firstUnanswered()
 	i := slices.IndexFunc(b.waiting, first.letsOut)
 	if i < 0 {
+		close(b.foundNone)
+		b.foundNone = make(chan struct{})
 		return Job{}, b.changed, false
 	}
 	j := b.waiting[i]
 	b.waiting = slices.Delete(b.waiting, i, i+1)
 	j.taken = true
+	j.TimeoutMS = timeLeft(j.deadline)
 	// Called before the take can be answered, so a caller giving up after it sees its job as sent.
 	if j.gotConn != nil {
 		j.gotConn(httptrace.GotConnInfo{})
@@ -296,15 +310,31 @@ func (b *Board) next() (Job, <-chan struct{}, bool) {
 	return j.Job, nil, true
 }
 
-// retake is job id again, which was taken, while its caller still waits for its answer.
+// retake is job id again, which was taken, while its caller still waits for its answer. A job its caller gave up is
+// taken off the board instead: the gateway asks again because it never read the take's answer, so it never started
+// the job, and none of the jobs ordered after it need wait for it.
 func (b *Board) retake(id int64) (Job, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	j, ok := b.live[id]
-	if !ok || !j.taken || j.abandoned {
+	if !ok || !j.taken {
 		return Job{}, false
 	}
+	if j.abandoned {
+		delete(b.live, id)
+		b.wake()
+		return Job{}, false
+	}
+	j.TimeoutMS = timeLeft(j.deadline)
 	return j.Job, true
+}
+
+// timeLeft is the milliseconds until deadline, at least 1, or 0 for a zero deadline.
+func timeLeft(deadline time.Time) int64 {
+	if deadline.IsZero() {
+		return 0
+	}
+	return max(time.Until(deadline).Milliseconds(), 1)
 }
 
 // unanswered are the lowest ids of the jobs on the board not yet answered, waiting or taken, that the order of a job

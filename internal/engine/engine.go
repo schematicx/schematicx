@@ -1677,6 +1677,8 @@ func (r *Engine) giveGrant(ctx context.Context, grant factory.RunGrant) error {
 	defer r.granting.Unlock()
 	authorization, err := r.remote().GrantRun(ctx, grant)
 	if err != nil {
+		// The gateway may have stored the grant though its answer did not come back.
+		r.noteUnended(grant.RunID)
 		return err
 	}
 	r.holdGrant(grant, authorization)

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -126,7 +125,7 @@ func onBoard(t *testing.T, board *gatewayjobs.Board, orders ...[2]string) []<-ch
 
 func TestBoard_HandsOutAnActionInARunsNameOnlyOnceTheRunsGrantIsAnswered(t *testing.T) {
 	// Given run 7's grant and then an action in its name on the board, with no take open
-	board, server := served(t, 50*time.Millisecond, nil)
+	board, server := served(t, 50*time.Millisecond)
 	gw := gatewayOf(t, server)
 	onBoard(t, board, [2]string{gatewayjobs.GrantOf(7), "/grant"}, [2]string{gatewayjobs.InRun(7), "/action"})
 
@@ -145,7 +144,7 @@ func TestBoard_HandsOutAnActionInARunsNameOnlyOnceTheRunsGrantIsAnswered(t *test
 
 func TestBoard_HandsOutAnotherRunsGrantAndActionWhileARunsActionIsTaken(t *testing.T) {
 	// Given run 1's action taken and not answered, and then run 2's grant and an action in its name on the board
-	board, server := served(t, 50*time.Millisecond, nil)
+	board, server := served(t, 50*time.Millisecond)
 	gw := gatewayOf(t, server)
 	slow := onBoard(t, board, [2]string{gatewayjobs.InRun(1), "/slow"})[0]
 	held, _ := gw.take()
@@ -181,7 +180,7 @@ func TestBoard_HandsOutAnotherRunsGrantAndActionWhileARunsActionIsTaken(t *testi
 
 func TestBoard_HandsOutTheEnginesOwnJobPastARunsJobsThatWait(t *testing.T) {
 	// Given run 3's grant taken and not answered, an action in its name waiting for it, and then a job of the engine
-	board, server := served(t, 50*time.Millisecond, nil)
+	board, server := served(t, 50*time.Millisecond)
 	gw := gatewayOf(t, server)
 	onBoard(t, board, [2]string{gatewayjobs.GrantOf(3), "/grant"})
 	grant, _ := gw.take()
@@ -199,7 +198,7 @@ func TestBoard_HandsOutTheEnginesOwnJobPastARunsJobsThatWait(t *testing.T) {
 
 func TestBoard_HandsOutARunsEndOnlyOnceItsTakenJobsAreAnswered(t *testing.T) {
 	// Given an action of run 4 taken and not answered, and then the run's end on the board
-	board, server := served(t, 50*time.Millisecond, nil)
+	board, server := served(t, 50*time.Millisecond)
 	gw := gatewayOf(t, server)
 	onBoard(t, board, [2]string{gatewayjobs.InRun(4), "/action"})
 	action, _ := gw.take()
@@ -226,7 +225,7 @@ func TestBoard_RefusesARunsActionsOnceItsEndIsOnTheBoard(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			// Given run 5's grant taken and not answered, an action in its name waiting for it, and then c.end
-			board, server := served(t, 50*time.Millisecond, nil)
+			board, server := served(t, 50*time.Millisecond)
 			gw := gatewayOf(t, server)
 			onBoard(t, board, [2]string{gatewayjobs.GrantOf(5), "/grant"})
 			grant, _ := gw.take()
@@ -253,7 +252,7 @@ func TestBoard_RefusesARunsActionsOnceItsEndIsOnTheBoard(t *testing.T) {
 
 func TestBoard_LetsARunsActionsInAgainAfterAGrantThatFollowsItsEnd(t *testing.T) {
 	// Given run 6's end, and then its grant, on the board
-	board, server := served(t, 50*time.Millisecond, nil)
+	board, server := served(t, 50*time.Millisecond)
 	gw := gatewayOf(t, server)
 	onBoard(t, board, [2]string{gatewayjobs.EndOf(6), "/end"}, [2]string{gatewayjobs.GrantOf(6), "/grant"})
 
@@ -277,7 +276,8 @@ func TestBoard_LetsARunsActionsInAgainAfterAGrantThatFollowsItsEnd(t *testing.T)
 
 func TestBoard_HandsOutARunsGrantRenewalsAndEndInTheOrderAsked(t *testing.T) {
 	// Given run 8's grant, renewals and end on the board, in that order
-	board, server := served(t, 50*time.Millisecond, nil)
+	board, server := served(t, 20*time.Millisecond)
+	gw := gatewayOf(t, server)
 	var orders [][2]string
 	var want []string
 	for i := range 20 {
@@ -289,50 +289,54 @@ func TestBoard_HandsOutARunsGrantRenewalsAndEndInTheOrderAsked(t *testing.T) {
 			value, path = gatewayjobs.EndOf(8), "/end"
 		}
 		orders = append(orders, [2]string{value, path})
-		want = append(want, "start "+path, "end "+path)
+		want = append(want, path)
 	}
-	answers := onBoard(t, board, orders...)
+	onBoard(t, board, orders...)
 
-	// When a gateway takes them, carrying out each at once in a goroutine of its own over a short pause, and records
-	// when each starts and ends
-	taker := takerOf(server, server.URL)
-	var mu sync.Mutex
-	var carriedOut []string
-	ctx, stop := context.WithCancel(t.Context())
-	var carried sync.WaitGroup
-	t.Cleanup(func() {
-		stop()
-		carried.Wait()
-	})
-	go func() {
-		for {
-			j, ok, err := taker.Take(ctx)
-			if err != nil || !ok {
-				return
-			}
-			carried.Go(func() {
-				mu.Lock()
-				carriedOut = append(carriedOut, "start "+j.Path)
-				mu.Unlock()
-				// Long enough that a job handed out before this one's answer would start meanwhile.
-				time.Sleep(time.Millisecond)
-				mu.Lock()
-				carriedOut = append(carriedOut, "end "+j.Path)
-				mu.Unlock()
-				_, _ = taker.Answer(context.WithoutCancel(ctx), j.ID, gatewayjobs.Answer{Status: http.StatusOK})
-			})
+	// When the gateway takes a job, takes again before answering it, and then answers it, until none is left
+	var took []string
+	var handedOutEarly []string
+	for {
+		j, ok := gw.take()
+		if !ok {
+			break
 		}
-	}()
-	for _, got := range answers {
-		if r := <-got; r.err != nil {
-			t.Fatalf("a job got %v", r.err)
+		took = append(took, j.Path)
+		if next, early := gw.take(); early {
+			handedOutEarly = append(handedOutEarly, next.Path)
 		}
+		gw.answer(j, "done")
 	}
 
-	// Then they reach the gateway in the order asked, each once the one before it is carried out
-	mu.Lock()
-	defer mu.Unlock()
-	if !slices.Equal(carriedOut, want) {
-		t.Errorf("the gateway carried out\n%s\nwant\n%s", strings.Join(carriedOut, ", "), strings.Join(want, ", "))
+	// Then they reach the gateway in the order asked, none of them before the one before it is answered
+	if !slices.Equal(took, want) || len(handedOutEarly) > 0 {
+		t.Errorf("the gateway took\n%s\nwant\n%s\nand before an answer %v, want none", strings.Join(took, ", "),
+			strings.Join(want, ", "), handedOutEarly)
+	}
+}
+
+func TestBoard_HandsOutARunsEndPastAnActionWhoseTakeWasLostAndWhoseCallerGaveUp(t *testing.T) {
+	// Given an action of run 6 taken by take 1, whose answer the gateway never read, and whose caller then gave up
+	board, server := served(t, 50*time.Millisecond)
+	gw := gatewayOf(t, server)
+	ctx, cancel := context.WithCancel(t.Context())
+	action := sendOrdered(ctx, board, gatewayjobs.InRun(6), "/action")
+	if !gatewayjobs.AwaitOnBoard(t.Context(), board, 1) {
+		t.Fatal("the action never came on the board")
+	}
+	if _, ok := gw.take(); !ok {
+		t.Fatal("take 1 got no job")
+	}
+	cancel()
+	<-action
+
+	// When the gateway sends take 1 again, is refused, and then takes after the run's end comes on the board
+	status, _ := gw.post("take", []byte(`{"session":"the-gateway","take":1}`))
+	onBoard(t, board, [2]string{gatewayjobs.EndOf(6), "/end"})
+	end, ok := gw.take()
+
+	// Then the resent take is answered 410 and the end is handed out
+	if status != http.StatusGone || !ok || end.Path != "/end" {
+		t.Errorf("resent take answered %d, then took %q (%v); want 410, then the end", status, end.Path, ok)
 	}
 }
