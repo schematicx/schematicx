@@ -138,6 +138,11 @@ func (w *Work) Prepare(ctx context.Context, req FolderRequest) (Prepared, error)
 	return prepared, err
 }
 
+// WaitForClone waits until no other git call holds repo's clone, as Folders.WaitForClone does.
+func (w *Work) WaitForClone(ctx context.Context, repo string) error {
+	return w.folders().WaitForClone(ctx, repo)
+}
+
 // Discard undoes what Prepare did for req, as Folders.Discard does.
 func (w *Work) Discard(ctx context.Context, req FolderRequest, prepared Prepared) {
 	w.folders().Discard(w.gitContext(ctx), req, prepared)

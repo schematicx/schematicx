@@ -39,6 +39,7 @@ const (
 	ActionSaveDesignFile      ActionKind = "save_design_file"
 	ActionMeasureMerged       ActionKind = "measure_merged"
 	ActionSummarize           ActionKind = "summarize"
+	ActionWaitClone           ActionKind = "wait_clone"
 )
 
 // ActionRequest is one call of a Work method as plain data: Kind names the method, and the fields it takes are set.
@@ -149,6 +150,8 @@ func (w *Work) Do(ctx context.Context, req ActionRequest) ActionAnswer {
 		a.Measured, err = w.MeasureMerged(ctx, req.Measure)
 	case ActionSummarize:
 		a.Text, err = w.Summarize(ctx, req.Summary)
+	case ActionWaitClone:
+		err = w.WaitForClone(ctx, req.Repo)
 	default:
 		err = fmt.Errorf("unknown action kind %q", req.Kind)
 	}

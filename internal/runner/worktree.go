@@ -177,6 +177,21 @@ func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, err
 	return prepared, nil
 }
 
+// WaitForClone waits until no other git call holds repo's clone, such as another work item's clean-up, without
+// holding it after, so another may take it first. A repo with no clone path has nothing to wait for.
+func (f *Folders) WaitForClone(ctx context.Context, repo string) error {
+	clone, ok := f.ClonePath(repo)
+	if !ok {
+		return nil
+	}
+	unlock, err := worktree.LockClone(ctx, clone)
+	if err != nil {
+		return err
+	}
+	unlock()
+	return nil
+}
+
 // Discard undoes what Prepare did for req: the worktree and the branch it made, unless prepared says they were there.
 func (f *Folders) Discard(ctx context.Context, req FolderRequest, prepared Prepared) {
 	log := f.runLog(req)

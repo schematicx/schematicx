@@ -113,6 +113,16 @@ func (r *Engine) runDeadline(runID int64) (time.Time, bool) {
 	return s.deadline, true
 }
 
+// setRunDeadline makes deadline the end of the time limit of run runID, whose agent is running in this engine; the
+// zero time leaves its actions to their own limits.
+func (r *Engine) setRunDeadline(runID int64, deadline time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s, ok := r.stops[runID]; ok {
+		s.deadline = deadline
+	}
+}
+
 // agentEnded drops the time limit of run runID, whose agent has ended: what the engine asks for the run after that,
 // such as its clean-ups, gets an action's own limit and is not cut short by the run's. The run's tools refuse calls
 // from then on, so a late one starts nothing under that longer limit, and it returns once the calls admitted before
