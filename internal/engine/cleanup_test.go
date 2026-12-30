@@ -387,7 +387,7 @@ func TestSendDueCleanups_SkipsACleanupCarriedOutAfterTheListWasRead(t *testing.T
 		fs.dueCleanups = func(ctx context.Context, at time.Time) ([]factory.Cleanup, error) {
 			due, err := fs.Store.DueCleanups(ctx, at)
 			for _, c := range due {
-				if err := fs.Store.DeleteCleanup(ctx, c.ID); err != nil {
+				if err := fs.DeleteCleanup(ctx, c.ID); err != nil {
 					return nil, err
 				}
 			}
