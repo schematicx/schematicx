@@ -588,10 +588,10 @@ func alive(t *testing.T, pid string) bool {
 func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 	t.Parallel()
 
-	// Given a station with a time limit of 1s and a claude that starts a child sleep and then sleeps itself
+	// Given a station with a time limit of 3s and a claude that starts a child sleep and then sleeps itself
 	f := newFixture(t, "")
-	// The limit counts from before the worktree is added; on a loaded machine claude starts its child after ~330ms.
-	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Second
+	// The limit counts from before the worktree is added; on a loaded machine claude starts its child after over 1s.
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = 3 * time.Second
 	pidFile := filepath.Join(t.TempDir(), "child")
 	fakeClaude(t, f.engine, "sleep 30 & echo $! > '"+pidFile+"'; exec sleep 30")
 
@@ -604,12 +604,12 @@ func TestRunOnce_StopsAHangingClaudeAndItsChildrenAtTheTimeLimit(t *testing.T) {
 			t.Fatalf("RunOnce: %v", err)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the run is still running 10s after a time limit of 1s")
+		t.Fatal("the run is still running 10s after a time limit of 3s")
 	}
 
 	// Then the run is failed at the time limit and the child sleep is gone
 	d := detail(t, f.store)
-	want := "stopped at the time limit of 1s"
+	want := "stopped at the time limit of 3s"
 	if d.Run == nil || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
 		t.Fatalf("run = %+v, want failed with %q", d.Run, want)
 	}
