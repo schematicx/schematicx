@@ -81,7 +81,7 @@ func TestPollOnce_APausedPassThatListsIssuesClearsAnEarlierProblemAndAdmitsNothi
 	fake := &fakeGitHub{repos: map[string][]fakeIssue{"acme/widgets": {{number: 7, labels: []string{"factory:g", "ready"}}}}}
 	f := newPoller(t, fake)
 	changes := 0
-	f.poller.ProblemChanged = func() { changes++ }
+	f.poller.ReadingChanged = func() { changes++ }
 	fake.answerWith(http.StatusUnauthorized)
 	_ = f.poller.PollOnce(t.Context())
 	f.poller.Paused = func() bool { return true }

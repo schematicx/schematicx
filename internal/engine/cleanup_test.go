@@ -357,6 +357,109 @@ func TestRun_ReturnsAtShutdownWhileARunnerHoldsACleanupAndKeepsItForTheNextStart
 	}
 }
 
+func TestHeldPlaces_CountsARunsFolderRemovalsUntilTheyAreAnswered(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, and a runner that holds the answers to the removals of a run's folders until the test lets them go
+	f := newFixture(t, "")
+	held, release := releaser(t)
+	gate := newGatedActions(f.engine)
+	gate.hold = func(req runner.ActionRequest) <-chan struct{} {
+		if req.Kind == runner.ActionRelease || req.Kind == runner.ActionReleaseTmp {
+			return held
+		}
+		return nil
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	fakeClaude(t, f.engine, "")
+
+	// When the engine runs G-1 to its end, which frees the run's place, while a removal of its folders is held
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	receive(t, gate.taken, "taken action")
+	waitFor(t, "G-1's run to end and free its place", func() bool {
+		run := detail(t, f.store).Run
+		return run != nil && run.Status != factory.RunRunning && f.engine.Working() == 0
+	})
+	whileHeld, err := f.engine.HeldPlaces(t.Context(), runner.DefaultHolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := receive(t, ran, "end of RunOnce"); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	f.engine.WaitForCleanups()
+	after, err := f.engine.HeldPlaces(t.Context(), runner.DefaultHolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the runner's places count as held while the removal is under way, and as free once it was answered
+	if whileHeld == 0 || after != 0 {
+		t.Errorf("places held = %d while a removal was held, %d after; want some, then 0", whileHeld, after)
+	}
+}
+
+func TestHeldPlaces_CountsARunEndingWhileItIsAskedAsHoldingAPlaceOrHavingRemovalsGoing(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run is held as its agent ends, and a runner that holds the answers to the removals of its folders
+	f := newFixture(t, "")
+	removals, releaseRemovals := releaser(t)
+	gate := newGatedActions(f.engine)
+	gate.hold = func(req runner.ActionRequest) <-chan struct{} {
+		if req.Kind == runner.ActionRelease || req.Kind == runner.ActionReleaseTmp {
+			return removals
+		}
+		return nil
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	fakeClaude(t, f.engine, "")
+	ending := make(chan struct{}, 1)
+	goOn, letItGoOn := releaser(t)
+	f.engine.BeforeCallsWait(func() {
+		offer(ending, struct{}{})
+		<-goOn
+	})
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	receive(t, ending, "the agent's end")
+
+	// When the run goes on to end while HeldPlaces is between reading the clean-ups going and the places held
+	f.engine.AfterHeldCleanupsRead(func() {
+		letItGoOn()
+		freed := make(chan struct{})
+		go func() {
+			for f.engine.Working() != 0 {
+				time.Sleep(time.Millisecond)
+			}
+			close(freed)
+		}()
+		// The run cannot free its place while HeldPlaces counts, so this waits its whole bound when HeldPlaces is right.
+		select {
+		case <-freed:
+		case <-time.After(time.Second):
+		}
+	})
+	held, err := f.engine.HeldPlaces(t.Context(), runner.DefaultHolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.engine.AfterHeldCleanupsRead(nil)
+	releaseRemovals()
+	if err := receive(t, ran, "end of RunOnce"); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the run's place or its removals count as held
+	if held == 0 {
+		t.Errorf("places held = 0 while the run handed its place to the removals of its folders; want some")
+	}
+}
+
 // syncBuffer is a bytes.Buffer safe for the engine's goroutines to log to while a test reads it.
 type syncBuffer struct {
 	mu  sync.Mutex

@@ -1,7 +1,7 @@
 # Runner
 
 How the engine hands agents' turns and the work in their folders to runners. [engine.md](engine.md) describes the rest
-of the engine.
+of the engine, and [runner-program.md](runner-program.md) the runner as a program of its own, `schematicx runner start`.
 
 The engine calls nothing in `internal/runner`: it names only the data of its requests, answers and announcements, and
 reaches a runner only through the jobs below, so a runner can be another program. A forbidigo rule in `.golangci.yml`
@@ -27,6 +27,13 @@ is not given to it: `Engine.TakeJob` ends the job instead, and the run fails wit
 A run holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
 goes to that runner only: `Engine.TakeJob` gives a holder only the jobs of runs holding its places. The places live in
 the engine's memory, so after a restart each runner announces itself again.
+
+A runner that is going away announces itself draining (`Announcement.Draining`), with its places as before. While it
+drains it counts as having no free place: no new run takes one of its places, not even a run of a work item whose
+folders it has, which waits instead. The runs already holding its places keep them, and their turns' jobs and their
+work items' actions still go to it. An action of a work item no run took a place for goes to a runner that is not
+draining before one that is. The runner learns how many runs still hold its places with `Engine.HeldPlaces`; once
+that is 0 it may exit. A later announcement without `Draining` makes it take new runs again.
 
 ## Jobs and reports
 

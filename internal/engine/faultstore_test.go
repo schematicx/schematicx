@@ -29,10 +29,18 @@ type faultStore struct {
 	storeJobReport          func(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry,
 		session string, last bool) (factory.JobReceipt, error)
 	endJob            func(ctx context.Context, id int64) error
+	queuedResume      func(ctx context.Context, letter string, number int) (factory.QueuedResume, error)
 	dueCleanups       func(ctx context.Context, now time.Time) ([]factory.Cleanup, error)
 	cleanupSuperseded func(ctx context.Context, id int64) (bool, error)
 	createActionJob   func(ctx context.Context, runID int64, ref string, request []byte, deadline, at time.Time) (int64,
 		error)
+}
+
+func (f *faultStore) QueuedResume(ctx context.Context, letter string, number int) (factory.QueuedResume, error) {
+	if f.queuedResume != nil {
+		return f.queuedResume(ctx, letter, number)
+	}
+	return f.Store.QueuedResume(ctx, letter, number)
 }
 
 func (f *faultStore) DueCleanups(ctx context.Context, now time.Time) ([]factory.Cleanup, error) {

@@ -47,6 +47,9 @@ type Folders struct {
 	Home string
 	// Clones are the repos, in the config's order; the first whose Repo matches is used.
 	Clones []Clone
+	// Origin, when set, is the address a repo not in Clones is reached at with git, as <Origin>/git/<owner>/<repo>.git,
+	// its clone's origin; unset, only Clones' repos are served.
+	Origin string
 	// WorktreeRemoveLimit bounds each git step of removing a worktree and the wait for its clone's lock; it must be
 	// positive.
 	WorktreeRemoveLimit time.Duration

@@ -405,7 +405,8 @@ func (r *Engine) closeAction(ctx context.Context, w *actionWait) (runner.ActionA
 }
 
 // actionHolder is the runner an action of ref goes to: the one where a run of ref last took a place, which has its
-// folder, or else the announced runner with the most places, the first by name among equal ones; "" without any.
+// folder, or else the announced runner with the most places, one that is not draining before one that is, the first
+// by name among equal ones; "" without any.
 func (r *Engine) actionHolder(ref string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -413,10 +414,20 @@ func (r *Engine) actionHolder(ref string) string {
 		return holder
 	}
 	var holder string
-	best := 0
+	var best *runnerPlaces
 	for name, p := range r.runners {
-		if p.offered > best || (p.offered == best && name < holder) {
-			holder, best = name, p.offered
+		if best == nil {
+			holder, best = name, p
+			continue
+		}
+		if best.draining != p.draining {
+			if best.draining {
+				holder, best = name, p
+			}
+			continue
+		}
+		if p.offered > best.offered || (p.offered == best.offered && name < holder) {
+			holder, best = name, p
 		}
 	}
 	return holder

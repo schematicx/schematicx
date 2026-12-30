@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/process"
 	"github.com/schematicx/schematicx/internal/runner"
 )
@@ -92,6 +93,8 @@ func (f *fakeJobs) Announce(_ context.Context, holder string, a runner.Announcem
 	f.unavailable = append(f.unavailable, a.Unavailable)
 	return nil
 }
+
+func (f *fakeJobs) HeldPlaces(context.Context, string) (int, error) { return 0, nil }
 
 func (f *fakeJobs) TakeJob(context.Context, string) (int64, runner.TurnRequest, bool, error) {
 	f.mu.Lock()
@@ -543,6 +546,8 @@ type unansweredReports struct {
 
 func (u *unansweredReports) Announce(context.Context, string, runner.Announcement) error { return nil }
 
+func (u *unansweredReports) HeldPlaces(context.Context, string) (int, error) { return 0, nil }
+
 func (u *unansweredReports) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
 	if !u.given {
 		u.given = true
@@ -742,6 +747,8 @@ type unansweredAnswers struct {
 
 func (u *unansweredAnswers) Announce(context.Context, string, runner.Announcement) error { return nil }
 
+func (u *unansweredAnswers) HeldPlaces(context.Context, string) (int, error) { return 0, nil }
+
 func (u *unansweredAnswers) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
 	<-ctx.Done()
 	return 0, runner.TurnRequest{}, false, nil
@@ -796,5 +803,49 @@ func TestLocal_ReturnsWithinTheShutdownLimitWhenAnActionsAnswerIsNeverAnswered(t
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return within 10 s after its context ended")
+	}
+}
+
+func TestLocal_WithARelayGivesTheAgentOnlyTheRelaysAddressAndNoneOfItsHiddenVariables(t *testing.T) {
+	for _, provider := range []string{factory.ProviderClaude, factory.ProviderCodex} {
+		t.Run(provider, func(t *testing.T) {
+			// Given a runner with a relay whose runner key and engine address are in hidden variables, and a job
+			// whose MCP endpoint is at the engine
+			t.Setenv("SCHEMATICX_RUNNER_KEY", "the-runners-key")
+			t.Setenv("SCHEMATICX_TEST_ENGINE", "http://engine.invalid:8080")
+			program, records := fakeProgram(t, claudeSaying("Hi."))
+			work := &runner.Work{
+				Home: t.TempDir(), ClaudeCommand: program, CodexCommand: program,
+				HiddenEnvs: []string{"SCHEMATICX_RUNNER_KEY", "SCHEMATICX_TEST_ENGINE"},
+			}
+			if err := os.MkdirAll(work.WorktreePath("G-1"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			jobs := &fakeJobs{req: runner.TurnRequest{
+				RunID: 7, Ref: "G-1", Provider: provider, Prompt: "Do it.",
+				MCPURL: "http://engine.invalid:8080/mcp/the-runs-token", TimeLimit: time.Minute,
+			}}
+			relay := &runner.Relay{Engine: "http://engine.invalid:8080"}
+			local := &runner.Local{Jobs: jobs, Work: work, Relay: relay}
+
+			// When the runner runs the job's turn
+			if err := local.Run(t.Context()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			// Then the agent's arguments name the relay's endpoint and not the engine's, and its environment holds
+			// neither the runner key nor the engine's address
+			args := readRecord(t, records, "args")
+			if !strings.Contains(args, relay.URL()+"/mcp/") || strings.Contains(args, "engine.invalid") ||
+				strings.Contains(args, "the-runs-token") {
+				t.Errorf("args = %q, want the relay's endpoint at %s and nothing of the engine's", args, relay.URL())
+			}
+			env := readRecord(t, records, "env")
+			for line := range strings.SplitSeq(env, "\n") {
+				if strings.Contains(line, "the-runners-key") || strings.Contains(line, "engine.invalid") {
+					t.Errorf("env holds %q, want neither the runner key nor the engine's address", line)
+				}
+			}
+		})
 	}
 }
