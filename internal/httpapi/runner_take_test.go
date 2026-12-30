@@ -56,7 +56,8 @@ func takeServer(t *testing.T, jobs httpapi.Jobs) string {
 	return server.URL
 }
 
-// takeOf posts a take of kind as r1 in session numbered take and answers the job given, 0 for a 204.
+// takeOf posts a take of kind as r1 in session numbered take and answers the job given, 0 for a 204 and ended for a
+// 410.
 func takeOf(t *testing.T, url, kind, session string, take int64) int64 {
 	t.Helper()
 	status, body := postRunner(t, url, kind+"/take", "Bearer "+runnerKey, currentProtocol,
@@ -64,6 +65,8 @@ func takeOf(t *testing.T, url, kind, session string, take int64) int64 {
 	switch status {
 	case http.StatusNoContent:
 		return 0
+	case http.StatusGone:
+		return ended
 	case http.StatusOK:
 		var taken struct{ Job int64 }
 		if err := json.Unmarshal([]byte(body), &taken); err != nil {
@@ -74,6 +77,9 @@ func takeOf(t *testing.T, url, kind, session string, take int64) int64 {
 	t.Fatalf("take %d = %d %q", take, status, body)
 	return 0
 }
+
+// ended is what takeOf answers for a take that has ended.
+const ended = -1
 
 func always(int64) bool { return true }
 
@@ -92,8 +98,8 @@ func TestRunnerAPI_AnswersAStaleCopyOfAnEarlierTakeWithNothingAndClaimsNothingFo
 				takeOf(t, url, kind, "s1", 1), takeOf(t, url, kind, "s1", 3),
 			}
 
-			// Then the copy gets nothing and take 3 gets the next one, 3
-			if diff := cmp.Diff([]int64{1, 2, 0, 3}, got); diff != "" {
+			// Then the copy has ended and take 3 gets the next one, 3
+			if diff := cmp.Diff([]int64{1, 2, ended, 3}, got); diff != "" {
 				t.Errorf("given (-want +got):\n%s", diff)
 			}
 		})
@@ -111,21 +117,21 @@ func TestRunnerAPI_AnswersATakeOfASessionThatEndedWithNothing(t *testing.T) {
 	// When a late take 6 of s1 comes, then take 2 of s2
 	late, next := takeOf(t, url, "jobs", "s1", 6), takeOf(t, url, "jobs", "s2", 2)
 
-	// Then s1's take gets nothing and s2's take gets job 3
-	if diff := cmp.Diff([]int64{1, 2, 0, 3}, append(before, late, next)); diff != "" {
+	// Then s1's take has ended and s2's take gets job 3
+	if diff := cmp.Diff([]int64{1, 2, ended, 3}, append(before, late, next)); diff != "" {
 		t.Errorf("given (-want +got):\n%s", diff)
 	}
 }
 
-func TestRunnerAPI_AnswersATakeSentAgainWithWhatItWasGivenWhileItLastsAndWithANewOneOnceItEnded(t *testing.T) {
+func TestRunnerAPI_AnswersATakeSentAgainWithWhatItWasGivenWhileItLastsAndAsEndedOnceItEnded(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
 		live func(int64) bool
-		want int64
+		want []int64
 	}{
-		{name: "lasts", live: always, want: 1},
-		{name: "ended", live: func(int64) bool { return false }, want: 2},
+		{name: "lasts", live: always, want: []int64{1, 2}},
+		{name: "ended", live: func(int64) bool { return false }, want: []int64{ended, 2}},
 	}
 	for _, c := range cases {
 		for _, kind := range []string{"jobs", "actions"} {
@@ -136,12 +142,13 @@ func TestRunnerAPI_AnswersATakeSentAgainWithWhatItWasGivenWhileItLastsAndWithANe
 				url := takeServer(t, &countingJobs{live: c.live})
 				takeOf(t, url, kind, "s1", 1)
 
-				// When take 1 is sent again
-				got := takeOf(t, url, kind, "s1", 1)
+				// When take 1 is sent again, then take 2
+				got := []int64{takeOf(t, url, kind, "s1", 1), takeOf(t, url, kind, "s1", 2)}
 
-				// Then it gets job 1 while that lasts, and job 2 once it ended
-				if got != c.want {
-					t.Errorf("given %d, want %d", got, c.want)
+				// Then the copy gets job 1 while that lasts and has ended once it ended, claiming nothing, and take 2
+				// gets job 2
+				if diff := cmp.Diff(c.want, got); diff != "" {
+					t.Errorf("given (-want +got):\n%s", diff)
 				}
 			})
 		}

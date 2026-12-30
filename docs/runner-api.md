@@ -16,10 +16,10 @@ call.
 | Path | Body | Answer |
 | --- | --- | --- |
 | `announce` | `{"holder", "places", "unavailable", "protocol"}` | 204 |
-| `jobs/take` | `{"holder", "session", "take"}` | 200 `{"job", "request"}`, or 204 when no job came |
+| `jobs/take` | `{"holder", "session", "take"}` | 200 `{"job", "request"}`, 204 when no job came, or 410 when the take has ended |
 | `jobs/{id}/extend` | `{"holder"}` | 200 `{"extended", "until", "stop"}` |
 | `jobs/{id}/reports` | `{"holder", "number", "outputs", "session", "end"}` | 200 `{"stored", "expected", "stop"}` |
-| `actions/take` | `{"holder", "session", "take"}` | 200 `{"job", "request"}`, or 204 when no action came |
+| `actions/take` | `{"holder", "session", "take"}` | 200 `{"job", "request"}`, 204 when no action came, or 410 when the take has ended |
 | `actions/{id}/answer` | `{"holder", "answer"}` | 204 |
 
 The announcement gives these fields:
@@ -50,12 +50,22 @@ from 1, one above the last for each new take, and keeps the number while it send
 for each holder and kind of take:
 
 - the session and the highest take number it saw in it. A take numbered below it, or of a session that ended, is a
-  stale copy no runner waits on: it answers 204 and is given nothing. A new session ends the one before it, and the
+  stale copy no runner waits on: it answers 410 and is given nothing. A new session ends the one before it, and the
   engine remembers the last 8 that ended.
 - the last take that was given a job or an action. When that take comes again, its answer was lost: the engine gives
   the same job or action again while it lasts (`Engine.RetakeJob`, `Engine.RetakeAction`). A job given again has its
   lease renewed. An action given again carries the time left until its original deadline. A job whose lease passed, or
-  an action that ended or whose deadline passed, is not given again; the take is served as a new one instead.
+  an action that ended or whose deadline passed, is not given again, nor is a job whose runner has since announced
+  its provider unavailable, which ends the job and fails its run with the runner's reason. A take number stays bound
+  to what it was given, so such a take answers 410 and claims nothing else.
+
+A take that answers 410 has ended. The client takes a new number and sends the take again after a wait that grows
+with each 410 in a row, as after a failure on the way, so a client whose session a newer one ended does not ask
+without pause.
+
+A job or an action claimed as its take's call ended, because the runner hung up or shut down, is given back untaken,
+so it is not held for no one until its lease or deadline passes. The client reads an answer that came even when its
+call's context ended meanwhile.
 
 The takes of one holder and kind are served one at a time: a take sent again while the first is still held waits for
 it. The answer is written after the next take may be served, so an answer that stalls on its way holds up no other.

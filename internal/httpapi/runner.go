@@ -130,10 +130,10 @@ func (a *RunnerAPI) takeAction(w http.ResponseWriter, r *http.Request) {
 
 // take holds a take of kind for up to HoldFor, answering what take gives or 204 when it gives nothing. A take sent
 // again with the number of one that was given something is answered with what retake gives again, so a job or an
-// action whose answer was lost on the way is not lost; when retake gives nothing, because it ended, the take is
-// served anew. A take numbered below the highest of its runner's session, or of a session that has ended, is a stale
-// copy no runner waits on and answers 204. The takes of one holder and kind run one at a time, so a take sent again
-// while the first is still held waits for it.
+// action whose answer was lost on the way is not lost; that number stays bound to what it was given, so when retake
+// gives nothing, because it ended, the take answers 410 and claims nothing. A take numbered below the highest of its
+// runner's session, or of a session that has ended, is a stale copy no runner waits on and answers 410 too. The takes
+// of one holder and kind run one at a time, so a take sent again while the first is still held waits for it.
 func (a *RunnerAPI) take(w http.ResponseWriter, r *http.Request, kind string,
 	take func(ctx context.Context, holder string) (int64, any, bool, error),
 	retake func(ctx context.Context, holder string, id int64) (any, bool, error),
@@ -148,15 +148,18 @@ func (a *RunnerAPI) take(w http.ResponseWriter, r *http.Request, kind string,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), a.holdFor())
 	defer cancel()
-	answer, ok, err := a.takes.of(kind, body.Holder).serve(ctx, body, take, retake)
+	answer, got, err := a.takes.of(kind, body.Holder).serve(ctx, body, take, retake)
 	if a.failed(w, r, err) {
 		return
 	}
-	if !ok {
+	switch got {
+	case takeEnded:
+		writeRunnerError(w, http.StatusGone, "the take has ended: send a new one")
+	case takeGiven:
+		writeRunnerJSON(w, http.StatusOK, answer)
+	case takeNothing:
 		w.WriteHeader(http.StatusNoContent)
-		return
 	}
-	writeRunnerJSON(w, http.StatusOK, answer)
 }
 
 // takeSequences holds, by kind of take and holder, the takes seen and given. Its zero value is ready.
@@ -192,31 +195,44 @@ type takeSequence struct {
 	job     int64
 }
 
+// takeOutcome is what a take got: nothing yet, an assignment, or an end, for a take that will never get one.
+type takeOutcome int
+
+const (
+	takeNothing takeOutcome = iota
+	takeGiven
+	takeEnded
+)
+
 func (s *takeSequence) serve(ctx context.Context, body runner.TakeBody,
 	take func(ctx context.Context, holder string) (int64, any, bool, error),
 	retake func(ctx context.Context, holder string, id int64) (any, bool, error),
-) (any, bool, error) {
+) (any, takeOutcome, error) {
 	select {
 	case s.turn <- struct{}{}:
 	case <-ctx.Done():
-		return nil, false, nil
+		return nil, takeNothing, nil
 	}
 	defer func() { <-s.turn }()
 	if !s.admit(body.Session, body.Take) {
-		return nil, false, nil
+		return nil, takeEnded, nil
 	}
 	if body.Take == s.given {
 		answer, ok, err := retake(ctx, body.Holder, s.job)
-		if err != nil || ok {
-			return answer, ok, err
+		if err != nil {
+			return nil, takeNothing, err
 		}
+		if !ok {
+			return nil, takeEnded, nil
+		}
+		return answer, takeGiven, nil
 	}
 	id, answer, ok, err := take(ctx, body.Holder)
 	if err != nil || !ok {
-		return nil, false, err
+		return nil, takeNothing, err
 	}
 	s.given, s.job = body.Take, id
-	return answer, true, nil
+	return answer, takeGiven, nil
 }
 
 // admit records take of session and reports whether it is current: not below the highest take of session seen, and

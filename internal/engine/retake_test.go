@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,15 +84,27 @@ func TestRetakeAction_RefusesAnActionWhoseDeadlinePassed(t *testing.T) {
 // lease of an hour on clock. The turn ends when the test does.
 func takenTurnJob(t *testing.T, clock *testClock) (fixture, int64) {
 	t.Helper()
+	f, jobID, _ := takenTurnJobAt(t, clock, nil)
+	return f, jobID
+}
+
+// takenTurnJobAt is takenTurnJob on a fixture set up by setUp when it is set, also answering a function that waits
+// for the run to end and answers RunOnce's error.
+func takenTurnJobAt(t *testing.T, clock *testClock, setUp func(fixture)) (fixture, int64, func() error) {
+	t.Helper()
 	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
 	f.engine.JobLease = time.Hour
 	f.engine.Now = clock.now
+	if setUp != nil {
+		setUp(f)
+	}
 	fakeClaude(t, f.engine, "")
 	announce(t, f.engine, "remote-1")
 	// t.Context ends before the clean-ups run, and the run is to end by its last report in one.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
 	ran := make(chan error, 1)
 	go func() { ran <- f.engine.RunOnce(ctx) }()
+	ranErr := sync.OnceValue(func() error { return <-ran })
 	jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
 	if err != nil || !ok {
 		cancel()
@@ -100,11 +114,11 @@ func takenTurnJob(t *testing.T, clock *testClock) (fixture, int64) {
 		defer cancel()
 		_, _, _, _ = f.engine.ReportJob(ctx, "remote-1", jobID, 1, nil, "",
 			&runner.TurnEnd{StartFailure: "ended by the test"})
-		if err := <-ran; err != nil {
+		if err := ranErr(); err != nil {
 			t.Errorf("RunOnce: %v", err)
 		}
 	})
-	return f, jobID
+	return f, jobID, ranErr
 }
 
 func TestRetakeJob_GivesTheJobAgainWithItsLeaseRenewed(t *testing.T) {
@@ -159,5 +173,34 @@ func TestRetakeJob_RefusesAJobWhoseLeasePassedOrThatAnotherRunnerHolds(t *testin
 				t.Errorf("retake = %t, %v; want nothing", ok, err)
 			}
 		})
+	}
+}
+
+func TestRetakeJob_EndsACodexJobWhoseRunnerReannouncedCodexUnavailableAndFailsTheRunWithItsReason(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 at a codex station, whose turn job remote-1 took, then remote-1 announcing codex unavailable
+	clock := &testClock{at: time.Now()}
+	f, jobID, ranErr := takenTurnJobAt(t, clock, func(f fixture) { codexStation(f, "") })
+	reason := "cannot start codex: not found"
+	if err := f.engine.Announce(t.Context(), "remote-1", runner.Announcement{
+		Places: 1, Unavailable: map[string]string{factory.ProviderCodex: reason},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When remote-1 takes the job again while its lease lasts
+	req, ok, err := f.engine.RetakeJob(t.Context(), "remote-1", jobID)
+
+	// Then it gets nothing, and the run failed with remote-1's reason
+	if ok || err != nil {
+		t.Fatalf("retake = %+v, %t, %v; want nothing", req, ok, err)
+	}
+	if err := ranErr(); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if run := detail(t, f.store).Run; run == nil || run.Status != factory.RunFailed ||
+		!strings.Contains(run.FailureReason, "runner remote-1 cannot run Codex: "+reason) {
+		t.Errorf("run = %+v, want failed saying runner remote-1 cannot run Codex because %q", run, reason)
 	}
 }

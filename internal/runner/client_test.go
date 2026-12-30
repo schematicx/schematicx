@@ -373,3 +373,93 @@ func TestClient_NumbersEachNewTakeAboveTheOneBeforeInOneSession(t *testing.T) {
 		t.Errorf("takes = %+v, want one session and growing numbers", bodies)
 	}
 }
+
+func TestClient_SendsATakeThatEndedAgainUnderANewNumber(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that answers the first take that it has ended and gives job 7 to the next
+	var mu sync.Mutex
+	var bodies []runner.TakeBody
+	client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, r *http.Request) {
+		var body runner.TakeBody
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		bodies = append(bodies, body)
+		first := len(bodies) == 1
+		mu.Unlock()
+		if first {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		writeJSON(t, w, runner.TakenJob{Job: 7})
+	})
+
+	// When taking a job
+	id, _, ok, err := client.TakeJob(t.Context(), "r1")
+
+	// Then job 7 is taken by a second take of the same session numbered one above the first
+	if id != 7 || !ok || err != nil {
+		t.Fatalf("take = %d, %t, %v; want job 7", id, ok, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || bodies[1].Session != bodies[0].Session || bodies[1].Take != bodies[0].Take+1 {
+		t.Errorf("takes = %+v, want two of one session, the second numbered one above the first", bodies)
+	}
+}
+
+func TestClient_WaitsBeforeSendingATakeThatEndedAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that answers every take that it has ended, and a client that waits an hour before it
+	// sends a call again
+	var tries atomic.Int32
+	client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+		tries.Add(1)
+		w.WriteHeader(http.StatusGone)
+	})
+	client.RetryWait = time.Hour
+
+	// When taking an action for 200 ms
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, _, ok, err := client.TakeAction(ctx, "r1")
+
+	// Then it answers no action and no error, having sent one take
+	if ok || err != nil {
+		t.Errorf("TakeAction = %v, %v; want no action and no error", ok, err)
+	}
+	if n := tries.Load(); n != 1 {
+		t.Errorf("takes sent = %d, want 1", n)
+	}
+}
+
+func TestClient_TakesTheJobAnsweredAsItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that answers job 7 to a take whose context ends as the answer comes
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &runner.Client{BaseURL: "http://engine.example.com", Key: "k", HTTP: &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			cancel()
+			return &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"job":7}`)),
+			}, nil
+		}),
+	}}
+
+	// When taking a job
+	id, _, ok, err := client.TakeJob(ctx, "r1")
+
+	// Then it takes job 7
+	if id != 7 || !ok || err != nil {
+		t.Errorf("take = %d, %t, %v; want job 7", id, ok, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

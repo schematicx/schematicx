@@ -124,6 +124,21 @@ func (b *jobBoard) nextAdded() <-chan struct{} {
 	return b.added
 }
 
+// wakeLocked is wake with b.mu held.
+func (b *jobBoard) wakeLocked() {
+	if b.added != nil {
+		close(b.added)
+	}
+	b.added = make(chan struct{})
+}
+
+// wake wakes the runners waiting in TakeJob.
+func (b *jobBoard) wake() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.wakeLocked()
+}
+
 // untaken reports whether a turn of one of the runs runIDs waits on a job no runner took.
 func (b *jobBoard) untaken(runIDs []int64) bool {
 	b.mu.Lock()
@@ -199,10 +214,7 @@ func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*j
 		b.waiting = map[int64]*jobWait{}
 	}
 	b.waiting[id] = w
-	if b.added != nil {
-		close(b.added)
-	}
-	b.added = make(chan struct{})
+	b.wakeLocked()
 	return w, nil
 }
 
@@ -301,7 +313,8 @@ func (r *Engine) extendWait() time.Duration {
 // TakeJob gives holder the oldest job no runner took of a run holding a place on holder, waiting for one of a turn of
 // this engine until ctx ends: the job's id and its turn's request, or false when ctx ended first. The holder holds the job for the engine's JobLease
 // unless it extends it with ExtendJob. A job no turn waits on any more is ended instead of given, and so is one whose
-// provider holder announced unavailable after its run took a place there, failing the run with holder's reason.
+// provider holder announced unavailable after its run took a place there, failing the run with holder's reason. A job
+// claimed as ctx ended is given back.
 func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.TurnRequest, bool, error) {
 	for {
 		// Taken before the runs, so a job added for a run that gets a place after runsOn still wakes this loop.
@@ -317,6 +330,9 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 			job, waiting, err = r.Store.TakeJob(context.WithoutCancel(ctx), holder, runIDs, r.now().Add(r.jobLease()))
 			if err != nil {
 				return 0, runner.TurnRequest{}, false, err
+			}
+			if waiting && ctx.Err() != nil {
+				return 0, runner.TurnRequest{}, false, r.giveBackJob(ctx, job.ID, holder)
 			}
 		}
 		if !waiting {
@@ -357,22 +373,41 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 	}
 }
 
+// giveBackJob gives back job jobID, which holder took for a take that ended before it was given, so that it is not
+// held for no one until its lease passes.
+func (r *Engine) giveBackJob(ctx context.Context, jobID int64, holder string) error {
+	if err := r.Store.UntakeJob(context.WithoutCancel(ctx), jobID, holder); err != nil {
+		return err
+	}
+	r.jobs.wake()
+	return nil
+}
+
 // RetakeJob gives holder job jobID again, which it took, with its lease moved to JobLease from now, or false when
-// holder does not hold the job, the job has ended or its lease has passed.
+// holder does not hold the job, the job has ended or its lease has passed. A job whose provider holder has since
+// announced unavailable is ended instead, failing the run with holder's reason.
 func (r *Engine) RetakeJob(ctx context.Context, holder string, jobID int64) (runner.TurnRequest, bool, error) {
 	w := r.jobs.find(jobID)
 	if w == nil || !w.heldBy(holder) {
 		return runner.TurnRequest{}, false, nil
 	}
+	w.mu.Lock()
+	given := w.given
+	w.mu.Unlock()
+	if given == nil {
+		return runner.TurnRequest{}, false, nil
+	}
+	if reason := r.cannotRun(holder, given.Provider); reason != "" {
+		if err := r.Store.EndJob(context.WithoutCancel(ctx), jobID); err != nil {
+			return runner.TurnRequest{}, false, err
+		}
+		w.end(jobEnd{failure: reason})
+		return runner.TurnRequest{}, false, nil
+	}
 	if _, ok, err := r.extendLease(ctx, w); err != nil || !ok {
 		return runner.TurnRequest{}, false, err
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.given == nil {
-		return runner.TurnRequest{}, false, nil
-	}
-	return *w.given, true, nil
+	return *given, true, nil
 }
 
 // ExtendJob moves the end of holder's lease on job jobID to JobLease from now and answers it, or false when holder

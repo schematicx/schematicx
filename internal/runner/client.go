@@ -30,7 +30,7 @@ const DefaultCallTimeout = time.Minute
 const DefaultHeldTimeout = 15 * time.Second
 
 // ErrCallRefused is the error of a call the engine refused, with a 4xx answer other than 409, so that sending it again
-// gets the same answer.
+// gets the same answer; a take that answers 410 is sent again under a new number instead.
 var ErrCallRefused = errors.New("the engine refused the call")
 
 const maxRetryWait = 5 * time.Second
@@ -123,16 +123,26 @@ func (c *Client) AnswerAction(ctx context.Context, holder string, jobID int64, a
 }
 
 // take posts a take for holder to path, under one new take number, again each time it answers 204, until it answers
-// 200, decoded into taken, or ctx ends, which is no error.
+// 200, decoded into taken, or ctx ends, which is no error. A take that answers 410 has ended: it is sent again under a
+// new number after a wait that grows with each 410 in a row.
 func (c *Client) take(ctx context.Context, path, holder string, taken any) (bool, error) {
 	body := c.nextTake(holder)
+	wait := c.retryWait()
 	for ctx.Err() == nil {
 		status, err := c.call(ctx, path, body, taken, c.heldTimeout())
-		if err != nil && ctx.Err() == nil {
-			return false, err
-		}
-		if status == http.StatusOK {
+		switch {
+		case status == http.StatusOK:
 			return true, nil
+		case status == http.StatusGone:
+			if !sleep(ctx, wait) {
+				return false, nil
+			}
+			wait = min(2*wait, maxRetryWait)
+			body = c.nextTake(holder)
+		case err != nil && ctx.Err() == nil:
+			return false, err
+		default:
+			wait = c.retryWait()
 		}
 	}
 	return false, nil
@@ -161,25 +171,25 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 	if err != nil {
 		return 0, fmt.Errorf("encode %s: %w", path, err)
 	}
-	wait := c.RetryWait
-	if wait <= 0 {
-		wait = DefaultRetryWait
-	}
+	wait := c.retryWait()
 	for {
 		status, data, err := c.try(ctx, path, payload, timeout)
+		// An answer that came is read even when ctx ended meanwhile: the engine acted on the call, and a take's job or
+		// action is otherwise held for no one until its lease or deadline passes.
+		if err == nil && status == http.StatusOK {
+			if answer == nil {
+				return status, nil
+			}
+			if err := json.Unmarshal(data, answer); err != nil {
+				return 0, fmt.Errorf("read the answer to %s: %w", path, err)
+			}
+			return status, nil
+		}
 		if ctx.Err() != nil {
 			return 0, fmt.Errorf("%s: %w", path, ctx.Err())
 		}
 		if err == nil {
 			switch {
-			case status == http.StatusOK:
-				if answer == nil {
-					return status, nil
-				}
-				if err := json.Unmarshal(data, answer); err != nil {
-					return 0, fmt.Errorf("read the answer to %s: %w", path, err)
-				}
-				return status, nil
 			case status >= 200 && status < 300:
 				return status, nil
 			case status == http.StatusConflict:
@@ -188,15 +198,30 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 				return status, fmt.Errorf("%w: %s answered %d: %s", ErrCallRefused, path, status, refusalText(data))
 			}
 		}
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !sleep(ctx, wait) {
 			return 0, fmt.Errorf("%s: %w", path, ctx.Err())
-		case <-t.C:
 		}
 		wait = min(2*wait, maxRetryWait)
 	}
+}
+
+// sleep waits for d and reports true, or false once ctx ends first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (c *Client) retryWait() time.Duration {
+	if c.RetryWait <= 0 {
+		return DefaultRetryWait
+	}
+	return c.RetryWait
 }
 
 func (c *Client) heldTimeout() time.Duration {

@@ -210,6 +210,8 @@ type Store interface {
 	TakeJob(ctx context.Context, holder string, runIDs []int64, leaseUntil time.Time) (factory.Job, bool, error)
 	// Job returns the job id.
 	Job(ctx context.Context, id int64) (factory.Job, error)
+	// UntakeJob gives back the job id that holder took and that has not ended, so the next take may get it.
+	UntakeJob(ctx context.Context, id int64, holder string) error
 	// EndJob marks the job id ended, so no runner takes it and no report is stored on it.
 	EndJob(ctx context.Context, id int64) error
 	// EndUnendedJobs marks every job that has not ended as ended, taken or not, turn or action.

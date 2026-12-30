@@ -409,7 +409,8 @@ func (r *Engine) actionHolder(ref string) string {
 
 // TakeAction gives holder the oldest action no runner took of a work item whose actions go to holder, waiting for
 // one until ctx ends: its job's id and its request, with the time left until its deadline as its TimeLimit, or false
-// when ctx ended first. An action no one waits on any more is ended instead of given.
+// when ctx ended first. An action no one waits on any more is ended instead of given, and one claimed as ctx ended is
+// given back.
 func (r *Engine) TakeAction(ctx context.Context, holder string) (int64, runner.ActionRequest, bool, error) {
 	for {
 		changed := r.actions.nextChange()
@@ -423,6 +424,14 @@ func (r *Engine) TakeAction(ctx context.Context, holder string) (int64, runner.A
 			job, ok, err := r.Store.TakeActionJob(context.WithoutCancel(ctx), holder, refs)
 			if err != nil {
 				return 0, runner.ActionRequest{}, false, err
+			}
+			if ok && ctx.Err() != nil {
+				// Given back, so an action claimed as its take ended is not waited on for no one until its deadline.
+				if err := r.Store.UntakeJob(context.WithoutCancel(ctx), job.ID, holder); err != nil {
+					return 0, runner.ActionRequest{}, false, err
+				}
+				r.actions.notify()
+				return 0, runner.ActionRequest{}, false, nil
 			}
 			if ok {
 				w := r.actions.take(job.ID, holder)

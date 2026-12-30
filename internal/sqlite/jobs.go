@@ -88,6 +88,14 @@ func (s *Store) EndUnendedJobs(ctx context.Context) error {
 	return nil
 }
 
+// UntakeJob gives back the job id that holder took and that has not ended, so the next take may get it.
+func (s *Store) UntakeJob(ctx context.Context, id int64, holder string) error {
+	if err := New(s.writer).UntakeJob(ctx, UntakeJobParams{ID: id, Holder: holder}); err != nil {
+		return fmt.Errorf("give back job %d of %s: %w", id, holder, err)
+	}
+	return nil
+}
+
 // EndJob marks the job id ended, so no runner takes it and no report is stored on it.
 func (s *Store) EndJob(ctx context.Context, id int64) error {
 	if err := New(s.writer).EndJob(ctx, id); err != nil {
