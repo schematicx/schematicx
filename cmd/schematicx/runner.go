@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
 	"github.com/schematicx/schematicx/internal/gitremote"
@@ -274,10 +275,14 @@ func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
 	return names
 }
 
-// isURLAt is whether value as a whole is a URL at host, whatever its userinfo holds.
+// isURLAt is whether value as a whole, or a part of it split at commas and whitespace, is a URL at host, whatever its
+// userinfo holds.
 func isURLAt(value, host string) bool {
-	u, err := url.Parse(value)
-	return err == nil && u.Host != "" && strings.EqualFold(u.Host, host)
+	parts := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	return slices.ContainsFunc(append(parts, value), func(part string) bool {
+		u, err := url.Parse(part)
+		return err == nil && u.Host != "" && strings.EqualFold(u.Host, host)
+	})
 }
 
 func namesAddress(value, host string, withPort bool) bool {
