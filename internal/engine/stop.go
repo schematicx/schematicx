@@ -225,3 +225,11 @@ func orStopped(runCtx context.Context, reason string) string {
 	}
 	return reason
 }
+
+// limitOrStopped is the time limit's reason when the run whose context is runCtx reached its limit, else orStopped's.
+func limitOrStopped(runCtx context.Context, limit time.Duration, reason string) string {
+	if errors.Is(context.Cause(runCtx), errTimeLimit) {
+		return "stopped at the time limit of " + formatLimit(limit)
+	}
+	return orStopped(runCtx, reason)
+}

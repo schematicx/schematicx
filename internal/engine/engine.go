@@ -1449,7 +1449,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.outsideCloneWaits(stopCtx, &runCtx, &cancels, runID, w, nil, func(ctx context.Context) {
 		branch, err = r.branchOf(ctx, runID, w, branchMade)
 	}); err != nil {
-		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
+		return limitOrStopped(runCtx, limit, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 	}
 	if err != nil {
 		log.Error("find branch", "err", err)
@@ -1494,7 +1494,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		runCtx, cancel, err = r.afterCloneWait(stopCtx, runID, w, time.Until(deadlineOf(runCtx)), &grant)
 		cancels = append(cancels, cancel)
 		if err != nil {
-			return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
+			return limitOrStopped(runCtx, limit, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 		}
 		var reason string
 		addWorktree := func(runCtx context.Context) {
@@ -1512,7 +1512,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			}
 		}
 		if grantErr := r.outsideCloneWaits(stopCtx, &runCtx, &cancels, runID, w, &grant, addWorktree); grantErr != nil {
-			return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+grantErr.Error()), nil, nil
+			return limitOrStopped(runCtx, limit, "Could not grant the run its repo at the gateway: "+grantErr.Error()), nil, nil
 		}
 		if reason != "" || err != nil {
 			return orStopped(runCtx, reason), nil, err
