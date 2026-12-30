@@ -47,7 +47,7 @@ func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEngi
 			engine: "https://example.org",
 			environ: []string{
 				"GIT_AUTHOR_EMAIL=bot@example.org", "GIT_COMMITTER_EMAIL=bot@example.org",
-				"MAILTO=a@x.net,bot@example.org", "REMOTE=https://bot:pw@example.org/repo",
+				"MAILTO=a@example.net,bot@example.org", "REMOTE=https://bot:pw@example.org/repo",
 			},
 			want: []string{"REMOTE"},
 		},
