@@ -2392,6 +2392,17 @@ func (q *Queries) WorkItemBranchMadeForRun(ctx context.Context, id int64) (int64
 	return branch_made, err
 }
 
+const workItemEnded = `-- name: WorkItemEnded :one
+SELECT ended FROM work_items WHERE id = ?
+`
+
+func (q *Queries) WorkItemEnded(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, workItemEnded, id)
+	var ended int64
+	err := row.Scan(&ended)
+	return ended, err
+}
+
 const workItemIDByRef = `-- name: WorkItemIDByRef :one
 SELECT id FROM work_items WHERE letter = ? AND number = ?
 `

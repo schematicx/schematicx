@@ -12,6 +12,9 @@ ORDER BY created_at, id;
 -- name: WorkItemIDByRef :one
 SELECT id FROM work_items WHERE letter = ? AND number = ?;
 
+-- name: WorkItemEnded :one
+SELECT ended FROM work_items WHERE id = ?;
+
 -- name: InsertRun :one
 INSERT INTO runs (work_item_id, status, started_at, station, agent_number)
 SELECT work_items.id, 'running', sqlc.arg(started_at), work_items.station, 1 FROM work_items

@@ -39,7 +39,7 @@ func reviewedAt(t *testing.T, f fixture, heads ...string) {
 			t.Fatal(err)
 		}
 		finish := factory.Finish{Summary: "Reviewed.", Short: "reviewed", Next: factory.End, ReviewedHead: head}
-		if _, _, _, err := f.store.FinishRunAndMove(t.Context(), runID, done, finish, factory.Arrival{Station: finish.Next},
+		if _, _, err := f.store.EndRunWithEntry(t.Context(), runID, done, factory.RunDone, "", finish,
 			at.Add(time.Minute)); err != nil {
 			t.Fatalf("finish review: %v", err)
 		}
