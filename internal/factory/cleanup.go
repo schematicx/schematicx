@@ -1,6 +1,12 @@
 package factory
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrCleanupGone is a store's answer about a clean-up that is no longer stored, as it was carried out.
+var ErrCleanupGone = errors.New("the clean-up is no longer stored")
 
 // CleanupKind names the folder removal a clean-up asks of the runner.
 type CleanupKind string
