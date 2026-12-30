@@ -23,7 +23,7 @@ import { isBackKey, isMenuOpen, isTypingTarget } from "../lib/backKeys";
 import { useFactoryLayout, type LayoutApi } from "../lib/useFactoryLayout";
 import type { Api } from "../api";
 import type { FloorSnapshot, StationFiles, WorkItem } from "../issueTypes";
-import type { SaveBy } from "../types";
+import type { BrokenStationFile, SaveBy } from "../types";
 
 /** The calls of Go's API the floor and its editor make. */
 type FloorApi = LayoutApi & Pick<Api, "getStations" | "checkEdit" | "saveEdit">;
@@ -123,6 +123,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
   const [raw, setRaw] = useState(boot.raw);
   const [loaded, setLoaded] = useState<Record<string, StationFiles>>({});
   const [saveBy, setSaveBy] = useState<Record<string, SaveBy>>({});
+  const [broken, setBroken] = useState<Record<string, BrokenStationFile[]>>({});
   const [saved, setSaved] = useState<string | null>(boot.saved ? factoryKey : null);
   const [drafts, setDrafts] = useState<Record<string, StationFiles>>({});
   const [problemsOpen, setProblemsOpen] = useState(boot.problems);
@@ -197,7 +198,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
     checkedRef.current = null;
     setChecked(null);
     fetchStationFiles(factoryKey, api).then(
-      ({ files, saveBy: by }) => {
+      ({ files, broken: brokenFiles, saveBy: by }) => {
         if (!live) return;
         checkedRef.current = factoryKey;
         setChecked(factoryKey);
@@ -207,6 +208,7 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
         const heldStale = held !== undefined && heldBase !== undefined && !sameFiles(heldBase, files);
         setLoaded((all) => ({ ...all, [factoryKey]: files }));
         setSaveBy((all) => ({ ...all, [factoryKey]: by }));
+        setBroken((all) => ({ ...all, [factoryKey]: brokenFiles }));
         if (heldStale) {
           if (changedStationCount(held, heldBase) > 0) setDroppedNotice(factoryKey);
           clearKeptDraft(factoryKey);
@@ -728,6 +730,21 @@ export function FactoryOverviewPage({ snapshot, onSelect, factoryKey, factoryNam
             </button>
           )}
         </div>
+        {editing && (broken[factoryKey]?.length ?? 0) > 0 && (
+          <div className="fe-broken" data-testid="fe-broken" role="region" aria-label="Station files that cannot be read">
+            {broken[factoryKey]!.map((b) => (
+              <div className="fe-broken-file" key={b.path} data-testid={`fe-broken-${b.name}`}>
+                <span className="fe-broken-head">
+                  <b>{cleanText(b.path)}</b>
+                  <span className="fe-broken-problem">{cleanText(b.problem)}</span>
+                </span>
+                <pre className="fe-broken-raw" tabIndex={0} aria-label={`Text of ${cleanText(b.path)}`}>
+                  {b.raw}
+                </pre>
+              </div>
+            ))}
+          </div>
+        )}
         {!editing && opened?.key === factoryKey && (
           <div className="fe-pending" data-testid="fe-pending">
             <span className="nf-dot" />

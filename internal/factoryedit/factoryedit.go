@@ -1,5 +1,6 @@
 // Package factoryedit reads a definition folder's factories as the definition editor shows them, each station's file
-// as it is on disk and whether a save writes the folder or opens a pull request, and checks an edit of a factory.
+// as it is on disk, each station file whose front matter cannot be read with its problem, and whether a save writes
+// the folder or opens a pull request, and checks an edit of a factory.
 package factoryedit
 
 import (
@@ -76,14 +77,29 @@ func (e *Editor) mcpServerNames() []string {
 	return e.mcpServers
 }
 
-// StationFile is one station's file: its name, its path relative to the definition folder with / separators, its front
-// matter with the file's key order, the prompt after the front matter and the file's text as it is on disk.
+// StationFile is one readable station's file: its name, its path relative to the definition folder with / separators,
+// its front matter with the file's key order, the prompt after the front matter and the file's text as it is on disk.
 type StationFile struct {
 	Name        string
 	Path        string
 	FrontMatter Map
 	Prompt      string
 	Raw         string
+}
+
+// BrokenStation is a station file whose front matter does not close or is not a YAML map: its name, its path relative
+// to the definition folder with / separators, the file's text as it is on disk and the problem with its front matter.
+type BrokenStation struct {
+	Name    string
+	Path    string
+	Raw     string
+	Problem string
+}
+
+// Stations is a factory's station files, the readable ones and the broken ones, each in file-name order.
+type Stations struct {
+	Files  []StationFile
+	Broken []BrokenStation
 }
 
 // Map is a YAML map in the file's key order. Its values are strings, bools, ints, float64s, nils, []any and Maps.
@@ -119,48 +135,53 @@ func (m Map) MarshalJSON() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Stations returns the station files of factory key, factories/<key>/stations/*.md, in file-name order. A key that
-// names no factory folder answers ErrNoFactory.
-func (e *Editor) Stations(key string) ([]StationFile, error) {
+// Stations returns the station files of factory key, factories/<key>/stations/*.md, in file-name order, a file whose
+// front matter cannot be split or decoded among the broken ones. A key that names no factory folder answers
+// ErrNoFactory; a station file that cannot be read answers its error.
+func (e *Editor) Stations(key string) (Stations, error) {
 	factories, err := os.ReadDir(filepath.Join(e.dir, "factories"))
 	if err != nil {
-		return nil, fmt.Errorf("read factories of %s: %w", e.dir, err)
+		return Stations{}, fmt.Errorf("read factories of %s: %w", e.dir, err)
 	}
 	if !slices.ContainsFunc(factories, func(f os.DirEntry) bool { return f.IsDir() && f.Name() == key }) {
-		return nil, fmt.Errorf("factory %s: %w", key, ErrNoFactory)
+		return Stations{}, fmt.Errorf("factory %s: %w", key, ErrNoFactory)
 	}
 	rel := "factories/" + key + "/stations"
 	entries, err := os.ReadDir(filepath.Join(e.dir, filepath.FromSlash(rel)))
 	if err != nil {
-		return nil, fmt.Errorf("read stations of factory %s: %w", key, err)
+		return Stations{}, fmt.Errorf("read stations of factory %s: %w", key, err)
 	}
-	stations := []StationFile{}
+	stations := Stations{Files: []StationFile{}, Broken: []BrokenStation{}}
 	for _, entry := range entries {
 		name, ok := strings.CutSuffix(entry.Name(), ".md")
 		if entry.IsDir() || !ok {
 			continue
 		}
-		station, err := e.readStation(rel+"/"+entry.Name(), name)
+		path := rel + "/" + entry.Name()
+		raw, err := os.ReadFile(filepath.Join(e.dir, filepath.FromSlash(path)))
 		if err != nil {
-			return nil, err
+			return Stations{}, fmt.Errorf("read station %s: %w", path, err)
 		}
-		stations = append(stations, station)
+		station, problem := parseStation(path, name, raw)
+		if problem != nil {
+			stations.Broken = append(stations.Broken, BrokenStation{
+				Name: name, Path: path, Raw: string(raw), Problem: problem.Error(),
+			})
+			continue
+		}
+		stations.Files = append(stations.Files, station)
 	}
 	return stations, nil
 }
 
-func (e *Editor) readStation(path, name string) (StationFile, error) {
-	raw, err := os.ReadFile(filepath.Join(e.dir, filepath.FromSlash(path)))
-	if err != nil {
-		return StationFile{}, fmt.Errorf("read station %s: %w", path, err)
-	}
+func parseStation(path, name string, raw []byte) (StationFile, error) {
 	front, prompt, err := definition.SplitFrontMatter(raw)
 	if err != nil {
-		return StationFile{}, fmt.Errorf("station %s: %w", path, err)
+		return StationFile{}, err
 	}
 	frontMatter, err := decodeFrontMatter(front)
 	if err != nil {
-		return StationFile{}, fmt.Errorf("station %s: front matter: %w", path, err)
+		return StationFile{}, fmt.Errorf("front matter: %w", err)
 	}
 	return StationFile{Name: name, Path: path, FrontMatter: frontMatter, Prompt: string(prompt), Raw: string(raw)}, nil
 }

@@ -136,12 +136,16 @@ Pixel-diff compares the states `overview`, `overview-station`, `overview-zoom`, 
 ## Definition editor
 
 `GET /api/factories/{key}/stations` answers the factory's station files as they are on disk, which the definition
-editor starts from: `{ stations, saveBy }`. An unknown key answers 404 `{ "error": "no factory <key> in the definition" }`.
+editor starts from: `{ stations, broken, saveBy }`. An unknown key answers 404 `{ "error": "no factory <key> in the definition" }`.
 
 - `stations`: `[{ name, path, frontMatter, prompt, raw }]`, one per `factories/<key>/stations/<name>.md`, in file-name
   order. `path` is relative to the definition folder. `frontMatter` is the YAML front matter as a JSON object with the
   file's key order, lists as arrays and maps as objects. `prompt` is the text after the closing `---` line, and `raw`
-  the whole file.
+  the whole file. A file whose front matter cannot be read is in `broken` instead.
+- `broken`: `[{ name, path, raw, problem }]`, one per station file whose front matter has no closing `---` line or is
+  not a YAML map, in file-name order, so the editor can still open the factory and show what to fix. `raw` is the whole
+  file and `problem` what is wrong with it, such as `front matter has no closing --- line`. An empty array when every
+  file is readable. A station file that cannot be read at all answers 500.
 - `saveBy`: how a save reaches the definition. `pull_request` when the definition folder is inside a git work tree whose
   `origin` is a GitHub repository, so a save opens a pull request there; else `folder`, and a save writes the files.
 

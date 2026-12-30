@@ -158,14 +158,23 @@ type stationFileWire struct {
 }
 
 type factoryStationsResponse struct {
-	Stations []stationFileWire `json:"stations"`
-	SaveBy   string            `json:"saveBy"`
-	Model    string            `json:"model,omitempty"`
+	Stations []stationFileWire   `json:"stations"`
+	Broken   []brokenStationWire `json:"broken"`
+	SaveBy   string              `json:"saveBy"`
+	Model    string              `json:"model,omitempty"`
 }
 
-// factoryStations handles GET /api/factories/{key}/stations: the factory's station files as they are on disk, in
-// file-name order, saveBy, pull_request when the definition folder is a clone of a GitHub repository, else folder, and
-// the factory's model when it sets one. An unknown key answers 404.
+type brokenStationWire struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Raw     string `json:"raw"`
+	Problem string `json:"problem"`
+}
+
+// factoryStations handles GET /api/factories/{key}/stations: the factory's readable station files as they are on disk,
+// in file-name order, broken, each station file whose front matter does not close or is not a YAML map with its text
+// and problem, in file-name order, saveBy, pull_request when the definition folder is a clone of a GitHub repository,
+// else folder, and the factory's model when it sets one. An unknown key answers 404.
 func (a *api) factoryStations(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 	files, err := a.workItems.Editor.Stations(key)
@@ -177,11 +186,15 @@ func (a *api) factoryStations(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	stations := make([]stationFileWire, 0, len(files))
-	for _, f := range files {
+	stations := make([]stationFileWire, 0, len(files.Files))
+	for _, f := range files.Files {
 		stations = append(stations, stationFileWire{
 			Name: f.Name, Path: f.Path, FrontMatter: f.FrontMatter, Prompt: f.Prompt, Raw: f.Raw,
 		})
+	}
+	broken := make([]brokenStationWire, 0, len(files.Broken))
+	for _, b := range files.Broken {
+		broken = append(broken, brokenStationWire{Name: b.Name, Path: b.Path, Raw: b.Raw, Problem: b.Problem})
 	}
 	var model string
 	factories := a.workItems.Definition.Current().Factories
@@ -189,7 +202,7 @@ func (a *api) factoryStations(w http.ResponseWriter, r *http.Request) {
 		model = factories[i].Model
 	}
 	a.writeJSON(w, r, http.StatusOK, factoryStationsResponse{
-		Stations: stations, SaveBy: string(a.workItems.Editor.SaveBy(r.Context())), Model: model,
+		Stations: stations, Broken: broken, SaveBy: string(a.workItems.Editor.SaveBy(r.Context())), Model: model,
 	})
 }
 
