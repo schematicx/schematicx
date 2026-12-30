@@ -19,12 +19,10 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 )
 
-// Client calls a gateway's actions with the same methods as *github.Client, holding the key its Server made.
+// Client calls a gateway's actions with the same methods as *github.Client, holding the key its Server made, by
+// putting each call as a job on a board the Server takes jobs from.
 type Client struct {
-	// BaseURL is the gateway's root, such as http://127.0.0.1:4000.
-	BaseURL string
-	// HTTP sends the requests; nil means http.DefaultClient.
-	HTTP     *http.Client
+	jobs     http.RoundTripper
 	key      string
 	identity string
 	// runID, when set, is the run c acts in the name of, sent in RunHeader.
@@ -461,6 +459,9 @@ func threadPath(threadID, rest string) string {
 	return "/gateway/v1/review-threads/" + url.PathEscape(threadID) + rest
 }
 
+// jobsURL is the root of a job's request; a board of gateway jobs keeps only its path.
+const jobsURL = "http://gateway.jobs"
+
 // call is send for the action at path under repo's root.
 func (c *Client) call(ctx context.Context, method, repo, path string, body, into any) error {
 	owner, name, ok := strings.Cut(repo, "/")
@@ -519,13 +520,10 @@ func (c *Client) sendOnce(ctx context.Context, o ordering, method, action string
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
-	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+action, reqBody)
+	req, err := http.NewRequestWithContext(ctx, method, jobsURL+action, reqBody)
 	if err != nil {
 		return err
 	}
-	// net/http sends a GET again on its own when a reused connection breaks before the answer; a fresh connection
-	// each time keeps every action sent once.
-	req.Close = true
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	if c.runID != 0 {
 		req.Header.Set(RunHeader, strconv.FormatInt(c.runID, 10))
@@ -543,11 +541,10 @@ func (c *Client) sendOnce(ctx context.Context, o ordering, method, action string
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
+	if c.jobs == nil {
+		return fmt.Errorf("%s %s: the client has no board of gateway jobs", method, action)
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := c.jobs.RoundTrip(req)
 	if errors.Is(err, gatewayjobs.ErrRunEnded) {
 		return &NotGrantedError{Run: o.run, Method: method, Path: action, Missing: noLiveGrant}
 	}

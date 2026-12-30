@@ -23,11 +23,11 @@ type JobTaker interface {
 // answerTimeout bounds the handing in of an answer once Pull's ctx has ended.
 const answerTimeout = 10 * time.Second
 
-// Pull takes jobs from taker one after another until ctx ends, carrying out each in its own goroutine as ServeHTTP
-// would its request, the check of the Host left out, and hands in what it answered. A job id it has started is not
-// carried out again, also when a take gives it again: its kept answer is sent instead, until the board has stored one,
-// after which no take gives the job. A job started runs to its end
-// after ctx ends, and Pull returns once every answer is handed in. Its error is a take taker refused.
+// Pull takes jobs from taker one after another until ctx ends, carrying out each in its own goroutine for the caller
+// whose key it carries, and hands in what it answered. A job id it has started is not carried out again, also when a
+// take gives it again: its kept answer is sent instead, until the board has stored one, after which no take gives the
+// job. A job started runs to its end after ctx ends, and Pull returns once every answer is handed in. Its error is a
+// take taker refused.
 func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 	started := &startedJobs{byID: map[int64]*startedJob{}}
 	var wg sync.WaitGroup
@@ -64,7 +64,8 @@ func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJ
 	started.forget(job.ID)
 }
 
-// serveJob carries out job through the checks of ServeHTTP but the Host's, and answers what they answered.
+// serveJob carries out job for the caller whose key it carries, as the listener would for a caller of its own, and
+// answers what it answered.
 func (s *Server) serveJob(ctx context.Context, job gatewayjobs.Job) gatewayjobs.Answer {
 	w := &heldResponse{header: http.Header{}}
 	r, err := http.NewRequestWithContext(ctx, job.Method, job.Path, bytes.NewReader(job.Body))
@@ -75,7 +76,8 @@ func (s *Server) serveJob(ctx context.Context, job gatewayjobs.Job) gatewayjobs.
 	if job.Header != nil {
 		r.Header = job.Header.Clone()
 	}
-	s.serveChecked(w, r)
+	c, reason := s.jobCallerOf(r)
+	s.serveCaller(w, r, c, reason)
 	return w.answer()
 }
 

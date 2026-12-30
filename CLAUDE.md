@@ -26,7 +26,7 @@ internal/gitremote/    git calls that reach origin (push, fetch, origin's defaul
 internal/gateway/      the gateway's bare copies of the repos, what runners may fetch from and hand in to them over git's HTTP protocol, and the pushes to GitHub
 internal/gatewayjobs/  the engine's calls to the gateway as jobs the gateway takes from the engine's server: the board, its protocol and the gateway's taker; knows no engine, gateway or GitHub
 internal/github/       GitHub's HTTP API: pull requests, checks, issues, logins
-internal/gateway/      the gateway's API: fixed actions on GitHub behind a key made at start, a client with *github.Client's methods, errors kept across the line
+internal/gateway/      the gateway's API: fixed actions on GitHub behind a key made at start, taken as jobs from the engine's board, a client with *github.Client's methods that puts its calls on that board, errors kept across the line
 internal/definition/   reading the factory definition
 internal/sqlite/       SQLite: open, migrate, the SQL migrations and queries, the Go sqlc generates, transactions
 internal/httpapi/      HTTP handlers and the event stream; no business rules
@@ -37,7 +37,7 @@ web/                   the React client, built into the binary with `embed`
 
 - The engine (`internal/engine`, `internal/workitem`) decides what happens next. It reaches the others only through interfaces: `engine.Remote` and `engine.Pulls` for origin and GitHub, and for folders, turns and the git work between them only through turn and action jobs that runners take (`runner.Jobs`).
 - The runner (`internal/runner`, `internal/worktree`, `internal/process`, `internal/agentcli`) starts agents and does git work in their folders, on any machine. It knows no station, database or GitHub.
-- The gateway (`internal/gitremote`, `internal/github`, `internal/gateway`) holds the keys: it is the only place git or HTTP reaches GitHub. `internal/gateway` is the only place that reads GitHub tokens, the main one and each identity's; the engine reaches GitHub through its client and names an identity (`gateway.Client.As`), never sending a token, and runners fetch from and hand commits in to the gateway's copies of the repos, served by the same server. A forbidigo rule in `.golangci.yml` fails on a token source or `github.Client` in any other non-test file.
+- The gateway (`internal/gitremote`, `internal/github`, `internal/gateway`) holds the keys: it is the only place git or HTTP reaches GitHub. `internal/gateway` is the only place that reads GitHub tokens, the main one and each identity's; the engine reaches GitHub through its client and names an identity (`gateway.Client.As`), never sending a token. The client puts each call as a job on the engine's board (`internal/gatewayjobs`), which the gateway takes (`Server.Pull`); the gateway's listener serves only its copies of the repos, which runners fetch from and hand commits in to, and refuses anything under `/gateway/v1/`. A forbidigo rule in `.golangci.yml` fails on a token source or `github.Client` in any other non-test file.
 
 `.golangci.yml`'s depguard rules enforce the line; a change that needs to cross it adds to an interface, not an import.
 

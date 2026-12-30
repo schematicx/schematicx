@@ -120,7 +120,7 @@ func grantedToolServers(t *testing.T, tools ...string) (toolServers, *gateway.Cl
 		BaseURL: jobs.URL, Key: "jobs-key", HTTP: jobs.Client(),
 	}, logger)
 	t.Cleanup(stop)
-	client := gw.Client("http://gateway.invalid", &http.Client{Transport: board})
+	client := gw.Client(board)
 	grant := factory.RunGrant{RunID: toolRun, Repo: "acme/widget", Tools: tools}
 	if _, err := client.GrantRun(t.Context(), grant); err != nil {
 		t.Fatal(err)

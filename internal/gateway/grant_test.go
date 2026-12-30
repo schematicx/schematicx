@@ -302,7 +302,7 @@ func TestServer_GrantsAndEndsARunForItsClient(t *testing.T) {
 	}
 	served := httptest.NewServer(server)
 	t.Cleanup(served.Close)
-	client := server.Client(served.URL, served.Client())
+	client := engineClient(t, server)
 	url := served.URL + gateway.GitPrefix + repo + ".git"
 	fetch := func() error {
 		_, err := gitTry(t, t.TempDir(), append(asRun(server.Copies(), 7), "ls-remote", url)...)
@@ -338,9 +338,7 @@ func TestServer_RefusesAGrantOfARepoThatIsNoOwnerRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	served := httptest.NewServer(server)
-	t.Cleanup(served.Close)
-	client := server.Client(served.URL, served.Client())
+	client := engineClient(t, server)
 
 	// When the client grants run 3 a repo name that is not owner/repo
 	_, err = client.GrantRun(t.Context(), factory.RunGrant{RunID: 3, Repo: "no-slash"})

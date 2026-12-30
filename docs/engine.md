@@ -228,7 +228,9 @@ is in [Exits and conditions](#exits-and-conditions).
 Every call that reaches GitHub needs a key, and only the gateway (`internal/gateway`) holds one: it reads the main
 token and each identity's, runs `token_command` and reads the logins. The engine (`internal/engine`) makes its calls
 only through these interfaces, which `cmd/schematicx` fills in with a `gateway.Client` of the gateway it starts, naming
-an identity with `As` and never sending a token:
+an identity with `As` and never sending a token. The client puts each call as a job on the engine's board of gateway
+jobs (`internal/gatewayjobs`), which the gateway takes from the engine's server and answers (`Server.Pull`); the engine
+never calls the gateway over the network, and `Server.Client` can only be made over such a board:
 
 - `Pulls` (`internal/engine/pr.go`): pull requests, reviews, checks, merging, files and the default branch, with the main
   token. `*gateway.Client` is one, and so is `*github.Client`, which the gateway calls GitHub with.
@@ -246,15 +248,17 @@ an identity with `As` and never sending a token:
 ### The gateway
 
 The gateway is the only place that holds the main token and reaches GitHub with git, through the same `gateway.Server`
-that answers the engine's GitHub calls. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
+that answers the engine's GitHub calls, which it takes as jobs. Its listener serves git's copies to runners and nothing
+else: a request under `/gateway/v1/`, the engine's API, is answered 403 there, with any key, and the refusal is logged. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
 configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from the repo's `github` and never from the
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
 and `git-upload-pack`, and a push both need a run's git key (`Copies.RunAuthorization`) and that run's grant for the
-repo; the gateway's own key opens neither. The engine calls the run's tools in the run's name with the gateway's own
-key and the run's id in `Schematicx-Run`; git's copies refuse the gateway's key, and the API refuses the git key, so an
-agent that reads its git key from its environment cannot call GitHub's API with it. The board of gateway jobs
+repo; the gateway's own key opens neither. The engine calls the run's tools in the run's name with jobs that carry the
+gateway's own key and the run's id in `Schematicx-Run`; there is no key of a run's own for the API. The listener refuses
+the gateway's key, and the API is reached only as a job, so an agent that reads its git key from its environment cannot
+call GitHub's API with it. The board of gateway jobs
 (`internal/gatewayjobs`) orders each run's jobs: its grant, renewals and end go out one at a time in the order asked, a
 job in its name only once the grants and renewals before it are answered, and its end only once its jobs taken before
 it are answered; once its end is on the board, a job in its name is refused there as not granted. Jobs of different
