@@ -7,12 +7,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -244,6 +246,62 @@ func TestStopRun_EndsARunWaitingForTheClonesLockBeforeItsAgentStarts(t *testing.
 	}
 }
 
+func TestRetry_StartsTheAgentWhenTheRunBeforeItWasStoppedWhileWaitingForTheClonesLock(t *testing.T) {
+	// Given G-1 at a station with a time limit of 1s, whose failed first run made its branch, now only on origin, whose
+	// retry was stopped while it waited for the clone's lock, held by another work item's clean-up, and retried again,
+	// and a claude that records its call
+	f := newFixture(t, "")
+	f.engine.Definition.Current().Factories[0].Stations[0].TimeLimit = time.Second
+	fakeClaudeScript(t, f.engine, "exit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	f.engine.WaitForCleanups()
+	branch := "schematicx/G-1-label-the-button"
+	gitIn(t, f.clone, "push", f.origin, branch)
+	gitIn(t, f.clone, "branch", "-D", branch)
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeClaude(t, f.engine, "echo call >> '"+calls+"'")
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	release := holdClone(t, f)
+	waiting := logged(f.engine, cloneWaitMessage)
+	done := make(chan error, 1)
+	go func() { done <- f.engine.RunOnce(t.Context()) }()
+	runID := waitForActiveRun(t, f)
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not wait for the clone within 5s")
+	}
+	waitForTakenCloneWait(t, f, runID)
+	stopCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := f.engine.StopRun(stopCtx, runID, "It looks stuck", nil); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stopped run is still running 10s later")
+	}
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+
+	// When the engine runs the retry and the lock is released 2s after it started, past its time limit
+	retried := runOnceInBackground(t, f)
+	time.Sleep(2 * time.Second)
+	release()
+
+	// Then the agent ran and the run is done
+	assertRunDoneByAgent(t, f, retried, calls)
+}
+
 func TestRetry_GivesTheAgentTheWholeTimeLimitAfterAShortWaitForTheClonesLock(t *testing.T) {
 	// Given G-1, whose failed first run made its branch, which is now only on origin, retried at a station with a time
 	// limit of 2s, a claude that takes 1s and records its call, and the clone's lock held by another work item's
@@ -322,4 +380,23 @@ func TestRunOnce_FailsAtTheTimeLimitWhenItsFetchHangsWhileAnotherGitCallWaitsFor
 	if _, err := os.Stat(calls); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("claude calls file: %v, want claude never run", err)
 	}
+}
+
+// waitForTakenCloneWait waits until a runner took run runID's wait for the clone.
+func waitForTakenCloneWait(t *testing.T, f fixture, runID int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		jobs, err := f.store.JobsOfRun(t.Context(), runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, j := range jobs {
+			if j.Holder != "" && strings.Contains(string(j.Request), `"`+string(runner.ActionWaitClone)+`"`) {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no runner took the run's wait for the clone within 5s")
 }

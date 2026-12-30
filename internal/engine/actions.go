@@ -203,9 +203,9 @@ func (r *Engine) actionLimit(kind runner.ActionKind) time.Duration {
 }
 
 // act has the runner holding the work item ref's folder carry out req for run runID and answers what it answered,
-// after ref's earlier actions and the clean-ups of ref going ended. When ctx ends after a runner took req, act answers
-// at once, but ref's next action waits until that runner answered or req's deadline passed, as it may still be at
-// work. It refuses with errRunEnded once the run has ended, except for the read-only MeasureMerged, which is asked
+// after ref's earlier actions and the clean-ups of ref going ended, except a WaitClone, which waits for neither. When
+// ctx ends after a runner took req, act answers at once, but ref's next action waits until that runner answered or
+// req's deadline passed, as it may still be at work. It refuses with errRunEnded once the run has ended, except for the read-only MeasureMerged, which is asked
 // after a work item's end with its latest run (usedAfterEnd). An action not answered by its deadline, its limit
 // (actionLimit) after it was asked, or ctx's deadline or the running run's time limit when that comes sooner, is
 // ended; a read-only one is asked once more, and a changing one answers ErrOutcomeUnknown, as it may have been carried
@@ -216,9 +216,13 @@ func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.Ac
 	if r.afterActionAsked != nil {
 		r.afterActionAsked(ref)
 	}
-	release, err := r.lockAfterCleanups(ctx, ref)
-	if err != nil {
-		return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
+	release := func() {}
+	var err error
+	// A clone wait touches no folder of ref, so one stopped while a runner still waits holds back none of ref's actions.
+	if req.Kind != runner.ActionWaitClone {
+		if release, err = r.lockAfterCleanups(ctx, ref); err != nil {
+			return runner.ActionAnswer{}, fmt.Errorf("%s action of %s: %w", req.Kind, ref, err)
+		}
 	}
 	var running <-chan struct{}
 	defer func() {
