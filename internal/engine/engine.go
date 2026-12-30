@@ -387,6 +387,8 @@ type Engine struct {
 	afterRunsOn func()
 	// afterActionAsked, when set, is called in act with the work item's ref before it waits for the ref's queue.
 	afterActionAsked func(ref string)
+	// beforeCallsWait, when set, is called in agentEnded once the agent counts as ended, before it waits for its calls.
+	beforeCallsWait func()
 
 	mu      sync.Mutex
 	working int

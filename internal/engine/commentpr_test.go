@@ -322,6 +322,7 @@ func TestCommentPR_FinishesACallAdmittedBeforeTheAgentEndedBeforeTheEndGoesOn(t 
 		<-release
 	}}
 	f := commentPRFixture(t, gh)
+	f.engine.BeforeCallsWait(func() { close(release) })
 	tools, runID := commentPRTools(t, f)
 	f.engine.RunsAgent(runID)
 	called := make(chan error, 1)
@@ -331,8 +332,7 @@ func TestCommentPR_FinishesACallAdmittedBeforeTheAgentEndedBeforeTheEndGoesOn(t 
 	}()
 	receive(t, reached, "read of the PR")
 
-	// When the agent ends and the read is answered meanwhile
-	go close(release)
+	// When the agent ends and the read is answered once the end counts it as ended
 	f.engine.AgentEnded(runID)
 
 	// Then the comment is posted and recorded by the time the end goes on

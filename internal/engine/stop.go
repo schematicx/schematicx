@@ -116,7 +116,7 @@ func (r *Engine) runDeadline(runID int64) (time.Time, bool) {
 // agentEnded drops the time limit of run runID, whose agent has ended: what the engine asks for the run after that,
 // such as its clean-ups, gets an action's own limit and is not cut short by the run's. The run's tools refuse calls
 // from then on, so a late one starts nothing under that longer limit, and it returns once the calls admitted before
-// have returned, so none of them changes anything after the run's end.
+// have returned. A folder or git action a runner already took can still finish after that, in the work item's queue.
 func (r *Engine) agentEnded(runID int64) {
 	r.mu.Lock()
 	s, ok := r.stops[runID]
@@ -126,6 +126,9 @@ func (r *Engine) agentEnded(runID int64) {
 	}
 	r.mu.Unlock()
 	if ok {
+		if r.beforeCallsWait != nil {
+			r.beforeCallsWait()
+		}
 		s.calls.Wait()
 	}
 }

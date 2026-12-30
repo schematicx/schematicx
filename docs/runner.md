@@ -87,8 +87,9 @@ and carries out each with `Work.Do`.
   sooner, or the time limit of the action's run while its agent runs, also for an action an agent's tool asks for.
   What the engine asks once the agent has ended, such as the run's clean-ups, gets its own limit, and the run's tools
   refuse a call from then on, so a late one starts nothing under that limit. The engine goes on with the run's end
-  only once the calls admitted before have returned, so none of them changes anything after it. The deadline is kept to the millisecond,
-  as the store keeps it. The request carries the time left, and the runner stops the action's git at that deadline. An answer after it, or from a runner that did not take the action, is refused with
+  only once the calls admitted before have returned, so a call such as `comment_pr` finishes before it. A folder or
+  git action that a runner already took can still finish after the end is stored; the run's clean-ups wait for it in
+  the work item's queue. The deadline is kept to the millisecond, as the store keeps it. The request carries the time left, and the runner stops the action's git at that deadline. An answer after it, or from a runner that did not take the action, is refused with
   `factory.ErrJobRefused` and stores nothing.
 - **Unknown outcome.** An action not answered in time is ended. One that only reads is asked once more; one that
   changes something fails with `engine.ErrOutcomeUnknown`, as it may or may not have been carried out. A merge of a

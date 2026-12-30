@@ -68,6 +68,11 @@ func (r *Engine) RunsAgent(runID int64) {
 	r.stoppable(runID, func(error) {}, time.Time{})
 }
 
+// BeforeCallsWait has agentEnded call f once the agent counts as ended, before it waits for the calls admitted before.
+func (r *Engine) BeforeCallsWait(f func()) {
+	r.beforeCallsWait = f
+}
+
 // AgentEnded is agentEnded: the agent of run runID has ended.
 func (r *Engine) AgentEnded(runID int64) {
 	r.agentEnded(runID)
