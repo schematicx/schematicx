@@ -86,6 +86,9 @@ const DefaultTakeRetry = time.Second
 // context ended, when its ShutdownReportLimit is zero.
 const DefaultShutdownReportLimit = 5 * time.Second
 
+// DefaultDrainPoll is how often a draining Local asks Jobs how many runs hold its places, when its DrainPoll is zero.
+const DefaultDrainPoll = time.Second
+
 // maxRefusals is how many times in a row a report may be refused before Local gives the job up.
 const maxRefusals = 3
 
@@ -112,10 +115,17 @@ type Local struct {
 	// Relay, when set, is started by Run and stopped once every turn ended, and each turn's MCP calls go through it.
 	// When its Engine is set, Run sets Work.Origin to it, so repos not in Work.Clones are cloned with it as origin.
 	Relay *Relay
+	// Drain, once closed, makes Run announce Local draining: it goes on taking the jobs and actions Jobs give it, which
+	// are only those of the runs holding its places, and returns once no run holds one and none of its turns and
+	// actions is under way. Nil never drains.
+	Drain <-chan struct{}
+	// DrainPoll is how often a draining Local asks Jobs how many runs hold its places; zero means DefaultDrainPoll.
+	DrainPoll time.Duration
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
-// has sent its end, or failed to within twice ShutdownReportLimit. Its error is only Jobs' failing to take the announcement; a failed take is logged and tried again
+// has sent its end, or failed to within twice ShutdownReportLimit. Once Drain closes it returns, as well, when its
+// drain is over. Its error is only Jobs' failing to take the announcement; a failed take is logged and tried again
 // after TakeRetry, since the engine goes on counting Local's places.
 func (l *Local) Run(ctx context.Context) error {
 	places := l.Places
@@ -131,23 +141,27 @@ func (l *Local) Run(ctx context.Context) error {
 			l.Work.Origin = l.Relay.URL()
 		}
 	}
-	if err := l.Jobs.Announce(ctx, l.holder(), l.Work.Announcement(places)); err != nil {
+	announcement := l.Work.Announcement(places)
+	if err := l.Jobs.Announce(ctx, l.holder(), announcement); err != nil {
 		return fmt.Errorf("announce runner %s: %w", l.holder(), err)
 	}
 	var turns sync.WaitGroup
 	defer turns.Wait()
+	// busy counts the turns and actions under way, so a drain does not end while one still is.
+	var busy busyCount
 	takingCtx, stopTaking := context.WithCancel(ctx)
 	var actions sync.WaitGroup
-	actions.Go(func() { l.takeActions(ctx, takingCtx, &actions) })
+	actions.Go(func() { l.takeActions(ctx, takingCtx, &actions, &busy) })
+	actions.Go(func() { l.drain(takingCtx, stopTaking, announcement, &busy) })
 	defer func() {
 		stopTaking()
 		actions.Wait()
 	}()
 	for {
-		jobID, req, ok, err := l.Jobs.TakeJob(ctx, l.holder())
+		jobID, req, ok, err := l.Jobs.TakeJob(takingCtx, l.holder())
 		if err != nil {
 			l.logger().Error("take a job; trying again", "err", err)
-			if !l.waitToRetry(ctx) {
+			if !wait(takingCtx, l.TakeRetry, DefaultTakeRetry) {
 				return nil
 			}
 			continue
@@ -160,18 +174,58 @@ func (l *Local) Run(ctx context.Context) error {
 			l.logger().Warn("a job came as the runner stopped; leaving it unstarted", "job", jobID, "work_item", req.Ref)
 			return nil
 		}
-		turns.Go(func() { l.run(ctx, jobID, req) })
+		busy.add(1)
+		turns.Go(func() {
+			defer busy.add(-1)
+			l.run(ctx, jobID, req)
+		})
+	}
+}
+
+// drain waits for Drain to close, then announces a, draining, and ends the taking with stopTaking once Jobs answer
+// that no run holds a place and busy is idle, asking every DrainPoll. It returns when takingCtx ends. A failed
+// announcement or question is logged and tried again at the next poll.
+func (l *Local) drain(takingCtx context.Context, stopTaking func(), a Announcement, busy *busyCount) {
+	select {
+	case <-l.Drain:
+	case <-takingCtx.Done():
+		return
+	}
+	a.Draining = true
+	announced := false
+	for {
+		if !announced {
+			if err := l.Jobs.Announce(takingCtx, l.holder(), a); err != nil {
+				l.logger().Error("announce the runner draining; trying again", "err", err)
+			} else {
+				announced = true
+				l.logger().Info("draining: the running agents finish, no new run starts")
+			}
+		}
+		if announced && busy.idle() {
+			held, err := l.Jobs.HeldPlaces(takingCtx, l.holder())
+			switch {
+			case err != nil:
+				l.logger().Error("ask how many runs hold the runner's places; trying again", "err", err)
+			case held == 0 && busy.idle():
+				stopTaking()
+				return
+			}
+		}
+		if !wait(takingCtx, l.DrainPoll, DefaultDrainPoll) {
+			return
+		}
 	}
 }
 
 // takeActions takes actions until takingCtx ends and carries out each in its own goroutine under ctx, counted in
-// actions. A failed take is logged and tried again after TakeRetry.
-func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGroup) {
+// actions and busy. A failed take is logged and tried again after TakeRetry.
+func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGroup, busy *busyCount) {
 	for {
 		jobID, req, ok, err := l.Jobs.TakeAction(takingCtx, l.holder())
 		if err != nil {
 			l.logger().Error("take an action; trying again", "err", err)
-			if !l.waitToRetry(takingCtx) {
+			if !wait(takingCtx, l.TakeRetry, DefaultTakeRetry) {
 				return
 			}
 			continue
@@ -179,7 +233,11 @@ func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGr
 		if !ok {
 			return
 		}
-		actions.Go(func() { l.act(ctx, jobID, req) })
+		busy.add(1)
+		actions.Go(func() {
+			defer busy.add(-1)
+			l.act(ctx, jobID, req)
+		})
 	}
 }
 
@@ -319,13 +377,12 @@ func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.
 	}
 }
 
-// waitToRetry waits TakeRetry, or answers false when ctx ends first.
-func (l *Local) waitToRetry(ctx context.Context) bool {
-	wait := l.TakeRetry
-	if wait <= 0 {
-		wait = DefaultTakeRetry
+// wait waits d, or fallback when d is zero, or answers false when ctx ends first.
+func wait(ctx context.Context, d, fallback time.Duration) bool {
+	if d <= 0 {
+		d = fallback
 	}
-	t := time.NewTimer(wait)
+	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-t.C:
@@ -347,6 +404,24 @@ func (l *Local) logger() *slog.Logger {
 		return slog.New(slog.DiscardHandler)
 	}
 	return l.Logger
+}
+
+// busyCount counts the turns and actions under way.
+type busyCount struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (b *busyCount) add(d int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.n += d
+}
+
+func (b *busyCount) idle() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.n == 0
 }
 
 // eventQueue holds a turn's events from fill until next takes them, without bound, in the order they came.
