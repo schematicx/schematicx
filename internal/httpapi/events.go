@@ -55,7 +55,7 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	stream := &eventStream{w: w, rc: http.NewResponseController(w)}
 	for _, e := range d.Entries {
-		if err := stream.sendEntry(e); err != nil {
+		if err := stream.sendEntry(e.Seq, e, storedStatus(d.Run), nil); err != nil {
 			a.streamFailed(r, err)
 			return
 		}
@@ -78,6 +78,8 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sent := d.Seq
+	statuses := runStatuses{}
+	statuses.set(nil, storedStatus(d.Run))
 	for {
 		select {
 		case <-r.Context().Done():
@@ -96,10 +98,12 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			switch {
 			case e.Entry != nil:
-				err = stream.sendAgentEntry(*e.Entry, agent)
+				err = stream.sendEntry(e.Seq, *e.Entry, statuses.of(agent), agent)
 			case e.Moved != nil:
+				statuses.set(agent, factory.RunQueued)
 				err = stream.send(eventWire{Type: "moved", Seq: e.Seq, Station: e.Moved.Station, Number: &e.Moved.Number})
 			default:
+				statuses.set(agent, e.Status)
 				err = stream.send(eventWire{Type: "status", Seq: e.Seq, Status: string(e.Status), Agent: agent})
 			}
 			if err != nil {
@@ -122,17 +126,40 @@ type eventStream struct {
 	rc *http.ResponseController
 }
 
-func (s *eventStream) sendEntry(e factory.Entry) error {
-	return s.sendAgentEntry(e, nil)
+// runStatuses is the latest status of each agent's run, the main line's under the zero parentWire.
+type runStatuses map[parentWire]factory.Status
+
+func (s runStatuses) set(agent *parentWire, status factory.Status) {
+	// A queued run starts with an entry and no status event, so its live entries are a running run's.
+	if status == factory.RunQueued {
+		status = factory.RunRunning
+	}
+	s[agentKey(agent)] = status
 }
 
-// sendAgentEntry sends e as an entry of the spawned agent, or of the main line when agent is nil.
-func (s *eventStream) sendAgentEntry(e factory.Entry, agent *parentWire) error {
-	entry, err := entryWire(e)
+// of is the status of agent's run, running until an event says otherwise.
+func (s runStatuses) of(agent *parentWire) factory.Status {
+	if status, ok := s[agentKey(agent)]; ok {
+		return status
+	}
+	return factory.RunRunning
+}
+
+func agentKey(agent *parentWire) parentWire {
+	if agent == nil {
+		return parentWire{}
+	}
+	return *agent
+}
+
+// sendEntry sends e of a run of status, at the work item's change count seq, as an entry of the spawned agent, or of
+// the main line when agent is nil.
+func (s *eventStream) sendEntry(seq int64, e factory.Entry, status factory.Status, agent *parentWire) error {
+	entry, err := entryWire(e, status)
 	if err != nil {
 		return err
 	}
-	return s.send(eventWire{Type: "entry", Seq: e.Seq, Entry: entry, Agent: agent})
+	return s.send(eventWire{Type: "entry", Seq: seq, Entry: entry, Agent: agent})
 }
 
 func (s *eventStream) send(e eventWire) error {

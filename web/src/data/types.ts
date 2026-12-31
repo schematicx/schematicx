@@ -35,7 +35,7 @@ export interface ToolCall {
   name: string;
   arg: string;
   detail: string;
-  state: 'ok' | 'running' | 'failed';
+  state: 'ok' | 'running' | 'failed' | 'unanswered';
 }
 
 export type ChatEntry =
@@ -46,7 +46,8 @@ export type ChatEntry =
   | { kind: 'message'; text: string }
   /** What the person replied to the agent. */
   | { kind: 'reply'; text: string }
-  | { kind: 'tools'; tools: ToolCall[] }
+  /** `seq` names the run's entry, which comes again with the same seq once one of its calls is answered. */
+  | { kind: 'tools'; tools: ToolCall[]; seq?: number }
   /** A codex agent's progress sentence from its report call. */
   | { kind: 'report'; text: string }
   | { kind: 'thinking' }
@@ -71,8 +72,8 @@ export type ChatEntry =
     };
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */
-/** "queued" only for a spawned agent that has not started yet. */
-type AgentStatus = WorkItemStatus | 'queued';
+/** "queued" for a spawned agent that has not started yet, and for a run held for a sign-in. */
+export type AgentStatus = WorkItemStatus | 'queued';
 
 export interface AgentSummary {
   station: string;
@@ -97,7 +98,8 @@ export interface AgentSummary {
 }
 
 /** A work item with what its page and its agent's chat page show. */
-export interface WorkItemDetail extends WorkItemSummary {
+export interface WorkItemDetail extends Omit<WorkItemSummary, "status"> {
+  status: AgentStatus;
   /** Clock time the agent started, e.g. "14:20". */
   startTime: string;
   /** `link` is where the person acts, such as the PR a GitHub wait is for. */
@@ -111,6 +113,6 @@ export interface WorkItemDetail extends WorkItemSummary {
   agents: AgentSummary[];
   /** The work item's pull request, absent until one is opened. */
   pr?: { number: number; url: string };
-  /** True while it waits on GitHub rather than for a reply in the chat. */
+  /** Hides the reply box: true in a hold on GitHub; a live chat sets it at any wait whose last entry is no `message`. */
   waitingOnGitHub?: boolean;
 }

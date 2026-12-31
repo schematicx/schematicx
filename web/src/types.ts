@@ -108,7 +108,8 @@ interface ToolCallWire {
   name: string;
   arg: string;
   detail: string;
-  state: "ok" | "running" | "failed";
+  /** "running" only while the call's run is; a call without an answer in any other run is "unanswered". */
+  state: "ok" | "running" | "failed" | "unanswered";
 }
 
 /** One entry of a run, oldest first: the issue it started from, the agent's messages and tool calls, the outcome. */
@@ -120,7 +121,8 @@ export type RunEntryWire =
    */
   | { kind: "handoff"; from: string; at: string; text: string; outcome?: string; earlier: string[] }
   | { kind: "message"; text: string }
-  | { kind: "tools"; tools: ToolCallWire[] }
+  /** `seq` names the entry: once one of its calls is answered, the stream sends it again with the same seq. */
+  | { kind: "tools"; tools: ToolCallWire[]; seq?: number }
   /** A codex agent's progress sentence from its report call. */
   | { kind: "report"; text: string }
   /** What the agent asked the person, and when; its run waits for the reply. */
@@ -217,7 +219,7 @@ export interface AgentRefWire {
 export type WorkItemEventWire =
   | { type: "entry"; seq: number; entry: RunEntryWire; agent?: AgentRefWire }
   /** A main-line "waiting" leaves the stream open; its "done" and "failed" end it. A spawned agent's end none. */
-  | { type: "status"; seq: number; status: AgentStatusWire; agent?: AgentRefWire }
+  | { type: "status"; seq: number; status: AgentStatusWire | "queued"; agent?: AgentRefWire }
   /**
    * The work item moved on to `station`, where its agent `number` is queued; the stream goes on with that run. `number`
    * is 0 at a wait station, where no agent runs.

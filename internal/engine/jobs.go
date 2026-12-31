@@ -631,9 +631,11 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 	if session != "" {
 		w.t.session.stored = true
 	}
-	for i, e := range entries {
-		e.Seq = receipt.Seqs[i]
-		r.Events.Publish(Event{WorkItem: w.t.ref, Seq: e.Seq, Entry: &e, Agent: w.t.agent})
+	for i, e := range receipt.Entries {
+		if receipt.Seqs[i] == 0 {
+			continue
+		}
+		r.Events.Publish(Event{WorkItem: w.t.ref, Seq: receipt.Seqs[i], Entry: &e, Agent: w.t.agent})
 	}
 	return receipt, nil
 }

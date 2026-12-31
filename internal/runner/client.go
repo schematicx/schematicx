@@ -63,6 +63,8 @@ type Client struct {
 	mu      sync.Mutex
 	session string
 	takes   int64
+	// engineVersion is the protocol version the engine's last answer named, 0 for none.
+	engineVersion int
 }
 
 // Announce sends holder's announcement.
@@ -105,16 +107,54 @@ func (c *Client) ExtendJob(ctx context.Context, holder string, jobID int64) (tim
 	return e.Until, e.Extended, e.Stop, nil
 }
 
-// ReportJob sends report number of job jobID.
+// ReportJob sends report number of job jobID, without what an engine of an older protocol version would refuse.
 func (c *Client) ReportJob(ctx context.Context, holder string, jobID, number int64, outputs []Output, session string,
 	end *TurnEnd,
 ) (bool, int64, *TurnStop, error) {
+	if !c.engineReadsAnswers() {
+		outputs = withoutAnswers(outputs)
+	}
 	body := ReportBody{Holder: holder, Number: number, Outputs: outputs, Session: session, End: end}
 	var r ReportReceipt
 	if _, err := c.call(ctx, jobPath(jobID, "reports"), body, &r, c.callTimeout()); err != nil {
 		return false, 0, nil, fmt.Errorf("report %d of job %d: %w", number, jobID, err)
 	}
 	return r.Stored, r.Expected, r.Stop, nil
+}
+
+// noteEngineVersion keeps the protocol version named in the engine's answer; one that is no number counts as none.
+func (c *Client) noteEngineVersion(named string) {
+	version, err := strconv.Atoi(named)
+	if err != nil {
+		version = 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.engineVersion = version
+}
+
+func (c *Client) engineReadsAnswers() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.engineVersion >= answerProtocolVersion
+}
+
+// withoutAnswers is outputs as an engine older than answerProtocolVersion reads them: each call by its name, arg, detail
+// and state, and no Answer outputs.
+func withoutAnswers(outputs []Output) []Output {
+	var old []Output
+	for _, o := range outputs {
+		if o.Kind == Answer {
+			continue
+		}
+		var tools []ToolCall
+		for _, call := range o.Tools {
+			tools = append(tools, ToolCall{Name: call.Name, Arg: call.Arg, Detail: call.Detail, State: call.State})
+		}
+		o.Tools = tools
+		old = append(old, o)
+	}
+	return old
 }
 
 // TakeAction asks for an action for holder again each time the engine answers that none came, until one comes or ctx
@@ -294,6 +334,9 @@ func (c *Client) try(ctx context.Context, path string, payload []byte, timeout t
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
 		return 0, nil, err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		c.noteEngineVersion(resp.Header.Get(ProtocolHeader))
 	}
 	return resp.StatusCode, data, nil
 }

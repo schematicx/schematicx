@@ -41,8 +41,8 @@ type Jobs interface {
 }
 
 // RunnerAPI serves the runner protocol under runner.ProtocolPath: each call carries the key as a bearer token and
-// the runner's protocol version in runner.ProtocolHeader, and is decoded, handed to Jobs and its answer encoded.
-// Set its fields before it serves.
+// the runner's protocol version in runner.ProtocolHeader, and is decoded, handed to Jobs and its answer encoded, with
+// the engine's own version in the same header. Set its fields before it serves.
 type RunnerAPI struct {
 	jobs   Jobs
 	key    string
@@ -79,6 +79,7 @@ func (a *RunnerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRunnerError(w, http.StatusUnauthorized, "the runner key is missing or wrong")
 		return
 	}
+	w.Header().Set(runner.ProtocolHeader, strconv.Itoa(runner.ProtocolVersion))
 	version, err := strconv.Atoi(r.Header.Get(runner.ProtocolHeader))
 	if err != nil || version < runner.OldestProtocolVersion {
 		writeRunnerJSON(w, http.StatusUpgradeRequired, runner.VersionRefusal{

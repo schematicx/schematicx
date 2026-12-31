@@ -2,6 +2,8 @@ package factory
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"time"
 )
 
@@ -19,6 +21,8 @@ const (
 	KindComment  = "comment"
 	KindDone     = "done"
 	KindFailed   = "failed"
+	// KindAnswer is never stored as an entry of its own: it sets the answer of a call of a tools entry before it.
+	KindAnswer = "answer"
 )
 
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
@@ -66,19 +70,93 @@ type ToolsData struct {
 	Tools []ToolCall `json:"tools"`
 }
 
-// The states of a finished tool call.
+// The states of a tool call.
 const (
 	ToolOK     = "ok"
 	ToolFailed = "failed"
+	// ToolRunning and ToolUnanswered are how a call without an answer is shown, by its run's status; never stored.
+	ToolRunning    = "running"
+	ToolUnanswered = "unanswered"
 )
 
-// ToolCall is one tool call in the shape of ToolCallWire in web/src/types.ts: the tool, what it was called on and the
-// first line of its result.
+// NoAnswerRecorded is the detail a call is shown with when its run no longer runs and gave it no answer.
+const NoAnswerRecorded = "no answer recorded"
+
+// ToolCall is one tool call: in the shape of ToolCallWire in web/src/types.ts the tool, what it was called on and the
+// first line of its result, and, kept for reading a run but not sent to the page, its ID in the program's stream, its
+// Input and the text of its answer, Output, each with how many characters were left out of its middle, and Waiting
+// while its answer has not come.
 type ToolCall struct {
-	Name   string `json:"name"`
-	Arg    string `json:"arg"`
-	Detail string `json:"detail"`
-	State  string `json:"state"`
+	Name      string `json:"name"`
+	Arg       string `json:"arg"`
+	Detail    string `json:"detail"`
+	State     string `json:"state"`
+	ID        string `json:"id,omitempty"`
+	Input     string `json:"input,omitempty"`
+	InputCut  int    `json:"input_cut,omitempty"`
+	Output    string `json:"output,omitempty"`
+	OutputCut int    `json:"output_cut,omitempty"`
+	Waiting   bool   `json:"waiting,omitempty"`
+}
+
+// AnswerData is an answer's data: the call ID it answers, the text of the answer with how many characters were left out
+// of it, and the call's state and detail.
+type AnswerData struct {
+	ID        string `json:"id"`
+	State     string `json:"state,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	Output    string `json:"output,omitempty"`
+	OutputCut int    `json:"output_cut,omitempty"`
+}
+
+// Answer sets c's answer from a and ends the wait.
+func (c *ToolCall) Answer(a AnswerData) {
+	c.Output, c.OutputCut = a.Output, a.OutputCut
+	c.Waiting = false
+	if a.State != "" {
+		c.State = a.State
+	}
+	if a.Detail != "" {
+		c.Detail = a.Detail
+	}
+}
+
+// shownIn is c as a run of status shows it: one without an answer is running only while the run is.
+func (c ToolCall) shownIn(status Status) ToolCall {
+	if !c.Waiting {
+		return c
+	}
+	c.Waiting = false
+	if status == RunRunning {
+		c.State = ToolRunning
+	} else {
+		c.State, c.Detail = ToolUnanswered, NoAnswerRecorded
+	}
+	return c
+}
+
+// ShownIn is e as a run of status shows it: the calls of a tools entry that have no answer are running while the run
+// is, and else unanswered.
+func (e Entry) ShownIn(status Status) (Entry, error) {
+	if e.Kind != KindTools {
+		return e, nil
+	}
+	var d ToolsData
+	if err := json.Unmarshal(e.Data, &d); err != nil {
+		return Entry{}, fmt.Errorf("tools entry %d: %w", e.Seq, err)
+	}
+	if !slices.ContainsFunc(d.Tools, func(c ToolCall) bool { return c.Waiting }) {
+		return e, nil
+	}
+	for i, c := range d.Tools {
+		d.Tools[i] = c.shownIn(status)
+	}
+	data, err := json.Marshal(d)
+	if err != nil {
+		return Entry{}, fmt.Errorf("tools entry %d: %w", e.Seq, err)
+	}
+	e.Data = data
+	return e, nil
 }
 
 // QuestionData is a question entry's data: what the agent asked the person and when.

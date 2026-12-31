@@ -351,7 +351,20 @@ agent finished sends the `done` entry, then `status: waiting`, and stays open; a
 after its entries too. When the wait ends it sends the `event` entry, then the `moved` event, or `status: done` at
 `end`. A move into a wait station, where no agent runs, sends `moved` with `number: 0`, then `status: waiting`, and
 stays open. A hold until a sign-in sends the `sign_in_needed` entry, then `status: queued`, the run's stored status;
-its end sends the `signed_in` entry, then `status: queued` again, and the run's `running` once it starts. Only `done` and `failed` end the stream.
+its end sends the `signed_in` entry, then `status: queued` again. Once the run starts, a spawned one sends its
+`running`, and one on the main line its `issue` entry, with no status. Only `done` and `failed` end the stream.
+
+A main-line `issue` entry opens a run each time it starts, and a `running` after `done`, `failed` or a hold on GitHub
+is a new run's. The page asks for the work item again at both, as only the answer says which run's entries to show. At
+a `running` on the main line, a `done` entry in the chat it shows tells it that the event is a new run's. A run that
+waited for a reply or its spawned agents has no such entry, and goes on in place. The `done` entry says only this, not
+what a waiting run waits for.
+
+A `tools` entry carries its own `seq`. A call without an answer is sent `running` while its run is running, and else
+`unanswered` with the detail `no answer recorded`; a `status` event sends no such entry again, so the page changes the
+state of the calls it shows, also at a `moved` event, which ends their run. Once the answer comes, the stream sends the
+entry again, its calls' states updated, under a new event `seq` but with the entry's own `seq` kept, and the page puts
+it in the place of the entry of that `seq`.
 
 A spawned agent's entries and statuses arrive on the same stream, each with `agent: { station, number }` naming it;
 events of the main line have no `agent`. A spawned agent's `done` or `failed` status ends only that agent's run, so the
