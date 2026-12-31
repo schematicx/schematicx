@@ -200,7 +200,8 @@ jira:
   ([gateway.md](gateway.md#jira)); `JIRA_AUTHORIZATION` when left out. It may not start with `SCHEMATICX_`, and no
   MCP server may name it in its `env` or `token_env`. Like every identity's and MCP server's access, the variable is
   taken out of the environment of every agent. Under `schematicx engine start` the gateway's `gateway.yaml` names the
-  variable instead, and this one is only hidden from the agents.
+  variable instead. Give both the same name: this one is hidden from the agents, and named in the client when Jira
+  refuses the access.
 - `projects` (at least one) are the projects polled, each with its `key`, such as `ABC` (a capital letter, then
   capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once.
 - `trusted_account_ids` are the Jira accountIds whose labels start work; none when left out.

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +65,37 @@ func TestClient_StopsWaitingOutA429WhenItsContextEnds(t *testing.T) {
 	var status *jira.StatusError
 	if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Myself = %v, want the 429 and context.DeadlineExceeded", err)
+	}
+}
+
+func TestClient_KeepsLaterCallsFromJiraUntilA429sRetryAfterHasPassed(t *testing.T) {
+	// Given a Jira that answered a call 429 with Retry-After: 60, whose context ended during that wait
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	client := jira.NewClient(server.URL, fakeAuthorization)
+	first, cancelFirst := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancelFirst()
+	if _, err := client.Myself(first); err == nil {
+		t.Fatal("the first call answered, want the 429")
+	}
+
+	// When making another call
+	second, cancelSecond := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancelSecond()
+	_, err := client.GetIssue(second, "ABC-1")
+
+	// Then it fails with the same 429, and Jira was asked only once
+	var status *jira.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests {
+		t.Errorf("GetIssue = %v, want the 429", err)
+	}
+	if got := asked.Load(); got != 1 {
+		t.Errorf("Jira was asked %d times, want 1", got)
 	}
 }
 

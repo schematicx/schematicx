@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,6 +36,11 @@ type Client struct {
 	HTTP *http.Client
 	// Timeout bounds each request; zero means DefaultTimeout.
 	Timeout time.Duration
+
+	mu sync.Mutex
+	// limitedUntil is when Jira's last 429, refused, lets c call again.
+	limitedUntil time.Time
+	refused      error
 }
 
 // NewClient is a Client of the Jira site (https://example.atlassian.net) sending authorization, as it is, as
@@ -156,18 +162,43 @@ func (c *Client) Myself(ctx context.Context) (string, error) {
 }
 
 // get sends a GET of path with query and decodes the answer into into. A 429 is waited out for as long as its
-// Retry-After says, within ctx, and sent again.
+// Retry-After says, within ctx, and sent again; every other call of c waits it out too, also one made after ctx ended.
 func (c *Client) get(ctx context.Context, path string, query url.Values, into any) error {
 	for {
+		if err := c.waitOutLimit(ctx); err != nil {
+			return err
+		}
 		wait, err := c.getOnce(ctx, path, query, into)
 		if wait == 0 {
 			return err
+		}
+		c.limit(time.Now().Add(wait), err)
+	}
+}
+
+// limit keeps every call of c from Jira until until, for refused, Jira's 429.
+func (c *Client) limit(until time.Time, refused error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until.After(c.limitedUntil) {
+		c.limitedUntil, c.refused = until, refused
+	}
+}
+
+// waitOutLimit waits until Jira's last 429 lets c call again; when ctx ends first it answers that 429 with ctx's error.
+func (c *Client) waitOutLimit(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		wait, refused := time.Until(c.limitedUntil), c.refused
+		c.mu.Unlock()
+		if wait <= 0 {
+			return nil
 		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errors.Join(err, ctx.Err())
+			return errors.Join(refused, ctx.Err())
 		case <-timer.C:
 		}
 	}
