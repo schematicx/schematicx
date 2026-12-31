@@ -417,6 +417,42 @@ func TestRelay_ForwardsGitToTheEngineWithTheCallersAuthorizationOnly(t *testing.
 	}
 }
 
+func TestRelay_ForwardsAnEightMebibyteGitAnswerWholeAfterTheEngineReadsTheRequest(t *testing.T) {
+	// Given an engine that reads a whole git-upload-pack request before it answers with 8 MiB of varied bytes
+	answer := make([]byte, 8<<20)
+	for i := range answer {
+		answer[i] = byte(i * 7 % 251)
+	}
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write(answer)
+	}))
+	defer engine.Close()
+	relay := startRelay(t, engine.URL)
+
+	// When git posts a few hundred KiB of wants and haves to the relay
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+		relay.URL()+"/git/acme/widgets.git/git-upload-pack", strings.NewReader(strings.Repeat("0032want 0123456789\n", 20000)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(resp.Body)
+
+	// Then the whole answer came back
+	if err != nil || resp.StatusCode != http.StatusOK || string(got) != string(answer) {
+		t.Errorf("answer = %d with %d of %d bytes, err %v; want 200 with the engine's answer whole",
+			resp.StatusCode, len(got), len(answer), err)
+	}
+}
+
 func TestRelay_ForwardsAnMCPCallToTheEngineItWasGivenWhateverHostTheTurnsURLNames(t *testing.T) {
 	// Given a relay for an engine, and a turn whose MCP URL names a host other than the engine's address
 	var gotPath string
