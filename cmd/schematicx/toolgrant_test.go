@@ -108,7 +108,7 @@ func grantedToolServers(t *testing.T, tools ...string) (toolServers, *gateway.Cl
 	t.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, nil))
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, nil,
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, gateway.Settings{},
 		gateway.CopiesConfig{Dir: t.TempDir(), URL: func(string) string { return "" }}, logger)
 	if err != nil {
 		t.Fatal(err)

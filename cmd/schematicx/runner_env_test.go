@@ -154,16 +154,16 @@ func TestRunnerDir_MakesTheDefaultFolderUnderARelativeHomeAbsolute(t *testing.T)
 	}
 }
 
-func TestEngineURL_RefusesAnAddressWithAQueryOrAFragment(t *testing.T) {
-	for _, raw := range []string{"http://engine:8080?x=y", "http://engine:8080/#top", "http://engine:8080?"} {
+func TestGatewayURL_RefusesAnAddressWithAQueryOrAFragment(t *testing.T) {
+	for _, raw := range []string{"http://gateway:7244?x=y", "http://gateway:7244/#top", "http://gateway:7244?"} {
 		t.Run(raw, func(t *testing.T) {
-			// Given an engine address with a query or a fragment
-			// When reading it as --engine's value
-			_, err := engineURL(raw)
+			// Given a gateway address with a query or a fragment
+			// When reading it as --gateway's value
+			_, err := gatewayURL(raw)
 
 			// Then it is refused
 			if err == nil {
-				t.Errorf("engineURL(%q) = nil error, want it refused", raw)
+				t.Errorf("gatewayURL(%q) = nil error, want it refused", raw)
 			}
 		})
 	}

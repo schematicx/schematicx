@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
@@ -35,6 +36,10 @@ type Server struct {
 	mux        *http.ServeMux
 	routes     routes
 	copies     *Copies
+	// mayMerge reports whether the gateway merges repo's pull requests; nil merges any repo's.
+	mayMerge func(repo string) bool
+	// announced are the settings Pull announces to the engine before it takes jobs.
+	announced gatewayjobs.Settings
 }
 
 // openPullRequestWire is the body of an OpenPullRequest action.
@@ -141,7 +146,8 @@ const exchangeTimeoutHeader = "X-Gateway-Exchange-Timeout-Ms"
 // maxRequestBody bounds an action's request body; a review with its comments is far smaller.
 const maxRequestBody = 1 << 20
 
-// NewServer returns a gateway calling GitHub with gh, under a new random key that only Client hands out.
+// NewServer returns a gateway calling GitHub with gh, merging in any repo, under a new random key that only Client
+// hands out.
 func NewServer(gh *github.Client, logger *slog.Logger) (*Server, error) {
 	return newServer(gh, nil, logger)
 }
@@ -186,7 +192,13 @@ func isGitHubName(segment string) bool {
 // Client returns a client of s holding s's key that sends each call as a job on jobs, a board of gateway jobs such as
 // *gatewayjobs.Board, which s carries out as it Pulls them.
 func (s *Server) Client(jobs http.RoundTripper) *Client {
-	return &Client{key: s.key, jobs: jobs}
+	return NewClient(s.key, jobs)
+}
+
+// NewClient is the engine's client of a gateway whose jobs carry key, as Settings' EngineKey names it, putting each call
+// on jobs.
+func NewClient(key string, jobs http.RoundTripper) *Client {
+	return &Client{key: key, jobs: jobs}
 }
 
 // GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
@@ -594,6 +606,11 @@ func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) {
 	number, ok := s.numberOf(w, r)
 	var body mergeWire
 	if !ok || !s.decode(w, r, "MergePullRequest", &body) {
+		return
+	}
+	if s.mayMerge != nil && !s.mayMerge(repoOf(r)) {
+		s.logger.Warn("gateway refused a merge", "repo", repoOf(r), "number", number, "reason", "not in may_merge")
+		s.writeError(w, errorWire{Kind: kindMergeNotAllowed, Repo: repoOf(r)})
 		return
 	}
 	merged, err := s.githubOf(r).MergePullRequest(r.Context(), repoOf(r), number, body.SHA)

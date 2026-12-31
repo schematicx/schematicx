@@ -1,19 +1,22 @@
 # The runner program
 
 `schematicx runner start` runs a runner as a program of its own: it takes the turns and actions of an engine served by
-`schematicx engine start`, on this machine or another, and starts the agents in a folder of its own.
+`schematicx engine start`, through the gateway served by `schematicx gateway start` ([gateway.md](gateway.md)), on
+this machine or another, and starts the agents in a folder of its own.
 [runner.md](runner.md) describes the jobs it takes and [runner-api.md](runner-api.md) the HTTP API it calls them
 through.
 
 ```sh
-SCHEMATICX_RUNNER_KEY=<key> schematicx runner start --engine http://<engine-host>:<port> [--dir <folder>] \
+SCHEMATICX_RUNNER_KEY=<key> schematicx runner start --gateway http://<gateway-host>:<port> [--dir <folder>] \
   [--name <holder>] [--max-agents <n>]
 ```
 
-- `--engine` is the engine's address. Without it the command exits 1 naming `--engine`.
-  It must reach the engine directly, or through a proxy that passes `Host` on: git requests go to it as requests
+- `--gateway` is the gateway's address, the runner's one address for its work, its agents' tools and its code: the
+  gateway passes the runner API and the MCP calls on to the engine and serves the copies of the repos itself.
+  `--engine` is an older name for the same flag. Without either the command exits 1 naming `--gateway`.
+  It must reach the gateway directly, or through a proxy that passes `Host` on: git requests go to it as requests
   to `localhost`.
-- `SCHEMATICX_RUNNER_KEY` holds the key the engine was started with. Without it the command exits 1 naming the
+- `SCHEMATICX_RUNNER_KEY` holds the key the engine and the gateway were started with. Without it the command exits 1 naming the
   variable.
 - `--dir` is the runner's folder, `$SCHEMATICX_RUNNER_HOME` when not given, then `~/.schematicx-runner`. It holds the
   clones under `clones/<owner>/<repo>`, the worktrees under `checkouts/` and the runs' temporary folders under `tmp/`.
@@ -32,7 +35,7 @@ The runner's agents talk only to the runner. At start it serves a relay on `127.
 
 - Each turn's MCP endpoint is given to the agent as `http://127.0.0.1:<port>/mcp/<id>`, an id of the turn's own, and
   each call is forwarded to the engine's endpoint for the run. The registration ends with the turn.
-- `http://127.0.0.1:<port>/git/<owner>/<repo>.git` is forwarded to the engine's `/git/`, the gateway's copies of the
+- `http://127.0.0.1:<port>/git/<owner>/<repo>.git` is forwarded to the gateway's `/git/`, its copies of the
   repos. It is each clone's origin, so the agent's git and the runner's hand-overs reach the engine through it. The
   relay passes on the caller's own `Authorization`, the run's key, and adds none.
 

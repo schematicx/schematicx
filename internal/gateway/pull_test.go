@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 )
@@ -420,6 +423,8 @@ type givingOne struct {
 	answers chan gatewayjobs.Answer
 }
 
+func (g *givingOne) Announce(context.Context, gatewayjobs.Settings) error { return nil }
+
 func (g *givingOne) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	if g.given.CompareAndSwap(false, true) {
 		return g.job, true, nil
@@ -460,5 +465,49 @@ func TestPull_AnswersAJobWhoseHandlerPanicsAsAnUnknownOutcome(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the job was never answered")
+	}
+}
+
+func TestPull_AnnouncesTheGatewaysIdentitiesInTheirOrderMayMergeAndReposBeforeTakingJobs(t *testing.T) {
+	// Given a gateway holding identities zeta and alpha, written in that order, that may merge acme/widgets and serves
+	// acme/widgets and acme/gadgets, and a board whose handler sends what is announced to it to a channel
+	t.Setenv("ZETA_TOKEN", "ghp_zeta")
+	t.Setenv("ALPHA_TOKEN", "ghp_alpha")
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")},
+		gateway.Settings{
+			Identities: map[string]config.Identity{
+				"alpha": {TokenEnv: "ALPHA_TOKEN"}, "zeta": {TokenEnv: "ZETA_TOKEN"},
+			},
+			IdentityOrder: []string{"zeta", "alpha"}, MayMerge: []string{"acme/widgets"},
+			Repos: []string{"acme/widgets", "acme/gadgets"},
+		}, noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := gatewayjobs.NewBoard()
+	handler := gatewayjobs.NewHandler(board, jobsKey, slog.New(slog.DiscardHandler))
+	announced := make(chan gatewayjobs.Settings, 1)
+	handler.OnSettings = func(s gatewayjobs.Settings) { announced <- s }
+	served := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		board.Close()
+		served.Close()
+	})
+
+	// When the gateway pulls the board's jobs
+	pull(t, gw, takerAt(served, served.URL))
+
+	// Then the board's handler got its identities in their order, its may_merge and its repos
+	want := gatewayjobs.Settings{
+		Identities: []string{"zeta", "alpha"}, MayMerge: []string{"acme/widgets"},
+		Repos: []string{"acme/widgets", "acme/gadgets"},
+	}
+	select {
+	case got := <-announced:
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("announced settings (-want +got):\n%s", diff)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gateway announced no settings")
 	}
 }

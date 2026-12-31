@@ -288,6 +288,15 @@ GitHub's issue comments endpoint takes `Pull requests: read` or `Issues: read`.
 
 ### The gateway
 
+`schematicx engine start` starts no gateway and reads no GitHub key: it serves the board of gateway jobs first and
+waits for `schematicx gateway start` ([gateway.md](gateway.md)) to announce its identities, in their order, its
+`may_merge` and its repos. Only then does it build the definition, the identities' clients, `Engine.MayMerge`,
+`IdentityOrder` and the poller, and recover; until then the app answers 503. Its `config.yaml` may not have
+`identities` or `may_merge`, which are `gateway.yaml`'s: engine start exits 2 naming `gateway.yaml` when it does. It
+exits 1 when the gateway does not serve a repo of `config.yaml`, naming the repo, or an announced identity is also an
+outside reviewer. `schematicx start` runs its gateway in its own program from `config.yaml`, whose announcement goes the
+same way.
+
 The gateway is the only place that holds the main token and reaches GitHub with git, through the same `gateway.Server`
 that answers the engine's GitHub calls, which it takes as jobs. Its listener serves git's copies to runners and nothing
 else: a request under `/gateway/v1/`, the engine's API, is answered 403 there, with any key, and the refusal is logged. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
@@ -936,7 +945,8 @@ the restart's recovery, which fails the running runs whose job no separate runne
 
 The merge station is the station that lists `merge_pr`; its agent merges the work item's PR with that tool, whose gates
 [definition.md](definition.md) lists in order under "Pull request tools". Who may merge at all is set by `may_merge` in
-the home's `config.yaml` and by `.factory/repo.yaml` on the repository's default branch.
+the home's `config.yaml` (in `gateway.yaml` for `schematicx engine start`, whose gateway also refuses the merge of any
+other repo's pull request) and by `.factory/repo.yaml` on the repository's default branch.
 
 **Review gate.** When a review station (an agent station with `read_pr` and none of `Edit`, `Write`, `Bash` and
 `merge_pr`) finishes toward the merge station, or a spawned review finishes with a pass, the pass is for the commit the

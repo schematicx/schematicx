@@ -1185,7 +1185,7 @@ func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
 	t.Cleanup(fakeGitHub.Close)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	gw, _, stop, err := startGateway(t.Context(), gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
-		nil, noCopies(t), nil, logger)
+		gateway.Settings{}, noCopies(t), nil, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1203,7 +1203,7 @@ func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
 		t.Fatal(err)
 	}
 	workItems := workItemsSettings(cfg, def)
-	readThroughGateway(&workItems, cfg, reads)
+	readThroughGateway(&workItems, cfg, nil, reads)
 	return workItems, stopOnce
 }
 
@@ -1305,7 +1305,7 @@ func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
 	t.Cleanup(fakeGitHub.Close)
 	signalled, signal := context.WithCancel(t.Context())
 	gw, _, stop, err := startGateway(signalled, gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
-		nil, noCopies(t), nil, slog.New(slog.DiscardHandler))
+		gateway.Settings{}, noCopies(t), nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1332,7 +1332,7 @@ func TestStartGateway_CarriesAWriteSentAfterTheSignalToItsEnd(t *testing.T) {
 func TestStartGateway_StopsWithoutWaitingOnAConnectionThatSentNothing(t *testing.T) {
 	// Given a started gateway with a connection open to it on which nothing was sent
 	_, url, stop, err := startGateway(t.Context(),
-		gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, nil, noCopies(t), nil,
+		gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticToken("t")}, gateway.Settings{}, noCopies(t), nil,
 		slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

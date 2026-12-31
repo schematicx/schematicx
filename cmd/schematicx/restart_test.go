@@ -23,17 +23,16 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
-	"github.com/schematicx/schematicx/internal/gateway"
 )
 
 // childEngineEnv holds the childEngine a test binary started with it serves as `schematicx engine start` does.
 const childEngineEnv = "SCHEMATICX_TEST_CHILD_ENGINE"
 
-// childEngine is the home, fake GitHub and address of an engine alone run in a process of its own.
+// childEngine is the home and address of an engine alone run in a process of its own, which reaches GitHub only
+// through a gateway.
 type childEngine struct {
-	Home      string `json:"home"`
-	GitHubURL string `json:"gitHubURL"`
-	Listen    string `json:"listen"`
+	Home   string `json:"home"`
+	Listen string `json:"listen"`
 }
 
 // runChildEngine serves the childEngine in childEngineEnv until the process gets SIGTERM, as `schematicx engine start`
@@ -48,10 +47,7 @@ func runChildEngine() {
 		fmt.Fprintln(os.Stderr, "child engine:", err)
 		os.Exit(1)
 	}
-	opts := startOptions{
-		gitHubGitURL: cloneOrigin, home: c.Home, pollInterval: 10 * time.Millisecond, engineOnly: true,
-		github: gateway.Tokens{GitHubURL: c.GitHubURL, Main: staticToken("t")},
-	}
+	opts := startOptions{home: c.Home, pollInterval: 10 * time.Millisecond, engineOnly: true}
 	listen := func(string) (net.Listener, error) {
 		var lc net.ListenConfig
 		return lc.Listen(context.Background(), "tcp", c.Listen)
@@ -143,7 +139,7 @@ func waitDetail(t *testing.T, base string, cookie *http.Cookie, what string, don
 }
 
 func TestEngineRestart_TheRunnersAgentGoesOnAndItsRunEndsDoneWithEachOutputOnceAndOnePost(t *testing.T) {
-	// Given the engine alone in a process of its own and a separate runner, on a home whose minimal factory builds
+	// Given the engine alone in a process of its own, a gateway beside it and a separate runner, on a home whose minimal factory builds
 	// issue 7 as M-1 and opens its PR, and a claude that says one thing, says a second thing and opens the PR once the
 	// engine's process has stopped, says a third once it has started again, then calls finish
 	records := t.TempDir()
@@ -183,12 +179,14 @@ tool open_pr '{}'
 while [ ! -e '`+restarted+`' ]; do sleep 0.01; done
 say 3 "After the restart."
 finish_ok; tail -n 1 '`+stream+"'")
-	t.Setenv(runnerKeyEnv, "the-runners-key")
-	engine := childEngine{Home: home, GitHubURL: gitHubServer.URL, Listen: "127.0.0.1:0"}
+	// The gateway is started first, as it waits for an engine that is not there yet.
+	engine := childEngine{Home: home, Listen: freeAddress(t)}
+	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen, ""), gitHubServer.URL,
+		map[string]string{"acme/widgets": fakeGitHub.origin})
 	base, stopEngine := startChildEngine(t, engine)
 	runnerDir := t.TempDir()
 	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), runnerDir)
-	runnerOpts, ok := parseRunnerStart([]string{"--dir", runnerDir, "--engine", base, "--name", "laptop"}, io.Discard)
+	runnerOpts, ok := parseRunnerStart([]string{"--dir", runnerDir, "--gateway", gw, "--name", "laptop"}, io.Discard)
 	if !ok {
 		t.Fatal("runner start's flags did not parse")
 	}

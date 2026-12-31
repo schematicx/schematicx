@@ -54,7 +54,7 @@ func (r restartable) new() (*gateway.Server, error) { return r.newAt(nil) }
 
 // newAt is new with the gateway's clock now, nil for time.Now.
 func (r restartable) newAt(now func() time.Time) (*gateway.Server, error) {
-	return gateway.New(gateway.Tokens{GitHubURL: r.standIn.URL, Main: staticTokenSource("ghp_main_secret")}, nil,
+	return gateway.New(gateway.Tokens{GitHubURL: r.standIn.URL, Main: staticTokenSource("ghp_main_secret")}, gateway.Settings{},
 		gateway.CopiesConfig{
 			Dir: r.home, URL: func(repo string) string { return r.standIn.URL + "/" + repo + ".git" }, Now: now,
 		}, slog.New(slog.DiscardHandler))

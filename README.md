@@ -34,8 +34,10 @@ Here it asks for "Local path to the repository": give the folder of the repo the
 is the current folder. It then asks for "GitHub owner/repo", with that repo's `origin` as the default: press Enter to
 keep it, or type it as `owner/repo`.
 `start` prints the address it serves; open it in a browser. `schematicx` with no command prints the full help.
-`schematicx engine start` serves the same without a runner of its own, for runners in other programs, which call it
-with the key in `SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
+`schematicx engine start` serves the same without a runner or a gateway of its own. `schematicx gateway start` then
+holds the GitHub keys, `identities` and `may_merge` in its `gateway.yaml` ([docs/gateway.md](docs/gateway.md)), and
+`schematicx runner start --gateway` runs agents, reaching only the gateway. The three share the key in
+`SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
 
 ## Install a release
 
@@ -128,6 +130,8 @@ The tools, the access levels and what each override checks are in [docs/factory-
 
 - [docs/definition.md](docs/definition.md): the definition format, its stations, tools and outcomes.
 - [docs/engine.md](docs/engine.md): how the engine takes a work item through its factory.
+- [docs/gateway.md](docs/gateway.md): `schematicx gateway start`, the gateway on its own for an engine started with
+  `engine start`: `gateway.yaml`, the shared key, and what it passes on and refuses.
 - [docs/runner-program.md](docs/runner-program.md): `schematicx runner start`, a runner on its own for an engine
   started with `engine start`, and the relay its agents reach the engine through.
 - [docs/web-api.md](docs/web-api.md): what the client reads to show a work item and its agents.
