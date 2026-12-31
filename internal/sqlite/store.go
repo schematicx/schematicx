@@ -28,8 +28,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 // OpenUnlessMigrating is Open for a caller that may not always migrate: when some embedded migration is not yet
-// applied, it calls mayMigrate first and fails without applying any when mayMigrate fails. It calls the release
-// mayMigrate returns once migrating ends. On a fully migrated database it never calls mayMigrate.
+// applied, it calls mayMigrate first and applies none when mayMigrate fails. The open then fails, unless another
+// process has applied every migration in the meantime: then it opens. It calls the release mayMigrate returns once
+// migrating ends. On a fully migrated database it never calls mayMigrate.
 func OpenUnlessMigrating(ctx context.Context, path string, mayMigrate func() (release func(), err error)) (*Store, error) {
 	s, _, err := openAsking(ctx, path, migrationFiles, mayMigrate)
 	return s, err

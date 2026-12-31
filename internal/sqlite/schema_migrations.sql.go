@@ -62,7 +62,7 @@ func (q *Queries) RecordMigration(ctx context.Context, arg RecordMigrationParams
 }
 
 const schemaMigrationsExists = `-- name: SchemaMigrationsExists :one
-SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations') AS found
+SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations' COLLATE NOCASE) AS found
 `
 
 func (q *Queries) SchemaMigrationsExists(ctx context.Context) (bool, error) {

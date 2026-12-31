@@ -427,6 +427,43 @@ func TestOpenUnlessMigrating_DoesNotAskOnAFullyMigratedDatabase(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 }
 
+func TestOpenUnlessMigrating_DoesNotAskWhenTheMigrationTableNameIsInAnotherCase(t *testing.T) {
+	// Given a fully migrated database whose migration table is named SCHEMA_MIGRATIONS
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	for _, stmt := range []string{
+		"ALTER TABLE schema_migrations RENAME TO renamed_migrations",
+		"ALTER TABLE renamed_migrations RENAME TO SCHEMA_MIGRATIONS",
+	} {
+		if _, err := s.writer.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	asked := false
+	refuse := func() (func(), error) {
+		asked = true
+		return nil, errors.New("refused")
+	}
+
+	// When opening it with a callback that refuses
+	s, err = OpenUnlessMigrating(t.Context(), path, refuse)
+
+	// Then it opens without asking
+	if asked {
+		t.Error("the callback was called on a fully migrated database")
+	}
+	if err != nil {
+		t.Fatalf("open unless migrating: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+}
+
 func TestOpenUnlessMigrating_LeavesTheDatabaseAtItsMigrationWhenTheCallbackRefuses(t *testing.T) {
 	// Given a database migrated with every embedded migration but the last
 	path := migratedToAllButTheLast(t)
