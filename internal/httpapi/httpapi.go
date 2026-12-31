@@ -75,6 +75,8 @@ type WorkItems struct {
 	TriggerLabels func() (factoryLabel, trigger string)
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
+	// Jira tells whether Jira can be read, in the same shape; nil means no Jira is polled.
+	Jira func() GitHubStatus
 	// UnreadableRepos gives the repos GitHub answered 404 for, in Repos order; nil means none.
 	UnreadableRepos func() []string
 	// Definition holds the factories GET /api/factories, the overview map and GET /api/usage show.
@@ -327,6 +329,8 @@ type workItemsResponse struct {
 	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       GitHubStatus   `json:"github"`
+	// Jira is ok when no Jira is polled.
+	Jira GitHubStatus `json:"jira"`
 	// UnreadableRepos is never null: [] when GitHub reads every repo.
 	UnreadableRepos []string `json:"unreadableRepos"`
 }
@@ -456,8 +460,16 @@ func (a *api) workItemsSnapshot(ctx context.Context, factoryKey string) (workIte
 		FactoryLabel:    factoryLabel,
 		TriggerLabel:    trigger,
 		GitHub:          a.workItems.GitHub(),
+		Jira:            a.jiraStatus(),
 		UnreadableRepos: a.unreadableRepos(),
 	}, nil
+}
+
+func (a *api) jiraStatus() GitHubStatus {
+	if a.workItems.Jira == nil {
+		return GitHubStatus{OK: true}
+	}
+	return a.workItems.Jira()
 }
 
 func (a *api) unreadableRepos() []string {

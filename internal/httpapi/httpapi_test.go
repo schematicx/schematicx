@@ -844,6 +844,7 @@ type workItemsResponse struct {
 	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       gitHubWire     `json:"github"`
+	Jira         gitHubWire     `json:"jira"`
 	// UnreadableRepos is a pointer so that a missing or null field differs from [].
 	UnreadableRepos *[]string `json:"unreadableRepos"`
 }
@@ -939,6 +940,7 @@ func TestListWorkItems_AnswersTheStoredItemsNewestFirstWithReposLabelAndGitHub(t
 		FactoryLabel:    "factory:gizmo",
 		TriggerLabel:    "ready",
 		GitHub:          gitHubWire{OK: true},
+		Jira:            gitHubWire{OK: true},
 		UnreadableRepos: &[]string{},
 	}
 	if diff := cmp.Diff(want, decodeWorkItems(t, body)); diff != "" {
@@ -1132,6 +1134,53 @@ func TestListWorkItems_AnswersGitHubOKWithoutAnErrorKeyAfterALaterSuccessfulPoll
 	}
 	if got := string(raw.GitHub); got != `{"ok":true}` {
 		t.Errorf("github = %s, want {\"ok\":true}", got)
+	}
+}
+
+func TestListWorkItems_ShowsTheJiraPollersProblemBesideGitHub(t *testing.T) {
+	t.Parallel()
+
+	// Given a Jira poller whose last poll found the gateway's Jira access refused
+	workItems := testWorkItems
+	workItems.Jira = func() httpapi.GitHubStatus {
+		return httpapi.GitHubStatusOf(&workitem.GitHubProblem{Tool: "JIRA_AUTHORIZATION", Fix: "set JIRA_AUTHORIZATION"})
+	}
+	f := newServerWith(t, workItems)
+
+	// When getting the work items
+	_, body := getWorkItems(t, f)
+
+	// Then jira carries that tool and fix, and github stays ok
+	got := decodeWorkItems(t, body)
+	want := struct{ GitHub, Jira gitHubWire }{
+		GitHub: gitHubWire{OK: true},
+		Jira:   gitHubWire{Error: &gitHubError{Tool: "JIRA_AUTHORIZATION", Fix: "set JIRA_AUTHORIZATION"}},
+	}
+	if diff := cmp.Diff(want, struct{ GitHub, Jira gitHubWire }{got.GitHub, got.Jira}); diff != "" {
+		t.Errorf("status (-want +got):\n%s", diff)
+	}
+}
+
+func TestListWorkItems_AnswersJiraOKWhenTheJiraPollerHasNoProblem(t *testing.T) {
+	t.Parallel()
+
+	// Given a Jira poller whose last poll read Jira
+	workItems := testWorkItems
+	workItems.Jira = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(nil) }
+	f := newServerWith(t, workItems)
+
+	// When getting the work items
+	_, body := getWorkItems(t, f)
+
+	// Then jira is {"ok": true} with no error key
+	var raw struct {
+		Jira json.RawMessage `json:"jira"`
+	}
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	if got := string(raw.Jira); got != `{"ok":true}` {
+		t.Errorf("jira = %s, want {\"ok\":true}", got)
 	}
 }
 

@@ -228,6 +228,34 @@ describe("the Work items address", () => {
     expect(error.compareDocumentPosition(screen.getByTestId("issues-list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("Given Jira's access refused When #work-items opens Then the Jira banner names the variable and its fix above the rows", async () => {
+    // Given
+    const jira = { ok: false, error: { tool: "JIRA_AUTHORIZATION", fix: "set JIRA_AUTHORIZATION to a valid Jira access" } };
+
+    // When
+    await openIssues("#work-items", ITEMS, { ok: true }, { jira });
+
+    // Then
+    const banner = await screen.findByTestId("work-items-jira-error");
+    expect(banner.textContent).toBe(
+      "Jira can’t be read, so new Jira tickets won’t be picked up (JIRA_AUTHORIZATION). To fix it, set JIRA_AUTHORIZATION to a valid Jira access.",
+    );
+    await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
+    expect(screen.queryByTestId("work-items-github-error")).toBeNull();
+  });
+
+  it("Given Jira read When #work-items opens Then no Jira banner shows", async () => {
+    // Given
+    const jira = { ok: true };
+
+    // When
+    await openIssues("#work-items", ITEMS, { ok: true }, { jira });
+
+    // Then
+    await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
+    expect(screen.queryByTestId("work-items-jira-error")).toBeNull();
+  });
+
   it("Given a repository GitHub can't read When #work-items opens Then a red line names it and says what to check, and the rows are still listed", async () => {
     // Given
     const more = { unreadableRepos: ["example/example"] };

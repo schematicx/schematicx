@@ -226,7 +226,7 @@ func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config,
 	return &workitem.Poller{
 		Tracker: jira.NewTracker(client.Jira(), cfg.Jira.Site), Store: s, Definition: def, Repos: projects,
 		RepoOf: repoOf, Interval: opts.pollInterval, Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
-		Zone: cfg.ScheduleLocation(),
+		Zone: cfg.ScheduleLocation(), ProblemOf: jiraProblem(cfg.Jira.TokenEnv),
 	}
 }
 
@@ -258,6 +258,7 @@ func pollJira(ctx context.Context, poller *workitem.Poller, client gateway.JiraC
 		if ctx.Err() != nil {
 			return
 		}
+		poller.NoteFailure(err)
 		logger.Error("read the Jira account of the gateway's access; Jira is not polled until it is known", "err", err)
 		timer := time.NewTimer(interval)
 		select {
@@ -896,6 +897,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	poller.Admit = engine.Admit
 	if jiraPoller != nil {
 		jiraPoller.Created, jiraPoller.Paused, jiraPoller.Admit = poller.Created, poller.Paused, poller.Admit
+		jiraPoller.ReadingChanged = func() { events.Changed("") }
+		workItems.Jira = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(jiraPoller.Problem()) }
 	}
 	poller.ReadingChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {

@@ -80,6 +80,9 @@ type Poller struct {
 	Created func(workItem string)
 	// ReadingChanged, when set, is called each time Problem or UnreadableRepos changes.
 	ReadingChanged func()
+	// ProblemOf names the tool and fix for an error that stops the whole poll, or nil for one about a single repo or
+	// ticket; nil reads errors as GitHub's.
+	ProblemOf func(error) *GitHubProblem
 
 	mu         sync.Mutex
 	problem    *GitHubProblem
@@ -88,7 +91,8 @@ type Poller struct {
 	untrustedLogged map[string]bool
 }
 
-// GitHubProblem is why the last poll could not read GitHub: the tool that is not signed in and what fixes it.
+// GitHubProblem is why the last poll could not read its tracker, GitHub unless ProblemOf says otherwise: the tool
+// that is not signed in or cannot be reached, and what fixes it.
 type GitHubProblem struct {
 	Tool string
 	Fix  string
@@ -117,6 +121,21 @@ func (p *Poller) UnreadableRepos() []string {
 		}
 	}
 	return repos
+}
+
+// NoteFailure keeps as Problem what ProblemOf makes of err, a failure outside a poll, until a poll clears it; an err
+// it names no problem for leaves Problem as it was.
+func (p *Poller) NoteFailure(err error) {
+	if problem := p.problemOf(err); problem != nil {
+		p.setProblem(problem)
+	}
+}
+
+func (p *Poller) problemOf(err error) *GitHubProblem {
+	if p.ProblemOf == nil {
+		return gitHubProblem(err)
+	}
+	return p.ProblemOf(err)
 }
 
 func (p *Poller) setProblem(problem *GitHubProblem) {
@@ -244,7 +263,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 			if err == nil {
 				continue
 			}
-			if problem := gitHubProblem(err); problem != nil && ctx.Err() == nil {
+			if problem := p.problemOf(err); problem != nil && ctx.Err() == nil {
 				p.setProblem(problem)
 				return errors.Join(scheduleErr, err)
 			}
