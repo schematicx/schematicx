@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -163,7 +164,9 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 		answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionMeasureMerged, Measure: req})
 		return answer.Measured, failed(answer, err)
 	}
-	req := runner.MeasureRequest{Repo: repo, Numbers: numbers}
+	authorization, endRead := r.grantMeasureRead(ctx, repo)
+	defer endRead()
+	req := runner.MeasureRequest{Repo: repo, Numbers: numbers, Authorization: authorization}
 	measured, err := measure(req)
 	if err != nil {
 		return err
@@ -200,6 +203,31 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 		}
 	}
 	return nil
+}
+
+// grantMeasureRead is the Authorization of a key that may fetch repo alone for as long as measuring it may take, and
+// the function that ends it. When the gateway grants none, the Authorization is "" and the runner fetches with its own
+// key, if it has one.
+func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorization string, end func()) {
+	grantCtx, cancel := context.WithTimeout(ctx, r.actionLimit(runner.ActionMeasureMerged))
+	defer cancel()
+	// The gateway ends the grant by its own clock, so until is read from it and not from r.now.
+	until := time.Now().Add(2 * r.actionLimit(runner.ActionMeasureMerged))
+	id, authorization, err := r.remote().GrantRead(grantCtx, repo, until)
+	if err != nil {
+		r.Logger.Warn("grant a read of a repo to measure pull requests; fetching without it", "repo", repo, "err", err)
+		return "", func() {}
+	}
+	return authorization, func() {
+		if id == "" {
+			return
+		}
+		endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.actionLimit(runner.ActionMeasureMerged))
+		defer cancel()
+		if err := r.remote().EndRead(endCtx, id); err != nil {
+			r.Logger.Warn("end the read grant of measuring pull requests", "repo", repo, "err", err)
+		}
+	}
 }
 
 // measuringRun is the latest run, and its work item's ref, of the work item of the first of repo's PRs numbers that

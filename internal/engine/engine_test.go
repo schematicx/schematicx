@@ -157,6 +157,24 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 	wrap func(*sqlite.Store) engine.Store,
 ) fixture {
 	t.Helper()
+	return newFixtureWithoutRunnerKeyed(t, stationModel, item, wrap, true)
+}
+
+// newSeparateProgramsFixture is newFixture shaped like `runner start` beside the engine: the runner holds no key of its
+// own for the gateway, so its fetches that no run makes need a key the engine hands it.
+func newSeparateProgramsFixture(t *testing.T) fixture {
+	t.Helper()
+	f := newFixtureWithoutRunnerKeyed(t, "", issueItem(7, "The save button has no label."), nil, false)
+	f.stopJobs = runJobs(t, f.engine, config.DefaultMaxWorking)
+	return f
+}
+
+// newFixtureWithoutRunnerKeyed is newFixtureWithoutRunner whose runner holds the gateway's RunnerAuthorization when
+// runnerKey is set, as under `schematicx start`, and no key of its own otherwise; its clone is made with it either way.
+func newFixtureWithoutRunnerKeyed(t *testing.T, stationModel string, item factory.WorkItem,
+	wrap func(*sqlite.Store) engine.Store, runnerKey bool,
+) fixture {
+	t.Helper()
 	old, origin := cloneWithOrigin(t)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -192,6 +210,9 @@ func newFixtureWithoutRunner(t *testing.T, stationModel string, item factory.Wor
 	work := localWork(home, logger, clock, gw.clone("Acme/Widgets", origin, old))
 	work.Authorization = gw.RunnerAuthorization()
 	clone := runnerClone(t, work, "Acme/Widgets")
+	if !runnerKey {
+		work.Authorization = ""
+	}
 	eng := &engine.Engine{
 		Remote:     gw,
 		Repos:      work.Repos(),

@@ -131,6 +131,18 @@ type grantedWire struct {
 	Authorization string `json:"authorization"`
 }
 
+// readGrantWire is the body of a GrantRead action.
+type readGrantWire struct {
+	Repo  string    `json:"repo"`
+	Until time.Time `json:"until"`
+}
+
+// readGrantedWire answers a GrantRead action with the grant's id and the Authorization for git of its key.
+type readGrantedWire struct {
+	ID            string `json:"id"`
+	Authorization string `json:"authorization"`
+}
+
 // pushWire is the body of a Push action; the run's id is in the path.
 type pushWire struct {
 	Repo   string `json:"repo"`
@@ -298,6 +310,8 @@ func (s *Server) serveLetIn(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	who   who
 	runID int64
+	// readID is the id of a read grant's key.
+	readID string
 }
 
 type callerKey struct{}
@@ -324,7 +338,7 @@ func (s *Server) jobCallerOf(r *http.Request) (caller, string) {
 }
 
 // gitCallerOf is the caller of the listener whose key r carries, or why it carries none that is right: a run's id and
-// its RunKey in RunHeader and RunKeyHeader or as Basic authorization, or RunnerAuthorization. The gateway's own key is
+// its RunKey in RunHeader and RunKeyHeader or as Basic authorization, RunnerAuthorization, or a read grant's key. The gateway's own key is
 // never one.
 func (s *Server) gitCallerOf(r *http.Request) (caller, string) {
 	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
@@ -342,6 +356,13 @@ func (s *Server) gitCallerOf(r *http.Request) (caller, string) {
 			return caller{}, "wrong key"
 		}
 		return caller{who: byRunner}, ""
+	}
+	if strings.HasPrefix(id, readUserPrefix) {
+		readID, ok := s.copies.readCaller(id, key)
+		if !ok {
+			return caller{}, "wrong key"
+		}
+		return caller{who: byReader, readID: readID}, ""
 	}
 	runID, err := strconv.ParseInt(id, 10, 64)
 	switch {
@@ -482,6 +503,35 @@ func (s *Server) endRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.answerValue(w, "end run", doneWire{})
+}
+
+func (s *Server) grantRead(w http.ResponseWriter, r *http.Request) {
+	if s.copies == nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: "the gateway keeps no copies of the repos"})
+		return
+	}
+	var body readGrantWire
+	if !s.decode(w, r, "GrantRead", &body) {
+		return
+	}
+	id, authorization, err := s.copies.GrantRead(r.Context(), body.Repo, body.Until)
+	if err != nil {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: err.Error()})
+		return
+	}
+	s.answerValue(w, "grant a read", readGrantedWire{ID: id, Authorization: authorization})
+}
+
+func (s *Server) endRead(w http.ResponseWriter, r *http.Request) {
+	if s.copies == nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: "the gateway keeps no copies of the repos"})
+		return
+	}
+	if err := s.copies.EndRead(r.Context(), r.PathValue("id")); err != nil {
+		s.writeError(w, errorWire{Kind: kindFailed, Message: err.Error()})
+		return
+	}
+	s.answerValue(w, "end a read", doneWire{})
 }
 
 func (s *Server) endAllRuns(w http.ResponseWriter, r *http.Request) {

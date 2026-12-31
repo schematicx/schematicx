@@ -128,7 +128,10 @@ and carries out each with `Work.Do`.
   that the sub-issue is merged when it is, and stores the removal of the spawn's worktree when the runner finds it left
   with nothing uncommitted and its branch merged, since the lost answer was the only word of a failed removal.
 - **Ended runs.** An action of a run that has ended is refused before it is stored, so a stopped or failed run's late
-  work changes no folder; only measuring a merged PR, asked after a work item's end, is taken for an ended run.
+  work changes no folder; only measuring a merged PR, asked after a work item's end, is taken for an ended run. Its
+  request carries a read key of its own for origin (`MeasureRequest.Authorization`), which may fetch only that one
+  repo, is held in the gateway's memory only and ends when measuring ends; the runner fetches with it in place of its
+  own key, and the engine never stores it.
 - **Clean-ups.** Releasing and removing worktrees and temporary folders and pruning worktree lists are stored in the
   `cleanups` table first and sent as actions without the caller waiting for them, also for an ended run. Each is carried
   out in its work item's queue, after the actions asked before it other than `wait_clone`, and the work item's actions

@@ -55,7 +55,7 @@ func TestStart_MeasuresAnEndedWorkItemsUnmeasuredPullRequestOffTheStartPath(t *t
 	base, stop = startWithOptions(t, opts)
 
 	// Then the server answers while the sweep's fetch waits, and once it is released #12's size is stored with its
-	// title and the address was printed
+	// title, the address was printed and no failed fetch was logged
 	signInCookie(t, base, token)
 	if title := sizeTitle(t, db, 12); title != "" {
 		t.Errorf("size of #12 before the fetch ended has title %q, want none", title)
@@ -69,8 +69,12 @@ func TestStart_MeasuresAnEndedWorkItemsUnmeasuredPullRequestOffTheStartPath(t *t
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if result := stop(); result.code != 0 || result.stdout != base+"/\n" {
+	result := stop()
+	if result.code != 0 || result.stdout != base+"/\n" {
 		t.Errorf("second stop = %d, stdout %q; want 0 and the address", result.code, result.stdout)
+	}
+	if strings.Contains(result.stderr, "fetch the default branch") {
+		t.Errorf("second start logged a failed fetch:\n%s", result.stderr)
 	}
 }
 

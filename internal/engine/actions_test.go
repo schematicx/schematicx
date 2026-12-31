@@ -528,6 +528,10 @@ func TestAct_StoresAKeyedRequestWithoutTheRunsKeyAndHandsTheRunnerTheKey(t *test
 		{Kind: runner.ActionDiscard, Ref: "G-1", Folder: runner.FolderRequest{Ref: "G-1", Authorization: key}},
 		{Kind: runner.ActionMergeSpawn, Ref: "G-1", Merge: runner.MergeRequest{Branch: "b", Authorization: key}},
 		{Kind: runner.ActionHandOver, Ref: "G-1", HandOver: runner.HandOverRequest{Authorization: key}},
+		{
+			Kind: runner.ActionMeasureMerged, Ref: "G-1",
+			Measure: runner.MeasureRequest{Repo: "acme/widgets", Numbers: []int{7}, Authorization: key},
+		},
 	} {
 		t.Run(string(req.Kind), func(t *testing.T) {
 			t.Parallel()
@@ -540,7 +544,9 @@ func TestAct_StoresAKeyedRequestWithoutTheRunsKeyAndHandsTheRunnerTheKey(t *test
 			taken := receive(t, gate.taken, "action")
 
 			// Then the runner gets the key, and the stored request holds none
-			if got := taken.Folder.Authorization + taken.Merge.Authorization + taken.HandOver.Authorization; got != key {
+			got := taken.Folder.Authorization + taken.Merge.Authorization + taken.HandOver.Authorization +
+				taken.Measure.Authorization
+			if got != key {
 				t.Errorf("runner got key %q, want %q", got, key)
 			}
 			jobs, err := f.store.JobsOfRun(t.Context(), runID)
