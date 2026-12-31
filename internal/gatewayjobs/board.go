@@ -6,6 +6,7 @@ package gatewayjobs
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,8 @@ import (
 
 // Job is a request the engine asks the gateway to carry out.
 type Job struct {
+	// Board names the board that holds the job, a new one each time the engine starts; its ids start again on each.
+	Board  string `json:"board"`
 	ID     int64  `json:"id"`
 	Method string `json:"method"`
 	// Path is the request's path with its query, as it would be sent over HTTP.
@@ -74,6 +77,7 @@ var errClosed = errors.New("the board of gateway jobs is closed")
 // asked before it are answered, and the run's end only after its jobs taken before it are answered; jobs of different
 // runs and the engine's own never wait for each other. Use NewBoard.
 type Board struct {
+	id      string
 	mu      sync.Mutex
 	last    int64
 	waiting []*job
@@ -154,6 +158,7 @@ type result struct {
 // NewBoard returns an empty board.
 func NewBoard() *Board {
 	return &Board{
+		id:   rand.Text(),
 		live: map[int64]*job{}, changed: make(chan struct{}),
 		grantedAt: map[int64]int64{}, grantTakenAt: map[int64]int64{}, endedAt: map[int64]int64{},
 	}
@@ -235,7 +240,7 @@ func (b *Board) add(j *job) error {
 		return ErrRunEnded
 	}
 	b.last++
-	j.ID = b.last
+	j.Board, j.ID = b.id, b.last
 	switch j.order.kind {
 	case ownJob, inRunJob:
 	case grantJob, renewJob:
@@ -369,9 +374,12 @@ func (b *Board) retake(id int64) (Job, bool) {
 	return j.Job, true
 }
 
-// wanted waits until job id's caller no longer waits for it, or it leaves the board, and reports false then, or true
-// when ctx ends first.
-func (b *Board) wanted(ctx context.Context, id int64) bool {
+// wanted waits until job id of board's caller no longer waits for it, or it leaves the board, and reports false then,
+// or true when ctx ends first. A job of another board is no longer on it.
+func (b *Board) wanted(ctx context.Context, board string, id int64) bool {
+	if board != b.id {
+		return false
+	}
 	for {
 		b.mu.Lock()
 		j, ok := b.live[id]
@@ -469,9 +477,13 @@ var (
 	errUnknownJob = errors.New("the board never held the job")
 )
 
-// answer hands a to the caller of job id and reports true, or false when an answer to it came before or its caller no
-// longer waits, so a is not needed.
-func (b *Board) answer(id int64, a Answer) (bool, error) {
+// answer hands a to the caller of job id of board and reports true, or false when an answer to it came before or its
+// caller no longer waits, so a is not needed. A job of another board is unknown, so an answer meant for the board of an
+// engine before it never reaches the job of the same id here.
+func (b *Board) answer(board string, id int64, a Answer) (bool, error) {
+	if board != b.id {
+		return false, errUnknownJob
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	j, ok := b.live[id]

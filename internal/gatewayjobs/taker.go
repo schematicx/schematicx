@@ -30,6 +30,13 @@ const DefaultCallTimeout = time.Minute
 // answer; a take that answers 410 is sent again under a new number instead.
 var ErrCallRefused = errors.New("the engine refused the call")
 
+// ErrWrongKey is the error of a call the engine refused for its key, which no try again mends.
+var ErrWrongKey = errors.New("the engine refused the gateway jobs key")
+
+// ErrJobUnknown is the error of an answer to a job the engine's board does not know, as one of the board of an engine
+// that has since started again: no caller waits for it.
+var ErrJobUnknown = errors.New("the engine's board does not know the job")
+
 const maxRetryWait = 5 * time.Second
 
 // Taker takes the jobs of a Board served by Handler at BaseURL, holding Key, and hands in their answers. A call that
@@ -59,8 +66,10 @@ type Taker struct {
 }
 
 // Take asks for a job again each time the board answers that none came, until one comes or ctx ends, which reports
-// false and no error. When the engine answers that it holds no settings of the gateway, as after it started again,
-// Take announces the settings Announce last sent again and goes on; with none sent, that answer is an error.
+// false and no error. When the engine answers that it holds no settings of the gateway, or that its board does not know
+// the take's session, as after it started again, Take announces the settings Announce last sent again, under a new
+// session for the latter, and goes on; with none sent, the first is an error. A refused key is an error wrapping
+// ErrWrongKey.
 func (t *Taker) Take(ctx context.Context) (Job, bool, error) {
 	body := t.nextTake()
 	wait := t.retryWait()
@@ -78,6 +87,13 @@ func (t *Taker) Take(ctx context.Context) (Job, bool, error) {
 			if err := t.Announce(ctx, *settings); err != nil && ctx.Err() == nil {
 				return Job{}, false, err
 			}
+		case status == http.StatusNotFound && body.Take > 1:
+			body = t.newSession()
+			if settings := t.announced(); settings != nil {
+				if err := t.Announce(ctx, *settings); err != nil && ctx.Err() == nil {
+					return Job{}, false, err
+				}
+			}
 		case status == http.StatusGone:
 			if !sleep(ctx, wait) {
 				return Job{}, false, nil
@@ -93,24 +109,30 @@ func (t *Taker) Take(ctx context.Context) (Job, bool, error) {
 	return Job{}, false, nil
 }
 
-// Answer hands in the answer of job id, and reports whether the board stored it: false when it held an answer
-// before or the job's caller no longer waits.
-func (t *Taker) Answer(ctx context.Context, id int64, answer Answer) (bool, error) {
+// Answer hands in the answer of job, and reports whether its board stored it: false when it held an answer before or
+// the job's caller no longer waits. A board that does not know the job, as one the engine started again with, refuses
+// it with an error wrapping ErrJobUnknown.
+func (t *Taker) Answer(ctx context.Context, job Job, answer Answer) (bool, error) {
 	var receipt AnswerReceipt
-	path := "jobs/" + strconv.FormatInt(id, 10) + "/answer"
-	if _, err := t.call(ctx, http.MethodPost, path, AnswerBody{Answer: &answer}, &receipt, t.callTimeout()); err != nil {
-		return false, fmt.Errorf("answer gateway job %d: %w", id, err)
+	path := "jobs/" + strconv.FormatInt(job.ID, 10) + "/answer"
+	body := AnswerBody{Board: job.Board, Answer: &answer}
+	status, err := t.call(ctx, http.MethodPost, path, body, &receipt, t.callTimeout())
+	if status == http.StatusNotFound {
+		return false, fmt.Errorf("answer gateway job %d: %w: %w", job.ID, ErrJobUnknown, err)
+	}
+	if err != nil {
+		return false, fmt.Errorf("answer gateway job %d: %w", job.ID, err)
 	}
 	return receipt.Stored, nil
 }
 
-// Wanted waits up to the board's hold for job id's caller to stop waiting for it, and reports false once it has or the
+// Wanted waits up to the board's hold for job's caller to stop waiting for it, and reports false once it has or the
 // board no longer holds the job, true when the hold ended first.
-func (t *Taker) Wanted(ctx context.Context, id int64) (bool, error) {
+func (t *Taker) Wanted(ctx context.Context, job Job) (bool, error) {
 	var receipt WantedReceipt
-	path := "jobs/" + strconv.FormatInt(id, 10) + "/wanted"
-	if _, err := t.call(ctx, http.MethodPost, path, struct{}{}, &receipt, t.heldTimeout()); err != nil {
-		return false, fmt.Errorf("ask whether gateway job %d is wanted: %w", id, err)
+	path := "jobs/" + strconv.FormatInt(job.ID, 10) + "/wanted"
+	if _, err := t.call(ctx, http.MethodPost, path, WantedBody{Board: job.Board}, &receipt, t.heldTimeout()); err != nil {
+		return false, fmt.Errorf("ask whether gateway job %d is wanted: %w", job.ID, err)
 	}
 	return receipt.Wanted, nil
 }
@@ -143,6 +165,14 @@ func (t *Taker) nextTake() TakeBody {
 	return TakeBody{Session: t.session, Take: t.takes}
 }
 
+// newSession begins a new session and is its first take.
+func (t *Taker) newSession() TakeBody {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.session, t.takes = rand.Text(), 1
+	return TakeBody{Session: t.session, Take: t.takes}
+}
+
 // call sends body with method to path under the protocol's path, sending it again after each transient failure until it is
 // answered or ctx ends, each try within timeout, and decodes a 200 answer into answer. It answers the status; a 2xx
 // other than 200 and a 410 are no error.
@@ -170,6 +200,9 @@ func (t *Taker) call(ctx context.Context, method, path string, body, answer any,
 			switch {
 			case status >= 200 && status < 300, status == http.StatusGone:
 				return status, nil
+			case status == http.StatusUnauthorized:
+				return status, fmt.Errorf("%w: %w: %s answered %d: %s", ErrCallRefused, ErrWrongKey, path, status,
+					refusalText(data))
 			case status < 500:
 				return status, fmt.Errorf("%w: %s answered %d: %s", ErrCallRefused, path, status, refusalText(data))
 			}

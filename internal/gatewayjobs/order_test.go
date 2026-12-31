@@ -56,7 +56,9 @@ func (g *gateway) take() (gatewayjobs.Job, bool) {
 // answer hands in 200 with text as the answer of j.
 func (g *gateway) answer(j gatewayjobs.Job, text string) {
 	g.t.Helper()
-	body, err := json.Marshal(gatewayjobs.AnswerBody{Answer: &gatewayjobs.Answer{Status: http.StatusOK, Body: []byte(text)}})
+	body, err := json.Marshal(gatewayjobs.AnswerBody{
+		Board: j.Board, Answer: &gatewayjobs.Answer{Status: http.StatusOK, Body: []byte(text)},
+	})
 	if err != nil {
 		g.t.Fatal(err)
 	}

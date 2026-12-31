@@ -107,7 +107,7 @@ func gatewayFolderCopies(dir string, repos []string, opts gatewayOptions) gatewa
 // names with the key in SCHEMATICX_RUNNER_KEY, announcing its settings first, and serves runners on its listen address,
 // which it prints: its copies of the repos, and the runner API and the agents' MCP calls passed on to the engine. It
 // returns 2 when gateway.yaml is invalid, and 1 when the key, the folder or gateway.yaml is missing or anything else
-// fails before serving.
+// fails before serving or the engine refuses the key.
 func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr string) (net.Listener, error),
 	stdout, stderr io.Writer, logger *slog.Logger,
 ) int {
@@ -208,7 +208,10 @@ func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr str
 		pullErr = <-pulled
 	}
 	code := 0
-	if pullErr != nil {
+	if errors.Is(pullErr, gatewayjobs.ErrWrongKey) {
+		fmt.Fprintf(stderr, "the engine at %s refused the key in %s: %v\n", settings.Engine, runnerKeyEnv, pullErr)
+		code = 1
+	} else if pullErr != nil {
 		fmt.Fprintln(stderr, pullErr)
 		code = 1
 	}

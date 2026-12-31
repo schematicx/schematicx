@@ -40,15 +40,24 @@ type Settings struct {
 // TakeBody is the body of POST take. Session names the Taker, a new one each time it starts, and Take numbers its
 // takes from 1, growing with each new take and the same each time one is sent again: a take that was given a job is
 // answered with that job again until the gateway answers it, with 1 ms left once its caller gave up, and a take
-// numbered below one seen of the same session, or of a session that has ended, is a stale copy answered 410.
+// numbered below one seen of the same session, or of a session that has ended, is a stale copy answered 410. A take
+// numbered above 1 of a session the board never saw, as one begun with an engine before this one, is answered 404, so
+// the Taker begins a new session.
 type TakeBody struct {
 	Session string `json:"session"`
 	Take    int64  `json:"take"`
 }
 
-// AnswerBody is the body of POST jobs/{id}/answer.
+// AnswerBody is the body of POST jobs/{id}/answer. Board is the Job's; an answer to a job of another board is
+// answered 404, as the board never held it.
 type AnswerBody struct {
+	Board  string  `json:"board"`
 	Answer *Answer `json:"answer"`
+}
+
+// WantedBody is the body of POST jobs/{id}/wanted: the Job's board. A job of another board is not wanted.
+type WantedBody struct {
+	Board string `json:"board"`
 }
 
 // AnswerReceipt answers POST jobs/{id}/answer: Stored is false when an answer to the job was stored before, or its
@@ -132,16 +141,17 @@ func (h *Handler) take(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body: no session or a take numbered below 1")
 		return
 	}
-	if h.OnSettings != nil && !h.announced.Load() {
-		writeError(w, http.StatusPreconditionRequired, "the engine has no settings of the gateway: announce them first")
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.holdFor())
 	defer cancel()
-	j, got := h.takes.serve(ctx, body, h.board)
+	unannounced := func() bool { return h.OnSettings != nil && !h.announced.Load() }
+	j, got := h.takes.serve(ctx, body, h.board, unannounced)
 	switch got {
+	case takeUnannounced:
+		writeError(w, http.StatusPreconditionRequired, "the engine has no settings of the gateway: announce them first")
 	case takeEnded:
 		writeError(w, http.StatusGone, "the take has ended: send a new one")
+	case takeUnknownSession:
+		writeError(w, http.StatusNotFound, "the board does not know the take's session: begin a new one")
 	case takeGiven:
 		writeJSON(w, http.StatusOK, j)
 	case takeNothing:
@@ -160,9 +170,13 @@ func (h *Handler) wanted(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid job id")
 		return
 	}
+	var body WantedBody
+	if !decode(w, r, maxTakeBody, &body) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.holdFor())
 	defer cancel()
-	writeJSON(w, http.StatusOK, WantedReceipt{Wanted: h.board.wanted(ctx, id)})
+	writeJSON(w, http.StatusOK, WantedReceipt{Wanted: h.board.wanted(ctx, body.Board, id)})
 }
 
 func (h *Handler) answer(w http.ResponseWriter, r *http.Request) {
@@ -179,7 +193,7 @@ func (h *Handler) answer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body: no answer")
 		return
 	}
-	stored, err := h.board.answer(id, *body.Answer)
+	stored, err := h.board.answer(body.Board, id, *body.Answer)
 	switch {
 	case errors.Is(err, errUnknownJob):
 		writeError(w, http.StatusNotFound, err.Error())
@@ -215,21 +229,29 @@ const (
 	takeNothing takeOutcome = iota
 	takeGiven
 	takeEnded
+	takeUnknownSession
+	takeUnannounced
 )
 
 func newTakeSequence() takeSequence {
 	return takeSequence{turn: make(chan struct{}, 1), ended: map[string]bool{}}
 }
 
-func (s *takeSequence) serve(ctx context.Context, body TakeBody, board *Board) (Job, takeOutcome) {
+// serve admits the take, then answers takeUnannounced while unannounced holds, then gives its job.
+func (s *takeSequence) serve(ctx context.Context, body TakeBody, board *Board, unannounced func() bool) (Job,
+	takeOutcome,
+) {
 	select {
 	case s.turn <- struct{}{}:
 	case <-ctx.Done():
 		return Job{}, takeNothing
 	}
 	defer func() { <-s.turn }()
-	if !s.admit(body.Session, body.Take) {
-		return Job{}, takeEnded
+	if refused, ok := s.admit(body.Session, body.Take); !ok {
+		return Job{}, refused
+	}
+	if unannounced() {
+		return Job{}, takeUnannounced
 	}
 	if body.Take == s.given {
 		j, ok := board.retake(s.job)
@@ -256,11 +278,15 @@ func (s *takeSequence) serve(ctx context.Context, body TakeBody, board *Board) (
 }
 
 // admit records take of session and reports whether it is current: not below the highest take of session seen, and
-// of no session that ended. A new session ends the one before it.
-func (s *takeSequence) admit(session string, take int64) bool {
+// of no session that ended, else it is refused as takeEnded; a session not seen before begins at take 1, else it is
+// refused as takeUnknownSession. A new session ends the one before it.
+func (s *takeSequence) admit(session string, take int64) (refused takeOutcome, ok bool) {
 	if session != s.session {
 		if s.ended[session] {
-			return false
+			return takeEnded, false
+		}
+		if take > 1 {
+			return takeUnknownSession, false
 		}
 		if s.session != "" {
 			s.ended[s.session] = true
@@ -268,10 +294,10 @@ func (s *takeSequence) admit(session string, take int64) bool {
 		s.session, s.highest, s.given, s.job = session, 0, 0, 0
 	}
 	if take < s.highest {
-		return false
+		return takeEnded, false
 	}
 	s.highest = take
-	return true
+	return takeNothing, true
 }
 
 // decode reads r's body of at most limit bytes into into, and answers whether it did; a body too large answers 413,
