@@ -1,6 +1,7 @@
 package jira_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -50,9 +51,10 @@ func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
 			Repo:    "ABC",
 			Key:     func(n int) string { return "ABC-" + strconv.Itoa(n) },
 			Unsupported: []trackertest.Operation{
-				trackertest.SetState, trackertest.SetInProgress, trackertest.SubTasks, trackertest.CreateSubTask,
-				trackertest.Blockers, trackertest.AddLabel, trackertest.List, trackertest.Comment,
+				trackertest.SubTasks, trackertest.CreateSubTask, trackertest.Blockers, trackertest.AddLabel,
+				trackertest.List, trackertest.Comment,
 			},
+			ForwardOnly: true,
 			Put: func(tk factory.Ticket, startedBy map[string]string) error {
 				var changes []jira.History
 				var labels []string
@@ -277,16 +279,13 @@ func TestTracker_StartedByFailsWhileTheAccessesAccountIsUnknown(t *testing.T) {
 	}
 }
 
-func TestTracker_WritesAndListsAnswerErrUnsupported(t *testing.T) {
+func TestTracker_WritesButMovesAndListsAnswerErrUnsupported(t *testing.T) {
 	tracker, fake, _ := newTracker(t)
 	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
 	tests := []struct {
 		name string
 		call func() error
 	}{
-		{"SetState", func() error {
-			return tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done})
-		}},
 		{"Newest", func() error { _, err := tracker.Newest(t.Context(), "ABC-1"); return err }},
 		{"CreateSubTask", func() error {
 			_, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "Sub"})
@@ -407,5 +406,104 @@ func TestTracker_StartedByAnswersErrMovedOnForATicketThatMovedOrIsDone(t *testin
 				t.Errorf("StartedBy = %v, want an error wrapping ticket.ErrMovedOn", err)
 			}
 		})
+	}
+}
+
+func TestTracker_SetStateMovesAToDoTicketInProgressThenDone(t *testing.T) {
+	// Given ABC-1 in a to-do status, in a workflow offering a move to an in-progress and to a done status
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+
+	// When setting it in progress, then done, reading it after each
+	var states []factory.State
+	for _, change := range []ticket.StateChange{
+		{State: factory.InProgress, Factory: "g", To: "build", Trigger: "factory:g"},
+		{State: factory.Done, Reason: ticket.Completed},
+	} {
+		if err := tracker.SetState(t.Context(), "ABC-1", change); err != nil {
+			t.Fatalf("SetState %s: %v", change.State, err)
+		}
+		got, err := tracker.Read(t.Context(), "ABC-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, got.State)
+	}
+
+	// Then it read in progress, then done, and Jira got the move to in progress, then the one to done
+	if diff := cmp.Diff([]factory.State{factory.InProgress, factory.Done}, states); diff != "" {
+		t.Errorf("states read (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"ABC-1 11", "ABC-1 31"}, fake.moved()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_SetStateLeavesATicketThatIsFurtherAlong(t *testing.T) {
+	// Given ABC-1 in a done status
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.Done}), nil)
+
+	// When setting it in progress
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "build"})
+	// Then it answers nil and Jira got no move
+	if err != nil {
+		t.Errorf("SetState = %v, want nil", err)
+	}
+	if moves := fake.moved(); len(moves) != 0 {
+		t.Errorf("moves = %v, want none", moves)
+	}
+}
+
+func TestTracker_SetStateAnswersErrNoFittingMoveWithoutMovingWhenNoTransitionFits(t *testing.T) {
+	tests := []struct {
+		name     string
+		workflow []fakeTransition
+	}{
+		{"no transition leads to a done status", []fakeTransition{{id: "11", to: inProgressStatus}}},
+		{"the one to a done status asks for a field", []fakeTransition{
+			{id: "11", to: inProgressStatus}, {id: "31", to: doneStatus, required: true},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in a to-do status, whose workflow offers tt.workflow from it
+			tracker, fake, _ := newTracker(t)
+			fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+			fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: tt.workflow})
+
+			// When setting it done
+			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+
+			// Then it answers an error wrapping ticket.ErrNoFittingMove, and Jira got no move
+			if !errors.Is(err, ticket.ErrNoFittingMove) {
+				t.Errorf("SetState = %v, want an error wrapping ticket.ErrNoFittingMove", err)
+			}
+			if moves := fake.moved(); len(moves) != 0 {
+				t.Errorf("moves = %v, want none", moves)
+			}
+		})
+	}
+}
+
+// refusingMoves is an API whose every transition Jira refuses with a 400.
+type refusingMoves struct{ jira.API }
+
+func (refusingMoves) Transition(_ context.Context, key, _ string) error {
+	return &jira.StatusError{Method: "POST", Path: "/rest/api/3/issue/" + key + "/transitions", Code: 400}
+}
+
+func TestTracker_SetStateAnswersErrNoFittingMoveWhenJiraRefusesTheMoveWith400(t *testing.T) {
+	// Given ABC-1 in a to-do status, in a Jira that refuses each move with a 400
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	tracker := jira.NewTracker(refusingMoves{jira.NewClient(site, fakeAuthorization)}, site)
+
+	// When setting it in progress
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress})
+
+	// Then it answers an error wrapping ticket.ErrNoFittingMove
+	if !errors.Is(err, ticket.ErrNoFittingMove) {
+		t.Errorf("SetState = %v, want an error wrapping ticket.ErrNoFittingMove", err)
 	}
 }

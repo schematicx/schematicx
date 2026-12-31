@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/jira"
 )
 
@@ -337,5 +340,46 @@ func TestClient_KeepsToARetryAfterTooLargeForADuration(t *testing.T) {
 				t.Errorf("Jira was asked %d times, want 1", got)
 			}
 		})
+	}
+}
+
+func TestClient_TransitionsTellWhichMoveAsksForAFieldWithoutADefault(t *testing.T) {
+	// Given ABC-1 to do, offered a move to in progress and one to done that asks for a resolution
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {
+		{id: "11", to: inProgressStatus}, {id: "31", to: doneStatus, required: true},
+	}})
+
+	// When reading its transitions
+	got, err := jira.NewClient(site, fakeAuthorization).Transitions(t.Context(), "ABC-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then both are answered with their target status, and only the one to done needs a field
+	want := []jira.Transition{{ID: "11", To: inProgressStatus}, {ID: "31", To: doneStatus, NeedsField: true}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Transitions (-want +got):\n%s", diff)
+	}
+}
+
+func TestClient_AnswersARefusedTransitionAsAStatusErrorWithJirasMessages(t *testing.T) {
+	// Given ABC-1 to do, whose move to done asks for a resolution
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {{id: "31", to: doneStatus, required: true}}})
+
+	// When moving it by that transition alone
+	err := jira.NewClient(site, fakeAuthorization).Transition(t.Context(), "ABC-1", "31")
+
+	// Then it fails with a *StatusError of the POST's 400 holding Jira's message, and the POST reached Jira
+	var status *jira.StatusError
+	want := `{"errors":{"resolution":"Resolution is required."}}`
+	if !errors.As(err, &status) || status.Method != http.MethodPost || status.Code != 400 || status.Messages != want {
+		t.Errorf("Transition = %#v, want a *StatusError of POST's 400 with messages %s", err, want)
+	}
+	if diff := cmp.Diff([]string{"ABC-1 31"}, fake.moved()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
 	}
 }

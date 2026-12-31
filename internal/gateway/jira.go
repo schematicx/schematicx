@@ -11,12 +11,17 @@ import (
 	"github.com/schematicx/schematicx/internal/jira"
 )
 
-// jiraPrefix is where the gateway answers the engine's reads of Jira.
+// jiraPrefix is where the gateway answers the engine's reads and moves of Jira's issues.
 const jiraPrefix = "/gateway/v1/jira"
 
 // jiraAccountWire answers a read of the access's Jira account.
 type jiraAccountWire struct {
 	AccountID string `json:"accountId"`
+}
+
+// jiraTransitionWire is the body of moving an issue: the id of the transition Jira offers it.
+type jiraTransitionWire struct {
+	ID string `json:"id"`
 }
 
 // jiraSiteParam names the Jira site the engine's settings read.
@@ -81,6 +86,37 @@ func (s *Server) jiraChangelog(w http.ResponseWriter, r *http.Request) {
 	s.answerJira(w, r, "jira changelog", changelog, err)
 }
 
+func (s *Server) jiraTransitions(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira transitions")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	if !isKey {
+		return
+	}
+	transitions, err := client.Transitions(r.Context(), key)
+	s.answerJira(w, r, "jira transitions", transitions, err)
+}
+
+func (s *Server) jiraTransition(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira transition")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	var body jiraTransitionWire
+	if !isKey || !s.decode(w, r, "jira transition", &body) {
+		return
+	}
+	if body.ID == "" || strings.Trim(body.ID, "0123456789") != "" {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the id is not a Jira transition's id such as 21"})
+		return
+	}
+	err := client.Transition(r.Context(), key, body.ID)
+	s.answerJira(w, r, "jira transition", doneWire{}, err)
+}
+
 func (s *Server) jiraMyself(w http.ResponseWriter, r *http.Request) {
 	client, ok := s.jiraOf(w, r, "jira myself")
 	if !ok {
@@ -119,8 +155,8 @@ func jiraWireOf(err error) errorWire {
 	return errorWire{Kind: kindFailed, Message: "Jira could not be read", Timeout: isTimeout(err)}
 }
 
-// JiraClient reads Jira through the gateway, which holds the access, with the methods of jira.API: the engine builds
-// its jira.Tracker on it.
+// JiraClient reads Jira and moves its issues through the gateway, which holds the access, with the methods of
+// jira.API: the engine builds its jira.Tracker on it.
 type JiraClient struct {
 	client *Client
 	site   string
@@ -128,7 +164,7 @@ type JiraClient struct {
 
 var _ jira.API = JiraClient{}
 
-// Jira is c's reads of the Jira site (https://example.atlassian.net), made in no run's name and as no identity. A gateway
+// Jira is c's reads and moves of the Jira site (https://example.atlassian.net), made in no run's name and as no identity. A gateway
 // reading another site answers each with an *OtherJiraSiteError.
 func (c *Client) Jira(site string) JiraClient {
 	own := *c.engine()
@@ -159,6 +195,12 @@ func (j JiraClient) get(ctx context.Context, action string, query url.Values, in
 	return j.client.send(ctx, http.MethodGet, jiraPrefix+action+"?"+query.Encode(), nil, into)
 }
 
+// post sends body to the gateway's action below jiraPrefix for j's site.
+func (j JiraClient) post(ctx context.Context, action string, body any) error {
+	query := url.Values{jiraSiteParam: {j.site}}
+	return j.client.send(ctx, http.MethodPost, jiraPrefix+action+"?"+query.Encode(), body, &doneWire{})
+}
+
 // Search returns every issue jql finds.
 func (j JiraClient) Search(ctx context.Context, jql string) ([]jira.Issue, error) {
 	var issues []jira.Issue
@@ -184,6 +226,23 @@ func (j JiraClient) Changelog(ctx context.Context, key string) (jira.Changelog, 
 		return jira.Changelog{}, fmt.Errorf("read the changelog of Jira issue %s through the gateway: %w", key, err)
 	}
 	return changelog, nil
+}
+
+// Transitions returns the moves Jira offers the issue with key (ABC-12) from its status now.
+func (j JiraClient) Transitions(ctx context.Context, key string) ([]jira.Transition, error) {
+	var transitions []jira.Transition
+	if err := j.get(ctx, "/issues/"+url.PathEscape(key)+"/transitions", nil, &transitions); err != nil {
+		return nil, fmt.Errorf("read the transitions of Jira issue %s through the gateway: %w", key, err)
+	}
+	return transitions, nil
+}
+
+// Transition moves the issue with key (ABC-12) by the transition with id.
+func (j JiraClient) Transition(ctx context.Context, key, id string) error {
+	if err := j.post(ctx, "/issues/"+url.PathEscape(key)+"/transitions", jiraTransitionWire{ID: id}); err != nil {
+		return fmt.Errorf("move Jira issue %s by transition %s through the gateway: %w", key, id, err)
+	}
+	return nil
 }
 
 // Myself returns the accountId of the account of the gateway's Jira access.

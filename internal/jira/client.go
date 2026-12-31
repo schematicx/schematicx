@@ -3,6 +3,7 @@
 package jira
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -184,6 +185,51 @@ func (c *Client) Changelog(ctx context.Context, key string) (Changelog, error) {
 	}
 }
 
+// Transition is a move Jira offers an issue from its status: its id, the status it leads to and whether it asks for a
+// field.
+type Transition struct {
+	ID string `json:"id"`
+	To Status `json:"to"`
+	// NeedsField tells that the move has a required field without a default, which a move by id alone leaves empty.
+	NeedsField bool `json:"needsField"`
+}
+
+// Transitions returns the moves Jira offers the issue with key (ABC-12) from its status now.
+func (c *Client) Transitions(ctx context.Context, key string) ([]Transition, error) {
+	var answer struct {
+		Transitions []struct {
+			ID     string `json:"id"`
+			To     Status `json:"to"`
+			Fields map[string]struct {
+				Required        bool `json:"required"`
+				HasDefaultValue bool `json:"hasDefaultValue"`
+			} `json:"fields"`
+		} `json:"transitions"`
+	}
+	query := url.Values{"expand": {"transitions.fields"}}
+	if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/transitions", query, &answer); err != nil {
+		return nil, fmt.Errorf("read the transitions of Jira issue %s: %w", key, err)
+	}
+	transitions := make([]Transition, 0, len(answer.Transitions))
+	for _, t := range answer.Transitions {
+		needsField := false
+		for _, field := range t.Fields {
+			needsField = needsField || field.Required && !field.HasDefaultValue
+		}
+		transitions = append(transitions, Transition{ID: t.ID, To: t.To, NeedsField: needsField})
+	}
+	return transitions, nil
+}
+
+// Transition moves the issue with key (ABC-12) by the transition with id.
+func (c *Client) Transition(ctx context.Context, key, id string) error {
+	body := map[string]any{"transition": map[string]string{"id": id}}
+	if err := c.post(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/transitions", body, nil); err != nil {
+		return fmt.Errorf("move Jira issue %s by transition %s: %w", key, id, err)
+	}
+	return nil
+}
+
 // Myself returns the accountId of the account the access belongs to, asking Jira until it has answered once.
 func (c *Client) Myself(ctx context.Context) (string, error) {
 	c.mu.Lock()
@@ -205,15 +251,29 @@ func (c *Client) Myself(ctx context.Context) (string, error) {
 	return me.AccountID, nil
 }
 
-// get sends a GET of path with query and decodes the answer into into. After a 429 no call of c reaches Jira for as long
-// as its Retry-After says: a wait of at most maxWaitInCall is waited out within ctx and the GET sent again, at most
-// maxTries times in all, and a longer one answers the 429 at once.
+// get sends a GET of path with query and decodes the answer into into, as send does.
 func (c *Client) get(ctx context.Context, path string, query url.Values, into any) error {
+	return c.send(ctx, http.MethodGet, path, query, nil, into)
+}
+
+// post sends a POST of body, as JSON, to path and decodes the answer into into, which may be nil, as send does.
+func (c *Client) post(ctx context.Context, path string, body, into any) error {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encode POST %s: %w", path, err)
+	}
+	return c.send(ctx, http.MethodPost, path, nil, encoded, into)
+}
+
+// send sends a method request of path with query and body and decodes the answer into into, unless into is nil. After
+// a 429 no call of c reaches Jira for as long as its Retry-After says: a wait of at most maxWaitInCall is waited out
+// within ctx and the request sent again, at most maxTries times in all, and a longer one answers the 429 at once.
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, body []byte, into any) error {
 	for try := 1; ; try++ {
 		if err := c.waitOutLimit(ctx); err != nil {
 			return err
 		}
-		wait, err := c.getOnce(ctx, path, query, into)
+		wait, err := c.sendOnce(ctx, method, path, query, body, into)
 		if wait == 0 {
 			return err
 		}
@@ -256,8 +316,11 @@ func (c *Client) waitOutLimit(ctx context.Context) error {
 	}
 }
 
-// getOnce sends one GET; a 429 answers its error with the wait before the next try, which is zero for any other answer.
-func (c *Client) getOnce(ctx context.Context, path string, query url.Values, into any) (time.Duration, error) {
+// sendOnce sends one request; a 429 answers its error with the wait before the next try, which is zero for any other
+// answer.
+func (c *Client) sendOnce(
+	ctx context.Context, method, path string, query url.Values, body []byte, into any,
+) (time.Duration, error) {
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -268,12 +331,19 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reqBody)
 	if err != nil {
-		return 0, fmt.Errorf("build GET %s: %w", path, err)
+		return 0, fmt.Errorf("build %s %s: %w", method, path, err)
 	}
 	req.Header.Set("Authorization", "Basic "+c.authorization)
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return 0, err
@@ -282,23 +352,26 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 	if resp.StatusCode == http.StatusTooManyRequests {
 		// The body is left unread: a slow one would hold back the wait every other call keeps to.
 		return retryAfter(resp.Header.Get("Retry-After"), time.Now()),
-			&StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode}
+			&StatusError{Method: method, Path: path, Code: resp.StatusCode}
 	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	answer, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	// The status holds even when the body broke off.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return 0, &StatusError{
-			Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: errorMessages(body, c.authorization),
+			Method: method, Path: path, Code: resp.StatusCode, Messages: errorMessages(answer, c.authorization),
 		}
 	}
 	if readErr != nil {
-		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: readErr}
+		return 0, &BodyReadError{Method: method, Path: path, Err: readErr}
 	}
-	if messages := errorMessages(body, c.authorization); messages != "" {
-		return 0, &StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: messages}
+	if messages := errorMessages(answer, c.authorization); messages != "" {
+		return 0, &StatusError{Method: method, Path: path, Code: resp.StatusCode, Messages: messages}
 	}
-	if err := json.Unmarshal(body, into); err != nil {
-		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: err}
+	if into == nil {
+		return 0, nil
+	}
+	if err := json.Unmarshal(answer, into); err != nil {
+		return 0, &BodyReadError{Method: method, Path: path, Err: err}
 	}
 	return 0, nil
 }

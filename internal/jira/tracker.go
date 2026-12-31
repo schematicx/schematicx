@@ -2,8 +2,10 @@ package jira
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,12 +23,15 @@ type API interface {
 	Search(ctx context.Context, jql string) ([]Issue, error)
 	GetIssue(ctx context.Context, key string) (Issue, error)
 	Changelog(ctx context.Context, key string) (Changelog, error)
+	Transitions(ctx context.Context, key string) ([]Transition, error)
+	Transition(ctx context.Context, key, id string) error
 }
 
 var _ API = (*Client)(nil)
 
-// Tracker is a Jira site's issues as a ticket.Tracker, read only: a label is a start signal and a project is what
-// Started lists. Writing to Jira is not supported, so every write answers an error wrapping ticket.ErrUnsupported.
+// Tracker is a Jira site's issues as a ticket.Tracker: a label is a start signal and a project is what Started lists.
+// Of the writes it only moves an issue forward through its workflow; every other one answers an error wrapping
+// ticket.ErrUnsupported.
 type Tracker struct {
 	api  API
 	site string
@@ -153,22 +158,61 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 	return adders
 }
 
-// SetState answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
-func (tr Tracker) SetState(_ context.Context, key string, change ticket.StateChange) error {
-	return unsupported("set the state of %s to %s", key, change.State)
+// SetState moves the issue with key (ABC-12) by the first transition its workflow offers to a status of change.State's
+// category that asks for no field. An issue already in that category or one further along (to do, in progress, done)
+// is left as it is, so SetState never moves one back. When no transition fits, or Jira refuses the move with a 400, it
+// answers an error wrapping ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger is not taken off.
+func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	wanted, ok := stateOrder[change.State]
+	if !ok {
+		return fmt.Errorf("set the state of %s in Jira: %q is no state", key, change.State)
+	}
+	issue, err := tr.api.GetIssue(ctx, key)
+	if err != nil {
+		return err
+	}
+	status := issue.Fields.Status
+	if stateOrder[state(status.StatusCategory.Key)] >= wanted {
+		return nil
+	}
+	category := categoryKeys[change.State]
+	transitions, err := tr.api.Transitions(ctx, key)
+	if err != nil {
+		return err
+	}
+	for _, t := range transitions {
+		if t.To.StatusCategory.Key != category || t.NeedsField {
+			continue
+		}
+		err := tr.api.Transition(ctx, key, t.ID)
+		if refused := (*StatusError)(nil); errors.As(err, &refused) && refused.Code == http.StatusBadRequest {
+			return fmt.Errorf("move %s to %s: %w: %w", key, t.To.Name, ticket.ErrNoFittingMove, err)
+		}
+		return err
+	}
+	return fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category, ticket.ErrNoFittingMove)
 }
+
+// stateOrder ranks the states in the order a ticket goes through them.
+var stateOrder = map[factory.State]int{factory.ToDo: 0, factory.InProgress: 1, factory.Done: 2}
+
+// categoryKeys is the key of the Jira status category of each state.
+var categoryKeys = map[factory.State]string{factory.ToDo: "new", factory.InProgress: "indeterminate", factory.Done: "done"}
 
 // Newest answers an error wrapping ticket.ErrUnsupported: the tracker creates no sub-tasks.
 func (tr Tracker) Newest(_ context.Context, parentKey string) (string, error) {
 	return "", unsupported("read the newest ticket beside %s", parentKey)
 }
 
-// CreateSubTask answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+// CreateSubTask answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
 func (tr Tracker) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (factory.Ticket, error) {
 	return factory.Ticket{}, unsupported("create a sub-task of %s", parentKey)
 }
 
-// LinkSubTask answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+// LinkSubTask answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
 func (tr Tracker) LinkSubTask(_ context.Context, parentKey, key string, _ []string) error {
 	return unsupported("link %s as a sub-task of %s", key, parentKey)
 }
@@ -183,7 +227,7 @@ func (tr Tracker) Blockers(_ context.Context, key string) ([]factory.Ticket, err
 	return nil, unsupported("read the blockers of %s", key)
 }
 
-// AddLabel answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+// AddLabel answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
 func (tr Tracker) AddLabel(_ context.Context, key, label string) error {
 	return unsupported("add %s to %s", label, key)
 }
@@ -193,7 +237,7 @@ func (tr Tracker) List(_ context.Context, project string, _ ticket.ListQuery) ([
 	return nil, unsupported("list the tickets of %s", project)
 }
 
-// Comment answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+// Comment answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
 func (tr Tracker) Comment(_ context.Context, key, _ string) error {
 	return unsupported("comment on %s", key)
 }
