@@ -96,7 +96,7 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
 // The target a click, hover, type, wait or gone step acts on; a goto step has none.
 const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover ?? step.wait ?? step.gone));
 
-// A wait or gone step holds the shot until a type step's result is on screen, which can lag the typing under load.
+// A wait or gone step holds the next step until a type step's result is on screen, which can lag the typing under load.
 export const STEP_WAIT_MS = 10_000;
 
 // Runs a state's steps on one page. `resolve(name, arg)` gives a step's locator and `goto(hash)` reopens the page there.

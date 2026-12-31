@@ -3,7 +3,7 @@
 A small [@playwright/test](https://playwright.dev/docs/test-intro) suite that opens the client against the real
 engine: the `schematicx` binary, built from this tree, with the client embedded, on a seeded database. It answers one
 question: **does each page work with the real engine?** Everything else (layout, states, edge cases) belongs in the
-client's unit tests, the design compare or the Go tests.
+client's unit tests, the demo page's states and their checks, or the Go tests.
 
 ## Rules
 

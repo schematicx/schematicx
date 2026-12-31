@@ -422,7 +422,7 @@ export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overvi
 
 /**
  * The world the building and floors answer for a fixtures page's query: `?world=old` asks for the old world, as the
- * compare does, but the `go-floors` scene keeps Go's sample, as the old world has no Full and a different Minimal.
+ * demo page's state links do, but the `go-floors` scene keeps Go's sample, as the old world has no Full and a different Minimal.
  */
 export function overviewWorldOf(search: string): World {
   const query = new URLSearchParams(search);

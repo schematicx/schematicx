@@ -89,7 +89,7 @@ async function pageViolations(browser, url, state, theme, targets) {
     showsAddress: true,
   });
   try {
-    await playSteps(state.steps, (name, arg) => targets[name](page, "live", arg), gotoHash, waitForShown);
+    await playSteps(state.steps, (name, arg) => targets[name](page, arg), gotoHash, waitForShown);
     await page.clock.runFor(state.settle ?? SETTLE);
     // axe waits on the page's timers, which never fire on a paused clock.
     await page.clock.resume();
