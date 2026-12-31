@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/porttest"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
@@ -81,30 +81,12 @@ func TestRelay_ForwardsAnMCPCallToTheTurnsEndpointAndAnswersWithItsAnswer(t *tes
 	}
 }
 
-// freeAddress answers a loopback address at which nothing listens.
-func freeAddress(t *testing.T) string {
+// serveAt starts handler listening on the reservation, closed at the test's end.
+func serveAt(t *testing.T, reserved *porttest.Reservation, handler http.Handler) {
 	t.Helper()
-	var lc net.ListenConfig
-	// The test servers of other packages listen on 127.0.0.1 and may take a freed port there before the test uses it.
-	l, err := lc.Listen(t.Context(), "tcp", "[::1]:0")
+	l, err := reserved.Listen()
 	if err != nil {
-		l, err = lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
-	return addr
-}
-
-// serveAt starts handler listening at addr, closed at the test's end.
-func serveAt(t *testing.T, addr string, handler http.Handler) {
-	t.Helper()
-	var lc net.ListenConfig
-	l, err := lc.Listen(context.Background(), "tcp", addr)
-	if err != nil {
-		t.Errorf("listen at %s: %v", addr, err)
+		t.Error(err)
 		return
 	}
 	server := httptest.NewUnstartedServer(handler)
@@ -131,7 +113,7 @@ type relayOutcome struct {
 
 func TestRelay_HoldsACallWhileNothingListensAndDeliversItOnceWhenTheEngineStarts(t *testing.T) {
 	// Given a turn registered for an engine address at which nothing listens, and an engine that starts there 1 s later
-	addr := freeAddress(t)
+	reserved := porttest.Reserve(t)
 	var calls atomic.Int32
 	engine := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
@@ -139,12 +121,12 @@ func TestRelay_HoldsACallWhileNothingListensAndDeliversItOnceWhenTheEngineStarts
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
 	})
 	relay := startRelay(t, "")
-	local, unregister, err := relay.Register(t.Context(), "http://"+addr+"/mcp/tok", 9*time.Second)
+	local, unregister, err := relay.Register(t.Context(), "http://"+reserved.Addr()+"/mcp/tok", 9*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unregister()
-	started := time.AfterFunc(time.Second, func() { serveAt(t, addr, engine) })
+	started := time.AfterFunc(time.Second, func() { serveAt(t, reserved, engine) })
 	defer started.Stop()
 
 	// When the agent posts a call
@@ -262,9 +244,9 @@ func TestRelay_HoldsACallTheStoppingEngineDidNotTakeAndDeliversItOnceWhenTheEngi
 
 func TestRelay_AnswersAtTheTimeLimitWhenTheEngineStaysDownAndNeverDeliversTheCall(t *testing.T) {
 	// Given a turn with a time limit of 300ms registered for an engine address at which nothing listens
-	addr := freeAddress(t)
+	reserved := porttest.Reserve(t)
 	relay := startRelay(t, "")
-	local, unregister, err := relay.Register(t.Context(), "http://"+addr+"/mcp/tok", 300*time.Millisecond)
+	local, unregister, err := relay.Register(t.Context(), "http://"+reserved.Addr()+"/mcp/tok", 300*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +257,7 @@ func TestRelay_AnswersAtTheTimeLimitWhenTheEngineStaysDownAndNeverDeliversTheCal
 	status, _ := postMCP(t, local)
 	took := time.Since(began)
 	var calls atomic.Int32
-	serveAt(t, addr, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	serveAt(t, reserved, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{}}`)
 	}))
@@ -294,7 +276,7 @@ func TestRelay_EndsAHeldCallWhenItsTurnEnds(t *testing.T) {
 	// Given a turn without a time limit whose call is held because nothing listens at the engine's address
 	relay := startRelay(t, "")
 	turn, endTurn := context.WithCancel(t.Context())
-	local, unregister, err := relay.Register(turn, "http://"+freeAddress(t)+"/mcp/tok", 0)
+	local, unregister, err := relay.Register(turn, "http://"+porttest.Reserve(t).Addr()+"/mcp/tok", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
