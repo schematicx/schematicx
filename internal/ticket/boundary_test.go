@@ -29,7 +29,7 @@ import (
 
 // issueMethods are the exported methods of github.Client that read or write issues.
 var issueMethods = []string{
-	"ListOpenIssues", "ListIssues", "Issue", "CreateIssue", "AddBlockedBy", "AddSubIssue", "ListSubIssues",
+	"ListOpenIssues", "ListIssues", "NewestIssues", "Issue", "CreateIssue", "AddBlockedBy", "AddSubIssue", "ListSubIssues",
 	"ListBlockedBy", "CloseIssue", "ReopenIssue", "AddLabels", "RemoveLabel", "ListLabelEvents", "LabelAdders",
 	"CreateComment", "PullRequestComments",
 }
