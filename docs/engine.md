@@ -245,6 +245,8 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
   comment was never kept, as after a stop between the two, gets it at the next poll round.
 
+The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
+
 A write Jira does not take, such as one failing on a network error, is kept in the store and tried again each poll
 round, and the work goes on without it. A ticket's moves are made in order, so Done waits for a pending In progress; a
 failing comment holds back no move. A comment whose answer was lost is looked for on the ticket, among the comments of

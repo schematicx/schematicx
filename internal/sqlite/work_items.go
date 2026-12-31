@@ -14,7 +14,8 @@ import (
 // InsertWorkItem stores w, and its ticket when it has one, under the next number of its letter and returns that
 // number. The counter and the rows change in one transaction, and a reference is never handed out twice, even after
 // its row is gone or its letter moves to another factory. A second work item for the same tracker and ticket key
-// fails. w.Number is ignored.
+// fails. w.Number is ignored. A Jira ticket in progress gets its pending state write in the same transaction, so that a
+// stop right after it loses no move.
 func (s *Store) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error) {
 	what := "insert work item in " + w.Repo
 	if w.Ticket != nil {
@@ -65,6 +66,14 @@ func (s *Store) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, er
 	})
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("%s: %w", what, err), tx.Rollback())
+	}
+	if w.Ticket.JiraKey() != "" && w.Ticket.State == factory.InProgress {
+		err = q.AddTicketStateWrite(ctx, AddTicketStateWriteParams{
+			State: string(factory.InProgress), CreatedAt: formatTime(w.CreatedAt), Letter: letter, Number: number,
+		})
+		if err != nil {
+			return 0, errors.Join(fmt.Errorf("%s: keep its in progress write: %w", what, err), tx.Rollback())
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("%s: commit: %w", what, err)

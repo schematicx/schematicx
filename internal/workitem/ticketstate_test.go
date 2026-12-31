@@ -2,10 +2,8 @@ package workitem_test
 
 import (
 	"bytes"
-	"context"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,21 +100,18 @@ func TestPollOnce_KeepsAFailedMoveOfAJiraTicketAndMakesItAtTheNextPoll(t *testin
 	}
 }
 
-func TestPollOnce_SendsAWriteKeptBeforeARestartOnce(t *testing.T) {
-	// Given a database holding G-1 from Jira issue ABC-7 and its pending in progress write, closed as at a restart
+func TestPollOnce_MovesATicketAdmittedJustBeforeARestartInProgressOnce(t *testing.T) {
+	// Given a database closed, as at a stop, right after G-1 from Jira issue ABC-7 was stored in it
 	path := sqlitetest.Path(t)
 	before, err := sqlite.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	number, err := before.InsertWorkItem(t.Context(), factory.WorkItem{
+	_, err = before.InsertWorkItem(t.Context(), factory.WorkItem{
 		Factory: "g", Letter: "G", Repo: "acme/widgets", Title: "Issue ABC-7", Station: "build", CreatedAt: pollTime,
 		Ticket: &factory.Ticket{Tracker: jira.TrackerName, Key: "ABC-7", State: factory.InProgress, CreatedAt: pollTime},
 	})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := before.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, pollTime); err != nil {
 		t.Fatal(err)
 	}
 	if err := before.Close(); err != nil {
@@ -211,7 +206,7 @@ func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.
 	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
 		t.Fatal(err)
 	}
-	api := &stepwiseJira{API: &jiratest.API{}}
+	api := &jiratest.Stepwise{API: &jiratest.API{}}
 	api.Put("ABC-7", "alice")
 	tracker := jira.NewTracker(api, "https://example.atlassian.net")
 	log := slog.New(slog.DiscardHandler)
@@ -233,16 +228,6 @@ func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.
 	if got := pendingJiraWrites(t, s); len(got) != 0 {
 		t.Errorf("pending writes = %v, want none", got)
 	}
-}
-
-// stepwiseJira offers an issue only the move to the category after its own.
-type stepwiseJira struct{ *jiratest.API }
-
-func (j *stepwiseJira) Transitions(_ context.Context, key string) ([]jira.Transition, error) {
-	next := map[string]string{"new": "indeterminate", "indeterminate": "done"}[j.Category(key)]
-	return slices.DeleteFunc(jiratest.Workflow(), func(t jira.Transition) bool {
-		return t.To.StatusCategory.Key != next
-	}), nil
 }
 
 func TestRetryTicketWrites_SetsATicketDoneWhileItsCommentKeepsFailing(t *testing.T) {

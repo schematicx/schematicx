@@ -244,3 +244,14 @@ func (a *API) Comments(ctx context.Context, key string) ([]jira.Comment, error) 
 func (a *API) Myself(context.Context) (string, error) { return Own, nil }
 
 var _ jira.API = (*API)(nil)
+
+// Stepwise is an API that offers an issue only the move to the category after its own.
+type Stepwise struct{ *API }
+
+// Transitions answers the one move key has from its category, none once it is done.
+func (s *Stepwise) Transitions(_ context.Context, key string) ([]jira.Transition, error) {
+	next := map[string]string{"new": "indeterminate", "indeterminate": "done"}[s.Category(key)]
+	return slices.DeleteFunc(Workflow(), func(t jira.Transition) bool {
+		return t.To.StatusCategory.Key != next
+	}), nil
+}

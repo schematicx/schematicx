@@ -26,7 +26,7 @@ func jiraWorkItem(t *testing.T, s *sqlite.Store, key string) factory.WorkItem {
 	t.Helper()
 	w := factory.WorkItem{
 		Factory: "g", Letter: "G", Repo: "acme/widgets", Title: "Issue " + key, Station: "build", CreatedAt: pollTime,
-		Ticket: &factory.Ticket{Tracker: jira.TrackerName, Key: key, State: factory.InProgress, CreatedAt: pollTime},
+		Ticket: &factory.Ticket{Tracker: jira.TrackerName, Key: key, State: factory.ToDo, CreatedAt: pollTime},
 	}
 	number, err := s.InsertWorkItem(t.Context(), w)
 	if err != nil {

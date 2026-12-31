@@ -91,6 +91,8 @@ func (r *Engine) setDoneOnceMerged(ctx context.Context, pr factory.TicketPullReq
 		log.Error("read a work item to set its ticket done", "err", err)
 		return
 	}
+	// A work item admitted by an older version has no in progress write, and a workflow may offer done only after it.
+	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, ticket.StateChange{State: factory.InProgress}, r.now())
 	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
 	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, done, r.now())
 }

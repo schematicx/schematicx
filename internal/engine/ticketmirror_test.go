@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -189,6 +190,54 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneWhileItsWorkItemIsStillAtALa
 	// Then ABC-12 is done
 	if got := api.Category("ABC-12"); got != "done" {
 		t.Errorf("ABC-12 in category %q, want done", got)
+	}
+}
+
+func TestMirrorPullRequestsOnTickets_MovesATicketThroughInProgressToDoneInAStepwiseWorkflow(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		// writes is how many ticket writes G-1 has before the pass.
+		writes int
+	}{
+		{"admitted just before a restart", 1},
+		{"admitted by a version that kept no writes", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1 at verify with its PR #5 merged and ABC-12 still to do, in a Jira offering done only from in progress
+			api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
+			f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
+			f.engine.Tickets = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
+			if c.writes == 0 {
+				deleteTicketWrites(t, f.fixture)
+			}
+			if got := len(pendingJira(t, f.fixture)); got != c.writes {
+				t.Fatalf("%d pending writes before the pass, want %d", got, c.writes)
+			}
+
+			// When a pass runs
+			f.passAfter(0)
+
+			// Then ABC-12 went in progress and then done
+			if diff := cmp.Diff([]string{"ABC-12 21", "ABC-12 31"}, api.Posted()); diff != "" {
+				t.Errorf("transition POSTs (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func deleteTicketWrites(t *testing.T, f fixture) {
+	t.Helper()
+	db, err := sql.Open("sqlite", rawDSN(f.dbPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM ticket_writes"); err != nil {
+		t.Fatal(err)
 	}
 }
 
