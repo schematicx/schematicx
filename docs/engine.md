@@ -402,15 +402,16 @@ grant the gateway holds: no run of an earlier process goes on. When that fails, 
 run starts until it works, so a queued run waits instead of failing at its grant. A run the gateway holds no grant and no end of, as when its file is lost, is answered
 428 at git's copies and an unknown run at the API; the engine's run clients and its hand-over then renew the run's
 grant and try once more, unless the run has ended. The gateway refuses the renewal of a run it saw end and keeps a
-grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused. Measuring merged PRs, which no run makes, as the run it is filed under may
-have ended long ago, fetches with a read key of its own: before it asks the runner, the engine has the gateway grant a
-read of the one repo (`PUT /gateway/v1/reads`, `Copies.GrantRead`) until twice the measure action's limit, sends its
-key in the `MeasureRequest`, never stored or logged, and ends it (`DELETE /gateway/v1/reads/{id}`) once measuring ends,
-also when it fails. The key fetches that repo alone and pushes nothing; the gateway holds it in memory only, so after
-a restart it is refused. When the grant fails, the engine logs it and the runner fetches with its own key, or fails to
-fetch and measures what the clone has. The runner's other fetch that no run makes, finding a work item's branch, and
-its measuring fetch when no read key comes, send the runner's key (`Copies.RunnerAuthorization`), which fetches but
-never pushes; only `schematicx start` hands its runner that key. The agent's program gets its run's git key
+grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused.
+Measuring merged PRs, which no run makes, as the run it is filed under may have ended long ago, fetches with a read key
+of its own: before it asks the runner, the engine has the gateway grant a read of the one repo (`PUT /gateway/v1/reads`,
+`Copies.GrantRead`) for as long as its measure actions and their second tries may take, sends its key in the
+`MeasureRequest`, never stored or logged, and ends it (`DELETE /gateway/v1/reads/{id}`) once measuring ends, also when
+it fails. The key fetches that repo alone and pushes nothing; the gateway holds it in memory only, so after a restart it
+is refused. When the grant fails or takes over 15 seconds, the engine logs it and the runner fetches with its own key,
+or fails to fetch and measures what the clone has. The runner's other fetch that no run makes, finding a work item's
+branch, and its measuring fetch when no read key comes, send the runner's key (`Copies.RunnerAuthorization`), which
+fetches but never pushes; only `schematicx start` hands its runner that key. The agent's program gets its run's git key
 in its git's environment, as a header for its worktree's origin alone, so a `git fetch` in its worktree works while the
 run lasts and no other server it fetches from gets the key. A request whose `Host` is not `localhost` or a loopback
 address is answered 421 before anything is read or fetched, so a web page that points its own name at this machine

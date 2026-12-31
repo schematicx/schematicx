@@ -205,14 +205,21 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 	return nil
 }
 
+// readGrantLimit is how long the gateway has to grant or end a read: measuring goes on without a key when the gateway is
+// away, and StopMeasures waits for the end at shutdown.
+const readGrantLimit = 15 * time.Second
+
+// measureAsks is how often measureRepo's action can be asked: twice when origin/HEAD is not set, each tried twice by act.
+const measureAsks = 4
+
 // grantMeasureRead is the Authorization of a key that may fetch repo alone for as long as measuring it may take, and
 // the function that ends it. When the gateway grants none, the Authorization is "" and the runner fetches with its own
 // key, if it has one.
 func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorization string, end func()) {
-	grantCtx, cancel := context.WithTimeout(ctx, r.actionLimit(runner.ActionMeasureMerged))
+	grantCtx, cancel := context.WithTimeout(ctx, readGrantLimit)
 	defer cancel()
 	// The gateway ends the grant by its own clock, so until is read from it and not from r.now.
-	until := time.Now().Add(2 * r.actionLimit(runner.ActionMeasureMerged))
+	until := time.Now().Add(readGrantLimit + measureAsks*r.actionLimit(runner.ActionMeasureMerged))
 	id, authorization, err := r.remote().GrantRead(grantCtx, repo, until)
 	if err != nil {
 		r.Logger.Warn("grant a read of a repo to measure pull requests; fetching without it", "repo", repo, "err", err)
@@ -222,7 +229,7 @@ func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorizati
 		if id == "" {
 			return
 		}
-		endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.actionLimit(runner.ActionMeasureMerged))
+		endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readGrantLimit)
 		defer cancel()
 		if err := r.remote().EndRead(endCtx, id); err != nil {
 			r.Logger.Warn("end the read grant of measuring pull requests", "repo", repo, "err", err)

@@ -293,6 +293,69 @@ func (refusingReads) GrantRead(context.Context, string, time.Time) (string, stri
 	return "", "", errors.New("no gateway took the job")
 }
 
+// timedReads is a Remote that keeps until when its last read was granted and how long its last EndRead call may take.
+type timedReads struct {
+	engine.Remote
+	until    time.Time
+	endLimit time.Duration
+}
+
+func (r *timedReads) GrantRead(ctx context.Context, repo string, until time.Time) (string, string, error) {
+	r.until = until
+	return r.Remote.GrantRead(ctx, repo, until)
+}
+
+func (r *timedReads) EndRead(ctx context.Context, id string) error {
+	if deadline, ok := ctx.Deadline(); ok {
+		r.endLimit = time.Until(deadline)
+	}
+	return r.Remote.EndRead(ctx, id)
+}
+
+func TestMeasurePullRequest_GrantsAReadThatOutlastsEveryTryOfItsActions(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7, and measure actions of up to a minute, each of two asked at most twice
+	f := newSeparateProgramsFixture(t)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	f.engine.ActionLimit = time.Minute
+	reads := &timedReads{Remote: f.engine.Remote}
+	f.engine.Remote = reads
+	asked := time.Now()
+
+	// When measuring #7
+	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+
+	// Then the read is granted for at least the four minutes the actions may take
+	if got := reads.until.Sub(asked); got < 4*time.Minute {
+		t.Errorf("read granted for %v, want at least 4m", got)
+	}
+}
+
+func TestMeasurePullRequest_DoesNotWaitLongForAGatewayThatIsAwayToEndTheRead(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7, and the default time limits
+	f := newSeparateProgramsFixture(t)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	reads := &timedReads{Remote: f.engine.Remote}
+	f.engine.Remote = reads
+
+	// When measuring #7
+	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+
+	// Then ending the read may take under a minute, as a shutdown waits for it
+	if reads.endLimit <= 0 || reads.endLimit > time.Minute {
+		t.Errorf("time limit of ending the read = %v, want one of at most 1m", reads.endLimit)
+	}
+}
+
 func TestEnd_MeasuresWithWhatTheCloneHasWhenNoReadIsGranted(t *testing.T) {
 	t.Parallel()
 

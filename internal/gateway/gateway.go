@@ -338,8 +338,8 @@ func (s *Server) jobCallerOf(r *http.Request) (caller, string) {
 }
 
 // gitCallerOf is the caller of the listener whose key r carries, or why it carries none that is right: a run's id and
-// its RunKey in RunHeader and RunKeyHeader or as Basic authorization, RunnerAuthorization, or a read grant's key. The gateway's own key is
-// never one.
+// its RunKey in RunHeader and RunKeyHeader or as Basic authorization, RunnerAuthorization, or a read grant's key. The
+// gateway's own key is never one.
 func (s *Server) gitCallerOf(r *http.Request) (caller, string) {
 	id, key := r.Header.Get(RunHeader), r.Header.Get(RunKeyHeader)
 	if user, password, ok := r.BasicAuth(); ok && id == "" {
