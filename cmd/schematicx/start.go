@@ -55,6 +55,8 @@ type startOptions struct {
 	gatewayListener func(http.Handler) http.Handler
 	// jobLease is how long the local runner holds a job it took or extended; zero means engine.DefaultJobLease.
 	jobLease time.Duration
+	// dial opens every connection the program makes over HTTP of its own; nil dials directly.
+	dial dialer
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -809,12 +811,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	stopPulling := sync.OnceFunc(board.Close)
 	if gw != nil {
 		// The runner and the gateway call this server directly, so neither their calls nor the keys go through a proxy.
-		direct := &http.Transport{
-			DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
-		}
 		stopPulling = pullGatewayJobs(ctx, gw, board, &gatewayjobs.Taker{
-			BaseURL: engineURL, Key: gatewayJobsKey, HTTP: &http.Client{Transport: direct}, Logger: logger,
+			BaseURL: engineURL, Key: gatewayJobsKey, HTTP: &http.Client{Transport: directTransport(opts.dial)}, Logger: logger,
 		}, logger)
 	}
 	// Deferred before the engine's, poller's and runner's ends, so it runs after them: they call GitHub until then.
@@ -972,7 +970,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	} else {
 		go func() {
 			defer close(tookJobs)
-			runLocal(runCtx, engineURL, runnerKey, localRunnerKey, work, cfg.MaxWorking, opts.jobLease/3, logger)
+			runLocal(runCtx, engineURL, runnerKey, localRunnerKey, work, cfg.MaxWorking, opts.jobLease/3, opts.dial, logger)
 		}()
 	}
 	defer func() {
@@ -1031,14 +1029,23 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	return code
 }
 
-// runnerClient is the runner's client of the engine at baseURL. The runner calls the engine directly, so neither its
-// calls nor the key go through a proxy.
-func runnerClient(baseURL, key string, logger *slog.Logger) *runner.Client {
-	direct := &http.Transport{
-		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
+// dialer opens a connection to addr on network, as net.Dialer's DialContext does.
+type dialer func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// directTransport reaches its addresses through dial, or a net.Dialer when it is nil, and never through a proxy, so
+// that neither the calls nor the keys they carry pass one.
+func directTransport(dial dialer) *http.Transport {
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	}
-	return &runner.Client{BaseURL: baseURL, Key: key, HTTP: &http.Client{Transport: direct}, Logger: logger}
+	return &http.Transport{
+		DialContext: dial, MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
+	}
+}
+
+// runnerClient is the runner's client of the engine at baseURL, dialled directly through dial.
+func runnerClient(baseURL, key string, dial dialer, logger *slog.Logger) *runner.Client {
+	return &runner.Client{BaseURL: baseURL, Key: key, HTTP: &http.Client{Transport: directTransport(dial)}, Logger: logger}
 }
 
 // localRunnerHeader carries the key of the program's own runner, whose calls a stopping engine still takes.
@@ -1059,14 +1066,14 @@ func (h withHeader) RoundTrip(req *http.Request) (*http.Response, error) {
 // runLocal runs the program's own runner on work with places until ctx ends, taking the jobs of the engine at engineURL
 // with key and extending each job's lease every extendEvery, or runner.DefaultExtendEvery when it is zero.
 func runLocal(ctx context.Context, engineURL, key, localKey string, work *runner.Work, places int,
-	extendEvery time.Duration, logger *slog.Logger,
+	extendEvery time.Duration, dial dialer, logger *slog.Logger,
 ) {
-	jobs := runnerClient(engineURL, key, logger)
+	jobs := runnerClient(engineURL, key, dial, logger)
 	jobs.HTTP.Transport = withHeader{base: jobs.HTTP.Transport, name: localRunnerHeader, value: localKey}
 	// The agents reach the engine's MCP endpoints through the relay; their clones keep the gateway's listener as origin.
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Places: places, ExtendEvery: extendEvery, Logger: logger,
-		Relay: &runner.Relay{Logger: logger},
+		Relay: &runner.Relay{Dial: dial, Logger: logger},
 	}
 	if err := local.Run(ctx); err != nil {
 		logger.Error("run the engine's jobs", "err", err)

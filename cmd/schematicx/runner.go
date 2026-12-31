@@ -34,6 +34,8 @@ type runnerOptions struct {
 	gateway   string
 	name      string
 	maxAgents int
+	// dial opens every connection the runner and its relay make; nil dials directly.
+	dial dialer
 }
 
 // parseRunnerStart reads runner start's flags, printing the usage on stderr and answering false when they are wrong.
@@ -146,10 +148,10 @@ func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions,
 	// GitHub's keys and the runner's own are left out before the scan, as from every agent.
 	agentEnv := agentcli.WithoutEnv(os.Environ(), append(slices.Clip(runner.GitHubKeyEnvs), work.HiddenEnvs...)...)
 	work.HiddenEnvs = append(work.HiddenEnvs, hiddenFromAgents(agentEnv, key, gatewayAddress)...)
-	jobs := runnerClient(gatewayAddress.String(), key, logger)
+	jobs := runnerClient(gatewayAddress.String(), key, opts.dial, logger)
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Holder: name, Places: opts.maxAgents, Logger: logger,
-		Relay: &runner.Relay{Engine: gatewayAddress.String(), Logger: logger}, Drain: drain,
+		Relay: &runner.Relay{Engine: gatewayAddress.String(), Dial: opts.dial, Logger: logger}, Drain: drain,
 	}
 	if err := local.Run(ctx); err != nil {
 		fmt.Fprintln(stderr, err)
