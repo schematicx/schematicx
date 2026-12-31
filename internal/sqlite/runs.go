@@ -1047,6 +1047,24 @@ func runEntries(ctx context.Context, q *Queries, runID int64) ([]factory.Entry, 
 	return toEntries(rows)
 }
 
+// chatEntries returns the entries of run runID in the order they were added, their tools entries without the calls'
+// inputs and answers, which SQL leaves out so they are never read into Go.
+func chatEntries(ctx context.Context, q *Queries, runID int64) ([]factory.Entry, error) {
+	rows, err := q.ListRunChatEntries(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("chat entries of run %d: %w", runID, err)
+	}
+	entries := make([]factory.Entry, 0, len(rows))
+	for _, row := range rows {
+		e, err := toEntry(RunEntry(row))
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
 func toEntries(rows []RunEntry) ([]factory.Entry, error) {
 	entries := make([]factory.Entry, 0, len(rows))
 	for _, er := range rows {
