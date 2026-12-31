@@ -590,6 +590,13 @@ func TestPollOnce_A401AfterAnAdmittingPollKeepsTheItemAndStoresTheProblem(t *tes
 			},
 			want: workitem.GitHubProblem{Tool: "GITHUB_TOKEN", Fix: "set GITHUB_TOKEN to a valid token"},
 		},
+		{
+			name: "token from the gateway's token_env",
+			tokens: github.EnvToken{
+				Name: "WIDGETS_TOKEN", LookupEnv: func(string) (string, bool) { return "from-env", true },
+			},
+			want: workitem.GitHubProblem{Tool: "WIDGETS_TOKEN", Fix: "set WIDGETS_TOKEN to a valid token"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -629,6 +636,21 @@ func TestPollOnce_NoTokenStoresSignInWithGH(t *testing.T) {
 
 	// Then the problem is gh, fixed by gh auth login
 	want := &workitem.GitHubProblem{Tool: "gh", Fix: "gh auth login"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+}
+
+func TestPollOnce_AnUnsetTokenEnvStoresSetTheVariable(t *testing.T) {
+	// Given a gateway's token_env WIDGETS_TOKEN that is unset
+	f := newPoller(t, &fakeGitHub{})
+	f.useTokens(github.EnvToken{Name: "WIDGETS_TOKEN", LookupEnv: noEnv})
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the problem is WIDGETS_TOKEN, fixed by setting it
+	want := &workitem.GitHubProblem{Tool: "WIDGETS_TOKEN", Fix: "set WIDGETS_TOKEN to a valid token"}
 	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
 		t.Errorf("problem (-want +got):\n%s", diff)
 	}

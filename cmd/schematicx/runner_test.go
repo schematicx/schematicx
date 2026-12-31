@@ -114,8 +114,8 @@ func TestRunnerStart_TakesALabelledTicketThroughAStationWhoseAgentReachesOnlyThe
 	}
 
 	// Then the run ended done, the agent's report call was answered, its environment, arguments and MCP config hold
-	// neither the runner key, GitHub's key, the engine's address nor the gateway's, its MCP config names the relay,
-	// and its worktree's origin is the relay's address of acme/widgets
+	// neither the runner key, GitHub's key nor the gateway's address, nor the engine's, which the runner was not given,
+	// its MCP config names the relay, and its worktree's origin is the relay's address of acme/widgets
 	if d.Status != "done" {
 		t.Errorf("M-1 = %+v on %s, want done", d, filepath.Base(home))
 	}

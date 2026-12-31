@@ -13,10 +13,11 @@ import (
 const usage = `usage: schematicx <command> [arguments]
 
 commands:
-  check [--home <dir>] [<folder>]
+  check [--home <dir> [--gateway <dir>]] [<folder>]
                      read a definition folder, or every folder under examples/, and print the next three runs
                      of each schedule; with --home, in the config's schedule_zone (else UTC), refusing
-                     starts_on repos the config does not serve
+                     starts_on repos the config does not serve and identities it does not name; --gateway is
+                     the folder of the gateway of a home engine start serves, whose gateway.yaml names them
   init [--home <dir>] [--repo <path>] [--github <owner/repo>] [--example <name> | --definition <path>]
        [--yes] [--force]
                      create the home with config.yaml, the database and the definition folder,
@@ -76,7 +77,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 		flags.SetOutput(stderr)
 		flags.Usage = func() { fmt.Fprint(stderr, usage) }
 		flags.StringVar(&opts.home, "home", "", "a home whose config.yaml gives schedule_zone and the served repos")
-		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 1 {
+		flags.StringVar(&opts.gateway, "gateway", "", "the folder of the home's gateway, whose gateway.yaml names identities")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 1 || opts.gateway != "" && opts.home == "" {
 			if err == nil {
 				fmt.Fprint(stderr, usage)
 			}

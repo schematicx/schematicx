@@ -35,8 +35,8 @@ const jobTimeLimit = 10 * time.Minute
 
 // Pull takes jobs from taker one after another until ctx ends, carrying out each in its own goroutine for the caller
 // whose key it carries, within the time its caller still waits, and hands in what it answered. A job is ended early once
-// its caller stops waiting for it, or ctx ends, so that a stopped run's end, which waits for its jobs, does not wait for
-// a GitHub or origin that is slow to answer. A job it has started is not carried out again, also when a take gives it
+// its caller stops waiting for it, so that a stopped run's end, which waits for its jobs, does not wait for a GitHub or
+// origin that is slow to answer, and once ctx has ended and the settings' JobGrace after it has passed. A job it has started is not carried out again, also when a take gives it
 // again: its kept answer is sent instead, until the board has stored one, after which no take gives the job. A job is
 // known by its board and id, as an engine started again numbers the jobs of its new board from 1, and the kept answers
 // of an earlier board are dropped once a job of a new one comes, as no caller waits for them. Pull returns once every
@@ -49,6 +49,15 @@ func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 		}
 		return fmt.Errorf("announce the gateway's settings to the engine: %w", err)
 	}
+	jobsCtx, endJobs := context.WithCancel(context.WithoutCancel(ctx))
+	defer endJobs()
+	defer context.AfterFunc(ctx, func() {
+		if s.jobGrace > 0 {
+			time.AfterFunc(s.jobGrace, endJobs)
+			return
+		}
+		endJobs()
+	})()
 	started := &startedJobs{byID: map[int64]*startedJob{}}
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -61,12 +70,13 @@ func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 			return nil
 		}
 		sj, isNew := started.start(job)
-		wg.Go(func() { s.carryOut(ctx, taker, started, job, sj, isNew) })
+		wg.Go(func() { s.carryOut(ctx, jobsCtx, taker, started, job, sj, isNew) })
 	}
 	return nil
 }
 
-func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJobs, job gatewayjobs.Job,
+// carryOut carries out job under jobsCtx when it is new and hands in its answer, trying as handIn does with ctx.
+func (s *Server) carryOut(ctx, jobsCtx context.Context, taker JobTaker, started *startedJobs, job gatewayjobs.Job,
 	sj *startedJob, isNew bool,
 ) {
 	if isNew {
@@ -74,7 +84,7 @@ func (s *Server) carryOut(ctx context.Context, taker JobTaker, started *startedJ
 		if job.TimeoutMS > 0 {
 			limit = min(limit, time.Duration(job.TimeoutMS)*time.Millisecond)
 		}
-		jobCtx, cancel := context.WithTimeout(ctx, limit)
+		jobCtx, cancel := context.WithTimeout(jobsCtx, limit)
 		watched := make(chan struct{})
 		go func() {
 			defer close(watched)

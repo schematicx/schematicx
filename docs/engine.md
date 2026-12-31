@@ -225,7 +225,9 @@ A station with `posts_as: altair` posts its `comment_pr` comments and `review_pr
 and resolves review threads with it too, telling its own earlier answer by altair's login. Everything else it does keeps the main token: reading the pull request and its review threads, opening, pushing
 and merging it, labels, issues and sub-issues. A station without `posts_as` posts with the main token. `start` refuses a definition whose
 `posts_as` names an identity `config.yaml` does not have, and a reload with one keeps the last good definition; `check
---home` and a factory edit refuse it too.
+--home` and a factory edit refuse it too. Under `schematicx engine start` the identities are those of the gateway's
+`gateway.yaml` instead ([gateway.md](gateway.md#gatewayyaml)), for the engine, a reload and a factory edit alike; `check
+--home <home> --gateway <gateway's folder>` reads them from there.
 
 The engine tells an identity's comments, threads and reviews apart by its login, which `start` reads from GitHub as
 it reads the main token's. An identity's login must differ, ignoring case, from the main login and from every other
@@ -291,15 +293,16 @@ GitHub's issue comments endpoint takes `Pull requests: read` or `Issues: read`.
 `schematicx engine start` starts no gateway and reads no GitHub key: it serves the board of gateway jobs first and
 waits for `schematicx gateway start` ([gateway.md](gateway.md)) to announce its identities, in their order, its
 `may_merge` and its repos. Only then does it build the definition, the identities' clients, `Engine.MayMerge`,
-`IdentityOrder` and the poller, and recover; until then the app answers 503. Its `config.yaml` may not have
+`IdentityOrder` and the poller, and recover; until the announcement the app answers each request at once 503 with `Schematicx-Not-Taken`, and from it until the
+recovery is done it holds them, as it holds runners' calls from the start. Its `config.yaml` may not have
 `identities` or `may_merge`, which are `gateway.yaml`'s: engine start exits 2 naming `gateway.yaml` when it does. It
 exits 1 when the gateway does not serve a repo of `config.yaml`, naming the repo, or an announced identity is also an
 outside reviewer. `schematicx start` runs its gateway in its own program from `config.yaml`, whose announcement goes the
 same way.
 
 The gateway is the only place that holds the main token and reaches GitHub with git, through the same `gateway.Server`
-that answers the engine's GitHub calls, which it takes as jobs. Its listener serves git's copies to runners and nothing
-else: a request under `/gateway/v1/`, the engine's API, is answered 403 there, with any key, and the refusal is logged. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
+that answers the engine's GitHub calls, which it takes as jobs. Under `schematicx start` its listener serves git's copies to runners and
+nothing else (the listener of `schematicx gateway start` is in [gateway.md](gateway.md#what-it-passes-on-and-refuses)): a request under `/gateway/v1/`, the engine's API, is answered 403 there, with any key, and the refusal is logged. `cmd/schematicx/start.go` makes it with its copies under `<home>/gateway`, a bare copy of each repo at `<home>/gateway/<owner>/<repo>.git`, the URL of each
 configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from the repo's `github` and never from the
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
@@ -315,8 +318,10 @@ it are answered; once its end is on the board, a job in its name is refused ther
 runs, and the engine's own, never wait for each other. The gateway carries a job out within the time its caller still
 waits, and within 10 minutes when it waits without a limit, so a GitHub or origin that stops answering holds no run's
 end. While it carries a job out, it asks the board (`POST jobs/{id}/wanted`, held open) whether the job's caller still
-waits, and ends the job as soon as it no longer does, as when a run is stopped during a push, and also when the gateway
-stops taking jobs, so a stopped run's end does not wait for a slow GitHub or origin. It hands the answer in until the
+waits, and ends the job as soon as it no longer does, as when a run is stopped during a push, so a stopped run's
+end does not wait for a slow GitHub or origin. When it stops taking jobs, the gateway of `schematicx start` ends the jobs
+under way at once, as the engine's own calls have ended by then, and `schematicx gateway start` lets them end by
+themselves first ([gateway.md](gateway.md#stopping)). It hands the answer in until the
 board takes it, and when the board refuses an answer, it hands in that the job's outcome is unknown instead. A taken job
 whose caller gave up stays on the board, holding the run's end, until the gateway answers it: a take sent again gives
 it again with 1 ms left. A grant whose answer did not come is ended again on each pass, as a failed end

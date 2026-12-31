@@ -89,7 +89,7 @@ func wireOf(err error) errorWire {
 	case errors.Is(err, github.ErrNoToken):
 		return errorWire{Kind: kindNoToken}
 	case errors.As(err, &source):
-		return errorWire{Kind: kindTokenSource, Message: source.Text}
+		return errorWire{Kind: kindTokenSource, Message: source.Text, Source: source.Env}
 	case errors.Is(err, github.ErrNoSuchPullRequest) && errors.As(err, &status):
 		return errorWire{
 			Kind: kindNoSuchPullRequest, Method: status.Method, Path: status.Path, Code: status.Code,
@@ -215,7 +215,7 @@ func (w errorWire) err() error {
 	case kindTokenRefused:
 		return &github.UnauthorizedError{Source: w.Source, Detail: leftOut}
 	case kindTokenSource:
-		return &github.TokenSourceError{Text: w.Message}
+		return &github.TokenSourceError{Text: w.Message, Env: w.Source}
 	case kindAccountChanged:
 		return &github.AccountChangedError{Identity: w.Identity, Login: w.Login, Other: w.Other}
 	case kindUnknownIdentity:

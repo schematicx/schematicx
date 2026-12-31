@@ -21,10 +21,13 @@ const examplesDir = "examples"
 type checkOptions struct {
 	// home is the --home flag; empty means check reads no config.
 	home string
-	now  func() time.Time
+	// gateway is the --gateway flag, the folder of the gateway that holds the home's identities; empty means the home's
+	// config names them.
+	gateway string
+	now     func() time.Time
 }
 
-// checkSettings are what a home's config adds to check: the zone schedules run in, and the served repos and the
+// checkSettings are what a home's config, and its gateway's settings, add to check: the zone schedules run in, and the served repos and the
 // identity, outside reviewer and MCP server names when known.
 type checkSettings struct {
 	zone       *time.Location
@@ -35,7 +38,7 @@ type checkSettings struct {
 	hasCfg     bool
 }
 
-func loadCheckSettings(flagHome string) (checkSettings, error) {
+func loadCheckSettings(flagHome, gatewayFolder string) (checkSettings, error) {
 	settings := checkSettings{zone: time.UTC}
 	if flagHome == "" {
 		return settings, nil
@@ -57,11 +60,22 @@ func loadCheckSettings(flagHome string) (checkSettings, error) {
 	settings.identities = identityNames(cfg)
 	settings.outside = outsideReviewerNames(cfg)
 	settings.mcpServers = mcpServerNames(cfg)
+	if gatewayFolder == "" {
+		return settings, nil
+	}
+	if refusal := refuseGatewaysSettings(cfg); refusal != "" {
+		return settings, errors.New(refusal)
+	}
+	gw, err := config.LoadGateway(gatewayFolder)
+	if err != nil {
+		return settings, err
+	}
+	settings.identities = gw.IdentityOrder
 	return settings, nil
 }
 
 func check(opts checkOptions, folders []string, stdout, stderr io.Writer, logger *slog.Logger) int {
-	settings, err := loadCheckSettings(opts.home)
+	settings, err := loadCheckSettings(opts.home, opts.gateway)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

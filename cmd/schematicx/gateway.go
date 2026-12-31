@@ -21,6 +21,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
+	"github.com/schematicx/schematicx/internal/httpapi"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
@@ -29,6 +30,10 @@ const gatewayHomeEnv = "SCHEMATICX_GATEWAY_HOME"
 
 // agentsMCPPrefix is where the engine serves the agents' MCP calls, which runners' relays send on to the gateway.
 const agentsMCPPrefix = "/mcp/"
+
+// gatewayDrain bounds, at a stop, the wait for the calls passed on to the engine to end, and then the one for the jobs
+// under way: as long as one request to GitHub may take, so that a write still gives its own answer.
+const gatewayDrain = 30 * time.Second
 
 type gatewayOptions struct {
 	dir string
@@ -147,7 +152,7 @@ func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr str
 	defer unlock()
 	gw, err := gateway.New(gateway.Tokens{GitHubURL: opts.gitHubURL, MainEnv: settings.TokenEnv}, gateway.Settings{
 		Identities: settings.Identities, IdentityOrder: settings.IdentityOrder, MayMerge: settings.MayMerge,
-		Repos: settings.Repos, EngineKey: key,
+		Repos: settings.Repos, EngineKey: key, JobGrace: gatewayDrain,
 	}, gatewayFolderCopies(dir, settings.Repos, opts), logger)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -165,7 +170,8 @@ func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr str
 	direct := directTransport(opts.dial)
 	mux := http.NewServeMux()
 	mux.Handle(gateway.GitPrefix, gw)
-	mux.Handle("/", gateway.PassThrough(engine, []string{runner.ProtocolPath, agentsMCPPrefix}, direct, logger))
+	gate := &httpapi.Gate{Long: httpapi.LongCall}
+	mux.Handle("/", gate.Wrap(gateway.PassThrough(engine, []string{runner.ProtocolPath, agentsMCPPrefix}, direct, logger)))
 	unused := newConns{conns: map[net.Conn]struct{}{}}
 	server := &http.Server{
 		Handler:           mux,
@@ -178,7 +184,8 @@ func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr str
 	server.RegisterOnShutdown(unused.closeAll)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	pullCtx, stopPulling := context.WithCancel(ctx)
+	// Not ended by ctx: a call let in before the stop may still need jobs carried out for its own answer.
+	pullCtx, stopPulling := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopPulling()
 	pulled := make(chan error, 1)
 	go func() {
@@ -201,6 +208,9 @@ func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr str
 		pullEnded = true
 	case <-ctx.Done():
 	}
+	drainCtx, drained := context.WithTimeout(context.WithoutCancel(ctx), gatewayDrain)
+	gate.Close(drainCtx)
+	drained()
 	stopPulling()
 	if !pullEnded {
 		pullErr = <-pulled

@@ -55,6 +55,8 @@ type Settings struct {
 	Repos []string
 	// EngineKey is the key the engine's jobs carry; empty means one made from the copies' secret.
 	EngineKey string
+	// JobGrace is how long the jobs under way when Pull's ctx ends may still run to their own end; zero ends them at once.
+	JobGrace time.Duration
 }
 
 // New returns a gateway calling GitHub at tokens' address with the main token, and as each of settings' identities
@@ -100,7 +102,7 @@ func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Log
 		return nil, err
 	}
 	s.copies, s.key = kept, cmp.Or(settings.EngineKey, kept.engineKey())
-	s.mayMerge = mayMergeOnly(settings.MayMerge)
+	s.mayMerge, s.jobGrace = mayMergeOnly(settings.MayMerge), settings.JobGrace
 	s.announced = gatewayjobs.Settings{
 		Identities: identityOrder(settings.IdentityOrder, clients), MayMerge: slices.Clone(settings.MayMerge),
 		Repos: slices.Clone(settings.Repos),

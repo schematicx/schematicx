@@ -108,7 +108,8 @@ func GitHubStatusOf(problem *workitem.GitHubProblem) GitHubStatus {
 // New returns the router: the built client's files at / and the API under /api/, where every path but POST
 // /api/session needs a session. Event streams follow what is published to events. Sessions last idleDays days unused;
 // now is the clock, so tests can move it. Every request must name listen (host:port), or localhost with its port, as
-// its Host; when the listen host is a wildcard or loopback, any loopback IP with its port is accepted too. A
+// its Host; when the listen host is a wildcard or loopback, any loopback IP with its port is accepted too. Only
+// /mcp/{token} takes any Host, as the gateway calls it at whatever name it knows the engine by. A
 // non-GET request with an Origin must come from http:// plus one of those; anything else answers 403 before any route
 // runs. Retries go to retrier and replies to replier. Each running run's MCP endpoint is at /mcp/{token}, outside
 // sessions, with its tools from mcpTools. The factory's own MCP endpoint is at /mcp, signed in to with OAuth under
@@ -186,7 +187,8 @@ func newHandler(logger *slog.Logger, s *sqlite.Store, events *engine.Events, lis
 	return a.requireLocalHost(listen, mux)
 }
 
-// requireLocalHost guards against DNS rebinding (a foreign Host) and cross-site writes (a foreign Origin).
+// requireLocalHost guards against DNS rebinding (a foreign Host) and cross-site writes (a foreign Origin). A run's MCP
+// endpoint is left out of the Host check: its path holds the run's secret token, which a rebound page does not know.
 func (a *api) requireLocalHost(listen string, next http.Handler) http.Handler {
 	allowed := []string{listen}
 	listenPort, loopbackAllowed := "", false
@@ -207,7 +209,7 @@ func (a *api) requireLocalHost(listen string, next http.Handler) http.Handler {
 		return err == nil && port == listenPort && net.ParseIP(ip).IsLoopback()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isAllowed(r.Host) {
+		if !strings.HasPrefix(r.URL.Path, "/mcp/") && !isAllowed(r.Host) {
 			a.writeError(w, r, http.StatusForbidden, "forbidden host")
 			return
 		}

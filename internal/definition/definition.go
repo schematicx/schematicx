@@ -633,8 +633,8 @@ func CheckRepos(def factory.Definition, served []string) ProblemErrors {
 	return problems
 }
 
-// CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml gives, and
-// an approved name of an exit's requires or a skip's when that is neither person nor among identities or
+// CheckIdentities refuses a posts_as naming an identity that is not among identities, the names config.yaml or a
+// gateway's gateway.yaml gives, and an approved name of an exit's requires or a skip's when that is neither person nor among identities or
 // outsideReviewers.
 func CheckIdentities(def factory.Definition, identities, outsideReviewers []string) ProblemErrors {
 	var problems ProblemErrors
@@ -645,8 +645,9 @@ func CheckIdentities(def factory.Definition, identities, outsideReviewers []stri
 				problems = append(problems, Problem{
 					File: file,
 					Key:  "posts_as",
-					Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which config.yaml does not "+
-						"name: add it to identities in config.yaml", station.Name, f.Key, station.PostsAs),
+					Message: fmt.Sprintf("station %s of factory %s posts as identity %s, which no identities setting "+
+						"names: add it to identities in config.yaml, or in gateway.yaml when schematicx gateway start "+
+						"holds the keys", station.Name, f.Key, station.PostsAs),
 				})
 			}
 			keys, requires := conditions(station)

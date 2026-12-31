@@ -160,7 +160,11 @@ func sameProblem(a, b *GitHubProblem) bool {
 // signing in to GitHub.
 func gitHubProblem(err error) *GitHubProblem {
 	signInWithGH := &GitHubProblem{Tool: "gh", Fix: "gh auth login"}
+	setVariable := func(name string) *GitHubProblem {
+		return &GitHubProblem{Tool: name, Fix: "set " + name + " to a valid token"}
+	}
 	var unauthorized *github.UnauthorizedError
+	var noToken *github.TokenSourceError
 	var urlErr *url.Error
 	var bodyErr *github.BodyReadError
 	var status *github.StatusError
@@ -168,10 +172,12 @@ func gitHubProblem(err error) *GitHubProblem {
 	case errors.Is(err, github.ErrNoToken):
 		return signInWithGH
 	case errors.As(err, &unauthorized):
-		if unauthorized.Source == github.SourceEnv {
-			return &GitHubProblem{Tool: "GITHUB_TOKEN", Fix: "set GITHUB_TOKEN to a valid token"}
+		if unauthorized.Source == "" || unauthorized.Source == github.SourceGH {
+			return signInWithGH
 		}
-		return signInWithGH
+		return setVariable(unauthorized.Source)
+	case errors.As(err, &noToken) && noToken.Env != "":
+		return setVariable(noToken.Env)
 	case errors.As(err, &urlErr), errors.As(err, &bodyErr):
 		return &GitHubProblem{Tool: "github.com", Fix: "check this machine's network connection"}
 	case errors.As(err, &status) && refusesEveryRepo(status.Code):

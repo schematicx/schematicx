@@ -38,6 +38,8 @@ type Server struct {
 	copies     *Copies
 	// mayMerge reports whether the gateway merges repo's pull requests; nil merges any repo's.
 	mayMerge func(repo string) bool
+	// jobGrace is Settings.JobGrace.
+	jobGrace time.Duration
 	// announced are the settings Pull announces to the engine before it takes jobs.
 	announced gatewayjobs.Settings
 }

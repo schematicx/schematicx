@@ -44,6 +44,22 @@ func startGatewayOn(t *testing.T, dir, gitHubURL string, origins map[string]stri
 // startGatewayLogging is startGatewayOn logging to logger.
 func startGatewayLogging(t *testing.T, dir, gitHubURL string, origins map[string]string, logger *slog.Logger) string {
 	t.Helper()
+	gw, stop := startGatewayWith(t, gatewayOptions{
+		dir: dir, gitHubURL: gitHubURL,
+		gitHubGitURL: func(repo config.Repo) string { return origins[strings.ToLower(repo.GitHub)] },
+	}, logger)
+	t.Cleanup(func() {
+		if result := stop(); result.code != 0 {
+			t.Errorf("gateway start = %d, stderr %q; want 0", result.code, result.stderr)
+		}
+	})
+	return gw
+}
+
+// startGatewayWith serves `schematicx gateway start` with opts, logging to logger, until the stop it returns or the
+// test ends, and returns its address. It sets the runner key and GITHUB_TOKEN.
+func startGatewayWith(t *testing.T, opts gatewayOptions, logger *slog.Logger) (string, func() startResult) {
+	t.Helper()
 	t.Setenv(runnerKeyEnv, "the-runners-key")
 	t.Setenv("GITHUB_TOKEN", "t")
 	var lc net.ListenConfig
@@ -51,9 +67,6 @@ func startGatewayLogging(t *testing.T, dir, gitHubURL string, origins map[string
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := gatewayOptions{dir: dir, gitHubURL: gitHubURL, gitHubGitURL: func(repo config.Repo) string {
-		return origins[strings.ToLower(repo.GitHub)]
-	}}
 	// t.Context() ends before the cleanups, which stop the engine while the gateway still takes its last calls.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	var out, errOut syncBuffer
@@ -68,12 +81,8 @@ func startGatewayLogging(t *testing.T, dir, gitHubURL string, origins map[string
 		_ = listener.Close()
 		return startResult{code: code, stdout: out.String(), stderr: errOut.String()}
 	})
-	t.Cleanup(func() {
-		if result := stop(); result.code != 0 {
-			t.Errorf("gateway start = %d, stderr %q; want 0", result.code, result.stderr)
-		}
-	})
-	return "http://" + listener.Addr().String()
+	t.Cleanup(func() { stop() })
+	return "http://" + listener.Addr().String(), stop
 }
 
 // homeOrigins are the origins of the clones of the repos in home's config.yaml, by owner/repo in lower case.
@@ -100,7 +109,20 @@ func startEngineAndGateway(t *testing.T, opts startOptions, extra string) (engin
 	engine, stopEngine := startWithOptions(t, opts)
 	gw = startGatewayOn(t, gatewayFolder(t, engine, extra), opts.github.GitHubURL, homeOrigins(t, opts.home))
 	t.Cleanup(func() { stopEngine() })
+	waitForApp(t, engine)
 	return engine, gw
+}
+
+// waitForApp waits until the engine at base serves its app, which it does once a gateway announced its settings.
+func waitForApp(t *testing.T, base string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for status, _ := httpGet(t, base+"/"); status != http.StatusOK; status, _ = httpGet(t, base+"/") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the engine's app answers %d after 30s, want 200", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestThreePrograms_ATicketGoesToAMergedPullRequest(t *testing.T) {
@@ -338,6 +360,8 @@ func TestGatewayStart_ExitsOneNamingTheKeyVariableWhenTheEngineRefusesItsKey(t *
 // standInEngine serves a board of gateway jobs under the key the gateway takes it with, and records every other
 // request as its method and path.
 type standInEngine struct {
+	// client puts its calls on the board, as an engine does.
+	client    *gateway.Client
 	mu        sync.Mutex
 	requests  []string
 	announced chan gatewayjobs.Settings
@@ -345,8 +369,10 @@ type standInEngine struct {
 
 func newStandInEngine(t *testing.T) (*standInEngine, string) {
 	t.Helper()
-	e := &standInEngine{announced: make(chan gatewayjobs.Settings, 1)}
 	board := gatewayjobs.NewBoard()
+	e := &standInEngine{
+		client: gateway.NewClient("the-runners-key", board), announced: make(chan gatewayjobs.Settings, 1),
+	}
 	jobs := gatewayjobs.NewHandler(board, "the-runners-key", slog.New(slog.DiscardHandler))
 	jobs.OnSettings = func(s gatewayjobs.Settings) {
 		select {
@@ -376,9 +402,9 @@ func (e *standInEngine) got() []string {
 	return append([]string(nil), e.requests...)
 }
 
-func sendTo(t *testing.T, method, url, authorization string) int {
+func postTo(t *testing.T, url, authorization string) int {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +430,7 @@ func TestGatewayStart_AnswersNotFoundWithoutReachingTheEngineForItsAPITheBoardAn
 	// When asking the gateway's listener, with the shared key, for the gateway's API, the board and the app's API
 	statuses := map[string]int{}
 	for _, path := range []string{"/gateway/v1/login", gatewayjobs.ProtocolPath + "take", "/api/work-items"} {
-		statuses[path] = sendTo(t, http.MethodPost, gw+path, "Bearer the-runners-key")
+		statuses[path] = postTo(t, gw+path, "Bearer the-runners-key")
 	}
 
 	// Then each answers 404 and none reached the engine
@@ -424,8 +450,8 @@ func TestGatewayStart_PassesTheRunnerAPIAndTheAgentsMCPCallsOnToTheEngine(t *tes
 	gw := startGatewayOn(t, gatewayFolder(t, engine, ""), "http://127.0.0.1:1", nil)
 
 	// When a runner announces and an agent calls its MCP endpoint through the gateway's listener
-	announced := sendTo(t, http.MethodPost, gw+runner.ProtocolPath+"announce", "Bearer the-runners-key")
-	called := sendTo(t, http.MethodPost, gw+"/mcp/run-token", "")
+	announced := postTo(t, gw+runner.ProtocolPath+"announce", "Bearer the-runners-key")
+	called := postTo(t, gw+"/mcp/run-token", "")
 
 	// Then both reached the engine
 	want := []string{"POST " + runner.ProtocolPath + "announce", "POST /mcp/run-token"}

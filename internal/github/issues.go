@@ -141,8 +141,8 @@ func (c *Client) base() string {
 	return strings.TrimSuffix(c.BaseURL, "/")
 }
 
-// UnauthorizedError is GitHub answering 401: it refused the token, which came from Source (SourceEnv, SourceGH, or
-// "" when the token source does not say).
+// UnauthorizedError is GitHub answering 401: it refused the token, which came from Source (SourceGH, the
+// name of an environment variable, or "" when the token source does not say).
 type UnauthorizedError struct {
 	Source string
 	Detail string

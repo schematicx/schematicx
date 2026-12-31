@@ -135,8 +135,8 @@ func (c *childProcess) stop(t *testing.T, what string) {
 	}
 }
 
-// apartEnv is the test's environment without the variables in drop, with bin first on PATH and the child variable set.
-func apartEnv(bin string, drop []string, child string) []string {
+// apartEnv is the test's environment without the variables in drop, with bin first on PATH and the variables in child.
+func apartEnv(bin string, drop []string, child ...string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		name, value, _ := strings.Cut(kv, "=")
@@ -148,7 +148,7 @@ func apartEnv(bin string, drop []string, child string) []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, child)
+	return append(env, child...)
 }
 
 // filesHolding are the files under dir whose bytes hold any of markers.
@@ -182,7 +182,8 @@ var aboutAKey = regexp.MustCompile(`GITHUB_TOKEN|GH_TOKEN|ALTAIR_TOKEN|(?i)gh au
 	`(?i)\b(missing|no|unset|empty|without)\b[^\n]{0,40}\btoken`)
 
 func TestApartPrograms_TheEngineAndTheRunnerReachNoGitHubKeyAndOnlyTheirAllowedAddresses(t *testing.T) {
-	// Given the engine alone and a runner, each in a process of its own without GITHUB_TOKEN, GH_TOKEN or the identity
+	// Given the engine alone and a runner, each in a process of its own that the kernel refuses a connection to the
+	// gateway and to the engine, respectively, also from the programs it starts, without GITHUB_TOKEN, GH_TOKEN or the identity
 	// altair's token and with a gh on PATH that records its calls, a gateway beside them holding GITHUB_TOKEN and
 	// ALTAIR_TOKEN with marker values in front of a fake GitHub that admits issue 7 as M-1 and merges PR #5, and knows
 	// altair's token as altair-bot, on a home
@@ -231,7 +232,7 @@ finish_ok; cat '`+stream+"'")
 	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	engine := childEngine{Home: home, Listen: freeAddress(t), Dials: filepath.Join(records, "engine-dials"), Log: true}
+	engine := childEngine{Home: home, Listen: freeAddress(t), Log: true}
 	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen,
 		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"), gitHubServer.URL,
 		map[string]string{"acme/widgets": fakeGitHub.origin})
@@ -242,7 +243,13 @@ finish_ok; cat '`+stream+"'")
 	if err != nil {
 		t.Fatal(err)
 	}
-	engineProcess := startChild(t, apartEnv(bin, keys, childEngineEnv+"="+string(engineValue)))
+	gatewayURL, err := url.Parse(gw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engineProbe, runnerProbe := filepath.Join(records, "engine-probe"), filepath.Join(records, "runner-probe")
+	engineWall := walled(t, gatewayURL.Host, engineProbe)
+	engineProcess := startChild(t, apartEnv(bin, keys, append(engineWall, childEngineEnv+"="+string(engineValue))...))
 	runnerDir := t.TempDir()
 	placeClone(t, fakeGitHub.origin, runnerDir)
 	runner := childRunner{Dir: runnerDir, Gateway: gw, Dials: filepath.Join(records, "runner-dials")}
@@ -252,7 +259,8 @@ finish_ok; cat '`+stream+"'")
 	}
 	base := "http://" + engine.Listen
 	waitForServer(t, engineProcess, base)
-	runnerProcess := startChild(t, apartEnv(bin, keys, childRunnerEnv+"="+string(runnerValue)))
+	runnerWall := walled(t, engine.Listen, runnerProbe)
+	runnerProcess := startChild(t, apartEnv(bin, keys, append(runnerWall, childRunnerEnv+"="+string(runnerValue))...))
 
 	// When the engine runs M-1 until it ends, and the runner and the engine stop
 	cookie := signInCookie(t, base, token)
@@ -262,24 +270,19 @@ finish_ok; cat '`+stream+"'")
 	runnerProcess.stop(t, "runner")
 	engineProcess.stop(t, "engine")
 
-	// Then M-1 ended done with PR #5 merged once, the runner dialled only the gateway, the engine never dialled the
-	// gateway, neither holds or prints a marker or says anything about a key, and gh never ran
+	// Then M-1 ended done with PR #5 merged once, both walls stood, the runner dialled only the gateway, neither
+	// holds or prints a marker or says anything about a key, and gh never ran
 	if detail.Status != "done" {
 		t.Errorf("M-1 = %+v, want done; runner stderr %q", detail, runnerProcess.stderr.String())
 	}
 	if merges, _ := fakeGitHub.recorded(); len(merges) != 1 {
 		t.Errorf("merges asked = %v, want one", merges)
 	}
-	gatewayURL, err := url.Parse(gw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	wantWalled(t, "engine", engineWall, engineProbe)
+	wantWalled(t, "runner", runnerWall, runnerProbe)
 	runnerDials := dialled(t, runner.Dials)
 	if len(runnerDials) == 0 || slices.ContainsFunc(runnerDials, func(a string) bool { return a != gatewayURL.Host }) {
 		t.Errorf("the runner dialled %v, want only the gateway's %s", runnerDials, gatewayURL.Host)
-	}
-	if engineDials := dialled(t, engine.Dials); slices.Contains(engineDials, gatewayURL.Host) {
-		t.Errorf("the engine dialled %v, which holds the gateway's %s", engineDials, gatewayURL.Host)
 	}
 	for name, dir := range map[string]string{"the engine's home": home, "the runner's folder": runnerDir} {
 		if found := filesHolding(t, dir, mainMarker, identityMarker); len(found) != 0 {

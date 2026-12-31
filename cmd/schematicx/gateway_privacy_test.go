@@ -1,8 +1,10 @@
 package main
 
 import (
-	"io/fs"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +40,7 @@ func TestThreePrograms_TheGatewayKeepsNoTextOfAnAgentsReportOrTurnOutput(t *test
 	runnerDir := t.TempDir()
 	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), runnerDir)
 	startRunner(t, "--dir", runnerDir, "--gateway", gw, "--name", "laptop")
+	waitForApp(t, engine)
 
 	// When the engine runs M-1 until it ends
 	cookie := signInCookie(t, engine, token)
@@ -58,23 +61,47 @@ func TestThreePrograms_TheGatewayKeepsNoTextOfAnAgentsReportOrTurnOutput(t *test
 	if d.Status != "done" {
 		t.Errorf("M-1 = %+v, want done", d)
 	}
-	if strings.Contains(logged.String(), marker) {
-		t.Errorf("the gateway's log holds the agent's words:\n%s", logged.String())
+	wantNowhereInTheGateway(t, marker, logged.String(), gatewayDir)
+}
+
+func TestGatewayStart_KeepsNoTextOfACommentItPostsOrThatGitHubRefusesEchoingIt(t *testing.T) {
+	// Given a gateway logging everything, in front of a GitHub that takes a comment on issue 5 and refuses one on issue 6
+	// with its text in the answer
+	const marker = "marker-2b9e-only-in-the-agents-words"
+	gitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/issues/5/comments") {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":1}`)
+			return
+		}
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"message":"refused `+marker+`"}`)
+	}))
+	t.Cleanup(gitHub.Close)
+	e, engine := newStandInEngine(t)
+	gatewayDir := gatewayFolder(t, engine, "")
+	var logged syncBuffer
+	startGatewayLogging(t, gatewayDir, gitHub.URL, nil,
+		slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	// When the engine posts the agent's words on both
+	taken := e.client.CreateComment(t.Context(), "acme/widgets", 5, marker)
+	refused := e.client.CreateComment(t.Context(), "acme/widgets", 6, marker)
+
+	// Then one is posted, the other refused, and the words are in neither the gateway's log nor its folder
+	if taken != nil || refused == nil {
+		t.Errorf("comments = %v and %v, want the first posted and the second refused", taken, refused)
 	}
-	err := filepath.WalkDir(gatewayDir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if strings.Contains(string(data), marker) {
-			t.Errorf("%s in the gateway's folder holds the agent's words", filepath.Base(path))
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	wantNowhereInTheGateway(t, marker, logged.String(), gatewayDir)
+}
+
+// wantNowhereInTheGateway fails the test when marker is in the gateway's log or in a file of its folder dir.
+func wantNowhereInTheGateway(t *testing.T, marker, logged, dir string) {
+	t.Helper()
+	if strings.Contains(logged, marker) {
+		t.Errorf("the gateway's log holds the agent's words:\n%s", logged)
+	}
+	if found := filesHolding(t, dir, marker); len(found) != 0 {
+		t.Errorf("the gateway's folder holds the agent's words in %v", found)
 	}
 }

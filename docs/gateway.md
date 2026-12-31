@@ -37,7 +37,7 @@ identities:
 - `may_merge` are the repositories whose pull requests the gateway merges; none when left out. Each must be in `repos`.
 - `identities` are the GitHub identities stations may post as, as in [engine.md](engine.md#identities), in the order
   their reviewers are listed. A key comes only from an environment variable: an identity with `token_command` is
-  refused, naming it.
+  refused, naming it. `schematicx check --home <home> --gateway <dir>` checks a definition's names against them.
 
 An unknown key, a missing `engine`, no repo, or an identity with `token_command` exits 2 naming what is wrong. A folder
 without `gateway.yaml` exits 1 naming the file.
@@ -80,3 +80,15 @@ Everything else answers 404 without reaching the engine: the gateway's own API u
 `/gateway-jobs/v1/`, the app and its API under `/api/`.
 
 A runner names the gateway as its one address with `--gateway` ([runner-program.md](runner-program.md)).
+
+The gateway calls the engine at the name in `engine`, so the engine takes `/mcp/{token}` under any `Host`; the rest of
+its app and API wants its own address.
+
+## Stopping
+
+At SIGINT or SIGTERM the gateway takes no new call for the engine: each answers 503 with `Schematicx-Not-Taken`, so a
+runner or its relay sends it again. It cuts the runners' held takes and lease extensions, which are safe to send again,
+and lets the other calls it took end for up to 30 s, still carrying out the engine's jobs, as such a call may need one for
+its answer. Then it takes no more jobs, and those under way have up to 30 s to end, so a write GitHub is handling gives its
+own answer; one still going then is ended, and the engine is told that its outcome is unknown. A job it did not take stays
+on the engine's board for the gateway's next start.

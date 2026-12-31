@@ -33,8 +33,6 @@ const childEngineEnv = "SCHEMATICX_TEST_CHILD_ENGINE"
 type childEngine struct {
 	Home   string `json:"home"`
 	Listen string `json:"listen"`
-	// Dials, when set, is a file each address the engine dials is appended to, one per line.
-	Dials string `json:"dials,omitempty"`
 	// Log writes the engine's log on stderr instead of discarding it.
 	Log bool `json:"log,omitempty"`
 }
@@ -52,9 +50,6 @@ func runChildEngine() {
 		os.Exit(1)
 	}
 	opts := startOptions{home: c.Home, pollInterval: 10 * time.Millisecond, engineOnly: true}
-	if c.Dials != "" {
-		opts.dial = recordingDial(c.Dials)
-	}
 	logOut := io.Discard
 	if c.Log {
 		logOut = os.Stderr

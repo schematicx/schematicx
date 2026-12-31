@@ -599,84 +599,6 @@ func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, identit
 		mcpServerNames(cfg), "", reads)
 }
 
-// gatewaySettings are the settings of the gateway `schematicx start` runs in its own program, from config.yaml.
-func gatewaySettings(cfg config.Config) gateway.Settings {
-	return gateway.Settings{
-		Identities: cfg.Identities, IdentityOrder: cfg.IdentityOrder, MayMerge: cfg.MayMerge, Repos: servedRepos(cfg),
-	}
-}
-
-// refuseGatewaysSettings is why config.yaml may not be served by `schematicx engine start`, "" when it may: the
-// gateway holds the keys, so identities and may_merge are gateway.yaml's.
-func refuseGatewaysSettings(cfg config.Config) string {
-	var named []string
-	if len(cfg.Identities) > 0 {
-		named = append(named, "identities")
-	}
-	if len(cfg.MayMerge) > 0 {
-		named = append(named, "may_merge")
-	}
-	if len(named) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("config.yaml has %s, which engine start takes from the gateway: move them to the gateway's "+
-		"%s", strings.Join(named, " and "), config.GatewayFile)
-}
-
-// checkAnnounced refuses settings a gateway announced that cannot serve cfg: a repo of cfg the gateway does not serve,
-// or an identity named as an outside reviewer or as the person.
-func checkAnnounced(cfg config.Config, settings gatewayjobs.Settings) error {
-	var problems []string
-	for _, repo := range servedRepos(cfg) {
-		if !slices.ContainsFunc(settings.Repos, func(served string) bool { return strings.EqualFold(served, repo) }) {
-			problems = append(problems, fmt.Sprintf("the gateway does not serve %s, which config.yaml lists", repo))
-		}
-	}
-	for _, name := range settings.Identities {
-		if _, ok := cfg.OutsideReviewers[name]; ok {
-			problems = append(problems, fmt.Sprintf("the gateway's identity %s is also an outside reviewer in "+
-				"config.yaml; give it only one", name))
-		}
-		if name == config.PersonName {
-			problems = append(problems, fmt.Sprintf("the gateway's identity %s stands for the person in requires",
-				name))
-		}
-	}
-	if len(problems) > 0 {
-		return fmt.Errorf("refuse to start: %s", strings.Join(problems, "; "))
-	}
-	return nil
-}
-
-// firstSettings keeps the first settings a gateway announces, which the engine is built from; a gateway that announces
-// others later, as after it started again with other settings, is warned of, and they count from the engine's next
-// start.
-type firstSettings struct {
-	mu     sync.Mutex
-	first  *gatewayjobs.Settings
-	got    chan gatewayjobs.Settings
-	logger *slog.Logger
-}
-
-func newFirstSettings(logger *slog.Logger) *firstSettings {
-	return &firstSettings{got: make(chan gatewayjobs.Settings, 1), logger: logger}
-}
-
-func (f *firstSettings) announce(s gatewayjobs.Settings) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.first == nil {
-		f.first = &s
-		f.got <- s
-		return
-	}
-	if !slices.Equal(f.first.Identities, s.Identities) || !slices.Equal(f.first.MayMerge, s.MayMerge) ||
-		!slices.Equal(f.first.Repos, s.Repos) {
-		f.logger.Warn("the gateway announced other settings than those the engine started with; they count from the "+
-			"engine's next start", "identities", s.Identities, "may_merge", s.MayMerge, "repos", s.Repos)
-	}
-}
-
 // later is a handler served by *h once ready is closed, which must happen after *h is set.
 func later(h *http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h).ServeHTTP(w, r) })
@@ -792,7 +714,12 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		// the gateway's own auth.
 		rest.Handle(gateway.GitPrefix, gw)
 	}
-	rest.Handle("/", gate.Wrap(afterClosed(recovered, later(&app))))
+	appOnceRecovered := afterClosed(recovered, later(&app))
+	gatewayKnown := make(chan struct{})
+	if opts.engineOnly {
+		appOnceRecovered = refusedUntil(gatewayKnown, appOnceRecovered)
+	}
+	rest.Handle("/", gate.Wrap(appOnceRecovered))
 	unused := newConns{conns: map[net.Conn]struct{}{}}
 	// The calls the gate took before the stop still need their contexts through the drain; the gate ends them after it.
 	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
@@ -827,6 +754,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		_ = listener.Close()
 		return 0
 	}
+	close(gatewayKnown)
 	if err := checkAnnounced(cfg, settings); err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)

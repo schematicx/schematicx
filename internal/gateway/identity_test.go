@@ -439,6 +439,53 @@ func TestGateway_AnswersAnIdentitysFailingTokenSourceNamingTheVariableOrTheProgr
 	}
 }
 
+func TestGateway_NamesTheMainTokensVariableWhenItIsUnsetOrItsTokenIsRefused(t *testing.T) {
+	const variable = "WIDGETS_GITHUB_TOKEN"
+	for _, tc := range []struct {
+		name, token string
+		want        error
+	}{
+		{"unset", "", &github.TokenSourceError{Text: "no GitHub token: " + variable + " is unset or blank", Env: variable}},
+		{
+			"refused", "ghp_revoked",
+			&github.UnauthorizedError{Source: variable, Detail: "GitHub's detail is left out by the gateway"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a gateway reading its main token from WIDGETS_GITHUB_TOKEN, in front of a GitHub that refuses any token
+			t.Setenv(variable, tc.token)
+			gitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			t.Cleanup(gitHub.Close)
+			gw, err := gateway.New(gateway.Tokens{GitHubURL: gitHub.URL, MainEnv: variable}, gateway.Settings{},
+				gateway.CopiesConfig{Dir: t.TempDir(), URL: func(string) string { return "" }}, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, served, _ := jobBoard(t, gw)
+			pull(t, gw, takerAt(served, served.URL))
+
+			// When posting a comment with the main token
+			err = client.CreateComment(t.Context(), "acme/widgets", 5, "Looks good")
+
+			// Then the error names the variable
+			var got error
+			var unset *github.TokenSourceError
+			var refused *github.UnauthorizedError
+			switch {
+			case errors.As(err, &unset):
+				got = unset
+			case errors.As(err, &refused):
+				got = refused
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("CreateComment = %v (-want +got):\n%s", err, diff)
+			}
+		})
+	}
+}
+
 func TestTokenEnvs_AreGitHubsTokenVariablesAndEachIdentitysTokenEnv(t *testing.T) {
 	// Given an identity reading its token from ALTAIR_CREDENTIAL and one running a token_command
 	identities := map[string]config.Identity{

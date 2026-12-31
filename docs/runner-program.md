@@ -36,10 +36,11 @@ The runner's agents talk only to the runner. At start it serves a relay on `127.
 - Each turn's MCP endpoint is given to the agent as `http://127.0.0.1:<port>/mcp/<id>`, an id of the turn's own, and
   each call is forwarded to the engine's endpoint for the run. The registration ends with the turn.
 - `http://127.0.0.1:<port>/git/<owner>/<repo>.git` is forwarded to the gateway's `/git/`, its copies of the
-  repos. It is each clone's origin, so the agent's git and the runner's hand-overs reach the engine through it. The
+  repos. It is each clone's origin, so the agent's git and the runner's hand-overs reach the gateway through it,
+  which answers them itself and passes none on to the engine. The
   relay passes on the caller's own `Authorization`, the run's key, and adds none.
 
-A git request the engine refuses or drops answers 502 at once. An MCP call is held while the engine is away, as during
+A git request the gateway refuses or drops answers 502 at once. An MCP call is held while the engine is away, as during
 its restart, and is never sent twice, so a tool that posts to GitHub never posts twice because of a restart:
 
 - The relay reads the call's body once. While a try fails before any of the call could have reached the engine (the
@@ -78,9 +79,12 @@ The held reports are for memory and size only: a runner that starts again clears
 
 ## What the agents do not get
 
-Neither the engine's address nor the runner's key reaches an agent's environment, arguments or MCP settings. The agents'
+Neither the gateway's address nor the runner's key reaches an agent's environment, arguments or MCP settings. The agents'
 programs, their git and the hooks it runs get none of `SCHEMATICX_RUNNER_KEY`, `SCHEMATICX_RUNNER_HOME`, any variable
-whose value names the engine's host and port, and the GitHub key variables (`GITHUB_TOKEN`, `GH_TOKEN`, …).
+whose value names the host and port in `--gateway`, and the GitHub key variables (`GITHUB_TOKEN`, `GH_TOKEN`, …).
+
+The runner is not told the engine's address, so it cannot find a variable that names it: keep the engine's address out
+of the environment `schematicx runner start` gets.
 
 ## Stopping
 

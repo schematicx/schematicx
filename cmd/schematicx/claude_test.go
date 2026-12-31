@@ -21,6 +21,7 @@ const (
 // fakeMCPProgramArg, the test binary is a fake MCP server instead, with childEngineEnv set, an engine alone, and with
 // childRunnerEnv set, a runner.
 func TestMain(m *testing.M) {
+	standBehindWall()
 	runChildEngine()
 	runChildRunner()
 	if len(os.Args) == 2 && os.Args[1] == fakeMCPProgramArg {
