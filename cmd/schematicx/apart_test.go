@@ -264,6 +264,8 @@ finish_ok; cat '`+stream+"'")
 			Projects: []config.JiraProject{{Key: "ABC", Repo: "acme/widgets"}},
 		}
 	})
+	// The gateway reads it once as it starts.
+	t.Setenv(config.DefaultJiraTokenEnv, jiraMarker)
 	engine := childEngine{Home: home, Listen: freeAddress(t), Log: true}
 	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen,
 		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"+
@@ -271,7 +273,6 @@ finish_ok; cat '`+stream+"'")
 		map[string]string{"acme/widgets": fakeGitHub.origin})
 	t.Setenv("GITHUB_TOKEN", mainMarker)
 	t.Setenv("ALTAIR_TOKEN", identityMarker)
-	t.Setenv(config.DefaultJiraTokenEnv, jiraMarker)
 	keys := []string{"GITHUB_TOKEN", "GH_TOKEN", "ALTAIR_TOKEN", config.DefaultJiraTokenEnv}
 	engineValue, err := json.Marshal(engine)
 	if err != nil {
