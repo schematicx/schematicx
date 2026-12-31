@@ -856,3 +856,45 @@ func TestRecover_LetsARetryGoOnFromTheUnrecordedBranchAfterASecondRestartBeforeA
 		t.Errorf("retry run = %+v, want done", d.Run)
 	}
 }
+
+func TestRecover_FailsTheCallsARunningRunLeftWaitingWithTheRestartReason(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run left running while a command it started waited for its answer
+	f := newFixture(t, "")
+	startRunningRun(t, f)
+	started, err := factory.NewEntry(factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: factory.ToolOK, ID: "t1", Waiting: true,
+	}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.AddRunEntry(t.Context(), detail(t, f.store).Run.ID, started); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the command is failed, no longer waiting, saying its answer never came because of the restart
+	var calls []factory.ToolCall
+	for _, e := range detail(t, f.store).Entries {
+		if e.Kind != factory.KindTools {
+			continue
+		}
+		var d factory.ToolsData
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		calls = append(calls, d.Tools...)
+	}
+	want := []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: factory.ToolFailed, ID: "t1",
+		Detail: "no answer: stopped by a restart",
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}

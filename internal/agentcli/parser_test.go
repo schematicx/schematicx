@@ -622,3 +622,78 @@ func TestCodexParser_AnswersACommandWhoseCompletedLineWasTooLongWithoutItsOutput
 		t.Errorf("calls (-want +got):\n%s", diff)
 	}
 }
+
+func TestStreamParser_GivesACallWithoutAnIDAsNotWaitingAndNoAnswerForItAtTheEnd(t *testing.T) {
+	t.Parallel()
+
+	// Given a claude stream with a Bash call that has no id
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","name":"Bash",` +
+			`"input":{"command":"go test ./..."}}]}}`,
+	}
+	p := agentcli.NewStreamParser(slog.New(slog.DiscardHandler))
+	outputs := feedOutputs(p, lines)
+
+	// When the stream ends
+	unanswered := p.Unanswered(now)
+
+	// Then the call is given as not waiting, and no answer without an id comes for it
+	want := []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: agentcli.ToolOK, Input: `{"command":"go test ./..."}`,
+	}}
+	if diff := cmp.Diff(want, toolCalls(outputs)); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+	if len(unanswered) != 0 {
+		t.Errorf("unanswered = %+v, want none", unanswered)
+	}
+}
+
+func TestCodexParser_GivesACommandWithoutAnIDAsNotWaitingAndNoAnswerForItAtTheEnd(t *testing.T) {
+	t.Parallel()
+
+	// Given a codex stream that has started a command that has no id
+	lines := []string{
+		`{"type":"item.started","item":{"type":"command_execution","command":"go test ./...",` +
+			`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
+	}
+	p := agentcli.NewCodexParser(slog.New(slog.DiscardHandler))
+	outputs := feedOutputs(p, lines)
+
+	// When the stream ends
+	unanswered := p.Unanswered(now)
+
+	// Then the command is given as not waiting, and no answer without an id comes for it
+	want := []factory.ToolCall{{Name: "Bash", Arg: "go test ./...", State: agentcli.ToolOK, Input: "go test ./..."}}
+	if diff := cmp.Diff(want, toolCalls(outputs)); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+	if len(unanswered) != 0 {
+		t.Errorf("unanswered = %+v, want none", unanswered)
+	}
+}
+
+func TestCodexParser_KeepsAnMCPCallsStructuredContentWhenItHasNoText(t *testing.T) {
+	t.Parallel()
+
+	// Given a read_pr call that completed with structured content only
+	lines := []string{
+		`{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"schematicx","tool":"read_pr",` +
+			`"arguments":{"number":12},"result":null,"error":null,"status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"schematicx","tool":"read_pr",` +
+			`"arguments":{"number":12},"result":{"content":[],"structured_content":{"number":12,"state":"open"}},` +
+			`"error":null,"status":"completed"}}`,
+	}
+
+	// When feeding the lines to a codex parser
+	calls := feedCalls(agentcli.NewCodexParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the call's answer is the structured content as JSON
+	want := []factory.ToolCall{{
+		Name: "read_pr", Arg: `{"number":12}`, State: agentcli.ToolOK, ID: "item_1", Input: `{"number":12}`,
+		Output: `{"number":12,"state":"open"}`,
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}

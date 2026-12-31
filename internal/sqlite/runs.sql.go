@@ -656,33 +656,34 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 	return i, err
 }
 
-const latestToolsEntriesHolding = `-- name: LatestToolsEntriesHolding :many
+const latestWaitingToolsEntriesHolding = `-- name: LatestWaitingToolsEntriesHolding :many
 SELECT id, seq, data, created_at FROM run_entries
-WHERE run_id = ?1 AND kind = 'tools' AND instr(data, ?2) > 0
+WHERE run_id = ?1 AND kind = 'tools' AND instr(data, '"waiting":true') > 0
+    AND instr(data, ?2) > 0
 ORDER BY seq DESC LIMIT 5
 `
 
-type LatestToolsEntriesHoldingParams struct {
+type LatestWaitingToolsEntriesHoldingParams struct {
 	RunID  int64
 	Needle string
 }
 
-type LatestToolsEntriesHoldingRow struct {
+type LatestWaitingToolsEntriesHoldingRow struct {
 	ID        int64
 	Seq       int64
 	Data      string
 	CreatedAt string
 }
 
-func (q *Queries) LatestToolsEntriesHolding(ctx context.Context, arg LatestToolsEntriesHoldingParams) ([]LatestToolsEntriesHoldingRow, error) {
-	rows, err := q.db.QueryContext(ctx, latestToolsEntriesHolding, arg.RunID, arg.Needle)
+func (q *Queries) LatestWaitingToolsEntriesHolding(ctx context.Context, arg LatestWaitingToolsEntriesHoldingParams) ([]LatestWaitingToolsEntriesHoldingRow, error) {
+	rows, err := q.db.QueryContext(ctx, latestWaitingToolsEntriesHolding, arg.RunID, arg.Needle)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []LatestToolsEntriesHoldingRow
+	var items []LatestWaitingToolsEntriesHoldingRow
 	for rows.Next() {
-		var i LatestToolsEntriesHoldingRow
+		var i LatestWaitingToolsEntriesHoldingRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Seq,
@@ -2565,6 +2566,47 @@ func (q *Queries) WaitHeldByRun(ctx context.Context, runID sql.NullInt64) (bool,
 	var held bool
 	err := row.Scan(&held)
 	return held, err
+}
+
+const waitingToolsEntries = `-- name: WaitingToolsEntries :many
+SELECT id, seq, data, created_at FROM run_entries
+WHERE run_id = ?1 AND kind = 'tools' AND instr(data, '"waiting":true') > 0
+ORDER BY seq
+`
+
+type WaitingToolsEntriesRow struct {
+	ID        int64
+	Seq       int64
+	Data      string
+	CreatedAt string
+}
+
+func (q *Queries) WaitingToolsEntries(ctx context.Context, runID int64) ([]WaitingToolsEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, waitingToolsEntries, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WaitingToolsEntriesRow
+	for rows.Next() {
+		var i WaitingToolsEntriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Seq,
+			&i.Data,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const workItemBranchMadeForRun = `-- name: WorkItemBranchMadeForRun :one

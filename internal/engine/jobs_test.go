@@ -728,3 +728,55 @@ func TestReportJob_RefusesAnUnreadableReportFromAnotherRunnerWithoutEndingTheRun
 		t.Errorf("run = %+v, want an end that does not name the refused report", d.Run)
 	}
 }
+
+func TestRunOnce_FailsTheCallsStillWaitingOfATurnWhoseRunnerDoesNotExtendTheJobInTime(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, a job lease of 300 ms on the real clock, and a runner "remote-1" that takes the turn's job, reports a
+	// started command whose answer has not come, and never extends the job
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
+	f.engine.JobLease = 300 * time.Millisecond
+	f.engine.Now = time.Now
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+		if err != nil || !ok {
+			t.Errorf("take = %t, %v; want a job", ok, err)
+			return
+		}
+		started := runner.ToolCall{ID: "t1", Name: "Bash", Arg: "go test ./...", State: factory.ToolOK, Waiting: true}
+		if stored, _, _, err := f.engine.ReportJob(ctx, "remote-1", jobID, 1,
+			[]runner.Output{{Kind: runner.Tools, Tools: []runner.ToolCall{started}, At: time.Now()}}, "", nil,
+		); !stored || err != nil {
+			t.Errorf("report = %t, %v; want stored", stored, err)
+		}
+	}()
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(ctx); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the command is failed, no longer waiting, saying its answer never came because remote-1 went away
+	var calls []factory.ToolCall
+	for _, e := range detail(t, f.store).Entries {
+		if e.Kind != factory.KindTools {
+			continue
+		}
+		var d factory.ToolsData
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		calls = append(calls, d.Tools...)
+	}
+	want := []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: factory.ToolFailed, ID: "t1",
+		Detail: "no answer: runner remote-1 did not extend its job in time",
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}

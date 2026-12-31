@@ -101,9 +101,10 @@ cannot announce itself or take a job or an action.
 `draining` and `places` came within version 1: a runner that sends neither is read as before, never draining, so the
 version stays.
 
-The output kind `runner.Answer` came within version 1 too: an older runner never sends it, so an engine reads its
-reports as before. An engine older than the kind refuses a report that holds one, and the version check cannot catch
-that, since it only refuses runners older than the engine: update the engine before its runners.
+The output kind `runner.Answer`, and a tool call's `ID`, `Input`, `InputCut`, `Output`, `OutputCut` and `Waiting`,
+came within version 1 too: an older runner never sends them, so an engine reads its reports as before. An engine older
+than them refuses a report that holds one, and the version check cannot catch that, since it only refuses runners
+older than the engine: update the engine before its runners.
 
 ## Bodies
 

@@ -140,9 +140,13 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 			if tool, ok := strings.CutPrefix(name, mcpToolPrefix); ok {
 				name = endpointToolName(tool)
 			}
-			call := ToolCall{ID: c.ID, Name: name, Arg: toolArg(c.Input), State: ToolOK, Waiting: true}
+			call := ToolCall{ID: c.ID, Name: name, Arg: toolArg(c.Input), State: ToolOK}
 			call.setInput(string(c.Input))
-			p.waiting = append(p.waiting, c.ID)
+			// An answer names its call by id, so a call without one can be given no answer and is not shown as waiting.
+			if c.ID != "" {
+				p.waiting = append(p.waiting, c.ID)
+				call.Waiting = true
+			}
 			if n := len(outputs); n > 0 && outputs[n-1].Kind == Tools {
 				outputs[n-1].Tools = append(outputs[n-1].Tools, call)
 				continue

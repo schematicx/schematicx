@@ -100,10 +100,16 @@ SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 SELECT * FROM run_entries WHERE run_id = sqlc.arg(run_id) AND id < sqlc.arg(before_id)
 ORDER BY id DESC LIMIT sqlc.arg(max_entries);
 
--- name: LatestToolsEntriesHolding :many
+-- name: LatestWaitingToolsEntriesHolding :many
 SELECT id, seq, data, created_at FROM run_entries
-WHERE run_id = sqlc.arg(run_id) AND kind = 'tools' AND instr(data, sqlc.arg(needle)) > 0
+WHERE run_id = sqlc.arg(run_id) AND kind = 'tools' AND instr(data, '"waiting":true') > 0
+    AND instr(data, sqlc.arg(needle)) > 0
 ORDER BY seq DESC LIMIT 5;
+
+-- name: WaitingToolsEntries :many
+SELECT id, seq, data, created_at FROM run_entries
+WHERE run_id = sqlc.arg(run_id) AND kind = 'tools' AND instr(data, '"waiting":true') > 0
+ORDER BY seq;
 
 -- name: SetRunEntryData :exec
 UPDATE run_entries SET data = ? WHERE id = ?;

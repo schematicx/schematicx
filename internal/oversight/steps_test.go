@@ -33,11 +33,12 @@ type stepsPage struct {
 }
 
 type stepPart struct {
-	ID     int64  `json:"id"`
-	Length int    `json:"length"`
-	From   int    `json:"from"`
-	Text   string `json:"text"`
-	Next   int    `json:"next"`
+	ID      int64  `json:"id"`
+	Length  int    `json:"length"`
+	From    int    `json:"from"`
+	Text    string `json:"text"`
+	Next    int    `json:"next"`
+	Version string `json:"version"`
 }
 
 func readRunTools(s oversight.Store) oversight.ToolSet {
@@ -203,11 +204,16 @@ func TestReadRun_CutsALongStepInAPageAndReadsItToItsEndInParts(t *testing.T) {
 
 	// When reading that step with step and each next from
 	var read strings.Builder
-	from := 0
+	from, version := 0, ""
 	for parts := 0; ; parts++ {
 		var part stepPart
-		decodeAnswer(t, callReadRun(t, s, fmt.Sprintf(`{"ref":"G-1","station":"build","number":1,"step":%d,"from":%d}`,
-			st.ID, from)), &part)
+		args := fmt.Sprintf(`{"ref":"G-1","station":"build","number":1,"step":%d,"from":%d}`, st.ID, from)
+		if version != "" {
+			args = fmt.Sprintf(`{"ref":"G-1","station":"build","number":1,"step":%d,"from":%d,"version":%q}`, st.ID,
+				from, version)
+		}
+		decodeAnswer(t, callReadRun(t, s, args), &part)
+		version = part.Version
 		if part.From != from || len([]rune(part.Text)) > 50000 || part.Length != len(whole) || parts > 3 {
 			t.Fatalf("part from %d = from %d, %d characters of %d", from, part.From, len(part.Text), part.Length)
 		}
@@ -245,6 +251,7 @@ func TestReadRun_RefusesStepInputsThatCannotBeAnswered(t *testing.T) {
 		{name: "a step of another run", inputs: fmt.Sprintf(`"step":%d`, otherRun)},
 		{name: "a step id of no step", inputs: `"step":999999`},
 		{name: "from without a step id", inputs: `"from":0`},
+		{name: "a version without a step id", inputs: `"version":"abc"`},
 		{name: "a step id of 0", inputs: `"step":0`},
 		{name: "steps and step together", inputs: fmt.Sprintf(`"steps":{},"step":%d`, own)},
 		{name: "a negative from", inputs: fmt.Sprintf(`"step":%d,"from":-1`, own)},
@@ -343,5 +350,38 @@ func TestReadRun_ReadsACommandsAnswerCutInTheStepsToItsEndWithStepAndFrom(t *tes
 	}
 	if diff := cmp.Diff([]factory.ToolCall{call}, read.Tools); diff != "" {
 		t.Errorf("tools read in full (-want +got):\n%s", diff)
+	}
+}
+
+func TestReadRun_RefusesTheNextPartOfAStepThatChangedSinceThePartBefore(t *testing.T) {
+	// Given G-1 whose build 1 started a command of 80000 characters, waiting for its answer, and the first part of
+	// that step read
+	s, runs := startedRuns(t, 1)
+	command := strings.Repeat("echo 0123456789; ", 80000/17)
+	started := newEntry(t, factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{{
+		Name: "Bash", Arg: "echo", State: factory.ToolOK, ID: "t1", Input: command, Waiting: true,
+	}}})
+	if _, err := s.AddRunEntry(t.Context(), runs[0], started); err != nil {
+		t.Fatal(err)
+	}
+	var page stepsPage
+	decodeAnswer(t, callReadRun(t, s, `{"ref":"G-1","station":"build","number":1,"steps":{}}`), &page)
+	id := page.Steps[len(page.Steps)-1].ID
+	var first stepPart
+	decodeAnswer(t, callReadRun(t, s, fmt.Sprintf(`{"ref":"G-1","station":"build","number":1,"step":%d}`, id)), &first)
+	if first.Next == 0 || first.Version == "" {
+		t.Fatalf("first part = next %d, version %q; want a next part and a version", first.Next, first.Version)
+	}
+
+	// When the command gets its answer, and then the next part is read with the first part's version
+	if _, _, err := s.AnswerWaitingCalls(t.Context(), runs[0], "no answer: stopped"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := readRunTools(s).Call(t.Context(), "read_run", json.RawMessage(fmt.Sprintf(
+		`{"ref":"G-1","station":"build","number":1,"step":%d,"from":%d,"version":%q}`, id, first.Next, first.Version)))
+
+	// Then it answers a tool error that says to read the step again from its start
+	if err != nil || !result.IsError || !strings.Contains(result.Text, "again") {
+		t.Errorf("read_run = %+v, %v; want a tool error saying to read the step again", result, err)
 	}
 }

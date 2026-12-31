@@ -276,12 +276,10 @@ func formatLease(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 }
 
-// answerCall sets the answer e of the call it names in the latest of run runID's tools entries holding it. The
-// program's stream gives the call before its answer, so an answer without its call is a stream the parser read wrong
-// and is left out.
-// answerCall sets the answer e on its call in the latest tools entry of run runID holding it and bumps the work item's
-// seq. It returns that tools entry, with its own seq, and the new seq; an answer whose call is not found changes
-// nothing and gives a zero entry and seq 0.
+// answerCall sets the answer e on its waiting call in the latest tools entry of run runID holding it and bumps the work
+// item's seq. It returns that tools entry, with its own seq, and the new seq. The program's stream gives a call before
+// its answer, so an answer whose call is not found is a stream the parser read wrong: it changes nothing and gives a
+// zero entry and seq 0.
 func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) (factory.Entry, int64, error) {
 	var a factory.AnswerData
 	if err := json.Unmarshal(e.Data, &a); err != nil {
@@ -291,7 +289,7 @@ func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) (
 	if err != nil {
 		return factory.Entry{}, 0, err
 	}
-	rows, err := q.LatestToolsEntriesHolding(ctx, LatestToolsEntriesHoldingParams{RunID: runID, Needle: `"id":` + string(id)})
+	rows, err := q.LatestWaitingToolsEntriesHolding(ctx, LatestWaitingToolsEntriesHoldingParams{RunID: runID, Needle: `"id":` + string(id)})
 	if err != nil {
 		return factory.Entry{}, 0, err
 	}
@@ -326,4 +324,59 @@ func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) (
 		return factory.Entry{Seq: row.Seq, Kind: factory.KindTools, Data: data, At: at}, seq, nil
 	}
 	return factory.Entry{}, 0, nil
+}
+
+// AnswerWaitingCalls fails every call of run runID still waiting for its answer, with detail, in one change, for a
+// turn whose program's answers can no longer come. Each tools entry it changes gets a new seq of its work item; it
+// returns the changed entries, each with its own seq, and those new seqs, in order.
+func (s *Store) AnswerWaitingCalls(ctx context.Context, runID int64, detail string) ([]factory.Entry, []int64, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("answer the waiting calls of run %d: %w", runID, err)
+	}
+	entries, seqs, err := answerWaitingCalls(ctx, New(tx), runID, detail)
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("answer the waiting calls of run %d: %w", runID, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, fmt.Errorf("answer the waiting calls of run %d: commit: %w", runID, err)
+	}
+	return entries, seqs, nil
+}
+
+func answerWaitingCalls(ctx context.Context, q *Queries, runID int64, detail string) ([]factory.Entry, []int64, error) {
+	rows, err := q.WaitingToolsEntries(ctx, runID)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, seqs := make([]factory.Entry, 0, len(rows)), make([]int64, 0, len(rows))
+	for _, row := range rows {
+		var d factory.ToolsData
+		if err := json.Unmarshal([]byte(row.Data), &d); err != nil {
+			return nil, nil, fmt.Errorf("entry %d: %w", row.ID, err)
+		}
+		for i := range d.Tools {
+			if d.Tools[i].Waiting {
+				d.Tools[i].Answer(factory.AnswerData{ID: d.Tools[i].ID, State: factory.ToolFailed, Detail: detail})
+			}
+		}
+		data, err := json.Marshal(d)
+		if err != nil {
+			return nil, nil, err
+		}
+		at, err := time.Parse(time.RFC3339, row.CreatedAt)
+		if err != nil {
+			return nil, nil, fmt.Errorf("entry %d created_at %q: %w", row.ID, row.CreatedAt, err)
+		}
+		if err := q.SetRunEntryData(ctx, SetRunEntryDataParams{Data: string(data), ID: row.ID}); err != nil {
+			return nil, nil, err
+		}
+		seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("bump seq: %w", err)
+		}
+		entries = append(entries, factory.Entry{Seq: row.Seq, Kind: factory.KindTools, Data: data, At: at})
+		seqs = append(seqs, seq)
+	}
+	return entries, seqs, nil
 }

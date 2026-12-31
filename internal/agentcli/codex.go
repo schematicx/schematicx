@@ -48,7 +48,8 @@ type codexItem struct {
 	Tool             string          `json:"tool"`
 	Arguments        json.RawMessage `json:"arguments"`
 	Result           *struct {
-		Content json.RawMessage `json:"content"`
+		Content           json.RawMessage `json:"content"`
+		StructuredContent json.RawMessage `json:"structured_content"`
 	} `json:"result"`
 	Error *struct {
 		Message string `json:"message"`
@@ -114,8 +115,12 @@ func (p *CodexParser) started(item codexItem, at time.Time) []Output {
 	if !ok {
 		return nil
 	}
-	p.waiting = append(p.waiting, item.ID)
-	call.State, call.Waiting = ToolOK, true
+	call.State = ToolOK
+	// An answer names its call by id, so a call without one can be given no answer and is not shown as waiting.
+	if item.ID != "" {
+		p.waiting = append(p.waiting, item.ID)
+		call.Waiting = true
+	}
 	return []Output{{Kind: Tools, Tools: []ToolCall{call}, At: at}}
 }
 
@@ -166,7 +171,8 @@ func codexCall(item codexItem) (ToolCall, bool) {
 	return call, true
 }
 
-// codexAnswer is a completed item's answer: a command's output and exit code, or an MCP call's result or error.
+// codexAnswer is a completed item's answer: a command's output and exit code, or an MCP call's error, or its result's
+// text, or its structured content as JSON when it has no text.
 func codexAnswer(item codexItem) string {
 	if item.Type == "command_execution" {
 		if item.ExitCode == nil {
@@ -184,7 +190,13 @@ func codexAnswer(item codexItem) string {
 	if item.Result == nil {
 		return ""
 	}
-	return resultText(item.Result.Content)
+	if text := resultText(item.Result.Content); text != "" {
+		return text
+	}
+	if structured := item.Result.StructuredContent; len(structured) > 0 && string(structured) != "null" {
+		return string(structured)
+	}
+	return ""
 }
 
 func (p *CodexParser) takeWaiting(id string) bool {

@@ -2,6 +2,8 @@ package oversight
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,27 +51,30 @@ type stepsAnswer struct {
 }
 
 // stepPart is part of one step's data as JSON text, from character From on; Next is where the next part starts, 0 at
-// the end.
+// the end. Version names the data the part was cut from: a tool call's answer changes its step in place.
 type stepPart struct {
 	runAnswer
-	ID     int64  `json:"id"`
-	Kind   string `json:"kind"`
-	At     string `json:"at"`
-	Length int    `json:"length"`
-	From   int    `json:"from"`
-	Text   string `json:"text"`
-	Next   int    `json:"next,omitempty"`
-	More   string `json:"more,omitempty"`
-	Note   string `json:"note"`
+	ID      int64  `json:"id"`
+	Kind    string `json:"kind"`
+	At      string `json:"at"`
+	Length  int    `json:"length"`
+	From    int    `json:"from"`
+	Text    string `json:"text"`
+	Version string `json:"version"`
+	Next    int    `json:"next,omitempty"`
+	More    string `json:"more,omitempty"`
+	Note    string `json:"note"`
 }
 
 // refuseStepInputs answers a tool error and false when the step inputs cannot go together or are out of range.
-func refuseStepInputs(steps *stepsInput, step *int64, from *int) (engine.ToolResult, bool) {
+func refuseStepInputs(steps *stepsInput, step *int64, from *int, version *string) (engine.ToolResult, bool) {
 	switch {
 	case steps != nil && step != nil:
 		return toolError("read_run takes steps or step, not both."), false
 	case from != nil && step == nil:
 		return toolError("read_run: from needs step, the id of the step to read."), false
+	case version != nil && step == nil:
+		return toolError("read_run: version needs step, the id of the step to read."), false
 	case step != nil && *step <= 0:
 		return toolError("read_run: step must be a step id, 1 or more."), false
 	case from != nil && *from < 0:
@@ -124,13 +129,19 @@ func pagedStep(row sqlite.RunStep) runStep {
 	return s
 }
 
-func (o *Oversight) readStep(ctx context.Context, a runAnswer, runID, id int64, from *int) (engine.ToolResult, error) {
+func (o *Oversight) readStep(ctx context.Context, a runAnswer, runID, id int64, from *int, version *string,
+) (engine.ToolResult, error) {
 	row, err := o.workItems.RunStep(ctx, runID, id)
 	if errors.Is(err, sqlite.ErrNotFound) {
 		return toolError("read_run: this run has no step %d.", id), nil
 	}
 	if err != nil {
 		return engine.ToolResult{}, fmt.Errorf("read run step: %w", err)
+	}
+	current := dataVersion(row.Entry.Data)
+	if version != nil && *version != current {
+		return toolError("read_run: step %d changed since the part of version %s, as a tool call's answer came; "+
+			"read it again from 0: its version is now %s.", id, *version, current), nil
 	}
 	data := []rune(string(row.Entry.Data))
 	start := 0
@@ -143,11 +154,17 @@ func (o *Oversight) readStep(ctx context.Context, a runAnswer, runID, id int64, 
 	end := min(start+stepPartSize, len(data))
 	part := stepPart{
 		runAnswer: a, ID: row.ID, Kind: row.Entry.Kind, At: formatTime(row.Entry.At), Length: len(data), From: start,
-		Text: string(data[start:end]), Note: stepsNote,
+		Text: string(data[start:end]), Version: current, Note: stepsNote,
 	}
 	if end < len(data) {
 		part.Next = end
-		part.More = fmt.Sprintf("Call read_run with step %d and from %d for the next part.", id, end)
+		part.More = fmt.Sprintf("Call read_run with step %d, from %d and version %q for the next part.", id, end, current)
 	}
 	return answer("read run step", part)
+}
+
+// dataVersion names a step's data: the first 16 hex digits of its SHA-256.
+func dataVersion(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
 }

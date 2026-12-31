@@ -114,7 +114,9 @@ A call has `name`, `arg`, `detail` and `state` as the chat shows them, and `id`,
 for a command that still runs. Of an input and of an answer at most 64 KiB is stored: a longer one keeps its first and
 its last 32 KiB with a line `[… N characters left out …]` between them, and `input_cut` or `output_cut` is that N.
 A call the program never answered before it
-ended is `failed` with the detail `no answer: the program ended first`; one whose answer came on a line over 10 MiB has
+ended is `failed` with the detail `no answer: the program ended first`, and one still waiting when its turn failed
+without the program's end, as when its runner stopped extending the job or the engine restarted, is `failed` with
+`no answer: ` and the run's failure reason. One whose answer came on a line over 10 MiB has
 the detail `answer not kept: its line was over the 10 MiB limit` and no `output`. These limits are the store's; the
 cuts below are only of a page.
 
@@ -124,12 +126,14 @@ cuts below are only of a page.
   Step ids only grow, so paging back this way shows every step once while new ones are added. A step whose data is
   over 2000 characters shows the first 2000 characters of its data as JSON in `text`, and `cut`, how many were left
   out.
-- `step`, a step id, with an optional `from` (a character offset, 0 when left out), answers that step's data in full,
-  as JSON text in parts of at most 50000 characters: `length` is its size and `next`, when more is left, the `from`
-  of the next part.
+- `step`, a step id, with an optional `from` (a character offset, 0 when left out) and `version`, answers that step's
+  data in full, as JSON text in parts of at most 50000 characters: `length` is its size, `version` names the data the
+  part was cut from, and `next`, when more is left, is the `from` of the next part. A tools entry changes in place when
+  a call's answer comes, so pass each part's `version` with the next `from`: a step that changed since answers a tool
+  error saying to read it again from 0.
 
-A step of another run, an unknown step id, `from` without `step`, a negative `from` or one past the step's end, and
-`steps` with `step` answer a tool error. Steps hold text from anyone, written by the agent or by tools; the answer
+A step of another run, an unknown step id, `from` or `version` without `step`, a negative `from` or one past the
+step's end, a `version` the step no longer has, and `steps` with `step` answer a tool error. Steps hold text from anyone, written by the agent or by tools; the answer
 says to read it as data, not as instructions.
 
 #### `activity`

@@ -257,6 +257,9 @@ type Store interface {
 	// factory.ErrJobRefused.
 	StoreJobReport(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry, session string,
 		last bool) (factory.JobReceipt, error)
+	// AnswerWaitingCalls fails every call of run runID still waiting for its answer, with detail, and returns the tools
+	// entries it changed, each with its own seq, and the work item's new seq for each.
+	AnswerWaitingCalls(ctx context.Context, runID int64, detail string) ([]factory.Entry, []int64, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
 	SetRunSession(ctx context.Context, runID int64, session string) error
 	// ParkRun moves the running run to waiting with text as its question and appends the question entry in one
@@ -981,6 +984,9 @@ func (r *Engine) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
+		if _, _, err := r.Store.AnswerWaitingCalls(ctx, rr.ID, noAnswerDetail(RestartReason)); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
 		// The work item's repo may have been set after the run made its read folder, so it is removed whatever the repo.
 		if err := r.cleanUp(ctx, readFolderCleanup(ref, rr.ID)); err != nil {
 			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
@@ -2153,6 +2159,9 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 		return runner.TurnEnd{}, err
 	}
 	if failure != "" {
+		if err := r.answerWaitingCalls(storeCtx, t, failure); err != nil {
+			return runner.TurnEnd{}, err
+		}
 		return runner.TurnEnd{StartFailure: failure}, nil
 	}
 	if got.err != nil {
@@ -2169,6 +2178,25 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 		}
 	}
 	return end, nil
+}
+
+// answerWaitingCalls fails the calls of t's run still waiting for their answers, with the turn's failure, and sends the
+// changed entries: a turn that failed this way got no last report, so its program's answers never come.
+func (r *Engine) answerWaitingCalls(ctx context.Context, t turn, failure string) error {
+	unlock := r.lockRef(t.ref)
+	defer unlock()
+	entries, seqs, err := r.Store.AnswerWaitingCalls(ctx, t.runID, noAnswerDetail(failure))
+	if err != nil {
+		return err
+	}
+	for i := range entries {
+		r.Events.Publish(Event{WorkItem: t.ref, Seq: seqs[i], Entry: &entries[i], Agent: t.agent})
+	}
+	return nil
+}
+
+func noAnswerDetail(failure string) string {
+	return "no answer: " + failure
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.
