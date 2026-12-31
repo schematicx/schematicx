@@ -11,7 +11,33 @@ install `dash` and `coreutils` with Homebrew.
 
 ## Quick start
 
-Install the latest release with:
+The first release, `v0.1.0`, is on its way. Until it is out, build Schematicx from source (see
+[Requirements](#requirements)). The Makefile has no build target: build the web client first, since the binary embeds
+`web/dist`, then the binary:
+
+```sh
+git clone https://github.com/schematicx/schematicx.git
+cd schematicx
+cd web && npm ci && npm run build && cd ..
+go build ./cmd/schematicx
+```
+
+Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
+
+```sh
+./schematicx init --example minimal --github <owner/repo>
+./schematicx start
+```
+
+`init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
+`start` prints the address it serves; open it in a browser. `schematicx` with no command prints the full help.
+`schematicx engine start` serves the same without a runner of its own, for runners in other programs, which call it
+with the key in `SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
+
+## Install a release
+
+From the first release on, this one line installs the latest release. Until then it stops with "could not find the
+latest release".
 
 ```sh
 curl -fsSL https://schematicx.ai/install.sh | sh
@@ -23,30 +49,11 @@ changes no shell file itself. When a bare `schematicx` would not run the program
 not on your `PATH` or an older copy comes first, it prints one command that fixes this for good, chosen by the shell
 in `$SHELL`: for zsh it adds an `export PATH` line to `~/.zshrc`, for bash to `~/.bash_profile` on macOS or `~/.bashrc`
 on Linux, and for any other shell it prints the line for you to add to that shell's own startup file. Run it, then open
-a new terminal for the commands below. Set `SCHEMATICX_VERSION` to install a given release:
+a new terminal and run the quick start's commands as `schematicx` instead of `./schematicx`. Set `SCHEMATICX_VERSION`
+to install a given release; before the first release, this installs the trial release:
 
 ```sh
-curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.1.0 sh
-```
-
-Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
-
-```sh
-schematicx init --example minimal --github <owner/repo>
-schematicx start
-```
-
-`init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
-`start` prints the address it serves; open it in a browser. `schematicx` with no command prints the full help.
-`schematicx engine start` serves the same without a runner of its own, for runners in other programs, which call it
-with the key in `SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
-
-To build from source instead: the Makefile has no build target. Build the web client first, since the binary embeds
-`web/dist`, then the binary, and run it as `./schematicx`:
-
-```sh
-cd web && npm ci && npm run build && cd ..
-go build ./cmd/schematicx
+curl -fsSL https://schematicx.ai/install.sh | SCHEMATICX_VERSION=v0.1.0-rc.1 sh
 ```
 
 Releases also come as downloads of the built binary for each platform. `schematicx version` prints the release tag and
