@@ -102,7 +102,7 @@ var subissueTools = []string{
 	toolCreateSubissue, toolListSubissues, toolStartSubissue, toolMergeSubissue, toolSkipSubissue, toolSpawn,
 }
 
-// endpoints are every endpoint the gateway answers. The engine alone reads tickets, issues and PRs for scheduling and
+// endpoints are every endpoint the gateway answers. The engine alone reads tickets, issues, Jira and PRs for scheduling and
 // waiting, sets labels, closes and reopens issues, reads logins and grants runs; what a run's tools do is open to runs
 // too, in a run's name, each within the tools and scope its grant covers, and git's copies to a run's git key alone,
 // but for the runner's own fetches.
@@ -223,6 +223,10 @@ func (s *Server) endpoints() []endpoint {
 		{pattern: "POST /gateway/v1/login/current", who: byEngine, handle: s.currentLogin},
 		{pattern: "GET /gateway/v1/login/identity", who: byEngine, handle: s.identityLogin},
 		{pattern: "GET /gateway/v1/login/kept-identity", who: byEngine, handle: s.keptIdentityLogin},
+		{pattern: "GET " + jiraPrefix + "/search", who: byEngine, handle: s.jiraSearch},
+		{pattern: "GET " + jiraPrefix + "/issues/{key}", who: byEngine, handle: s.jiraIssue},
+		{pattern: "GET " + jiraPrefix + "/issues/{key}/changelog", who: byEngine, handle: s.jiraChangelog},
+		{pattern: "GET " + jiraPrefix + "/myself", who: byEngine, handle: s.jiraMyself},
 		{
 			pattern: "GET " + git + "/info/refs", service: "git-upload-pack", who: byRunGit | byRunner,
 			handle: s.serveCopies,

@@ -16,6 +16,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/jira"
 )
 
 // identityHeader names the config.yaml identity whose token the gateway calls GitHub with; without it, the main token.
@@ -73,6 +74,9 @@ type Tokens struct {
 	Main github.TokenSource
 	// MainEnv names the variable holding the main token when Main is nil, read without a `gh auth token` fallback.
 	MainEnv string
+	// JiraSite, when set, is the Jira site the gateway reads, with the access in the variable JiraEnv names.
+	JiraSite string
+	JiraEnv  string
 }
 
 // Settings are what the gateway holds besides its tokens' sources.
@@ -122,6 +126,15 @@ func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Log
 		client.Identity = name
 		clients[name] = client
 	}
+	var jiraClient *jira.Client
+	if tokens.JiraSite != "" {
+		access, ok := os.LookupEnv(tokens.JiraEnv)
+		if !ok || access == "" {
+			return nil, fmt.Errorf("the Jira access is missing: set %s to the access sent as Basic authorization",
+				tokens.JiraEnv)
+		}
+		jiraClient = jira.NewClient(tokens.JiraSite, access)
+	}
 	copies.Token = main
 	if copies.Logger == nil {
 		copies.Logger = logger
@@ -134,7 +147,7 @@ func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Log
 	if err != nil {
 		return nil, err
 	}
-	s.copies, s.key = kept, cmp.Or(settings.EngineKey, kept.engineKey())
+	s.copies, s.key, s.jira = kept, cmp.Or(settings.EngineKey, kept.engineKey()), jiraClient
 	s.mayMerge, s.jobGrace = mayMergeOnly(settings.MayMerge), settings.JobGrace
 	s.announced = gatewayjobs.Settings{
 		Identities: identityOrder(settings.IdentityOrder, clients), MayMerge: slices.Clone(settings.MayMerge),

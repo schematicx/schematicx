@@ -1,0 +1,245 @@
+package jira_test
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/jira"
+	"github.com/schematicx/schematicx/internal/ticket"
+	"github.com/schematicx/schematicx/internal/ticket/trackertest"
+)
+
+func newTracker(t *testing.T) (jira.Tracker, *fakeJira, string) {
+	t.Helper()
+	fake, site := newFakeJira(t)
+	return jira.NewTracker(jira.NewClient(site, fakeAuthorization), site), fake, site
+}
+
+// wireIssue is tk as Jira answers it, its text a paragraph and its id 10000 more than its number.
+func wireIssue(t *testing.T, tk factory.Ticket) jira.Issue {
+	t.Helper()
+	_, number, ok := cutKey(tk.Key)
+	if !ok {
+		t.Fatalf("key %q is not a Jira key", tk.Key)
+	}
+	category := map[factory.State]string{factory.ToDo: "new", factory.InProgress: "indeterminate", factory.Done: "done"}
+	return jira.Issue{
+		ID: strconv.Itoa(10000 + number), Key: tk.Key,
+		Fields: jira.Fields{
+			Summary: tk.Title, Description: paragraphs(tk.Text), Labels: tk.Labels,
+			Status:   jira.Status{Name: string(tk.State), StatusCategory: jira.StatusCategory{Key: category[tk.State]}},
+			Reporter: &jira.User{AccountID: tk.Author}, Created: jira.FormatTime(tk.CreatedAt),
+		},
+	}
+}
+
+func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
+	trackertest.Run(t, func(t *testing.T) trackertest.Harness {
+		tracker, fake, _ := newTracker(t)
+		return trackertest.Harness{
+			Tracker: tracker,
+			Repo:    "ABC",
+			Key:     func(n int) string { return "ABC-" + strconv.Itoa(n) },
+			Put: func(tk factory.Ticket, startedBy map[string]string) error {
+				var changes []jira.History
+				var labels []string
+				for _, label := range slices.Sorted(maps.Keys(startedBy)) {
+					changes = append(changes, labelAdded(startedBy[label], "2026-12-01T10:00:00.000+0000", labels, label))
+					labels = append(labels, label)
+				}
+				fake.put(wireIssue(t, tk), changes)
+				return nil
+			},
+		}
+	})
+}
+
+func TestTracker_StartedAnswersJiraTicketsWithTheirIdURLAndText(t *testing.T) {
+	// Given ABC-7, to do and labelled factory:g, whose description is two paragraphs
+	tracker, fake, site := newTracker(t)
+	issue := wireIssue(t, factory.Ticket{
+		Key: "ABC-7", Title: "Add a widget", State: factory.ToDo, Author: "acc-1",
+		CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), Labels: []string{"factory:g"},
+	})
+	issue.Fields.Description = paragraphs("Please add it.", "Soon.")
+	fake.put(issue, nil)
+
+	// When listing project ABC's tickets started with factory:g
+	got, err := tracker.Started(t.Context(), "ABC", "factory:g")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then ABC-7 is a jira ticket with Jira's id, its browse URL and its paragraphs as text
+	want := []factory.Ticket{{
+		Tracker: "jira", Key: "ABC-7", TrackerID: "10007", URL: site + "/browse/ABC-7", Title: "Add a widget",
+		Text: "Please add it.\n\nSoon.", Author: "acc-1", CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+		State: factory.ToDo, Labels: []string{"factory:g"},
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Started (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_StartedQuotesTheProjectAndTheLabelInItsSearch(t *testing.T) {
+	// Given a Jira tracker
+	tracker, fake, _ := newTracker(t)
+
+	// When listing project ABC's tickets started with factory:ready
+	if _, err := tracker.Started(t.Context(), "ABC", "factory:ready"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the search's JQL quotes the project and the label, and leaves done tickets out
+	want := []string{`project = "ABC" AND statusCategory != Done AND labels = "factory:ready" ORDER BY created ASC`}
+	if diff := cmp.Diff(want, fake.searched()); diff != "" {
+		t.Errorf("searches (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_StartedReadsEveryPageOfTheSearch(t *testing.T) {
+	// Given five tickets of ABC labelled factory:g, more than two pages of the fake's search
+	tracker, fake, _ := newTracker(t)
+	for n := 1; n <= 5; n++ {
+		fake.put(wireIssue(t, factory.Ticket{
+			Key: "ABC-" + strconv.Itoa(n), State: factory.ToDo,
+			Labels: []string{"factory:g"},
+		}), nil)
+	}
+
+	// When listing ABC's tickets started with factory:g
+	got, err := tracker.Started(t.Context(), "ABC", "factory:g")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then all five are listed, in order
+	var keys []string
+	for _, tk := range got {
+		keys = append(keys, tk.Key)
+	}
+	if diff := cmp.Diff([]string{"ABC-1", "ABC-2", "ABC-3", "ABC-4", "ABC-5"}, keys); diff != "" {
+		t.Errorf("started keys (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_StartedByNamesTheAccountThatLastAddedEachLabel(t *testing.T) {
+	// Given ABC-3, whose factory:g alice added, bob removed and carol added again, and whose ready dave added while
+	// erin later changed only another label
+	tracker, fake, _ := newTracker(t)
+	changes := []jira.History{
+		labelAdded("alice", "2026-12-01T10:00:00.000+0000", nil, "factory:g"),
+		labelChange("bob", "2026-12-01T10:01:00.000+0000", []string{"factory:g"}, nil),
+		labelAdded("carol", "2026-12-01T10:02:00.000+0000", nil, "factory:g"),
+		labelAdded("dave", "2026-12-01T10:03:00.000+0000", []string{"factory:g"}, "ready"),
+		labelAdded("erin", "2026-12-01T10:04:00.000+0000", []string{"factory:g", "ready"}, "bug"),
+	}
+	fake.put(wireIssue(t, factory.Ticket{
+		Key: "ABC-3", State: factory.ToDo,
+		Labels: []string{"factory:g", "ready", "bug"},
+	}), changes)
+
+	// When reading who started ABC-3
+	got, err := tracker.StartedBy(t.Context(), "ABC-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then factory:g names carol, ready dave and bug erin
+	want := map[string]string{"factory:g": "carol", "ready": "dave", "bug": "erin"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("StartedBy (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_WritesAndListsAnswerErrUnsupported(t *testing.T) {
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	tests := []struct {
+		name string
+		call func() error
+	}{
+		{"SetState", func() error {
+			return tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done})
+		}},
+		{"Newest", func() error { _, err := tracker.Newest(t.Context(), "ABC-1"); return err }},
+		{"CreateSubTask", func() error {
+			_, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "Sub"})
+			return err
+		}},
+		{"LinkSubTask", func() error { return tracker.LinkSubTask(t.Context(), "ABC-1", "ABC-2", nil) }},
+		{"SubTasks", func() error { _, err := tracker.SubTasks(t.Context(), "ABC-1"); return err }},
+		{"Blockers", func() error { _, err := tracker.Blockers(t.Context(), "ABC-1"); return err }},
+		{"AddLabel", func() error { return tracker.AddLabel(t.Context(), "ABC-1", "done") }},
+		{"List", func() error {
+			_, err := tracker.List(t.Context(), "ABC", ticket.ListQuery{States: ticket.AnyState, Limit: 5})
+			return err
+		}},
+		{"Comment", func() error { return tracker.Comment(t.Context(), "ABC-1", "Hello") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in a Jira tracker
+
+			// When calling tt.name
+			err := tt.call()
+
+			// Then it answers an error wrapping ticket.ErrUnsupported
+			if !errors.Is(err, ticket.ErrUnsupported) {
+				t.Errorf("%s = %v, want an error wrapping ticket.ErrUnsupported", tt.name, err)
+			}
+		})
+	}
+}
+
+func TestTracker_ReadRefusesAKeyThatIsNotJiras(t *testing.T) {
+	// Given a Jira tracker
+	tracker, fake, _ := newTracker(t)
+
+	// When reading the GitHub key acme/widgets#7
+	_, err := tracker.Read(t.Context(), "acme/widgets#7")
+
+	// Then it fails naming the key, without asking Jira
+	if err == nil || !strings.Contains(err.Error(), "acme/widgets#7") {
+		t.Errorf("Read = %v, want an error naming the key", err)
+	}
+	if got := fake.searched(); len(got) != 0 {
+		t.Errorf("searches = %v, want none", got)
+	}
+}
+
+func TestIsKey_TellsJiraKeysFromOthers(t *testing.T) {
+	tests := []struct {
+		key  string
+		want bool
+	}{
+		{"ABC-12", true},
+		{"A1_B-3", true},
+		{"acme/widgets#12", false},
+		{"abc-12", false},
+		{"ABC-0", false},
+		{"ABC-", false},
+		{"-12", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			// Given the key tt.key
+
+			// When asking whether it is a Jira key
+			got := jira.IsKey(tt.key)
+
+			// Then it is exactly when tt.want says
+			if got != tt.want {
+				t.Errorf("IsKey(%q) = %v, want %v", tt.key, got, tt.want)
+			}
+		})
+	}
+}

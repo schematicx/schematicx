@@ -56,8 +56,11 @@ type Poller struct {
 	Store Store
 	// Definition is read again at the start of every pass when its folder changed.
 	Definition *definition.Holder
-	// Repos are the GitHub repositories polled, as owner/repo.
+	// Repos are the GitHub repositories polled, as owner/repo, or with RepoOf the tracker's scopes polled.
 	Repos []string
+	// RepoOf, when set, makes Repos the tracker's scopes, such as Jira projects: a ticket listed for scope s becomes a
+	// work item of the repo RepoOf[s], and no schedule ticks, since schedules name repos. Nil keeps Repos as repos.
+	RepoOf map[string]string
 	// Interval is the time between polls; zero means DefaultPollInterval.
 	Interval time.Duration
 	Logger   *slog.Logger
@@ -228,7 +231,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	// A schedule's last tick stays put while paused, so after resume it ticks once, not once per missed tick.
 	paused := p.Paused != nil && p.Paused()
 	var scheduleErr error
-	if !paused {
+	if !paused && p.RepoOf == nil {
 		scheduleErr = p.startDueStations(ctx, def)
 	}
 	var errs []error
@@ -257,7 +260,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	return errors.Join(append([]error{scheduleErr}, errs...)...)
 }
 
-// pollFactory admits repo's new tickets into f; skipped holds the ambiguous tickets already logged in this poll, by
+// pollFactory admits the new tickets of repo, a scope with RepoOf, into f; skipped holds the ambiguous tickets already logged in this poll, by
 // key, since a ticket with two factory labels is listed for each factory. While paused it only lists them, so
 // the pass still sees GitHub fail.
 func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo string, f factory.Factory,
@@ -306,7 +309,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 		w := factory.WorkItem{
 			Factory:      f.Key,
 			Letter:       f.Letter,
-			Repo:         repo,
+			Repo:         p.workRepo(repo),
 			Ticket:       &stored,
 			Title:        tk.Title,
 			Body:         tk.Text,
@@ -472,6 +475,14 @@ func startingStations(f factory.Factory) []factory.Station {
 		}
 	}
 	return starting
+}
+
+// workRepo is the repo the work of scope's tickets is done in.
+func (p *Poller) workRepo(scope string) string {
+	if p.RepoOf == nil {
+		return scope
+	}
+	return p.RepoOf[scope]
 }
 
 func (p *Poller) admit(start func() error) (bool, error) {
