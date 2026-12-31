@@ -74,6 +74,8 @@ func (g *mergingGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `[{"filename":"widget.txt","status":"added","additions":1,"deletions":0}]`)
 	case r.Method == http.MethodGet && path == "/repos/acme/widgets/pulls/5/reviews":
 		_, _ = io.WriteString(w, "[]")
+	case r.Method == http.MethodGet && path == "/repos/acme/widgets/issues/5/comments":
+		_, _ = io.WriteString(w, "[]")
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/check-runs"):
 		_, _ = io.WriteString(w, `{"total_count":0,"check_runs":[]}`)
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/status"):
