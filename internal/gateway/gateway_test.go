@@ -112,6 +112,10 @@ func standIn(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 			`"html_url":"https://github.com/acme/widgets/pull/5#review-7","commit_id":"abc",`+
 			`"submitted_at":"2026-12-01T10:00:00Z"}]`)
 	})
+	mux.HandleFunc("GET /repos/acme/widgets/issues/5/comments", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[{"id":9,"user":{"login":"octo","type":"User"},"body":"Rename it",`+
+			`"html_url":"https://github.com/acme/widgets/pull/5#issuecomment-9","created_at":"2026-12-01T11:00:00Z"}]`)
+	})
 	mux.HandleFunc("POST /repos/acme/widgets/pulls/5/reviews", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			CommitID string `json:"commit_id"`

@@ -27,7 +27,8 @@ const (
 
 // readPRGitHub's liveDiff is PR #12's own diff, which follows its branch; abc123's pinned diff is always readPRDiff.
 // threadPages, when set, answers the threads query over its pages instead of threads. reviews answers PR #12's reviews,
-// none when empty; reviewsDown answers them a 500. checkRuns answers abc123's check runs, none when empty, and
+// none when empty; reviewsDown answers them a 500. comments answers PR #12's conversation comments, none when empty;
+// commentsDown answers them a 500. checkRuns answers abc123's check runs, none when empty, and
 // checkRunsCode, when set, answers them that status; jobs and logs answer each GitHub Actions job's steps and log by its
 // id, and logCode, when set, answers every log that status. statusCode, when set, answers abc123's commit statuses
 // that status.
@@ -43,6 +44,8 @@ type readPRGitHub struct {
 	threads       string
 	reviews       string
 	reviewsDown   bool
+	comments      string
+	commentsDown  bool
 	threadPages   *threadPages
 	mu            sync.Mutex
 	headAfterDiff string
@@ -75,6 +78,12 @@ func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("[]"))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
 		_, _ = w.Write([]byte(g.reviews))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/12/comments" && g.commentsDown:
+		http.Error(w, "down", http.StatusInternalServerError)
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/12/comments" && g.comments == "":
+		_, _ = w.Write([]byte("[]"))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
+		_, _ = w.Write([]byte(g.comments))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/check-runs" &&
 		g.checkRunsCode != 0:
 		http.Error(w, `{"message":"Resource not accessible by integration"}`, g.checkRunsCode)
@@ -615,8 +624,9 @@ func TestReadPR_ShowsTrustedReviewsTexts(t *testing.T) {
 					t.Errorf("answer %q contains %q", text, not)
 				}
 			}
-			if tt.wantLeft != "" && !strings.HasSuffix(text, tt.wantLeft) {
-				t.Errorf("answer %q does not end with %q", text, tt.wantLeft)
+			wantLine := tt.wantLeft + "\n0 conversation comments by untrusted logins left out."
+			if tt.wantLeft != "" && !strings.HasSuffix(text, wantLine) {
+				t.Errorf("answer %q does not end with %q", text, wantLine)
 			}
 		})
 	}

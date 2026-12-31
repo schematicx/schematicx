@@ -88,6 +88,8 @@ func (g *reviewPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"` + reviewLogin(r.Header.Get("Authorization")) + `"}}}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
+		_, _ = w.Write([]byte(`[]`))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
 		listed := make([]map[string]any, 0, len(g.reviews))
 		for i, review := range g.reviews {
