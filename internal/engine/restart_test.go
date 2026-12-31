@@ -702,3 +702,50 @@ func TestRecover_CollectsASpawnerParkedOnItsSpawnsBeforeTheRestartOnceTheyEnd(t 
 		})
 	}
 }
+
+func TestRecover_GivesTheReminderTurnAfterTheRestartAnMCPURLItsAgentFinishesThrough(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run whose job remoteHolder holds across a restart, recovered
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+	eng := recovered(t, f)
+	wait := runInBackground(t, eng)
+
+	// When remoteHolder ends the turn without a finish call, takes the reminder turn, and its agent finishes through
+	// the turn's MCP URL
+	report(t, eng, left, 2, "two", endOfTurn)
+	jobID, req := takeTurn(t, eng)
+	finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+	wait()
+
+	// Then the reminder turn resumed the session, and the run is done
+	if req.RunID != left.runID || req.Session != "sess-1" || req.MCPURL == "" {
+		t.Errorf("reminder turn = run %d, session %q, MCP URL %q; want run %d resuming sess-1 with an MCP URL",
+			req.RunID, req.Session, req.MCPURL, left.runID)
+	}
+	if d := detail(t, f.store); d.Run.ID != left.runID || d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want run %d done", d.Run, left.runID)
+	}
+}
+
+func TestRecover_GivesTheReminderTurnOnlyTheTimeLeftUntilTheRunsDeadline(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run of an hour's limit whose job remoteHolder holds across a restart, with 30 minutes of it left
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	left := leaveRunningTurn(t, f, time.Now().Add(30*time.Minute), true)
+	eng := recovered(t, f)
+	wait := runInBackground(t, eng)
+
+	// When remoteHolder ends the turn without a finish call and takes the reminder turn
+	report(t, eng, left, 2, "two", endOfTurn)
+	jobID, req := takeTurn(t, eng)
+
+	// Then the reminder turn may last no more than the 30 minutes left and the 10s an extension waits at most
+	if req.TimeLimit <= 0 || req.TimeLimit > 30*time.Minute+10*time.Second {
+		t.Errorf("reminder turn's time limit = %s, want above 0 and at most 30m10s", req.TimeLimit)
+	}
+	finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+	wait()
+}

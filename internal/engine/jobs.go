@@ -384,6 +384,7 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 			continue
 		}
 		req.MCPURL, req.Authorization = w.mcpURL, w.authorization
+		req.TimeLimit = r.turnLimit(w.t.runID, req.TimeLimit)
 		w.mu.Lock()
 		w.given = &req
 		w.mu.Unlock()
@@ -425,7 +426,20 @@ func (r *Engine) RetakeJob(ctx context.Context, holder string, jobID int64) (run
 	if _, ok, err := r.extendLease(ctx, w); err != nil || !ok {
 		return runner.TurnRequest{}, false, err
 	}
-	return *given, true, nil
+	req := *given
+	req.TimeLimit = r.turnLimit(w.t.runID, req.TimeLimit)
+	return req, true, nil
+}
+
+// turnLimit is limit, or less when run runID's time limit ends sooner, so a runner that counts a turn's limit from its
+// take stops it at the run's deadline also while this engine is away. It ends an extension's wait after the deadline,
+// so while the engine is up its own stop reaches the runner first and the run fails with the time limit's reason.
+func (r *Engine) turnLimit(runID int64, limit time.Duration) time.Duration {
+	deadline, ok := r.runDeadline(runID)
+	if !ok {
+		return limit
+	}
+	return min(limit, max(time.Until(deadline), 0)+r.extendWait())
 }
 
 // ExtendJob moves the end of holder's lease on job jobID to JobLease from now and answers it, or false when holder

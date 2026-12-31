@@ -1756,6 +1756,11 @@ func (r *Engine) runTurns(ctx, runCtx, procCtx context.Context, a *agentTurns, j
 			end, err = r.awaitTurn(storeCtx, procCtx, a.t, job, &a.total)
 			job = nil
 		} else {
+			if a.req.MCPURL == "" {
+				if err := r.giveTurnAccess(storeCtx, a); err != nil {
+					return "", nil, err
+				}
+			}
 			end, err = r.runTurn(ctx, procCtx, a.t, a.req, &a.total)
 		}
 		if err != nil {
@@ -1766,6 +1771,22 @@ func (r *Engine) runTurns(ctx, runCtx, procCtx context.Context, a *agentTurns, j
 			return reason, finish, err
 		}
 	}
+}
+
+// giveTurnAccess gives a.req, whose MCP URL and authorization a stored job left out, a fresh MCP token bound to a's
+// run and the run's current grant authorization. A reattached run's earlier turn kept them only in its runner.
+func (r *Engine) giveTurnAccess(storeCtx context.Context, a *agentTurns) error {
+	runID := a.t.runID
+	token, err := newMCPToken()
+	if err != nil {
+		return fmt.Errorf("make an MCP token for run %d: %w", runID, err)
+	}
+	if err := r.Store.SetRunMCPTokenHash(storeCtx, runID, hashToken(token)); err != nil {
+		return err
+	}
+	r.bindServers(runID, hashToken(token))
+	a.req.MCPURL, a.req.Authorization = r.mcpURL(token), r.runAuthorization(runID)
+	return nil
 }
 
 // afterTurn decides what follows the turn of a that ended with end: the run's end, why it failed or what its agent
