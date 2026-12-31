@@ -236,6 +236,9 @@ type Store interface {
 	SetRunGrantBranch(ctx context.Context, runID int64, branch string) error
 	RunResume(ctx context.Context, runID int64) (factory.RunResume, error)
 	SetRunFinishBox(ctx context.Context, runID int64, box factory.FinishBox) error
+	// UnparkRun moves run runID, waiting for a reply or for its spawns, back to running, or answers an error wrapping
+	// sqlite.ErrNotFound when it does not wait.
+	UnparkRun(ctx context.Context, runID int64) error
 	// CreateActionJob stores an untaken action of run runID on the work item ref, request being the action's request
 	// as JSON, answered by deadline at the latest.
 	CreateActionJob(ctx context.Context, runID int64, ref string, request []byte, deadline, at time.Time) (int64, error)

@@ -847,6 +847,19 @@ func (s *Store) SetRunGrantBranch(ctx context.Context, runID int64, branch strin
 	return nil
 }
 
+// UnparkRun moves run runID, waiting for a reply or for its spawns, back to running, so it can be ended as a running run
+// is, or answers ErrNotFound when it does not wait.
+func (s *Store) UnparkRun(ctx context.Context, runID int64) error {
+	n, err := New(s.writer).UnparkRun(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("unpark run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // RunResume returns what run runID's turns stored for a restarted engine to go on with them, or ErrNotFound.
 func (s *Store) RunResume(ctx context.Context, runID int64) (factory.RunResume, error) {
 	row, err := New(s.reader).GetRunResume(ctx, runID)

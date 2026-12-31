@@ -2696,6 +2696,18 @@ func (q *Queries) StartQueuedSpawn(ctx context.Context, arg StartQueuedSpawnPara
 	return result.RowsAffected()
 }
 
+const unparkRun = `-- name: UnparkRun :execrows
+UPDATE runs SET status = 'running', waits_on_spawns = 0, replied_at = NULL WHERE id = ? AND status = 'waiting'
+`
+
+func (q *Queries) UnparkRun(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, unparkRun, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const waitHeldByRun = `-- name: WaitHeldByRun :one
 SELECT EXISTS (
     SELECT 1 FROM work_items WHERE wait_run_id = ?1 AND wait_for != '' AND ended = 0

@@ -508,6 +508,9 @@ WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number)
         WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
         ORDER BY p.id DESC LIMIT 1), 0) = 0;
 
+-- name: UnparkRun :execrows
+UPDATE runs SET status = 'running', waits_on_spawns = 0, replied_at = NULL WHERE id = ? AND status = 'waiting';
+
 -- name: SetRunDeadline :execrows
 UPDATE runs SET deadline = ? WHERE id = ?;
 

@@ -749,3 +749,41 @@ func TestRecover_GivesTheReminderTurnOnlyTheTimeLeftUntilTheRunsDeadline(t *test
 	finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
 	wait()
 }
+
+func TestRecover_FailsARunThatAskedWhoseRunnerDoesNotComeBackSoItCanBeRetried(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run at a station listing ask_person whose job remoteHolder holds across a restart, whose agent asked
+	// the person, and a restarted engine on the real clock that waits 100 ms for its runner
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	withAskPerson(f)
+	left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+	if result := callTool(t, recovered(t, f), left.token, "ask_person", `{"question":"Which colour?"}`); result.IsError {
+		t.Fatalf("ask_person = %+v, want accepted", result)
+	}
+	eng := engineAfterRestart(t, f)
+	eng.Now = time.Now
+	eng.RunnerReturnWait = 100 * time.Millisecond
+	eng.Events = &engine.Events{}
+	events, unsubscribe := eng.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When the engine recovers and remoteHolder neither extends nor reports on the job
+	if err := eng.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	waitForStatus(t, events, factory.RunFailed)
+
+	// Then the run failed with RunnerLostReason, and Retry queues G-1 again
+	d := detail(t, f.store)
+	if d.Run.ID != left.runID || d.Run.Status != factory.RunFailed || d.Run.FailureReason != engine.RunnerLostReason {
+		t.Fatalf("run = %+v, want run %d failed with %q", d.Run, left.runID, engine.RunnerLostReason)
+	}
+	if err := eng.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	runs := runsOfG1(t, f)
+	if last := runs[len(runs)-1]; last.Status != factory.RunQueued {
+		t.Errorf("latest run = %+v, want queued", last)
+	}
+}

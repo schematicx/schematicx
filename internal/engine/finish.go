@@ -186,6 +186,15 @@ func (b *finishBox) hasAsked() bool {
 	return b.asked
 }
 
+// forgetAsk makes the box as if its agent never asked or waited on its spawns, and reports whether it had.
+func (b *finishBox) forgetAsk() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	asked := b.asked
+	b.asked = false
+	return asked
+}
+
 // holdForSignIn marks the run as held until a sign-in to server, to resume its session with resume then, and closes
 // done, so a running agent is stopped, or answers false when the run has finished already.
 func (b *finishBox) holdForSignIn(server, resume string) bool {

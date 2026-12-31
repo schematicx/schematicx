@@ -154,6 +154,10 @@ func (r *Engine) goOn(ctx, runCtx context.Context, runID int64, ra *reattachedRu
 	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
 	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
 	reason, finish, err := r.reattachedTurns(ctx, runCtx, runID, ra)
+	// A parked run whose runner is lost has no worktree left to resume in, so it fails to be retried instead of waiting.
+	if reason == RunnerLostReason && err == nil && ra.box.forgetAsk() {
+		err = r.Store.UnparkRun(context.WithoutCancel(ctx), runID)
+	}
 	var runErr error
 	failedWith, endErr, runErr = r.settleRun(ctx, runID, ra.w, ra.agent, ra.box, reason, finish, err, end)
 	if runErr != nil && ctx.Err() == nil {
