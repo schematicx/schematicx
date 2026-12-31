@@ -51,6 +51,8 @@ type TurnRequest struct {
 	TimeLimit    time.Duration
 	// Authorization is the run's key, given to the agent's git as the Authorization header of its fetches from origin.
 	Authorization string
+	// Read has the agent work in the run's read folder (Folders.ReadPath), for a work item with no repo yet.
+	Read bool
 }
 
 // Kind is what an Output is.
@@ -170,6 +172,9 @@ func (a *Agents) Start(ctx context.Context, req TurnRequest) *Turn {
 func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (agentcli.Turn, error) {
 	tmp := a.Folders.tmpPath(req.RunID)
 	dir := a.Folders.Path(req.Ref, req.SpawnRunID)
+	if req.Read {
+		dir = a.Folders.ReadPath(req.RunID)
+	}
 	origin := ""
 	if req.Authorization != "" {
 		origin = worktree.OriginURL(ctx, dir)

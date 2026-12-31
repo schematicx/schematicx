@@ -124,6 +124,7 @@ export const targets = {
   unreadableRepos: (page) => page.getByTestId("work-items-unreadable-repos"),
   workItemNotFound: (page) => page.getByTestId("work-item-not-found"),
   workItemOutput: (page) => page.getByTestId("work-item-output"),
+  ticketSource: (page) => page.getByTestId("ticket-source"),
   savedBanner: (page) => page.getByTestId("fe-saved"),
   floorCrumb: (page) => page.getByTestId("crumb-factory"),
   fullFloorCrumb: (page) => page.locator(".top-bar").getByText("Full floor", { exact: true }),
@@ -206,6 +207,8 @@ const states = [
     { goto: "#work-item/w-6/agent=build/scroll=mid" },
     { wait: "workItemOutput" },
   ]),
+  // A work item whose repo no station has set yet: no GitHub link, and the source line says so.
+  goScreen("work-item-no-repo", "#work-item/w-17", "ticket-source", [{ goto: "#work-item/w-17" }, { wait: "ticketSource" }]),
   // Go's stream fails on a timer, which the paused clock runs only as the state settles, so the banner has no wait.
   goScreen("offline-banner", "#work-item/w-13/agent=build/offline", "offline-banner", [
     { goto: "#work-item/w-13/agent=build/offline" },

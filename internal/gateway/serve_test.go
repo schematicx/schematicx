@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
 )
 
@@ -424,5 +425,28 @@ func TestDropRunRefs_RemovesTheRunRefsAnEarlierStartLeft(t *testing.T) {
 	// Then the copy has no run refs
 	if refs := gitIn(t, copyOf(copies), "for-each-ref", "refs/runs/"); refs != "" {
 		t.Errorf("run refs = %q, want none", refs)
+	}
+}
+
+func TestHandler_RefusesAHandInOfARunWithNoRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given run 7 of a work item with no repo, granted to read repo, and a runner's clone with a new commit
+	gh, work := newGitHub(t)
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	head := commit(t, work, "work")
+	if err := g.GrantRun(t.Context(), factory.RunGrant{RunID: 7, ReadRepos: []string{repo}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When run 7 hands the commit in to repo at its place with its key
+	out, err := pushAs(t, work, url, 7, g.RunKey(7), head, "refs/runs/7/turn-1")
+
+	// Then it is answered 403, saying the work item has no repo yet, and the copy has no such ref
+	if err == nil || !strings.Contains(out, "403") || !strings.Contains(out, "no repo yet") {
+		t.Errorf("push = %v\n%s, want it answered 403 saying the work item has no repo yet", err, out)
+	}
+	if _, err := gitTry(t, copyOf(copies), "rev-parse", "--verify", "--quiet", "refs/runs/7/turn-1"); err == nil {
+		t.Error("the copy has refs/runs/7/turn-1, want no such ref")
 	}
 }

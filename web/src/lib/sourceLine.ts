@@ -1,5 +1,5 @@
 import type { StationInfo, WorkItem } from "../issueTypes";
-import { cleanText } from "./text";
+import { cleanText, NO_REPO } from "./text";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -32,6 +32,7 @@ export function sourceLine(workItem: Source, stations: Pick<StationInfo, "name" 
   const at = workItem.openedAt;
   const day = typeof at === "number" && Number.isFinite(at) ? openedDay(at) : "";
   const by = (verb: string) => (author !== "" && day !== "" ? [`${verb} by ${author} on ${day}`] : []);
+  if (workItem.repo === "") return { key: entryTitle(workItem, stations), parts: [NO_REPO, ...by("started")] };
   if (workItem.number === undefined) return { key: entryTitle(workItem, stations), parts: ["Run", ...by("started")] };
   return { key: `${cleanText(workItem.repo)}#${workItem.number}`, parts: ["GitHub", ...by("opened")] };
 }

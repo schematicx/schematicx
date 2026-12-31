@@ -310,6 +310,9 @@ func callFinish(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if result, limited, err := limitResult(ctx, s, box, outcome, to.Station, full); err != nil || limited {
 		return result, err
 	}
+	if refusal, err := s.needsRepo(ctx, to.Station); err != nil || refusal != "" {
+		return refused(refusal), err
+	}
 	summary := strings.TrimSpace(stringField(in, "summary"))
 	if summary == "" {
 		return ToolResult{Text: "summary must say in a sentence what you found or did", IsError: true}, nil
@@ -395,6 +398,25 @@ func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
 		return fmt.Sprintf("cannot leave %s yet: pull request #%d is not merged; call merge_pr first", title, number), nil
 	}
 	return "", nil
+}
+
+// needsRepo is why moving or spawning the work item at station is refused: the station needs a repo, as it writes in
+// a working copy or works on a pull request, and the work item has none. The repo is read from the store, as set_repo
+// may have set it during the run. The error is only a failing store.
+func (s ToolSet) needsRepo(ctx context.Context, station string) (string, error) {
+	_, st, found := s.engine.findStation(s.run.Factory, station)
+	if !found || !st.NeedsRepo() {
+		return "", nil
+	}
+	w, err := s.engine.Store.WorkItem(ctx, s.run.Letter, s.run.Number)
+	if err != nil {
+		return "", fmt.Errorf("read the repo of %s: %w", factory.Ref(s.run.Letter, s.run.Number), err)
+	}
+	if w.Repo != "" {
+		return "", nil
+	}
+	return fmt.Sprintf("cannot go on to %s yet: it works in a repo and the work item has none; call %s first with "+
+		"the served repo it belongs to", stationTitle(station), setRepoName), nil
 }
 
 // isMergeStation reports whether station is the merge station of factory.

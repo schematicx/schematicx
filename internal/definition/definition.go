@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -372,6 +373,95 @@ func (r *reader) checkFactory(rel string, f factory.Factory) {
 	}
 	r.checkMergeRequires(rel, f)
 	r.checkSkipCircles(rel, f)
+	r.checkRepoBeforeBuild(rel, f)
+}
+
+// checkRepoBeforeBuild refuses a factory where a work item started by hand, which has no repo yet, can reach or spawn
+// at a station that needs one before it leaves a station listing set_repo. A station listing set_repo and needing a
+// repo itself is refused too, as its run starts before set_repo is called. A label or schedule start always carries a
+// repo, and checkWaits refuses any start at a wait station.
+func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
+	stations := map[string]factory.Station{}
+	for _, station := range f.Stations {
+		stations[station.Name] = station
+	}
+	for _, start := range f.Stations {
+		if !start.StartsOn.Manual || start.IsWaitStation() {
+			continue
+		}
+		from := map[string]string{start.Name: ""}
+		queue := []string{start.Name}
+		for len(queue) > 0 {
+			station, ok := stations[queue[0]]
+			queue = queue[1:]
+			if !ok {
+				continue
+			}
+			if station.NeedsRepo() {
+				r.addRepoBeforeBuild(rel, start.Name, station.Name, pathTo(from, station.Name))
+				continue
+			}
+			if station.Lists("set_repo") {
+				continue
+			}
+			r.checkSpawnsBeforeSetRepo(rel, start.Name, stations, station, pathTo(from, station.Name), 1)
+			// Skips are not followed: skip conditions read a PR or a review's pass, which need the repo.
+			for _, target := range exitsOf(station) {
+				if _, seen := from[target]; !seen {
+					from[target] = station.Name
+					queue = append(queue, target)
+				}
+			}
+		}
+	}
+}
+
+// checkSpawnsBeforeSetRepo refuses a spawn by station, reached by path, at a station that needs a repo, down to
+// factory.MaxSpawnDepth levels below the main line. A spawned station listing set_repo stops the walk below it, as its
+// agent can set the repo before it spawns.
+func (r *reader) checkSpawnsBeforeSetRepo(
+	rel, start string, stations map[string]factory.Station, station factory.Station, path string, depth int,
+) {
+	for _, spawned := range station.Spawns {
+		target, ok := stations[spawned]
+		if !ok {
+			continue
+		}
+		way := path + " spawning " + spawned
+		switch {
+		case target.NeedsRepo():
+			r.addRepoBeforeBuild(rel, start, spawned, way)
+		case !target.Lists("set_repo") && depth < factory.MaxSpawnDepth:
+			r.checkSpawnsBeforeSetRepo(rel, start, stations, target, way, depth+1)
+		}
+	}
+}
+
+func (r *reader) addRepoBeforeBuild(rel, start, station, path string) {
+	r.add(rel+"/stations/"+start+".md", "starts_on.manual", fmt.Sprintf(
+		"a work item started by hand has no repo, and reaches %s, which needs one, by %s before any station "+
+			"listing set_repo: list set_repo on a station before it", station, path))
+}
+
+// exitsOf are the stations station's exits lead to, in outcome order.
+func exitsOf(station factory.Station) []string {
+	var targets []string
+	if station.Next.Station != "" {
+		targets = append(targets, station.Next.Station)
+	}
+	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+		targets = append(targets, station.Next.Outcomes[outcome])
+	}
+	return targets
+}
+
+// pathTo is the way to station through from, which maps each station to the one before it, "" for the start.
+func pathTo(from map[string]string, station string) string {
+	path := []string{station}
+	for at := from[station]; at != ""; at = from[at] {
+		path = append([]string{at}, path...)
+	}
+	return strings.Join(path, " → ")
 }
 
 // checkSkip refuses a skip the engine cannot follow: one without conditions or without a station to lead to.

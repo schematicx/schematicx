@@ -351,6 +351,53 @@ func TestServer_RefusesAGrantOfARepoThatIsNoOwnerRepo(t *testing.T) {
 	}
 }
 
+func TestHandler_LetsARunWithNoRepoFetchEachServedRepoAndNoOther(t *testing.T) {
+	t.Parallel()
+
+	// Given run 1 of a work item with no repo, granted to read repo and otherRepo
+	g, _ := countedGateway(t, &fakeClock{now: time.Now()})
+	if err := g.GrantRun(t.Context(), factory.RunGrant{RunID: 1, ReadRepos: []string{repo, otherRepo}}); err != nil {
+		t.Fatal(err)
+	}
+	server := newServer(t, g)
+
+	// When the run fetches repo, otherRepo and a repo it may not read
+	var fetched []string
+	for _, r := range []string{repo, otherRepo} {
+		out, err := gitTry(t, t.TempDir(), append(asRun(g, 1), "ls-remote", server+"/"+r+".git")...)
+		if err != nil {
+			t.Fatalf("ls-remote %s: %v\n%s", r, err, out)
+		}
+		if strings.Contains(out, "refs/heads/main") {
+			fetched = append(fetched, r)
+		}
+	}
+	out, err := gitTry(t, t.TempDir(), append(asRun(g, 1), "ls-remote", server+"/acme/secret.git")...)
+
+	// Then it gets each read repo's main, and the other repo is answered 403
+	if len(fetched) != 2 {
+		t.Errorf("fetched main of %v, want %s and %s", fetched, repo, otherRepo)
+	}
+	if err == nil || !strings.Contains(out, "403") {
+		t.Errorf("ls-remote acme/secret = %v\n%s, want it answered 403", err, out)
+	}
+}
+
+func TestServer_RefusesAGrantOfARepoThatAlsoNamesReposToRead(t *testing.T) {
+	t.Parallel()
+
+	// Given a gateway
+	g, _ := countedGateway(t, &fakeClock{now: time.Now()})
+
+	// When a run is granted repo and repos to read
+	err := g.GrantRun(t.Context(), factory.RunGrant{RunID: 1, Repo: repo, ReadRepos: []string{otherRepo}})
+
+	// Then the grant is refused
+	if err == nil {
+		t.Error("GrantRun = nil, want a refusal")
+	}
+}
+
 // endAllFailingForRun2 are copies over dir holding runs 1 and 2, whose EndAllRuns could not write run 2's end because
 // its file could not be written, which stays so until the test calls writable; it returns that first EndAllRuns' error.
 func endAllFailingForRun2(t *testing.T, dir string) (g *gateway.Copies, writable func(), firstErr error) {

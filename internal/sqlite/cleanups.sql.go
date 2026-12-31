@@ -54,7 +54,7 @@ SELECT CAST(
             OR (c.kind IN ('release', 'remove') AND r.id = CASE c.spawn_run_id WHEN 0 THEN c.run_id ELSE c.spawn_run_id END)
         )
     )
-    OR (c.kind IN ('release', 'remove') AND c.spawn_run_id = 0 AND EXISTS (
+    OR (c.kind IN ('release', 'remove') AND c.spawn_run_id = 0 AND c.repo <> '' AND EXISTS (
         SELECT 1 FROM runs later
         WHERE later.work_item_id = (SELECT own.work_item_id FROM runs own WHERE own.id = c.run_id)
             AND later.parent_run_id IS NULL AND later.id > c.run_id AND later.status <> 'queued'

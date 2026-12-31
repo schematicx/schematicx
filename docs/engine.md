@@ -40,6 +40,33 @@ work item in start order. The prompt holds the same as a `<handoff>` block betwe
 agents are every visit other than the run's own, so a retry is handed exactly what the failed run was. The first
 station's first agent gets neither.
 
+### Work items without a repo
+
+A work item may have no repo yet, such as one a person starts by hand when the factory serves several repos. A work item
+started by a GitHub issue has the issue's repo from the start, and one a schedule started has the repo of its tick.
+
+- **The single-repo rule:** when the factory serves only one repo, a work item without one gets it before its run
+  starts, so it runs in a worktree on its branch as any other.
+- **Read-only runs:** otherwise its run gets a temporary folder holding a checkout of each served repo at its origin's
+  default branch, as `<owner>/<repo>`, and no branch is made. Each checkout has no remote, so nothing in it reaches the
+  runner's clone. The folder is removed when the run ends, also when `set_repo` gave the work item a repo first: by a
+  resumed turn, which then works in a worktree, or by a restart's recovery of the run.
+- **set_repo:** an agent at a station that lists `set_repo` records the repo, one of the served ones (see
+  [Repo issue tools](definition.md#repo-issue-tools)). Its later stations work on a branch of that repo.
+- **The refusal:** a station that writes in a working copy or works on a pull request needs a repo (see
+  [What follows from the tools](definition.md#what-follows-from-the-tools)). A `finish` whose move would take a work item
+  without one there, after any skips, is refused, and the work item stays at its station:
+  `cannot go on to Build yet: it works in a repo and the work item has none; call set_repo first with the served repo
+  it belongs to`. A `spawn` at such a station is refused the same way. The repo is read from the store at the call, so
+  a `set_repo` earlier in the same run lets it through. `check` refuses a definition where a work item started by hand
+  can reach or spawn at such a station, down to both spawn levels, before it leaves a station that lists `set_repo`.
+- **A GitHub issue's repo stays:** `set_repo` refuses to change the repo of a work item started by a GitHub issue, as
+  its issue calls and its pull request's closing line name the issue in that repo.
+- **A spawned agent's repo stays:** `set_repo` refuses to change a repo the work item has while one of its spawned
+  agents is not ended or has made a branch, as that agent's checkout and branch are of the repo it was spawned on.
+- **A scheduled work item's repo stays:** `set_repo` refuses to change the repo of a work item a schedule started, as
+  the schedule finds its earlier work items on that repo.
+
 ## Temporary files
 
 Each agent turn gets a temporary folder of its own, `<home>/tmp/<run id>`, readable by the engine's user only, as
@@ -1172,7 +1199,9 @@ up at once, and a run waiting on a person's reply stays waiting, as it survives 
 An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
 stations on the same work item, with a title and a message. The spawned agent is the next agent at its station, gets its
 own run, prompt and claude session, and works in its own worktree, started at the HEAD of its spawner's worktree,
-unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. At a station that lists `Edit`, `Write`
+unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. A spawner that works in a read-only
+folder, as its work item had no repo when its turn began, and called `set_repo` before `spawn`, has no worktree: its
+spawn starts at the HEAD of the spawner's checkout of the chosen repo in that folder. At a station that lists `Edit`, `Write`
 or `Bash` the worktree is on a new local branch `schematicx/<ref>-spawn-<station>-<n>`, where `<n>` is the spawn's agent
 number; the station is in the name because agent numbers count per station. The branch is never pushed: a spawned
 agent is not offered `open_pr` or `push_branch`, even when its station lists them. When the spawn's run ends its

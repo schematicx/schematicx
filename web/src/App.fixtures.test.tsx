@@ -175,6 +175,20 @@ test("Given the fixtures' scheduled w-16 When its page opens Then the header say
   expect(header.querySelector("a")).toBeNull();
 });
 
+test("Given the fixtures' w-17 without a repo When its page opens Then the source line says no repo is chosen and nothing links to GitHub", async () => {
+  // Given
+  const hash = "#work-item/w-17";
+
+  // When
+  renderFixtures(hash);
+
+  // Then
+  const source = await screen.findByTestId("ticket-source");
+  expect(source.textContent).toContain("No repo chosen yet");
+  expect(source.textContent).not.toContain("#");
+  expect(screen.getByTestId("page-ticket").querySelector('a[href^="https://github.com"]')).toBeNull();
+});
+
 test("Given the fixtures' full factory When #overview/factory=full opens Then its map shows w-14 at Triage and +1 at Build, with no nav row selected", async () => {
   // Given
   const hash = "#overview/factory=full";

@@ -94,6 +94,10 @@ type Store interface {
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
+	// SetWorkItemRepo stores repo as the work item letter-number's repo, with history when not nil, and reports
+	// whether it did: once the work item's branch is made or its pull request stored, the repo stays.
+	SetWorkItemRepo(ctx context.Context, letter string, number int, repo string, history *factory.HistoryEntry) (bool,
+		error)
 	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit, and
 	// the visits granted past it: those after the latest run that failed with limitReason and was retried without a
 	// grant, which starts a fresh allowance.
@@ -771,6 +775,9 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, res *placeR
 	var runID int64
 	var start agentStart
 	admitted, err := r.Admit(func() (err error) {
+		if w, err = r.onlyServedRepo(ctx, w); err != nil {
+			return err
+		}
 		runID, start, err = r.startRun(ctx, w)
 		return err
 	})
@@ -973,6 +980,10 @@ func (r *Engine) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
+		// The work item's repo may have been set after the run made its read folder, so it is removed whatever the repo.
+		if err := r.cleanUp(ctx, readFolderCleanup(ref, rr.ID)); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
 		if rr.ParentRunID != 0 {
 			if err := r.cleanUp(ctx, factory.Cleanup{
 				Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, SpawnRunID: rr.ID,
@@ -985,10 +996,12 @@ func (r *Engine) Recover(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := r.cleanUp(ctx, factory.Cleanup{
-			Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, ClaimBranch: true,
-		}); err != nil {
-			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		if rr.Repo != "" {
+			if err := r.cleanUp(ctx, factory.Cleanup{
+				Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, ClaimBranch: true,
+			}); err != nil {
+				return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+			}
 		}
 		w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
 		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
@@ -1416,7 +1429,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.Store.SetRunProvider(context.WithoutCancel(ctx), runID, provider, model); err != nil {
 		return "", nil, err
 	}
-	if _, ok := r.repo(w.Repo); !ok {
+	if _, ok := r.repo(w.Repo); !ok && w.Repo != "" {
 		return fmt.Sprintf("No clone of %s is in the config.", w.Repo), nil, nil
 	}
 	if reason := r.unavailable(runID, provider); reason != "" {
@@ -1492,7 +1505,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 	// A waiting run's resumed turn goes on in the worktree the parking turn left, re-added when it is gone.
 	inPlace := false
-	if start.resume != nil && start.resume.inPlace {
+	if start.resume != nil && start.resume.inPlace && w.Repo != "" {
 		answer, err := r.act(runCtx, ref, runID, runner.ActionRequest{
 			Kind: runner.ActionExists, Ref: ref, SpawnRunID: spawnRunID,
 		})
@@ -1510,6 +1523,10 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		}
 		var reason string
 		addWorktree := func(runCtx context.Context) {
+			if w.Repo == "" {
+				reason, err = r.addReadFolder(ctx, runCtx, runID, w, limit)
+				return
+			}
 			if start.spawn != nil {
 				reason, err = r.addSpawnWorktree(ctx, runCtx, runID, w, *start.spawn, writesCode(station), limit)
 				return
@@ -1546,13 +1563,18 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
 		heldInPlace := box.signInServer() != ""
 		// Not asked through act, so a removal that fails is tried again later and never holds the run's end up.
-		for _, c := range []factory.Cleanup{
+		cleanups := []factory.Cleanup{
 			{
 				Kind: factory.CleanupRelease, WorkItem: ref, Repo: w.Repo, RunID: runID, SpawnRunID: spawnRunID,
 				KeepWork: box.hasAsked() || keepsWork || heldInPlace,
 			},
 			{Kind: factory.CleanupReleaseTmp, WorkItem: ref, RunID: runID},
-		} {
+		}
+		// A resumed turn on a repo may follow one that made a read folder and called set_repo; it works in a worktree now.
+		if start.resume != nil && w.Repo != "" {
+			cleanups = append(cleanups, readFolderCleanup(ref, runID))
+		}
+		for _, c := range cleanups {
 			if err := r.cleanUpNow(ctx, storeCtx, c); err != nil {
 				log.Error("store a clean-up of the run's folders", "kind", c.Kind, "err", err)
 			}
@@ -1609,7 +1631,7 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	req := runner.TurnRequest{
 		RunID: runID, Ref: ref, SpawnRunID: spawnRunID, Provider: provider, Model: model, Prompt: prompt,
 		Session: session, AllowedTools: allowedTools(station, r.serverTools(runID)), MCPURL: r.mcpURL(token), TimeLimit: limit,
-		Authorization: r.runAuthorization(runID),
+		Authorization: r.runAuthorization(runID), Read: w.Repo == "",
 	}
 	var total factory.Usage
 	var fallback string
@@ -1692,8 +1714,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}
 }
 
-// runGrant is what run runID of w at station may reach at the gateway for limit from now: w's repo, branch and PR, the
-// station's tools and the identity it posts as. Its error is only a failing store.
+// runGrant is what run runID of w at station may reach at the gateway for limit from now: w's repo, branch and PR, or,
+// for a w with no repo yet, a read of every served repo, the station's tools and the identity it posts as. Its error
+// is only a failing store.
 func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, branch string, station factory.Station,
 	limit time.Duration,
 ) (factory.RunGrant, error) {
@@ -1712,12 +1735,16 @@ func (r *Engine) runGrant(ctx context.Context, runID int64, w factory.WorkItem, 
 			}
 		}
 	}
-	return factory.RunGrant{
+	grant := factory.RunGrant{
 		// The gateway ends the grant by its own clock, so Until is read from it and not from r.now.
 		RunID: runID, Repo: w.Repo, Branch: branch, PR: pr, Issue: github.IssueNumber(w.Ticket), Tools: tools,
 		Identity: station.PostsAs,
 		Until:    time.Now().Add(limit),
-	}, nil
+	}
+	if w.Repo == "" {
+		grant.ReadRepos, grant.Branch, grant.PR = slices.Clone(r.Repos), "", 0
+	}
+	return grant, nil
 }
 
 // giveGrant grants grant at the gateway and keeps it until endGrant, so regrant can send it again.
@@ -1942,6 +1969,40 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 		}
 	}
 	return "", nil
+}
+
+// readFolderCleanup removes run runID's read folder, if it has one.
+func readFolderCleanup(ref string, runID int64) factory.Cleanup {
+	return factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: ref, RunID: runID}
+}
+
+// addReadFolder has the runner check origin's default branch of every served repo out in run runID's read folder, for
+// the work item w with no repo yet, and returns why it could not. No branch is made. Its error is only a failing store.
+func (r *Engine) addReadFolder(ctx, runCtx context.Context, runID int64, w factory.WorkItem, limit time.Duration,
+) (string, error) {
+	req := runner.FolderRequest{
+		Ref: w.Ref(), RunID: runID, Repos: slices.Clone(r.Repos), Authorization: r.runAuthorization(runID),
+	}
+	// Asked without a clone try: a read folder takes several clones' locks, and none is the one afterCloneWait waits for.
+	answer, err := r.act(runCtx, req.Ref, runID, runner.ActionRequest{Kind: runner.ActionPrepare, Folder: req})
+	err = failed(answer, err)
+	if errors.Is(err, ErrOutcomeUnknown) {
+		if err := r.cleanUpNow(ctx, context.WithoutCancel(ctx), factory.Cleanup{
+			Kind: factory.CleanupRelease, WorkItem: req.Ref, RunID: runID,
+		}); err != nil {
+			return "", err
+		}
+	}
+	if err == nil && answer.Prepared.Failure == nil {
+		return "", nil
+	}
+	if errors.Is(context.Cause(runCtx), errTimeLimit) {
+		return "stopped at the time limit of " + formatLimit(limit), nil
+	}
+	if err != nil {
+		return fmt.Sprintf("Could not check the served repos out for %s: %v", req.Ref, err), nil
+	}
+	return fmt.Sprintf("Could not check the served repos out for %s: %s", req.Ref, answer.Prepared.Failure.FirstLine), nil
 }
 
 // afterCloneWait has the runner wait until no other git call holds w's clone, such as another work item's clean-up,
@@ -2220,8 +2281,11 @@ func (r *Engine) findStation(factoryKey, station string) (factory.Factory, facto
 }
 
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
-// else a new name from w's title.
+// else a new name from w's title; a w with no repo yet has none.
 func (r *Engine) branchOf(ctx context.Context, runID int64, w factory.WorkItem, branchMade bool) (string, error) {
+	if w.Repo == "" {
+		return "", nil
+	}
 	if branchMade {
 		found, err := r.findBranch(ctx, runID, w.Repo, w.Ref())
 		if err != nil {

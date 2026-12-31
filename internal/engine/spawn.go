@@ -79,6 +79,13 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	case message == "":
 		return refused("message must tell the spawned agent what to do."), nil
 	}
+	refusal, err := s.needsRepo(ctx, station)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if refusal != "" {
+		return refused(refusal), nil
+	}
 	subissue, subissueRefusal, ok := s.spawnSubissue(ctx, in["subissue"])
 	if !ok {
 		return subissueRefusal, nil
@@ -88,7 +95,7 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	queued := !s.engine.placeFreeFor(ref, s.engine.providerAt(s.run.Factory, station))
 	unlock := s.engine.lockRef(ref)
-	refusal, err := s.engine.spawnLimit(ctx, s.run, station)
+	refusal, err = s.engine.spawnLimit(ctx, s.run, station)
 	var number int
 	if err == nil && refusal == "" {
 		_, number, err = s.engine.Store.SpawnRun(ctx, s.run.ID, station, title, message, subissue, s.engine.now())
@@ -135,7 +142,6 @@ func (s ToolSet) spawnSubissue(ctx context.Context, raw json.RawMessage) (int, T
 }
 
 const (
-	maxSpawnDepth     = 2
 	maxWaitingSpawns  = 4
 	maxSpawnsPerAgent = 12
 )
@@ -145,9 +151,9 @@ const (
 // neither the total nor a limit of their own, so a long review loop never runs out. The caller holds the work item's
 // lock, so no spawn lands between the count and the insert.
 func (r *Engine) spawnLimit(ctx context.Context, sr factory.StationRun, station string) (string, error) {
-	if sr.Depth >= maxSpawnDepth {
+	if sr.Depth >= factory.MaxSpawnDepth {
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
-			maxSpawnDepth, sr.Depth), nil
+			factory.MaxSpawnDepth, sr.Depth), nil
 	}
 	tally, err := r.Store.SpawnTally(ctx, sr.ID)
 	if err != nil {
@@ -306,7 +312,8 @@ func (r *Engine) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w fa
 ) (string, error) {
 	ref := w.Ref()
 	req := runner.FolderRequest{
-		Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID, Authorization: r.runAuthorization(runID),
+		Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID, SpawnerRunID: sp.SpawnedBy.RunID,
+		Authorization: r.runAuthorization(runID),
 	}
 	if sp.Depth > 1 {
 		req.SourceSpawnRunID = sp.SpawnedBy.RunID

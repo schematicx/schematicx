@@ -213,7 +213,8 @@ func TestRecover_KeepsItsCleanupsUntilARunnerIsAnnounced(t *testing.T) {
 
 	// When the engine recovers
 	err := f.engine.Recover(t.Context())
-	// Then it returns at once, owing the run's worktree removal, the prune and the temporary folders' removal
+	// Then it returns at once, owing the run's read folder and worktree removals, the prune and the temporary folders'
+	// removal
 	if err != nil {
 		t.Fatalf("Recover: %v", err)
 	}
@@ -221,7 +222,9 @@ func TestRecover_KeepsItsCleanupsUntilARunnerIsAnnounced(t *testing.T) {
 	for _, c := range cleanupsLeft(t, f) {
 		kinds = append(kinds, c.Kind)
 	}
-	want := []factory.CleanupKind{factory.CleanupRemove, factory.CleanupRemoveLeftovers, factory.CleanupPrune}
+	want := []factory.CleanupKind{
+		factory.CleanupRelease, factory.CleanupRemove, factory.CleanupRemoveLeftovers, factory.CleanupPrune,
+	}
 	if diff := cmp.Diff(want, kinds); diff != "" {
 		t.Errorf("clean-ups (-want +got):\n%s", diff)
 	}
@@ -352,8 +355,8 @@ func TestRun_ReturnsAtShutdownWhileARunnerHoldsACleanupAndKeepsItForTheNextStart
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return while a runner held a clean-up")
 	}
-	if left := cleanupsLeft(t, f); len(left) != 3 {
-		t.Errorf("clean-ups = %+v, want the three left from the restart", left)
+	if left := cleanupsLeft(t, f); len(left) != 4 {
+		t.Errorf("clean-ups = %+v, want the four left from the restart", left)
 	}
 }
 
