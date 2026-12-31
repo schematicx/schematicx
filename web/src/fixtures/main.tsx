@@ -15,7 +15,10 @@ import { INLINED_AVATARS } from "./avatars";
 
 pageTheme().start();
 
-// The demo page (`web/fixtures.html`): the App over a fake server, which pixel-diff compares with the design.
+// Only the dev server and the one-file demo carry the list, so web/dist, which the binary embeds, stays as small.
+const stateIndex = __DEMO_INDEX__ ? await import("./stateIndex") : undefined;
+
+// The demo page (`web/fixtures.html`): the App over a fake server, and the design of every screen.
 // Each state is reached the way a user reaches it, through the DOM, so the components have no fixture branches.
 
 const SAMPLE_PASTED_TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
@@ -138,7 +141,13 @@ function show() {
   root.render(
     <StrictMode>
       <RecordShown>
-        {allow !== null ? <AllowFixture state={allow} /> : <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />}
+        {stateIndex !== undefined && route.page === "states" ? (
+          <stateIndex.StateIndex />
+        ) : allow !== null ? (
+          <AllowFixture state={allow} />
+        ) : (
+          <App api={fakeApi(route, scenes, { overviewWorld, pageStart })} />
+        )}
       </RecordShown>
     </StrictMode>,
   );
@@ -147,8 +156,17 @@ function show() {
   if (route.page === "token" && state !== undefined && SIGN_IN_STATES.includes(state)) void signInThroughTheDom();
 }
 
-if (new URLSearchParams(window.location.search).get("static") === "1") {
+const query = new URLSearchParams(window.location.search);
+if (query.get("static") === "1") {
   document.documentElement.classList.add("static");
+}
+// Only on asking, outside #root: the axe check scans the whole page, so it would show.
+if (stateIndex !== undefined && query.get("index") === "1") {
+  const link = document.createElement("a");
+  link.className = "state-index-link";
+  link.href = "#states";
+  link.textContent = "All states";
+  document.body.append(link);
 }
 window.addEventListener("hashchange", show);
 show();

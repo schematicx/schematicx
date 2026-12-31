@@ -15,7 +15,8 @@
       "files": [
         "src/**/*.ts",
         "src/**/*.tsx",
-        "vite.config.ts"
+        "vite.config.ts",
+        "vite.demo.config.ts"
       ],
       "rules": {
         "typescript/await-thenable": "error",

@@ -79,6 +79,13 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	case message == "":
 		return refused("message must tell the spawned agent what to do."), nil
 	}
+	refusal, err := s.needsRepo(ctx, station)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if refusal != "" {
+		return refused(refusal), nil
+	}
 	subissue, subissueRefusal, ok := s.spawnSubissue(ctx, in["subissue"])
 	if !ok {
 		return subissueRefusal, nil
@@ -88,7 +95,7 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	queued := !s.engine.placeFreeFor(ref, s.engine.providerAt(s.run.Factory, station))
 	unlock := s.engine.lockRef(ref)
-	refusal, err := s.engine.spawnLimit(ctx, s.run, station)
+	refusal, err = s.engine.spawnLimit(ctx, s.run, station)
 	var number int
 	if err == nil && refusal == "" {
 		_, number, err = s.engine.Store.SpawnRun(ctx, s.run.ID, station, title, message, subissue, s.engine.now())
@@ -134,29 +141,28 @@ func (s ToolSet) spawnSubissue(ctx context.Context, raw json.RawMessage) (int, T
 	return keyNumber(sub.Key), ToolResult{}, true
 }
 
-const (
-	maxSpawnDepth     = 2
-	maxWaitingSpawns  = 4
-	maxSpawnsPerAgent = 12
-)
-
-// spawnLimit is the refusal of the run sr spawning at station when a spawn limit stops it, checked in the order depth,
-// waiting spawns (reviews included) and spawns in all; "" when none does. Spawns at review stations count toward
-// neither the total nor a limit of their own, so a long review loop never runs out. The caller holds the work item's
-// lock, so no spawn lands between the count and the insert.
+// spawnLimit is the refusal of the run sr spawning at station when one of its factory's spawn limits stops it, checked
+// in the order depth, waiting spawns (reviews included) and spawns in all; "" when none does. Spawns at review stations
+// count toward neither the total nor a limit of their own, so a long review loop never runs out. The limits are read at
+// each spawn, so a reloaded one counts for agents already running. The caller holds the work item's lock, so no spawn
+// lands between the count and the insert.
 func (r *Engine) spawnLimit(ctx context.Context, sr factory.StationRun, station string) (string, error) {
-	if sr.Depth >= maxSpawnDepth {
+	f, isReview := r.spawnFactory(sr.Factory)
+	if depth := f.SpawnDepth(); depth.Reached(sr.Depth) {
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
-			maxSpawnDepth, sr.Depth), nil
+			depth, sr.Depth), nil
+	}
+	waiting, total := f.SpawnWaiting(), f.SpawnTotal()
+	if waiting == factory.NoSpawnLimit && (total == factory.NoSpawnLimit || isReview[station]) {
+		return "", nil
 	}
 	tally, err := r.Store.SpawnTally(ctx, sr.ID)
 	if err != nil {
 		return "", err
 	}
-	if tally.Uncollected >= maxWaitingSpawns {
-		return fmt.Sprintf("Not spawned: at most %d spawns may wait at once per agent.", maxWaitingSpawns), nil
+	if waiting.Reached(tally.Uncollected) {
+		return fmt.Sprintf("Not spawned: at most %d spawns may wait at once per agent.", waiting), nil
 	}
-	isReview := r.reviewStations(sr.Factory)
 	if isReview[station] {
 		return "", nil
 	}
@@ -166,18 +172,18 @@ func (r *Engine) spawnLimit(ctx context.Context, sr factory.StationRun, station 
 			others += n
 		}
 	}
-	if others >= maxSpawnsPerAgent {
-		return fmt.Sprintf("Not spawned: an agent may make at most %d spawns in all.", maxSpawnsPerAgent), nil
+	if total.Reached(others) {
+		return fmt.Sprintf("Not spawned: an agent may make at most %d spawns in all.", total), nil
 	}
 	return "", nil
 }
 
-// reviewStations is the set of factory's review stations in one read of the definition, so a reload cannot mix two
-// definitions in one spawn decision.
-func (r *Engine) reviewStations(factory string) map[string]bool {
+// spawnFactory is the factory keyed key and the set of its review stations in one read of the definition, so a reload
+// cannot mix two definitions in one spawn decision; a factory no longer defined has the default limits.
+func (r *Engine) spawnFactory(key string) (factory.Factory, map[string]bool) {
 	review := map[string]bool{}
 	for _, f := range r.Definition.Current().Factories {
-		if f.Key != factory {
+		if f.Key != key {
 			continue
 		}
 		for _, st := range f.Stations {
@@ -185,8 +191,9 @@ func (r *Engine) reviewStations(factory string) map[string]bool {
 				review[st.Name] = true
 			}
 		}
+		return f, review
 	}
-	return review
+	return factory.Factory{Key: key}, review
 }
 
 const (
@@ -306,7 +313,8 @@ func (r *Engine) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w fa
 ) (string, error) {
 	ref := w.Ref()
 	req := runner.FolderRequest{
-		Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID, Authorization: r.runAuthorization(runID),
+		Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID, SpawnerRunID: sp.SpawnedBy.RunID,
+		Authorization: r.runAuthorization(runID),
 	}
 	if sp.Depth > 1 {
 		req.SourceSpawnRunID = sp.SpawnedBy.RunID

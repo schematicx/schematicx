@@ -1241,3 +1241,38 @@ func serveRepos(t *testing.T, eng *engine.Engine, clones ...runner.Clone) {
 	work.Clones = clones
 	eng.Repos = work.Repos()
 }
+
+func TestWorkItems_ShowAWorkItemWithoutARepoWithAnEmptyRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given a session and G-1 stored without a repo or an issue
+	f := newServer(t)
+	insertWorkItem(t, f.store, factory.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "",
+		Title: "Tidy the docs", Body: "b",
+		Station: "implement", CreatedAt: start.Add(-5 * time.Minute),
+	})
+
+	// When getting the work items and G-1
+	listCode, listBody := getWorkItems(t, f)
+	detailCode, detailBody := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then both answer 200 and show G-1 with repo ""
+	if listCode != http.StatusOK {
+		t.Fatalf("GET /api/work-items = %d %q, want 200", listCode, listBody)
+	}
+	items := decodeWorkItems(t, listBody).Items
+	if len(items) != 1 || items[0].ID != "G-1" || items[0].Repo != "" {
+		t.Errorf("items = %+v, want G-1 with repo \"\"", items)
+	}
+	if detailCode != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", detailCode, detailBody)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(detailBody), &raw); err != nil {
+		t.Fatalf("decode %q: %v", detailBody, err)
+	}
+	if got := string(raw["repo"]); got != `""` {
+		t.Errorf("detail repo = %s, want \"\"", got)
+	}
+}

@@ -101,13 +101,14 @@ type closeIssueWire struct {
 
 // runGrantWire is the body of a GrantRun action; the run's id is in the path.
 type runGrantWire struct {
-	Repo     string    `json:"repo"`
-	Branch   string    `json:"branch"`
-	PR       int       `json:"pr"`
-	Issue    int       `json:"issue"`
-	Tools    []string  `json:"tools"`
-	Identity string    `json:"identity"`
-	Until    time.Time `json:"until"`
+	Repo      string    `json:"repo"`
+	ReadRepos []string  `json:"readRepos,omitempty"`
+	Branch    string    `json:"branch"`
+	PR        int       `json:"pr"`
+	Issue     int       `json:"issue"`
+	Tools     []string  `json:"tools"`
+	Identity  string    `json:"identity"`
+	Until     time.Time `json:"until"`
 	// Renew makes it a RenewRun, which keeps a live grant and refuses a run whose grant ended.
 	Renew bool `json:"renew,omitempty"`
 }
@@ -391,7 +392,7 @@ func (s *Server) grantRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant := factory.RunGrant{
-		RunID: runID, Repo: body.Repo, Branch: body.Branch, PR: body.PR, Issue: body.Issue, Tools: body.Tools,
+		RunID: runID, Repo: body.Repo, ReadRepos: body.ReadRepos, Branch: body.Branch, PR: body.PR, Issue: body.Issue, Tools: body.Tools,
 		Identity: body.Identity, Until: body.Until,
 	}
 	give := s.copies.GrantRun
@@ -507,6 +508,11 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 	s.answer(w, r, "checks", checks, err)
 }
 
+func (s *Server) failedChecks(w http.ResponseWriter, r *http.Request) {
+	failures, err := s.githubOf(r).FailedChecks(r.Context(), repoOf(r), r.PathValue("sha"))
+	s.answer(w, r, "failed checks", failures, err)
+}
+
 func (s *Server) defaultBranch(w http.ResponseWriter, r *http.Request) {
 	branch, err := s.githubOf(r).DefaultBranch(r.Context(), repoOf(r))
 	s.answer(w, r, "default branch", defaultBranchWire{DefaultBranch: branch}, err)
@@ -564,6 +570,15 @@ func (s *Server) reviews(w http.ResponseWriter, r *http.Request) {
 	}
 	reviews, err := s.githubOf(r).Reviews(r.Context(), repoOf(r), number)
 	s.answer(w, r, "reviews", reviews, err)
+}
+
+func (s *Server) conversation(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	comments, err := s.githubOf(r).PullRequestComments(r.Context(), repoOf(r), number)
+	s.answer(w, r, "conversation comments", comments, err)
 }
 
 func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) {

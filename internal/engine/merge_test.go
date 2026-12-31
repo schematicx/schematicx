@@ -222,6 +222,8 @@ func (g *mergeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"id":1}`))
 			return
 		}
+		_, _ = w.Write([]byte(`[]`))
+		return
 	case "/repos/acme/widgets/pulls/5/files":
 		_ = json.NewEncoder(w).Encode(append([]map[string]string{}, g.changed...))
 		return

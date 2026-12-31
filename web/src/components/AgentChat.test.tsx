@@ -176,3 +176,29 @@ test("Given a codex run's report When its chat shows Then the progress sentence 
     null,
   ]);
 });
+
+test("Given a work item without a repo When its chat is shown Then the header says no repo is chosen yet and links nothing", () => {
+  // Given
+  const item = { ...WORK_ITEM_DETAILS["w-13"]!, repo: "" };
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  const sub = screen.getByTestId("agent-sub");
+  expect(within(sub).getByTestId("work-item-no-repo").textContent).toBe("No repo chosen yet");
+  expect(sub.querySelector("a")).toBeNull();
+});
+
+test("Given a work item without a GitHub issue whose repo was chosen When its chat is shown Then the header names the repo and links nothing", () => {
+  // Given
+  const item = { ...WORK_ITEM_DETAILS["w-13"]!, repo: "acme/other", issue: 0 };
+
+  // When
+  render(<AgentChat item={item} />);
+
+  // Then
+  const sub = screen.getByTestId("agent-sub");
+  expect(within(sub).getByTestId("work-item-no-repo").textContent).toBe("acme/other");
+  expect(sub.querySelector("a")).toBeNull();
+});

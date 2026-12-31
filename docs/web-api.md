@@ -8,6 +8,9 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
 
 ## Statuses
 
+- A work item's `repo`, in `GET /api/work-items`, `GET /api/work-items/{id}` and the activity entries, is its GitHub
+  repository as `owner/repo`, or `""` for a work item whose repo is not set yet, until a station sets one. The client
+  then shows "No repo chosen yet" and no link to GitHub.
 - A work item in `GET /api/work-items` and `GET /api/work-items/{id}` is `running`, `needs-input`, `done` or `failed`.
   It needs input while its latest run waits for the person's reply, or while it is held at its station after its
   agent finished there or at a wait station, where no agent runs and `agents` has none (see
@@ -145,8 +148,8 @@ picking one opens its map at 100% with no panel. The map is read again every pol
   canvas width, never above 100%. `zoom=<percent>` in the hash opens the map at that zoom. Dragging the background or a
   plain wheel pans the map. Zooming and opening or closing a panel replace the hash, so Back does not walk through them.
 
-Pixel-diff compares the states `overview`, `overview-station`, `overview-zoom`, `overview-empty` and
-`work-item-from-overview` with `design/refs/app.html`.
+The demo page's states for it are `overview`, `overview-station`, `overview-zoom`, `overview-empty` and
+`work-item-from-overview`.
 
 ## Definition editor
 
@@ -434,5 +437,5 @@ under 20 lines (left out of the median, the line and the scale), a ▲ for one a
 dot's card names its ref, title, tokens per 100 lines, lines and merge time. `#usage` is not this page: it opens Work
 items, as any unknown page does.
 
-Its pixel-diff states are the `metrics…` states of `web/pixel-diff/states/app.mjs`, compared against
-`design/refs/app.html`. Each has `clock: "2026-11-23T14:40:00Z"`, so both pages draw the sample PRs on the same day.
+Its demo page states are the `metrics…` states of `web/pixel-diff/states/app.mjs`. Each has
+`clock: "2026-11-23T14:40:00Z"`, so every state draws the sample PRs on the same day.

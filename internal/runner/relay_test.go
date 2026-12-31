@@ -80,11 +80,15 @@ func TestRelay_ForwardsAnMCPCallToTheTurnsEndpointAndAnswersWithItsAnswer(t *tes
 	}
 }
 
-// freeAddress answers an address on 127.0.0.1 at which nothing listens.
+// freeAddress answers a loopback address at which nothing listens.
 func freeAddress(t *testing.T) string {
 	t.Helper()
 	var lc net.ListenConfig
-	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	// The test servers of other packages listen on 127.0.0.1 and may take a freed port there before the test uses it.
+	l, err := lc.Listen(t.Context(), "tcp", "[::1]:0")
+	if err != nil {
+		l, err = lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

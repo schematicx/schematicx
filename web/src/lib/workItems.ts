@@ -87,12 +87,19 @@ function signedInText(server: string | undefined): string {
   return server === undefined ? "Signed in to an MCP server" : `Signed in to MCP server ${server}`;
 }
 
+/** The opening entry's label; a work item without a GitHub issue has issue 0 and, started by hand, no label. */
+function issueEntryLabel(issue: number, label: string, clock: string): string {
+  const parts = issue > 0 ? [`Issue #${issue}`] : ["Started"];
+  if (label !== "") parts.push(`labelled ${label}`);
+  return [...parts, clock].join(" · ");
+}
+
 function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry | ChatEntry[] {
   switch (entry.kind) {
     case "issue":
       return {
         kind: "issue",
-        label: `Issue #${issue} · labelled ${entry.label} · ${clockText(entry.at, timeZone)}`,
+        label: issueEntryLabel(issue, entry.label, clockText(entry.at, timeZone)),
         title: entry.title,
         body: entry.body,
       };

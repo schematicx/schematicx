@@ -12,11 +12,20 @@ export function safeIssueUrl(url: unknown): string | null {
   return typeof url === "string" && ISSUE.test(url) ? url : null;
 }
 
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+
+/** The issue's link on GitHub; null without an issue number or before the work item's repo is set (repo ''). */
 export function issueUrl(workItem: { repo: string; number?: number | undefined }): string | null {
-  return workItem.number === undefined ? null : safeIssueUrl(`https://github.com/${workItem.repo}/issues/${workItem.number}`);
+  if (workItem.number === undefined || workItem.number <= 0 || !REPO.test(workItem.repo)) return null;
+  return safeIssueUrl(`https://github.com/${workItem.repo}/issues/${workItem.number}`);
 }
 
-const REPO = /^[\w.-]+\/[\w.-]+$/;
+/** The work item's repo, or the words for one not set yet. */
+export function repoText(repo: string): string {
+  return repo === "" ? NO_REPO : cleanText(repo);
+}
+
+export const NO_REPO = "No repo chosen yet";
 
 export function pullUrl(repo: string, pr: number): string | null {
   return REPO.test(repo) && Number.isInteger(pr) && pr > 0 ? `https://github.com/${repo}/pull/${pr}` : null;

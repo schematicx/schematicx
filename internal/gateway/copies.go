@@ -234,12 +234,13 @@ func (g *Copies) RunnerAuthorization() string {
 }
 
 // GrantRun lets run grant.RunID fetch grant.Repo and hand commits in to it with its key until EndRun or grant.Until,
-// replacing what an earlier grant of the run let it do.
+// replacing what an earlier grant of the run let it do. A grant with no Repo lets it fetch each of grant.ReadRepos and
+// hand in nothing.
 func (g *Copies) GrantRun(_ context.Context, grant factory.RunGrant) error {
 	if grant.RunID <= 0 {
 		return fmt.Errorf("grant run %d: not a run's id", grant.RunID)
 	}
-	if _, err := g.copyPath(grant.Repo); err != nil {
+	if err := g.checkGrantRepos(grant); err != nil {
 		return fmt.Errorf("grant run %d: %w", grant.RunID, err)
 	}
 	if err := g.grants.grant(grant); err != nil {
@@ -254,11 +255,29 @@ func (g *Copies) RenewRun(_ context.Context, grant factory.RunGrant) error {
 	if grant.RunID <= 0 {
 		return fmt.Errorf("renew run %d: not a run's id", grant.RunID)
 	}
-	if _, err := g.copyPath(grant.Repo); err != nil {
+	if err := g.checkGrantRepos(grant); err != nil {
 		return fmt.Errorf("renew run %d: %w", grant.RunID, err)
 	}
 	if err := g.grants.renew(grant); err != nil {
 		return fmt.Errorf("renew run %d: %w", grant.RunID, err)
+	}
+	return nil
+}
+
+// checkGrantRepos refuses a grant whose Repo, or with no Repo any of whose ReadRepos, is not an owner/repo name, and
+// a grant with a Repo that also names ReadRepos.
+func (g *Copies) checkGrantRepos(grant factory.RunGrant) error {
+	if grant.Repo != "" {
+		if len(grant.ReadRepos) > 0 {
+			return errors.New("a grant of a repo names no repos to read")
+		}
+		_, err := g.copyPath(grant.Repo)
+		return err
+	}
+	for _, repo := range grant.ReadRepos {
+		if _, err := g.copyPath(repo); err != nil {
+			return err
+		}
 	}
 	return nil
 }

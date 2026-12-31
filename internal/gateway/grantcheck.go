@@ -26,6 +26,9 @@ func (s *Server) notGranted(r *http.Request, e endpoint, runID int64) string {
 	if !ok {
 		return noLiveGrant
 	}
+	if repo := repoOf(r); repo != "" && grant.Repo == "" {
+		return "the repo " + repo + ": its work item has no repo yet"
+	}
 	if repo := repoOf(r); repo != "" && !strings.EqualFold(repo, grant.Repo) {
 		return "the repo " + repo
 	}

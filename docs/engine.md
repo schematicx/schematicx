@@ -40,6 +40,33 @@ work item in start order. The prompt holds the same as a `<handoff>` block betwe
 agents are every visit other than the run's own, so a retry is handed exactly what the failed run was. The first
 station's first agent gets neither.
 
+### Work items without a repo
+
+A work item may have no repo yet, such as one a person starts by hand when the factory serves several repos. A work item
+started by a GitHub issue has the issue's repo from the start, and one a schedule started has the repo of its tick.
+
+- **The single-repo rule:** when the factory serves only one repo, a work item without one gets it before its run
+  starts, so it runs in a worktree on its branch as any other.
+- **Read-only runs:** otherwise its run gets a temporary folder holding a checkout of each served repo at its origin's
+  default branch, as `<owner>/<repo>`, and no branch is made. Each checkout has no remote, so nothing in it reaches the
+  runner's clone. The folder is removed when the run ends, also when `set_repo` gave the work item a repo first: by a
+  resumed turn, which then works in a worktree, or by a restart's recovery of the run.
+- **set_repo:** an agent at a station that lists `set_repo` records the repo, one of the served ones (see
+  [Repo issue tools](definition.md#repo-issue-tools)). Its later stations work on a branch of that repo.
+- **The refusal:** a station that writes in a working copy or works on a pull request needs a repo (see
+  [What follows from the tools](definition.md#what-follows-from-the-tools)). A `finish` whose move would take a work item
+  without one there, after any skips, is refused, and the work item stays at its station:
+  `cannot go on to Build yet: it works in a repo and the work item has none; call set_repo first with the served repo
+  it belongs to`. A `spawn` at such a station is refused the same way. The repo is read from the store at the call, so
+  a `set_repo` earlier in the same run lets it through. `check` refuses a definition where a work item started by hand
+  can reach or spawn at such a station, down to both spawn levels, before it leaves a station that lists `set_repo`.
+- **A GitHub issue's repo stays:** `set_repo` refuses to change the repo of a work item started by a GitHub issue, as
+  its issue calls and its pull request's closing line name the issue in that repo.
+- **A spawned agent's repo stays:** `set_repo` refuses to change a repo the work item has while one of its spawned
+  agents is not ended or has made a branch, as that agent's checkout and branch are of the repo it was spawned on.
+- **A scheduled work item's repo stays:** `set_repo` refuses to change the repo of a work item a schedule started, as
+  the schedule finds its earlier work items on that repo.
+
 ## Temporary files
 
 Each agent turn gets a temporary folder of its own, `<home>/tmp/<run id>`, readable by the engine's user only, as
@@ -244,6 +271,20 @@ never calls the gateway over the network, and `Server.Client` can only be made o
   on, pushes a commit a run handed over to it to GitHub as the work item's branch and reads the branch GitHub's HEAD
   points at. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Client`, sending through the
   board of gateway jobs, is the one; so is the MCP tool check of the run's grant (`Client.AllowsTool`).
+
+### The main token's permissions
+
+`read_pr` shows why each failed check on the PR's head failed (see [read_pr](definition.md)), which needs more of the
+main token than reading the PR. On a fine-grained token or a GitHub App, `Checks: read` lists the check runs,
+`Commit statuses: read` the commit statuses, and `Actions: read` reads a GitHub Actions job's steps and log; a classic
+token needs `repo`. Without `Checks: read`, `read_pr` still answers the diff, threads and reviews and says the checks
+need it; without `Commit statuses: read`, the failed check runs are still shown with a line saying the statuses need
+it; without `Actions: read`, each failed Actions check is still shown, with a line saying its log needs it. A job's
+log is not served by `api.github.com`: GitHub answers a redirect to a signed URL on another host (such as
+`*.actions.githubusercontent.com` or `*.blob.core.windows.net`), which the gateway follows without the token, so the
+gateway's network must reach that host too. When it cannot, or that host answers a refusal, the check says so without
+the URL and names no permission. The PR's conversation comments are read with the permission that reads the PR, as
+GitHub's issue comments endpoint takes `Pull requests: read` or `Issues: read`.
 
 ### The gateway
 
@@ -1182,7 +1223,9 @@ up at once, and a run waiting on a person's reply stays waiting, as it survives 
 An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
 stations on the same work item, with a title and a message. The spawned agent is the next agent at its station, gets its
 own run, prompt and claude session, and works in its own worktree, started at the HEAD of its spawner's worktree,
-unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. At a station that lists `Edit`, `Write`
+unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. A spawner that works in a read-only
+folder, as its work item had no repo when its turn began, and called `set_repo` before `spawn`, has no worktree: its
+spawn starts at the HEAD of the spawner's checkout of the chosen repo in that folder. At a station that lists `Edit`, `Write`
 or `Bash` the worktree is on a new local branch `schematicx/<ref>-spawn-<station>-<n>`, where `<n>` is the spawn's agent
 number; the station is in the name because agent numbers count per station. The branch is never pushed: a spawned
 agent is not offered `open_pr` or `push_branch`, even when its station lists them. When the spawn's run ends its
@@ -1204,8 +1247,11 @@ it.
 ### Spawn limits
 
 Spawning stays bounded. An agent is its work item, station and agent number, so its limits count over every run of
-it, resumed or retried. After the checks of its arguments, `spawn` refuses with the first limit that applies, in this
-order, and stores no run:
+it, resumed or retried. The numbers below are the defaults; a factory sets its own, or `none` for no limit, with
+`spawn_limits` in its `factory.yaml` (see [factory.yaml](definition.md#factoryyaml)), and a refusal names the
+factory's number. The limits are read from the definition current at each `spawn` call, so a changed one counts for
+an agent already running from its next spawn on. After the checks of its arguments, `spawn` refuses with the first
+limit that applies, in this order, and stores no run:
 
 1. A spawn of a spawn of a spawn: spawns go at most 2 levels deep. A spawn at depth 2 gets
    `Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2.`

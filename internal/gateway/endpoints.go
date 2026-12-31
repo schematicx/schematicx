@@ -119,6 +119,10 @@ func (s *Server) endpoints() []endpoint {
 			handle: s.openPullRequest,
 		},
 		{pattern: "GET " + repo + "/commits/{sha}/checks", who: byEngine, handle: s.checks},
+		{
+			pattern: "GET " + repo + "/commits/{sha}/failed-checks", who: both, by: anyOf(0, toolReadPR),
+			handle: s.failedChecks,
+		},
 		{pattern: "GET " + repo + "/default-branch", who: both, by: anyOf(0, toolMergePR), handle: s.defaultBranch},
 		{pattern: "GET " + repo + "/origin-head", who: byEngine, handle: s.originHead},
 		{
@@ -138,6 +142,10 @@ func (s *Server) endpoints() []endpoint {
 		{
 			pattern: "GET " + repo + "/pulls/{number}/reviews", who: both,
 			by: anyOf(onPR, toolReadPR, toolReviewPR, toolMergePR), handle: s.reviews,
+		},
+		{
+			pattern: "GET " + repo + "/pulls/{number}/conversation", who: both, by: anyOf(onPR, toolReadPR),
+			handle: s.conversation,
 		},
 		{
 			pattern: "POST " + repo + "/pulls/{number}/reviews", who: both, by: anyOf(onPR|postsAs, toolReviewPR),

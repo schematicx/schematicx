@@ -11,54 +11,54 @@ const floorHit = (hit) => ({
   hover: async () => hit.hover({ position: await floorCorner(hit) }),
 });
 
-// States of design/refs/app.html, the design app. Both pages open with the state's scene and no route and reach the
-// state by its steps: { click: target, arg? }, { hover: target, arg? }, { type: text, into: target },
-// { wait: target, arg? } (until it shows), { gone: target, arg? } (until none is left) and { goto: hash }.
-// `route` and `expect` name the state's screen; the compare does not use them.
-// Both pages are fixture pages of the same shape, so every target is the live side's selector.
+// The client's states on its demo page, which check-a11y.mjs, check-demo-file.mjs and the page's #states list use. The
+// page opens with the state's scene and no route and reaches the state by its steps: { click: target, arg? },
+// { hover: target, arg? }, { type: text, into: target }, { wait: target, arg? } (until it shows),
+// { gone: target, arg? } (until none is left) and { goto: hash }. `route` names the state's screen for people, and
+// `expect` is the test id the state shows.
 export const targets = {
   account: (page) => page.getByRole("button", { name: "Account menu" }),
   collapse: (page) => page.locator('button[title="Collapse sidebar"]'),
-  row: (page, _side, station) => page.locator(`[title="Open ${station}"]`).first(),
-  text: (page, _side, text) => page.getByText(text, { exact: true }).first(),
-  section: (page, _side, title) => page.getByText(title, { exact: true }).first(),
+  row: (page, station) => page.locator(`[title="Open ${station}"]`).first(),
+  text: (page, text) => page.getByText(text, { exact: true }).first(),
+  section: (page, title) => page.getByText(title, { exact: true }).first(),
   moreVisits: (page) => page.getByText(/^\d+ more visits$/).first(),
   overviewRow: (page) => page.getByRole("button", { name: /^Factory Overview\b/ }).first(),
   prsRow: (page) => page.getByRole("button", { name: /^Pull requests\b/ }).first(),
-  // The page keys chips by the floor ref (`chip-C-118`), the design by the issue number (`chip-118`).
-  ticketChip: (page, _side, number) => page.locator(`[data-testid="chip-${number}"], [data-testid^="chip-"][data-testid$="-${number}"]`).first(),
+  // A chip's test id ends in its number, after the floor ref when it has one (`chip-C-118`).
+  ticketChip: (page, number) => page.locator(`[data-testid="chip-${number}"], [data-testid^="chip-"][data-testid$="-${number}"]`).first(),
   inboxTile: (page) => page.getByTestId("inbox-tile"),
   inboxSearch: (page) => page.getByTestId("inbox-search"),
   inboxEmpty: (page) => page.getByTestId("inbox-empty"),
   inboxAskButton: (page) => page.getByTestId("inbox-ask"),
-  inboxAskItem: (page, _side, key) => page.getByTestId(`inbox-ask-${key}`),
+  inboxAskItem: (page, key) => page.getByTestId(`inbox-ask-${key}`),
   inboxFloorButton: (page) => page.getByTestId("inbox-floor"),
-  inboxFloorItem: (page, _side, key) => page.getByTestId(`inbox-floor-${key}`),
-  // The page keys rows by the floor ref (`inbox-row-B-57`), the design by the issue number (`inbox-row-57`).
-  inboxRow: (page, _side, number) => page.locator(`[data-testid="inbox-row-${number}"], [data-testid$="-${number}"][data-testid^="inbox-row-"]`).first(),
+  inboxFloorItem: (page, key) => page.getByTestId(`inbox-floor-${key}`),
+  // A row's test id ends in its number, after the floor ref when it has one (`inbox-row-B-57`).
+  inboxRow: (page, number) => page.locator(`[data-testid="inbox-row-${number}"], [data-testid$="-${number}"][data-testid^="inbox-row-"]`).first(),
   prsButton: (page) => page.getByTestId("nav-prs"),
-  prsPageRow: (page, _side, number) => page.getByTestId(`pr-row-${number}`),
+  prsPageRow: (page, number) => page.getByTestId(`pr-row-${number}`),
   prsSearch: (page) => page.getByTestId("prs-search"),
   prsEmpty: (page) => page.getByTestId("prs-empty"),
   prsStatusButton: (page) => page.getByTestId("prs-status"),
-  prsStatusItem: (page, _side, key) => page.getByTestId(`prs-status-${key}`),
+  prsStatusItem: (page, key) => page.getByTestId(`prs-status-${key}`),
   prsFloorButton: (page) => page.getByTestId("prs-floor"),
-  prsFloorItem: (page, _side, key) => page.getByTestId(`prs-floor-${key}`),
+  prsFloorItem: (page, key) => page.getByTestId(`prs-floor-${key}`),
   prsSortButton: (page) => page.getByTestId("prs-sort"),
-  prsSortItem: (page, _side, key) => page.getByTestId(`prs-sort-${key}`),
+  prsSortItem: (page, key) => page.getByTestId(`prs-sort-${key}`),
   overviewButton: (page) => page.getByTestId("nav-overview"),
   // Station blocks cover the floor's centre, so the pointer goes to the resting hit outline's left corner.
-  floor: (page, _side, key) => floorHit(page.getByTestId(`floor-${key}`).locator(".bld-hit")),
-  floorLabel: (page, _side, key) => page.getByTestId(`floor-label-${key}`),
-  floorStation: (page, _side, id) => page.getByTestId(`floor-station-${id}`),
-  stationRow: (page, _side, number) => page.locator(`[data-testid="station-row-${number}"], [data-testid$="-${number}"][data-testid^="station-row-"]`).first(),
-  stationCard: (page, _side, name) => page.getByTestId(`station-${name}`),
+  floor: (page, key) => floorHit(page.getByTestId(`floor-${key}`).locator(".bld-hit")),
+  floorLabel: (page, key) => page.getByTestId(`floor-label-${key}`),
+  floorStation: (page, id) => page.getByTestId(`floor-station-${id}`),
+  stationRow: (page, number) => page.locator(`[data-testid="station-row-${number}"], [data-testid$="-${number}"][data-testid^="station-row-"]`).first(),
+  stationCard: (page, name) => page.getByTestId(`station-${name}`),
   zoomMinus: (page) => page.getByTestId("zoom-minus"),
   zoomPlus: (page) => page.getByTestId("zoom-plus"),
-  edgeLabel: (page, _side, outcome) => page.getByTestId(`edge-label-${outcome}`),
+  edgeLabel: (page, outcome) => page.getByTestId(`edge-label-${outcome}`),
   issuesButton: (page) => page.getByTestId("nav-issues"),
   // A status is chosen through the Status picker: open its menu, then click the item.
-  issuesPill: (page, _side, key) => ({
+  issuesPill: (page, key) => ({
     click: async () => {
       await page.getByTestId("issues-status").click();
       await page.getByTestId(`issues-status-${key}`).click();
@@ -66,17 +66,17 @@ export const targets = {
   }),
   issuesSearch: (page) => page.getByTestId("issues-search"),
   issuesEmpty: (page) => page.getByTestId("issues-empty"),
-  issuesRowWithout: (page, _side, text) => page.locator('[data-testid^="issue-row-"]').filter({ hasNotText: text }),
+  issuesRowWithout: (page, text) => page.locator('[data-testid^="issue-row-"]').filter({ hasNotText: text }),
   issuesStatusButton: (page) => page.getByTestId("issues-status"),
-  issuesStatusItem: (page, _side, key) => page.getByTestId(`issues-status-${key}`),
+  issuesStatusItem: (page, key) => page.getByTestId(`issues-status-${key}`),
   issuesFloorButton: (page) => page.getByTestId("issues-floor"),
-  issuesFloorItem: (page, _side, key) => page.getByTestId(`issues-floor-${key}`),
+  issuesFloorItem: (page, key) => page.getByTestId(`issues-floor-${key}`),
   issuesStationButton: (page) => page.getByTestId("issues-station"),
-  issuesStationItem: (page, _side, name) => page.getByTestId(`issues-station-${name}`),
+  issuesStationItem: (page, name) => page.getByTestId(`issues-station-${name}`),
   issuesSortButton: (page) => page.getByTestId("issues-sort"),
-  issuesSortItem: (page, _side, key) => page.getByTestId(`issues-sort-${key}`),
-  // The live row id carries the floor key before the number; the design's does not.
-  issuesRow: (page, _side, number) => page.locator(`[data-testid^="issue-row-"][data-testid$="-${number}"]`).first(),
+  issuesSortItem: (page, key) => page.getByTestId(`issues-sort-${key}`),
+  // The row id carries the floor key before the number.
+  issuesRow: (page, number) => page.locator(`[data-testid^="issue-row-"][data-testid$="-${number}"]`).first(),
   editFloor: (page) => page.getByTestId("edit-floor"),
   addStation: (page) => page.getByTestId("fe-add"),
   moreTools: (page) => page.getByTestId("fe-more-tools"),
@@ -90,32 +90,32 @@ export const targets = {
   searchInput: (page) => page.getByTestId("search-input"),
   activityButton: (page) => page.getByTestId("nav-activity"),
   activityPeriodButton: (page) => page.getByTestId("activity-period"),
-  activityPeriodItem: (page, _side, key) => page.getByTestId(`activity-period-${key}`),
+  activityPeriodItem: (page, key) => page.getByTestId(`activity-period-${key}`),
   activityFloorButton: (page) => page.getByTestId("activity-floor"),
-  activityFloorItem: (page, _side, key) => page.getByTestId(`activity-floor-${key}`),
+  activityFloorItem: (page, key) => page.getByTestId(`activity-floor-${key}`),
   activityEventButton: (page) => page.getByTestId("activity-event"),
-  activityEventItem: (page, _side, kind) => page.getByTestId(`activity-event-${kind}`),
+  activityEventItem: (page, kind) => page.getByTestId(`activity-event-${kind}`),
   activitySearch: (page) => page.getByTestId("activity-search"),
   activityEmpty: (page) => page.getByTestId("activity-empty"),
-  activityRowWithout: (page, _side, text) => page.getByTestId("activity-row").filter({ hasNotText: text }),
-  activityRow: (page, _side, number) =>
+  activityRowWithout: (page, text) => page.getByTestId("activity-row").filter({ hasNotText: text }),
+  activityRow: (page, number) =>
     page.getByTestId("activity-row").filter({ has: page.locator(".ac-id", { hasText: new RegExp(`^(#|[A-Z]-)${number}$`) }) }).first(),
   metricsButton: (page) => page.getByTestId("nav-metrics"),
   metricsPeriodButton: (page) => page.getByTestId("metrics-period"),
-  metricsPeriodItem: (page, _side, key) => page.getByTestId(`metrics-period-${key}`),
+  metricsPeriodItem: (page, key) => page.getByTestId(`metrics-period-${key}`),
   metricsFloorButton: (page) => page.getByTestId("metrics-floor"),
-  metricsFloorItem: (page, _side, key) => page.getByTestId(`metrics-floor-${key}`),
+  metricsFloorItem: (page, key) => page.getByTestId(`metrics-floor-${key}`),
   metricsStationButton: (page) => page.getByTestId("metrics-station"),
-  metricsStationItem: (page, _side, name) => page.getByTestId(`metrics-station-${name}`),
-  metricsScale: (page, _side, key) => page.getByTestId(`metrics-scale-${key}`),
-  metricsSmall: (page, _side, key) => page.getByTestId(`metrics-small-${key}`),
+  metricsStationItem: (page, name) => page.getByTestId(`metrics-station-${name}`),
+  metricsScale: (page, key) => page.getByTestId(`metrics-scale-${key}`),
+  metricsSmall: (page, key) => page.getByTestId(`metrics-small-${key}`),
   metricsLineButton: (page) => page.getByTestId("metrics-line"),
-  metricsLine: (page, _side, key) => page.getByTestId(`metrics-line-${key}`),
+  metricsLine: (page, key) => page.getByTestId(`metrics-line-${key}`),
   metricsWindowButton: (page) => page.getByTestId("metrics-window"),
-  metricsWindow: (page, _side, key) => page.getByTestId(`metrics-window-${key}`),
+  metricsWindow: (page, key) => page.getByTestId(`metrics-window-${key}`),
   metricsMonthPrev: (page) => page.getByTestId("metrics-month-prev"),
   metricsMonthNext: (page) => page.getByTestId("metrics-month-next"),
-  metricsDay: (page, _side, day) => page.getByTestId(`metrics-day-${day}`),
+  metricsDay: (page, day) => page.getByTestId(`metrics-day-${day}`),
   tokenCard: (page) => page.getByTestId("token-card"),
   tokenError: (page) => page.getByTestId("token-error"),
   allowCard: (page) => page.getByTestId("allow-card"),
@@ -124,23 +124,12 @@ export const targets = {
   unreadableRepos: (page) => page.getByTestId("work-items-unreadable-repos"),
   workItemNotFound: (page) => page.getByTestId("work-item-not-found"),
   workItemOutput: (page) => page.getByTestId("work-item-output"),
+  ticketSource: (page) => page.getByTestId("ticket-source"),
   savedBanner: (page) => page.getByTestId("fe-saved"),
   floorCrumb: (page) => page.getByTestId("crumb-factory"),
   fullFloorCrumb: (page) => page.locator(".top-bar").getByText("Full floor", { exact: true }),
   noneOpen: (page) => page.getByText("Live · 0 open", { exact: true }),
   triageStartsOnReady: (page) => page.getByText("factory:ready", { exact: true }),
-  // Exempt regions: both pages carry these classes and test ids.
-  accountAvatar: (page) => page.locator(".account .avatar"),
-  accountName: (page) => page.locator(".account .account-name"),
-  sidebarOrg: (page) => page.getByTestId("sidebar-org"),
-  // The page's area beside the sidebar and below its top bar, in the old client's main.main and the client's main.app-main.
-  pageArea: Object.assign(async (page) => {
-    const main = await page.locator("main").first().boundingBox({ timeout: 1000 }).catch(() => null);
-    if (!main) return null;
-    const bar = await page.locator("main .top-bar").first().boundingBox({ timeout: 1000 }).catch(() => null);
-    const top = bar ? bar.y + bar.height : main.y;
-    return { x: main.x, y: top, width: main.width, height: main.y + main.height - top };
-  }, { shared: true }),
 };
 
 const openFloor = (key) => [{ click: "overviewButton" }, { click: "floor", arg: key }];
@@ -158,15 +147,15 @@ const spawnerState = (name, scene) => ({
   name,
   scene: [scene],
   route: "#ticket/12",
-  expect: "status-card",
+  expect: "page-ticket",
   steps: [{ click: "issuesButton" }, runPill, { click: "issuesRow", arg: "12" }],
 });
 
-// The prs-only scene gives core the design's four PRs with its diffs and ages; bugs and minimal match it as they are.
+// The prs-only scene gives core four PRs with their diffs and ages; bugs and minimal keep their own.
 const prsState = (name, route, steps) => ({ name, scene: ["prs-only"], route, expect: "page-prs", steps: [{ click: "prsButton" }, ...steps] });
 const prsStatus = (key) => [{ click: "prsStatusButton" }, { click: "prsStatusItem", arg: key }];
 
-// The design's sample history ends on its fixed clock, Mon 23 Nov 2026 14:40; the fixture's ends on the page's day.
+// A fixed clock, Mon 23 Nov 2026 14:40, so the sample history's ages and periods are the same on every run.
 const ACTIVITY_CLOCK = "2026-11-23T14:40:00Z";
 const activityState = (name, route, steps) => ({
   name,
@@ -179,7 +168,7 @@ const period = (key) => [{ click: "activityPeriodButton" }, { click: "activityPe
 const floorItem = (key) => ({ click: "activityFloorItem", arg: key });
 const eventItem = (kind) => ({ click: "activityEventItem", arg: kind });
 
-// ref-0035's Metrics page (ref-0034's Usage page): the design's sample merged PRs end on Activity's clock too.
+// ref-0035's Metrics page (ref-0034's Usage page): its sample merged PRs end on Activity's clock too.
 const metricsState = (name, route, steps) => ({
   name,
   route,
@@ -191,31 +180,24 @@ const metricsPeriod = (key) => [{ click: "metricsPeriodButton" }, { click: "metr
 const metricsFloor = (key) => [{ click: "metricsFloorButton" }, { click: "metricsFloorItem", arg: key }];
 const metricsStation = (name) => [{ click: "metricsStationButton" }, { click: "metricsStationItem", arg: name }];
 
-// The design names the person "jdoe" with initials JW and the organisation "Acathorp Technologies"; the fixture's
-// account is "Account" and its organisation the GitHub owner "example-org".
-const EXEMPT = ["accountAvatar", "accountName", "sidebarOrg"];
-
-// The frame alone: the sidebar, its account row and the top bar, with the page's own area below the bar exempted.
-const frameState = (name, state) => ({ ...state, name, exempt: ["pageArea"] });
-
-// Go's token sign-in, which the old client never had; the design app draws it as Go does. The wait keeps a page that
-// does not answer the hash from passing as a blank one.
+// Go's token sign-in, which the old client never had. The wait keeps a page that does not answer the hash from passing
+// as a blank one.
 const tokenState = (name, route, wait) => ({ name, route, expect: "token-card", steps: [{ goto: route }, { wait }] });
 
-// The Allow page an OAuth authorization request opens, one state of the design's brief each, on the fixture clock.
+// The Allow page an OAuth authorization request opens, one state each, on the fixture clock.
 const allowState = (state) => {
   const route = state === "none" ? "#allow" : `#allow/state=${state}`;
   return { name: state === "none" ? "allow" : `allow-${state}`, route, expect: "allow-card", steps: [{ goto: route }, { wait: "allowCard" }] };
 };
 const ALLOW_STATES = ["none", "read", "read-some-write", "all-write", "all-write-override", "adding", "custom-expiry", "allowed", "denied", "invalid"];
 
-// Go's other screens the old client never had, which the design app draws as Go does.
+// Go's other screens the old client never had.
 const goScreen = (name, route, expect, steps, more = {}) => ({ name, route, expect, steps, ...more });
 
 const states = [
   goScreen("work-items-empty", "#work-items/empty", "work-items-empty", [{ click: "issuesButton" }, { wait: "workItemsEmpty" }], { scene: ["empty"] }),
   goScreen("work-items-github-error", "#work-items/github-error", "work-items-github-error", [{ goto: "#issues/github-error" }, { wait: "githubError" }]),
-  goScreen("work-items-unreadable-repo", "#work-items/unreadable-repo", "work-items-unreadable-repo", [
+  goScreen("work-items-unreadable-repo", "#work-items/unreadable-repo", "work-items-unreadable-repos", [
     { goto: "#issues/unreadable-repo" },
     { wait: "unreadableRepos" },
   ]),
@@ -225,6 +207,8 @@ const states = [
     { goto: "#work-item/w-6/agent=build/scroll=mid" },
     { wait: "workItemOutput" },
   ]),
+  // A work item whose repo no station has set yet: no GitHub link, and the source line says so.
+  goScreen("work-item-no-repo", "#work-item/w-17", "ticket-source", [{ goto: "#work-item/w-17" }, { wait: "ticketSource" }]),
   // Go's stream fails on a timer, which the paused clock runs only as the state settles, so the banner has no wait.
   goScreen("offline-banner", "#work-item/w-13/agent=build/offline", "offline-banner", [
     { goto: "#work-item/w-13/agent=build/offline" },
@@ -327,9 +311,9 @@ const states = [
   // ref-0039: a title too long for two lines is cut at the second with …; the full title is its tooltip.
   { name: "ticket-51-long-title-cut", route: "#work-item/B-4", expect: "page-ticket", steps: [{ goto: "#work-item/B-51" }] },
   // ref-0032: one Timeline row per agent, Review (1) and Review (2) around a Fix.
-  { name: "ticket-118-agents", scene: ["agents"], route: "#ticket/118", expect: "ticket-timeline", steps: [{ goto: "#work-item/118" }] },
+  { name: "ticket-118-agents", scene: ["agents"], route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   // ref-0032: the banner names the running agent, Review (2), not the station alone.
-  { name: "ticket-118-agents-banner", scene: ["agents"], route: "#ticket/118", expect: "status-card", steps: [{ goto: "#work-item/118" }] },
+  { name: "ticket-118-agents-banner", scene: ["agents"], route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   // ref-0032: an agent's own page, opening with the handoff from the agent before; Review twice, so each links the other.
   {
     name: "ticket-118-agent-review-2",
@@ -346,7 +330,7 @@ const states = [
     steps: [{ goto: "#work-item/118/agent/review/1" }],
   },
   // ref-0032: Build waiting on one spawn with two back. Reached through Work items (Running), so the breadcrumb starts at
-  // Work items as the design's route without back= does.
+  // Work items, as a route without back= does.
   spawnerState("ticket-12-spawns-back", "spawns-back"),
   {
     name: "ticket-118-back-building",
@@ -402,7 +386,7 @@ const states = [
     ],
   },
   { name: "inbox-empty", route: "#inbox/q=zzz", expect: "page-inbox", steps: [{ click: "inboxTile" }, { type: "zzz", into: "inboxSearch" }, { wait: "inboxEmpty" }] },
-  // A jump: the design opens it with no back=, and both pages start its path at Work items.
+  // A jump: it opens with no back=, so the path starts at Work items.
   { name: "ticket-57-from-inbox", route: "#work-item/57", expect: "page-ticket", steps: [{ click: "inboxTile" }, { click: "inboxRow", arg: "57" }] },
   issuesState("issues", "#issues", []),
   issuesState("issues-need", "#issues/state=need", [{ click: "issuesPill", arg: "need" }]),
@@ -443,9 +427,10 @@ const states = [
   activityState("activity-search", "#activity/q=invoices", [{ type: "invoices", into: "activitySearch" }, { gone: "activityRowWithout", arg: "invoices" }]),
   activityState("activity-empty", "#activity/q=zzz", [{ type: "zzz", into: "activitySearch" }, { wait: "activityEmpty" }]),
   metricsState("metrics", "#metrics", []),
-  frameState("frame-issues", issuesState("issues", "#issues", [])),
-  frameState("frame-overview", { route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] }),
-  frameState("frame-metrics", metricsState("metrics", "#metrics", [])),
+  // The frame: the sidebar, its account row and the top bar, around a page.
+  issuesState("frame-issues", "#issues", []),
+  { name: "frame-overview", route: "#overview", expect: "building", steps: [{ click: "overviewButton" }] },
+  metricsState("frame-metrics", "#metrics", []),
   metricsState("metrics-7d", "#metrics/period=7d", metricsPeriod("7d")),
   metricsState("metrics-30d", "#metrics/period=30d", metricsPeriod("30d")),
   metricsState("metrics-period-menu", "#metrics/period-menu", [{ click: "metricsPeriodButton" }]),
@@ -508,7 +493,7 @@ const states = [
     expect: "fe-properties",
     steps: [...editSteps, { click: "stationCard", arg: "review" }],
   },
-  // ref-0033's STARTS ON panel; the design's triage starts on label feature, the fixture's on factory:triage.
+  // ref-0033's STARTS ON panel; the fixture's triage starts on factory:triage.
   {
     name: "edit-triage",
     scene: ["overview"],
@@ -544,7 +529,7 @@ const states = [
     expect: "fe-connect-menu",
     steps: [...editSteps, { click: "stationCard", arg: "review" }, { click: "connectButton" }],
   },
-  // The design names its added station station_1 and ours is station-1; the card ids differ only in the selected route.
+  // The route names the added station station_1; its card id is station-1.
   {
     name: "edit-added",
     scene: ["overview"],
@@ -573,13 +558,12 @@ const states = [
     expect: "fe-pending",
     steps: [...editSteps, { click: "stationCard", arg: "review" }, { type: "4", into: "maxVisitsInput" }, { click: "openPullRequestButton" }],
   },
-  // The design shows a minimal-template floor as bugs; the fixture serves station files for minimal only.
   {
     name: "edit-minimal",
-    route: "#overview/factory=bugs/edit/station=review",
+    route: "#overview/factory=minimal/edit/station=review",
     expect: "fe-properties",
     steps: [...openFloor("minimal"), { click: "editFloor" }, { click: "stationCard", arg: "review" }],
   },
 ];
 
-export default states.map((state) => ({ ...state, exempt: [...EXEMPT, ...(state.exempt ?? [])] }));
+export default states;

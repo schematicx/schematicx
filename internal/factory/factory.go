@@ -23,6 +23,7 @@ type Factory struct {
 	Model       string
 	// SubissueDoneLabel marks a sub-issue whose work is merged; DefaultSubissueDoneLabel when the factory sets none.
 	SubissueDoneLabel string
+	SpawnLimits       SpawnLimits
 	PRSummary         string
 	Stations          []Station
 }

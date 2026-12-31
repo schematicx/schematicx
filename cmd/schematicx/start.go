@@ -64,6 +64,15 @@ func lockServer(home string) (unlock func(), err error) {
 	return lockFolder(filepath.Join(home, ".server.lock"), fmt.Sprintf("home %s is already served by another schematicx", home))
 }
 
+// openWithoutServer opens the home's database, migrating it only while holding the home's server lock, so a command
+// never changes the schema under a running schematicx; on a fully migrated database it takes no lock.
+func openWithoutServer(ctx context.Context, home string) (*sqlite.Store, error) {
+	return sqlite.OpenUnlessMigrating(ctx, filepath.Join(home, "schematicx.db"), func() (func(), error) {
+		return lockFolder(filepath.Join(home, ".server.lock"), fmt.Sprintf(
+			"a running schematicx holds home %s: stop it, or update it, before this command can update the database", home))
+	})
+}
+
 // lockFolder takes the exclusive lock of the file at path until unlock or the process ends, failing with busy when
 // another process holds it.
 func lockFolder(path, busy string) (unlock func(), err error) {

@@ -1,5 +1,55 @@
 package factory
 
+// SpawnLimit is one of a factory's spawn limits: 0 when the factory leaves it out, NoSpawnLimit for none, or else the
+// number, at least 1.
+type SpawnLimit int
+
+// NoSpawnLimit is a spawn limit set to none.
+const NoSpawnLimit SpawnLimit = -1
+
+// Reached reports whether n has reached the limit; never for NoSpawnLimit.
+func (l SpawnLimit) Reached(n int) bool {
+	return l != NoSpawnLimit && n >= int(l)
+}
+
+// SpawnLimits are how many spawns a factory's agents may make: Depth is how many levels of spawns go below the main
+// line, so a run at that depth spawns no further, Waiting how many of one agent's spawns may wait at once, and Total
+// how many one agent may make in all, review-station spawns not counted. The zero value leaves each to its default.
+type SpawnLimits struct {
+	Depth   SpawnLimit
+	Waiting SpawnLimit
+	Total   SpawnLimit
+}
+
+// The spawn limits of a factory that leaves them out.
+const (
+	DefaultSpawnDepth   SpawnLimit = 2
+	DefaultSpawnWaiting SpawnLimit = 4
+	DefaultSpawnTotal   SpawnLimit = 12
+)
+
+// SpawnDepth is how many levels of spawns go below this factory's main line.
+func (f Factory) SpawnDepth() SpawnLimit {
+	return f.SpawnLimits.Depth.or(DefaultSpawnDepth)
+}
+
+// SpawnWaiting is how many spawns one of this factory's agents may have waiting at once.
+func (f Factory) SpawnWaiting() SpawnLimit {
+	return f.SpawnLimits.Waiting.or(DefaultSpawnWaiting)
+}
+
+// SpawnTotal is how many spawns, review-station spawns not counted, one of this factory's agents may make in all.
+func (f Factory) SpawnTotal() SpawnLimit {
+	return f.SpawnLimits.Total.or(DefaultSpawnTotal)
+}
+
+func (l SpawnLimit) or(fallback SpawnLimit) SpawnLimit {
+	if l == 0 {
+		return fallback
+	}
+	return l
+}
+
 // SpawnedBy is the agent that spawned a run: its run, station and number.
 type SpawnedBy struct {
 	RunID   int64

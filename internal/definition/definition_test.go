@@ -59,7 +59,6 @@ starts_on:
   label: ready
   schedule: "@hourly"
   repos: [owner/repo]
-  manual: true
 tools:
   - Bash
   - create_issue: { max_open: 3, approval: none, into: feature }
@@ -74,7 +73,7 @@ max_visits: 3
 ---
 The prompt.
 `)
-	writeFile(t, dir, "factories/feature/stations/merge.md", "---\nnext: end\n---\nMerge it.\n")
+	writeFile(t, dir, "factories/feature/stations/merge.md", "---\nstarts_on: { manual: true }\ntools: [set_repo]\nnext: end\n---\nMerge it.\n")
 
 	// When reading it
 	got, err := definition.Read(dir)
@@ -93,9 +92,11 @@ The prompt.
 		PRSummary:         "Summarise the PR.\n",
 		Stations: []factory.Station{
 			{
-				Name:   "merge",
-				Next:   factory.Next{Station: "end"},
-				Prompt: "Merge it.\n",
+				Name:     "merge",
+				StartsOn: factory.StartsOn{Manual: true},
+				Tools:    []factory.Tool{{Name: "set_repo"}},
+				Next:     factory.Next{Station: "end"},
+				Prompt:   "Merge it.\n",
 			},
 			{
 				Name: "review",
@@ -103,7 +104,6 @@ The prompt.
 					Label:    "ready",
 					Schedule: "@hourly",
 					Repos:    []string{"owner/repo"},
-					Manual:   true,
 				},
 				Tools: []factory.Tool{
 					{Name: "Bash"},

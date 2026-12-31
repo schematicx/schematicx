@@ -60,3 +60,14 @@ func (q *Queries) RecordMigration(ctx context.Context, arg RecordMigrationParams
 	_, err := q.db.ExecContext(ctx, recordMigration, arg.Version, arg.AppliedAt)
 	return err
 }
+
+const schemaMigrationsExists = `-- name: SchemaMigrationsExists :one
+SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations' COLLATE NOCASE) AS found
+`
+
+func (q *Queries) SchemaMigrationsExists(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, schemaMigrationsExists)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}

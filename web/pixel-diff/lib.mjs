@@ -19,36 +19,13 @@ export function watchPageErrors(page) {
   };
 }
 
-// Against the current directory first, then the repo root; a missing file resolves against the current directory.
-export function resolveReference(reference, cwd, repoRoot) {
-  const here = path.resolve(cwd, reference);
-  if (existsSync(here)) return here;
-  const there = path.resolve(repoRoot, reference);
-  return existsSync(there) ? there : here;
-}
-
-const isUnder = (dir, file) => {
-  const relative = path.relative(dir, file);
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
-};
-
-// A design file is an .html file under <repoRoot>/design/ with a state set of the same base name in statesDir.
-// Returns the state set's path, or undefined when the file has none.
-export function findStateSet(reference, { repoRoot, statesDir }) {
-  const file = path.resolve(reference);
-  if (!isUnder(path.join(repoRoot, "design"), file) || !file.endsWith(".html")) return undefined;
-  const stateSetPath = path.join(statesDir, `${path.basename(file, ".html")}.mjs`);
-  return existsSync(stateSetPath) ? stateSetPath : undefined;
-}
-
-// The live page's address for a state: the fixture scenes it needs and its world, then the state's route.
-// The client routes by hash like the design, so both pages open at the same route.
+// The fixture page's address for a state: the fixture scenes it needs and its world, then the state's route.
 export function liveAddress(url, { scene, route = "", world }) {
   const query = [...(scene?.length ? [`scene=${scene.map(encodeURIComponent).join(",")}`] : []), ...(world ? [`world=${world}`] : [])];
   return (query.length ? `${url}?${query.join("&")}` : url) + route;
 }
 
-export const VIEWPORT = { width: 1440, height: 900 };
+const VIEWPORT = { width: 1440, height: 900 };
 // The moment a state's pages start at, unless the state sets its own `clock`.
 export const START = Date.parse("2026-11-02T14:00:00Z");
 // How long the page's clock runs after a state's steps, unless the state sets its own `settle`.
@@ -56,7 +33,7 @@ export const SETTLE = 800;
 
 const FREEZE = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 
-// The live client and the design app share the old theme module's key.
+// The client keeps its theme under the old theme module's key.
 const themeInitScript = (theme) => `try {
     localStorage.setItem("factoryAppearance", ${JSON.stringify(theme)});
   } catch {}`;
@@ -67,8 +44,8 @@ const rootRendered = (page) => page.locator("#root > *").first();
 // Opens a fixture page at a state's scene in the theme, on a paused clock at `start`, with animations frozen.
 // With `watchErrors`, a wait on the page fails at once with the page's own error. `gotoHash(hash)` reloads the page at
 // that hash, as the page reads its route only when it loads. With `showsAddress`, the page marks the address it has
-// built in `data-shown`, and `waitForShown()` waits until that is the current address; the design app follows the hash
-// without a rebuild and has no mark, so without it `waitForShown()` returns at once.
+// built in `data-shown`, and `waitForShown()` waits until that is the current address; without it `waitForShown()`
+// returns at once.
 export async function openStatePage(browser, url, { theme, scene, world, start = START, watchErrors = false, showsAddress = false }) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, timezoneId: "UTC", locale: "en-US", reducedMotion: "no-preference" });
   let page;
@@ -92,12 +69,15 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
     await context.close();
     throw error;
   }
+  const gotoAddress = async (href) => {
+    await page.goto("about:blank");
+    await page.goto(href);
+    await waitForRoot();
+  };
   const gotoHash = async (hash) => {
     const address = new URL(page.url());
     address.hash = hash;
-    await page.goto("about:blank");
-    await page.goto(address.href);
-    await waitForRoot();
+    await gotoAddress(address.href);
   };
   // The address is read on each poll, as the App can move it again while its new page mounts.
   const waitForShown = async () => {
@@ -110,13 +90,13 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
       throw new Error(`the fixture page never showed ${hash === "" ? "its address" : hash}: ${String(error?.message ?? error).split("\n")[0]}`, { cause: error });
     }
   };
-  return { context, page, gotoHash, waitForShown };
+  return { context, page, gotoAddress, gotoHash, waitForShown };
 }
 
 // The target a click, hover, type, wait or gone step acts on; a goto step has none.
 const stepTarget = (step) => (step.type !== undefined ? step.into : (step.click ?? step.hover ?? step.wait ?? step.gone));
 
-// A wait or gone step holds the shot until a type step's result is on screen, which can lag the typing under load.
+// A wait or gone step holds the next step until a type step's result is on screen, which can lag the typing under load.
 export const STEP_WAIT_MS = 10_000;
 
 // Runs a state's steps on one page. `resolve(name, arg)` gives a step's locator and `goto(hash)` reopens the page there.
@@ -138,33 +118,6 @@ export async function playSteps(steps, resolve, goto, waitForShown) {
       await waitForShown();
     }
   }
-}
-
-// Before the screenshot the pointer rests in a corner so no hover tint shows, unless the last step hovers on purpose.
-export async function restPointer(page, steps, viewport) {
-  if (steps.at(-1)?.hover !== undefined) return;
-  await page.mouse.move(viewport.width - 1, viewport.height - 1);
-}
-
-// The smallest box holding every given box; null entries are skipped and null comes back when none is left.
-export function unionBox(boxes) {
-  const present = boxes.filter(Boolean);
-  if (present.length === 0) return null;
-  const x = Math.min(...present.map((b) => b.x));
-  const y = Math.min(...present.map((b) => b.y));
-  const right = Math.max(...present.map((b) => b.x + b.width));
-  const bottom = Math.max(...present.map((b) => b.y + b.height));
-  return { x, y, width: right - x, height: bottom - y };
-}
-
-// The part of the region both pages share; null unless the target is on both.
-export function intersectBox(boxes) {
-  if (boxes.length === 0 || boxes.some((b) => !b)) return null;
-  const x = Math.max(...boxes.map((b) => b.x));
-  const y = Math.max(...boxes.map((b) => b.y));
-  const right = Math.min(...boxes.map((b) => b.x + b.width));
-  const bottom = Math.min(...boxes.map((b) => b.y + b.height));
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 }
 
 function invalid(file, message) {
@@ -207,9 +160,6 @@ export async function loadStateSet(stateSetPath, { baseTargets = [] } = {}) {
       if (problem) throw invalid(stateSetPath, `${at} step ${stepIndex} ${problem}`);
     });
     if (state.scene !== undefined && !Array.isArray(state.scene)) throw invalid(stateSetPath, `${at} has a scene that is not an array`);
-    if (state.exempt !== undefined && !(Array.isArray(state.exempt) && state.exempt.every((name) => typeof name === "string"))) {
-      throw invalid(stateSetPath, `${at} has an exempt that is not an array of strings`);
-    }
     if (state.settle !== undefined && typeof state.settle !== "number") throw invalid(stateSetPath, `${at} has a settle that is not a number`);
     if (state.clock !== undefined && !isUtcTime(state.clock)) {
       throw invalid(stateSetPath, `${at} has a clock that is not a UTC time such as "2026-11-23T14:40:00Z"`);
@@ -221,58 +171,11 @@ export async function loadStateSet(stateSetPath, { baseTargets = [] } = {}) {
 const UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const isUtcTime = (value) => typeof value === "string" && UTC_TIME.test(value) && Number.isFinite(Date.parse(value));
 
-// The moment both pages' clocks start at for a state: its own `clock`, else `start`.
+// The moment the page's clock starts at for a state: its own `clock`, else `start`.
 export const stateStart = (state, start) => (state.clock === undefined ? start : Date.parse(state.clock));
-
-// CI has measured up to ×1.39 what the build agents' machine did (on x86_64); 1.5 covers that with room.
-const CI_MISMATCH_FACTOR = 1.5;
-
-// The limits off CI: each CI limit divided by CI_MISMATCH_FACTOR, so a state CI would reject is rejected here too.
-export function localLimits(maxMismatch, perState = {}) {
-  const lower = (limit) => limit / CI_MISMATCH_FACTOR;
-  return {
-    maxMismatch: lower(maxMismatch),
-    perState: Object.fromEntries(Object.entries(perState).map(([state, limit]) => [state, lower(limit)])),
-  };
-}
-
-// Without a limit nothing fails; with one, a state fails above it (strictly), or above its own limit in perState, or on
-// a canvas-size error.
-export function exitDecision(results, maxMismatch, perState = {}) {
-  if (maxMismatch === undefined) return { code: 0, failures: [] };
-  const failures = results
-    .filter((r) => r.error !== undefined || r.mismatch > (perState[r.state] ?? maxMismatch))
-    .map((r) => `FAIL ${r.theme} ${r.state} ${r.error ?? `${+r.mismatch.toFixed(3)}%`}${r.reference === undefined ? "" : ` against ${r.reference}`}`);
-  return { code: failures.length > 0 ? 1 : 0, failures };
-}
 
 export async function choosePort(value, pickFree) {
   return value === undefined ? await pickFree() : Number(value);
-}
-
-// parseArgs rejects a value that starts with a dash, so "--max-mismatch -1" becomes "--max-mismatch=-1".
-// A missing value becomes an empty one, which parseMaxMismatch then rejects.
-export function joinMaxMismatchValue(argv) {
-  const joined = [];
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] !== "--max-mismatch") {
-      joined.push(argv[i]);
-      continue;
-    }
-    const next = argv[i + 1];
-    const hasValue = next !== undefined && !next.startsWith("--");
-    joined.push(`--max-mismatch=${hasValue ? next : ""}`);
-    if (hasValue) i++;
-  }
-  return joined;
-}
-
-// Returns the limit as a number (undefined when the flag is absent) or throws a one-sentence Error.
-export function parseMaxMismatch(raw) {
-  if (raw === undefined) return undefined;
-  const value = raw.trim() === "" ? Number.NaN : Number(raw);
-  if (!(Number.isFinite(value) && value >= 0)) throw new Error("--max-mismatch must be a percent of zero or more, such as 1.");
-  return value;
 }
 
 // Only the hash and dependency names of deps/_metadata.json, so a harmless rewrite keeps the same fingerprint.

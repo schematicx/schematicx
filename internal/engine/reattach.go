@@ -193,18 +193,16 @@ func (r *Engine) reattachedTurns(ctx, runCtx context.Context, runID int64, ra *r
 		return reason, finish, err
 	}
 	if reason != RunnerLostReason {
-		r.releaseFolders(ctx, runID, ra.w, ra.station, ra.spawnRunID, ra.box, ra.log)
+		r.releaseFolders(ctx, runID, ra.w, ra.station, ra.spawnRunID, ra.box, ra.w.Repo != "", ra.log)
 		return reason, finish, err
 	}
 	r.agentEnded(runID)
 	ref := ra.w.Ref()
 	r.forgetRefHolder(ref, ra.job.holder)
-	remove := factory.Cleanup{
-		Kind: factory.CleanupRemove, WorkItem: ref, Repo: ra.w.Repo, RunID: runID, SpawnRunID: ra.spawnRunID,
-		ClaimBranch: ra.spawnRunID == 0,
-	}
-	if cleanupErr := r.cleanUpNow(ctx, storeCtx, remove); cleanupErr != nil {
-		ra.log.Error("store the removal of the run's worktree", "err", cleanupErr)
+	for _, c := range lostRunCleanups(ref, ra.w.Repo, runID, ra.spawnRunID) {
+		if cleanupErr := r.cleanUpNow(ctx, storeCtx, c); cleanupErr != nil {
+			ra.log.Error("store the removal of the run's folders", "kind", c.Kind, "err", cleanupErr)
+		}
 	}
 	return reason, finish, err
 }

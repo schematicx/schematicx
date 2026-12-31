@@ -216,6 +216,22 @@ test("Given a run's issue entry When shown Then its label names the issue, the l
   });
 });
 
+test("Given a run's opening entry of a work item without a GitHub issue or label When shown Then its label names neither", () => {
+  // Given
+  const wire: WorkItemDetailResponse = {
+    ...DETAIL,
+    issue: 0,
+    repo: "",
+    run: { ...DETAIL.run, entries: [{ kind: "issue", title: WIRE.title, body: "Snap.", label: "", at: "2026-12-03T13:20:00Z" }] },
+  };
+
+  // When
+  const detail = toWorkItemDetail(wire, "UTC");
+
+  // Then
+  expect(detail.chat[0]).toMatchObject({ kind: "issue", label: "Started · 13:20" });
+});
+
 test("Given a running item When a new message arrives Then it goes after the last entry and before Thinking", () => {
   // Given
   const item = toWorkItemDetail(DETAIL, "UTC");

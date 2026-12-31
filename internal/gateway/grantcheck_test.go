@@ -12,9 +12,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/github"
 )
 
 const (
@@ -55,6 +58,9 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sub_issues"):
 			_, _ = io.WriteString(w, `[{"number":`+strconv.Itoa(listedSub)+`,"id":`+strconv.Itoa(listedSubID)+`}]`)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/"+strconv.Itoa(grantedPR)+"/comments"):
+			_, _ = io.WriteString(w, `[{"id":9,"user":{"login":"octo"},"body":"Rename it",`+
+				`"html_url":"https://github.com/acme/widgets/pull/5#issuecomment-9","created_at":"2026-12-01T11:00:00Z"}]`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues"):
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"number":`+strconv.Itoa(createdSub)+`,"id":`+strconv.Itoa(createdSubID)+`}`)
@@ -423,4 +429,90 @@ func TestGateway_LetsARunCreateASubIssueBlockedByAListedOne(t *testing.T) {
 		t.Errorf("AddBlockedBy = %v, AddSubIssue = %v with %d requests to GitHub, want nil, nil and 2", blockErr,
 			addErr, g.calls.Load())
 	}
+}
+
+func TestGateway_LetsARunWithReadPRReadTheFailedChecks(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted the read_pr tool
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "read_pr")
+
+	// When the run reads the failed checks of abc
+	_, err := run.FailedChecks(t.Context(), widgets, "abc")
+	// Then the gateway carries it out with GitHub
+	if err != nil {
+		t.Fatalf("FailedChecks: %v", err)
+	}
+	if n := g.calls.Load(); n == 0 {
+		t.Error("the stand-in GitHub got no request, want the failed checks read")
+	}
+}
+
+func TestGateway_RefusesTheFailedChecksToARunWithoutReadPR(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted PR #5 with the comment tool alone
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "comment_pr")
+
+	// When the run reads the failed checks of abc
+	_, err := run.FailedChecks(t.Context(), widgets, "abc")
+
+	// Then the gateway refuses it, naming read_pr, and GitHub got nothing
+	g.wantRefused(t, err, "read_pr")
+}
+
+func TestGateway_RefusesAGitHubCallOnARepoOfARunWithNoRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of a work item with no repo, granted to read widgets, with the comment tool
+	g := grantedGateway(t, io.Discard)
+	if _, err := g.engine.GrantRun(t.Context(), factory.RunGrant{
+		RunID: grantedRun, ReadRepos: []string{widgets}, Tools: []string{"comment_pr"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the run comments on a PR of widgets
+	err := g.engine.ForRun(grantedRun).CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway refuses it, saying the work item has no repo yet, and GitHub got nothing
+	g.wantRefused(t, err, "no repo yet")
+}
+
+func TestGateway_LetsARunWithReadPRReadTheConversationComments(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted the read_pr tool
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "read_pr")
+
+	// When the run reads the conversation comments of its PR
+	comments, err := run.PullRequestComments(t.Context(), widgets, grantedPR)
+	// Then the gateway answers GitHub's comment
+	if err != nil {
+		t.Fatalf("PullRequestComments: %v", err)
+	}
+	want := []github.IssueComment{{
+		ID: 9, Author: "octo", Body: "Rename it", URL: "https://github.com/acme/widgets/pull/5#issuecomment-9",
+		CreatedAt: "2026-12-01T11:00:00Z",
+	}}
+	if diff := cmp.Diff(want, comments); diff != "" {
+		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+func TestGateway_RefusesTheConversationCommentsToARunWithoutReadPR(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted PR #5 with the comment tool alone
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "comment_pr")
+
+	// When the run reads the conversation comments of its PR
+	_, err := run.PullRequestComments(t.Context(), widgets, grantedPR)
+
+	// Then the gateway refuses it, naming read_pr, and GitHub got nothing
+	g.wantRefused(t, err, "read_pr")
 }

@@ -111,6 +111,11 @@ func (w *Work) ClonePath(repo string) (string, bool) {
 	return w.folders().ClonePath(repo)
 }
 
+// ReadPath is run runID's read folder, as Folders.ReadPath says.
+func (w *Work) ReadPath(runID int64) string {
+	return w.folders().ReadPath(runID)
+}
+
 // WorktreePath is the folder of the work item ref's own worktree.
 func (w *Work) WorktreePath(ref string) string {
 	return w.folders().Path(ref, 0)

@@ -71,6 +71,21 @@ func (c *Client) Checks(ctx context.Context, repo, sha string) ([]github.Check, 
 	return checks, nil
 }
 
+// FailedChecks returns the failed check runs and then the failed commit statuses of commit sha in repo (owner/repo),
+// each with why it failed; GitHub's 403 on the list of runs is a *github.PermissionError naming Checks: read.
+func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (github.FailedCheckList, error) {
+	var failures github.FailedCheckList
+	err := c.call(ctx, http.MethodGet, repo, "/commits/"+url.PathEscape(sha)+"/failed-checks", nil, &failures)
+	if err != nil {
+		var status *github.StatusError
+		if !errors.As(err, &status) || !strings.HasSuffix(status.Path, "/status") {
+			err = github.NeedsPermission(err, github.PermissionChecks)
+		}
+		return github.FailedCheckList{}, fmt.Errorf("read failed checks of %s in %s: %w", sha, repo, err)
+	}
+	return failures, nil
+}
+
 // DefaultBranch returns the name of repo's (owner/repo) default branch.
 func (c *Client) DefaultBranch(ctx context.Context, repo string) (string, error) {
 	var wire defaultBranchWire
@@ -145,6 +160,16 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]github
 		return nil, fmt.Errorf("read reviews of PR #%d in %s: %w", number, repo, err)
 	}
 	return reviews, nil
+}
+
+// PullRequestComments returns every comment in the conversation of pull request number in repo (owner/repo), oldest
+// first.
+func (c *Client) PullRequestComments(ctx context.Context, repo string, number int) ([]github.IssueComment, error) {
+	var comments []github.IssueComment
+	if err := c.call(ctx, http.MethodGet, repo, pullPath(number, "/conversation"), nil, &comments); err != nil {
+		return nil, fmt.Errorf("read conversation comments of PR #%d in %s: %w", number, repo, err)
+	}
+	return comments, nil
 }
 
 // PullRequestFiles returns every file pull request number in repo (owner/repo) changes.
@@ -369,7 +394,7 @@ func (c *Client) RenewRun(ctx context.Context, grant factory.RunGrant) (string, 
 
 func (c *Client) putGrant(ctx context.Context, grant factory.RunGrant, renew bool) (string, error) {
 	body := runGrantWire{
-		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
+		Repo: grant.Repo, ReadRepos: grant.ReadRepos, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
 		Identity: grant.Identity, Until: grant.Until, Renew: renew,
 	}
 	order := gatewayjobs.GrantOf(grant.RunID)

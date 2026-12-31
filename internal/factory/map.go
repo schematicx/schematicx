@@ -86,3 +86,38 @@ func (f Factory) onlySpawned(station Station) bool {
 func (s StartsOn) IsZero() bool {
 	return s.Label == "" && s.Schedule == "" && len(s.Repos) == 0 && !s.Manual
 }
+
+// repoTools are the tools that write in a working copy or work on a pull request.
+var repoTools = []string{
+	"Edit", "Write", "Bash",
+	"open_pr", "push_branch", "read_pr", "review_pr", "comment_pr", "answer_thread", "merge_pr", "merge_subissue",
+}
+
+// NeedsRepo reports whether a work item needs a repo at the station: it lists a tool that writes in a working copy or
+// works on a pull request, it waits for something on a pull request, or every exit requires something of one.
+func (s Station) NeedsRepo() bool {
+	return slices.ContainsFunc(repoTools, s.Lists) || WaitingOn(s.WaitsFor) == "github" || s.exitsNeedPR()
+}
+
+// exitsNeedPR reports whether every exit of the station requires review threads, checks or approvals, which are only
+// read on a pull request. A station with no exit leaves to none, so it needs none.
+func (s Station) exitsNeedPR() bool {
+	outcomes := slices.Collect(maps.Keys(s.Next.Outcomes))
+	if s.Next.Station != "" {
+		outcomes = append(outcomes, "")
+	}
+	if len(outcomes) == 0 {
+		return false
+	}
+	for _, outcome := range outcomes {
+		if !s.Next.ExitRequires(outcome).needsPR() {
+			return false
+		}
+	}
+	return true
+}
+
+// needsPR reports whether the conditions can only hold on a pull request: an approval is a review of one.
+func (r *Requires) needsPR() bool {
+	return r != nil && (r.ThreadsAnswered || r.ChecksPassed || len(r.Approved) > 0)
+}

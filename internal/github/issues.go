@@ -166,6 +166,8 @@ type StatusError struct {
 	Status   string
 	Detail   string
 	Messages string
+	// Redirected says the answer came from another host than the request was sent to, after a redirect.
+	Redirected bool
 }
 
 func orGET(method string) string {
@@ -445,6 +447,9 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
+	if ctx.Value(offHostKey{}) != nil {
+		httpClient = withoutTokenOnRedirect(httpClient)
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		notSent = !connected.Load()
@@ -463,6 +468,7 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 		status := &StatusError{
 			Method: method, Path: req.URL.Path, Code: resp.StatusCode, Status: withoutToken(resp.Status, token),
 			Detail: detail, Messages: refusalMessages(body, token),
+			Redirected: resp.Request != nil && resp.Request.URL.Host != req.URL.Host,
 		}
 		if isRateLimited(resp) {
 			return "", token, &RateLimitError{Wait: rateLimitWait(resp.Header), Status: status}
@@ -470,6 +476,12 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 		return "", token, status
 	}
 	if read == nil || resp.StatusCode == http.StatusNoContent {
+		return withoutToken(resp.Header.Get("Link"), token), token, nil
+	}
+	if scan, ok := ctx.Value(logScanKey{}).(*logScan); ok {
+		if err := scan.read(resp.Body, func(line string) string { return withoutToken(line, token) }); err != nil {
+			return "", token, &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
+		}
 		return withoutToken(resp.Header.Get("Link"), token), token, nil
 	}
 	answer, err := io.ReadAll(resp.Body)
@@ -517,7 +529,9 @@ func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) 
 	if known {
 		return token, source, nil
 	}
-	if _, err := c.Login(ctx); err != nil {
+	// The login read is a request of its own, so it must not take on the log read's scan or redirect rules.
+	loginCtx := context.WithValue(context.WithValue(ctx, logScanKey{}, nil), offHostKey{}, nil)
+	if _, err := c.Login(loginCtx); err != nil {
 		var changed *AccountChangedError
 		if errors.As(err, &changed) {
 			return token, source, changed
@@ -645,7 +659,9 @@ func tokenFree(err error, method, path, token string) error {
 	case errors.As(err, &limited) && limited.Status != nil:
 		return &RateLimitError{Wait: limited.Wait, Status: freeStatus(limited.Status.Code)}
 	case errors.As(err, &status):
-		return freeStatus(status.Code)
+		free := freeStatus(status.Code)
+		free.Redirected = status.Redirected
+		return free
 	case errors.As(err, &unauthorized):
 		return &UnauthorizedError{Source: unauthorized.Source, Detail: cause.Error()}
 	}

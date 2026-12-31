@@ -2,6 +2,7 @@ import type { AgentView, StationInfo, StationView, SubIssueLink, WorkItem } from
 import type { AgentWire, FactoryWire, RunEntryWire, WorkItemDetailResponse } from "../types";
 import { stationTitle } from "./agents";
 import { issueLinks, pullRequestLinks, stationsOf, statusOf, workItemStatus } from "./issueItems";
+import { issueUrl } from "./text";
 
 /** A work item as the old work item page draws it, with its factory's stations. */
 export interface PageWorkItem {
@@ -61,7 +62,8 @@ function subIssuesOf(repo: string, entries: RunEntryWire[]): SubIssueLink[] {
   const byNumber = new Map<number, SubIssueLink | null>();
   for (const entry of entries) {
     if (entry.kind !== "subissue") continue;
-    const url = `https://github.com/${repo}/issues/${entry.number}`;
+    // An empty url is no link: the page opens a sub-issue only through safeIssueUrl.
+    const url = issueUrl({ repo, number: entry.number }) ?? "";
     const link = { number: entry.number, title: entry.title, url, done: SUBISSUE_DONE.has(entry.action) };
     byNumber.set(entry.number, entry.action === "unlinked" ? null : link);
   }
