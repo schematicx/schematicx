@@ -86,3 +86,15 @@ func (f Factory) onlySpawned(station Station) bool {
 func (s StartsOn) IsZero() bool {
 	return s.Label == "" && s.Schedule == "" && len(s.Repos) == 0 && !s.Manual
 }
+
+// repoTools are the tools that write in a working copy or work on a pull request.
+var repoTools = []string{
+	"Edit", "Write", "Bash",
+	"open_pr", "push_branch", "read_pr", "review_pr", "comment_pr", "answer_thread", "merge_pr",
+}
+
+// NeedsRepo reports whether a work item needs a repo at the station: it lists a tool that writes in a working copy or
+// works on a pull request, or it waits for something on a pull request.
+func (s Station) NeedsRepo() bool {
+	return slices.ContainsFunc(repoTools, s.Lists) || WaitingOn(s.WaitsFor) == "github"
+}

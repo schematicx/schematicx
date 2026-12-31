@@ -62,6 +62,7 @@ starts_on:
   manual: true
 tools:
   - Bash
+  - set_repo
   - create_issue: { max_open: 3, approval: none, into: feature }
 next: { pass: merge, changes: review }
 waits_for: pr_merged
@@ -107,6 +108,7 @@ The prompt.
 				},
 				Tools: []factory.Tool{
 					{Name: "Bash"},
+					{Name: "set_repo"},
 					{Name: "create_issue", Settings: factory.ToolSettings{MaxOpen: 3, Approval: "none", Into: "feature"}},
 				},
 				Next:      factory.Next{Outcomes: map[string]string{"pass": "merge", "changes": "review"}},

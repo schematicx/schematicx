@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -372,6 +373,67 @@ func (r *reader) checkFactory(rel string, f factory.Factory) {
 	}
 	r.checkMergeRequires(rel, f)
 	r.checkSkipCircles(rel, f)
+	r.checkRepoBeforeBuild(rel, f)
+}
+
+// checkRepoBeforeBuild refuses a factory where a work item started by hand, which has no repo yet, can reach a station
+// that needs one before any station listing set_repo. A label or schedule start always carries a repo, and checkWaits
+// refuses any start at a wait station.
+func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
+	stations := map[string]factory.Station{}
+	for _, station := range f.Stations {
+		stations[station.Name] = station
+	}
+	for _, start := range f.Stations {
+		if !start.StartsOn.Manual || start.IsWaitStation() {
+			continue
+		}
+		from := map[string]string{start.Name: ""}
+		queue := []string{start.Name}
+		for len(queue) > 0 {
+			station, ok := stations[queue[0]]
+			queue = queue[1:]
+			if !ok || station.Lists("set_repo") {
+				continue
+			}
+			if station.NeedsRepo() {
+				r.add(rel+"/stations/"+start.Name+".md", "starts_on.manual", fmt.Sprintf(
+					"a work item started by hand has no repo, and reaches %s, which needs one, by %s before any station "+
+						"listing set_repo: list set_repo on a station before it", station.Name, pathTo(from, station.Name)))
+				continue
+			}
+			for _, target := range movesFrom(station) {
+				if _, seen := from[target]; !seen {
+					from[target] = station.Name
+					queue = append(queue, target)
+				}
+			}
+		}
+	}
+}
+
+// movesFrom are the stations a work item can move to from station: its exits, in outcome order, then its skip's target.
+func movesFrom(station factory.Station) []string {
+	var targets []string
+	if station.Next.Station != "" {
+		targets = append(targets, station.Next.Station)
+	}
+	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
+		targets = append(targets, station.Next.Outcomes[outcome])
+	}
+	if station.Skip != nil && station.Skip.To != "" {
+		targets = append(targets, station.Skip.To)
+	}
+	return targets
+}
+
+// pathTo is the way to station through from, which maps each station to the one before it, "" for the start.
+func pathTo(from map[string]string, station string) string {
+	path := []string{station}
+	for at := from[station]; at != ""; at = from[at] {
+		path = append([]string{at}, path...)
+	}
+	return strings.Join(path, " → ")
 }
 
 // checkSkip refuses a skip the engine cannot follow: one without conditions or without a station to lead to.
