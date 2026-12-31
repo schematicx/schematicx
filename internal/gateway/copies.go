@@ -121,8 +121,9 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	return g, nil
 }
 
-// DropRunRefs removes from every copy what runs handed in before g was made, but for the runs whose grant g kept: an
-// engine that went on while the gateway started again may still ask for the push of a commit such a run handed in.
+// DropRunRefs removes from every copy what runs handed in before g was made, but for the runs whose grant g kept and
+// whose time limit has not passed: an engine that went on while the gateway started again may still ask for the push of
+// a commit such a run handed in.
 func (g *Copies) DropRunRefs(ctx context.Context) error {
 	copies, err := filepath.Glob(filepath.Join(g.dir, "*", "*.git"))
 	if err != nil {

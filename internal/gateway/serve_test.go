@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
@@ -431,6 +432,35 @@ func TestDropRunRefs_RemovesTheRefsOfARunThatEnded(t *testing.T) {
 	}
 }
 
+func TestDropRunRefs_RemovesTheRefsOfARunWhoseTimeLimitPassedWhileTheGatewayWasAway(t *testing.T) {
+	t.Parallel()
+
+	// Given a copy with a commit run 1 handed in under a grant with an hour left, whose end never came
+	gh, work := newGitHub(t)
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	handIn(t, g, work, url, 1, commit(t, work, "work"))
+	limit := time.Now().Add(time.Hour)
+	grant := factory.RunGrant{
+		RunID: 1, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}, Until: limit,
+	}
+	if err := g.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the gateway starts again on the same copies at the time limit and drops the run refs
+	again := newGateway(t, gateway.CopiesConfig{
+		Dir: copies, URL: func(string) string { return gh.path(repo) }, Now: func() time.Time { return limit },
+	})
+	if err := again.DropRunRefs(t.Context()); err != nil {
+		t.Fatalf("DropRunRefs() = %v", err)
+	}
+
+	// Then the copy has no run refs
+	if refs := gitIn(t, copyOf(copies), "for-each-ref", "refs/runs/"); refs != "" {
+		t.Errorf("run refs = %q, want none", refs)
+	}
+}
+
 func TestHandler_RefusesAHandInOfARunWithNoRepo(t *testing.T) {
 	t.Parallel()
 
@@ -457,18 +487,24 @@ func TestHandler_RefusesAHandInOfARunWithNoRepo(t *testing.T) {
 func TestDropRunRefs_KeepsTheCommitARunningRunHandedInForItsPushAfterARestart(t *testing.T) {
 	t.Parallel()
 
-	// Given a commit run 1 handed in, and a gateway started again on the same copies that dropped the run refs
+	// Given a commit run 1 handed in under a grant with an hour left, and a gateway started again on the same copies that
+	// dropped the run refs
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	sha := commit(t, work, "work")
 	handIn(t, g, work, url, 1, sha)
+	grant := factory.RunGrant{
+		RunID: 1, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}, Until: time.Now().Add(time.Hour),
+	}
+	if err := g.GrantRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
 	again := newGateway(t, gateway.CopiesConfig{Dir: copies, URL: func(string) string { return gh.path(repo) }})
 	if err := again.DropRunRefs(t.Context()); err != nil {
 		t.Fatalf("DropRunRefs() = %v", err)
 	}
 
 	// When the engine, which went on meanwhile, renews the run's grant and asks for the push
-	grant := factory.RunGrant{RunID: 1, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}}
 	if err := again.RenewRun(t.Context(), grant); err != nil {
 		t.Fatal(err)
 	}

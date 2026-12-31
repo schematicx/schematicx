@@ -303,6 +303,11 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			s.recordMergedReviews(ctx, number)
 			return merged(number), nil
 		}
+		// The gateway's refusal holds then too: GitHub was never asked.
+		if mergeNotAllowed(err) {
+			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: %s", number,
+				commandoutput.FirstLine(err.Error(), err))), nil
+		}
 		if spent(ctx) {
 			return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: merge_pr ran out of its %s while "+
 				"GitHub was asked to merge it. Call merge_pr again, which reads the merge state first", number,
@@ -317,10 +322,6 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 		}
 		if outcomeUnknown(err) {
 			return s.mergeUnanswered(ctx, number, "GitHub's answer to the merge was lost")
-		}
-		if mergeNotAllowed(err) {
-			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: %s", number,
-				commandoutput.FirstLine(err.Error(), err))), nil
 		}
 		if err != nil {
 			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: merge_pr could not reach GitHub: %s",

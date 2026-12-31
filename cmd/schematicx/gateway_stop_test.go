@@ -186,18 +186,19 @@ func TestEngineStart_AnswersItsAppNotTakenAtOnceWhileNoGatewayAnnouncedItself(t 
 }
 
 func TestEngineStart_StopsWhileTheEndOfARunsGrantWaitsForAGatewayThatIsAway(t *testing.T) {
-	// Given an engine whose runner ran M-1's agent, a gateway and a runner that then went away, and the end of the run's
-	// grant, sent once its job's lease ran out, that the next gateway took and never answers
+	// Given an engine in a process of its own whose runner ran M-1's agent, a gateway and a runner that then went away,
+	// and the end of the run's grant, sent once its job's lease ran out, that the next gateway took and never answers
 	_, clone, _, opts := runHome(t)
 	started := filepath.Join(t.TempDir(), "started")
 	fakeClaudeOnPath(t, fakeclaude.Header(t)+"[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'\nexec sleep 300")
-	t.Setenv(runnerKeyEnv, "the-runners-key")
-	opts.engineOnly, opts.jobLease, opts.gatewayWait = true, 2*time.Second, 100*time.Millisecond
-	engine, stopEngine := startWithOptions(t, opts)
+	child := childEngine{
+		Home: opts.home, Listen: freeAddress(t), JobLease: 2 * time.Second, GatewayWait: 100 * time.Millisecond,
+	}
 	gw, stopGateway := startGatewayWith(t, gatewayOptions{
-		dir: gatewayFolder(t, engine, ""), gitHubURL: opts.github.GitHubURL,
+		dir: gatewayFolder(t, "http://"+child.Listen, ""), gitHubURL: opts.github.GitHubURL,
 		gitHubGitURL: func(repo config.Repo) string { return homeOrigins(t, opts.home)[strings.ToLower(repo.GitHub)] },
 	}, slog.New(slog.DiscardHandler))
+	engine, stopEngine := startChildEngine(t, child)
 	waitForApp(t, engine)
 	dir := t.TempDir()
 	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), dir)
@@ -217,16 +218,10 @@ func TestEngineStart_StopsWhileTheEndOfARunsGrantWaitsForAGatewayThatIsAway(t *t
 	}
 
 	// When the engine is stopped
-	stopped := make(chan startResult, 1)
-	go func() { stopped <- stopEngine() }()
+	code := stopEngine()
 
 	// Then it exits 0 by itself
-	select {
-	case result := <-stopped:
-		if result.code != 0 {
-			t.Errorf("engine start = %d, stderr %q; want 0", result.code, result.stderr)
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("the engine still runs 20s after its stop")
+	if code != 0 {
+		t.Errorf("engine start = %d, want 0", code)
 	}
 }

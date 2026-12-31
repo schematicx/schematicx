@@ -399,7 +399,8 @@ A push (`push_branch`, `open_pr`) goes in two steps:
    GitHub not reachable (the answer says it can be tried again), or no access to the repo (the answer names it), also
    when the GitHub key cannot be read. After a push, the gateway removes the run's ref of the commit, and the runner's
    clone records `origin/<branch>` at the commit. A ref whose push failed stays, so the push can be tried again, also
-   after the gateway starts again: its start removes only the refs of runs whose grant it did not keep.
+   after the gateway starts again: its start removes only the refs of runs whose grant it did not keep or whose
+   time limit has passed.
 
 `internal/engine` runs no git at all: it reaches the runs' folders and the git work between turns only as actions
 ([Actions](runner.md#actions)), and the agents' turns only as jobs ([Jobs and reports](runner.md#jobs-and-reports)); the

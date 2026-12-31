@@ -35,6 +35,9 @@ type childEngine struct {
 	Listen string `json:"listen"`
 	// Log writes the engine's log on stderr instead of discarding it.
 	Log bool `json:"log,omitempty"`
+	// JobLease and GatewayWait are the startOptions of the same names.
+	JobLease    time.Duration `json:"jobLease,omitempty"`
+	GatewayWait time.Duration `json:"gatewayWait,omitempty"`
 }
 
 // runChildEngine serves the childEngine in childEngineEnv until the process gets SIGTERM, as `schematicx engine start`
@@ -49,7 +52,9 @@ func runChildEngine() {
 		fmt.Fprintln(os.Stderr, "child engine:", err)
 		os.Exit(1)
 	}
-	opts := startOptions{home: c.Home, pollInterval: 10 * time.Millisecond, engineOnly: true}
+	opts := startOptions{
+		home: c.Home, pollInterval: 10 * time.Millisecond, engineOnly: true, jobLease: c.JobLease, gatewayWait: c.GatewayWait,
+	}
 	logOut := io.Discard
 	if c.Log {
 		logOut = os.Stderr
@@ -65,8 +70,9 @@ func runChildEngine() {
 }
 
 // startChildEngine runs c in a process of its own and returns its base URL once it has recovered, and a stop of the
-// process with SIGTERM, as an update stops it, that waits for its end.
-func startChildEngine(t *testing.T, c childEngine) (string, func()) {
+// process with SIGTERM, as an update stops it, that waits for its end and returns its exit code, -1 when it had to be
+// killed.
+func startChildEngine(t *testing.T, c childEngine) (string, func() int) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -103,7 +109,7 @@ func startChildEngine(t *testing.T, c childEngine) (string, func()) {
 		<-waited
 	}
 	t.Cleanup(kill)
-	terminate := func() {
+	terminate := func() int {
 		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 			t.Errorf("send SIGTERM to the child engine: %v", err)
 		}
@@ -113,6 +119,7 @@ func startChildEngine(t *testing.T, c childEngine) (string, func()) {
 			kill()
 			t.Errorf("the child engine did not stop within 30s of SIGTERM; stderr %q", stderr.String())
 		}
+		return cmd.ProcessState.ExitCode()
 	}
 	select {
 	case base := <-addr:
