@@ -46,6 +46,7 @@ type Store interface {
 	SetLastTick(ctx context.Context, factory, station, repo string, at time.Time) error
 	// HasOpenScheduled reports whether the latest work item station scheduled on repo in factory has not ended.
 	HasOpenScheduled(ctx context.Context, factory, station, repo string) (bool, error)
+	TicketWrites
 }
 
 // Poller admits labelled tickets as work items.
@@ -62,6 +63,9 @@ type Poller struct {
 	// RepoOf, when set, makes Repos the tracker's scopes, such as Jira projects: a ticket listed for scope s becomes a
 	// work item of the repo RepoOf[s], and no schedule ticks, since schedules name repos. Nil keeps Repos as repos.
 	RepoOf map[string]string
+	// WritesOf names the tracker, such as jira, whose tickets' pending writes each pass tries again through Tracker
+	// before it admits any; "" tries none.
+	WritesOf string
 	// Interval is the time between polls; zero means DefaultPollInterval.
 	Interval time.Duration
 	Logger   *slog.Logger
@@ -237,9 +241,9 @@ func (p *Poller) Run(ctx context.Context) {
 	}
 }
 
-// PollOnce first reads the definition again when its folder changed and starts the work items of the station schedules
-// that are due, then lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at
-// the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
+// PollOnce first tries the pending writes of WritesOf's tickets again and reads the definition again when its folder
+// changed, and starts the work items of the station schedules that are due, then lists, for each repo and factory,
+// the open issues labelled factory:<key> and admits each new one at the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
 // except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll that
 // reaches every repo without such a failure sets Problem to the first ListProblemOf names, else clears it, and keeps as
 // UnreadableRepos the repos GitHub answered 404 for, while a poll that ends early leaves UnreadableRepos as it was.
@@ -248,6 +252,10 @@ func (p *Poller) Run(ctx context.Context) {
 func (p *Poller) PollOnce(ctx context.Context) error {
 	if p.AfterPass != nil {
 		defer p.AfterPass(ctx)
+	}
+	var retryErr error
+	if p.WritesOf != "" {
+		retryErr = RetryTicketWrites(ctx, p.Tracker, p.Store, p.Logger, p.WritesOf)
 	}
 	p.Definition.ReloadIfChanged()
 	def := p.Definition.Current()
@@ -269,7 +277,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 			}
 			if problem := p.problemOf(err); problem != nil && ctx.Err() == nil {
 				p.setProblem(problem)
-				return errors.Join(scheduleErr, err)
+				return errors.Join(retryErr, scheduleErr, err)
 			}
 			if listedNotFound(err) {
 				unreadable[repo] = true
@@ -285,7 +293,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 		p.setUnreadable(unreadable)
 		p.setProblem(listProblem)
 	}
-	return errors.Join(append([]error{scheduleErr}, errs...)...)
+	return errors.Join(append([]error{retryErr, scheduleErr}, errs...)...)
 }
 
 // pollFactory admits the new tickets of repo, a scope with RepoOf, into f; skipped holds the ambiguous tickets already logged in this poll, by
@@ -360,7 +368,8 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 		if !admitted {
 			return nil
 		}
-		SetTicketState(ctx, p.Tracker, p.Logger, w, ticket.StateChange{State: factory.InProgress, Factory: f.Key, To: station})
+		SetTicketState(ctx, p.Tracker, p.Store, p.Logger, w,
+			ticket.StateChange{State: factory.InProgress, Factory: f.Key, To: station}, p.now())
 	}
 	return nil
 }

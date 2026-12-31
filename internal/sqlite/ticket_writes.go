@@ -1,0 +1,82 @@
+package sqlite
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
+)
+
+// AddTicketStateWrite keeps a pending write of state to the ticket of the work item letter-number, made at at, unless
+// one for that state is kept already, and returns the kept write, whatever its status.
+func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State, at time.Time,
+) (factory.TicketWrite, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return factory.TicketWrite{}, fmt.Errorf("keep the %s write of %s: %w", state, factory.Ref(letter, number), err)
+	}
+	q := New(tx)
+	err = q.AddTicketStateWrite(ctx, AddTicketStateWriteParams{
+		State: string(state), CreatedAt: at.UTC().Format(time.RFC3339), Letter: letter, Number: int64(number),
+	})
+	var row TicketStateWriteRow
+	if err == nil {
+		row, err = q.TicketStateWrite(ctx, TicketStateWriteParams{Letter: letter, Number: int64(number), State: string(state)})
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return factory.TicketWrite{}, fmt.Errorf("keep the %s write of %s: %w", state, factory.Ref(letter, number), err)
+	}
+	return ticketWrite(PendingTicketWritesRow(row))
+}
+
+// PendingTicketWrites returns the pending writes to tickets of tracker, oldest first.
+func (s *Store) PendingTicketWrites(ctx context.Context, tracker string) ([]factory.TicketWrite, error) {
+	rows, err := New(s.reader).PendingTicketWrites(ctx, tracker)
+	if err != nil {
+		return nil, fmt.Errorf("list the pending writes to %s tickets: %w", tracker, err)
+	}
+	writes := make([]factory.TicketWrite, 0, len(rows))
+	for _, row := range rows {
+		w, err := ticketWrite(row)
+		if err != nil {
+			return nil, err
+		}
+		writes = append(writes, w)
+	}
+	return writes, nil
+}
+
+// SetTicketWriteOutcome counts one more try of the write with id and keeps status and lastError, "" for none, as its
+// outcome.
+func (s *Store) SetTicketWriteOutcome(ctx context.Context, id int64, status factory.TicketWriteStatus,
+	lastError string,
+) error {
+	n, err := New(s.writer).SetTicketWriteOutcome(ctx, SetTicketWriteOutcomeParams{
+		Status: string(status), LastError: lastError, ID: id,
+	})
+	if err == nil && n == 0 {
+		err = fmt.Errorf("no such write")
+	}
+	if err != nil {
+		return fmt.Errorf("keep the outcome of ticket write %d: %w", id, err)
+	}
+	return nil
+}
+
+func ticketWrite(row PendingTicketWritesRow) (factory.TicketWrite, error) {
+	created, err := time.Parse(time.RFC3339, row.CreatedAt)
+	if err != nil {
+		return factory.TicketWrite{}, fmt.Errorf("read ticket write %d: %w", row.ID, err)
+	}
+	return factory.TicketWrite{
+		ID: row.ID, Letter: row.Letter, Number: int(row.Number), Tracker: row.Tracker, Ticket: row.TicketKey,
+		Kind: factory.TicketWriteKind(row.Kind), State: factory.State(row.State), Text: row.Text, CreatedAt: created,
+		Status: factory.TicketWriteStatus(row.Status), Attempts: int(row.Attempts), LastError: row.LastError,
+		Sent: row.Sent != 0, TrackerCommentID: row.TrackerCommentID,
+	}, nil
+}
