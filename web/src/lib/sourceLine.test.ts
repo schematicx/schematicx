@@ -16,6 +16,17 @@ describe("sourceLine", () => {
     expect(sourceText(line)).toBe("acme/web#118 · GitHub · opened by mkarlsson on 3 Nov");
   });
 
+  it("Given a work item without a repo When the line is built Then it has no #n key and says no repo is chosen yet", () => {
+    // Given
+    const ticket = { repo: "", number: 7, currentStation: "build", currentTitle: "Build" };
+
+    // When
+    const line = sourceLine(ticket);
+
+    // Then
+    expect(line).toStrictEqual({ key: "Build", parts: ["No repo chosen yet"] });
+  });
+
   it("Given a ticket with no author or open date When the line is built Then it holds only the key and GitHub", () => {
     // Given
     const ticket = { repo: "acme/web", number: 7 };

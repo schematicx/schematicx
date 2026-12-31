@@ -15,6 +15,7 @@ import type {
 import type { FactoryWire, MapEdgeWire, MapStationWire, StartsOnWire, WorkItemWire } from "../types";
 import { stationTitle } from "./agents";
 import type { IssueFloor } from "./issues";
+import { issueUrl } from "./text";
 
 /** A factory's stations in the old shape: titled from their names, with a chat at agent stations. */
 export function stationsOf(factory: FactoryWire): StationInfo[] {
@@ -68,8 +69,8 @@ function askingSpawn(wire: WorkItemWire, asking: string, since: number): Pick<Wo
 
 /** The work item's GitHub issue as its one link; none for a scheduled work item. */
 export function issueLinks(wire: WorkItemWire): WorkItemLink[] {
-  if (wire.issue === 0) return [];
-  return [{ tracker: "github", key: `${wire.repo}#${wire.issue}`, url: `https://github.com/${wire.repo}/issues/${wire.issue}` }];
+  const url = wire.issue === 0 ? null : issueUrl({ repo: wire.repo, number: wire.issue });
+  return url === null ? [] : [{ tracker: "github", key: `${wire.repo}#${wire.issue}`, url }];
 }
 
 /** The work item's pull requests, or its one PR without a title when the server lists none. */
