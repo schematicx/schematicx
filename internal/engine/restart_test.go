@@ -787,3 +787,68 @@ func TestRecover_FailsARunThatAskedWhoseRunnerDoesNotComeBackSoItCanBeRetried(t 
 		t.Errorf("latest run = %+v, want queued", last)
 	}
 }
+
+func TestRecover_CountsTheReattachedRunsPlaceOnItsRunner(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name           string
+		announceBefore bool
+	}{
+		{name: "announced before the recovery", announceBefore: true},
+		{name: "announced again after the recovery"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1's run whose job remoteHolder holds across a restart, and remoteHolder announcing itself with
+			// one place before or after the restarted engine recovers
+			f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+			left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+			eng := engineAfterRestart(t, f)
+			if tt.announceBefore {
+				announce(t, eng, remoteHolder)
+			}
+			if err := eng.Recover(t.Context()); err != nil {
+				t.Fatalf("Recover: %v", err)
+			}
+			if !tt.announceBefore {
+				announce(t, eng, remoteHolder)
+			}
+
+			// When asking how many places are held on remoteHolder while the run goes on, and after it ended
+			during, err := eng.HeldPlaces(t.Context(), remoteHolder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wait := runInBackground(t, eng)
+			callFinish(t, eng, left)
+			report(t, eng, left, 2, "two", endOfTurn)
+			wait()
+
+			// Then the run held one place while it went on, and none once it ended
+			if during != 1 {
+				t.Errorf("held while the run goes on = %d, want 1", during)
+			}
+			waitUntilHeld(t, eng, 0)
+		})
+	}
+}
+
+// waitUntilHeld waits until eng counts want places held on remoteHolder.
+func waitUntilHeld(t *testing.T, eng *engine.Engine, want int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		held, err := eng.HeldPlaces(t.Context(), remoteHolder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("held = %d after 10s, want %d", held, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

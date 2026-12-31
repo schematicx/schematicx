@@ -98,6 +98,9 @@ const DefaultReportRetry = 2 * time.Second
 // DefaultDrainPoll is how often a draining Local asks Jobs how many runs hold its places, when its DrainPoll is zero.
 const DefaultDrainPoll = time.Second
 
+// DefaultAnnounceEvery is how often Local announces itself again when its AnnounceEvery is zero.
+const DefaultAnnounceEvery = 30 * time.Second
+
 // maxRefusals is how many times in a row a report may be refused before Local gives the job up.
 const maxRefusals = 3
 
@@ -133,6 +136,9 @@ type Local struct {
 	Drain <-chan struct{}
 	// DrainPoll is how often a draining Local asks Jobs how many runs hold its places; zero means DefaultDrainPoll.
 	DrainPoll time.Duration
+	// AnnounceEvery is how often Local sends its announcement again, as an engine restarted since knows it only from a
+	// later one; zero means DefaultAnnounceEvery.
+	AnnounceEvery time.Duration
 	// HeldReports is the folder each job's reports are held in, as numbered JSON files under the job's id, until the
 	// engine confirms them; "" means <Work.Home>/held-reports.
 	HeldReports string
@@ -142,6 +148,9 @@ type Local struct {
 	// ReportRetry is how long it waits to send a report again after Jobs failed to take it; zero means
 	// DefaultReportRetry.
 	ReportRetry time.Duration
+
+	mu        sync.Mutex
+	announced Announcement
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
@@ -168,6 +177,7 @@ func (l *Local) Run(ctx context.Context) error {
 	if announced, err := l.announce(ctx, announcement); err != nil || !announced {
 		return err
 	}
+	l.setAnnounced(announcement)
 	var turns sync.WaitGroup
 	defer turns.Wait()
 	// busy counts the turns and actions under way, so a drain does not end while one still is.
@@ -175,7 +185,8 @@ func (l *Local) Run(ctx context.Context) error {
 	takingCtx, stopTaking := context.WithCancel(ctx)
 	var actions sync.WaitGroup
 	actions.Go(func() { l.takeActions(ctx, takingCtx, &actions, &busy) })
-	actions.Go(func() { l.drain(takingCtx, stopTaking, announcement, &busy) })
+	actions.Go(func() { l.drain(takingCtx, stopTaking, &busy) })
+	actions.Go(func() { l.announceAgain(takingCtx) })
 	defer func() {
 		stopTaking()
 		actions.Wait()
@@ -251,16 +262,41 @@ func (l *Local) announceDrainingAfterAnUnansweredAnnouncement(ctx context.Contex
 	return true
 }
 
-// drain waits for Drain to close, then announces a, draining, and ends the taking with stopTaking once Jobs answer
+// setAnnounced keeps a as the announcement Local sends again.
+func (l *Local) setAnnounced(a Announcement) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.announced = a
+}
+
+func (l *Local) lastAnnounced() Announcement {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.announced
+}
+
+// announceAgain sends the last announcement again every AnnounceEvery until takingCtx ends. A failed one is logged and
+// sent at the next round. An engine ignores one without draining once the session announced itself draining.
+func (l *Local) announceAgain(takingCtx context.Context) {
+	for wait(takingCtx, l.AnnounceEvery, DefaultAnnounceEvery) {
+		if err := l.Jobs.Announce(takingCtx, l.holder(), l.lastAnnounced()); err != nil && takingCtx.Err() == nil {
+			l.logger().Warn("announce the runner again; trying at the next round", "err", err)
+		}
+	}
+}
+
+// drain waits for Drain to close, then announces the runner draining, and ends the taking with stopTaking once Jobs answer
 // that no run holds a place and busy is idle, asking every DrainPoll. It returns when takingCtx ends. A failed
 // announcement or question is logged and tried again at the next poll.
-func (l *Local) drain(takingCtx context.Context, stopTaking func(), a Announcement, busy *busyCount) {
+func (l *Local) drain(takingCtx context.Context, stopTaking func(), busy *busyCount) {
 	select {
 	case <-l.Drain:
 	case <-takingCtx.Done():
 		return
 	}
+	a := l.lastAnnounced()
 	a.Draining = true
+	l.setAnnounced(a)
 	announced := false
 	for {
 		if !announced {
