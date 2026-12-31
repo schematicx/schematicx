@@ -492,11 +492,11 @@ func takeTurn(t *testing.T, eng *engine.Engine) (int64, runner.TurnRequest) {
 	return jobID, req
 }
 
-// finishTurn calls finish with args through the MCP token in req's URL, then ends job jobID's turn.
-func finishTurn(t *testing.T, eng *engine.Engine, jobID int64, req runner.TurnRequest, args string) {
+// finishTurn calls finish with fakeclaude.OKFinishArgs through the MCP token in req's URL, then ends job jobID's turn.
+func finishTurn(t *testing.T, eng *engine.Engine, jobID int64, req runner.TurnRequest) {
 	t.Helper()
 	token := req.MCPURL[strings.LastIndex(req.MCPURL, "/")+1:]
-	if result := callTool(t, eng, token, "finish", args); result.IsError {
+	if result := callTool(t, eng, token, "finish", fakeclaude.OKFinishArgs); result.IsError {
 		t.Fatalf("finish = %+v, want accepted", result)
 	}
 	if _, _, _, err := eng.ReportJob(t.Context(), remoteHolder, jobID, 1, nil, "", endOfTurn); err != nil {
@@ -633,7 +633,7 @@ func TestRecover_KeepsARunWhoseAgentAskedBeforeTheRestartWaitingUntilAReplyResum
 			wait := runInBackground(t, eng)
 			report(t, eng, left, 2, "two", endOfTurn)
 			jobID, req := takeTurn(t, eng)
-			finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+			finishTurn(t, eng, jobID, req)
 			wait()
 
 			// Then the run waited with the question, the second ask answered that the agent already asked, the next
@@ -683,7 +683,7 @@ func TestRecover_CollectsASpawnerParkedOnItsSpawnsBeforeTheRestartOnceTheyEnd(t 
 			wait := runInBackground(t, eng)
 			report(t, eng, left, 2, "two", endOfTurn)
 			spawnerJob, spawner := takeTurn(t, eng)
-			finishTurn(t, eng, spawnerJob, spawner, fakeclaude.OKFinishArgs)
+			finishTurn(t, eng, spawnerJob, spawner)
 			wait()
 
 			// Then the spawner waited on its spawns, its next turn resumed its session with the review's result, and
@@ -716,7 +716,7 @@ func TestRecover_GivesTheReminderTurnAfterTheRestartAnMCPURLItsAgentFinishesThro
 	// the turn's MCP URL
 	report(t, eng, left, 2, "two", endOfTurn)
 	jobID, req := takeTurn(t, eng)
-	finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+	finishTurn(t, eng, jobID, req)
 	wait()
 
 	// Then the reminder turn resumed the session, and the run is done
@@ -746,7 +746,7 @@ func TestRecover_GivesTheReminderTurnOnlyTheTimeLeftUntilTheRunsDeadline(t *test
 	if req.TimeLimit <= 0 || req.TimeLimit > 30*time.Minute+10*time.Second {
 		t.Errorf("reminder turn's time limit = %s, want above 0 and at most 30m10s", req.TimeLimit)
 	}
-	finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+	finishTurn(t, eng, jobID, req)
 	wait()
 }
 
@@ -880,7 +880,7 @@ func TestRunOnce_LeavesATurnOfASeparateRunnerGoingWhenTheEngineShutsDownForTheRe
 		t.Fatalf("Recover: %v", err)
 	}
 	wait := runInBackground(t, eng)
-	finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+	finishTurn(t, eng, jobID, req)
 	wait()
 
 	// Then the shut-down engine told remoteHolder no stop, the run stayed running, and the restarted engine ended it done
