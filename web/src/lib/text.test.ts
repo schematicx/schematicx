@@ -13,6 +13,17 @@ describe("issueUrl", () => {
     expect(url).toBeNull();
   });
 
+  it("Given a work item with a repo and issue 0, as one without a GitHub issue When building its issue link Then there is none", () => {
+    // Given
+    const workItem = { repo: "acme/web", number: 0 };
+
+    // When
+    const url = issueUrl(workItem);
+
+    // Then
+    expect(url).toBeNull();
+  });
+
   it("Given a work item with a repo When building its issue link Then it is the issue on GitHub", () => {
     // Given
     const workItem = { repo: "acme/web", number: 7 };

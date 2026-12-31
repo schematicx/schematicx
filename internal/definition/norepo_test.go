@@ -38,3 +38,52 @@ func TestRead_AcceptsAFactoryWhereAPlanningStationWithSetRepoComesBeforeTheBuild
 		t.Errorf("Read: %v, want it accepted", err)
 	}
 }
+
+func TestRead_RefusesAHandStartedStationThatListsSetRepoAndBash(t *testing.T) {
+	// Given a factory whose hand-started plan lists set_repo and Bash, which writes in a working copy
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/plan.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Bash, set_repo]\nnext: end\n---\nP.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused on plan's starts_on, as plan itself needs a repo
+	assertProblemMessage(t, err, "factories/minimal/stations/plan.md", "starts_on.manual",
+		"reaches plan, which needs one, by plan before any station listing set_repo")
+}
+
+func TestRead_RefusesAFactoryWhereAWorkItemStartedByHandSpawnsAtABuildingStationBeforeSetRepo(t *testing.T) {
+	// Given a factory whose hand-started triage, listing Read, spawns at implement, which lists Edit
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nspawns: [implement]\nnext: end\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/implement.md", "---\ntools: [Read, Edit]\nnext: end\n---\nI.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused on triage's starts_on naming the spawn at implement
+	assertProblemMessage(t, err, "factories/minimal/stations/triage.md", "starts_on.manual",
+		"reaches implement, which needs one, by triage spawning implement before any station listing set_repo")
+}
+
+func TestRead_RefusesAFactoryWhereAWorkItemStartedByHandReachesAStationWhoseOnlyExitNeedsChecksBeforeSetRepo(t *testing.T) {
+	// Given a factory whose hand-started triage, listing Read, leads to verify, listing Read, whose only exit
+	// requires passed checks, which are read on a pull request
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nnext: verify\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/verify.md", "---\ntools: [Read]\n"+
+		"next: { to: end, requires: { checks_passed: true } }\n---\nV.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused on triage's starts_on naming the way to verify
+	assertProblemMessage(t, err, "factories/minimal/stations/triage.md", "starts_on.manual",
+		"reaches verify, which needs one, by triage → verify before any station listing set_repo")
+}

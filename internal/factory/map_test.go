@@ -161,6 +161,37 @@ func TestNeedsRepo_IsTrueForAStationThatWritesOrWorksOnAPullRequest(t *testing.T
 			station: factory.Station{Tools: []factory.Tool{{Name: "Read"}, {Name: "Grep"}, {Name: "set_repo"}}},
 			want:    false,
 		},
+		{name: "lists merge_subissue", station: factory.Station{Tools: []factory.Tool{{Name: "merge_subissue"}}}, want: true},
+		{
+			name: "leaves only once checks pass",
+			station: factory.Station{Next: factory.Next{
+				Station: "end", Requires: map[string]*factory.Requires{"": {ChecksPassed: true}},
+			}},
+			want: true,
+		},
+		{
+			name: "leaves only once a person approves",
+			station: factory.Station{Next: factory.Next{
+				Outcomes: map[string]string{"pass": "end"},
+				Requires: map[string]*factory.Requires{"pass": {Approved: []string{factory.PersonApprover}}},
+			}},
+			want: true,
+		},
+		{
+			name: "leaves once threads are answered or by another exit that requires nothing",
+			station: factory.Station{Next: factory.Next{
+				Outcomes: map[string]string{"pass": "end", "stuck": "end"},
+				Requires: map[string]*factory.Requires{"pass": {ThreadsAnswered: true}},
+			}},
+			want: false,
+		},
+		{
+			name: "leaves once other stations passed",
+			station: factory.Station{Next: factory.Next{
+				Station: "end", Requires: map[string]*factory.Requires{"": {Passed: []string{"review"}}},
+			}},
+			want: false,
+		},
 		{name: "lists no tools", station: factory.Station{}, want: false},
 	}
 	for _, tt := range tests {
@@ -170,7 +201,7 @@ func TestNeedsRepo_IsTrueForAStationThatWritesOrWorksOnAPullRequest(t *testing.T
 			// When asking whether a work item needs a repo there
 			got := tt.station.NeedsRepo()
 
-			// Then the answer follows its tools and its wait
+			// Then the answer follows its tools, its wait and its exits' requires
 			if got != tt.want {
 				t.Errorf("NeedsRepo() = %v, want %v", got, tt.want)
 			}

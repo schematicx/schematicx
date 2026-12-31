@@ -103,6 +103,77 @@ finish '{"summary":"Planned it.","short":"planned"}' '`+answer+`'`, "true")
 	}
 }
 
+// twoReposWith is twoReposFixture with the factory's stations.
+func twoReposWith(t *testing.T, stations ...factory.Station) fixture {
+	t.Helper()
+	f, _ := twoReposFixture(t)
+	f.engine.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+		Key: "gizmo", Letter: "G", Model: "claude-opus-5-5", Stations: stations,
+	}}})
+	return f
+}
+
+func TestFinish_RefusesToMoveAWorkItemWithoutARepoToAStationWhoseOnlyExitNeedsPassedChecks(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, which has no repo, at plan, whose exit leads to verify, which lists Read and whose only exit requires
+	// passed checks, with two served repos
+	f := twoReposWith(t,
+		factory.Station{
+			Name: "plan", StartsOn: factory.StartsOn{Label: "ready"},
+			Tools: []factory.Tool{{Name: "Read"}, {Name: "set_repo"}}, Next: factory.Next{Station: "verify"}, Prompt: "P.",
+		},
+		factory.Station{
+			Name: "verify", Tools: []factory.Tool{{Name: "Read"}}, Prompt: "V.",
+			Next: factory.Next{Station: factory.End, Requires: map[string]*factory.Requires{"": {ChecksPassed: true}}},
+		},
+	)
+	answer := filepath.Join(t.TempDir(), "answer")
+	fakeClaude(t, f.engine, `finish '{"summary":"Planned it.","short":"planned"}' '`+answer+`'`)
+
+	// When its agent calls finish without calling set_repo
+	runOnce(t, f.engine)
+
+	// Then finish is refused naming set_repo, and G-1 is still at plan
+	if got := readToolAnswer(t, answer); !got.IsError || !strings.Contains(got.Content[0].Text, "set_repo") {
+		t.Errorf("finish = %+v, want a refusal naming set_repo", got)
+	}
+	if d := detail(t, f.store); d.Item.Station != "plan" {
+		t.Errorf("G-1 at %s, want at plan", d.Item.Station)
+	}
+}
+
+func TestSpawn_RefusesToSpawnAtAStationThatBuildsForAWorkItemWithoutARepo(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, which has no repo, at plan, which spawns at implement, which lists Edit, with two served repos
+	f := twoReposWith(t,
+		factory.Station{
+			Name: "plan", StartsOn: factory.StartsOn{Label: "ready"}, Tools: []factory.Tool{{Name: "Read"}},
+			Spawns: []string{"implement"}, Next: factory.Next{Station: factory.End}, Prompt: "P.",
+		},
+		factory.Station{
+			Name: "implement", Tools: []factory.Tool{{Name: "Edit"}}, Next: factory.Next{Station: factory.End},
+			Prompt: "I.",
+		},
+	)
+	answer := filepath.Join(t.TempDir(), "answer")
+	fakeClaude(t, f.engine, `tool spawn '{"station":"implement","title":"Part","message":"Do it."}' '`+answer+`'`)
+
+	// When its agent spawns at implement
+	runOnce(t, f.engine)
+
+	// Then spawn is refused naming set_repo, and no run is made at implement
+	if got := readToolAnswer(t, answer); !got.IsError || !strings.Contains(got.Content[0].Text, "set_repo") {
+		t.Errorf("spawn = %+v, want a refusal naming set_repo", got)
+	}
+	for _, v := range visitsOf(t, f, 1) {
+		if v.Station == "implement" {
+			t.Errorf("runs = %+v, want none at implement", visitsOf(t, f, 1))
+		}
+	}
+}
+
 // otherRepoGitHub is GitHub for acme/other: a PR opened there is #5, and every other call on acme/other is answered by
 // gh as its call on acme/widgets would be; a call
 // on any other repo is not found. It records the paths PRs were opened at.

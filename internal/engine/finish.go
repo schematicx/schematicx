@@ -400,7 +400,7 @@ func (s ToolSet) needsMerged(ctx context.Context, next string) (string, error) {
 	return "", nil
 }
 
-// needsRepo is why a finish that takes the work item to station is refused: the station needs a repo, as it writes in
+// needsRepo is why moving or spawning the work item at station is refused: the station needs a repo, as it writes in
 // a working copy or works on a pull request, and the work item has none. The repo is read from the store, as set_repo
 // may have set it during the run. The error is only a failing store.
 func (s ToolSet) needsRepo(ctx context.Context, station string) (string, error) {
@@ -415,7 +415,7 @@ func (s ToolSet) needsRepo(ctx context.Context, station string) (string, error) 
 	if w.Repo != "" {
 		return "", nil
 	}
-	return fmt.Sprintf("cannot move on to %s yet: it works in a repo and the work item has none; call %s first with "+
+	return fmt.Sprintf("cannot go on to %s yet: it works in a repo and the work item has none; call %s first with "+
 		"the served repo it belongs to", stationTitle(station), setRepoName), nil
 }
 

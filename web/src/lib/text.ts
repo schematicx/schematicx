@@ -16,7 +16,7 @@ const REPO = /^[\w.-]+\/[\w.-]+$/;
 
 /** The issue's link on GitHub; null without an issue number or before the work item's repo is set (repo ''). */
 export function issueUrl(workItem: { repo: string; number?: number | undefined }): string | null {
-  if (workItem.number === undefined || !REPO.test(workItem.repo)) return null;
+  if (workItem.number === undefined || workItem.number <= 0 || !REPO.test(workItem.repo)) return null;
   return safeIssueUrl(`https://github.com/${workItem.repo}/issues/${workItem.number}`);
 }
 

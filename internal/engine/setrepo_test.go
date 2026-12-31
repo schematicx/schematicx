@@ -29,6 +29,13 @@ func planDefinition(tools ...string) *definition.Holder {
 	}}})
 }
 
+// ticketlessItem is a work item without a ticket, as a hand start makes, already on repo.
+func ticketlessItem(repo string) factory.WorkItem {
+	item := noRepoItem()
+	item.Repo = repo
+	return item
+}
+
 // setRepoFixture is G-1 as item at station plan listing set_repo, with acme/other served besides Acme/Widgets, and no
 // runner; the tools of its started run are answered.
 func setRepoFixture(t *testing.T, item factory.WorkItem) (fixture, int64) {
@@ -98,8 +105,8 @@ func TestSetRepo_RefusesARepoThatIsNotServedNamingTheServedOnes(t *testing.T) {
 func TestSetRepo_RefusesToChangeTheRepoOnceTheBranchIsMade(t *testing.T) {
 	t.Parallel()
 
-	// Given a run of G-1 on acme/widgets whose branch is made, at a station listing set_repo
-	f, runID := setRepoFixture(t, issueItem(7, "The save button has no label."))
+	// Given a run of G-1, without a ticket, on acme/widgets whose branch is made, at a station listing set_repo
+	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
 	if err := f.store.MarkBranchMade(t.Context(), runID); err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +123,29 @@ func TestSetRepo_RefusesToChangeTheRepoOnceTheBranchIsMade(t *testing.T) {
 	}
 }
 
+func TestSetRepo_RefusesToChangeTheRepoOfAGitHubIssueBeforeItsBranchIsMade(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of G-1, from issue acme/widgets#7, with no branch made yet, at a station listing set_repo
+	f, runID := setRepoFixture(t, issueItem(7, "The save button has no label."))
+
+	// When its agent calls set_repo with acme/other
+	answer := call(t, runTools(t, f, runID), "set_repo", `{"repo":"acme/other"}`)
+
+	// Then it is refused and the repo stays acme/widgets
+	if !answer.IsError {
+		t.Errorf("set_repo = %+v, want a refusal", answer)
+	}
+	if d := detail(t, f.store); d.Item.Repo != "acme/widgets" {
+		t.Errorf("work item repo = %q, want acme/widgets", d.Item.Repo)
+	}
+}
+
 func TestSetRepo_RefusesToChangeTheRepoOnceAPullRequestIsStored(t *testing.T) {
 	t.Parallel()
 
-	// Given a run of G-1 on acme/widgets with PR #12 stored, at a station listing set_repo
-	f, runID := setRepoFixture(t, issueItem(7, "The save button has no label."))
+	// Given a run of G-1, without a ticket, on acme/widgets with PR #12 stored, at a station listing set_repo
+	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
 	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatal(err)
 	}

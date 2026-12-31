@@ -376,9 +376,10 @@ func (r *reader) checkFactory(rel string, f factory.Factory) {
 	r.checkRepoBeforeBuild(rel, f)
 }
 
-// checkRepoBeforeBuild refuses a factory where a work item started by hand, which has no repo yet, can reach a station
-// that needs one before any station listing set_repo. A label or schedule start always carries a repo, and checkWaits
-// refuses any start at a wait station.
+// checkRepoBeforeBuild refuses a factory where a work item started by hand, which has no repo yet, can reach or spawn
+// at a station that needs one before it leaves a station listing set_repo. A station listing set_repo and needing a
+// repo itself is refused too, as its run starts before set_repo is called. A label or schedule start always carries a
+// repo, and checkWaits refuses any start at a wait station.
 func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 	stations := map[string]factory.Station{}
 	for _, station := range f.Stations {
@@ -393,14 +394,20 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 		for len(queue) > 0 {
 			station, ok := stations[queue[0]]
 			queue = queue[1:]
-			if !ok || station.Lists("set_repo") {
+			if !ok {
 				continue
 			}
 			if station.NeedsRepo() {
-				r.add(rel+"/stations/"+start.Name+".md", "starts_on.manual", fmt.Sprintf(
-					"a work item started by hand has no repo, and reaches %s, which needs one, by %s before any station "+
-						"listing set_repo: list set_repo on a station before it", station.Name, pathTo(from, station.Name)))
+				r.addRepoBeforeBuild(rel, start.Name, station.Name, pathTo(from, station.Name))
 				continue
+			}
+			if station.Lists("set_repo") {
+				continue
+			}
+			for _, spawned := range station.Spawns {
+				if target, ok := stations[spawned]; ok && target.NeedsRepo() {
+					r.addRepoBeforeBuild(rel, start.Name, spawned, pathTo(from, station.Name)+" spawning "+spawned)
+				}
 			}
 			for _, target := range movesFrom(station) {
 				if _, seen := from[target]; !seen {
@@ -410,6 +417,12 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 			}
 		}
 	}
+}
+
+func (r *reader) addRepoBeforeBuild(rel, start, station, path string) {
+	r.add(rel+"/stations/"+start+".md", "starts_on.manual", fmt.Sprintf(
+		"a work item started by hand has no repo, and reaches %s, which needs one, by %s before any station "+
+			"listing set_repo: list set_repo on a station before it", station, path))
 }
 
 // movesFrom are the stations a work item can move to from station: its exits, in outcome order, then its skip's target.

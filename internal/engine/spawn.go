@@ -79,6 +79,13 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	case message == "":
 		return refused("message must tell the spawned agent what to do."), nil
 	}
+	refusal, err := s.needsRepo(ctx, station)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if refusal != "" {
+		return refused(refusal), nil
+	}
 	subissue, subissueRefusal, ok := s.spawnSubissue(ctx, in["subissue"])
 	if !ok {
 		return subissueRefusal, nil
@@ -88,7 +95,7 @@ func callSpawn(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	queued := !s.engine.placeFreeFor(ref, s.engine.providerAt(s.run.Factory, station))
 	unlock := s.engine.lockRef(ref)
-	refusal, err := s.engine.spawnLimit(ctx, s.run, station)
+	refusal, err = s.engine.spawnLimit(ctx, s.run, station)
 	var number int
 	if err == nil && refusal == "" {
 		_, number, err = s.engine.Store.SpawnRun(ctx, s.run.ID, station, title, message, subissue, s.engine.now())

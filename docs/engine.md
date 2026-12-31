@@ -54,10 +54,12 @@ started by a GitHub issue has the issue's repo from the start, and one a schedul
 - **The refusal:** a station that writes in a working copy or works on a pull request needs a repo (see
   [What follows from the tools](definition.md#what-follows-from-the-tools)). A `finish` whose move would take a work item
   without one there, after any skips, is refused, and the work item stays at its station:
-  `cannot move on to Build yet: it works in a repo and the work item has none; call set_repo first with the served repo
-  it belongs to`. The repo is read from the store at the finish, so a `set_repo` earlier in the same run lets it
-  through. `check` refuses a definition where a work item started by hand can reach such a station before any station
-  that lists `set_repo`.
+  `cannot go on to Build yet: it works in a repo and the work item has none; call set_repo first with the served repo
+  it belongs to`. A `spawn` at such a station is refused the same way. The repo is read from the store at the call, so
+  a `set_repo` earlier in the same run lets it through. `check` refuses a definition where a work item started by hand
+  can reach or spawn at such a station before it leaves a station that lists `set_repo`.
+- **A GitHub issue's repo stays:** `set_repo` refuses to change the repo of a work item started by a GitHub issue, as
+  its issue calls and its pull request's closing line name the issue in that repo.
 
 ## Temporary files
 
