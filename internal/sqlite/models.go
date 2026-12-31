@@ -229,6 +229,14 @@ type Session struct {
 	LastUsedAt string
 }
 
+type SqliteMaster struct {
+	Type     string
+	Name     string
+	TblName  string
+	Rootpage int64
+	Sql      sql.NullString
+}
+
 type Ticket struct {
 	ID        int64
 	Tracker   string

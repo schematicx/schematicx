@@ -273,6 +273,17 @@ func schemaAndVersions(t *testing.T, path string) ([]string, []int64) {
 		t.Fatalf("open pool: %v", err)
 	}
 	defer func() { _ = db.Close() }()
+	schema := schemaOf(t, db)
+	versions, err := New(db).AppliedMigrations(t.Context())
+	if err != nil {
+		t.Fatalf("applied migrations: %v", err)
+	}
+	return schema, versions
+}
+
+// schemaOf reads the type, name and SQL of every schema object in db.
+func schemaOf(t *testing.T, db *sql.DB) []string {
+	t.Helper()
 	rows, err := db.QueryContext(t.Context(),
 		"SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master ORDER BY type, name")
 	if err != nil {
@@ -290,11 +301,7 @@ func schemaAndVersions(t *testing.T, path string) ([]string, []int64) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("schema rows: %v", err)
 	}
-	versions, err := New(db).AppliedMigrations(t.Context())
-	if err != nil {
-		t.Fatalf("applied migrations: %v", err)
-	}
-	return schema, versions
+	return schema
 }
 
 func TestOpen_RefusesADatabaseWithAMigrationThisVersionDoesNotKnow(t *testing.T) {
@@ -478,7 +485,12 @@ func TestOpenUnlessMigrating_CreatesNoTableWhenTheCallbackRefusesOnANewDatabase(
 	if err == nil {
 		t.Fatal("open unless migrating succeeded, want the refusal")
 	}
-	if schema := schemaWithoutVersions(t, path); len(schema) != 0 {
+	db, err := openPool(t.Context(), path, true)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if schema := schemaOf(t, db); len(schema) != 0 {
 		t.Errorf("schema = %q, want none", schema)
 	}
 }
@@ -504,31 +516,4 @@ func TestOpenUnlessMigrating_OpensWhenAnotherProcessFinishedMigratingBeforeTheRe
 		t.Fatalf("open unless migrating: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-}
-
-// schemaWithoutVersions reads, through a fresh pool, the SQL of every schema object, for a database that may hold none.
-func schemaWithoutVersions(t *testing.T, path string) []string {
-	t.Helper()
-	db, err := openPool(t.Context(), path, true)
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	defer func() { _ = db.Close() }()
-	rows, err := db.QueryContext(t.Context(), "SELECT type || ' ' || name FROM sqlite_master ORDER BY type, name")
-	if err != nil {
-		t.Fatalf("read schema: %v", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var schema []string
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			t.Fatalf("scan schema: %v", err)
-		}
-		schema = append(schema, s)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("schema rows: %v", err)
-	}
-	return schema
 }

@@ -125,15 +125,15 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS, mayMigrate func() (rel
 
 // readLatestMigration reads the highest recorded migration, 0 when schema_migrations does not exist yet.
 func readLatestMigration(ctx context.Context, db *sql.DB, known int64) (int64, error) {
-	var tables int
-	if err := db.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").Scan(&tables); err != nil {
+	q := New(db)
+	found, err := q.SchemaMigrationsExists(ctx)
+	if err != nil {
 		return 0, fmt.Errorf("look for schema_migrations: %w", err)
 	}
-	if tables == 0 {
+	if !found {
 		return 0, nil
 	}
-	latest, err := New(db).LatestMigration(ctx)
+	latest, err := q.LatestMigration(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("read latest migration: %w", err)
 	}
