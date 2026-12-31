@@ -11,7 +11,7 @@ client's unit tests, the design compare or the Go tests.
   answer to a slow suite is removing or simplifying a test, never raising the limit.
 - **No retries, no fixed waits.** `retries: 0`. Wait with web-first `expect(locator)` or `expect.poll`, never
   `waitForTimeout` or a sleep. A flaky test is fixed or removed.
-- **No screenshot compares.** Pixels are the design compare's job (`web/pixel-diff/check-design.mjs`).
+- **No screenshot compares.** e2e takes no screenshots, and `web/pixel-diff` no longer compares any.
 - **Chromium only.** One project, on the same Chromium as `web/pixel-diff`: `@playwright/test` is pinned to exactly the
   `playwright-core` version in `web/pixel-diff/package.json`, so nothing more is downloaded. Move both together.
 - **One test per page.** A new page gets one test: the thinnest path that shows it works end to end with real data.
