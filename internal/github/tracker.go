@@ -130,7 +130,9 @@ func (tr IssueTracker) SetState(ctx context.Context, key string, change ticket.S
 // CreateSubTask opens an issue with in's title and Markdown text in the repo of the issue with parentKey
 // (owner/repo#12), marks it blocked by each of in.BlockedBy, which must be sub-issues of that issue, and adds it as
 // its sub-issue. A blocker GitHub refuses answers the issue with a *ticket.BlockerError naming the first one; failing
-// to add the sub-issue answers the issue with that error.
+// to add the sub-issue answers the issue with that error. When the answer to creating the issue is lost after the
+// request went out, the newest of the repo's open issues with in's title and text is taken as the one created; when
+// there is none, no ticket is answered, with an error saying the issue was not created.
 func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error) {
 	repo, parent, err := splitKey(parentKey)
 	if err != nil {
@@ -140,7 +142,7 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 	if err != nil {
 		return factory.Ticket{}, err
 	}
-	created, err := tr.Client.CreateIssue(ctx, repo, in.Title, in.Text)
+	created, err := tr.createIssue(ctx, repo, in)
 	if err != nil {
 		return factory.Ticket{}, err
 	}
@@ -155,6 +157,29 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 		return tk, err
 	}
 	return tk, blockerErr
+}
+
+// lostCreateLookback is how many of a repo's newest open issues are searched for one whose creation's answer was lost.
+const lostCreateLookback = 30
+
+// createIssue creates the issue in describes in repo, finding it among repo's newest open issues when the answer to
+// creating it was lost.
+func (tr IssueTracker) createIssue(ctx context.Context, repo string, in ticket.NewSubTask) (CreatedIssue, error) {
+	created, err := tr.Client.CreateIssue(ctx, repo, in.Title, in.Text)
+	var unknown interface{ OutcomeUnknown() bool }
+	if err == nil || !errors.As(err, &unknown) || !unknown.OutcomeUnknown() {
+		return created, err
+	}
+	issues, listErr := tr.Client.ListIssues(ctx, repo, "open", "", lostCreateLookback)
+	if listErr != nil {
+		return CreatedIssue{}, errors.Join(err, fmt.Errorf("look for the issue %q in %s: %w", in.Title, repo, listErr))
+	}
+	for _, issue := range issues {
+		if issue.Title == in.Title && issue.Body == in.Text {
+			return CreatedIssue{Number: issue.Number, ID: issue.ID}, nil
+		}
+	}
+	return CreatedIssue{}, fmt.Errorf("issue %q was not created in %s: %w", in.Title, repo, err)
 }
 
 // LinkSubTask adds the issue with key (owner/repo#20) as a sub-issue of the issue with parentKey (owner/repo#12), and
