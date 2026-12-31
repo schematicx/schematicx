@@ -26,7 +26,8 @@ const maxCodexStderr = 2000
 // claude's stream-json lines can carry whole files, far beyond bufio's 64 KiB default.
 const maxLineBytes = 10 << 20
 
-// Turn is one start of an agent's program: Program run with Args in Dir with Env, reading Stdin. Now dates its outputs, Log gets what the turn skips.
+// Turn is one start of an agent's program: Program run with Args in Dir with Env, reading Stdin. Now dates its
+// outputs, Log gets what the turn skips.
 type Turn struct {
 	Program  string
 	Provider string

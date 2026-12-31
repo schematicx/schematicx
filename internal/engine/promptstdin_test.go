@@ -14,55 +14,77 @@ func holdsWord(args []string) bool {
 	return slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, madeUpWord) })
 }
 
-func TestRunOnce_KeepsTheIssueOutOfClaudesArgumentsAtTheFirstAndResumedTurn(t *testing.T) {
+func TestReply_KeepsTheIssueAndTheReplyOutOfClaudesArgumentsAtTheFirstAndResumedTurn(t *testing.T) {
 	t.Parallel()
 
-	// Given an issue that holds a made-up word, and a claude that skips finish on its first turn and is resumed
+	// Given an issue that holds a made-up word, at a station listing ask_person, whose claude asks the person on its
+	// first start and calls finish when resumed, and a person's reply that holds the word too
 	f := newFixtureWithBody(t, "", "The save button says "+madeUpWord+".")
-	stream := "cat '" + testdataPath(t, "success.jsonl") + "'"
-	starts := countingClaude(t, f.engine, stream, "finish_ok\n"+stream)
+	withAskPerson(f)
+	stream := testdataPath(t, "success.jsonl")
+	starts := countingClaude(t, f.engine,
+		"sed -n 1p '"+stream+"'\ntool ask_person '{\"question\":\"Which word?\"}'\nsed -n 3p '"+stream+"'",
+		"finish_ok\ncat '"+stream+"'")
+	parkG1(t, f)
 
-	// When the engine runs once
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Keep "+madeUpWord+".", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then claude got the word on stdin at the first turn, and neither turn's arguments hold it
+	// Then claude got the word on stdin at the first and the resumed turn, and neither turn's arguments hold it
 	calls := starts()
 	if len(calls) != 2 {
 		t.Fatalf("claude was started %d times, want 2", len(calls))
 	}
-	if !strings.Contains(calls[0].prompt, madeUpWord) {
-		t.Errorf("first prompt lacks %q", madeUpWord)
+	if !slices.Contains(calls[1].args, "--resume") {
+		t.Errorf("second claude args = %q, want a --resume", calls[1].args)
 	}
 	for i, call := range calls {
+		if !strings.Contains(call.prompt, madeUpWord) {
+			t.Errorf("claude start %d prompt lacks %q", i+1, madeUpWord)
+		}
 		if holdsWord(call.args) {
 			t.Errorf("claude start %d args = %q, want none holding %q", i+1, call.args, madeUpWord)
 		}
 	}
 }
 
-func TestRunOnce_KeepsTheIssueOutOfCodexsArgumentsAtTheFirstAndResumedTurn(t *testing.T) {
-	// Given an issue that holds a made-up word, and a codex station whose codex skips finish on its first start
+func TestReply_KeepsTheIssueAndTheReplyOutOfCodexsArgumentsAtTheFirstAndResumedTurn(t *testing.T) {
+	// Given an issue that holds a made-up word, at a codex station listing ask_person, whose codex asks the person on
+	// its first start and calls finish when resumed, and a person's reply that holds the word too
 	f := newFixtureWithBody(t, "", "The save button says "+madeUpWord+".")
 	codexStation(f, "")
-	starts := countingCodex(t, `[ "$n" -gt 1 ] && finish_ok
-`+codexStream(t))
+	withAskPerson(f)
+	stream := testdataPath(t, "codex/success.jsonl")
+	starts := countingCodex(t, `sed -n 1p '`+stream+`'
+if [ "$n" -eq 1 ]; then tool ask_person '{"question":"Which word?"}'; else finish_ok; fi
+sed -n '$p' '`+stream+`'`)
+	parkG1(t, f)
 
-	// When the engine runs once
+	// When the person replies and the engine runs once
+	if err := f.engine.Reply(t.Context(), "G", 1, "implement", 1, "Keep "+madeUpWord+".", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then codex got the word on stdin at the first start, and neither start's arguments hold it
+	// Then codex got the word on stdin at the first and the resumed start, and neither start's arguments hold it
 	calls := starts()
 	if len(calls) != 2 {
 		t.Fatalf("codex was started %d times, want 2", len(calls))
 	}
-	if !strings.Contains(calls[0].stdin, madeUpWord) {
-		t.Errorf("first stdin lacks %q", madeUpWord)
+	if !resumesThread(calls[1].args) {
+		t.Errorf("second codex args = %q, want them to end resume %s -", calls[1].args, codexThread)
 	}
 	for i, call := range calls {
+		if !strings.Contains(call.stdin, madeUpWord) {
+			t.Errorf("codex start %d stdin lacks %q", i+1, madeUpWord)
+		}
 		if holdsWord(call.args) {
 			t.Errorf("codex start %d args = %q, want none holding %q", i+1, call.args, madeUpWord)
 		}

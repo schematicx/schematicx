@@ -21,10 +21,8 @@ const builtinPRSummaryPrompt = "Write the description of a pull request that imp
 	"people who review it. Summarise what the change does and why in a few short paragraphs or a bullet list, " +
 	"based on the diff. Answer with the description only, in Markdown, without a title and without a closing line."
 
-// maxPRDiffBytes keeps the prompt, which goes to claude as one argument, under Linux's 128 KiB limit per argument.
 const maxPRDiffBytes = 64 << 10
 
-// maxPRDiffStatBytes keeps the diff stat small enough that the prompt with the cut diff stays under that limit too.
 const maxPRDiffStatBytes = 4 << 10
 
 // prSummaryNoTools follows every summary prompt, pr-summary.md or not: claude runs without tools, and when it does not
