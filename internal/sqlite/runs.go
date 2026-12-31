@@ -201,13 +201,19 @@ func (s *Store) EarlierAgents(ctx context.Context, letter string, number int) ([
 	return agents, nil
 }
 
-// AddRunEntry appends e to run runID and bumps its work item's seq, in one transaction, and returns the new seq.
+// AddRunEntry appends e to run runID and bumps its work item's seq, in one transaction, and returns the new seq. An
+// answer is set on its call instead; one whose call is not found changes nothing and gives seq 0.
 func (s *Store) AddRunEntry(ctx context.Context, runID int64, e factory.Entry) (int64, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err)
 	}
-	seq, err := addEntry(ctx, New(tx), runID, e)
+	var seq int64
+	if e.Kind == factory.KindAnswer {
+		_, seq, err = answerCall(ctx, New(tx), runID, e)
+	} else {
+		seq, err = addEntry(ctx, New(tx), runID, e)
+	}
 	if err != nil {
 		return 0, errors.Join(fmt.Errorf("add %s entry to run %d: %w", e.Kind, runID, err), tx.Rollback())
 	}
@@ -1044,13 +1050,21 @@ func runEntries(ctx context.Context, q *Queries, runID int64) ([]factory.Entry, 
 func toEntries(rows []RunEntry) ([]factory.Entry, error) {
 	entries := make([]factory.Entry, 0, len(rows))
 	for _, er := range rows {
-		at, err := time.Parse(time.RFC3339, er.CreatedAt)
+		e, err := toEntry(er)
 		if err != nil {
-			return nil, fmt.Errorf("entry %d created_at %q: %w", er.ID, er.CreatedAt, err)
+			return nil, err
 		}
-		entries = append(entries, factory.Entry{Seq: er.Seq, Kind: er.Kind, Data: []byte(er.Data), At: at})
+		entries = append(entries, e)
 	}
 	return entries, nil
+}
+
+func toEntry(er RunEntry) (factory.Entry, error) {
+	at, err := time.Parse(time.RFC3339, er.CreatedAt)
+	if err != nil {
+		return factory.Entry{}, fmt.Errorf("entry %d created_at %q: %w", er.ID, er.CreatedAt, err)
+	}
+	return factory.Entry{Seq: er.Seq, Kind: er.Kind, Data: []byte(er.Data), At: at}, nil
 }
 
 func toRun(row Run) (factory.Run, error) {

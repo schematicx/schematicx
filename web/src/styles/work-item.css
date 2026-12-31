@@ -104,6 +104,7 @@
 .ch-tool-failed .ch-tool-icon { background: var(--tint-fail); }
 .ch-tool-mark { width: 5px; height: 5px; border-radius: 50%; background: var(--run-dot); }
 .ch-tool-failed .ch-tool-mark { background: var(--fail-dot); }
+.ch-tool-unanswered .ch-tool-mark { background: var(--t3); }
 .ch-tool-name { flex: none; min-width: 40px; font: 12px var(--mono); color: var(--t2); }
 .ch-tool-arg { flex: 1; min-width: 0; font: 12px var(--mono); color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch-tool-detail { flex: none; font: 11px var(--mono); color: var(--t3); }

@@ -187,14 +187,15 @@ func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
 		{Name: "Read", Arg: "web/src/Button.tsx", Detail: "export function Button() {", State: factory.ToolOK},
 		{Name: "Bash", Arg: "npm test", Detail: "npm ERR! missing script: test", State: factory.ToolFailed},
 	}}
-	if _, err := f.store.AddRunEntry(t.Context(), runID, entry(t, factory.KindTools, tools, admitted)); err != nil {
+	seq, err := f.store.AddRunEntry(t.Context(), runID, entry(t, factory.KindTools, tools, admitted))
+	if err != nil {
 		t.Fatalf("add tools: %v", err)
 	}
 
 	// When getting G-1
 	code, body := getAuthed(t, f, "/api/work-items/G-1")
 
-	// Then the second entry is the tools entry with each call's name, arg, detail and state
+	// Then the second entry is the tools entry with its seq and each call's name, arg, detail and state
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
 	}
@@ -202,7 +203,7 @@ func TestGetWorkItem_AnswersAToolsEntryAsRunEntryWire(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entries = %v, want the issue and the tools entry", entries)
 	}
-	want := map[string]any{"kind": "tools", "tools": []any{
+	want := map[string]any{"kind": "tools", "seq": float64(seq), "tools": []any{
 		map[string]any{
 			"name": "Read", "arg": "web/src/Button.tsx", "detail": "export function Button() {", "state": "ok",
 		},

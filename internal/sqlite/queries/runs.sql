@@ -96,6 +96,25 @@ UPDATE runs SET session_id = ? WHERE id = ?;
 -- name: ListRunEntries :many
 SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 
+-- name: ListRunEntriesBefore :many
+SELECT * FROM run_entries WHERE run_id = sqlc.arg(run_id) AND id < sqlc.arg(before_id)
+ORDER BY id DESC LIMIT sqlc.arg(max_entries);
+
+-- name: LatestWaitingToolsEntriesHolding :many
+SELECT id, seq, data, created_at FROM run_entries
+WHERE run_id = sqlc.arg(run_id) AND kind = 'tools' AND instr(data, '"waiting":true') > 0
+    AND instr(data, sqlc.arg(needle)) > 0
+ORDER BY seq DESC LIMIT 5;
+
+-- name: SetRunEntryData :exec
+UPDATE run_entries SET data = ? WHERE id = ?;
+
+-- name: CountRunEntries :one
+SELECT COUNT(*) FROM run_entries WHERE run_id = ?;
+
+-- name: RunEntryByID :one
+SELECT * FROM run_entries WHERE run_id = ? AND id = ?;
+
 -- name: ListWorkItemEntriesOfKind :many
 SELECT run_entries.* FROM run_entries JOIN runs ON runs.id = run_entries.run_id
 WHERE runs.work_item_id = ? AND run_entries.kind = ? ORDER BY runs.id, run_entries.seq, run_entries.id;

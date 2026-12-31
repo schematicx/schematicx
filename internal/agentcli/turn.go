@@ -131,10 +131,14 @@ func (t Turn) read(stdout io.Reader, onLine func(outputs []Output, session strin
 	reader := bufio.NewReaderSize(stdout, 64<<10)
 	for {
 		line, tooLong, readErr := readLine(reader, maxLineBytes)
+		var outputs []Output
 		if tooLong {
 			t.Log.Warn("skip a claude output line over the limit", "limit_bytes", maxLineBytes)
+			outputs = parser.Skipped(line, t.Now())
 		} else if len(line) > 0 {
-			outputs := parser.Feed(line, t.Now())
+			outputs = parser.Feed(line, t.Now())
+		}
+		if tooLong || len(line) > 0 {
 			if err := onLine(outputs, parser.SessionID()); err != nil {
 				return nil, err
 			}
@@ -150,14 +154,20 @@ func (t Turn) read(stdout io.Reader, onLine func(outputs []Output, session strin
 	}
 }
 
-// readLine reads up to the next newline and returns the line without it, or tooLong and no line when it is longer than
-// limit, having read past it all the same so the next call starts on the following line.
+// skippedPrefixBytes is how much of a line over the limit is kept for the parser to tell what it answered.
+const skippedPrefixBytes = 64 << 10
+
+// readLine reads up to the next newline and returns the line without it, or tooLong and the line's first
+// skippedPrefixBytes when it is longer than limit, having read past it all the same so the next call starts on the
+// following line.
 func readLine(r *bufio.Reader, limit int) (line []byte, tooLong bool, err error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
 		if !tooLong {
 			if len(line)+len(chunk) > limit+1 {
-				tooLong, line = true, nil
+				tooLong = true
+				line = append(line, chunk...)
+				line = line[:min(len(line), skippedPrefixBytes)]
 			} else {
 				line = append(line, chunk...)
 			}

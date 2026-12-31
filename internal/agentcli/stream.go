@@ -4,40 +4,32 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// maxToolText is how many characters of a tool call's arg or detail are kept.
-const maxToolText = 200
+// maxShownText is how many characters of a tool call's arg or detail are kept.
+const maxShownText = 200
 
 // argFields are the input fields that say best what a tool call is about, in the order they are looked for.
 var argFields = []string{"file_path", "path", "pattern", "command", "url", "progress"}
 
-// StreamParser turns claude's stream-json output, fed one line at a time, into outputs: assistant text, tool calls with
-// their results, and the final result with its token usage. It recreates the old engine's StreamJsonParser.
+// StreamParser turns claude's stream-json output, fed one line at a time, into outputs: assistant text, tool calls as
+// they start and their results once they come, and the final result with its token usage. It recreates the old
+// engine's StreamJsonParser.
 type StreamParser struct {
-	log       *slog.Logger
-	pending   []*toolGroup
+	log *slog.Logger
+	// waiting are the ids of the tool calls given and not answered yet, in the order they came.
+	waiting   []string
 	usage     factory.Usage
 	sawResult bool
 	errorText string
 	sessionID string
 	lastText  string
-}
-
-// toolGroup is the tool calls of one assistant message, waiting for their results.
-type toolGroup struct {
-	messageID string
-	calls     []pendingCall
-}
-
-type pendingCall struct {
-	id   string
-	call ToolCall
-	done bool
 }
 
 // NewStreamParser is a parser that logs the lines it skips to log.
@@ -131,6 +123,8 @@ func (p *StreamParser) LastMessage() string {
 	return p.lastText
 }
 
+// assistant is the outputs of an assistant line: its texts, and its tool calls, given as they start and waiting for
+// their results, those next to each other as one Tools output.
 func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 	var outputs []Output
 	for _, c := range l.Message.Content {
@@ -142,82 +136,75 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 			p.lastText = c.Text
 			outputs = append(outputs, Output{Kind: Text, Text: c.Text, At: at})
 		case "tool_use":
-			g := p.group(l.Message.ID)
 			name := c.Name
 			if tool, ok := strings.CutPrefix(name, mcpToolPrefix); ok {
 				name = endpointToolName(tool)
 			}
-			g.calls = append(g.calls, pendingCall{id: c.ID, call: ToolCall{Name: name, Arg: toolArg(c.Input)}})
-		}
-	}
-	return outputs
-}
-
-// group is the waiting group of the assistant message messageID, added when there is none. claude streams each
-// content block of a message as its own line with the same message id.
-func (p *StreamParser) group(messageID string) *toolGroup {
-	if messageID != "" {
-		for _, g := range p.pending {
-			if g.messageID == messageID {
-				return g
+			call := ToolCall{ID: c.ID, Name: name, Arg: toolArg(c.Input), State: ToolOK}
+			call.setInput(string(c.Input))
+			// An answer names its call by id, so a call without one can be given no answer and is not shown as waiting.
+			if c.ID != "" {
+				p.waiting = append(p.waiting, c.ID)
+				call.Waiting = true
 			}
-		}
-	}
-	g := &toolGroup{messageID: messageID}
-	p.pending = append(p.pending, g)
-	return g
-}
-
-func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
-	for _, c := range l.Message.Content {
-		if c.Type == "tool_result" {
-			p.resolve(c)
-		}
-	}
-	// A group whose result line was skipped never completes; it must not hold back the groups after it.
-	var outputs []Output
-	var waiting []*toolGroup
-	for _, g := range p.pending {
-		if !g.complete() {
-			waiting = append(waiting, g)
-			continue
-		}
-		tools := make([]ToolCall, 0, len(g.calls))
-		for _, c := range g.calls {
-			tools = append(tools, c.call)
-		}
-		outputs = append(outputs, Output{Kind: Tools, Tools: tools, At: at})
-	}
-	p.pending = waiting
-	return outputs
-}
-
-func (p *StreamParser) resolve(result contentBlock) {
-	for _, g := range p.pending {
-		for i := range g.calls {
-			c := &g.calls[i]
-			if c.id != result.ToolUseID || c.done {
+			if n := len(outputs); n > 0 && outputs[n-1].Kind == Tools {
+				outputs[n-1].Tools = append(outputs[n-1].Tools, call)
 				continue
 			}
-			c.done = true
-			c.call.Detail = cut(firstNonEmptyLine(resultText(result.Content)))
-			c.call.State = ToolOK
-			if result.IsError {
-				c.call.State = ToolFailed
-			}
-			return
+			outputs = append(outputs, Output{Kind: Tools, Tools: []ToolCall{call}, At: at})
 		}
 	}
-	p.log.Debug("skip a tool result without its tool call", "tool_use_id", result.ToolUseID)
+	return outputs
 }
 
-func (g *toolGroup) complete() bool {
-	for _, c := range g.calls {
-		if !c.done {
-			return false
+// user is an Answer output for each tool result of a user line whose call is waiting.
+func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
+	var outputs []Output
+	for _, c := range l.Message.Content {
+		if c.Type != "tool_result" || !p.takeWaiting(c.ToolUseID) {
+			continue
 		}
+		answer, text := resultText(c.Content)
+		call := ToolCall{ID: c.ToolUseID, Detail: cut(firstNonEmptyLine(text)), State: ToolOK}
+		if c.IsError {
+			call.State = ToolFailed
+		}
+		call.setAnswer(answer)
+		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
 	}
-	return true
+	return outputs
+}
+
+// Skipped answers the waiting calls a tool result line too long to read names in its start, with AnswerOverLineLimit
+// and the state the line's start shows.
+func (p *StreamParser) Skipped(prefix []byte, at time.Time) []Output {
+	state := ToolOK
+	if errorResult.Match(prefix) {
+		state = ToolFailed
+	}
+	var outputs []Output
+	for _, id := range toolUseIDs.FindAllSubmatch(prefix, -1) {
+		if !p.takeWaiting(string(id[1])) {
+			continue
+		}
+		call := ToolCall{ID: string(id[1]), Detail: AnswerOverLineLimit, State: state}
+		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
+	}
+	return outputs
+}
+
+var (
+	toolUseIDs  = regexp.MustCompile(`"tool_use_id"\s*:\s*"([^"\\]+)"`)
+	errorResult = regexp.MustCompile(`"is_error"\s*:\s*true`)
+)
+
+func (p *StreamParser) takeWaiting(id string) bool {
+	if i := slices.Index(p.waiting, id); i >= 0 {
+		p.waiting = slices.Delete(p.waiting, i, i+1)
+		return true
+	}
+	p.log.Debug("skip a tool result without its tool call", "tool_use_id", id)
+	return false
 }
 
 func toolArg(input json.RawMessage) string {
@@ -237,23 +224,26 @@ func toolArg(input json.RawMessage) string {
 	return cut(compact.String())
 }
 
-// resultText is a tool result's content, which claude sends either as a string or as text blocks.
-func resultText(content json.RawMessage) string {
+// resultText is a tool result's content, a string or a list of blocks, as one answer and as its text alone. The answer
+// holds each text block's text and, for each other block, such as a picture, sound or file, its kind alone: [image].
+func resultText(content json.RawMessage) (answer, text string) {
 	var s string
 	if json.Unmarshal(content, &s) == nil {
-		return s
+		return s, s
 	}
 	var blocks []contentBlock
 	if json.Unmarshal(content, &blocks) != nil {
-		return ""
+		return "", ""
 	}
-	var texts []string
+	var parts, texts []string
 	for _, b := range blocks {
 		if b.Type == "text" {
-			texts = append(texts, b.Text)
+			parts, texts = append(parts, b.Text), append(texts, b.Text)
+			continue
 		}
+		parts = append(parts, "["+b.Type+"]")
 	}
-	return strings.Join(texts, "\n")
+	return strings.Join(parts, "\n"), strings.Join(texts, "\n")
 }
 
 func firstNonEmptyLine(s string) string {
@@ -265,11 +255,11 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-// cut keeps s to maxToolText characters, ending in … when it was longer.
+// cut keeps s to maxShownText characters, ending in … when it was longer.
 func cut(s string) string {
 	runes := []rune(s)
-	if len(runes) <= maxToolText {
+	if len(runes) <= maxShownText {
 		return s
 	}
-	return string(runes[:maxToolText-1]) + "…"
+	return string(runes[:maxShownText-1]) + "…"
 }

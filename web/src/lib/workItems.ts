@@ -1,7 +1,7 @@
-import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
+import type { AgentStatus, AgentSummary, ChatEntry, ToolCall, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
 import { bannerOf } from "./banner";
 import { providerLine } from "./provider";
-import { branchUpdatedText, skippedText, unreportedText } from "./text";
+import { branchUpdatedText, NO_ANSWER_TEXT, skippedText, unreportedText } from "./text";
 import { clockText, elapsedText } from "./time";
 import type {
   AgentRefWire,
@@ -14,7 +14,9 @@ import type {
   WorkItemWire,
 } from "../types";
 
-function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItemStatus {
+function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItemStatus;
+function shownStatus(status: WorkItemWire["status"] | AgentStatusWire | "queued"): AgentStatus;
+function shownStatus(status: WorkItemWire["status"] | AgentStatusWire | "queued"): AgentStatus {
   return status === "needs-input" ? "waiting" : status;
 }
 
@@ -173,7 +175,7 @@ function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
   const agent: AgentSummary = {
     station,
     number,
-    status: status === "queued" ? status : shownStatus(status),
+    status: shownStatus(status),
     startTime: clockText(startedAt, timeZone),
     duration: endedAt ? elapsedText((Date.parse(endedAt) - Date.parse(startedAt)) / 1000) : "",
     provider,
@@ -214,19 +216,41 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
   return detail;
 }
 
+/** The chat with `entry` added, or put in the place of the tools entry of the same seq, whose calls it answers. */
+function withEntry(chat: ChatEntry[], issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry[] {
+  const added = [toChatEntry(issue, entry, timeZone)].flat();
+  const seq = entry.kind === "tools" ? entry.seq : undefined;
+  const at = seq === undefined ? -1 : chat.findIndex((shown) => shown.kind === "tools" && shown.seq === seq);
+  return at < 0 ? [...chat, ...added] : chat.toSpliced(at, 1, ...added);
+}
+
+/** The chat as a run of `status` shows it: its calls without an answer are running only while the run is. */
+function withRunStatus(chat: ChatEntry[], status: AgentStatus): ChatEntry[] {
+  const shown = (tool: ToolCall): ToolCall =>
+    tool.state !== "running" && tool.state !== "unanswered"
+      ? tool
+      : status === "running"
+        ? { ...tool, state: "running", detail: "" }
+        : { ...tool, state: "unanswered", detail: NO_ANSWER_TEXT };
+  return chat.map((entry) => (entry.kind === "tools" ? { ...entry, tools: entry.tools.map(shown) } : entry));
+}
+
 /**
- * A work item after one event of its live stream: a new entry goes before Thinking, and Thinking shows only while
- * the item is running, not while it waits for the person's reply.
+ * A work item after one event of its live stream: a new entry goes before Thinking, an answered tools entry takes the
+ * place of the one it answers, and Thinking shows only while the item is running, not while it waits for the person's
+ * reply.
  */
 export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
   if (event.type !== "moved" && event.agent) return applySpawnEvent(item, event, event.agent);
-  const said: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
-  if (event.type === "entry") said.push(...[toChatEntry(item.issue, event.entry, timeZone)].flat());
+  const shown: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
+  const said =
+    event.type === "entry" ? withEntry(shown, item.issue, event.entry, timeZone)
+    : event.type === "status" ? withRunStatus(shown, status)
+    : withRunStatus(shown, "done");
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   const next: WorkItemDetail = { ...item, status, chat };
-  // Only a question to the person waits right after the question; every other wait, after a done or event entry, is a
-  // hold on GitHub.
+  // The stream doesn't say what a wait is for, so this guesses: a last entry of kind `message` may be a question.
   if (event.type === "status") {
     if (status === "waiting" && said.at(-1)?.kind !== "message") next.waitingOnGitHub = true;
     else delete next.waitingOnGitHub;
@@ -263,19 +287,23 @@ export type LiveWorkItemChange =
 
 export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, pending: [] };
 
-// A finished or failed item that runs again starts a new run, which only an answer can show; a waiting run that
-// resumes goes on as the same run.
-const startsNewRun = (item: WorkItemDetail, event: WorkItemEventWire) =>
-  event.type === "status" && !event.agent && event.status === "running" && (item.status === "done" || item.status === "failed");
+// After a done entry or a failure the item goes on in a new run; a wait for the person or for spawned agents ends in the
+// same run. An issue entry opens a run at each start. Only an answer says which run is shown.
+const startsRun = (item: WorkItemDetail, event: WorkItemEventWire) => {
+  if (event.type === "moved" || event.agent) return false;
+  if (event.type === "entry") return event.entry.kind === "issue";
+  if (event.status !== "running") return false;
+  return item.status === "done" || item.status === "failed" || item.chat.some((entry) => entry.kind === "done");
+};
 
-// Applies the pending events that follow on from `seq` without a gap or a new run; the rest wait for an answer.
+// Applies the pending events that follow on from `seq` without a gap or a run's start; the rest wait for an answer.
 function settle(live: LiveWorkItem): LiveWorkItem {
   if (!live.item) return live;
   let { item, seq } = live;
   const pending: WorkItemEventWire[] = [];
   for (const event of [...live.pending].sort((a, b) => a.seq - b.seq)) {
     if (event.seq <= seq) continue;
-    if (event.seq === seq + 1 && pending.length === 0 && !startsNewRun(item, event)) {
+    if (event.seq === seq + 1 && pending.length === 0 && !startsRun(item, event)) {
       item = applyWorkItemEvent(item, event);
       seq = event.seq;
     } else pending.push(event);
