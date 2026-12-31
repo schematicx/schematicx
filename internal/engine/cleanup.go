@@ -156,6 +156,9 @@ func (r *Engine) cleanUpNow(ctx, storeCtx context.Context, c factory.Cleanup) er
 // sendDueCleanups sends each due clean-up not going yet as an action of its own, once a runner is announced to carry
 // it out, and returns without waiting for their answers. The error is only a failing store.
 func (r *Engine) sendDueCleanups(ctx context.Context) error {
+	if r.startsStopped.Load() {
+		return nil
+	}
 	r.cleanups.sending.Lock()
 	defer r.cleanups.sending.Unlock()
 	due, err := r.Store.DueCleanups(ctx, r.now())

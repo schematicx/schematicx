@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
@@ -424,6 +425,8 @@ type Engine struct {
 
 	wakeOnce sync.Once
 	wake     chan struct{}
+	// startsStopped is set by StopStarting: no clean-up is sent and no run starts any more, while those going on go on.
+	startsStopped atomic.Bool
 
 	jobs     jobBoard
 	actions  actionBoard
@@ -500,6 +503,12 @@ func (r *Engine) lockRef(ref string) func() {
 	r.mu.Unlock()
 	l.Lock()
 	return l.Unlock
+}
+
+// StopStarting makes Run and RunOnce send no further clean-up and start no further run, while the runs they started and
+// those Recover went on with go on until their context ends.
+func (r *Engine) StopStarting() {
+	r.startsStopped.Store(true)
 }
 
 // Wake makes a running Run look for work at once rather than at its next tick. It never blocks.
@@ -614,6 +623,9 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed func(error)) (left bool, startErr error) {
 	r.endUnended(ctx)
 	r.renewHeld(ctx)
+	if r.startsStopped.Load() {
+		return false, nil
+	}
 	if r.endAllStillOwed() {
 		return false, nil
 	}

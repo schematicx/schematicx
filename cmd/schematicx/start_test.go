@@ -914,6 +914,91 @@ func TestStart_EndsTheTurnOfItsOwnRunnerWithinTheShutdownTimeoutWhenStopped(t *t
 	}
 }
 
+func TestStart_LetsACallThroughTheGatewayUnderWayWhenStoppedFinishWithItsRealAnswer(t *testing.T) {
+	// Given a started server whose definition is a clone of acme/factory, and a fake GitHub that holds its list of open
+	// pull requests, which has the open edit #3 of minimal, until the test lets it go
+	asked, release := make(chan struct{}), make(chan struct{})
+	var askedOnce sync.Once
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveTokensLoginAndLabelEvents(w, r) {
+			return
+		}
+		if r.URL.Path != "/repos/acme/factory/pulls" {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
+		askedOnce.Do(func() { close(asked) })
+		<-release
+		_, _ = io.WriteString(w, `[{"number":3,"html_url":"https://github.com/acme/factory/pull/3",`+
+			`"head":{"ref":"factory-edit/minimal-1"}}]`)
+	}))
+	t.Cleanup(fakeGitHub.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", gitClone(t), "--github", "acme/widgets", "--yes"))
+	var dir string
+	rewriteConfig(t, home, func(c *config.Config) { dir = c.Definition })
+	for _, args := range [][]string{
+		{"init", "--quiet", dir},
+		{"-C", dir, "remote", "add", "origin", "https://github.com/acme/factory.git"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	base, stop := startWithOptions(t, startOptions{
+		gitHubGitURL: cloneOrigin, home: home, pollInterval: time.Hour,
+		github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+	})
+	cookie := signInCookie(t, base, token)
+	edit := `{"changes":[{"path":"factories/minimal/stations/triage.md","content":"Triage it.\n"}]}`
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/factories/minimal/edits",
+		strings.NewReader(edit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	answered := make(chan string, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answered <- err.Error()
+			return
+		}
+		_ = resp.Body.Close()
+		answered <- resp.Status
+	}()
+	<-asked
+
+	// When the server is stopped while GitHub holds the list, and GitHub answers once the server takes no new call
+	stopped := make(chan startResult, 1)
+	go func() { stopped <- stop() }()
+	for deadline := time.Now().Add(shutdownTimeout); ; time.Sleep(10 * time.Millisecond) {
+		if code, _ := httpGet(t, base+"/api/session"); code == http.StatusServiceUnavailable {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server never refused a new call after the stop")
+		}
+	}
+	close(release)
+
+	// Then the save gets GitHub's answer, refused for the open #3, and the server exits 0
+	if got := <-answered; got != "409 Conflict" {
+		t.Errorf("POST edits = %s, want 409 Conflict for the open edit #3", got)
+	}
+	if result := <-stopped; result.code != 0 {
+		t.Errorf("stop = %d, stderr %q; want 0", result.code, result.stderr)
+	}
+}
+
 // liveTurnJobs counts the turn jobs in the database at path that have not ended.
 func liveTurnJobs(t *testing.T, path string) int {
 	t.Helper()

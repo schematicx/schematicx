@@ -726,7 +726,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	gatewayJobsKey := rand.Text()
 	// The program's own runner ends its turns through the server after the gate has closed, so that its runs end too.
 	localRunnerKey := rand.Text()
-	gate := &httpapi.Gate{Through: func(r *http.Request) bool {
+	gate := &httpapi.Gate{Long: httpapi.LongCall, Through: func(r *http.Request) bool {
 		return subtle.ConstantTimeCompare([]byte(r.Header.Get(localRunnerHeader)), []byte(localRunnerKey)) == 1
 	}}
 	rest := http.NewServeMux()
@@ -738,7 +738,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	rest.Handle("/", gate.Wrap(afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
 		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine))))
 	unused := newConns{conns: map[net.Conn]struct{}{}}
-	server := engineServer(ctx, gatewayjobs.NewHandler(board, gatewayJobsKey, logger), rest, logger)
+	// The calls the gate took before the stop still need their contexts through the drain; the gate ends them after it.
+	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
+	server := engineServer(serveCtx, gatewayjobs.NewHandler(board, gatewayJobsKey, logger), rest, logger)
 	server.ConnState = unused.track
 	// The runner's client may leave a connection that sent nothing, which Shutdown would wait 5 seconds on.
 	server.RegisterOnShutdown(unused.closeAll)
@@ -761,13 +764,16 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// Recover's calls to the gateway go as jobs it takes from this server, so the server serves and the gateway pulls
 	// first, while the app's requests wait for Recover. The runs it goes on with end with the engine's own, so a stop
 	// for a refused identity also leaves their turns to their runners and Run's wait for them ends.
-	runCtx, stopRunning := context.WithCancel(ctx)
+	// The runs go on until the calls the gate took before the stop have ended, as those calls carry them on.
+	runCtx, stopRunning := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRunning()
+	stopRecovering := context.AfterFunc(ctx, stopRunning)
 	if err := engine.Recover(runCtx); err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	stopRecovering()
 	close(recovered)
 	pollCtx, stopPolling := context.WithCancel(ctx)
 	polled := make(chan struct{})
@@ -861,8 +867,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		code = 1
 	case <-ctx.Done():
 	}
-	// From here the engine takes no new call, and the calls it took end, within a few seconds, before its runs are left
-	// to their runners: a finish or a question an agent handed in is stored first.
+	// From here the engine starts no new work and takes no new call, and the calls it took end, within a few seconds,
+	// before its runs are left to their runners: a finish, a question or a GitHub post an agent handed in is carried
+	// out first.
+	engine.StopStarting()
 	drainCtx, drained := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	gate.Close(drainCtx)
 	drained()
@@ -875,6 +883,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	stopPolling()
 	<-polled
 	stopPulling()
+	stopServing()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
@@ -960,8 +969,8 @@ func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.L
 }
 
 // engineServer serves gatewayJobs under gatewayjobs.ProtocolPath and rest under every other path. rest's requests end
-// with ctx, so open event streams do not hold Shutdown until its timeout. The gateway's requests do not: it still
-// carries out the engine's last calls after ctx ends, and a held request answered at once would be sent again at once.
+// with ctx, so open requests do not hold Shutdown until its timeout. The gateway's requests do not: it still carries
+// out the engine's last calls after ctx ends, and a held request answered at once would be sent again at once.
 func engineServer(ctx context.Context, gatewayJobs, rest http.Handler, logger *slog.Logger) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle(gatewayjobs.ProtocolPath, gatewayJobs)

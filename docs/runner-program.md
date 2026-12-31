@@ -43,7 +43,8 @@ its restart, and is never sent twice, so a tool that posts to GitHub never posts
   dial fails), it waits, from 50 ms growing to 1 s, and tries again.
 - Once the request's headers were written (the trace's `WroteHeaders`), a failure, such as the connection dropping,
   the time limit passing before an answer, or something in front of the engine answering 502 or 503 (the engine may
-  have carried the call out and died before its answer), is not tried again. The agent gets a JSON-RPC error for its call's id that
+  have carried the call out and died before its answer, or the engine stopped while carrying it out), is not tried
+  again. The agent gets a JSON-RPC error for its call's id that
   the engine restarted or stopped answering during the call, that it may have been carried out, and to check before
   calling the tool again.
 - An answer 503 with `Schematicx-Not-Taken` (`factory.NotTakenHeader`) is the engine saying that it is stopping and did

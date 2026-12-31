@@ -189,3 +189,22 @@ func TestRun_ReturnsOnceARunItWentOnWithAfterTheRestartHasEnded(t *testing.T) {
 		})
 	}
 }
+
+func TestStopStarting_LeavesAWaitingWorkItemWithoutARun(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine with G-1 waiting for its first run, told to stop starting
+	f := newFixture(t, "")
+	fakeClaude(t, f.engine, "exit 0")
+	f.engine.StopStarting()
+
+	// When the engine runs
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-1 has no run
+	if d := detail(t, f.store); d.Run != nil {
+		t.Errorf("G-1 has run %+v, want none", *d.Run)
+	}
+}
