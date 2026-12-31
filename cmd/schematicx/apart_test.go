@@ -100,7 +100,8 @@ type childProcess struct {
 	waited         chan struct{}
 }
 
-func startChild(t *testing.T, env []string) *childProcess {
+// startChild starts the test binary with env and extra as its files from fd 3 on, and closes extra once it has started.
+func startChild(t *testing.T, env []string, extra ...*os.File) *childProcess {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -110,8 +111,12 @@ func startChild(t *testing.T, env []string) *childProcess {
 		cmd: exec.CommandContext(t.Context(), self), stdout: &syncBuffer{}, stderr: &syncBuffer{},
 		waited: make(chan struct{}),
 	}
-	c.cmd.Env, c.cmd.Stdout, c.cmd.Stderr = env, c.stdout, c.stderr
-	if err := c.cmd.Start(); err != nil {
+	c.cmd.Env, c.cmd.Stdout, c.cmd.Stderr, c.cmd.ExtraFiles = env, c.stdout, c.stderr, extra
+	err = c.cmd.Start()
+	for _, f := range extra {
+		_ = f.Close()
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	go func() {
@@ -266,8 +271,9 @@ finish_ok; cat '`+stream+"'")
 	})
 	// The gateway reads it once as it starts.
 	t.Setenv(config.DefaultJiraTokenEnv, jiraMarker)
-	engine := childEngine{Home: home, Listen: freeAddress(t), Log: true}
-	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen,
+	listener := keptListener(t)
+	engine := childEngine{Home: home, Log: true}
+	gw := startGatewayOn(t, gatewayFolder(t, "http://"+listener.Addr().String(),
 		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"+
 			"jira: { site: '"+jiraServer.URL+"', token_env: "+config.DefaultJiraTokenEnv+" }\n"), gitHubServer.URL,
 		map[string]string{"acme/widgets": fakeGitHub.origin})
@@ -284,7 +290,8 @@ finish_ok; cat '`+stream+"'")
 	}
 	engineProbe, runnerProbe := filepath.Join(records, "engine-probe"), filepath.Join(records, "runner-probe")
 	engineWall := walled(t, gatewayURL.Host, engineProbe)
-	engineProcess := startChild(t, apartEnv(bin, keys, append(engineWall, childEngineEnv+"="+string(engineValue))...))
+	engineProcess := startChild(t, apartEnv(bin, keys, append(engineWall, childEngineEnv+"="+string(engineValue))...),
+		listenerFile(t, listener))
 	runnerDir := t.TempDir()
 	placeClone(t, fakeGitHub.origin, runnerDir)
 	runner := childRunner{Dir: runnerDir, Gateway: gw, Dials: filepath.Join(records, "runner-dials")}
@@ -292,9 +299,9 @@ finish_ok; cat '`+stream+"'")
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "http://" + engine.Listen
+	base := "http://" + listener.Addr().String()
 	waitForServer(t, engineProcess, base)
-	runnerWall := walled(t, engine.Listen, runnerProbe)
+	runnerWall := walled(t, listener.Addr().String(), runnerProbe)
 	runnerProcess := startChild(t, apartEnv(bin, keys, append(runnerWall, childRunnerEnv+"="+string(runnerValue))...))
 
 	// When the engine runs M-1 until it ends and has searched Jira through the gateway, the engine's and the runner's environments are read, and the runner and

@@ -15,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/mcpauth/mcpauthtest"
+	"github.com/schematicx/schematicx/internal/porttest"
 )
 
 // fakeMCPProgramArg as the only argument makes the test binary an MCP server on stdin and stdout.
@@ -252,9 +253,7 @@ func TestMCPAdd_AddsAProgramServerWithItsEnv(t *testing.T) {
 func TestMCPAdd_RefusesAServerThatDoesNotAnswerAndLeavesTheConfig(t *testing.T) {
 	// Given a home and a url where nothing answers any more
 	home, configPath := mcpHome(t, mcpHomeConfig)
-	ts := httptest.NewServer(http.NotFoundHandler())
-	url := ts.URL + "/mcp"
-	ts.Close()
+	url := "http://" + porttest.Reserve(t).Addr() + "/mcp"
 
 	// When adding it
 	code, _, stderr := runCommand("mcp", "add", "sentry", "--home", home, "--url", url)
