@@ -97,7 +97,8 @@ type childProcess struct {
 	waited         chan struct{}
 }
 
-func startChild(t *testing.T, env []string) *childProcess {
+// startChild starts the test binary with env and extra as its files from fd 3 on, and closes extra once it has started.
+func startChild(t *testing.T, env []string, extra ...*os.File) *childProcess {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -107,8 +108,12 @@ func startChild(t *testing.T, env []string) *childProcess {
 		cmd: exec.CommandContext(t.Context(), self), stdout: &syncBuffer{}, stderr: &syncBuffer{},
 		waited: make(chan struct{}),
 	}
-	c.cmd.Env, c.cmd.Stdout, c.cmd.Stderr = env, c.stdout, c.stderr
-	if err := c.cmd.Start(); err != nil {
+	c.cmd.Env, c.cmd.Stdout, c.cmd.Stderr, c.cmd.ExtraFiles = env, c.stdout, c.stderr, extra
+	err = c.cmd.Start()
+	for _, f := range extra {
+		_ = f.Close()
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	go func() {
@@ -232,7 +237,8 @@ finish_ok; cat '`+stream+"'")
 	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	engine := childEngine{Home: home, Listen: freeAddress(t), Log: true}
+	listener := keptListener(t)
+	engine := childEngine{Home: home, Listen: listener.Addr().String(), Log: true, Inherited: true}
 	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen,
 		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"), gitHubServer.URL,
 		map[string]string{"acme/widgets": fakeGitHub.origin})
@@ -249,7 +255,8 @@ finish_ok; cat '`+stream+"'")
 	}
 	engineProbe, runnerProbe := filepath.Join(records, "engine-probe"), filepath.Join(records, "runner-probe")
 	engineWall := walled(t, gatewayURL.Host, engineProbe)
-	engineProcess := startChild(t, apartEnv(bin, keys, append(engineWall, childEngineEnv+"="+string(engineValue))...))
+	engineProcess := startChild(t, apartEnv(bin, keys, append(engineWall, childEngineEnv+"="+string(engineValue))...),
+		listenerFile(t, listener))
 	runnerDir := t.TempDir()
 	placeClone(t, fakeGitHub.origin, runnerDir)
 	runner := childRunner{Dir: runnerDir, Gateway: gw, Dials: filepath.Join(records, "runner-dials")}

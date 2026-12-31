@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/config"
@@ -52,10 +51,11 @@ func TestEngineRestart_TheGatewayStartedOnceGoesOnAndTheTicketEndsMergedWithEach
   tool merge_pr '{}' ;;
 esac
 finish_ok; cat '`+stream+"'")
-	engine := childEngine{Home: home, Listen: freeAddress(t)}
+	listener := keptListener(t)
+	engine := childEngine{Home: home, Listen: listener.Addr().String()}
 	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen, "may_merge: [acme/widgets]\n"),
 		gitHubServer.URL, map[string]string{"acme/widgets": fakeGitHub.origin})
-	base, stopEngine := startChildEngine(t, engine)
+	_, stopEngine := startChildEngine(t, engine, listener)
 	runnerDir := t.TempDir()
 	placeClone(t, fakeGitHub.origin, runnerDir)
 	runnerOpts, ok := parseRunnerStart([]string{"--dir", runnerDir, "--gateway", gw, "--name", "laptop"}, io.Discard)
@@ -77,8 +77,7 @@ finish_ok; cat '`+stream+"'")
 	// When the engine's process stops with SIGTERM during merge's run and starts again on the same home and address,
 	// with the gateway left as it is, and M-1 runs until it ends
 	stopEngine()
-	engine.Listen = strings.TrimPrefix(base, "http://")
-	base, _ = startChildEngine(t, engine)
+	base, _ := startChildEngine(t, engine, listener)
 	if err := os.WriteFile(restarted, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
