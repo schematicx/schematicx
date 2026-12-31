@@ -649,6 +649,9 @@ func (r *Engine) startWaiting(ctx context.Context, runs *sync.WaitGroup, failed 
 		if err := ctx.Err(); err != nil {
 			return true, errors.Join(startErr, err)
 		}
+		if r.startsStopped.Load() {
+			return false, startErr
+		}
 		res, ok := r.reservePlace(w.ref, w.provider)
 		if !ok {
 			left = true

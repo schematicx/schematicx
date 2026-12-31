@@ -3,16 +3,20 @@ package httpapi_test
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // gateOutcome is what a call behind a gate got, and whether its handler ran.
@@ -163,6 +167,88 @@ func TestGate_AnswersACallStillUnderWayWhenCloseEndsThatItMayHaveBeenCarriedOut(
 	// Then the call is answered 503 without the not-taken header, in place of the handler's 500
 	if diff := cmp.Diff(gateOutcome{Status: http.StatusServiceUnavailable}, <-answered); diff != "" {
 		t.Errorf("call (-want +got):\n%s", diff)
+	}
+}
+
+// heldJobs holds each take and extension until its call's context ends; a take then gives job 7 when claimed is set, as
+// one that claimed the job just before.
+type heldJobs struct {
+	httpapi.Jobs
+	claimed bool
+	entered chan struct{}
+}
+
+func (h *heldJobs) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
+	close(h.entered)
+	<-ctx.Done()
+	if !h.claimed {
+		return 0, runner.TurnRequest{}, false, nil
+	}
+	return 7, runner.TurnRequest{}, true, nil
+}
+
+func (h *heldJobs) ExtendJob(ctx context.Context, _ string, _ int64) (time.Time, bool, *runner.TurnStop, error) {
+	close(h.entered)
+	<-ctx.Done()
+	return time.Time{}, true, nil, nil
+}
+
+func TestGate_CloseEndsARunnersHeldCallAtOnceAndAnswersWhatItGot(t *testing.T) {
+	t.Parallel()
+	const take = `{"holder":"r1","session":"s1","take":1}`
+	for _, tt := range []struct {
+		name, path, body string
+		claimed          bool
+		status           int
+		answer           string
+	}{
+		{
+			name: "a take that claimed a job", path: "jobs/take", body: take, claimed: true,
+			status: http.StatusOK, answer: `"job":7`,
+		},
+		{
+			name: "a take that got nothing", path: "jobs/take", body: take,
+			status: http.StatusServiceUnavailable, answer: httpapi.StoppingText,
+		},
+		{
+			name: "a lease extension", path: "jobs/7/extend", body: `{"holder":"r1"}`,
+			status: http.StatusOK, answer: `"extended":true`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a runner's call held by the runner API behind the engine's gate
+			jobs := &heldJobs{claimed: tt.claimed, entered: make(chan struct{})}
+			gate := &httpapi.Gate{Long: httpapi.LongCall}
+			api := httpapi.NewRunner(jobs, runnerKey, slog.New(slog.DiscardHandler))
+			api.HoldFor = time.Hour
+			server := httptest.NewServer(gate.Wrap(api))
+			t.Cleanup(server.Close)
+			type answer struct {
+				status int
+				body   string
+			}
+			answered := make(chan answer, 1)
+			go func() {
+				status, body := postRunner(t, server.URL, tt.path, "Bearer "+runnerKey, currentProtocol, tt.body)
+				answered <- answer{status, body}
+			}()
+			<-jobs.entered
+
+			// When the gate is closed with 10 s for the calls it waits for
+			limit, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			gate.Close(limit)
+
+			// Then Close did not use up that time, and the call got its own answer, or that the engine is stopping
+			if limit.Err() != nil {
+				t.Error("Close waited for the held call")
+			}
+			if got := <-answered; got.status != tt.status || !strings.Contains(got.body, tt.answer) {
+				t.Errorf("call = %d %q, want %d with %q", got.status, got.body, tt.status, tt.answer)
+			}
+		})
 	}
 }
 

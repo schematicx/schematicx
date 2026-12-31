@@ -238,14 +238,15 @@ var errDetached = errors.New("the engine shut down; the turn's runner goes on wi
 
 // waitForJob waits until job's last report arrives, and answers it, or a failure: no runner took the job before the
 // turn was stopped, its runner did not extend the lease in time, which ends the job, or a report of its runner was
-// refused for good. Once turnCtx ends, its cause is recorded on the job as its stop, for the answers to its runner,
-// unless ctx, the engine's, ended while a runner other than ProcessHolder holds the job: that detaches the job, which
-// answers its reports and extensions with factory.ErrJobDetached from then on, answers errDetached and leaves the job
-// live, as a killed engine does. A job whose last report was stored first is answered as without the shutdown.
+// refused for good. Once turnCtx, which ends with ctx, ends, its cause is recorded on the job as its stop, for the
+// answers to its runner. Once ctx, the engine's, ends while a runner other than ProcessHolder holds the job, also after
+// turnCtx ended, that detaches the job, which answers its reports and extensions with factory.ErrJobDetached from then
+// on, answers errDetached and leaves the job live, as a killed engine does. A job whose last report was stored first is
+// answered as without the shutdown.
 func (r *Engine) waitForJob(ctx, turnCtx context.Context, job *jobWait) (jobEnd, string, error) {
 	storeCtx := context.WithoutCancel(ctx)
 	taken := job.takenCh
-	stopped := turnCtx.Done()
+	stopped, shutDown := turnCtx.Done(), ctx.Done()
 	var lease *time.Timer
 	var leaseEnded <-chan time.Time
 	defer func() {
@@ -277,24 +278,31 @@ func (r *Engine) waitForJob(ctx, turnCtx context.Context, job *jobWait) (jobEnd,
 			return jobEnd{}, r.lapsedReason(job), nil
 		case <-stopped:
 			stopped = nil
-			if ctx.Err() != nil && r.leftToItsRunner(job) {
-				if r.beforeDetach != nil {
-					r.beforeDetach()
-				}
-				if job.detach() {
-					return jobEnd{}, "", errDetached
-				}
-				// The last report was stored before the job could be detached, so its end is the run's.
-				stopped, taken, leaseEnded = nil, nil, nil
+			if ctx.Err() != nil {
+				// The shutdown's own case decides whether the turn is stopped or left to its runner.
 				continue
 			}
 			job.stop(context.Cause(turnCtx))
 			if r.jobs.withdraw(job) {
-				if err := r.Store.EndJob(storeCtx, job.id); err != nil {
-					return jobEnd{}, "", err
-				}
-				return jobEnd{}, "no runner took the turn before it was stopped", nil
+				return r.endWithdrawn(storeCtx, job)
 			}
+		case <-shutDown:
+			stopped, shutDown = nil, nil
+			if r.jobs.withdraw(job) {
+				return r.endWithdrawn(storeCtx, job)
+			}
+			if job.holder == r.ProcessHolder {
+				job.stop(context.Cause(turnCtx))
+				continue
+			}
+			if r.beforeDetach != nil {
+				r.beforeDetach()
+			}
+			if job.detach() {
+				return jobEnd{}, "", errDetached
+			}
+			// The last report was stored before the job could be detached, so its end is the run's.
+			taken, leaseEnded = nil, nil
 		}
 	}
 }
@@ -310,14 +318,12 @@ func (w *jobWait) detach() bool {
 	return true
 }
 
-// leftToItsRunner reports whether a runner that outlives this process holds w: one other than ProcessHolder.
-func (r *Engine) leftToItsRunner(w *jobWait) bool {
-	select {
-	case <-w.takenCh:
-		return w.holder != r.ProcessHolder
-	default:
-		return false
+// endWithdrawn ends w's job, which was withdrawn before a runner took it, and answers as waitForJob does.
+func (r *Engine) endWithdrawn(ctx context.Context, w *jobWait) (jobEnd, string, error) {
+	if err := r.Store.EndJob(ctx, w.id); err != nil {
+		return jobEnd{}, "", err
 	}
+	return jobEnd{}, "no runner took the turn before it was stopped", nil
 }
 
 // lapsedReason stops w's turn, so its holder's open extension answers the stop, and gives the run's failure.

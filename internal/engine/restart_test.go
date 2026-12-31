@@ -449,12 +449,14 @@ func recovered(t *testing.T, f fixture) *engine.Engine {
 	return eng
 }
 
-// restartIf is a recovered engine over f when restart, else eng.
+// restartIf is a recovered engine over f when restart, else eng. The clean-ups eng sent end first: eng still takes
+// actions from f's store, so it could take the recovered engine's while one of its own waits.
 func restartIf(t *testing.T, f fixture, eng *engine.Engine, restart bool) *engine.Engine {
 	t.Helper()
 	if !restart {
 		return eng
 	}
+	eng.WaitForCleanups()
 	return recovered(t, f)
 }
 

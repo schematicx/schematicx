@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,8 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/runner"
+	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 func TestRunOnce_LeavesATurnOfASeparateRunnerGoingWhenTheEngineShutsDownForTheRestartToGoOnWith(t *testing.T) {
@@ -129,6 +132,54 @@ func TestRunOnce_EndsARunDoneWhoseLastReportWasStoredAsTheEngineShutDown(t *test
 	}
 }
 
+func TestRunOnce_LeavesATurnStoppedAtItsDeadlineToItsRunnerWhenTheEngineThenShutsDown(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run on an engine with leases of an hour, whose turn remoteHolder was told to stop at the time limit
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	left := leaveRunningTurn(t, f, time.Now().Add(300*time.Millisecond), true)
+	old := engineAfterRestart(t, f)
+	old.JobLease = time.Hour
+	announce(t, old, remoteHolder)
+	ctx, shutDown := context.WithCancel(t.Context())
+	defer shutDown()
+	if err := old.Recover(ctx); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	ran := make(chan error, 1)
+	go func() { ran <- old.RunOnce(ctx) }()
+	_, _, stop, err := old.ExtendJob(t.Context(), remoteHolder, left.jobID)
+	if err != nil || stop == nil || stop.Cause != runner.StopTimeLimit {
+		t.Fatalf("extension = %+v, %v; want the time limit's stop", stop, err)
+	}
+
+	// When the engine shuts down before the turn's last report, and remoteHolder sends that to the restarted engine
+	shutDown()
+	select {
+	case err := <-ran:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunOnce = %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the engine still waited for the turn 10 s after its shutdown")
+	}
+	eng := engineAfterRestart(t, f)
+	announce(t, eng, remoteHolder)
+	if err := eng.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	wait := runInBackground(t, eng)
+	stored, _ := report(t, eng, left, 2, "two", &runner.TurnEnd{ExitFailed: true, ExitReason: "killed", TimedOut: true})
+	wait()
+
+	// Then the restarted engine stored the report and failed the run with the time limit's reason
+	d := detail(t, f.store)
+	want := "stopped at the time limit of 1h"
+	if !stored || d.Run.Status != factory.RunFailed || d.Run.FailureReason != want {
+		t.Errorf("report stored = %t, run = %+v; want stored and failed with %q", stored, d.Run, want)
+	}
+}
+
 func TestRun_ReturnsOnceARunItWentOnWithAfterTheRestartHasEnded(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -206,5 +257,54 @@ func TestStopStarting_LeavesAWaitingWorkItemWithoutARun(t *testing.T) {
 	// Then G-1 has no run
 	if d := detail(t, f.store); d.Run != nil {
 		t.Errorf("G-1 has run %+v, want none", *d.Run)
+	}
+}
+
+func TestStopStarting_StartsNoneOfTheRunsAPassUnderWayHadListed(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine that is told to stop starting just as its pass has listed G-1 as waiting
+	var f fixture
+	f = newFixtureWithStore(t, "", "The save button has no label.", func(s *sqlite.Store) engine.Store {
+		return &faultStore{Store: s, listWaitingWorkItems: func(ctx context.Context) ([]factory.WorkItem, error) {
+			items, err := s.ListWaitingWorkItems(ctx)
+			f.engine.StopStarting()
+			return items, err
+		}}
+	})
+	fakeClaude(t, f.engine, "exit 0")
+
+	// When the engine runs
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then G-1 has no run
+	if d := detail(t, f.store); d.Run != nil {
+		t.Errorf("G-1 has run %+v, want none", *d.Run)
+	}
+}
+
+func TestStopStarting_KeepsTheCleanupsOfARunThatEndsAfterItStoredWithoutSendingThem(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run whose turn remoteHolder took, on an engine told to stop starting
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, remoteHolder)
+	wait := runInBackground(t, f.engine)
+	jobID, req := takeTurn(t, f.engine)
+	f.engine.StopStarting()
+
+	// When the run ends
+	finishTurn(t, f.engine, jobID, req)
+	wait()
+
+	// Then the release of its worktree is still stored, never tried
+	due, err := f.store.DueCleanups(t.Context(), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(due, func(c factory.Cleanup) bool { return c.Kind == factory.CleanupRelease }) {
+		t.Errorf("stored clean-ups = %+v, want the run's %s", due, factory.CleanupRelease)
 	}
 }

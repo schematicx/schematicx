@@ -26,7 +26,8 @@ type Gate struct {
 	// Through reports whether a call goes in whether the gate is closed or not; nil lets none in that way.
 	Through func(*http.Request) bool
 	// Long reports whether a call may stay open for long and may be sent again unchanged, such as an event stream or a
-	// held take: Close ends it at once instead of waiting for it. nil makes no call long.
+	// held take: Close ends it at once instead of waiting for it, while a 200 its handler still answers goes out. nil
+	// makes no call long.
 	Long func(*http.Request) bool
 
 	mu     sync.Mutex
@@ -95,8 +96,9 @@ func (g *Gate) leave(call *gateCall) {
 }
 
 // Close closes the gate, ends the long calls under way at once and waits until the other calls it let in before end,
-// or ctx does. Then it ends those still under way: one whose handler had not answered yet is answered with WriteCut,
-// as it may have been carried out. It returns once their handlers have returned too, or a second later.
+// or ctx does. A long call whose handler then does not answer 200 is answered with WriteStopping. Then it ends those
+// still under way: one whose handler had not answered yet is answered with WriteCut, as it may have been carried out.
+// It returns once their handlers have returned too, or a second later.
 func (g *Gate) Close(ctx context.Context) {
 	g.mu.Lock()
 	g.closed = true
@@ -127,7 +129,8 @@ func (g *Gate) Close(ctx context.Context) {
 	}
 }
 
-// end ends the call's context, so that its answer is written by answer unless its handler had already started one.
+// end ends the call's context, so that its answer is written by answer unless its handler had already started one, or
+// the call is long and its handler still answers 200.
 func (c *gateCall) end(answer func(http.ResponseWriter)) {
 	c.mu.Lock()
 	if c.endedBy == nil {
@@ -138,7 +141,8 @@ func (c *gateCall) end(answer func(http.ResponseWriter)) {
 }
 
 // gateWriter passes a handler's answer on, unless the gate ended the call before the handler started it: then it writes
-// the gate's answer instead and drops the handler's.
+// the gate's answer instead and drops the handler's, but for a long call's 200, such as a job its take had already
+// claimed.
 type gateWriter struct {
 	w    http.ResponseWriter
 	call *gateCall
@@ -147,13 +151,13 @@ type gateWriter struct {
 func (g *gateWriter) Header() http.Header { return g.w.Header() }
 
 func (g *gateWriter) WriteHeader(code int) {
-	if g.passes() {
+	if g.passes(code) {
 		g.w.WriteHeader(code)
 	}
 }
 
 func (g *gateWriter) Write(b []byte) (int, error) {
-	if !g.passes() {
+	if !g.passes(http.StatusOK) {
 		return len(b), nil
 	}
 	return g.w.Write(b)
@@ -162,8 +166,9 @@ func (g *gateWriter) Write(b []byte) (int, error) {
 // Unwrap lets http.ResponseController flush and set deadlines on the underlying writer.
 func (g *gateWriter) Unwrap() http.ResponseWriter { return g.w }
 
-// passes reports whether the handler's answer goes through, writing the gate's answer first when it does not.
-func (g *gateWriter) passes() bool {
+// passes reports whether the handler's answer, started with code, goes through, writing the gate's answer first when it
+// does not.
+func (g *gateWriter) passes(code int) bool {
 	c := g.call
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -171,7 +176,7 @@ func (g *gateWriter) passes() bool {
 		return !c.replaced
 	}
 	c.started = true
-	if c.endedBy != nil {
+	if c.endedBy != nil && (!c.long || code != http.StatusOK) {
 		g.replace()
 		return false
 	}
@@ -199,14 +204,16 @@ func (g *gateWriter) replace() {
 }
 
 // LongCall reports whether r is a call that stays open for long and may be sent again unchanged: an event stream of
-// the app, or a runner's held take of a job or an action, which its number makes safe to send again.
+// the app, a runner's held take of a job or an action, which its number makes safe to send again, or its held extension
+// of a job's lease, which only moves the lease.
 func LongCall(r *http.Request) bool {
 	switch {
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/work-items/"):
 		return strings.HasSuffix(r.URL.Path, "/events") || r.URL.Path == "/api/work-items/stream"
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, runner.ProtocolPath):
 		rest := strings.TrimPrefix(r.URL.Path, runner.ProtocolPath)
-		return rest == "jobs/take" || rest == "actions/take"
+		return rest == "jobs/take" || rest == "actions/take" ||
+			strings.HasPrefix(rest, "jobs/") && strings.HasSuffix(rest, "/extend")
 	}
 	return false
 }
