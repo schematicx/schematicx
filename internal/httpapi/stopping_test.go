@@ -119,44 +119,46 @@ func TestGate_CloseWaitsForACallItTookBeforeToEnd(t *testing.T) {
 func TestGate_CloseEndsALongCallAtOnceWithoutWaitingForIt(t *testing.T) {
 	t.Parallel()
 
-	// Given a handler behind a gate whose calls are all long, carrying out a call until its context ends
-	entered := make(chan struct{})
+	// Given a handler behind a gate whose calls are all long, whose call goes on after its context ended until released
+	entered, release := make(chan struct{}), make(chan struct{})
 	gate := &httpapi.Gate{Long: func(*http.Request) bool { return true }}
-	h := gate.Wrap(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(entered)
 		<-r.Context().Done()
+		<-release
+		_, _ = io.WriteString(w, "waited")
 	}))
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	answered := make(chan gateOutcome, 1)
-	go func() { answered <- postOutcome(t, server.URL) }()
+	answered := make(chan string, 1)
+	go func() { answered <- post(t, server.URL) }()
 	<-entered
 
-	// When the gate is closed with no time limit
+	// When the gate is closed with no time limit, and the call is released after that
 	gate.Close(context.Background())
+	close(release)
 
-	// Then Close returned, and the call is answered that the engine is stopping and did not take it
-	want := gateOutcome{Status: http.StatusServiceUnavailable, NotTaken: "stopping"}
-	if diff := cmp.Diff(want, <-answered); diff != "" {
-		t.Errorf("call (-want +got):\n%s", diff)
+	// Then Close returned before the call did, and the call got its handler's answer
+	if got := <-answered; got != "waited" {
+		t.Errorf("call answered %q, want waited", got)
 	}
 }
 
-func TestGate_AnswersACallStillUnderWayWhenCloseEndsThatItMayHaveBeenCarriedOut(t *testing.T) {
+func TestGate_LeavesACallThatEndsWellAfterCloseEndedItItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 
-	// Given a handler behind a gate carrying out a call until its context ends, then answering 500
+	// Given a handler behind a gate carrying out a call that ends well only after its context ended
 	entered := make(chan struct{})
 	gate := &httpapi.Gate{}
 	h := gate.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(entered)
 		<-r.Context().Done()
-		http.Error(w, "context canceled", http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "done")
 	}))
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	answered := make(chan gateOutcome, 1)
-	go func() { answered <- postOutcome(t, server.URL) }()
+	answered := make(chan string, 1)
+	go func() { answered <- post(t, server.URL) }()
 	<-entered
 
 	// When the gate is closed with a time limit that has already ended
@@ -164,9 +166,9 @@ func TestGate_AnswersACallStillUnderWayWhenCloseEndsThatItMayHaveBeenCarriedOut(
 	cancel()
 	gate.Close(ended)
 
-	// Then the call is answered 503 without the not-taken header, in place of the handler's 500
-	if diff := cmp.Diff(gateOutcome{Status: http.StatusServiceUnavailable}, <-answered); diff != "" {
-		t.Errorf("call (-want +got):\n%s", diff)
+	// Then the call got its handler's answer
+	if got := <-answered; got != "done" {
+		t.Errorf("call answered %q, want done", got)
 	}
 }
 
@@ -208,7 +210,7 @@ func TestGate_CloseEndsARunnersHeldCallAtOnceAndAnswersWhatItGot(t *testing.T) {
 		},
 		{
 			name: "a take that got nothing", path: "jobs/take", body: take,
-			status: http.StatusServiceUnavailable, answer: httpapi.StoppingText,
+			status: http.StatusNoContent,
 		},
 		{
 			name: "a lease extension", path: "jobs/7/extend", body: `{"holder":"r1"}`,
@@ -241,7 +243,7 @@ func TestGate_CloseEndsARunnersHeldCallAtOnceAndAnswersWhatItGot(t *testing.T) {
 			defer cancel()
 			gate.Close(limit)
 
-			// Then Close did not use up that time, and the call got its own answer, or that the engine is stopping
+			// Then Close did not use up that time, and the call got its own answer
 			if limit.Err() != nil {
 				t.Error("Close waited for the held call")
 			}
@@ -266,20 +268,6 @@ func waitUntilRefused(t *testing.T, h http.Handler) {
 		}
 		runtime.Gosched()
 	}
-}
-
-// postOutcome posts an empty body to url and answers the status and not-taken header of the answer.
-func postOutcome(t *testing.T, url string) gateOutcome {
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, nil)
-	if err != nil {
-		return gateOutcome{}
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return gateOutcome{}
-	}
-	_ = resp.Body.Close()
-	return gateOutcome{Status: resp.StatusCode, NotTaken: resp.Header.Get(factory.NotTakenHeader)}
 }
 
 // post posts an empty body to url and answers the body of the answer, or the error.

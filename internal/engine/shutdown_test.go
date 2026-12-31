@@ -285,6 +285,43 @@ func TestStopStarting_StartsNoneOfTheRunsAPassUnderWayHadListed(t *testing.T) {
 	}
 }
 
+func TestStopStarting_SendsNoneOfTheCleanupsAPassUnderWayHadListed(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine that is told to stop starting just as its pass has listed a due prune
+	var f fixture
+	var store *sqlite.Store
+	var actions atomic.Int32
+	f = newFaultFixture(t, func(fs *faultStore) {
+		store = fs.Store
+		fs.dueCleanups = func(ctx context.Context, at time.Time) ([]factory.Cleanup, error) {
+			due, err := fs.Store.DueCleanups(ctx, at)
+			f.engine.StopStarting()
+			return due, err
+		}
+		fs.createActionJob = func(ctx context.Context, runID int64, ref string, request []byte, deadline,
+			at time.Time,
+		) (int64, error) {
+			actions.Add(1)
+			return fs.Store.CreateActionJob(ctx, runID, ref, request, deadline, at)
+		}
+	})
+	if _, err := store.AddCleanup(t.Context(), factory.Cleanup{Kind: factory.CleanupPrune}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the engine sends its due clean-ups
+	if err := f.engine.SendDueCleanups(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.WaitForCleanups()
+
+	// Then no action is sent
+	if n := actions.Load(); n != 0 {
+		t.Errorf("actions sent = %d, want 0", n)
+	}
+}
+
 func TestStopStarting_KeepsTheCleanupsOfARunThatEndsAfterItStoredWithoutSendingThem(t *testing.T) {
 	t.Parallel()
 

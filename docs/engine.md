@@ -1204,14 +1204,16 @@ is a stop and a start. From the moment it is told to stop, it takes no new call 
 client and its relay send it again to the restarted engine. Only the calls of its own runner still go in, so that runner
 ends its turns through the server. It starts no new run or clean-up (`Engine.StopStarting`), and ends at once the
 calls that stay open and may be sent again unchanged (`httpapi.LongCall`: event streams, and runners' held takes and
-lease extensions), with the same answer unless they have one of their own: a take that had already claimed a job still
-gives it to its runner. The other calls it took before may finish, with their contexts and their runs live, for at most
+lease extensions), without waiting for them. A call it took before always gives its own answer, never one of the gate's:
+a take that had already claimed a job gives it to its runner, and one that got nothing answers 204, so the runner's next
+take is refused at the door. The other calls it took may finish, with their contexts and their runs live, for at most
 `shutdownTimeout` (5 s); only then does it leave the turns to their runners and stop its gateway, so a `finish`, a
-question or a GitHub-backed tool already under way is carried out first. A call still under way at that point is ended,
-and when it had not answered yet it is answered 503 without `Schematicx-Not-Taken` (`httpapi.WriteCut`): it may have
-been carried out, so a runner's relay tells the agent so instead of sending it again. A report that reaches a job it
-left to its runner is answered as a call it did not take (`factory.ErrJobDetached`); a last report it stored before that
-still ends the run. It waits for the runs it went on with after its own start to end or be left to their runners in
+question or a GitHub-backed tool already under way is carried out first. The context of a call still under way at that
+point is ended, and a call that ends well all the same still answers so. An agent's tool call that fails then may have
+been carried out: it answers 503 without `Schematicx-Not-Taken` (`httpapi.WriteCut`), so a runner's relay tells the
+agent so instead of sending it again, and a tool's own error result says so after its text. A report that reaches a job
+it left to its runner is answered as a call it did not take (`factory.ErrJobDetached`); a last report it stored before
+that still ends the run. It waits for the runs it went on with after its own start to end or be left to their runners in
 turn, and for no run that goes on elsewhere.
 
 The restart fails every other run it finds running, one whose job no runner took or whose job had ended, with
