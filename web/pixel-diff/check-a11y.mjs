@@ -1,6 +1,6 @@
 // Runs axe on the live client in every state of states/app.mjs, in dark and in light, and fails on a violation of
 // impact serious or critical. Without Chromium it fails, unless PIXEL_DIFF_ALLOW_SKIP=1 (a person's own machine only,
-// never CI or the factory) lets it skip loudly. Only the live client is checked, never the design reference.
+// never CI or the factory) lets it skip loudly.
 // Usage: node check-a11y.mjs [--only <state,...>] [--port <n>] [--workers <n>]
 import path from "node:path";
 import { fileURLToPath } from "node:url";

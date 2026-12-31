@@ -31,7 +31,7 @@ const fixturePage = ({ recordsShown, records = true, rebuilds = true }) => `<!do
 const PAGES = {
   "/shows": fixturePage({ recordsShown: true }),
   "/never-shows": fixturePage({ recordsShown: false }),
-  "/design": fixturePage({ recordsShown: false, records: false, rebuilds: false }),
+  "/no-mark": fixturePage({ recordsShown: false, records: false, rebuilds: false }),
 };
 
 const STEPS = [{ click: "go" }, { type: "zzz", into: "search" }];
@@ -103,9 +103,9 @@ describe("waiting for the fixture page to show a step's address", { skip: reason
     assert.ok(elapsed < STEP_WAIT_MS + 5000, `the state took ${elapsed} ms`);
   });
 
-  test("Given a page with no data-shown that follows the hash without a rebuild, as the design app does When a click changes the address and text is typed Then the field holds the text", async () => {
+  test("Given a page with no data-shown that follows the hash without a rebuild When a click changes the address and text is typed Then the field holds the text", async () => {
     // Given
-    const { context, page, waitForShown } = await openStatePage(browser, `${base}/design`, { theme: "dark" });
+    const { context, page, waitForShown } = await openStatePage(browser, `${base}/no-mark`, { theme: "dark" });
 
     // When
     await playSteps(STEPS, resolve(page), noGoto, waitForShown);
