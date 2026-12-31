@@ -13,7 +13,6 @@ import (
 
 	"github.com/schematicx/schematicx/internal/access"
 	"github.com/schematicx/schematicx/internal/mcpauth"
-	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
 // signInLifetime is how long a sign-in waits for the browser to come back.
@@ -90,7 +89,7 @@ func connectServer(ctx context.Context, name, flagHome string, stdout, stderr io
 // the engine's callback kept it, failing when the callback kept a refusal instead. It removes the pending sign-in when
 // it gives up.
 func waitForCode(ctx context.Context, home, name, state, authorizeURL string, stdout io.Writer) (string, error) {
-	db, err := sqlite.Open(ctx, filepath.Join(home, "schematicx.db"))
+	db, err := openWithoutServer(ctx, home)
 	if err != nil {
 		return "", err
 	}
