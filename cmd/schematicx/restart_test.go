@@ -200,8 +200,8 @@ func waitForRefusedMCPCall(t *testing.T, log *syncBuffer) {
 
 func TestEngineRestart_TheRunnersAgentGoesOnAndItsRunEndsDoneWithEachOutputOnceAndOnePost(t *testing.T) {
 	// Given the engine alone in a process of its own, a gateway beside it and a separate runner, on a home whose minimal factory builds
-	// issue 7 as M-1 and opens its PR, and a claude that says one thing, says a second thing and opens the PR once the
-	// engine's process has stopped, says a third once it has started again, then calls finish
+	// issue 7 as M-1 and opens its PR, and a claude that says one thing, connects to its tools, says a second thing and
+	// calls open_pr once the engine's process has stopped, says a third once it has started again, then calls finish
 	records := t.TempDir()
 	began := filepath.Join(records, "began")
 	stopped, restarted := filepath.Join(records, "stopped"), filepath.Join(records, "restarted")
@@ -232,10 +232,11 @@ head -n 1 '`+stream+`'
 say 1 "Before the restart."
 echo widget > widget.txt && git add widget.txt &&
   git -c user.name=test -c user.email=test commit --quiet -m "Add a widget" || exit 7
+initialize
 touch '`+began+`'
 while [ ! -e '`+stopped+`' ]; do sleep 0.01; done
 say 2 "While the engine is away."
-tool open_pr '{}'
+call open_pr '{}'
 while [ ! -e '`+restarted+`' ]; do sleep 0.01; done
 say 3 "After the restart."
 finish_ok; tail -n 1 '`+stream+"'")
