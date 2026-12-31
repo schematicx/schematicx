@@ -563,6 +563,15 @@ func (s *Server) reviews(w http.ResponseWriter, r *http.Request) {
 	s.answer(w, r, "reviews", reviews, err)
 }
 
+func (s *Server) conversation(w http.ResponseWriter, r *http.Request) {
+	number, ok := s.numberOf(w, r)
+	if !ok {
+		return
+	}
+	comments, err := s.githubOf(r).PullRequestComments(r.Context(), repoOf(r), number)
+	s.answer(w, r, "conversation comments", comments, err)
+}
+
 func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) {
 	number, ok := s.numberOf(w, r)
 	if !ok {

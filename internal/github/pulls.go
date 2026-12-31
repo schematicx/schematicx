@@ -563,6 +563,48 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review
 	return reviews, nil
 }
 
+// IssueComment is one comment in a pull request's conversation; Author is "" for a deleted account and AuthorIsBot
+// whether GitHub types the author as a Bot.
+type IssueComment struct {
+	ID          int64
+	Author      string
+	AuthorIsBot bool
+	Body        string
+	URL         string
+	CreatedAt   string
+}
+
+type issueCommentWire struct {
+	User      *userWire `json:"user"`
+	ID        int64     `json:"id"`
+	Body      string    `json:"body"`
+	HTMLURL   string    `json:"html_url"`
+	CreatedAt string    `json:"created_at"`
+}
+
+// PullRequestComments returns every comment in the conversation of pull request number in repo (owner/repo), oldest
+// first, following GitHub's pages; a page that cannot be read fails the whole call.
+func (c *Client) PullRequestComments(ctx context.Context, repo string, number int) ([]IssueComment, error) {
+	next := c.base() + "/repos/" + repo + "/issues/" + strconv.Itoa(number) + "/comments?per_page=100"
+	var comments []IssueComment
+	for next != "" {
+		var page []issueCommentWire
+		link, err := c.get(ctx, next, &page)
+		if err != nil {
+			return nil, fmt.Errorf("read conversation comments of PR #%d in %s: %w", number, repo, err)
+		}
+		for _, w := range page {
+			author := w.User.user()
+			comments = append(comments, IssueComment{
+				ID: w.ID, Author: author.Login, AuthorIsBot: author.IsBot, Body: w.Body, URL: w.HTMLURL,
+				CreatedAt: w.CreatedAt,
+			})
+		}
+		next = nextLink(link)
+	}
+	return comments, nil
+}
+
 // ReviewLineComment is one comment of a review being posted, on line Line of the diff's new side of the file Path.
 type ReviewLineComment struct {
 	Path string
