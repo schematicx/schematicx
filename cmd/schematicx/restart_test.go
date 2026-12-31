@@ -33,6 +33,10 @@ const childEngineEnv = "SCHEMATICX_TEST_CHILD_ENGINE"
 type childEngine struct {
 	Home   string `json:"home"`
 	Listen string `json:"listen"`
+	// Dials, when set, is a file each address the engine dials is appended to, one per line.
+	Dials string `json:"dials,omitempty"`
+	// Log writes the engine's log on stderr instead of discarding it.
+	Log bool `json:"log,omitempty"`
 }
 
 // runChildEngine serves the childEngine in childEngineEnv until the process gets SIGTERM, as `schematicx engine start`
@@ -48,12 +52,19 @@ func runChildEngine() {
 		os.Exit(1)
 	}
 	opts := startOptions{home: c.Home, pollInterval: 10 * time.Millisecond, engineOnly: true}
+	if c.Dials != "" {
+		opts.dial = recordingDial(c.Dials)
+	}
+	logOut := io.Discard
+	if c.Log {
+		logOut = os.Stderr
+	}
 	listen := func(string) (net.Listener, error) {
 		var lc net.ListenConfig
 		return lc.Listen(context.Background(), "tcp", c.Listen)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
-	code := serveHome(ctx, opts, listen, os.Stdout, os.Stderr, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	code := serveHome(ctx, opts, listen, os.Stdout, os.Stderr, slog.New(slog.NewTextHandler(logOut, nil)))
 	stop()
 	os.Exit(code)
 }

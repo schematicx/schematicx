@@ -37,6 +37,8 @@ type gatewayOptions struct {
 	// gitHubGitURL is the address the gateway reaches a repo at with git; nil means gitHubGitURL's, with
 	// SCHEMATICX_GITHUB_GIT_ROOT as its root.
 	gitHubGitURL func(repo config.Repo) string
+	// dial opens every connection to the engine; nil dials directly.
+	dial dialer
 }
 
 // parseGatewayStart reads gateway start's flags, printing the usage on stderr and answering false when they are wrong.
@@ -160,11 +162,7 @@ func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr str
 		fmt.Fprintf(stderr, "listen on %s: %v\n", settings.Listen, err)
 		return 1
 	}
-	// The engine is reached directly, so neither the gateway's calls nor the keys go through a proxy.
-	direct := &http.Transport{
-		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
-	}
+	direct := directTransport(opts.dial)
 	mux := http.NewServeMux()
 	mux.Handle(gateway.GitPrefix, gw)
 	mux.Handle("/", gateway.PassThrough(engine, []string{runner.ProtocolPath, agentsMCPPrefix}, direct, logger))

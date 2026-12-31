@@ -18,9 +18,11 @@ const (
 )
 
 // TestMain puts a fake claude that is ready in front of PATH, so no test ever runs a real claude. Started with
-// fakeMCPProgramArg, the test binary is a fake MCP server instead, and with childEngineEnv set, an engine alone.
+// fakeMCPProgramArg, the test binary is a fake MCP server instead, with childEngineEnv set, an engine alone, and with
+// childRunnerEnv set, a runner.
 func TestMain(m *testing.M) {
 	runChildEngine()
+	runChildRunner()
 	if len(os.Args) == 2 && os.Args[1] == fakeMCPProgramArg {
 		runFakeMCPProgram()
 		os.Exit(0)
