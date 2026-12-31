@@ -152,11 +152,15 @@ func (r *Engine) spawnLimit(ctx context.Context, sr factory.StationRun, station 
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
 			depth, sr.Depth), nil
 	}
+	waiting, total := f.SpawnWaiting(), f.SpawnTotal()
+	if waiting == factory.NoSpawnLimit && (total == factory.NoSpawnLimit || isReview[station]) {
+		return "", nil
+	}
 	tally, err := r.Store.SpawnTally(ctx, sr.ID)
 	if err != nil {
 		return "", err
 	}
-	if waiting := f.SpawnWaiting(); waiting.Reached(tally.Uncollected) {
+	if waiting.Reached(tally.Uncollected) {
 		return fmt.Sprintf("Not spawned: at most %d spawns may wait at once per agent.", waiting), nil
 	}
 	if isReview[station] {
@@ -168,7 +172,7 @@ func (r *Engine) spawnLimit(ctx context.Context, sr factory.StationRun, station 
 			others += n
 		}
 	}
-	if total := f.SpawnTotal(); total.Reached(others) {
+	if total.Reached(others) {
 		return fmt.Sprintf("Not spawned: an agent may make at most %d spawns in all.", total), nil
 	}
 	return "", nil

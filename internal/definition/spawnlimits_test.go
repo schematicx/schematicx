@@ -108,6 +108,14 @@ func TestRead_RefusesSpawnLimitsThatAreNotAWholeNumberOfAtLeastOneOrNone(t *test
 			wantMessage: "spawn_limits.waiting is a map; it must be a whole number of at least 1 or none",
 		},
 		{
+			name: "null block", spawnLimits: "null", wantKey: "spawn_limits",
+			wantMessage: "spawn_limits is empty; it must be a map of depth, waiting and total",
+		},
+		{
+			name: "blank block", spawnLimits: "", wantKey: "spawn_limits",
+			wantMessage: "spawn_limits is empty; it must be a map of depth, waiting and total",
+		},
+		{
 			name: "unknown sub-key", spawnLimits: "{ width: 3 }", wantKey: "spawn_limits.width",
 			wantMessage: "unknown key",
 		},

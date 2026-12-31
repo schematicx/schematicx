@@ -132,7 +132,11 @@ func (r *reader) readFactory(key string) factory.Factory {
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read factory: %v", err))
 	} else {
-		r.decode(file, data, factoryKeys, requiredFactoryKeys, &written)
+		root := r.decode(file, data, factoryKeys, requiredFactoryKeys, &written)
+		// Decoding reads a blank spawn_limits as one left out, which would quietly put back the defaults.
+		if root != nil && isBlank(mapValue(root, "spawn_limits")) {
+			r.add(file, "spawn_limits", "spawn_limits is empty; it must be a map of depth, waiting and total")
+		}
 	}
 	f := written.factory(key)
 	f.SubissueDoneLabel = f.SubissueDone()
@@ -465,25 +469,32 @@ func (r *reader) checkSpawnsBeforeSetRepo(
 	type visit struct {
 		station factory.Station
 		level   int
-		way     string
 	}
-	seen := map[string]bool{station.Name: true}
-	queue := []visit{{station: station, level: 0, way: path}}
+	// spawnedBy holds each station's spawner on its shortest way, so the way is put together only when it is refused.
+	spawnedBy := map[string]string{station.Name: ""}
+	way := func(spawned string) string {
+		var names []string
+		for at := spawned; at != station.Name; at = spawnedBy[at] {
+			names = append(names, at)
+		}
+		slices.Reverse(names)
+		return path + " spawning " + strings.Join(names, " spawning ")
+	}
+	queue := []visit{{station: station, level: 0}}
 	for len(queue) > 0 {
 		at := queue[0]
 		queue = queue[1:]
 		for _, spawned := range at.station.Spawns {
 			target, ok := stations[spawned]
-			if !ok || seen[spawned] {
+			if _, seen := spawnedBy[spawned]; !ok || seen {
 				continue
 			}
-			seen[spawned] = true
-			way := at.way + " spawning " + spawned
+			spawnedBy[spawned] = at.station.Name
 			switch {
 			case target.NeedsRepo():
-				r.addRepoBeforeBuild(rel, start, spawned, way)
+				r.addRepoBeforeBuild(rel, start, spawned, way(spawned))
 			case !target.Lists("set_repo") && !depth.Reached(at.level+1):
-				queue = append(queue, visit{station: target, level: at.level + 1, way: way})
+				queue = append(queue, visit{station: target, level: at.level + 1})
 			}
 		}
 	}
@@ -884,6 +895,11 @@ func isEmpty(node *yaml.Node) bool {
 	default:
 		return false
 	}
+}
+
+// isBlank reports whether node is a value written as nothing or null; false for a node left out.
+func isBlank(node *yaml.Node) bool {
+	return node != nil && node.Kind == yaml.ScalarNode && isEmpty(node)
 }
 
 func mapValue(node *yaml.Node, key string) *yaml.Node {
