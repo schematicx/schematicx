@@ -306,9 +306,10 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 // retryAfter is the wait a Retry-After header asks for, in seconds or as an HTTP date after now, or defaultRetryWait
 // when it names none; at least minRetryWait, and at most the longest time.Duration.
 func retryAfter(header string, now time.Time) time.Duration {
-	// For a number above 64 bits ParseUint answers the largest uint64 with ErrRange.
-	if seconds, err := strconv.ParseUint(strings.TrimSpace(header), 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
-		const longest = uint64(math.MaxInt64 / time.Second)
+	// For a number too large for an int64 ParseInt answers the largest one with ErrRange.
+	seconds, err := strconv.ParseInt(strings.TrimSpace(header), 10, 64)
+	if seconds >= 0 && (err == nil || errors.Is(err, strconv.ErrRange)) {
+		const longest = int64(math.MaxInt64 / time.Second)
 		return max(time.Duration(min(seconds, longest))*time.Second, minRetryWait)
 	}
 	if at, err := http.ParseTime(header); err == nil {
