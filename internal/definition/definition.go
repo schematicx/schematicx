@@ -53,6 +53,7 @@ var (
 	factoryKeys = keys{
 		"name": nil, "letter": nil, "color": nil, "description": nil, "model": nil,
 		"subissue_done_label": nil,
+		"spawn_limits":        {"depth": nil, "waiting": nil, "total": nil},
 	}
 	stationKeys = keys{
 		"starts_on":  {"label": nil, "schedule": nil, "repos": nil, "manual": nil},
@@ -131,10 +132,19 @@ func (r *reader) readFactory(key string) factory.Factory {
 	if err != nil {
 		r.add(file, "", fmt.Sprintf("read factory: %v", err))
 	} else {
-		r.decode(file, data, factoryKeys, requiredFactoryKeys, &written)
+		root := r.decode(file, data, factoryKeys, requiredFactoryKeys, &written)
+		// Decoding reads a blank spawn_limits as one left out, which would quietly put back the defaults.
+		if root != nil && isBlank(mapValue(root, "spawn_limits")) {
+			r.add(file, "spawn_limits", "spawn_limits is empty; it must be a map of depth, waiting and total")
+		}
 	}
 	f := written.factory(key)
 	f.SubissueDoneLabel = f.SubissueDone()
+	f.SpawnLimits = factory.SpawnLimits{
+		Depth:   r.spawnLimit(file, "depth", written.SpawnLimits.Depth),
+		Waiting: r.spawnLimit(file, "waiting", written.SpawnLimits.Waiting),
+		Total:   r.spawnLimit(file, "total", written.SpawnLimits.Total),
+	}
 
 	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	switch {
@@ -157,6 +167,38 @@ func (r *reader) readFactory(key string) factory.Factory {
 		f.Stations = append(f.Stations, r.readStation(rel+"/stations/"+entry.Name(), path))
 	}
 	return f
+}
+
+// spawnLimit is spawn_limits.key as written in node: 0 when left out, factory.NoSpawnLimit for none, or a whole number
+// of at least 1; anything else is refused and left out.
+func (r *reader) spawnLimit(file, key string, node yaml.Node) factory.SpawnLimit {
+	value := resolve(&node)
+	if value.Kind == 0 {
+		return 0
+	}
+	if value.ShortTag() == "!!str" && value.Value == "none" {
+		return factory.NoSpawnLimit
+	}
+	var n int
+	if value.ShortTag() == "!!int" && value.Decode(&n) == nil && n >= 1 {
+		return factory.SpawnLimit(n)
+	}
+	r.add(file, "spawn_limits."+key, fmt.Sprintf(
+		"spawn_limits.%s is %s; it must be a whole number of at least 1 or none", key, describeValue(value)))
+	return 0
+}
+
+// describeValue is node as a refusal names it: a scalar's text, or what kind of value it is when it has none.
+func describeValue(node *yaml.Node) string {
+	switch {
+	case node.Kind == yaml.SequenceNode:
+		return "a list"
+	case node.Kind == yaml.MappingNode:
+		return "a map"
+	case node.ShortTag() == "!!null" || strings.TrimSpace(node.Value) == "":
+		return "empty"
+	}
+	return node.Value
 }
 
 func (r *reader) readStation(file, path string) factory.Station {
@@ -404,7 +446,7 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 			if station.Lists("set_repo") {
 				continue
 			}
-			r.checkSpawnsBeforeSetRepo(rel, start.Name, stations, station, pathTo(from, station.Name), 1)
+			r.checkSpawnsBeforeSetRepo(rel, start.Name, f.SpawnDepth(), stations, station, pathTo(from, station.Name))
 			// Skips are not followed: skip conditions read a PR or a review's pass, which need the repo.
 			for _, target := range exitsOf(station) {
 				if _, seen := from[target]; !seen {
@@ -416,23 +458,44 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 	}
 }
 
-// checkSpawnsBeforeSetRepo refuses a spawn by station, reached by path, at a station that needs a repo, down to
-// factory.MaxSpawnDepth levels below the main line. A spawned station listing set_repo stops the walk below it, as its
-// agent can set the repo before it spawns.
+// checkSpawnsBeforeSetRepo refuses a spawn by station, reached by path, at a station that needs a repo, down to depth
+// levels below the main line. A spawned station listing set_repo stops the walk below it, as its agent can set the
+// repo before it spawns. The walk is breadth first and visits each station once, at its shortest depth: a deeper visit
+// can spawn nothing a shallower one can't, and following every way would take factorial time on a dense graph.
 func (r *reader) checkSpawnsBeforeSetRepo(
-	rel, start string, stations map[string]factory.Station, station factory.Station, path string, depth int,
+	rel, start string, depth factory.SpawnLimit, stations map[string]factory.Station, station factory.Station,
+	path string,
 ) {
-	for _, spawned := range station.Spawns {
-		target, ok := stations[spawned]
-		if !ok {
-			continue
+	type visit struct {
+		station factory.Station
+		level   int
+	}
+	// spawnedBy holds each station's spawner on its shortest way, so the way is put together only when it is refused.
+	spawnedBy := map[string]string{station.Name: ""}
+	way := func(spawned string) string {
+		var names []string
+		for at := spawned; at != station.Name; at = spawnedBy[at] {
+			names = append(names, at)
 		}
-		way := path + " spawning " + spawned
-		switch {
-		case target.NeedsRepo():
-			r.addRepoBeforeBuild(rel, start, spawned, way)
-		case !target.Lists("set_repo") && depth < factory.MaxSpawnDepth:
-			r.checkSpawnsBeforeSetRepo(rel, start, stations, target, way, depth+1)
+		slices.Reverse(names)
+		return path + " spawning " + strings.Join(names, " spawning ")
+	}
+	queue := []visit{{station: station, level: 0}}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		for _, spawned := range at.station.Spawns {
+			target, ok := stations[spawned]
+			if _, seen := spawnedBy[spawned]; !ok || seen {
+				continue
+			}
+			spawnedBy[spawned] = at.station.Name
+			switch {
+			case target.NeedsRepo():
+				r.addRepoBeforeBuild(rel, start, spawned, way(spawned))
+			case !target.Lists("set_repo") && !depth.Reached(at.level+1):
+				queue = append(queue, visit{station: target, level: at.level + 1})
+			}
 		}
 	}
 }
@@ -832,6 +895,11 @@ func isEmpty(node *yaml.Node) bool {
 	default:
 		return false
 	}
+}
+
+// isBlank reports whether node is a value written as nothing or null; false for a node left out.
+func isBlank(node *yaml.Node) bool {
+	return node != nil && node.Kind == yaml.ScalarNode && isEmpty(node)
 }
 
 func mapValue(node *yaml.Node, key string) *yaml.Node {

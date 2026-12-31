@@ -10,12 +10,20 @@ import (
 
 // fileFactory is a factory.yaml as written.
 type fileFactory struct {
-	Name              string `yaml:"name"`
-	Letter            string `yaml:"letter"`
-	Color             string `yaml:"color"`
-	Description       string `yaml:"description"`
-	Model             string `yaml:"model"`
-	SubissueDoneLabel string `yaml:"subissue_done_label"`
+	Name              string          `yaml:"name"`
+	Letter            string          `yaml:"letter"`
+	Color             string          `yaml:"color"`
+	Description       string          `yaml:"description"`
+	Model             string          `yaml:"model"`
+	SubissueDoneLabel string          `yaml:"subissue_done_label"`
+	SpawnLimits       fileSpawnLimits `yaml:"spawn_limits"`
+}
+
+// fileSpawnLimits is spawn_limits as written; each value is kept as a node to tell a number from none.
+type fileSpawnLimits struct {
+	Depth   yaml.Node `yaml:"depth"`
+	Waiting yaml.Node `yaml:"waiting"`
+	Total   yaml.Node `yaml:"total"`
 }
 
 func (f fileFactory) factory(key string) factory.Factory {
