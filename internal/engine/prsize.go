@@ -212,8 +212,8 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 // away, and StopMeasures waits for the end at shutdown.
 const readGrantLimit = 15 * time.Second
 
-// grantMeasureRead is the Authorization of a key that may fetch repo alone for as long as the tries of one measure
-// action may take, and the function that ends it. When the gateway grants none, the Authorization is "" and the runner
+// grantMeasureRead is the Authorization of a key that may fetch repo alone for the time limits of one measure action's
+// tries, and the function that ends it. When the gateway grants none, the Authorization is "" and the runner
 // fetches with its own key, if it has one.
 func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorization string, end func()) {
 	grantCtx, cancel := context.WithTimeout(ctx, readGrantLimit)
