@@ -176,8 +176,12 @@ func TestRunnerStart_KeepsAJiraAccessInItsEnvironmentFromTheAgent(t *testing.T) 
 	})
 
 	// Then the agent ran without the access in its environment
-	if env := readBytes(t, envFile); env == "" || strings.Contains(env, marker) {
-		t.Errorf("the agent's environment = %q, want one without the Jira access", env)
+	env := readBytes(t, envFile)
+	if env == "" {
+		t.Error("the agent recorded no environment, want it run")
+	}
+	if strings.Contains(env, marker) {
+		t.Error("the agent's environment holds the Jira access, want it without")
 	}
 }
 
