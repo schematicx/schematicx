@@ -583,7 +583,7 @@ func TestGatewayRestart_ARunningAgentsToolCallAndFetchWorkAgainWithNoOtherStep(t
 	if got := readToolAnswer(t, answer); got.IsError {
 		t.Errorf("comment_pr = %+v, want the comment posted", got)
 	}
-	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review" {
+	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review"+"\n\n<!-- schematicx kind=comment ref=G-1 -->" {
 		t.Errorf("comments = %q, want one with the text", got)
 	}
 	if got := readFileTrimmed(t, fetched); got != "fetched" {
@@ -638,7 +638,7 @@ func TestGatewayRestart_ARunThatEndedBeforeItIsNotGrantedAgain(t *testing.T) {
 	if !errors.As(err, &unknown) {
 		t.Errorf("err = %v, want an *factory.UnknownRunError", err)
 	}
-	if got := gh.posted(); len(got) != 1 || got[0] != "first" {
+	if got := gh.posted(); len(got) != 1 || got[0] != "first"+"\n\n<!-- schematicx kind=comment ref=G-1 -->" {
 		t.Errorf("comments = %q, want the first alone", got)
 	}
 }

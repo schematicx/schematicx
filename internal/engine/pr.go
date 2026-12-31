@@ -419,13 +419,17 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused("read_pr could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	ownLogin := s.currentLogin(ctx)
-	shown, leftReviews := latestReviews(reviews, ownLogin, s.engine.trusted)
+	var trust *github.Trust
+	if s.engine.Trust != nil {
+		trust = s.engine.Trust.Resolved(ctx)
+	}
+	shown, leftReviews := latestReviews(reviews, ownLogin, trust.Trusted)
 	// While the token's login is unknown its own review could be shown, if it is listed, or else counted as untrusted.
 	if ownLogin == "" && (len(shown) > 0 || leftReviews > 0) {
 		return refused("read_pr could not read the token's GitHub login, so it cannot leave out the factory's own " +
 			"reviews; call read_pr again."), nil
 	}
-	conversation := conversationComments(comments, ownLogin, s.engine.trusted, s.engine.isOwnComment)
+	conversation := conversationComments(comments, ownLogin, trust.Trusted, trust.IsOwnComment)
 	if ownLogin == "" && (len(conversation.shown) > 0 || conversation.left > 0) {
 		return refused("read_pr could not read the token's GitHub login, so it cannot leave out the factory's own " +
 			"conversation comments; call read_pr again."), nil
@@ -436,7 +440,7 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	}
 	reading := prReading(diff, threads, reviewsReading{
 		shown: shown, left: leftReviews, head: before.HeadSHA,
-	}, conversation, checks, s.engine.trusted)
+	}, conversation, checks, trust.Trusted)
 	return ToolResult{Text: "Head commit: " + before.HeadSHA + "\n" + reading}, nil
 }
 
@@ -500,9 +504,15 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if pr.State != "open" {
 		return refused(fmt.Sprintf("comment_pr: pull request #%d is closed.", number)), nil
 	}
+	ref := factory.Ref(s.run.Letter, s.run.Number)
+	// The marker keeps read_pr from showing an agent's comment, posted as an identity, as a trusted person's words.
+	marker, err := github.CommentMarker("comment", ref)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("comment on PR #%d of run %d: %w", number, s.run.ID, err)
+	}
 	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
-	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
+	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text+"\n\n"+marker); err != nil {
 		if outcomeUnknown(err) {
 			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost, so the comment may be on pull request "+
 				"#%d already; read the pull request before commenting again: %s", number,
@@ -515,7 +525,6 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
-	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if err := s.engine.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -821,10 +830,6 @@ func (r *Engine) trusted(login string) bool {
 	return r.Trust != nil && r.Trust.Trusted(login)
 }
 
-func (r *Engine) isOwnComment(author, body string) bool {
-	return r.Trust != nil && r.Trust.IsOwnComment(author, body)
-}
-
 // prReading answers diff, the trusted comments of threads, the reviews' texts, the conversation's comments and the
 // failed checks inside tags, escaping their text so it cannot close them.
 func prReading(diff string, threads []github.ReviewThread, reviews reviewsReading, conversation conversationReading,
@@ -843,59 +848,6 @@ func prReading(diff string, threads []github.ReviewThread, reviews reviewsReadin
 	fmt.Fprintf(&b, "%d conversation %s by untrusted logins left out.", conversation.left,
 		plural(conversation.left, "comment", "comments"))
 	return b.String()
-}
-
-// maxConversationComments is how many of a PR's conversation comments read_pr shows, the newest ones.
-const maxConversationComments = 50
-
-// conversationReading is the conversation comments read_pr shows, oldest first, how many older trusted ones it skipped
-// and how many it left out as untrusted.
-type conversationReading struct {
-	shown   []github.IssueComment
-	skipped int
-	left    int
-}
-
-// conversationComments answers, of comments oldest first, the newest maxConversationComments by trusted logins, leaving
-// out ownLogin's (ignoring case) and those isOwn reports as the factory's, uncounted.
-func conversationComments(comments []github.IssueComment, ownLogin string, trusted func(string) bool,
-	isOwn func(author, body string) bool,
-) conversationReading {
-	var r conversationReading
-	for _, c := range comments {
-		if ownLogin != "" && strings.EqualFold(c.Author, ownLogin) || isOwn(c.Author, c.Body) {
-			continue
-		}
-		if !trusted(c.Author) {
-			r.left++
-			continue
-		}
-		r.shown = append(r.shown, c)
-	}
-	if n := len(r.shown); n > maxConversationComments {
-		r.skipped = n - maxConversationComments
-		r.shown = r.shown[r.skipped:]
-	}
-	return r
-}
-
-// writeConversation writes r's shown comments inside a conversation tag, escaping their text so it cannot close the
-// tags.
-func writeConversation(b *strings.Builder, r conversationReading) {
-	b.WriteString("<conversation")
-	if r.skipped > 0 {
-		fmt.Fprintf(b, " skipped=\"%d\"", r.skipped)
-	}
-	b.WriteString(">\n")
-	for _, c := range r.shown {
-		fmt.Fprintf(b, "<comment author=\"%s\" at=\"%s\"", attrEscaper.Replace(c.Author), attrEscaper.Replace(c.CreatedAt))
-		body, cut := cutReviewText(c.Body)
-		if cut > 0 {
-			fmt.Fprintf(b, " cut=\"%d\"", cut)
-		}
-		fmt.Fprintf(b, ">\n%s\n</comment>\n", tagEscaper.Replace(body))
-	}
-	b.WriteString("</conversation>\n")
 }
 
 // reviewsReading is the reviews read_pr shows of a PR whose head is head, and how many it left out as untrusted.

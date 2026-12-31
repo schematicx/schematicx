@@ -182,6 +182,33 @@ func TestReadPRConversation_ShowsTheNewest50AndSaysHowManyItSkipped(t *testing.T
 	}
 }
 
+func TestReadPRConversation_SkipsTheOlderCommentsBeyond60000CharactersInAll(t *testing.T) {
+	t.Parallel()
+
+	// Given a PR whose conversation holds four comments by alice of 20,000 characters each
+	var all [][3]string
+	for _, letter := range []string{"a", "b", "c", "d"} {
+		all = append(all, [3]string{"alice", "2026-12-01T10:00:00Z", strings.Repeat(letter, 20000)})
+	}
+	comments := conversationAnswer(t, all...)
+
+	// When the agent opens the PR and calls read_pr
+	text := readPRWithComments(t, comments)
+
+	// Then the newest three are shown and the tag says the oldest was skipped
+	if !strings.Contains(text, "<conversation skipped=\"1\">\n") {
+		t.Errorf("answer has no conversation tag with skipped=\"1\"")
+	}
+	if strings.Contains(text, strings.Repeat("a", 20000)) {
+		t.Errorf("answer shows the oldest comment")
+	}
+	for _, letter := range []string{"b", "c", "d"} {
+		if !strings.Contains(text, strings.Repeat(letter, 20000)) {
+			t.Errorf("answer does not show the comment of %q", letter)
+		}
+	}
+}
+
 func TestReadPRConversation_IsAnErrorAndStoresNoReadHeadWhenItCannotShowTheComments(t *testing.T) {
 	t.Parallel()
 
