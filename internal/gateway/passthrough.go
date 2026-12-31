@@ -61,6 +61,8 @@ func PassThrough(engine *url.URL, prefixes []string, transport http.RoundTripper
 			http.NotFound(w, r)
 			return
 		}
+		// Otherwise the server closes the body when the answer starts, and a transport still reading it cuts the answer off.
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		proxy.ServeHTTP(w, r)
 	})
 }
