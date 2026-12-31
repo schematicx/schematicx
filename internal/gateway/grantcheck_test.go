@@ -456,3 +456,21 @@ func TestGateway_RefusesTheFailedChecksToARunWithoutReadPR(t *testing.T) {
 	// Then the gateway refuses it, naming read_pr, and GitHub got nothing
 	g.wantRefused(t, err, "read_pr")
 }
+
+func TestGateway_RefusesAGitHubCallOnARepoOfARunWithNoRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of a work item with no repo, granted to read widgets, with the comment tool
+	g := grantedGateway(t, io.Discard)
+	if _, err := g.engine.GrantRun(t.Context(), factory.RunGrant{
+		RunID: grantedRun, ReadRepos: []string{widgets}, Tools: []string{"comment_pr"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the run comments on a PR of widgets
+	err := g.engine.ForRun(grantedRun).CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+
+	// Then the gateway refuses it, saying the work item has no repo yet, and GitHub got nothing
+	g.wantRefused(t, err, "no repo yet")
+}

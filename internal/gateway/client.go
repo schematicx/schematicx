@@ -384,7 +384,7 @@ func (c *Client) RenewRun(ctx context.Context, grant factory.RunGrant) (string, 
 
 func (c *Client) putGrant(ctx context.Context, grant factory.RunGrant, renew bool) (string, error) {
 	body := runGrantWire{
-		Repo: grant.Repo, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
+		Repo: grant.Repo, ReadRepos: grant.ReadRepos, Branch: grant.Branch, PR: grant.PR, Issue: grant.Issue, Tools: grant.Tools,
 		Identity: grant.Identity, Until: grant.Until, Renew: renew,
 	}
 	order := gatewayjobs.GrantOf(grant.RunID)

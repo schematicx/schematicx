@@ -227,6 +227,7 @@ func (g *runGrants) publish(grant factory.RunGrant) error {
 // publishWith puts grant in g with reach, once it is kept in its file; g.mu is held.
 func (g *runGrants) publishWith(grant factory.RunGrant, reach *runReach) error {
 	grant.Tools = append([]string(nil), grant.Tools...)
+	grant.ReadRepos = append([]string(nil), grant.ReadRepos...)
 	if err := g.write(grant, reach); err != nil {
 		return err
 	}

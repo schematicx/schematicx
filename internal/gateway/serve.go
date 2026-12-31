@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cgi" //nolint:gosec // httpoxy is fixed since Go 1.6.3, which drops the Proxy header
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -206,10 +207,28 @@ func (g *Copies) checkAccess(r *http.Request, repo, action string) (runID int64,
 		return 0, fmt.Sprintf("run %d has ended or reached its time limit, so its key is refused", c.runID),
 			http.StatusForbidden
 	}
+	if grant.Repo == "" {
+		if refusal := readOnlyRefusal(c.runID, grant.ReadRepos, repo, action); refusal != "" {
+			return 0, refusal, http.StatusForbidden
+		}
+		return c.runID, "", 0
+	}
 	if !strings.EqualFold(grant.Repo, repo) {
 		return 0, fmt.Sprintf("run %d may reach %s alone, not %s", c.runID, grant.Repo, repo), http.StatusForbidden
 	}
 	return c.runID, "", 0
+}
+
+// readOnlyRefusal is why run runID, whose work item has no repo yet, may not do action on repo, "" when it may: it may
+// fetch each of readRepos and hand in to none.
+func readOnlyRefusal(runID int64, readRepos []string, repo, action string) string {
+	if action != "fetch" {
+		return fmt.Sprintf("run %d's work item has no repo yet, so it may hand in to none, not %s", runID, repo)
+	}
+	if !slices.ContainsFunc(readRepos, func(r string) bool { return strings.EqualFold(r, repo) }) {
+		return fmt.Sprintf("run %d's work item has no repo yet, and %s is none of the repos it may read", runID, repo)
+	}
+	return ""
 }
 
 // splitPath splits /<owner>/<repo>.git/<rest> into "owner/repo" and rest.

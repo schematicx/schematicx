@@ -15,10 +15,14 @@ import (
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
-// FolderRequest names a run's worktree and, for Prepare, the branch to check out in it.
+// FolderRequest names a run's worktree and, for Prepare, the branch to check out in it. With no Repo it names the run's
+// read folder (ReadPath) instead, holding a checkout of each of Repos.
 type FolderRequest struct {
 	// Repo is the owner/repo whose clone holds the worktree, matched case-insensitively.
 	Repo string
+	// Repos are the owner/repo names checked out in the read folder of a request with no Repo, each at origin's
+	// default branch.
+	Repos []string
 	// Ref is the work item's ref, which names the worktree.
 	Ref string
 	// RunID is the run working in the worktree, for the logs.
@@ -135,6 +139,9 @@ func (f *Folders) Exists(ref string, spawnRunID int64) bool {
 // item an earlier version left outside the runner's clone fails it first, as checkOldWork says. A failed add is undone
 // unless the clone was busy. Its error is a *PrepareError, or ErrNoClone.
 func (f *Folders) Prepare(ctx context.Context, req FolderRequest) (Prepared, error) {
+	if req.Repo == "" {
+		return f.prepareRead(ctx, req)
+	}
 	clone, err := f.readyClone(ctx, req.Repo, req.Authorization)
 	if errors.Is(err, ErrNoClone) {
 		return Prepared{}, fmt.Errorf("prepare worktree of %s: %w", req.Ref, err)
@@ -195,6 +202,12 @@ func (f *Folders) WaitForClone(ctx context.Context, repo string) error {
 // Discard undoes what Prepare did for req: the worktree and the branch it made, unless prepared says they were there.
 func (f *Folders) Discard(ctx context.Context, req FolderRequest, prepared Prepared) {
 	log := f.runLog(req)
+	if req.Repo == "" {
+		if err := f.removeRead(req.RunID, log); err != nil {
+			log.Error("discard read folder", "err", err)
+		}
+		return
+	}
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
 		log.Error("discard worktree", "err", "no clone of "+req.Repo+" is in the config")
@@ -214,6 +227,9 @@ func (f *Folders) addition(clone string, req FolderRequest, prepared Prepared) w
 // removes it, holding the clone's lock either way so a spawn's git read in the worktree is never cut off. Its error is
 // a removal that failed, also logged step by step, or a repo with no clone.
 func (f *Folders) Release(ctx context.Context, req FolderRequest, keepWork bool) error {
+	if req.Repo == "" {
+		return f.releaseRead(req, keepWork)
+	}
 	log := f.runLog(req)
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
