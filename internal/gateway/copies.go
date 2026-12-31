@@ -67,6 +67,7 @@ type Copies struct {
 	hooks       string
 	making      string
 	grants      *runGrants
+	reads       *readGrants
 	logger      *slog.Logger
 	// restoredWait is CopiesConfig.RestoredWait.
 	restoredWait time.Duration
@@ -120,7 +121,7 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	g := &Copies{
 		restoredWait: wait,
 		dir:          dir, url: c.URL, token: c.Token, hiddenEnvs: c.HiddenEnvs, maxPushSize: limit, secret: secret, gitPath: gitPath,
-		hooks: hooks, making: making, grants: grants, logger: logger, locks: map[string]chan struct{}{},
+		hooks: hooks, making: making, grants: grants, reads: newReadGrants(), logger: logger, locks: map[string]chan struct{}{},
 	}
 	return g, nil
 }

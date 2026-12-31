@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
@@ -437,6 +438,27 @@ func (c *Client) EndAllRuns(ctx context.Context, keep []int64) error {
 		"/gateway/v1/runs/grants", endAllWire{Keep: keep}, &doneWire{})
 	if err != nil {
 		return fmt.Errorf("end every run's grant: %w", err)
+	}
+	return nil
+}
+
+// GrantRead lets a key fetch repo from the gateway's copies, and nothing else, until EndRead with the answered id or
+// until, and answers the id and the Authorization for git of the key. The gateway holds the grant in memory only.
+func (c *Client) GrantRead(ctx context.Context, repo string, until time.Time) (id, authorization string, err error) {
+	var wire readGrantedWire
+	if err := c.engine().send(ctx, http.MethodPut, "/gateway/v1/reads", readGrantWire{Repo: repo, Until: until},
+		&wire); err != nil {
+		return "", "", fmt.Errorf("grant a read of %s: %w", repo, err)
+	}
+	return wire.ID, wire.Authorization, nil
+}
+
+// EndRead ends the read grant id at the gateway, so its key fetches nothing more; ending one the gateway does not hold
+// is no error.
+func (c *Client) EndRead(ctx context.Context, id string) error {
+	if err := c.engine().send(ctx, http.MethodDelete, "/gateway/v1/reads/"+url.PathEscape(id), nil,
+		&doneWire{}); err != nil {
+		return fmt.Errorf("end a read grant: %w", err)
 	}
 	return nil
 }

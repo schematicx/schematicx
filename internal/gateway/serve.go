@@ -193,6 +193,11 @@ func (g *Copies) checkAccess(r *http.Request, repo, action string) (runID int64,
 	switch {
 	case ok && c.who == byRunner && action == "fetch":
 		return 0, "", 0
+	case ok && c.who == byReader:
+		if refusal := g.readRefusal(c.readID, repo, action); refusal != "" {
+			return 0, refusal, http.StatusForbidden
+		}
+		return 0, "", 0
 	case !ok || c.who != byRunGit:
 		return 0, "a " + action + " needs a run's id and key", http.StatusForbidden
 	}

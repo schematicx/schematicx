@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,8 @@ type testGateway struct {
 	arrived   chan struct{}
 	// receives counts the packs runners handed in, each under refs/runs/.
 	receives int
+	// reads are the Authorizations of the read grants GrantRead gave, in order.
+	reads []string
 }
 
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
@@ -223,6 +226,27 @@ func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
 
 func (g *testGateway) EndAllRuns(ctx context.Context, keep []int64) error {
 	return g.copies().EndAllRuns(ctx, keep)
+}
+
+func (g *testGateway) GrantRead(ctx context.Context, repo string, until time.Time) (string, string, error) {
+	id, authorization, err := g.copies().GrantRead(ctx, repo, until)
+	if err == nil {
+		g.mu.Lock()
+		g.reads = append(g.reads, authorization)
+		g.mu.Unlock()
+	}
+	return id, authorization, err
+}
+
+func (g *testGateway) EndRead(ctx context.Context, id string) error {
+	return g.copies().EndRead(ctx, id)
+}
+
+// readsGranted are the Authorizations of the read grants GrantRead gave, in order.
+func (g *testGateway) readsGranted() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.reads)
 }
 
 // toGitHub passes a request of the gateway to the stand-in GitHub API set with setGitHub, answering 502 without one.

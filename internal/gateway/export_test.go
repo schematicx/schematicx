@@ -11,8 +11,8 @@ import (
 
 // Endpoint is an entry of the gateway's list of endpoints, as its tests see it.
 type Endpoint struct {
-	Method, Path, Service    string
-	Engine, Run, Git, Runner bool
+	Method, Path, Service            string
+	Engine, Run, Git, Runner, Reader bool
 }
 
 // Endpoints are the gateway's list of endpoints.
@@ -23,7 +23,7 @@ func Endpoints() []Endpoint {
 		list = append(list, Endpoint{
 			Method: method, Path: path, Service: e.service,
 			Engine: e.who.allows(byEngine), Run: e.who.allows(byRun), Git: e.who.allows(byRunGit),
-			Runner: e.who.allows(byRunner),
+			Runner: e.who.allows(byRunner), Reader: e.who.allows(byReader),
 		})
 	}
 	return list
