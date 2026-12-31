@@ -245,7 +245,7 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
   const said =
     event.type === "entry" ? withEntry(shown, item.issue, event.entry, timeZone)
     : event.type === "status" ? withRunStatus(shown, status)
-    : shown;
+    : withRunStatus(shown, "done");
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   const next: WorkItemDetail = { ...item, status, chat };
   // Only a question to the person waits right after the question; every other wait, after a done or event entry, is a
@@ -286,19 +286,22 @@ export type LiveWorkItemChange =
 
 export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, pending: [] };
 
-// A finished or failed item that runs again starts a new run, which only an answer can show; a waiting run that
-// resumes goes on as the same run.
-const startsNewRun = (item: WorkItemDetail, event: WorkItemEventWire) =>
-  event.type === "status" && !event.agent && event.status === "running" && (item.status === "done" || item.status === "failed");
+// A finished, failed or GitHub-held item goes on in a new run; a run waiting for the person goes on as the same run. An
+// issue entry opens a run at each start, a new one or one held for a sign-in. Only an answer says which run is shown.
+const startsRun = (item: WorkItemDetail, event: WorkItemEventWire) => {
+  if (event.type === "moved" || event.agent) return false;
+  if (event.type === "entry") return event.entry.kind === "issue";
+  return event.status === "running" && (item.status === "done" || item.status === "failed" || item.waitingOnGitHub === true);
+};
 
-// Applies the pending events that follow on from `seq` without a gap or a new run; the rest wait for an answer.
+// Applies the pending events that follow on from `seq` without a gap or a run's start; the rest wait for an answer.
 function settle(live: LiveWorkItem): LiveWorkItem {
   if (!live.item) return live;
   let { item, seq } = live;
   const pending: WorkItemEventWire[] = [];
   for (const event of [...live.pending].sort((a, b) => a.seq - b.seq)) {
     if (event.seq <= seq) continue;
-    if (event.seq === seq + 1 && pending.length === 0 && !startsNewRun(item, event)) {
+    if (event.seq === seq + 1 && pending.length === 0 && !startsRun(item, event)) {
       item = applyWorkItemEvent(item, event);
       seq = event.seq;
     } else pending.push(event);

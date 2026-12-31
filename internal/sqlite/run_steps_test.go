@@ -41,85 +41,114 @@ func stepTexts(steps []RunStep) []string {
 	return texts
 }
 
-func TestRunSteps_AnswersTheNewestStepsBelowAnIDNewestFirstWithTheTotal(t *testing.T) {
+// stepsOfG1 reads the newest limit steps below before of the latest run of G-1's implement 1.
+func stepsOfG1(t *testing.T, s *Store, before int64, limit int) RunSteps {
+	t.Helper()
+	page, err := s.AgentRunSteps(t.Context(), "g", 1, "implement", 1, before, limit)
+	if err != nil {
+		t.Fatalf("steps below %d: %v", before, err)
+	}
+	return page
+}
+
+func TestAgentRunSteps_AnswersTheNewestStepsBelowAnIDNewestFirstWithTheTotal(t *testing.T) {
 	// Given a run of the messages one to five
 	s := openRunStore(t)
-	runID := runOfFive(t, s)
-	newest, _, err := s.RunSteps(t.Context(), runID, 0, 5)
-	if err != nil {
-		t.Fatalf("all steps: %v", err)
-	}
+	runOfFive(t, s)
+	newest := stepsOfG1(t, s, 0, 5).Steps
 
 	// When reading two steps before the fourth
-	steps, total, err := s.RunSteps(t.Context(), runID, newest[1].ID, 2)
-	if err != nil {
-		t.Fatalf("steps: %v", err)
-	}
+	page := stepsOfG1(t, s, newest[1].ID, 2)
 
-	// Then it answers three and two, newest first, and a total of five
+	// Then it answers three and two, of five in all
 	want := []string{`{"text":"three"}`, `{"text":"two"}`}
-	if diff := cmp.Diff(want, stepTexts(steps)); diff != "" || total != 5 {
-		t.Errorf("total = %d, steps (-want +got):\n%s", total, diff)
+	if diff := cmp.Diff(want, stepTexts(page.Steps)); diff != "" || page.Total != 5 {
+		t.Errorf("total = %d, steps (-want +got):\n%s", page.Total, diff)
 	}
 }
 
-func TestRunSteps_AnswersTheNewestStepsWithoutABeforeID(t *testing.T) {
+func TestAgentRunSteps_AnswersTheNewestStepsWithoutABeforeID(t *testing.T) {
 	// Given a run of the messages one to five
 	s := openRunStore(t)
-	runID := runOfFive(t, s)
+	runOfFive(t, s)
 
 	// When reading two steps from the end
-	steps, _, err := s.RunSteps(t.Context(), runID, 0, 2)
-	if err != nil {
-		t.Fatalf("steps: %v", err)
-	}
+	page := stepsOfG1(t, s, 0, 2)
 
 	// Then it answers five and four
 	want := []string{`{"text":"five"}`, `{"text":"four"}`}
-	if diff := cmp.Diff(want, stepTexts(steps)); diff != "" {
+	if diff := cmp.Diff(want, stepTexts(page.Steps)); diff != "" {
 		t.Errorf("steps (-want +got):\n%s", diff)
 	}
 }
 
-func TestRunStep_AnswersOneStepOfTheRunByID(t *testing.T) {
+func TestAgentRunStep_AnswersOneStepOfTheRunByID(t *testing.T) {
 	// Given a run of the messages one to five
 	s := openRunStore(t)
-	runID := runOfFive(t, s)
-	newest, _, err := s.RunSteps(t.Context(), runID, 0, 5)
-	if err != nil {
-		t.Fatalf("all steps: %v", err)
-	}
+	runOfFive(t, s)
+	four := stepsOfG1(t, s, 0, 5).Steps[1].ID
 
 	// When reading the step of message four by its id
-	step, err := s.RunStep(t.Context(), runID, newest[1].ID)
+	_, step, err := s.AgentRunStep(t.Context(), "g", 1, "implement", 1, four)
 	if err != nil {
 		t.Fatalf("step: %v", err)
 	}
 
 	// Then it answers message four
-	if step.ID != newest[1].ID || string(step.Entry.Data) != `{"text":"four"}` || step.Entry.Kind != factory.KindMessage {
+	if step.ID != four || string(step.Entry.Data) != `{"text":"four"}` || step.Entry.Kind != factory.KindMessage {
 		t.Errorf("step = %+v, want message four", step)
 	}
 }
 
-func TestRunStep_RefusesAStepOfAnotherRun(t *testing.T) {
-	// Given two runs of G-1, the first of five messages
-	s := openRunStore(t)
+// retriedRunOfFive stores G-1 with a failed run of five messages and a second run, and answers a step of the first.
+func retriedRunOfFive(t *testing.T, s *Store) int64 {
+	t.Helper()
 	first := runOfFive(t, s)
-	steps, _, err := s.RunSteps(t.Context(), first, 0, 1)
-	if err != nil {
-		t.Fatalf("steps: %v", err)
-	}
+	earlier := stepsOfG1(t, s, 0, 1).Steps[0].ID
 	if _, err := s.EndRun(t.Context(), first, factory.RunFailed, "stopped", admitted); err != nil {
 		t.Fatalf("end run: %v", err)
 	}
-	second, _, err := s.StartRun(t.Context(), "g", 1, admitted, messageEntry(t, "again"))
-	if err != nil {
+	if _, _, err := s.StartRun(t.Context(), "g", 1, admitted, messageEntry(t, "again")); err != nil {
 		t.Fatalf("start second run: %v", err)
 	}
+	return earlier
+}
 
-	// When reading the first run's step as the second's
-	_, err = s.RunStep(t.Context(), second, steps[0].ID)
+func TestAgentRunStep_RefusesAStepOfAnotherRun(t *testing.T) {
+	// Given two runs of G-1's implement 1, the first of five messages
+	s := openRunStore(t)
+	earlier := retriedRunOfFive(t, s)
+
+	// When reading the first run's step as the latest's
+	_, _, err := s.AgentRunStep(t.Context(), "g", 1, "implement", 1, earlier)
+
+	// Then it answers ErrNoStep
+	if !errors.Is(err, ErrNoStep) {
+		t.Errorf("err = %v, want ErrNoStep", err)
+	}
+}
+
+func TestAgentRunSteps_RefusesABeforeOfAnotherRun(t *testing.T) {
+	// Given two runs of G-1's implement 1, the first of five messages
+	s := openRunStore(t)
+	earlier := retriedRunOfFive(t, s)
+
+	// When reading the latest run's steps before a step of the first
+	_, err := s.AgentRunSteps(t.Context(), "g", 1, "implement", 1, earlier, 5)
+
+	// Then it answers ErrNoStep
+	if !errors.Is(err, ErrNoStep) {
+		t.Errorf("err = %v, want ErrNoStep", err)
+	}
+}
+
+func TestAgentRunSteps_AnswersNotFoundForAnUnknownAgent(t *testing.T) {
+	// Given G-1 with a run of implement 1
+	s := openRunStore(t)
+	runOfFive(t, s)
+
+	// When reading the steps of its implement 2
+	_, err := s.AgentRunSteps(t.Context(), "g", 1, "implement", 2, 0, 5)
 
 	// Then it answers ErrNotFound
 	if !errors.Is(err, ErrNotFound) {

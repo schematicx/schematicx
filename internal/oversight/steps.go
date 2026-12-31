@@ -10,7 +10,6 @@ import (
 	"slices"
 
 	"github.com/schematicx/schematicx/internal/engine"
-	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -86,24 +85,22 @@ func refuseStepInputs(steps *stepsInput, step *int64, from *int, version *string
 	return engine.ToolResult{}, true
 }
 
-func (o *Oversight) readSteps(ctx context.Context, a runAnswer, runID int64, before *int64) (engine.ToolResult, error) {
+func (o *Oversight) readSteps(ctx context.Context, k agentKey, before *int64) (engine.ToolResult, error) {
 	var below int64
 	if before != nil {
-		if _, err := o.workItems.RunStep(ctx, runID, *before); errors.Is(err, sqlite.ErrNotFound) {
-			return toolError("read_run: this run has no step %d.", *before), nil
-		} else if err != nil {
-			return engine.ToolResult{}, fmt.Errorf("read run steps: %w", err)
-		}
 		below = *before
 	}
-	rows, total, err := o.workItems.RunSteps(ctx, runID, below, stepsPerPage+1)
+	read, err := o.workItems.AgentRunSteps(ctx, k.letter, k.number, k.station, k.agentNumber, below, stepsPerPage+1)
+	if errors.Is(err, sqlite.ErrNoStep) {
+		return toolError("read_run: this run has no step %d.", below), nil
+	}
 	if err != nil {
-		return engine.ToolResult{}, fmt.Errorf("read run steps: %w", err)
+		return engine.ToolResult{}, err
 	}
 	steps, text := make([]runStep, 0, stepsPerPage), 0
-	for _, row := range rows {
-		if row.Entry, err = row.Entry.ShownIn(factory.Status(a.Status)); err != nil {
-			return engine.ToolResult{}, fmt.Errorf("read run steps: %w", err)
+	for _, row := range read.Steps {
+		if row.Entry, err = row.Entry.ShownIn(read.Run.Status); err != nil {
+			return engine.ToolResult{}, err
 		}
 		s := pagedStep(row)
 		size := len([]rune(string(s.Data))) + len([]rune(s.Text))
@@ -113,8 +110,8 @@ func (o *Oversight) readSteps(ctx context.Context, a runAnswer, runID int64, bef
 		steps, text = append(steps, s), text+size
 	}
 	slices.Reverse(steps)
-	page := stepsAnswer{runAnswer: a, Total: total, Steps: steps, Note: stepsNote}
-	if len(steps) < len(rows) {
+	page := stepsAnswer{runAnswer: toRunAnswer(k.ref(), read.Run), Total: read.Total, Steps: steps, Note: stepsNote}
+	if len(steps) < len(read.Steps) {
 		page.Before = steps[0].ID
 		page.Older = fmt.Sprintf("Older steps exist: call read_run with steps {\"before\": %d} for them.", page.Before)
 	}
@@ -133,17 +130,17 @@ func pagedStep(row sqlite.RunStep) runStep {
 	return s
 }
 
-func (o *Oversight) readStep(ctx context.Context, a runAnswer, runID, id int64, from *int, version *string,
+func (o *Oversight) readStep(ctx context.Context, k agentKey, id int64, from *int, version *string,
 ) (engine.ToolResult, error) {
-	row, err := o.workItems.RunStep(ctx, runID, id)
-	if errors.Is(err, sqlite.ErrNotFound) {
+	run, row, err := o.workItems.AgentRunStep(ctx, k.letter, k.number, k.station, k.agentNumber, id)
+	if errors.Is(err, sqlite.ErrNoStep) {
 		return toolError("read_run: this run has no step %d.", id), nil
 	}
 	if err != nil {
-		return engine.ToolResult{}, fmt.Errorf("read run step: %w", err)
+		return engine.ToolResult{}, err
 	}
-	if row.Entry, err = row.Entry.ShownIn(factory.Status(a.Status)); err != nil {
-		return engine.ToolResult{}, fmt.Errorf("read run step: %w", err)
+	if row.Entry, err = row.Entry.ShownIn(run.Status); err != nil {
+		return engine.ToolResult{}, err
 	}
 	current := dataVersion(row.Entry.Data)
 	if version != nil && *version != current {
@@ -160,7 +157,7 @@ func (o *Oversight) readStep(ctx context.Context, a runAnswer, runID, id int64, 
 	}
 	end := min(start+stepPartSize, len(data))
 	part := stepPart{
-		runAnswer: a, ID: row.ID, Kind: row.Entry.Kind, At: formatTime(row.Entry.At), Length: len(data), From: start,
+		runAnswer: toRunAnswer(k.ref(), run), ID: row.ID, Kind: row.Entry.Kind, At: formatTime(row.Entry.At), Length: len(data), From: start,
 		Text: string(data[start:end]), Version: current, Note: stepsNote,
 	}
 	if end < len(data) {

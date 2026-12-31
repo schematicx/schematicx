@@ -29,11 +29,15 @@ type Store interface {
 	// LatestAgentRun reads an agent's latest run without its entries; an unknown work item or agent answers
 	// sqlite.ErrNotFound.
 	LatestAgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (factory.Run, error)
-	// RunSteps answers the newest limit entries of run runID with an id below before, or the newest of all when before
-	// is 0, newest first, and how many entries the run has.
-	RunSteps(ctx context.Context, runID, before int64, limit int) ([]sqlite.RunStep, int, error)
-	// RunStep answers entry id of run runID; one of another run, or none, answers sqlite.ErrNotFound.
-	RunStep(ctx context.Context, runID, id int64) (sqlite.RunStep, error)
+	// AgentRunSteps answers the newest limit entries of an agent's latest run with an id below before, or the newest of
+	// all when before is 0, with the run as it was at that moment. An unknown work item or agent answers
+	// sqlite.ErrNotFound, and a before that is no entry of the run sqlite.ErrNoStep.
+	AgentRunSteps(ctx context.Context, letter string, number int, station string, agentNumber int, before int64,
+		limit int) (sqlite.RunSteps, error)
+	// AgentRunStep answers entry id of an agent's latest run, with the run as it was at that moment, and the errors of
+	// AgentRunSteps.
+	AgentRunStep(ctx context.Context, letter string, number int, station string, agentNumber int, id int64) (factory.Run,
+		sqlite.RunStep, error)
 	// Activity answers the newest limit events at or after since, and whether older ones were cut.
 	Activity(ctx context.Context, since *time.Time, limit int) ([]activity.Event, bool, error)
 	// FactoryEvents answers the newest limit pauses and resumes at or after since, and whether older ones were cut.

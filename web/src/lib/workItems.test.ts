@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 import { applyWorkItemEvent, NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat, toWorkItemDetail, toWorkItemSummary } from "./workItems";
+import { parseJson } from "./wireJson";
 
 const WIRE: WorkItemWire = {
   id: "w-13",
@@ -792,13 +793,81 @@ test.each(["waiting", "done", "failed"] as const)(
   },
 );
 
+const sendTo = (live: ReturnType<typeof reduceLiveWorkItem>, ...events: WorkItemEventWire[]) =>
+  events.reduce((state, event) => reduceLiveWorkItem(state, { type: "event", event }), live);
+
 test("Given a waiting run's command without an answer When the run goes on Then the command shows as running, as a new answer would", () => {
   // Given
-  const waiting = reduceLiveWorkItem(liveWithRunningCommand(), { type: "event", event: { type: "status", seq: 3, status: "waiting" } });
+  const waiting = sendTo(
+    liveWithRunningCommand(),
+    { type: "entry", seq: 3, entry: QUESTION },
+    { type: "status", seq: 4, status: "waiting" },
+  );
 
   // When
-  const resumed = reduceLiveWorkItem(waiting, { type: "event", event: { type: "status", seq: 4, status: "running" } });
+  const resumed = sendTo(waiting, { type: "entry", seq: 5, entry: REPLY }, { type: "status", seq: 6, status: "running" });
 
   // Then
   expect(callIn(resumed)).toEqual([["running", ""]]);
+});
+
+test("Given a live chat showing a running command When the work item moves on Then the command shows no answer was recorded", () => {
+  // Given
+  const live = liveWithRunningCommand();
+
+  // When
+  const moved = sendTo(live, { type: "moved", seq: 3, station: "Review", number: 1 });
+
+  // Then
+  expect(callIn(moved)).toEqual([["unanswered", "no answer recorded"]]);
+});
+
+test("Given a hold on GitHub over a run with an unanswered command When the hold ends in a new run Then the command stays unanswered until an answer brings the new run", () => {
+  // Given
+  const held = sendTo(
+    liveWithRunningCommand(),
+    { type: "entry", seq: 3, entry: { kind: "event", event: "threads_open", pr: 12, at: "2026-12-03T13:40:00Z" } },
+    { type: "status", seq: 4, status: "waiting" },
+  );
+
+  // When
+  const resumed = sendTo(held, { type: "status", seq: 5, status: "running" });
+
+  // Then
+  expect([callIn(resumed), resumed.pending.map((event) => event.seq)]).toEqual([[["unanswered", "no answer recorded"]], [5]]);
+});
+
+// The stream sends a sign-in hold as queued, which WorkItemEventWire does not name.
+const queuedAt = (seq: number) => parseJson<WorkItemEventWire>(JSON.stringify({ type: "status", seq, status: "queued" }));
+
+test("Given a run held for a sign-in with an unanswered command When the run starts again Then an answer shows the command running", () => {
+  // Given
+  const signedIn = sendTo(
+    liveWithRunningCommand(),
+    queuedAt(3),
+    { type: "entry", seq: 4, entry: { kind: "event", event: "signed_in", server: "sentry", at: "2026-12-03T13:40:00Z" } },
+    queuedAt(5),
+  );
+  const opening = { kind: "issue", title: WIRE.title, body: "Snap.", label: "ready", at: "2026-12-03T13:41:00Z" } as const;
+  const running: RunEntryWire = {
+    kind: "tools",
+    seq: 2,
+    tools: [{ name: "Bash", arg: "go test ./...", detail: "", state: "running" }],
+  };
+  const restarted: WorkItemDetailResponse = {
+    ...DETAIL,
+    run: { ...DETAIL.run, entries: [...DETAIL.run.entries, running, opening] },
+  };
+
+  // When
+  const started = sendTo(signedIn, { type: "entry", seq: 6, entry: opening });
+  const answered = reduceLiveWorkItem(started, { type: "answer", item: toWorkItemDetail(restarted, "UTC"), seq: 6 });
+
+  // Then
+  expect(started.pending.map((event) => event.seq)).toEqual([6]);
+  expect([callIn(signedIn), callIn(answered), answered.pending]).toEqual([
+    [["unanswered", "no answer recorded"]],
+    [["running", ""]],
+    [],
+  ]);
 });

@@ -387,13 +387,40 @@ func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (engin
 	if refusal, ok := refuseStepInputs(in.Steps, in.Step, in.From, in.Version); !ok {
 		return refusal, nil
 	}
-	r, err := o.workItems.LatestAgentRun(ctx, letter, number, in.Station, in.Number)
+	agent := agentKey{letter: letter, number: number, station: in.Station, agentNumber: in.Number}
+	var result engine.ToolResult
+	var err error
+	switch {
+	case in.Steps != nil:
+		result, err = o.readSteps(ctx, agent, in.Steps.Before)
+	case in.Step != nil:
+		result, err = o.readStep(ctx, agent, *in.Step, in.From, in.Version)
+	default:
+		var r factory.Run
+		if r, err = o.workItems.LatestAgentRun(ctx, letter, number, in.Station, in.Number); err == nil {
+			result, err = answer("read run", toRunAnswer(ref, r))
+		}
+	}
 	if errors.Is(err, sqlite.ErrNotFound) {
 		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
 	}
 	if err != nil {
 		return engine.ToolResult{}, fmt.Errorf("read run: %w", err)
 	}
+	return result, nil
+}
+
+// agentKey names an agent of a work item: agentNumber at station of the work item letter-number.
+type agentKey struct {
+	letter      string
+	number      int
+	station     string
+	agentNumber int
+}
+
+func (k agentKey) ref() string { return factory.Ref(k.letter, k.number) }
+
+func toRunAnswer(ref string, r factory.Run) runAnswer {
 	a := runAnswer{
 		Ref: ref, Station: r.Station, Number: r.Number, Status: string(r.Status), StartedAt: formatTime(r.StartedAt),
 		EndedAt: formatTime(r.EndedAt), Title: r.SpawnTitle, Summary: r.Finish.Summary, Outcome: r.Finish.Outcome,
@@ -402,13 +429,7 @@ func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (engin
 	if r.Status == factory.RunWaiting && !r.WaitsOnSpawns {
 		a.Question = r.Question
 	}
-	switch {
-	case in.Steps != nil:
-		return o.readSteps(ctx, a, r.ID, in.Steps.Before)
-	case in.Step != nil:
-		return o.readStep(ctx, a, r.ID, *in.Step, in.From, in.Version)
-	}
-	return answer("read run", a)
+	return a
 }
 
 type activityEvent struct {

@@ -1,6 +1,7 @@
 package oversight_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -464,5 +465,52 @@ func TestReadRun_ShowsACallWithoutAnAnswerAsRunningOnlyWhileItsRunIs(t *testing.
 				t.Errorf("call in full (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// changingStore calls change once, right after the first read of an agent's run or steps.
+type changingStore struct {
+	*sqlite.Store
+	change func()
+}
+
+func (s *changingStore) changed() {
+	if s.change != nil {
+		s.change()
+		s.change = nil
+	}
+}
+
+func (s *changingStore) LatestAgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (
+	factory.Run, error,
+) {
+	defer s.changed()
+	return s.Store.LatestAgentRun(ctx, letter, number, station, agentNumber)
+}
+
+func (s *changingStore) AgentRunSteps(ctx context.Context, letter string, number int, station string, agentNumber int,
+	before int64, limit int,
+) (sqlite.RunSteps, error) {
+	defer s.changed()
+	return s.Store.AgentRunSteps(ctx, letter, number, station, agentNumber, before, limit)
+}
+
+func TestReadRun_ShowsTheStatusAndTheStepsOfOneMomentWhenTheRunParksMeanwhile(t *testing.T) {
+	// Given G-1 whose build 1 runs a command, and parks on a question once the store has been read
+	s, runs := startedRuns(t, 1)
+	addStartedCommand(t, s, runs[0])
+	store := &changingStore{Store: s, change: func() { parkRun(t, s, runs[0]) }}
+
+	// When reading its steps
+	var page stepsPage
+	decodeAnswer(t, callReadRun(t, store, `{"ref":"G-1","station":"build","number":1,"steps":{}}`), &page)
+
+	// Then the running status comes with the steps from before the question
+	var kinds []string
+	for _, st := range page.Steps {
+		kinds = append(kinds, st.Kind)
+	}
+	if diff := cmp.Diff([]string{factory.KindMessage, factory.KindTools}, kinds); diff != "" || page.Status != "running" {
+		t.Errorf("status = %s, steps (-want +got):\n%s", page.Status, diff)
 	}
 }
