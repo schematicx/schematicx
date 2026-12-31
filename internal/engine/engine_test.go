@@ -313,19 +313,21 @@ func TestRunOnce_RemovesTheWorktreeAndKeepsTheBranch(t *testing.T) {
 }
 
 type claudeCall struct {
-	dir  string
-	args []string
+	dir    string
+	args   []string
+	prompt string
 	// mcpToolTimeout is the MCP_TOOL_TIMEOUT claude was started with.
 	mcpToolTimeout string
 }
 
-// recordClaude puts a claude on PATH that writes its working dir, arguments and MCP_TOOL_TIMEOUT to files and returns
-// a reader of them.
+// recordClaude puts a claude on PATH that writes its working dir, arguments, stdin and MCP_TOOL_TIMEOUT to files and
+// returns a reader of them.
 func recordClaude(t *testing.T, eng *engine.Engine) func() claudeCall {
 	t.Helper()
 	out := t.TempDir()
 	fakeClaude(t, eng, `pwd -P > '`+out+`/dir'
 printf '%s' "$MCP_TOOL_TIMEOUT" > '`+out+`/timeout'
+printf '%s' "$prompt" > '`+out+`/prompt'
 for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
 	return func() claudeCall {
 		t.Helper()
@@ -344,6 +346,7 @@ for a in "$@"; do printf '%s\0' "$a"; done > '`+out+`/args'`)
 		return claudeCall{
 			dir:            strings.TrimSpace(string(dir)),
 			args:           strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00"),
+			prompt:         readFile(t, filepath.Join(out, "prompt")),
 			mcpToolTimeout: string(timeout),
 		}
 	}
@@ -390,7 +393,7 @@ func TestRunOnce_RunsClaudeInTheWorktreeWithTheFlagsToolsModelAndPrompt(t *testi
 		t.Errorf("--model = %q, want the station's claude-sonnet-5-5", got)
 	}
 	prompt := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label.\n\n## How to finish"
-	if got := flagValue(t, call.args, "-p"); !strings.HasPrefix(got, prompt) {
+	if got := call.prompt; !strings.HasPrefix(got, prompt) {
 		t.Errorf("prompt = %q, want it to start with %q", got, prompt)
 	}
 }

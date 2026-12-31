@@ -19,13 +19,14 @@ const reminderPrompt = "You ended your turn without calling `finish`, so your wo
 	"If the work is done, call `finish` now, as the How to finish section says. " +
 	"If you cannot do it, end your turn with one message that starts with \"I stopped:\" and gives the reason."
 
-// countingClaude puts a claude on PATH that records its working dir and arguments for each start, then runs the
+// countingClaude puts a claude on PATH that records its working dir, arguments and stdin for each start, then runs the
 // script for that start: first on the first start, then on every later one. It returns a reader of the starts.
 func countingClaude(t *testing.T, eng *engine.Engine, first, then string) func() []claudeCall {
 	t.Helper()
 	out := t.TempDir()
-	fakeClaudeScript(t, eng, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
+	fakeClaudeScript(t, eng, `n=$(( $(ls '`+out+`' | wc -l) / 2 + 1 ))
 { pwd -P; for a in "$@"; do printf '%s\0' "$a"; done; } > '`+out+`/'$n
+printf '%s' "$prompt" > '`+out+`/'$n.prompt
 if [ "$n" -eq 1 ]; then
 `+first+`
 else
@@ -33,7 +34,7 @@ else
 fi`)
 	return func() []claudeCall {
 		t.Helper()
-		files, err := os.ReadDir(out)
+		files, err := filepath.Glob(filepath.Join(out, "*.prompt"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +45,10 @@ fi`)
 				t.Fatal(err)
 			}
 			dir, args, _ := strings.Cut(string(raw), "\n")
-			calls[i] = claudeCall{dir: dir, args: strings.Split(strings.TrimSuffix(args, "\x00"), "\x00")}
+			calls[i] = claudeCall{
+				dir: dir, args: strings.Split(strings.TrimSuffix(args, "\x00"), "\x00"),
+				prompt: readFile(t, filepath.Join(out, strconv.Itoa(i+1)+".prompt")),
+			}
 		}
 		return calls
 	}
@@ -73,7 +77,7 @@ func TestRunOnce_GivesAnAgentThatNeverCallsFinishOneReminderTurnThenFailsTheRun(
 	if got, want := flagValue(t, second.args, "--resume"), "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"; got != want {
 		t.Errorf("--resume = %q, want %q", got, want)
 	}
-	if got := flagValue(t, second.args, "-p"); got != reminderPrompt {
+	if got := second.prompt; got != reminderPrompt {
 		t.Errorf("reminder prompt = %q, want %q", got, reminderPrompt)
 	}
 	if second.dir != first.dir {

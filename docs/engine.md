@@ -623,7 +623,7 @@ codex exec --json --sandbox read-only --skip-git-repo-check
 
 Each `-c` value is one argument. The URL is the run's own MCP endpoint, as `claude` gets it in `--mcp-config`, with a
 wildcard listen host replaced by `127.0.0.1`; nothing is written to a file. The station's `tools` are not passed: codex
-gets its read-only sandbox and the factory's MCP tools. The prompt, the same as `claude`'s `-p`, goes to codex's stdin,
+gets its read-only sandbox and the factory's MCP tools. The prompt goes to codex's stdin, as it goes to claude's,
 which the closing `-` names. A turn that goes on in the run's thread (the finish reminder, a
 reply to `ask_person`, a spawner woken by its spawns) adds `resume <thread id>` after the flags, with its own prompt on
 stdin; a run with no stored thread starts a fresh `exec` with that prompt instead. A Retry of a failed codex run is a

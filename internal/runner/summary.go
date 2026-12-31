@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,8 +31,9 @@ func (a *Agents) Summarize(ctx context.Context, req SummaryRequest) (string, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, req.TimeLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, claude, "-p", string(req.Prompt), "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
+	cmd := exec.CommandContext(ctx, claude, "-p", "--output-format", "text", //nolint:gosec // claude is ClaudeCommand or found on PATH; arguments are built here, no shell
 		"--tools", "", "--strict-mcp-config")
+	cmd.Stdin = bytes.NewReader(req.Prompt)
 	cmd.Dir = a.Folders.Path(req.Ref, 0)
 	cmd.Env = agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden(), a.HiddenEnvs...)...)
 	process.KillGroupOnCancel(cmd)

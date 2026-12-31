@@ -142,7 +142,7 @@ func TestRunOnce_GivesTheAgentTheTitleAndTextOfATicketFromAnyTracker(t *testing.
 
 	// Then the prompt holds the ticket's title and text after the station prompt
 	prompt := "Build what the issue asks for.\n\n# Label the button\n\nThe save button has no label.\n\n"
-	if got := flagValue(t, called().args, "-p"); !strings.HasPrefix(got, prompt) {
+	if got := called().prompt; !strings.HasPrefix(got, prompt) {
 		t.Errorf("prompt = %q, want it to start with %q", got, prompt)
 	}
 }

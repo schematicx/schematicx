@@ -427,7 +427,7 @@ func TestOpenPR_IsRefusedWithoutAGitHubClient(t *testing.T) {
 	}
 }
 
-// fakePRSummary makes the fake claude run script, with claude's arguments, when it is asked for a PR summary.
+// fakePRSummary makes the fake claude run script, with claude's arguments and stdin, when it is asked for a PR summary.
 func fakePRSummary(t *testing.T, script string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "summary.sh")
@@ -472,7 +472,7 @@ func TestOpenPR_SummaryPromptIsTheFactorysPRSummaryFollowedByTheIssueAndTheDiff(
 	f := prFixture(t, gh)
 	f.engine.Definition.Current().Factories[0].PRSummary = "Summarise the PR for the release notes.\n"
 	prompt := filepath.Join(t.TempDir(), "prompt")
-	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
 
 	// When the agent commits made.txt and calls open_pr
 	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
@@ -490,7 +490,7 @@ func TestOpenPR_SummaryPromptHoldsTheWholeDiffAndItsStatWhenTheDiffIsSmall(t *te
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	prompt := filepath.Join(t.TempDir(), "prompt")
-	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
 
 	// When the agent commits made.txt and calls open_pr
 	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
@@ -511,7 +511,7 @@ func TestOpenPR_SummaryPromptHoldsTheDiffStatUnderACutDiff(t *testing.T) {
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	prompt := filepath.Join(t.TempDir(), "prompt")
-	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
 
 	// When the agent commits a file of over 64 KiB and a small made.txt, which sorts after it, and calls open_pr
 	write := "seq 1 20000 > big.txt && echo made > made.txt"
@@ -536,7 +536,7 @@ func TestOpenPR_SummaryPromptIsTheBuiltInOneWithoutPRSummary(t *testing.T) {
 	gh := &pullsGitHub{}
 	f := prFixture(t, gh)
 	prompt := filepath.Join(t.TempDir(), "prompt")
-	fakePRSummary(t, `printf '%s' "$2" > '`+prompt+`'; echo Summary.`)
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
 
 	// When the agent commits a file and calls open_pr
 	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
