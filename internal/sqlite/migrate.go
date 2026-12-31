@@ -77,8 +77,9 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 
 // migrate refuses, with a *NewerDatabaseError and before applying anything, a database at a migration above the
 // highest in fsys. Otherwise it applies, in order, each migration numbered above the highest one recorded, each in its
-// own transaction, and returns how many it applied.
-func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) (int, error) {
+// own transaction, and returns how many it applied. When some migration is pending and mayMigrate is not nil, it asks
+// mayMigrate first, applies nothing when it fails, and calls the release it returns once migrating ends.
+func migrate(ctx context.Context, db *sql.DB, fsys fs.FS, mayMigrate func() (release func(), err error)) (int, error) {
 	ms, err := loadMigrations(fsys)
 	if err != nil {
 		return 0, err
@@ -86,16 +87,24 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) (int, error) {
 	if _, err := db.ExecContext(ctx, createSchemaMigrations); err != nil {
 		return 0, fmt.Errorf("create schema_migrations: %w", err)
 	}
-	latest, err := New(db).LatestMigration(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("read latest migration: %w", err)
-	}
 	var known int64
 	if len(ms) > 0 {
 		known = ms[len(ms)-1].version
 	}
-	if latest > known {
-		return 0, &NewerDatabaseError{Database: latest, Known: known}
+	latest, err := readLatestMigration(ctx, db, known)
+	if err != nil {
+		return 0, err
+	}
+	if latest < known && mayMigrate != nil {
+		release, err := mayMigrate()
+		if err != nil {
+			return 0, fmt.Errorf("database is at migration %d of %d: %w", latest, known, err)
+		}
+		defer release()
+		// Another process may have migrated between the first read and mayMigrate.
+		if latest, err = readLatestMigration(ctx, db, known); err != nil {
+			return 0, err
+		}
 	}
 	applied := 0
 	for _, m := range ms {
@@ -108,6 +117,17 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) (int, error) {
 		applied++
 	}
 	return applied, nil
+}
+
+func readLatestMigration(ctx context.Context, db *sql.DB, known int64) (int64, error) {
+	latest, err := New(db).LatestMigration(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read latest migration: %w", err)
+	}
+	if latest > known {
+		return 0, &NewerDatabaseError{Database: latest, Known: known}
+	}
+	return latest, nil
 }
 
 func apply(ctx context.Context, db *sql.DB, m migration) error {
