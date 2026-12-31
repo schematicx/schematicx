@@ -245,6 +245,19 @@ never calls the gateway over the network, and `Server.Client` can only be made o
   points at. It names the repo by owner/repo, spelled as the config spells it. `*gateway.Client`, sending through the
   board of gateway jobs, is the one; so is the MCP tool check of the run's grant (`Client.AllowsTool`).
 
+### The main token's permissions
+
+`read_pr` shows why each failed check on the PR's head failed (see [read_pr](definition.md)), which needs more of the
+main token than reading the PR. On a fine-grained token or a GitHub App, `Checks: read` lists the check runs,
+`Commit statuses: read` the commit statuses, and `Actions: read` reads a GitHub Actions job's steps and log; a classic
+token needs `repo`. Without `Checks: read`, `read_pr` still answers the diff, threads and reviews and says the checks
+need it; without `Commit statuses: read`, the failed check runs are still shown with a line saying the statuses need
+it; without `Actions: read`, each failed Actions check is still shown, with a line saying its log needs it. A job's
+log is not served by `api.github.com`: GitHub answers a redirect to a signed URL on another host (such as
+`*.actions.githubusercontent.com` or `*.blob.core.windows.net`), which the gateway follows without the token, so the
+gateway's network must reach that host too. When it cannot, or that host answers a refusal, the check says so without
+the URL and names no permission.
+
 ### The gateway
 
 The gateway is the only place that holds the main token and reaches GitHub with git, through the same `gateway.Server`

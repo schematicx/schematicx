@@ -71,6 +71,21 @@ func (c *Client) Checks(ctx context.Context, repo, sha string) ([]github.Check, 
 	return checks, nil
 }
 
+// FailedChecks returns the failed check runs and then the failed commit statuses of commit sha in repo (owner/repo),
+// each with why it failed; GitHub's 403 on the list of runs is a *github.PermissionError naming Checks: read.
+func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (github.FailedCheckList, error) {
+	var failures github.FailedCheckList
+	err := c.call(ctx, http.MethodGet, repo, "/commits/"+url.PathEscape(sha)+"/failed-checks", nil, &failures)
+	if err != nil {
+		var status *github.StatusError
+		if !errors.As(err, &status) || !strings.HasSuffix(status.Path, "/status") {
+			err = github.NeedsPermission(err, github.PermissionChecks)
+		}
+		return github.FailedCheckList{}, fmt.Errorf("read failed checks of %s in %s: %w", sha, repo, err)
+	}
+	return failures, nil
+}
+
 // DefaultBranch returns the name of repo's (owner/repo) default branch.
 func (c *Client) DefaultBranch(ctx context.Context, repo string) (string, error) {
 	var wire defaultBranchWire

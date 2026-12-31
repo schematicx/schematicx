@@ -36,7 +36,7 @@ var issueMethods = []string{
 
 // nonIssueMethods are the exported methods of github.Client that call no issue endpoint.
 var nonIssueMethods = []string{
-	"Login", "IdentityLogin", "KeptIdentityLogin", "CurrentLogin", "Checks", "FindPullRequest",
+	"Login", "IdentityLogin", "KeptIdentityLogin", "CurrentLogin", "Checks", "FailedChecks", "FindPullRequest",
 	"ListOpenPullRequests", "PullRequest", "OpenPullRequest", "CompareDiff", "ReviewThreads", "ReviewThreadComments",
 	"ReplyToReviewThread", "ResolveReviewThread", "Reviews", "CreateReview", "PullRequestFiles", "MergePullRequest",
 	"DefaultBranch", "FileAt", "CommitTree", "UpdatePullRequestBranch",
