@@ -9,7 +9,11 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/sqlite"
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/ticket/trackertest"
+	"github.com/schematicx/schematicx/internal/workitem"
 )
 
 // listingTracker is a memory tracker whose listings leave out the hidden keys and list every other ticket times
@@ -144,5 +148,98 @@ func TestPollOnce_AdmitsAScopesTicketAsAWorkItemOfTheRepoItsScopeNames(t *testin
 	}
 	if diff := cmp.Diff([]string{"acme/widgets jira ABC#3"}, got); diff != "" {
 		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}
+
+// newScopesPoller is newPoller over store reading tracker with scopes ABC and XYZ, whose work is done in acme/widgets,
+// trusting alice.
+func newScopesPoller(t *testing.T, store workitem.Store, tracker *trackertest.Memory) *workitem.Poller {
+	t.Helper()
+	p := newPoller(t, &fakeGitHub{}).poller
+	p.Store = store
+	p.Tracker = tracker
+	p.Trust = github.NewTrust("alice", nil)
+	p.Repos = []string{"ABC", "XYZ"}
+	p.RepoOf = map[string]string{"ABC": "acme/widgets", "XYZ": "acme/widgets"}
+	return p
+}
+
+func openStore(t *testing.T, path string) *sqlite.Store {
+	t.Helper()
+	s, err := sqlite.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func moveTicket(t *testing.T, tracker *trackertest.Memory, from, to string) {
+	t.Helper()
+	tk, err := tracker.Read(t.Context(), from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.SetState(t.Context(), from, ticket.StateChange{State: factory.Done}); err != nil {
+		t.Fatal(err)
+	}
+	tk.Key = to
+	tk.State = factory.ToDo
+	if err := tracker.Put(tk, map[string]string{"factory:g": "alice", "ready": "alice"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPollOnce_AdmitsNoSecondWorkItemForATicketMovedToAnotherKey(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		restart bool
+	}{
+		{name: "same poller"},
+		{name: "new poller on the same database", restart: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given ABC#1 with tracker id 10001, labelled factory:g and ready by alice, admitted once
+			path := sqlitetest.Path(t)
+			store := openStore(t, path)
+			tracker := &trackertest.Memory{}
+			err := tracker.Put(factory.Ticket{
+				Tracker: "jira", Key: "ABC#1", TrackerID: "10001", Title: "Ticket 1", CreatedAt: issueCreated,
+				State: factory.ToDo, Labels: []string{"factory:g", "ready"},
+			}, map[string]string{"factory:g": "alice", "ready": "alice"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := newScopesPoller(t, store, tracker)
+			if err := p.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			// When the ticket is listed as XYZ#7 with the same tracker id, and polled again
+			moveTicket(t, tracker, "ABC#1", "XYZ#7")
+			if tc.restart {
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+				store = openStore(t, path)
+				p = newScopesPoller(t, store, tracker)
+			}
+			if err := p.PollOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			// Then the one work item of ABC#1 is all there is
+			items, err := store.ListWorkItems(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var keys []string
+			for _, w := range items {
+				keys = append(keys, w.Ticket.Key)
+			}
+			if diff := cmp.Diff([]string{"ABC#1"}, keys); diff != "" {
+				t.Errorf("admitted tickets (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

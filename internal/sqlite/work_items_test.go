@@ -138,7 +138,7 @@ func TestHasWorkItem_FindsTheRepoSpelledInAnotherCase(t *testing.T) {
 	}
 
 	// When asking for Acme/Widgets#7
-	found, err := s.HasWorkItem(t.Context(), "github", "Acme/Widgets#7")
+	found, err := s.HasWorkItem(t.Context(), "github", "Acme/Widgets#7", "")
 
 	// Then it is found
 	if err != nil || !found {
@@ -154,9 +154,9 @@ func TestHasWorkItem_FindsOnlyTheStoredRepoAndIssue(t *testing.T) {
 	}
 
 	// When asking for it, another issue and another repo
-	stored, errStored := s.HasWorkItem(t.Context(), "github", "acme/widgets#7")
-	otherIssue, errIssue := s.HasWorkItem(t.Context(), "github", "acme/widgets#8")
-	otherRepo, errRepo := s.HasWorkItem(t.Context(), "github", "acme/gadgets#7")
+	stored, errStored := s.HasWorkItem(t.Context(), "github", "acme/widgets#7", "")
+	otherIssue, errIssue := s.HasWorkItem(t.Context(), "github", "acme/widgets#8", "")
+	otherRepo, errRepo := s.HasWorkItem(t.Context(), "github", "acme/gadgets#7", "")
 
 	// Then only the stored one is found
 	for _, err := range []error{errStored, errIssue, errRepo} {
@@ -166,6 +166,48 @@ func TestHasWorkItem_FindsOnlyTheStoredRepoAndIssue(t *testing.T) {
 	}
 	if !stored || otherIssue || otherRepo {
 		t.Errorf("stored, other issue, other repo = %t, %t, %t; want true, false, false", stored, otherIssue, otherRepo)
+	}
+}
+
+func TestHasWorkItem_FindsATicketMovedToAnotherKeyByItsTrackerID(t *testing.T) {
+	// Given a stored work item for jira ABC-1 with tracker id 10001
+	s := openMigrated(t)
+	w := newWorkItem("g", "acme/widgets", 1, admitted)
+	w.Ticket = &factory.Ticket{
+		Tracker: "jira", Key: "ABC-1", TrackerID: "10001", Title: "Ticket", CreatedAt: admitted, State: factory.InProgress,
+	}
+	if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// When asking for XYZ-7 with tracker id 10001 and XYZ-8 with tracker id 10002
+	moved, errMoved := s.HasWorkItem(t.Context(), "jira", "XYZ-7", "10001")
+	other, errOther := s.HasWorkItem(t.Context(), "jira", "XYZ-8", "10002")
+
+	// Then only the one with the stored tracker id is found
+	if errMoved != nil || errOther != nil {
+		t.Fatalf("has work item: %v, %v", errMoved, errOther)
+	}
+	if !moved || other {
+		t.Errorf("same tracker id, other tracker id = %t, %t; want true, false", moved, other)
+	}
+}
+
+func TestHasWorkItem_MatchesAnEmptyTrackerIDByKeyOnly(t *testing.T) {
+	// Given a stored work item for acme/widgets#7 with no tracker id
+	s := openMigrated(t)
+	w := newWorkItem("g", "acme/widgets", 7, admitted)
+	w.Ticket.TrackerID = ""
+	if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	// When asking for acme/widgets#8 with no tracker id
+	found, err := s.HasWorkItem(t.Context(), "github", "acme/widgets#8", "")
+
+	// Then it is not found
+	if err != nil || found {
+		t.Errorf("HasWorkItem = %t, %v; want false, nil", found, err)
 	}
 }
 

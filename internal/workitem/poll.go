@@ -38,7 +38,8 @@ type resolvingTrust interface {
 
 // Store keeps work items.
 type Store interface {
-	HasWorkItem(ctx context.Context, tracker, key string) (bool, error)
+	// HasWorkItem reports whether a work item holds the ticket with key or, when trackerID is not empty, trackerID.
+	HasWorkItem(ctx context.Context, tracker, key, trackerID string) (bool, error)
 	InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error)
 	// LastTick is when station's schedule last ticked for repo in factory, and false when it never has.
 	LastTick(ctx context.Context, factory, station, repo string) (time.Time, bool, error)
@@ -289,7 +290,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 		if station == "" {
 			continue
 		}
-		known, err := p.Store.HasWorkItem(ctx, tk.Tracker, tk.Key)
+		known, err := p.Store.HasWorkItem(ctx, tk.Tracker, tk.Key, tk.TrackerID)
 		if err != nil {
 			return err
 		}

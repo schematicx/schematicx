@@ -72,9 +72,10 @@ func (s *Store) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, er
 	return int(number), nil
 }
 
-// HasWorkItem reports whether a work item exists for the ticket key in tracker.
-func (s *Store) HasWorkItem(ctx context.Context, tracker, key string) (bool, error) {
-	exists, err := New(s.reader).HasWorkItem(ctx, HasWorkItemParams{Tracker: tracker, Key: key})
+// HasWorkItem reports whether a work item exists for the ticket in tracker with key or, when trackerID is not empty,
+// with trackerID, so a ticket the tracker gave a new key stays one work item.
+func (s *Store) HasWorkItem(ctx context.Context, tracker, key, trackerID string) (bool, error) {
+	exists, err := New(s.reader).HasWorkItem(ctx, HasWorkItemParams{Tracker: tracker, Key: key, TrackerID: trackerID})
 	if err != nil {
 		return false, fmt.Errorf("find work item for %s %s: %w", tracker, key, err)
 	}
