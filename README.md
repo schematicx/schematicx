@@ -25,11 +25,14 @@ go build ./cmd/schematicx
 Create a home (default `$SCHEMATICX_HOME`, then `~/.schematicx`) and start it:
 
 ```sh
-./schematicx init --example minimal --github <owner/repo>
+./schematicx init --example minimal
 ./schematicx start
 ```
 
 `init` asks on stdin for each value no flag gave (pass `--yes` to skip the questions) and prints an access token once.
+Here it asks for "Local path to the repository": give the folder of the repo the factory works on, since the default
+is the current folder. It then asks for "GitHub owner/repo", with that repo's `origin` as the default: press Enter to
+keep it, or type it as `owner/repo`.
 `start` prints the address it serves; open it in a browser. `schematicx` with no command prints the full help.
 `schematicx engine start` serves the same without a runner of its own, for runners in other programs, which call it
 with the key in `SCHEMATICX_RUNNER_KEY` ([docs/runner-api.md](docs/runner-api.md)).
