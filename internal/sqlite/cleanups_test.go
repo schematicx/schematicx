@@ -153,7 +153,7 @@ func TestCleanupSuperseded_TellsWhetherTheFolderIsInUseAgain(t *testing.T) {
 		{
 			name: "spawn's worktree of an ended spawn",
 			cleanup: func(ended, _ int64) factory.Cleanup {
-				return factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: "G-1", RunID: ended, SpawnRunID: ended}
+				return factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: "G-1", Repo: "o/r", RunID: ended, SpawnRunID: ended}
 			},
 		},
 		{
