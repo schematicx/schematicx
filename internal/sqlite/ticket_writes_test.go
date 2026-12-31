@@ -1,0 +1,132 @@
+package sqlite
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/schematicx/schematicx/internal/factory"
+)
+
+var writeTime = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+// jiraItem stores a work item of factory g from Jira ticket key and answers its number.
+func jiraItem(t *testing.T, s *Store, key string) int {
+	t.Helper()
+	number, err := s.InsertWorkItem(t.Context(), factory.WorkItem{
+		Factory: "g", Letter: "G", Repo: "acme/widgets", Title: key, Station: "build", CreatedAt: writeTime,
+		Ticket: &factory.Ticket{Tracker: factory.JiraTracker, Key: key, State: factory.InProgress, CreatedAt: writeTime},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return number
+}
+
+func TestAddTicketStateWrite_KeepsOneWritePerWorkItemAndState(t *testing.T) {
+	// Given G-1 from ABC-7 whose in progress write was kept and then marked done
+	s := openMigrated(t)
+	number := jiraItem(t, s, "ABC-7")
+	first, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, writeTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTicketWriteOutcome(t.Context(), first.ID, factory.WriteDone, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// When keeping an in progress write of G-1 again
+	again, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, writeTime.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it answers the first write, done after one try
+	want := factory.TicketWrite{
+		ID: first.ID, Letter: "G", Number: number, Tracker: factory.JiraTracker, Ticket: "ABC-7",
+		Kind: factory.TicketStateWrite, State: factory.InProgress, CreatedAt: writeTime, Status: factory.WriteDone,
+		Attempts: 1,
+	}
+	if diff := cmp.Diff(want, again); diff != "" {
+		t.Errorf("kept write (-want +got):\n%s", diff)
+	}
+}
+
+func TestPendingTicketWrites_ListsThePendingWritesOfTheTrackerOldestFirst(t *testing.T) {
+	// Given G-1 from ABC-7 with a pending in progress and a pending done write, and G-2 from ABC-8 whose in progress
+	// write was given up after a failed try
+	s := openMigrated(t)
+	g1, g2 := jiraItem(t, s, "ABC-7"), jiraItem(t, s, "ABC-8")
+	keep := func(number int, state factory.State) factory.TicketWrite {
+		t.Helper()
+		w, err := s.AddTicketStateWrite(t.Context(), "G", number, state, writeTime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	keep(g1, factory.InProgress)
+	given := keep(g2, factory.InProgress)
+	keep(g1, factory.Done)
+	if err := s.SetTicketWriteOutcome(t.Context(), given.ID, factory.WriteGivenUp, "no move"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When listing the pending writes of Jira tickets and of GitHub's
+	jira, err := s.PendingTicketWrites(t.Context(), factory.JiraTracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitHub, err := s.PendingTicketWrites(t.Context(), "github")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then Jira's are ABC-7's in progress and then its done write, and GitHub has none
+	type write struct {
+		Ticket string
+		State  factory.State
+	}
+	var got []write
+	for _, w := range jira {
+		got = append(got, write{w.Ticket, w.State})
+	}
+	want := []write{{"ABC-7", factory.InProgress}, {"ABC-7", factory.Done}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("pending Jira writes (-want +got):\n%s", diff)
+	}
+	if len(gitHub) != 0 {
+		t.Errorf("pending GitHub writes = %v, want none", gitHub)
+	}
+}
+
+func TestSetTicketWriteOutcome_CountsEachTryAndKeepsTheLatestError(t *testing.T) {
+	// Given G-1's pending in progress write
+	s := openMigrated(t)
+	number := jiraItem(t, s, "ABC-7")
+	w, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, writeTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When two tries fail, the second with "Jira answered 503"
+	for _, msg := range []string{"timeout", "Jira answered 503"} {
+		if err := s.SetTicketWriteOutcome(t.Context(), w.ID, factory.WritePending, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Then the write is still pending after two tries, with the second error
+	pending, err := s.PendingTicketWrites(t.Context(), factory.JiraTracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []factory.TicketWrite{{Status: factory.WritePending, Attempts: 2, LastError: "Jira answered 503"}}
+	only := cmpopts.IgnoreFields(factory.TicketWrite{}, "ID", "Letter", "Number", "Tracker", "Ticket", "Kind", "State",
+		"CreatedAt")
+	if diff := cmp.Diff(want, pending, only); diff != "" {
+		t.Errorf("pending writes (-want +got):\n%s", diff)
+	}
+}

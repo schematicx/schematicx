@@ -11,8 +11,9 @@ import (
 
 // closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done as completed, when w moves to End in a
 // factory with a merge station and its PR, stored with run runID, is merged, whether the factory or a person merged it
-// and whichever station w ends from. Like the moves, the tracker only mirrors the store, so a failing call is logged
-// and swallowed. The branch is kept. Call it outside lockRef.
+// and whichever station w ends from. Like the moves, the tracker only mirrors the store, so a failing call is logged;
+// a Jira ticket's is kept and tried again by the poller, and a sub-task's is dropped. The branch is kept. Call it
+// outside lockRef.
 // Recreates MergeCloseout.closeOut of the old engine at 723c29a5.
 func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID int64, next string) {
 	if next != factory.End || r.Pulls == nil || r.Tickets == nil || w.Ticket == nil || !r.hasMergeStation(w.Factory) {
@@ -22,7 +23,7 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 		return
 	}
 	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
-	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, done)
+	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, done, r.now())
 	log := r.Logger.With("work_item", w.Ref(), "ticket", w.Ticket.Key)
 	subs, err := r.Tickets.SubTasks(ctx, w.Ticket.Key)
 	if err != nil {

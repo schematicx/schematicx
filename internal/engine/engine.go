@@ -47,6 +47,8 @@ var errFinished = errors.New("the agent called finish")
 
 // Store keeps runs and their entries.
 type Store interface {
+	// TicketWrites keeps the writes to Jira tickets until Jira takes them.
+	workitem.TicketWrites
 	// WorkItem returns the work item letter-number.
 	WorkItem(ctx context.Context, letter string, number int) (factory.WorkItem, error)
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
@@ -2574,7 +2576,7 @@ func (r *Engine) moveTicket(ctx context.Context, w factory.WorkItem, to string) 
 			change.Trigger = st.StartsOn.Label
 		}
 	}
-	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, change)
+	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, change, r.now())
 }
 
 func (r *Engine) findStation(factoryKey, station string) (factory.Factory, factory.Station, bool) {

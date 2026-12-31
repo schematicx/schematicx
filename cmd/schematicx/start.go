@@ -226,7 +226,8 @@ func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config,
 	return &workitem.Poller{
 		Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
 		Store: s, Definition: def, Repos: projects,
-		RepoOf: repoOf, Interval: opts.pollInterval, Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
+		RepoOf: repoOf, WritesOf: jira.TrackerName, Interval: opts.pollInterval,
+		Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
 		Zone: cfg.ScheduleLocation(), ProblemOf: jiraProblem(cfg.Jira.TokenEnv),
 		ListProblemOf: jiraListProblem,
 	}
