@@ -58,7 +58,7 @@ func (f *Folders) prepareRead(ctx context.Context, req FolderRequest) (Prepared,
 }
 
 // addReadCheckout checks origin's default branch of repo out, detached, at <dir>/<owner>/<repo>, in a clone that shares
-// the objects of the runner's clone, so its removal touches nothing of that clone.
+// the objects of the runner's clone, so its removal touches nothing of that clone, and that has no remote.
 func (f *Folders) addReadCheckout(ctx context.Context, repo, dir, authorization string) error {
 	clone, err := f.readyClone(ctx, repo, authorization)
 	if errors.Is(err, ErrNoClone) {
@@ -72,6 +72,10 @@ func (f *Folders) addReadCheckout(ctx context.Context, repo, dir, authorization 
 		return &PrepareError{Step: StepAdd, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
 	commit, out, err := f.cloneDefaultBranch(ctx, clone, into, authorization)
+	if err == nil {
+		// The runner's clone is writable and other runs work from it; a read checkout must not push to it.
+		out, err = worktree.Git(ctx, into, "remote", "remove", "origin")
+	}
 	if err == nil {
 		out, err = worktree.Git(ctx, into, "checkout", "--quiet", "--detach", commit)
 	}

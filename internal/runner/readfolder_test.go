@@ -70,6 +70,25 @@ func TestPrepare_ChecksEachServedRepoOutDetachedAtOriginsDefaultBranchInTheRunsR
 	}
 }
 
+func TestPrepare_GivesAReadCheckoutNoRemoteToPushTo(t *testing.T) {
+	t.Parallel()
+
+	// Given Folders serving o/a and o/b
+	f, _ := twoServedRepos(t)
+
+	// When run 3 of a work item with no repo prepares its read folder of both
+	prepared, err := f.Prepare(t.Context(), readRequest(3))
+	// Then neither checkout has a remote, so nothing in it reaches the runner's writable clone
+	if err != nil || prepared.Failure != nil {
+		t.Fatalf("prepare = %+v, %v", prepared, err)
+	}
+	for _, repo := range []string{"o/a", "o/b"} {
+		if remotes := gitIn(t, filepath.Join(f.ReadPath(3), repo), []string{"remote"}); remotes != "" {
+			t.Errorf("%s remotes = %q, want none", repo, remotes)
+		}
+	}
+}
+
 func TestRelease_RemovesTheRunsReadFolderAndLeavesAnotherRunsAlone(t *testing.T) {
 	t.Parallel()
 
