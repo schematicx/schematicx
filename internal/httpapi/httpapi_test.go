@@ -170,8 +170,8 @@ func (c copiesRemote) EndAllRuns(ctx context.Context, keep []int64) error {
 	return c.copies.EndAllRuns(ctx, keep)
 }
 
-func (c copiesRemote) GrantRead(ctx context.Context, repo string, until time.Time) (string, string, error) {
-	return c.copies.GrantRead(ctx, repo, until)
+func (c copiesRemote) GrantRead(ctx context.Context, repo string, lifetime time.Duration) (string, string, error) {
+	return c.copies.GrantRead(ctx, repo, lifetime)
 }
 
 func (c copiesRemote) EndRead(ctx context.Context, id string) error {

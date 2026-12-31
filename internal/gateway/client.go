@@ -443,10 +443,12 @@ func (c *Client) EndAllRuns(ctx context.Context, keep []int64) error {
 }
 
 // GrantRead lets a key fetch repo from the gateway's copies, and nothing else, until EndRead with the answered id or
-// until, and answers the id and the Authorization for git of the key. The gateway holds the grant in memory only.
-func (c *Client) GrantRead(ctx context.Context, repo string, until time.Time) (id, authorization string, err error) {
+// until lifetime has passed on the gateway's clock, and answers the id and the Authorization for git of the key. The
+// gateway holds the grant in memory only.
+func (c *Client) GrantRead(ctx context.Context, repo string, lifetime time.Duration,
+) (id, authorization string, err error) {
 	var wire readGrantedWire
-	if err := c.engine().send(ctx, http.MethodPut, "/gateway/v1/reads", readGrantWire{Repo: repo, Until: until},
+	if err := c.engine().send(ctx, http.MethodPut, "/gateway/v1/reads", readGrantWire{Repo: repo, Lifetime: lifetime},
 		&wire); err != nil {
 		return "", "", fmt.Errorf("grant a read of %s: %w", repo, err)
 	}

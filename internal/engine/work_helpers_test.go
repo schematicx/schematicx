@@ -230,8 +230,8 @@ func (g *testGateway) EndAllRuns(ctx context.Context, keep []int64) error {
 	return g.copies().EndAllRuns(ctx, keep)
 }
 
-func (g *testGateway) GrantRead(ctx context.Context, repo string, until time.Time) (string, string, error) {
-	id, authorization, err := g.copies().GrantRead(ctx, repo, until)
+func (g *testGateway) GrantRead(ctx context.Context, repo string, lifetime time.Duration) (string, string, error) {
+	id, authorization, err := g.copies().GrantRead(ctx, repo, lifetime)
 	if err == nil {
 		g.mu.Lock()
 		g.reads = append(g.reads, authorization)

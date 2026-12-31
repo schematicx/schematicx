@@ -291,24 +291,24 @@ func TestMeasurePullRequest_EndsTheReadKeyWhenTheMeasureActionFails(t *testing.T
 // refusingReads is a Remote whose gateway grants no read.
 type refusingReads struct{ engine.Remote }
 
-func (refusingReads) GrantRead(context.Context, string, time.Time) (string, string, error) {
+func (refusingReads) GrantRead(context.Context, string, time.Duration) (string, string, error) {
 	return "", "", errors.New("no gateway took the job")
 }
 
-// timedReads is a Remote that keeps until when its last read was granted and how long its last GrantRead and EndRead
+// timedReads is a Remote that keeps the lifetime of its last read grant and how long its last GrantRead and EndRead
 // calls may take, 0 for no limit.
 type timedReads struct {
 	engine.Remote
-	until                time.Time
+	lifetime             time.Duration
 	grantLimit, endLimit time.Duration
 }
 
-func (r *timedReads) GrantRead(ctx context.Context, repo string, until time.Time) (string, string, error) {
-	r.until = until
+func (r *timedReads) GrantRead(ctx context.Context, repo string, lifetime time.Duration) (string, string, error) {
+	r.lifetime = lifetime
 	if deadline, ok := ctx.Deadline(); ok {
 		r.grantLimit = time.Until(deadline)
 	}
-	return r.Remote.GrantRead(ctx, repo, until)
+	return r.Remote.GrantRead(ctx, repo, lifetime)
 }
 
 func (r *timedReads) EndRead(ctx context.Context, id string) error {
@@ -328,7 +328,6 @@ func TestMeasurePullRequest_GrantsAReadThatOutlastsEveryTryOfItsAction(t *testin
 	f.engine.ActionLimit = time.Minute
 	reads := &timedReads{Remote: f.engine.Remote}
 	f.engine.Remote = reads
-	asked := time.Now()
 
 	// When measuring #7
 	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
@@ -336,8 +335,8 @@ func TestMeasurePullRequest_GrantsAReadThatOutlastsEveryTryOfItsAction(t *testin
 	}
 
 	// Then the read is granted for at least the two minutes the action may take
-	if got := reads.until.Sub(asked); got < 2*time.Minute {
-		t.Errorf("read granted for %v, want at least 2m", got)
+	if reads.lifetime < 2*time.Minute {
+		t.Errorf("read granted for %v, want at least 2m", reads.lifetime)
 	}
 }
 

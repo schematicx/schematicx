@@ -218,9 +218,8 @@ const readGrantLimit = 15 * time.Second
 func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorization string, end func()) {
 	grantCtx, cancel := context.WithTimeout(ctx, readGrantLimit)
 	defer cancel()
-	// The gateway ends the grant by its own clock, so until is read from it and not from r.now.
-	until := time.Now().Add(readGrantLimit + readOnlyTries*r.actionLimit(runner.ActionMeasureMerged))
-	id, authorization, err := r.remote().GrantRead(grantCtx, repo, until)
+	lifetime := readGrantLimit + readOnlyTries*r.actionLimit(runner.ActionMeasureMerged)
+	id, authorization, err := r.remote().GrantRead(grantCtx, repo, lifetime)
 	if err != nil {
 		if ctx.Err() == nil {
 			r.Logger.Warn("grant a read of a repo to measure pull requests; fetching without it", "repo", repo, "err", err)

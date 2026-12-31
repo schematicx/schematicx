@@ -44,10 +44,11 @@ func randomRead() (id, key string, err error) {
 	return hex.EncodeToString(idBytes), hex.EncodeToString(keyBytes), nil
 }
 
-// GrantRead lets a key fetch repo, and nothing else, until EndRead with the answered id or until, by the clock of the
-// runs' grants. It answers the id and the Authorization header's value of the key. The grant is held in memory only:
-// a gateway that starts again refuses its key.
-func (g *Copies) GrantRead(_ context.Context, repo string, until time.Time) (id, authorization string, err error) {
+// GrantRead lets a key fetch repo, and nothing else, until EndRead with the answered id or until lifetime has passed on
+// the gateway's own clock. It answers the id and the Authorization header's value of the key. The grant is held in
+// memory only: a gateway that starts again refuses its key.
+func (g *Copies) GrantRead(_ context.Context, repo string, lifetime time.Duration,
+) (id, authorization string, err error) {
 	if _, err := g.copyPath(repo); err != nil {
 		return "", "", fmt.Errorf("grant a read of %s: %w", repo, err)
 	}
@@ -55,13 +56,14 @@ func (g *Copies) GrantRead(_ context.Context, repo string, until time.Time) (id,
 	if err != nil {
 		return "", "", fmt.Errorf("grant a read of %s: make its key: %w", repo, err)
 	}
+	now := g.grants.now()
 	g.reads.mu.Lock()
 	for held, grant := range g.reads.byID {
-		if !g.grants.now().Before(grant.until) {
+		if !now.Before(grant.until) {
 			delete(g.reads.byID, held)
 		}
 	}
-	g.reads.byID[id] = readGrant{repo: repo, until: until, key: key}
+	g.reads.byID[id] = readGrant{repo: repo, until: now.Add(lifetime), key: key}
 	g.reads.mu.Unlock()
 	return id, "Basic " + base64.StdEncoding.EncodeToString([]byte(readUserPrefix+id+":"+key)), nil
 }

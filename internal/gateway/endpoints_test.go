@@ -78,7 +78,7 @@ func keyedGateway(t *testing.T, logs io.Writer) (*gateway.Server, *atomic.Int64,
 		t.Fatal(err)
 	}
 	grantRun(t, s.Copies(), 1)
-	_, read, err := s.Copies().GrantRead(t.Context(), "acme/widget", time.Now().Add(time.Hour))
+	_, read, err := s.Copies().GrantRead(t.Context(), "acme/widget", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

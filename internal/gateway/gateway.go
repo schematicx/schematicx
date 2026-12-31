@@ -133,8 +133,9 @@ type grantedWire struct {
 
 // readGrantWire is the body of a GrantRead action.
 type readGrantWire struct {
-	Repo  string    `json:"repo"`
-	Until time.Time `json:"until"`
+	Repo string `json:"repo"`
+	// Lifetime counts from the grant on the gateway's clock, which may differ from the engine's.
+	Lifetime time.Duration `json:"lifetime"`
 }
 
 // readGrantedWire answers a GrantRead action with the grant's id and the Authorization for git of its key.
@@ -514,7 +515,7 @@ func (s *Server) grantRead(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, "GrantRead", &body) {
 		return
 	}
-	id, authorization, err := s.copies.GrantRead(r.Context(), body.Repo, body.Until)
+	id, authorization, err := s.copies.GrantRead(r.Context(), body.Repo, body.Lifetime)
 	if err != nil {
 		s.writeError(w, errorWire{Kind: kindBadRequest, Message: err.Error()})
 		return

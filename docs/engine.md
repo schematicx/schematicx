@@ -328,9 +328,9 @@ never calls the gateway over the network, and `Server.Client` can only be made o
   grant or renewal with the key the run hands commits over with, which the engine keeps in memory while the run goes
   on, pushes a commit a run handed over to it to GitHub as the work item's branch and reads the branch GitHub's HEAD
   points at. It also grants and ends read grants that are no run's (`GrantRead`, `EndRead`): a key that may only
-  fetch one repo until a time, which measuring merged PRs fetches with. It names the repo by owner/repo, spelled as the
-  config spells it. `*gateway.Client`, sending through the board of gateway jobs, is the one; so is the MCP tool check
-  of the run's grant (`Client.AllowsTool`).
+  fetch one repo for a limited time, which measuring merged PRs fetches with. It names the repo by owner/repo, spelled
+  as the config spells it. `*gateway.Client`, sending through the board of gateway jobs, is the one; so is the MCP tool
+  check of the run's grant (`Client.AllowsTool`).
 
 ### The main token's permissions
 
@@ -365,8 +365,9 @@ configured repo's place on GitHub, `https://github.com/<owner>/<repo>.git` from 
 clone's origin (`SCHEMATICX_GITHUB_GIT_ROOT`, when set, stands in for `https://github.com`, as the end-to-end tests'
 folder of bare repos does), and the main token as its key, read for each call that reaches GitHub, and serves the
 copies under `/git/` on the gateway's own listener at `127.0.0.1` on a free port. A git fetch there, `info/refs?service=git-upload-pack`
-and `git-upload-pack`, and a push both need a run's git key (`Copies.RunAuthorization`) and that run's grant for the
-repo; the gateway's own key opens neither. The engine calls the run's tools in the run's name with jobs that carry the
+and `git-upload-pack`, needs a run's git key (`Copies.RunAuthorization`) and that run's grant for the repo, the
+runner's key or a live read grant's key for that repo; a push needs a run's git key and that run's grant for the repo.
+The gateway's own key opens neither. The engine calls the run's tools in the run's name with jobs that carry the
 gateway's own key and the run's id in `Schematicx-Run`; there is no key of a run's own for the API. The listener refuses
 the gateway's key, and the API is reached only as a job, so an agent that reads its git key from its environment cannot
 call GitHub's API with it. The board of gateway jobs
@@ -405,8 +406,8 @@ grant and try once more, unless the run has ended. The gateway refuses the renew
 grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused.
 Measuring merged PRs, which no run makes, as the run it is filed under may have ended long ago, fetches with a read key
 of its own: once a measure action's turn in its work item's queue has come, the engine has the gateway grant a read of
-the one repo (`PUT /gateway/v1/reads`, `Copies.GrantRead`) for as long as the action and its second try may take, sends
-its key in the `MeasureRequest`, never stored or logged, and ends it (`DELETE /gateway/v1/reads/{id}`) once the action
+the one repo (`PUT /gateway/v1/reads`, `Copies.GrantRead`) for as long as the action and its second try may take, counted
+on the gateway's clock, sends its key in the `MeasureRequest`, never stored or logged, and ends it (`DELETE /gateway/v1/reads/{id}`) once the action
 ends, also when it fails. The key fetches that repo alone and pushes nothing; the gateway holds it in memory only, so after a restart it
 is refused. When the grant fails or takes over 15 seconds, the engine logs it and the runner fetches with its own key,
 or fails to fetch and measures what the clone has. The runner's other fetch that no run makes, finding a work item's
