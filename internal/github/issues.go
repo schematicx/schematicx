@@ -529,7 +529,9 @@ func (c *Client) readLoginOfNewToken(ctx context.Context, token, source string) 
 	if known {
 		return token, source, nil
 	}
-	if _, err := c.Login(ctx); err != nil {
+	// The login read is a request of its own, so it must not take on the log read's scan or redirect rules.
+	loginCtx := context.WithValue(context.WithValue(ctx, logScanKey{}, nil), offHostKey{}, nil)
+	if _, err := c.Login(loginCtx); err != nil {
 		var changed *AccountChangedError
 		if errors.As(err, &changed) {
 			return token, source, changed

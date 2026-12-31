@@ -126,9 +126,9 @@ type jobWire struct {
 // following GitHub's pages. A run of another commit is left out. A GitHub Actions run carries its failed step and an
 // excerpt of its log, any other its output. A job or log that cannot be read, or is not read because MaxLogReads were
 // or GitHub's rate limit is spent, is a check whose LogUnreadable says why. Once the rate limit is spent, nothing more
-// is asked: the later pages of runs and the statuses are the list's RunsUnreadable and StatusesUnreadable. Only ctx
-// ending or the first page of runs failing fails the whole read. A 403 on the list of runs is a *PermissionError; on
-// the list of statuses it is the list's StatusesUnreadable.
+// is asked: the later pages of runs and the statuses are the list's RunsUnreadable and StatusesUnreadable, as they
+// are after any other failure to read them. Only ctx ending or the first page of runs failing fails the whole read. A
+// 403 on the list of runs is a *PermissionError; on the list of statuses it is the list's StatusesUnreadable.
 func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedCheckList, error) {
 	var failures []CheckFailure
 	jobsRead, limited := 0, false
@@ -136,13 +136,11 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedChec
 	for first := true; next != ""; first = false {
 		var page failedRunsWire
 		link, err := c.get(ctx, next, &page)
-		var rateLimit *RateLimitError
 		switch {
 		case err == nil:
-		case !first && ctx.Err() == nil && errors.As(err, &rateLimit):
-			return FailedCheckList{
-				Checks: failures, RunsUnreadable: rateLimitSpentReason, StatusesUnreadable: rateLimitSpentReason,
-			}, nil
+		case !first && ctx.Err() == nil:
+			reason := unreadableReason(err)
+			return FailedCheckList{Checks: failures, RunsUnreadable: reason, StatusesUnreadable: reason}, nil
 		default:
 			return FailedCheckList{}, fmt.Errorf("read check runs of %s in %s: %w", sha, repo, NeedsPermission(err, PermissionChecks))
 		}
@@ -178,27 +176,28 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedChec
 			failures = append(failures, failure)
 		}
 		next = nextLink(link)
-	}
-	if limited {
-		return FailedCheckList{Checks: failures, StatusesUnreadable: rateLimitSpentReason}, nil
+		if limited {
+			list := FailedCheckList{Checks: failures, StatusesUnreadable: rateLimitSpentReason}
+			if next != "" {
+				list.RunsUnreadable = rateLimitSpentReason
+			}
+			return list, nil
+		}
 	}
 	next = c.base() + "/repos/" + repo + "/commits/" + sha + "/status?per_page=100"
 	for next != "" {
 		var page failedStatusesWire
 		link, err := c.get(ctx, next, &page)
 		if err != nil {
-			var permission *PermissionError
-			var rateLimit *RateLimitError
-			switch {
-			case ctx.Err() != nil:
-			case errors.As(err, &rateLimit):
-				return FailedCheckList{Checks: failures, StatusesUnreadable: rateLimitSpentReason}, nil
-			case errors.As(NeedsPermission(err, PermissionCommitStatuses), &permission):
-				return FailedCheckList{
-					Checks: failures, StatusesUnreadable: "the token needs the " + PermissionCommitStatuses + " permission",
-				}, nil
+			if ctx.Err() != nil {
+				return FailedCheckList{}, fmt.Errorf("read commit statuses of %s in %s: %w", sha, repo, err)
 			}
-			return FailedCheckList{}, fmt.Errorf("read commit statuses of %s in %s: %w", sha, repo, err)
+			var permission *PermissionError
+			reason := unreadableReason(err)
+			if errors.As(NeedsPermission(err, PermissionCommitStatuses), &permission) {
+				reason = "the token needs the " + PermissionCommitStatuses + " permission"
+			}
+			return FailedCheckList{Checks: failures, StatusesUnreadable: reason}, nil
 		}
 		for _, status := range page.Statuses {
 			if status.State == "failure" || status.State == "error" {
@@ -210,6 +209,15 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedChec
 		next = nextLink(link)
 	}
 	return FailedCheckList{Checks: failures}, nil
+}
+
+// unreadableReason says why a list could not be read when err, a failure other than ctx ending, stopped it.
+func unreadableReason(err error) string {
+	var rateLimit *RateLimitError
+	if errors.As(err, &rateLimit) {
+		return rateLimitSpentReason
+	}
+	return "they could not be read"
 }
 
 // readJob sets failure's step and log from GitHub Actions job id, whose id is its check run's. A refusal of the job, or
@@ -563,7 +571,13 @@ func readLogLine(br *bufio.Reader) (string, error) {
 			continue
 		}
 		if cut > 0 {
-			whole := bytes.LastIndexFunc(line, func(r rune) bool { return !isWordRune(r) }) + 1
+			whole := bytes.LastIndexFunc(line, func(r rune) bool { return !isWordRune(r) })
+			if whole >= 0 {
+				_, size := utf8.DecodeRune(line[whole:])
+				whole += size
+			} else {
+				whole = 0
+			}
 			cut += len(line) - whole
 			line = fmt.Appendf(line[:whole], "… (%d bytes of the line cut)", cut)
 		}

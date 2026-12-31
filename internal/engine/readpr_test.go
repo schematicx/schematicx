@@ -35,6 +35,7 @@ type readPRGitHub struct {
 	pulls         pullsGitHub
 	checkRuns     string
 	checkRunsCode int
+	laterRunsCode int
 	jobs          map[string]string
 	logs          map[string]string
 	logCode       int
@@ -80,7 +81,14 @@ func (g *readPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/check-runs" &&
 		g.checkRuns == "":
 		_, _ = w.Write([]byte(`{"check_runs":[]}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/check-runs" &&
+		g.laterRunsCode != 0 && r.URL.Query().Get("page") == "2":
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		http.Error(w, `{"message":"API rate limit exceeded"}`, g.laterRunsCode)
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/check-runs":
+		if g.laterRunsCode != 0 {
+			w.Header().Set("Link", "<http://"+r.Host+r.URL.Path+"?page=2>; rel=\"next\"")
+		}
 		_, _ = w.Write([]byte(g.checkRuns))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/commits/abc123/status" &&
 		g.statusCode != 0:
