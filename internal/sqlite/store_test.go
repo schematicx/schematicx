@@ -439,28 +439,30 @@ func TestOpenUnlessMigrating_LeavesTheDatabaseAtItsMigrationWhenTheCallbackRefus
 	}
 }
 
-func TestOpenUnlessMigrating_MigratesWhileHoldingWhatTheCallbackTook(t *testing.T) {
+func TestOpenUnlessMigrating_ReleasesWhatTheCallbackTookOnlyOnceEveryMigrationIsCommitted(t *testing.T) {
 	// Given a database migrated with every embedded migration but the last
 	path := migratedToAllButTheLast(t)
 	numbers := embeddedMigrationNumbers(t)
 
-	held, released := false, false
+	// When opening it with a callback that allows migrating and reads the committed migrations at release
+	var atRelease []int64
+	released := false
 	allow := func() (func(), error) {
-		held = true
-		return func() { released = true }, nil
+		return func() {
+			released = true
+			_, atRelease = schemaAndVersions(t, path)
+		}, nil
 	}
-
-	// When opening it with a callback that allows migrating
 	s, err := OpenUnlessMigrating(t.Context(), path, allow)
-	// Then every migration is applied and what the callback took is released
+	// Then it opens, and every migration was already committed when what the callback took was released
 	if err != nil {
 		t.Fatalf("open unless migrating: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	if diff := cmp.Diff(numbers, appliedVersions(t, s)); diff != "" {
-		t.Errorf("applied versions (-want +got):\n%s", diff)
+	if !released {
+		t.Fatal("what the callback took was not released")
 	}
-	if !held || !released {
-		t.Errorf("held = %t, released = %t, want both", held, released)
+	if diff := cmp.Diff(numbers, atRelease); diff != "" {
+		t.Errorf("migrations committed at release (-want +got):\n%s", diff)
 	}
 }

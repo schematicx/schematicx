@@ -59,11 +59,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		blockers = append(blockers, blocker.Key)
 	}
 	if unlinked != 0 {
-		// A closed issue is not reused; the issue created below in its place supersedes its unlinked entry.
-		result, err := s.linkSubissue(ctx, tracker, unlinked, in.Title, blockers)
-		if !errors.Is(err, ticket.ErrTicketClosed) {
-			return result, err
-		}
+		return s.linkSubissue(ctx, tracker, unlinked, in.Title, blockers)
 	}
 	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
 		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})
@@ -125,8 +121,8 @@ func (s ToolSet) unlinkedSubissue(ctx context.Context, title string) (int, error
 }
 
 // linkSubissue makes issue number, created earlier for the task titled title, a sub-issue of the work item's issue
-// blocked by blockers and answers it as a new task, so filing the task again does not create a second issue. An issue
-// closed since answers an error wrapping ticket.ErrTicketClosed, for the caller to create a new one instead.
+// blocked by blockers and answers it as a new task, so filing the task again does not create a second issue. An issue a
+// person closed since is neither linked nor replaced: its entry stays unlinked, so filing the task again says so again.
 func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number int, title string, blockers []string,
 ) (ToolResult, error) {
 	parent := s.run.TicketKey
@@ -140,7 +136,8 @@ func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number
 		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, title, blockerProblemOf(blockerErr))), nil
 	}
 	if errors.Is(err, ticket.ErrTicketClosed) {
-		return ToolResult{}, err
+		return ToolResult{Text: fmt.Sprintf("#%d %s, created earlier for this task, was closed by a person; "+
+			"it is not filed again.", number, title)}, nil
 	}
 	if err != nil {
 		return refused(fmt.Sprintf("create_subissue could not make #%d, created earlier for this task, a sub-issue "+

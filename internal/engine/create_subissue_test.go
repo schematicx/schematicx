@@ -235,7 +235,7 @@ func TestCreateSubissue_LinksTheIssueCreatedEarlierWhenATaskIsFiledAgainAfterIts
 	}
 }
 
-func TestCreateSubissue_CreatesANewIssueWhenTheIssueCreatedEarlierWasClosedBeforeTheTaskIsFiledAgain(t *testing.T) {
+func TestCreateSubissue_FilesNothingWhenTheIssueCreatedEarlierWasClosedBeforeTheTaskIsFiledAgain(t *testing.T) {
 	t.Parallel()
 
 	// Given issue #7, GitHub refusing the first sub-issue link only, and a person closing the issue it refused
@@ -248,7 +248,7 @@ func TestCreateSubissue_CreatesANewIssueWhenTheIssueCreatedEarlierWasClosedBefor
 	// When the agent files the task, whose link fails, and then files it again
 	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
 
-	// Then GitHub created #20 and then #21, linked only #21 to #7, and the task is answered as #21
+	// Then GitHub created only #20 and was asked to link it once, and the task is answered as closed, not filed again
 	var got []string
 	for _, p := range gh.posts() {
 		if p.Path == "/repos/acme/widgets/issues" {
@@ -260,14 +260,13 @@ func TestCreateSubissue_CreatesANewIssueWhenTheIssueCreatedEarlierWasClosedBefor
 	want := []string{
 		"/repos/acme/widgets/issues",
 		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
-		"/repos/acme/widgets/issues",
-		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1021}`,
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("POSTs (-want +got):\n%s", diff)
 	}
-	if answers[1].IsError || answers[1].Content[0].Text != "Created sub-issue #21: Add the label" {
-		t.Errorf("second answer = %+v, want Created sub-issue #21: Add the label", answers[1])
+	wantText := "#20 Add the label, created earlier for this task, was closed by a person; it is not filed again."
+	if answers[1].IsError || answers[1].Content[0].Text != wantText {
+		t.Errorf("second answer = %+v, want %q", answers[1], wantText)
 	}
 }
 
