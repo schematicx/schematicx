@@ -113,6 +113,6 @@ export interface WorkItemDetail extends Omit<WorkItemSummary, "status"> {
   agents: AgentSummary[];
   /** The work item's pull request, absent until one is opened. */
   pr?: { number: number; url: string };
-  /** True while it waits on GitHub rather than for a reply in the chat. */
+  /** Hides the reply box: true in a hold on GitHub, and in a live chat also while it waits for its spawned agents. */
   waitingOnGitHub?: boolean;
 }

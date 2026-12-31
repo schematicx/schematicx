@@ -250,8 +250,7 @@ export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWir
     : withRunStatus(shown, "done");
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   const next: WorkItemDetail = { ...item, status, chat };
-  // Only a question to the person waits right after the question; every other wait, after a done or event entry, is a
-  // hold on GitHub.
+  // Only a wait right after a question takes a reply; a hold on GitHub or a wait for spawned agents sets the flag.
   if (event.type === "status") {
     if (status === "waiting" && said.at(-1)?.kind !== "message") next.waitingOnGitHub = true;
     else delete next.waitingOnGitHub;
