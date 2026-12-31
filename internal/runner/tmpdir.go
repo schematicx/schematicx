@@ -13,10 +13,13 @@ import (
 	"github.com/schematicx/schematicx/internal/process"
 )
 
-// openTmpRoot opens <home>/tmp as an os.Root, refusing it when it is a symbolic link or not a folder, so nothing
-// outside home is listed, killed or removed through it. A missing <home>/tmp gives nil and no error.
-func openTmpRoot(home string) (*os.Root, error) {
-	tmpRoot := filepath.Join(home, "tmp")
+// openTmpRoot opens <home>/tmp as openHomeRoot does.
+func openTmpRoot(home string) (*os.Root, error) { return openHomeRoot(home, "tmp") }
+
+// openHomeRoot opens <home>/<name> as an os.Root, refusing it when it is a symbolic link or not a folder, so nothing
+// outside home is listed, killed or removed through it. A missing <home>/<name> gives nil and no error.
+func openHomeRoot(home, name string) (*os.Root, error) {
+	tmpRoot := filepath.Join(home, name)
 	info, err := os.Lstat(tmpRoot)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

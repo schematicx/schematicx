@@ -101,13 +101,14 @@ type closeIssueWire struct {
 
 // runGrantWire is the body of a GrantRun action; the run's id is in the path.
 type runGrantWire struct {
-	Repo     string    `json:"repo"`
-	Branch   string    `json:"branch"`
-	PR       int       `json:"pr"`
-	Issue    int       `json:"issue"`
-	Tools    []string  `json:"tools"`
-	Identity string    `json:"identity"`
-	Until    time.Time `json:"until"`
+	Repo      string    `json:"repo"`
+	ReadRepos []string  `json:"readRepos,omitempty"`
+	Branch    string    `json:"branch"`
+	PR        int       `json:"pr"`
+	Issue     int       `json:"issue"`
+	Tools     []string  `json:"tools"`
+	Identity  string    `json:"identity"`
+	Until     time.Time `json:"until"`
 	// Renew makes it a RenewRun, which keeps a live grant and refuses a run whose grant ended.
 	Renew bool `json:"renew,omitempty"`
 }
@@ -386,7 +387,7 @@ func (s *Server) grantRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant := factory.RunGrant{
-		RunID: runID, Repo: body.Repo, Branch: body.Branch, PR: body.PR, Issue: body.Issue, Tools: body.Tools,
+		RunID: runID, Repo: body.Repo, ReadRepos: body.ReadRepos, Branch: body.Branch, PR: body.PR, Issue: body.Issue, Tools: body.Tools,
 		Identity: body.Identity, Until: body.Until,
 	}
 	give := s.copies.GrantRun
