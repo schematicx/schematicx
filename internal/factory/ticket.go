@@ -4,11 +4,11 @@ import "time"
 
 // Ticket is one item of a tracker, such as a GitHub issue.
 type Ticket struct {
-	// Tracker names the tracker the ticket is in: github.
+	// Tracker names the tracker the ticket is in: github or jira.
 	Tracker string
-	// Key is what people read, unique within Tracker: owner/repo#12 for GitHub.
+	// Key is what people read, unique within Tracker: owner/repo#12 for GitHub, ABC-12 for Jira.
 	Key string
-	// TrackerID is the tracker's own id of the ticket, GitHub's issue id; empty when unknown.
+	// TrackerID is the tracker's own id of the ticket, GitHub's or Jira's issue id; empty when unknown.
 	TrackerID string
 	// URL is where a person opens the ticket.
 	URL string

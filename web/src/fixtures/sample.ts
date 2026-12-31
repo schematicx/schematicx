@@ -28,6 +28,11 @@ export const LIST_PULL_REQUESTS: Record<string, { number: number; url: string; w
 
 export const GITHUB_ERROR = { tool: 'gh', fix: 'gh auth login' };
 
+export const JIRA_ERROR = {
+  tool: 'JIRA_AUTHORIZATION',
+  fix: "set JIRA_AUTHORIZATION in the gateway's environment to a valid Jira access and restart the gateway",
+};
+
 /** What each work item held at a wait station waits for on GitHub, by id; the design shows none. */
 export const GITHUB_WAITS: Record<string, { waitingFor: 'pr_merged' | 'person_approval' | 'person_reply'; waitingPr: number }> = {};
 

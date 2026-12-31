@@ -64,6 +64,8 @@ started by a GitHub issue has the issue's repo from the start, and one a schedul
   its issue calls and its pull request's closing line name the issue in that repo.
 - **A spawned agent's repo stays:** `set_repo` refuses to change a repo the work item has while one of its spawned
   agents is not ended or has made a branch, as that agent's checkout and branch are of the repo it was spawned on.
+- **A Jira ticket's repo stays:** `set_repo` refuses to change the repo of a work item started by a Jira ticket, which
+  is its project's.
 - **A scheduled work item's repo stays:** `set_repo` refuses to change the repo of a work item a schedule started, as
   the schedule finds its earlier work items on that repo.
 
@@ -118,16 +120,18 @@ Schematicx never handles provider credentials:
 
 ## Tickets and trackers
 
-A ticket is the item a work item was admitted from, kept in a tracker. Today the one tracker is GitHub's issues. The
-engine works with every ticket in one common form, and only the tracker's own code (`internal/github`'s
-`IssueTracker`) talks to the tracker; an architecture test fails when other code about tickets calls GitHub's issue
-API.
+A ticket is the item a work item was admitted from, kept in a tracker: GitHub's issues or, when set up, a [Jira Cloud
+site](#jira). The engine works with every ticket in one common form, and only the tracker's own code
+(`internal/github`'s `IssueTracker`, `internal/jira`'s `Tracker`) talks to the tracker; an architecture test fails
+when other code about tickets calls GitHub's issue API.
 
 The common form has these fields:
 
-- `tracker`: which tracker the ticket is in, `github`.
-- `key`: what people read, unique within the tracker: `owner/repo#12` for GitHub.
-- `tracker_id`: the tracker's own id of the ticket, GitHub's issue id; empty when unknown.
+- `tracker`: which tracker the ticket is in, `github` or `jira`.
+- `key`: what people read, unique within the tracker: `owner/repo#12` for GitHub, `ABC-12` for Jira.
+  A Jira ticket moved to another project gets a new key.
+- `tracker_id`: the tracker's own id of the ticket, GitHub's issue id or Jira's, which stays the same when a Jira
+  ticket gets a new key; empty when unknown.
 - `url`: where a person opens the ticket.
 - `title` and `text`: as the tracker gave them.
 - `author`: the tracker's name of whoever opened the ticket.
@@ -177,6 +181,56 @@ A listing such as Started or List may miss a very recent change, so a ticket lef
 A work item a station's schedule started has no ticket: no ticket is read, no state set and nothing commented.
 
 Pull requests, reviews, checks and merging are not about tickets and stay on GitHub, whatever the tracker.
+
+### Jira
+
+Tickets can also come from a Jira Cloud site. The home's `config.yaml` names the site, the projects polled and the
+repo each project's work is done in, and the accounts whose labels start work:
+
+```yaml
+# config.yaml
+jira:
+  site: https://example.atlassian.net
+  token_env: JIRA_AUTHORIZATION
+  projects:
+    - key: ABC
+      repo: acme/widgets
+  trusted_account_ids: [<account-id>]
+```
+
+- `site` (required) is the site's `https` address, without a path, query, fragment or user; `http` is taken only for
+  a loopback host. A trailing `/` is dropped. The gateway's `gateway.yaml` must name the same site: it refuses a read
+  of another one, and the client shows that as a problem. A home remembers its Jira tickets by key and id, not by site,
+  so that a renamed site starts none of them again; use a new home for a different site.
+- `token_env` names the variable holding the Jira access, which only the gateway reads
+  ([gateway.md](gateway.md#jira)); `JIRA_AUTHORIZATION` when left out. It may not start with `SCHEMATICX_`, and no
+  MCP server may name it in its `env` or `token_env`. Nor may it be a variable a GitHub token is read from
+  (`GITHUB_TOKEN`, `GH_TOKEN`, their `_ENTERPRISE_` forms or an identity's `token_env`). Under `schematicx start` the
+  variable is taken out of the environment of every agent, like every identity's and MCP server's access. Under
+  `schematicx engine start` the gateway's `gateway.yaml` names the variable instead. Give both the same name: this one
+  is named in the client when Jira refuses the access. `schematicx runner start` reads no settings and hides only
+  `JIRA_AUTHORIZATION` from its agents, so keep a variable of another name out of the runner's environment.
+- `projects` (at least one) are the projects polled, each with its `key`, such as `ABC` (a capital letter, then
+  capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once.
+- `trusted_account_ids` are the Jira accountIds whose labels start work; none when left out.
+
+A ticket starts work the way a GitHub issue does, with two labels: `factory:<key>` names the factory, and the
+`starts_on.label` of one of its stations names where the work starts. With the `minimal` example, whose station has
+`starts_on: { label: ready }`, a ticket starts once it has both `factory:minimal` and `ready`. The ticket of a listed
+project, not in Jira's done status category, becomes a work item of its project's repo. Both labels must have been
+added by a trusted account, as the ticket's history names who last added each; a label the ticket was created with
+counts as added by its creator. A label added by the account of the gateway's access never counts, as that is the
+factory's own. Until the gateway has read that account, Jira is not polled. A ticket that moves to another project
+keeps its one work item. Before a ticket starts it is read again: one that by then is done or has another key is left
+to a later poll.
+
+The engine polls Jira as it polls GitHub, about once a minute. Jira's search may not yet show a label just added, so a
+ticket can start one round later, about two minutes after it was labelled. When Jira answers 429, no request is sent
+until its `Retry-After` has passed; a wait of more than a few seconds shows in the client. A project whose search Jira
+rejects shows there too, while the other projects are still polled.
+
+The Jira tracker only reads: writing to Jira (states, comments, labels, sub-tasks) answers `ErrUnsupported`, so a Jira
+ticket's status and labels stay as people set them. Jira's webhooks and Jira Data Center are not supported.
 
 ## Identities
 

@@ -49,6 +49,8 @@ export interface WorkItemList {
   triggerLabel: string;
   /** Set when GitHub can't be read: the tool that is not signed in and the command that fixes it. */
   githubError: { tool: string; fix: string } | null;
+  /** Set when Jira can't be read: the variable or tool at fault and what fixes it. */
+  jiraError: { tool: string; fix: string } | null;
   /** Repositories (`owner/repo`) GitHub can't read, so their new issues are not picked up; `[]` when none. */
   unreadableRepos: string[];
   /** The work items as the server sends them, newest first, for pages that read more than a summary row has. */
@@ -216,6 +218,7 @@ export function toWorkItemList(body: WorkItemsResponse): WorkItemList {
     factoryLabel: body.factoryLabel,
     triggerLabel: body.triggerLabel,
     githubError: !body.github.ok && body.github.error ? body.github.error : null,
+    jiraError: body.jira && !body.jira.ok && body.jira.error ? body.jira.error : null,
     unreadableRepos: body.unreadableRepos ?? [],
     wire: body.items,
   };
@@ -258,7 +261,7 @@ export function createApi(
     },
 
     /**
-     * GET /api/work-items: 200 `{ items, repos, factoryLabel, triggerLabel, github: { ok, error? }, unreadableRepos }`,
+     * GET /api/work-items: 200 `{ items, repos, factoryLabel, triggerLabel, github: { ok, error? }, jira: { ok, error? }, unreadableRepos }`,
      * items newest first.
      * Each item is `{ id, issue, title, repo, factory, station, status, startedAt, elapsedSeconds?, pr? }`; see
      * WorkItemWire.

@@ -1,0 +1,320 @@
+// Package jira reads Jira Cloud's tickets through its REST API v3: a Client holding the access, which only the gateway
+// builds, and a Tracker that reads tickets as a ticket.Tracker through any API, such as the gateway's client.
+package jira
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DefaultTimeout is how long one request to Jira may take when Client.Timeout is zero.
+const DefaultTimeout = 30 * time.Second
+
+// defaultRetryWait is the wait after a 429 that names no Retry-After, and minRetryWait the least one, also for a
+// Retry-After of zero.
+const (
+	defaultRetryWait = 5 * time.Second
+	minRetryWait     = time.Second
+)
+
+// A call waits out a 429 itself only while the wait is at most maxWaitInCall, and sends at most maxTries times, so that
+// a longer limit is answered at once and shows.
+const (
+	maxWaitInCall = 5 * time.Second
+	maxTries      = 3
+)
+
+// maxBodyBytes bounds how much of an answer is read: a page of issues with their descriptions is far smaller.
+const maxBodyBytes = 32 << 20
+
+// issueFields are the fields of an issue a Client asks Jira for.
+const issueFields = "summary,description,labels,status,creator,reporter,created"
+
+// Client calls Jira Cloud's REST API v3 at a site with an access, sent as Basic authorization.
+type Client struct {
+	site          string
+	authorization string
+	// http follows no redirect, which could take the access to another address.
+	http *http.Client
+	// Timeout bounds each request; zero means DefaultTimeout.
+	Timeout time.Duration
+
+	mu sync.Mutex
+	// limitedUntil is when Jira's last 429, refused, lets c call again.
+	limitedUntil time.Time
+	refused      error
+	// own is the access's account once read; the access never changes, so neither does it.
+	own string
+}
+
+// NewClient is a Client of the Jira site (https://example.atlassian.net) sending authorization, as it is, as
+// "Basic <authorization>".
+func NewClient(site, authorization string) *Client {
+	return &Client{
+		site: strings.TrimSuffix(site, "/"), authorization: authorization,
+		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}
+}
+
+// Issue is a Jira issue as the REST API answers it.
+type Issue struct {
+	ID     string `json:"id"`
+	Key    string `json:"key"`
+	Fields Fields `json:"fields"`
+}
+
+// Fields are the fields of an Issue a Client asks for.
+type Fields struct {
+	Summary string `json:"summary"`
+	// Description is the issue's text in Jira's document format (ADF), null when it has none.
+	Description json.RawMessage `json:"description,omitempty"`
+	Labels      []string        `json:"labels"`
+	Status      Status          `json:"status"`
+	// Creator is who created the issue; unlike Reporter, nobody can set it to someone else.
+	Creator  *User `json:"creator,omitempty"`
+	Reporter *User `json:"reporter,omitempty"`
+	// Created is when the issue was created, as Jira writes it (2026-12-01T10:00:00.000+0000).
+	Created string `json:"created"`
+}
+
+// Status is an issue's status and the category Jira groups it in.
+type Status struct {
+	Name           string         `json:"name"`
+	StatusCategory StatusCategory `json:"statusCategory"`
+}
+
+// StatusCategory is one of Jira's status categories, whose Key is new, indeterminate or done.
+type StatusCategory struct {
+	Key string `json:"key"`
+}
+
+// User is a Jira account.
+type User struct {
+	AccountID string `json:"accountId"`
+}
+
+// History is one change of an issue's changelog: who made it, when, and the fields it changed.
+type History struct {
+	Author  User          `json:"author"`
+	Created string        `json:"created"`
+	Items   []HistoryItem `json:"items"`
+}
+
+// Changelog is an issue's changes and the account of the access that read them.
+type Changelog struct {
+	// Own is the accountId of the access's account.
+	Own string `json:"own"`
+	// Histories are the issue's changes, oldest first.
+	Histories []History `json:"histories"`
+}
+
+// HistoryItem is one field a History changed; for labels, FromString and ToString list the labels split by spaces.
+type HistoryItem struct {
+	Field      string `json:"field"`
+	FromString string `json:"fromString"`
+	ToString   string `json:"toString"`
+}
+
+// Search returns every issue jql finds, following Jira's nextPageToken from page to page.
+func (c *Client) Search(ctx context.Context, jql string) ([]Issue, error) {
+	var issues []Issue
+	token := ""
+	for {
+		query := url.Values{"jql": {jql}, "fields": {issueFields}, "maxResults": {"100"}}
+		if token != "" {
+			query.Set("nextPageToken", token)
+		}
+		var page struct {
+			Issues        []Issue `json:"issues"`
+			NextPageToken string  `json:"nextPageToken"`
+		}
+		if err := c.get(ctx, "/rest/api/3/search/jql", query, &page); err != nil {
+			return nil, fmt.Errorf("search Jira for %s: %w", jql, err)
+		}
+		issues = append(issues, page.Issues...)
+		if page.NextPageToken == "" || page.NextPageToken == token {
+			return issues, nil
+		}
+		token = page.NextPageToken
+	}
+}
+
+// GetIssue returns the issue with key (ABC-12) as Jira has it now.
+func (c *Client) GetIssue(ctx context.Context, key string) (Issue, error) {
+	var issue Issue
+	query := url.Values{"fields": {issueFields}}
+	if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key), query, &issue); err != nil {
+		return Issue{}, fmt.Errorf("read Jira issue %s: %w", key, err)
+	}
+	return issue, nil
+}
+
+// Changelog returns every change of the issue with key (ABC-12), reading it page by page, with the access's account;
+// it fails while that account is unknown.
+func (c *Client) Changelog(ctx context.Context, key string) (Changelog, error) {
+	own, err := c.Myself(ctx)
+	if err != nil {
+		return Changelog{}, err
+	}
+	var histories []History
+	for {
+		query := url.Values{"startAt": {strconv.Itoa(len(histories))}, "maxResults": {"100"}}
+		var page struct {
+			Values []History `json:"values"`
+			Total  int       `json:"total"`
+			IsLast bool      `json:"isLast"`
+		}
+		if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/changelog", query, &page); err != nil {
+			return Changelog{}, fmt.Errorf("read the changelog of Jira issue %s: %w", key, err)
+		}
+		histories = append(histories, page.Values...)
+		if page.IsLast || len(page.Values) == 0 || len(histories) >= page.Total {
+			return Changelog{Own: own, Histories: histories}, nil
+		}
+	}
+}
+
+// Myself returns the accountId of the account the access belongs to, asking Jira until it has answered once.
+func (c *Client) Myself(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	own := c.own
+	c.mu.Unlock()
+	if own != "" {
+		return own, nil
+	}
+	var me User
+	if err := c.get(ctx, "/rest/api/3/myself", nil, &me); err != nil {
+		return "", fmt.Errorf("read Jira's account of the access: %w", err)
+	}
+	if me.AccountID == "" {
+		return "", errors.New("read Jira's account of the access: Jira named no account")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.own = me.AccountID
+	return me.AccountID, nil
+}
+
+// get sends a GET of path with query and decodes the answer into into. After a 429 no call of c reaches Jira for as long
+// as its Retry-After says: a wait of at most maxWaitInCall is waited out within ctx and the GET sent again, at most
+// maxTries times in all, and a longer one answers the 429 at once.
+func (c *Client) get(ctx context.Context, path string, query url.Values, into any) error {
+	for try := 1; ; try++ {
+		if err := c.waitOutLimit(ctx); err != nil {
+			return err
+		}
+		wait, err := c.getOnce(ctx, path, query, into)
+		if wait == 0 {
+			return err
+		}
+		c.limit(time.Now().Add(wait), err)
+		if try == maxTries {
+			return err
+		}
+	}
+}
+
+// limit keeps every call of c from Jira until until, for refused, Jira's 429.
+func (c *Client) limit(until time.Time, refused error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until.After(c.limitedUntil) {
+		c.limitedUntil, c.refused = until, refused
+	}
+}
+
+// waitOutLimit waits until Jira's last 429 lets c call again; it answers that 429 at once when that is longer than
+// maxWaitInCall away, and with ctx's error when ctx ends first.
+func (c *Client) waitOutLimit(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		wait, refused := time.Until(c.limitedUntil), c.refused
+		c.mu.Unlock()
+		if wait <= 0 {
+			return nil
+		}
+		if wait > maxWaitInCall {
+			return refused
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(refused, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// getOnce sends one GET; a 429 answers its error with the wait before the next try, which is zero for any other answer.
+func (c *Client) getOnce(ctx context.Context, path string, query url.Values, into any) (time.Duration, error) {
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	target := c.site + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return 0, fmt.Errorf("build GET %s: %w", path, err)
+	}
+	req.Header.Set("Authorization", "Basic "+c.authorization)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		// The body is left unread: a slow one would hold back the wait every other call keeps to.
+		return retryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			&StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode}
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	// The status holds even when the body broke off.
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return 0, &StatusError{
+			Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: errorMessages(body, c.authorization),
+		}
+	}
+	if readErr != nil {
+		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: readErr}
+	}
+	if messages := errorMessages(body, c.authorization); messages != "" {
+		return 0, &StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: messages}
+	}
+	if err := json.Unmarshal(body, into); err != nil {
+		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: err}
+	}
+	return 0, nil
+}
+
+// retryAfter is the wait a Retry-After header asks for, in seconds or as an HTTP date after now, or defaultRetryWait
+// when it names none; at least minRetryWait, and at most the longest time.Duration.
+func retryAfter(header string, now time.Time) time.Duration {
+	digits := strings.TrimSpace(header)
+	seconds, err := strconv.ParseInt(digits, 10, 64)
+	// ParseInt answers ErrRange with the largest int64, and without reading what follows the digits that are too many.
+	if strings.Trim(digits, "0123456789") == "" && (err == nil || errors.Is(err, strconv.ErrRange)) {
+		const longest = int64(math.MaxInt64 / time.Second)
+		return max(time.Duration(min(seconds, longest))*time.Second, minRetryWait)
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return max(at.Sub(now), minRetryWait)
+	}
+	return defaultRetryWait
+}

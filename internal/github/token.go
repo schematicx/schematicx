@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -102,12 +104,14 @@ type TokenSourceError struct {
 
 func (e *TokenSourceError) Error() string { return e.Text }
 
-// GHAuthToken returns a func running `<gh> auth token`, where gh is the gh binary's name or path.
-func GHAuthToken(gh string) func(ctx context.Context) ([]byte, error) {
+// GHAuthToken returns a func running `<gh> auth token`, where gh is the gh binary's name or path, without the variables
+// hiddenEnvs in its environment.
+func GHAuthToken(gh string, hiddenEnvs ...string) func(ctx context.Context) ([]byte, error) {
 	return func(ctx context.Context) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, ghTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, gh, "auth", "token")
+		cmd.Env = environWithout(hiddenEnvs)
 		// A grandchild holding stdout open must not keep Wait blocked past the timeout.
 		cmd.WaitDelay = time.Second
 		return cmd.Output()
@@ -115,6 +119,14 @@ func GHAuthToken(gh string) func(ctx context.Context) ([]byte, error) {
 }
 
 const ghTimeout = 10 * time.Second
+
+// environWithout is this program's environment without the variables names.
+func environWithout(names []string) []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(names, name)
+	})
+}
 
 // ForgettingTokenSource is a TokenSource that keeps its token between requests and can drop it, so the next Token
 // fetches a fresh one.
@@ -132,6 +144,8 @@ const CommandTokenKeep = 50 * time.Minute
 type CommandToken struct {
 	Argv []string
 	Now  func() time.Time
+	// HiddenEnvs are the variables the command does not get.
+	HiddenEnvs []string
 
 	mu      sync.Mutex
 	token   string
@@ -180,6 +194,7 @@ func (s *CommandToken) run(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, s.Argv[1:]...) //nolint:gosec // the operator's token_command from config.yaml, no shell
+	cmd.Env = environWithout(s.HiddenEnvs)
 	// A grandchild holding stdout open must not keep Wait blocked past the timeout.
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()

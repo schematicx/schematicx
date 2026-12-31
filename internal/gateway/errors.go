@@ -11,6 +11,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/jira"
 )
 
 // leftOut stands for GitHub's own words in an error when they hold no message of a refusal: they may echo the token.
@@ -43,6 +44,11 @@ const (
 	kindNoAccess          = "no_access"
 	kindUnknownRepo       = "unknown_repo"
 	kindMergeNotAllowed   = "merge_not_allowed"
+	kindNoJira            = "no_jira"
+	kindOtherJiraSite     = "other_jira_site"
+	kindJiraRefused       = "jira_refused"
+	kindJiraUnreadable    = "jira_unreadable"
+	kindJiraUnreachable   = "jira_unreachable"
 )
 
 // errorWire is an error as the gateway answers it. Of GitHub's text it holds only a refusal's messages.
@@ -72,6 +78,9 @@ type errorWire struct {
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Output string `json:"output,omitempty"`
+	// Site is the Jira site the gateway reads, and OtherSite the one a request named instead.
+	Site      string `json:"site,omitempty"`
+	OtherSite string `json:"otherSite,omitempty"`
 }
 
 // wireOf is err, from a *github.Client, as the gateway answers it.
@@ -250,6 +259,20 @@ func (w errorWire) err() error {
 		return &UnknownRepoError{Repo: w.Repo}
 	case kindMergeNotAllowed:
 		return &MergeNotAllowedError{Repo: w.Repo}
+	case kindNoJira:
+		return ErrNoJira
+	case kindOtherJiraSite:
+		return &OtherJiraSiteError{Site: w.Site, Asked: w.OtherSite}
+	case kindJiraRefused:
+		status := &jira.StatusError{Method: w.Method, Path: w.Path, Code: w.Code, Messages: w.Detail}
+		if w.Timeout {
+			return fmt.Errorf("%w: %w", status, context.DeadlineExceeded)
+		}
+		return status
+	case kindJiraUnreadable:
+		return &jira.BodyReadError{Method: w.Method, Path: w.Path, Err: w.cause("Jira's answer broke off")}
+	case kindJiraUnreachable:
+		return &url.Error{Op: w.Method, URL: w.Path, Err: w.cause("Jira could not be reached")}
 	}
 	if w.Message == "" {
 		return fmt.Errorf("the gateway answered an error of kind %q", w.Kind)
@@ -287,6 +310,17 @@ func (e *MergeNotAllowedError) Error() string {
 
 // MergeNotAllowed tells a caller that knows no gateway that the merge was refused before GitHub was asked.
 func (e *MergeNotAllowedError) MergeNotAllowed() bool { return true }
+
+// ErrNoJira is the gateway answering a read of Jira while it holds no Jira access: its settings name no Jira site.
+var ErrNoJira = errors.New("the gateway holds no Jira access; give its settings a jira block")
+
+// OtherJiraSiteError is the gateway refusing a read of the Jira site Asked before asking Jira, since its settings name
+// Site.
+type OtherJiraSiteError struct{ Site, Asked string }
+
+func (e *OtherJiraSiteError) Error() string {
+	return fmt.Sprintf("the gateway reads the Jira site %s, not %s", e.Site, e.Asked)
+}
 
 // ErrKeyRefused is the gateway refusing a request whose key is missing or wrong.
 var ErrKeyRefused = errors.New("the gateway refused the key")

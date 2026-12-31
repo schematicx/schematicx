@@ -67,8 +67,9 @@ function askingSpawn(wire: WorkItemWire, asking: string, since: number): Pick<Wo
   };
 }
 
-/** The work item's GitHub issue as its one link; none for a scheduled work item. */
+/** The work item's GitHub issue, or its ticket in another tracker, as its one link; none for a scheduled work item. */
 export function issueLinks(wire: WorkItemWire): WorkItemLink[] {
+  if (wire.ticket !== undefined) return [wire.ticket];
   const url = wire.issue === 0 ? null : issueUrl({ repo: wire.repo, number: wire.issue });
   return url === null ? [] : [{ tracker: "github", key: `${wire.repo}#${wire.issue}`, url }];
 }

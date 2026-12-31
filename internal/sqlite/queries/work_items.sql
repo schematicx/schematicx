@@ -16,7 +16,9 @@ INSERT INTO work_items (
 
 -- name: HasWorkItem :one
 SELECT EXISTS (
-    SELECT 1 FROM work_items w JOIN tickets t ON t.id = w.ticket_id WHERE t.tracker = ? AND t.key = ?
+    SELECT 1 FROM work_items w JOIN tickets t ON t.id = w.ticket_id
+    WHERE t.tracker = sqlc.arg(tracker)
+        AND (t.key = sqlc.arg(key) OR (t.tracker_id <> '' AND t.tracker_id = sqlc.arg(tracker_id)))
 );
 
 -- name: ListWorkItems :many

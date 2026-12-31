@@ -128,3 +128,74 @@ func TestLoadGateway_SaysKeysComeOnlyFromEnvironmentVariablesForATokenCommand(t 
 		t.Errorf("LoadGateway = %v, want an error saying keys come only from environment variables (token_env)", err)
 	}
 }
+
+func TestLoadGateway_ReadsTheJiraSiteAndTheVariableOfItsAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name, block string
+		want        *GatewayJira
+	}{
+		{"no jira block", "", nil},
+		{
+			"site and token_env", "jira:\n  site: https://acme.atlassian.net/\n  token_env: ACME_JIRA\n",
+			&GatewayJira{Site: "https://acme.atlassian.net", TokenEnv: "ACME_JIRA"},
+		},
+		{
+			"site alone", "jira:\n  site: https://acme.atlassian.net\n",
+			&GatewayJira{Site: "https://acme.atlassian.net", TokenEnv: DefaultJiraTokenEnv},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a gateway.yaml with tc.block
+			dir := writeGatewayYAML(t, "engine: http://127.0.0.1:7243\nrepos: [acme/widgets]\n"+tc.block)
+
+			// When loading it
+			got, err := LoadGateway(dir)
+			// Then its Jira is tc.want
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.want, got.Jira); diff != "" {
+				t.Errorf("jira (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestLoadGateway_RefusesAWrongJiraBlockNamingWhatIsWrong(t *testing.T) {
+	const base = "engine: http://127.0.0.1:7243\nrepos: [acme/widgets]\n"
+	for _, tc := range []struct{ name, content, want string }{
+		{"no site", base + "jira:\n  token_env: ACME_JIRA\n", "site"},
+		{"a site over http", base + "jira:\n  site: http://acme.atlassian.net\n", "https"},
+		{"a site with a path", base + "jira:\n  site: https://acme.atlassian.net/jira\n", "path"},
+		{
+			"a token_env kept for the program", base + "jira:\n  site: https://a.atlassian.net\n  token_env: SCHEMATICX_J\n",
+			"SCHEMATICX_J",
+		},
+		{
+			"the GitHub token's token_env", base + "jira:\n  site: https://a.atlassian.net\n  token_env: GITHUB_TOKEN\n",
+			"GITHUB_TOKEN",
+		},
+		{
+			"the GitHub token's own token_env", base + "token_env: ACME_GITHUB\njira:\n  site: https://a.atlassian.net\n" +
+				"  token_env: ACME_GITHUB\n", "ACME_GITHUB",
+		},
+		{
+			"an identity's token_env", base + "identities:\n  altair: { token_env: ALTAIR_TOKEN }\njira:\n" +
+				"  site: https://a.atlassian.net\n  token_env: ALTAIR_TOKEN\n", "ALTAIR_TOKEN is identity altair's",
+		},
+		{"an unknown key", base + "jira:\n  site: https://a.atlassian.net\n  projects: [ABC]\n", "projects"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a gateway.yaml with tc.name
+			dir := writeGatewayYAML(t, tc.content)
+
+			// When loading it
+			_, err := LoadGateway(dir)
+
+			// Then it is refused naming what is wrong and the file
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), GatewayFile) {
+				t.Errorf("LoadGateway = %v, want an error naming %q and %s", err, tc.want, GatewayFile)
+			}
+		})
+	}
+}

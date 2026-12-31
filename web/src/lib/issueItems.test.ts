@@ -86,6 +86,18 @@ describe("issueWorkItems", () => {
     expect(row?.workItem.links).toEqual([{ tracker: "github", key: "o/r#42", url: "https://github.com/o/r/issues/42" }]);
   });
 
+  it("Given a work item from Jira's ABC-7 When adapted Then it links to that ticket", () => {
+    // Given
+    const ticket = { tracker: "jira", key: "ABC-7", url: "https://example.atlassian.net/browse/ABC-7" };
+    const items = [wire("C-7", { issue: 0, ticket })];
+
+    // When
+    const [row] = issueWorkItems(items, [factory("core")]);
+
+    // Then
+    expect(row?.workItem.links).toEqual([ticket]);
+  });
+
   it("Given a scheduled work item When adapted Then it has no issue number and no tracker links", () => {
     // Given
     const items = [wire("9", { issue: 0, scheduledBy: "triage" })];

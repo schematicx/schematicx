@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
  *
  *   #token                               #token/state=wrong|locked|offline
  *   #allow/request=<id>                  #allow  #allow/state=read|read-some-write|all-write|...   (fixtures page)
- *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/unreadable-repo  #work-items/q=csv
+ *   #work-items                          #work-items/empty  #work-items/github-error  #work-items/jira-error  #work-items/unreadable-repo  #work-items/q=csv
  *   #work-item/w-13                      #work-item/w-13/agent=build  #work-item/w-13/agent=build/offline
  *   #work-item/w-6/agent=build/scroll=mid
  *   #prs[/state=need|merged|all][/floor=<key>][/q=<text>][/sort=newest|oldest|biggest][/status-menu]...   (read in full by prsRouteFromHash)
@@ -94,6 +94,7 @@ export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'work-items', hash: '#work-items', shows: 'Eight work items, newest first: issue number and title, repository, station, start time, status.' },
   { name: 'work-items-empty', hash: '#work-items/empty', shows: 'No work items yet, and how to start one: label an issue ready in acme/layout-studio or acme/billing.' },
   { name: 'work-items-github-error', hash: '#work-items/github-error', shows: 'A red line above the list: GitHub can’t be read, gh is not signed in, run gh auth login. The list still shows.' },
+  { name: 'work-items-jira-error', hash: '#work-items/jira-error', shows: 'A red line above the list: some or all Jira projects can’t be read, set JIRA_AUTHORIZATION in the gateway’s environment. The list still shows.' },
   { name: 'work-items-unreadable-repo', hash: '#work-items/unreadable-repo', shows: 'A red line above the list: example/example can’t be read, check the name and that the GitHub key has access to it. The list still shows.' },
   { name: 'work-items-search', hash: '#work-items/q=csv', shows: 'Search by title, one match.' },
   { name: 'work-items-search-empty', hash: '#work-items/q=zzz', shows: 'Search with no match.' },

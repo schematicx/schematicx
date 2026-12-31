@@ -24,6 +24,7 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/jira"
 )
 
 // Server answers the gateway's actions under /gateway/v1/, which the engine sends as jobs that Pull takes, by calling
@@ -32,11 +33,15 @@ import (
 type Server struct {
 	github     *github.Client
 	identities map[string]*github.Client
-	key        string
-	logger     *slog.Logger
-	mux        *http.ServeMux
-	routes     routes
-	copies     *Copies
+	// jira reads the Jira site of the gateway's settings with its access; nil when they name none.
+	jira *jira.Client
+	// jiraSite is jira's site as jiraSiteName writes it.
+	jiraSite string
+	key      string
+	logger   *slog.Logger
+	mux      *http.ServeMux
+	routes   routes
+	copies   *Copies
 	// mayMerge reports whether the gateway merges repo's pull requests; nil merges any repo's.
 	mayMerge func(repo string) bool
 	// jobGrace is Settings.JobGrace.

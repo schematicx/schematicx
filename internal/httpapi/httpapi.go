@@ -75,6 +75,8 @@ type WorkItems struct {
 	TriggerLabels func() (factoryLabel, trigger string)
 	// GitHub tells whether GitHub can be read.
 	GitHub func() GitHubStatus
+	// Jira tells whether Jira can be read, in the same shape; nil means no Jira is polled.
+	Jira func() GitHubStatus
 	// UnreadableRepos gives the repos GitHub answered 404 for, in Repos order; nil means none.
 	UnreadableRepos func() []string
 	// Definition holds the factories GET /api/factories, the overview map and GET /api/usage show.
@@ -269,21 +271,29 @@ func (a *api) session(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type ticketWire struct {
+	Tracker string `json:"tracker"`
+	Key     string `json:"key"`
+	URL     string `json:"url"`
+}
+
 type workItemWire struct {
 	ID          string `json:"id"`
 	Issue       int    `json:"issue"`
 	ScheduledBy string `json:"scheduledBy,omitempty"`
 	// OpenedBy is the login of who opened the work item's issue, and OpenedAt when, UTC RFC 3339; both are absent for a
 	// work item without an issue.
-	OpenedBy       string `json:"openedBy,omitempty"`
-	OpenedAt       string `json:"openedAt,omitempty"`
-	Title          string `json:"title"`
-	Repo           string `json:"repo"`
-	Factory        string `json:"factory"`
-	Station        string `json:"station"`
-	Status         string `json:"status"`
-	StartedAt      string `json:"startedAt"`
-	ElapsedSeconds *int64 `json:"elapsedSeconds,omitempty"`
+	OpenedBy string `json:"openedBy,omitempty"`
+	OpenedAt string `json:"openedAt,omitempty"`
+	// Ticket is the ticket the work item started from in a tracker other than GitHub; absent for any other work item.
+	Ticket         *ticketWire `json:"ticket,omitempty"`
+	Title          string      `json:"title"`
+	Repo           string      `json:"repo"`
+	Factory        string      `json:"factory"`
+	Station        string      `json:"station"`
+	Status         string      `json:"status"`
+	StartedAt      string      `json:"startedAt"`
+	ElapsedSeconds *int64      `json:"elapsedSeconds,omitempty"`
 	// WaitingOn, WaitingFor and WaitingPR say what a work item held at its station after its agent finished waits for;
 	// WaitingServer is the MCP server a work item held for a sign-in waits on.
 	WaitingOn     string `json:"waitingOn,omitempty"`
@@ -327,6 +337,8 @@ type workItemsResponse struct {
 	FactoryLabel string         `json:"factoryLabel"`
 	TriggerLabel string         `json:"triggerLabel"`
 	GitHub       GitHubStatus   `json:"github"`
+	// Jira is ok when no Jira is polled.
+	Jira GitHubStatus `json:"jira"`
 	// UnreadableRepos is never null: [] when GitHub reads every repo.
 	UnreadableRepos []string `json:"unreadableRepos"`
 }
@@ -381,6 +393,9 @@ func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *sq
 	}
 	if t := item.Ticket; wire.Issue != 0 && t.Author != "" {
 		wire.OpenedBy, wire.OpenedAt = t.Author, formatTime(t.CreatedAt)
+	}
+	if t := item.Ticket; t != nil && t.Tracker != github.Tracker {
+		wire.Ticket = &ticketWire{Tracker: t.Tracker, Key: t.Key, URL: t.URL}
 	}
 	if r.Status == factory.RunFailed {
 		wire.FailReason = r.FailureReason
@@ -456,8 +471,16 @@ func (a *api) workItemsSnapshot(ctx context.Context, factoryKey string) (workIte
 		FactoryLabel:    factoryLabel,
 		TriggerLabel:    trigger,
 		GitHub:          a.workItems.GitHub(),
+		Jira:            a.jiraStatus(),
 		UnreadableRepos: a.unreadableRepos(),
 	}, nil
+}
+
+func (a *api) jiraStatus() GitHubStatus {
+	if a.workItems.Jira == nil {
+		return GitHubStatus{OK: true}
+	}
+	return a.workItems.Jira()
 }
 
 func (a *api) unreadableRepos() []string {

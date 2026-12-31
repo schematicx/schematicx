@@ -436,3 +436,20 @@ func TestMCPAdd_ExitsTwoWithoutAName(t *testing.T) {
 		t.Errorf("mcp add = %d, want 2", code)
 	}
 }
+
+func TestMCPAdd_RefusesTheVariableOfTheJiraAccess(t *testing.T) {
+	// Given a home whose jira block reads its access from ACME_JIRA, which is set, and a server that would answer
+	url := startFakeMCPServer(t)
+	content := "repos:\n  - { path: widgets, github: acme/widgets }\njira:\n  site: https://acme.atlassian.net\n" +
+		"  token_env: ACME_JIRA\n  projects:\n    - { key: ABC, repo: acme/widgets }\n"
+	home, _ := mcpHome(t, content)
+	t.Setenv("ACME_JIRA", "value")
+
+	// When adding the server with ACME_JIRA as its token
+	code, _, stderr := runCommand("mcp", "add", "docs", "--home", home, "--url", url, "--token-env", "ACME_JIRA")
+
+	// Then it is refused as a variable only the gateway reads
+	if code != 1 || !strings.Contains(stderr, "only the gateway reads") {
+		t.Errorf("mcp add = %d, stderr %q, want 1 and a refusal", code, stderr)
+	}
+}
