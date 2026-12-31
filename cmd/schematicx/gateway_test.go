@@ -38,6 +38,12 @@ func gatewayFolder(t *testing.T, engine, extra string) string {
 // key and GITHUB_TOKEN.
 func startGatewayOn(t *testing.T, dir, gitHubURL string, origins map[string]string) string {
 	t.Helper()
+	return startGatewayLogging(t, dir, gitHubURL, origins, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// startGatewayLogging is startGatewayOn logging to logger.
+func startGatewayLogging(t *testing.T, dir, gitHubURL string, origins map[string]string, logger *slog.Logger) string {
+	t.Helper()
 	t.Setenv(runnerKeyEnv, "the-runners-key")
 	t.Setenv("GITHUB_TOKEN", "t")
 	var lc net.ListenConfig
@@ -54,7 +60,7 @@ func startGatewayOn(t *testing.T, dir, gitHubURL string, origins map[string]stri
 	done := make(chan int, 1)
 	go func() {
 		done <- serveGateway(ctx, opts, func(string) (net.Listener, error) { return listener, nil }, &out, &errOut,
-			slog.New(slog.NewTextHandler(io.Discard, nil)))
+			logger)
 	}()
 	stop := sync.OnceValue(func() startResult {
 		cancel()
