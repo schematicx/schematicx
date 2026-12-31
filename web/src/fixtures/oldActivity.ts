@@ -112,7 +112,8 @@ export function oldActivity(now: number): ActivityResponse {
       workItem: workItem.id,
       factory: workItem.factory,
       repo: workItem.repo,
-      issueNumber: workItem.issue,
+      ...(workItem.issue !== 0 && { issueNumber: workItem.issue }),
+      ...(workItem.ticket !== undefined && { ticket: workItem.ticket }),
       title: workItem.title,
       text,
     };

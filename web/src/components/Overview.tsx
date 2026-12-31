@@ -3,6 +3,7 @@ import { overviewBanner as bannerOf, type BannerAction } from "../lib/banner";
 import type { RetryResult } from "../lib/retry";
 import { cleanText, issueUrl, safeIssueUrl, safePullUrl } from "../lib/text";
 import { LinkSection } from "./LinkSection";
+import { safeTicketUrl, trackerTicket } from "./TrackerLinks";
 import { Timeline } from "./Timeline";
 import type { StationInfo, WorkItem } from "../issueTypes";
 
@@ -25,6 +26,9 @@ const NO_ISSUE = "No issue. The factory reports on this page.";
 export function Overview({ workItem, stations, onOpenStation, onMessageStation, timelineExpanded, onExpandTimeline, onRetry }: Props) {
   const [error, setError] = useState("");
   const banner = bannerOf(workItem, stations);
+  // A work item from a Jira or Linear ticket lists the ticket where a GitHub one lists its issue.
+  const ticket = trackerTicket(workItem.links);
+  const finished = workItem.status === "done" || workItem.status === "closed";
 
   const retry = async () => {
     setError("");
@@ -79,12 +83,14 @@ export function Overview({ workItem, stations, onOpenStation, onMessageStation, 
           label="Issues"
           kind="issue"
           rows={[
-            ...(workItem.number === undefined
-              ? []
-              : [{ number: workItem.number, title: workItem.title, url: issueUrl(workItem), finished: workItem.status === "done" || workItem.status === "closed", role: "parent" as const }]),
-            ...workItem.subIssues.map((sub, i, all) => ({ number: sub.number, title: sub.title, url: safeIssueUrl(sub.url), finished: sub.done, role: "sub" as const, last: i === all.length - 1 })),
+            ...(ticket !== undefined
+              ? [{ number: 0, label: cleanText(ticket.key), title: workItem.title, url: safeTicketUrl(ticket.url), finished, role: "parent" as const }]
+              : workItem.number === undefined
+                ? []
+                : [{ number: workItem.number, title: workItem.title, url: issueUrl(workItem), finished, role: "parent" as const }]),
+            ...workItem.subIssues.map((sub, i, all) => ({ number: sub.number, ...(sub.key !== undefined && { label: cleanText(sub.key) }), title: sub.title, url: sub.key === undefined ? safeIssueUrl(sub.url) : safeTicketUrl(sub.url), finished: sub.done, role: "sub" as const, last: i === all.length - 1 })),
           ]}
-          note={workItem.number === undefined ? NO_ISSUE : undefined}
+          note={workItem.number === undefined && ticket === undefined ? NO_ISSUE : undefined}
         />
         {workItem.pullRequests.length > 0 && (
           <LinkSection section="pulls" label="Pull requests" kind="pr" rows={workItem.pullRequests.map((pr) => ({ number: pr.number, title: cleanText(pr.title) || "Pull request", url: safePullUrl(pr.url), finished: pr.merged, reviews: pr.reviews, diff: pr.additions != null && pr.deletions != null ? { added: pr.additions, removed: pr.deletions } : undefined }))} />

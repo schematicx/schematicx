@@ -15,6 +15,8 @@ interface LinkRow {
   role?: "parent" | "sub";
   // Only meaningful for the final sub-issue: its vertical tree line stops at the elbow.
   last?: boolean;
+  /** A ticket key to show in place of `#<number>`, for a Jira or Linear ticket (`LS-412`). */
+  label?: string;
   /** A pull request's reviewers; with any, the diff moves under the title and the reviewers end the row. */
   reviews?: PullRequestReview[] | undefined;
 }
@@ -125,7 +127,7 @@ export function LinkSection({ section, label, kind, rows, note }: Props) {
                 <>
                   <span className="link-text pr-title-stack">
                     <span className="pr-title-line">
-                      {cleanText(row.title)} <span className="link-number">#{row.number}</span>
+                      {cleanText(row.title)} <span className="link-number">{row.label ?? `#${row.number}`}</span>
                     </span>
                     {row.diff && <DiffStat added={row.diff.added} removed={row.diff.removed} />}
                   </span>
@@ -134,7 +136,7 @@ export function LinkSection({ section, label, kind, rows, note }: Props) {
               ) : (
                 <>
                   <span className="link-text">
-                    {cleanText(row.title)} <span className="link-number">#{row.number}</span>
+                    {cleanText(row.title)} <span className="link-number">{row.label ?? `#${row.number}`}</span>
                   </span>
                   {row.diff && <DiffStat added={row.diff.added} removed={row.diff.removed} />}
                 </>
@@ -144,11 +146,11 @@ export function LinkSection({ section, label, kind, rows, note }: Props) {
           const roleClass = row.role === "parent" ? " issue-parent" : row.role === "sub" ? ` issue-sub${row.last ? " last" : ""}` : "";
           const className = `link-row${row.finished ? " finished" : ""}${roleClass}`;
           return row.url ? (
-            <a key={row.number} className={className} href={row.url} target="_blank" rel="noopener noreferrer">
+            <a key={row.label ?? row.number} className={className} href={row.url} target="_blank" rel="noopener noreferrer">
               {content}
             </a>
           ) : (
-            <div key={row.number} className={className}>
+            <div key={row.label ?? row.number} className={className}>
               {content}
             </div>
           );

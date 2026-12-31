@@ -307,7 +307,10 @@ const states = [
   { name: "ticket-118", route: "#ticket/118", expect: "page-ticket", steps: [{ goto: "#work-item/118" }] },
   { name: "ticket-140", route: "#work-item/C-19", expect: "page-ticket", steps: [{ goto: "#work-item/140" }] },
   { name: "ticket-42", route: "#work-item/C-5", expect: "page-ticket", steps: [{ goto: "#work-item/42" }] },
-  { name: "ticket-39", route: "#work-item/C-4", expect: "page-ticket", steps: [{ goto: "#work-item/39" }] },
+  // C-39 comes from Jira ticket LS-412, which the engine sends without an issue number, so it opens by its ref.
+  { name: "ticket-39", route: "#work-item/C-4", expect: "page-ticket", steps: [{ goto: "#work-item/C-39" }] },
+  // C-135 comes from Linear issue ENG-212, with one sub-issue.
+  { name: "ticket-135-linear", route: "#work-item/C-4", expect: "page-ticket", steps: [{ goto: "#work-item/C-135" }] },
   // ref-0038: a title too long for one line wraps to a second; the floor button stays beside the first.
   { name: "ticket-9-long-title", route: "#work-item/M-1", expect: "page-ticket", steps: [{ goto: "#work-item/M-9" }] },
   // ref-0039: a title too long for two lines is cut at the second with …; the full title is its tooltip.

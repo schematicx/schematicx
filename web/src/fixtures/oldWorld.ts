@@ -159,6 +159,9 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     ],
   }),
   item("core", 39, {
+    // From a Jira ticket, with two sub-tasks: the engine sends no issue number for it, only its ticket.
+    issue: 0,
+    ticket: { tracker: "jira", key: "LS-412", url: "https://example.atlassian.net/browse/LS-412" },
     ...openedBy("jdoe", 13),
     title: "Snap guides between frames",
     repo: LAYOUT,
@@ -181,6 +184,9 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     ],
   }),
   item("core", 135, {
+    // From a Linear issue, with one sub-issue.
+    issue: 0,
+    ticket: { tracker: "linear", key: "ENG-212", url: "https://linear.app/example/issue/ENG-212" },
     title: "Team invites by link",
     station: "plan",
     status: "running",
@@ -366,6 +372,14 @@ const OLD_SUB_ISSUES: Record<string, RunEntryWire[]> = {
     { kind: "subissue", action: "planned", number: 133, title: "Backfill prorated invoices", at: CLOCK },
     { kind: "subissue", action: "planned", number: 134, title: "Show proration on the billing page", at: CLOCK },
     { kind: "subissue", action: "merged", number: 132, title: "Docs for proration", at: CLOCK },
+  ],
+  // Jira sub-tasks and a Linear sub-issue, with the key and URL the engine doesn't send yet.
+  "C-39": [
+    { kind: "subissue", action: "merged", number: 413, key: "LS-413", url: "https://example.atlassian.net/browse/LS-413", title: "Snap to frame centres", at: CLOCK },
+    { kind: "subissue", action: "planned", number: 414, key: "LS-414", url: "https://example.atlassian.net/browse/LS-414", title: "Hold Alt to turn snapping off", at: CLOCK },
+  ],
+  "C-135": [
+    { kind: "subissue", action: "planned", number: 213, key: "ENG-213", url: "https://linear.app/example/issue/ENG-213", title: "Invite link expiry", at: CLOCK },
   ],
 };
 

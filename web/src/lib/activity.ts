@@ -25,10 +25,13 @@ export interface ActivityEvent {
   factory: string;
   /** The sentence that tells what happened, such as "moved from build to review". */
   text: string;
+  /** The work item's Jira or Linear ticket; absent, the GitHub issue from `repo` and `number`. */
+  ticket?: WorkItemLink;
 }
 
-/** The event's GitHub issue as a link, the way a work item's snapshot lists it; none for a work item without an issue. */
+/** The event's ticket as a link, the way a work item's snapshot lists it: its Jira or Linear ticket, else its GitHub issue; none without either. */
 export function eventLinks(event: ActivityEvent): WorkItemLink[] {
+  if (event.ticket !== undefined) return [event.ticket];
   const url = issueUrl(event);
   return url === null ? [] : [{ tracker: "github", key: `${event.repo}#${event.number}`, url }];
 }
@@ -361,6 +364,7 @@ export function activityEvent(wire: ActivityEventWire): ActivityEvent {
     text: wire.text,
   };
   if (wire.issueNumber !== undefined) event.number = wire.issueNumber;
+  if (wire.ticket !== undefined) event.ticket = wire.ticket;
   return event;
 }
 
