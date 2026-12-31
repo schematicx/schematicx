@@ -1,6 +1,7 @@
 package jira_test
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -241,5 +242,27 @@ func TestIsKey_TellsJiraKeysFromOthers(t *testing.T) {
 				t.Errorf("IsKey(%q) = %v, want %v", tt.key, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTracker_ReadAnswersTheDescriptionAsMarkdown(t *testing.T) {
+	// Given ABC-8, whose description is a heading and a list with inline code
+	tracker, fake, _ := newTracker(t)
+	issue := wireIssue(t, factory.Ticket{Key: "ABC-8", Title: "Format", State: factory.ToDo, Author: "acc-1"})
+	issue.Fields.Description = json.RawMessage(`{"type":"doc","version":1,"content":[
+		{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Do"}]},
+		{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[
+			{"type":"text","text":"run "},{"type":"text","text":"make check","marks":[{"type":"code"}]}]}]}]}]}`)
+	fake.put(issue, nil)
+
+	// When reading ABC-8
+	got, err := tracker.Read(t.Context(), "ABC-8")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then its text is the description as Markdown
+	if want := "## Do\n\n- run `make check`"; got.Text != want {
+		t.Errorf("Text = %q, want %q", got.Text, want)
 	}
 }

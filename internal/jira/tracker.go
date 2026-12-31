@@ -166,7 +166,7 @@ func checkKey(key string) error {
 func (tr Tracker) ticket(issue Issue) factory.Ticket {
 	tk := factory.Ticket{
 		Tracker: TrackerName, Key: issue.Key, TrackerID: issue.ID, URL: tr.site + "/browse/" + issue.Key,
-		Title: issue.Fields.Summary, Text: Text(issue.Fields.Description), CreatedAt: parseTime(issue.Fields.Created),
+		Title: issue.Fields.Summary, Text: Markdown(issue.Fields.Description), CreatedAt: parseTime(issue.Fields.Created),
 		State: state(issue.Fields.Status.StatusCategory.Key),
 	}
 	if issue.Fields.Reporter != nil {

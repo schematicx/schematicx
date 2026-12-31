@@ -2,6 +2,8 @@ package jira
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -10,19 +12,26 @@ type adfNode struct {
 	Type    string         `json:"type"`
 	Text    string         `json:"text"`
 	Attrs   map[string]any `json:"attrs"`
+	Marks   []adfMark      `json:"marks"`
 	Content []adfNode      `json:"content"`
+}
+
+// adfMark is a mark on an ADF text node, such as strong or a link.
+type adfMark struct {
+	Type  string         `json:"type"`
+	Attrs map[string]any `json:"attrs"`
 }
 
 // inlineTypes are the ADF nodes that sit inside a block's line of text.
 var inlineTypes = map[string]bool{
-	"text": true, "hardBreak": true, "mention": true, "emoji": true, "inlineCard": true, "date": true,
-	"status": true, "placeholder": true, "mediaInline": true,
+	"text": true, "hardBreak": true, "mention": true, "emoji": true, "inlineCard": true, "date": true, "status": true,
 }
 
-// Text is the plain text of description, a document in Jira's format (ADF): each block that holds text, such as a
-// paragraph, a heading or a list item, is one paragraph, and paragraphs are split by a blank line. Every node's text
-// is kept; "" for no document.
-func Text(description json.RawMessage) string {
+// Markdown is description, a document in Jira's format (ADF), as Markdown: headings, lists, links, code, quotes,
+// rules and tables come through as Markdown, and blocks are split by a blank line. A node of a type it does not know
+// keeps the text of its children, and the first of each such type is named in an HTML comment before it, so no node
+// is dropped silently. "" for no document.
+func Markdown(description json.RawMessage) string {
 	if len(description) == 0 || string(description) == "null" {
 		return ""
 	}
@@ -34,52 +43,274 @@ func Text(description json.RawMessage) string {
 		}
 		return ""
 	}
-	var paragraphs []string
-	collectBlocks(doc, &paragraphs)
-	return strings.Join(paragraphs, "\n\n")
+	w := markdownWriter{named: map[string]bool{}}
+	return strings.Join(w.blocks(doc.Content), "\n\n")
 }
 
-// collectBlocks adds the text of each block under node to paragraphs, in order, leaving out empty ones.
-func collectBlocks(node adfNode, paragraphs *[]string) {
-	if inlineTypes[node.Type] || allInline(node.Content) {
-		var line strings.Builder
-		if inlineTypes[node.Type] {
-			line.WriteString(inlineText(node))
-		}
-		for _, child := range node.Content {
-			line.WriteString(inlineText(child))
-		}
-		if text := strings.TrimSpace(line.String()); text != "" {
-			*paragraphs = append(*paragraphs, text)
-		}
-		return
-	}
-	for _, child := range node.Content {
-		collectBlocks(child, paragraphs)
-	}
+// markdownWriter writes one document's nodes as Markdown.
+type markdownWriter struct {
+	named  map[string]bool
+	inCell bool
 }
 
-func allInline(nodes []adfNode) bool {
-	for _, n := range nodes {
-		if !inlineTypes[n.Type] {
-			return false
+// blocks is each block of nodes as Markdown, leaving out empty ones; a run of inline nodes is one paragraph.
+func (w *markdownWriter) blocks(nodes []adfNode) []string {
+	var out []string
+	add := func(s string) {
+		if strings.TrimSpace(s) != "" {
+			out = append(out, s)
 		}
 	}
-	return len(nodes) > 0
+	for i := 0; i < len(nodes); i++ {
+		if inlineTypes[nodes[i].Type] {
+			j := i
+			for j < len(nodes) && inlineTypes[nodes[j].Type] {
+				j++
+			}
+			add(strings.TrimSpace(w.inline(nodes[i:j])))
+			i = j - 1
+			continue
+		}
+		add(w.block(nodes[i]))
+	}
+	return out
 }
 
-// inlineText is what an inline node shows: its text, a line break, or the text, name or address in its attributes.
-func inlineText(node adfNode) string {
+func (w *markdownWriter) block(node adfNode) string {
 	switch node.Type {
-	case "text":
-		return node.Text
-	case "hardBreak":
-		return "\n"
+	case "paragraph":
+		return strings.TrimSpace(w.inline(node.Content))
+	case "heading":
+		level := min(max(intAttr(node, "level", 1), 1), 6)
+		return strings.Repeat("#", level) + " " + strings.TrimSpace(w.inline(node.Content))
+	case "bulletList", "orderedList":
+		return w.list(node)
+	case "codeBlock":
+		return codeBlock(node)
+	case "blockquote":
+		return prefixLines(strings.Join(w.blocks(node.Content), "\n\n"), "> ", ">")
+	case "rule":
+		return "---"
+	case "table":
+		return w.table(node)
 	}
+	text := strings.Join(w.blocks(node.Content), "\n\n")
+	if mark := w.unknown(node.Type); mark != "" {
+		return strings.TrimSuffix(mark+"\n"+text, "\n")
+	}
+	return text
+}
+
+// unknown is an HTML comment naming typ the first time a node of that type the writer does not know is met, else "".
+func (w *markdownWriter) unknown(typ string) string {
+	if w.named[typ] {
+		return ""
+	}
+	w.named[typ] = true
+	return fmt.Sprintf("<!-- Jira node %s, kept as its text -->", strings.ReplaceAll(typ, "--", "-"))
+}
+
+func (w *markdownWriter) list(node adfNode) string {
+	number := intAttr(node, "order", 1)
+	var items []string
+	for _, item := range node.Content {
+		marker := "- "
+		if node.Type == "orderedList" {
+			marker = strconv.Itoa(number) + ". "
+			number++
+		}
+		parts := item.Content
+		if item.Type != "listItem" {
+			parts = []adfNode{item}
+		}
+		var body strings.Builder
+		for i, part := range w.blocks(parts) {
+			if i > 0 {
+				body.WriteString("\n")
+				if !strings.HasPrefix(strings.TrimLeft(part, " "), "- ") && !startsNumbered(part) {
+					body.WriteString("\n")
+				}
+			}
+			body.WriteString(part)
+		}
+		indent := strings.Repeat(" ", len(marker))
+		items = append(items, marker+strings.TrimPrefix(prefixLines(body.String(), indent, ""), indent))
+	}
+	return strings.Join(items, "\n")
+}
+
+func startsNumbered(s string) bool {
+	digits := strings.TrimLeft(s, "0123456789")
+	return len(digits) < len(s) && strings.HasPrefix(digits, ". ")
+}
+
+func codeBlock(node adfNode) string {
+	var code strings.Builder
+	for _, child := range node.Content {
+		code.WriteString(child.Text)
+	}
+	text := strings.TrimSuffix(code.String(), "\n")
+	fence := strings.Repeat("`", max(3, longestRun(text, '`')+1))
+	language, _ := node.Attrs["language"].(string)
+	return fence + language + "\n" + text + "\n" + fence
+}
+
+func (w *markdownWriter) table(node adfNode) string {
+	var rows [][]string
+	columns := 0
+	header := false
+	for i, row := range node.Content {
+		var cells []string
+		for _, cell := range row.Content {
+			if i == 0 && cell.Type == "tableHeader" {
+				header = true
+			}
+			cells = append(cells, w.cell(cell))
+		}
+		columns = max(columns, len(cells))
+		rows = append(rows, cells)
+	}
+	if columns == 0 {
+		return ""
+	}
+	if !header {
+		rows = append([][]string{make([]string, columns)}, rows...)
+	}
+	separator := make([]string, columns)
+	for i := range separator {
+		separator[i] = "---"
+	}
+	lines := []string{tableLine(rows[0], columns), tableLine(separator, columns)}
+	for _, row := range rows[1:] {
+		lines = append(lines, tableLine(row, columns))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// cell is a table cell's blocks on one line, split by <br>, with | escaped.
+func (w *markdownWriter) cell(node adfNode) string {
+	w.inCell = true
+	defer func() { w.inCell = false }()
+	text := strings.Join(w.blocks(node.Content), "<br>")
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\n", "<br>"), "|", `\|`)
+}
+
+func tableLine(cells []string, columns int) string {
+	padded := make([]string, columns)
+	copy(padded, cells)
+	return "| " + strings.Join(padded, " | ") + " |"
+}
+
+func (w *markdownWriter) inline(nodes []adfNode) string {
+	var line strings.Builder
+	for _, node := range nodes {
+		switch node.Type {
+		case "text":
+			line.WriteString(markedText(node))
+		case "hardBreak":
+			if w.inCell {
+				line.WriteString("<br>")
+			} else {
+				line.WriteString("\\\n")
+			}
+		case "mention", "emoji", "inlineCard", "date", "status":
+			line.WriteString(attrText(node))
+		default:
+			line.WriteString(w.unknown(node.Type))
+			if text := attrText(node); text != "" {
+				line.WriteString(text)
+			} else {
+				line.WriteString(w.inline(node.Content))
+			}
+		}
+	}
+	return line.String()
+}
+
+// attrText is the text, name or address in an inline node's attributes.
+func attrText(node adfNode) string {
 	for _, attr := range []string{"text", "shortName", "url", "timestamp"} {
 		if value, ok := node.Attrs[attr].(string); ok && value != "" {
 			return value
 		}
 	}
 	return ""
+}
+
+// markedText is a text node's text with its code, strong, em, strike and link marks as Markdown. Other marks, such as
+// underline or a colour, keep the plain text.
+func markedText(node adfNode) string {
+	text := node.Text
+	var href string
+	has := map[string]bool{}
+	for _, mark := range node.Marks {
+		has[mark.Type] = true
+		if mark.Type == "link" {
+			href, _ = mark.Attrs["href"].(string)
+		}
+	}
+	if has["code"] {
+		text = codeSpan(text)
+	} else {
+		for _, m := range []struct{ mark, wrap string }{{"strike", "~~"}, {"em", "*"}, {"strong", "**"}} {
+			if has[m.mark] {
+				text = wrap(text, m.wrap)
+			}
+		}
+	}
+	if href != "" {
+		return "[" + text + "](" + href + ")"
+	}
+	return text
+}
+
+// wrap is text between with, the spaces around it left outside, since Markdown does not close **bold ** at a space.
+func wrap(text, with string) string {
+	inner := strings.TrimSpace(text)
+	if inner == "" {
+		return text
+	}
+	start := strings.Index(text, inner)
+	return text[:start] + with + inner + with + text[start+len(inner):]
+}
+
+func codeSpan(text string) string {
+	ticks := strings.Repeat("`", longestRun(text, '`')+1)
+	if strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
+		return ticks + " " + text + " " + ticks
+	}
+	return ticks + text + ticks
+}
+
+func longestRun(s string, c byte) int {
+	longest, run := 0, 0
+	for i := range len(s) {
+		if s[i] == c {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	return longest
+}
+
+// prefixLines is s with prefix before each line, or blank before an empty one.
+func prefixLines(s, prefix, blank string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if line == "" {
+			lines[i] = blank
+		} else {
+			lines[i] = prefix + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func intAttr(node adfNode, name string, fallback int) int {
+	if value, ok := node.Attrs[name].(float64); ok {
+		return int(value)
+	}
+	return fallback
 }
