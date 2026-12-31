@@ -29,10 +29,10 @@ func planDefinition(tools ...string) *definition.Holder {
 	}}})
 }
 
-// ticketlessItem is a work item without a ticket, as a hand start makes, already on repo.
-func ticketlessItem(repo string) factory.WorkItem {
+// ticketlessItem is a work item without a ticket, as a hand start makes, already on acme/widgets.
+func ticketlessItem() factory.WorkItem {
 	item := noRepoItem()
-	item.Repo = repo
+	item.Repo = "acme/widgets"
 	return item
 }
 
@@ -106,7 +106,7 @@ func TestSetRepo_RefusesToChangeTheRepoOnceTheBranchIsMade(t *testing.T) {
 	t.Parallel()
 
 	// Given a run of G-1, without a ticket, on acme/widgets whose branch is made, at a station listing set_repo
-	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
+	f, runID := setRepoFixture(t, ticketlessItem())
 	if err := f.store.MarkBranchMade(t.Context(), runID); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestSetRepo_RefusesToChangeTheRepoOnceASpawnedAgentEndedWithABranch(t *test
 	t.Parallel()
 
 	// Given a run of G-1, without a ticket, on acme/widgets, whose spawned agent at implement ended with its own branch
-	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
+	f, runID := setRepoFixture(t, ticketlessItem())
 	spawnID, _, err := f.store.SpawnRun(t.Context(), runID, "implement", "Label it", "Label the button.", 0, now)
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestSetRepo_RefusesToChangeTheRepoWhileASpawnedAgentIsQueued(t *testing.T) 
 	t.Parallel()
 
 	// Given a run of G-1, without a ticket, on acme/widgets, with a spawned agent queued at implement
-	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
+	f, runID := setRepoFixture(t, ticketlessItem())
 	if _, _, err := f.store.SpawnRun(t.Context(), runID, "implement", "Label it", "Label the button.", 0, now); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestSetRepo_RefusesToChangeTheRepoOfAScheduledWorkItemBeforeItsBranchIsMade
 	t.Parallel()
 
 	// Given a run of G-1, made by plan's schedule on acme/widgets, with no branch made yet, at a station listing set_repo
-	item := ticketlessItem("acme/widgets")
+	item := ticketlessItem()
 	item.ScheduledBy = "plan"
 	f, runID := setRepoFixture(t, item)
 
@@ -253,7 +253,7 @@ func TestSetRepo_RefusesToChangeTheRepoOnceAPullRequestIsStored(t *testing.T) {
 	t.Parallel()
 
 	// Given a run of G-1, without a ticket, on acme/widgets with PR #12 stored, at a station listing set_repo
-	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
+	f, runID := setRepoFixture(t, ticketlessItem())
 	if err := f.store.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatal(err)
 	}
