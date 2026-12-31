@@ -92,12 +92,15 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
     await context.close();
     throw error;
   }
+  const gotoAddress = async (href) => {
+    await page.goto("about:blank");
+    await page.goto(href);
+    await waitForRoot();
+  };
   const gotoHash = async (hash) => {
     const address = new URL(page.url());
     address.hash = hash;
-    await page.goto("about:blank");
-    await page.goto(address.href);
-    await waitForRoot();
+    await gotoAddress(address.href);
   };
   // The address is read on each poll, as the App can move it again while its new page mounts.
   const waitForShown = async () => {
@@ -110,7 +113,7 @@ export async function openStatePage(browser, url, { theme, scene, world, start =
       throw new Error(`the fixture page never showed ${hash === "" ? "its address" : hash}: ${String(error?.message ?? error).split("\n")[0]}`, { cause: error });
     }
   };
-  return { context, page, gotoHash, waitForShown };
+  return { context, page, gotoAddress, gotoHash, waitForShown };
 }
 
 // The target a click, hover, type, wait or gone step acts on; a goto step has none.
