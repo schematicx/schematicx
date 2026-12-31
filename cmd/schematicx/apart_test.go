@@ -17,7 +17,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -181,15 +183,29 @@ func filesHolding(t *testing.T, dir string, markers ...string) []string {
 var aboutAKey = regexp.MustCompile(`GITHUB_TOKEN|GH_TOKEN|ALTAIR_TOKEN|(?i)gh auth|` +
 	`(?i)\b(missing|no|unset|empty|without)\b[^\n]{0,40}\btoken`)
 
+// environOf is the environment of c's running process, and false where the system shows no process's environment.
+func environOf(t *testing.T, c *childProcess) (string, bool) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return "", false
+	}
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(c.cmd.Process.Pid), "environ"))
+	if err != nil {
+		t.Fatalf("read the environment of process %d: %v", c.cmd.Process.Pid, err)
+	}
+	return string(data), true
+}
+
 func TestApartPrograms_TheEngineAndTheRunnerReachNoGitHubKeyAndOnlyTheirAllowedAddresses(t *testing.T) {
 	// Given the engine alone and a runner, each in a process of its own that the kernel refuses a connection to the
 	// gateway and to the engine, respectively, also from the programs it starts, without GITHUB_TOKEN, GH_TOKEN or the identity
 	// altair's token and with a gh on PATH that records its calls, a gateway beside them holding GITHUB_TOKEN and
 	// ALTAIR_TOKEN with marker values in front of a fake GitHub that admits issue 7 as M-1 and merges PR #5, and knows
-	// altair's token as altair-bot, on a home
+	// altair's token as altair-bot, and holding the Jira access in JIRA_AUTHORIZATION with a marker value, on a home
 	// whose minimal factory builds M-1 and opens its PR at build and merges it at merge, and a claude that commits and
-	// calls open_pr at build and merge_pr at merge
+	// calls open_pr at build and merge_pr at merge, recording its environment
 	const mainMarker, identityMarker = "ghp_main-marker-5f1c", "ghp_altair-marker-9d2e"
+	const jiraMarker = "amlyYS1hY2Nlc3MtbWFya2VyLTRiN2E="
 	clone := gitClone(t)
 	home := t.TempDir()
 	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
@@ -217,7 +233,9 @@ func TestApartPrograms_TheEngineAndTheRunnerReachNoGitHubKeyAndOnlyTheirAllowedA
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeClaudeOnPath(t, fakeclaude.Header(t)+`case "$prompt" in
+	records := t.TempDir()
+	agentEnv := filepath.Join(records, "agent-env")
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+"env >> '"+agentEnv+"'\n"+`case "$prompt" in
 *"Build the widget and open its pull request."*)
   echo widget > widget.txt && git add widget.txt &&
     git -c user.name=test -c user.email=test commit --quiet -m "Add a widget" || exit 7
@@ -225,20 +243,25 @@ func TestApartPrograms_TheEngineAndTheRunnerReachNoGitHubKeyAndOnlyTheirAllowedA
 *) tool merge_pr '{}' ;;
 esac
 finish_ok; cat '`+stream+"'")
-	records := t.TempDir()
 	ghCalls := filepath.Join(records, "gh-calls")
 	bin := t.TempDir()
 	writeFile(t, bin, "gh", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '"+ghCalls+"'\nexit 1\n")
 	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	jiraServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"accountId":"acc-factory","issues":[]}`)
+	}))
+	t.Cleanup(jiraServer.Close)
 	engine := childEngine{Home: home, Listen: freeAddress(t), Log: true}
 	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen,
-		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"), gitHubServer.URL,
+		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"+
+			"jira: { site: '"+jiraServer.URL+"', token_env: "+config.DefaultJiraTokenEnv+" }\n"), gitHubServer.URL,
 		map[string]string{"acme/widgets": fakeGitHub.origin})
 	t.Setenv("GITHUB_TOKEN", mainMarker)
 	t.Setenv("ALTAIR_TOKEN", identityMarker)
-	keys := []string{"GITHUB_TOKEN", "GH_TOKEN", "ALTAIR_TOKEN"}
+	t.Setenv(config.DefaultJiraTokenEnv, jiraMarker)
+	keys := []string{"GITHUB_TOKEN", "GH_TOKEN", "ALTAIR_TOKEN", config.DefaultJiraTokenEnv}
 	engineValue, err := json.Marshal(engine)
 	if err != nil {
 		t.Fatal(err)
@@ -262,16 +285,24 @@ finish_ok; cat '`+stream+"'")
 	runnerWall := walled(t, engine.Listen, runnerProbe)
 	runnerProcess := startChild(t, apartEnv(bin, keys, append(runnerWall, childRunnerEnv+"="+string(runnerValue))...))
 
-	// When the engine runs M-1 until it ends, and the runner and the engine stop
+	// When the engine runs M-1 until it ends, the engine's and the runner's environments are read, and the runner and
+	// the engine stop
 	cookie := signInCookie(t, base, token)
 	detail := waitDetail(t, base, cookie, "an end", func(d detailWire) bool {
 		return d.Status == "done" || d.Status == "failed"
 	})
+	environs := map[string]string{}
+	for name, c := range map[string]*childProcess{"engine": engineProcess, "runner": runnerProcess} {
+		if environ, ok := environOf(t, c); ok {
+			environs["the "+name+"'s environment"] = environ
+		}
+	}
 	runnerProcess.stop(t, "runner")
 	engineProcess.stop(t, "engine")
 
 	// Then M-1 ended done with PR #5 merged once, both walls stood, the runner dialled only the gateway, neither
-	// holds or prints a marker or says anything about a key, and gh never ran
+	// holds or prints a marker or says anything about a key, neither they nor the agent's programs have the Jira
+	// marker in their environment, and gh never ran
 	if detail.Status != "done" {
 		t.Errorf("M-1 = %+v, want done; runner stderr %q", detail, runnerProcess.stderr.String())
 	}
@@ -285,7 +316,7 @@ finish_ok; cat '`+stream+"'")
 		t.Errorf("the runner dialled %v, want only the gateway's %s", runnerDials, gatewayURL.Host)
 	}
 	for name, dir := range map[string]string{"the engine's home": home, "the runner's folder": runnerDir} {
-		if found := filesHolding(t, dir, mainMarker, identityMarker); len(found) != 0 {
+		if found := filesHolding(t, dir, mainMarker, identityMarker, jiraMarker); len(found) != 0 {
 			t.Errorf("%s holds a GitHub token in %v", name, found)
 		}
 	}
@@ -296,8 +327,17 @@ finish_ok; cat '`+stream+"'")
 		if strings.Contains(out, mainMarker) || strings.Contains(out, identityMarker) {
 			t.Errorf("the %s holds a GitHub token: %q", name, out)
 		}
+		if strings.Contains(out, jiraMarker) {
+			t.Errorf("the %s holds the Jira access: %q", name, out)
+		}
 		if found := aboutAKey.FindAllString(out, -1); len(found) != 0 {
 			t.Errorf("the %s speaks of a GitHub key: %q", name, found)
+		}
+	}
+	environs["the agent's environment"] = readBytes(t, agentEnv)
+	for name, environ := range environs {
+		if strings.Contains(environ, jiraMarker) {
+			t.Errorf("%s holds the Jira access", name)
 		}
 	}
 	if calls, err := os.ReadFile(ghCalls); !errors.Is(err, fs.ErrNotExist) {
