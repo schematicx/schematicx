@@ -2,6 +2,7 @@ package jira_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/jira"
@@ -145,5 +146,35 @@ func TestMarkdown_KeepsTheTextOfAnUnknownNodeAndNamesItOnce(t *testing.T) {
 		"x <!-- Jira node sparkle, kept as its text -->shiny"
 	if got != want {
 		t.Errorf("Markdown =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestMarkdown_KeepsTheTextInAnUnknownNodesAttributes(t *testing.T) {
+	// Given an expand with a title and a card holding only an address, types the converter does not know
+	doc := `{"type":"doc","version":1,"content":[
+		{"type":"expand","attrs":{"title":"Steps"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Do it"}]}]},
+		{"type":"blockCard","attrs":{"url":"https://example.com/spec"}}]}`
+
+	// When converting it to Markdown
+	got := jira.Markdown(json.RawMessage(doc))
+
+	// Then the title, the text and the address are kept
+	want := "<!-- Jira node expand, kept as its text -->\nSteps\n\nDo it\n\n" +
+		"<!-- Jira node blockCard, kept as its text -->\nhttps://example.com/spec"
+	if got != want {
+		t.Errorf("Markdown =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestMarkdown_KeepsADocumentItCannotReadAsItCame(t *testing.T) {
+	// Given a document whose content is not a list
+	doc := `{"type":"doc","content":"odd text"}`
+
+	// When converting it to Markdown
+	got := jira.Markdown(json.RawMessage(doc))
+
+	// Then the document is there as it came
+	if !strings.Contains(got, doc) {
+		t.Errorf("Markdown = %q, want it to hold %s", got, doc)
 	}
 }

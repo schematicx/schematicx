@@ -327,6 +327,9 @@ func parse(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if err := checkJiraAccessIsItsOwn(c); err != nil {
+		return Config{}, err
+	}
 	c.IdentityOrder, c.OutsideReviewerOrder, err = namedOrder(data)
 	if err != nil {
 		return Config{}, err
@@ -381,6 +384,20 @@ func jiraSettings(f *fileJira, repos []Repo) (*Jira, error) {
 		return nil, err
 	}
 	return j, nil
+}
+
+// checkJiraAccessIsItsOwn refuses an MCP server naming the variable of the Jira access, which only the gateway reads.
+func checkJiraAccessIsItsOwn(c Config) error {
+	if c.Jira == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.MCPServers)) {
+		if slices.Contains(c.MCPServers[name].AccessEnv(), c.Jira.TokenEnv) {
+			return fmt.Errorf("mcp server %s names %s, which holds the Jira access that only the gateway reads; "+
+				"leave it out", name, c.Jira.TokenEnv)
+		}
+	}
+	return nil
 }
 
 // CheckJiraSite wants raw to be a Jira site's https address with a host and no path, query or fragment; http is taken

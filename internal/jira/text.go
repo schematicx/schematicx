@@ -29,7 +29,7 @@ var inlineTypes = map[string]bool{
 
 // Markdown is description, a document in Jira's format (ADF), as Markdown: headings, lists, links, code, quotes,
 // rules and tables come through as Markdown, and blocks are split by a blank line. A node of a type it does not know
-// keeps the text of its children, and the first of each such type is named in an HTML comment before it, so no node
+// keeps its own text and that of its children, and the first of each such type is named in an HTML comment before it, so no node
 // is dropped silently. "" for no document.
 func Markdown(description json.RawMessage) string {
 	if len(description) == 0 || string(description) == "null" {
@@ -41,7 +41,7 @@ func Markdown(description json.RawMessage) string {
 		if json.Unmarshal(description, &plain) == nil {
 			return plain
 		}
-		return ""
+		return "<!-- Jira text in a form that could not be read -->\n" + codeFence("json", string(description))
 	}
 	w := markdownWriter{named: map[string]bool{}}
 	return strings.Join(w.blocks(doc.Content), "\n\n")
@@ -94,8 +94,13 @@ func (w *markdownWriter) block(node adfNode) string {
 	case "table":
 		return w.table(node)
 	}
-	text := strings.Join(w.blocks(node.Content), "\n\n")
-	if mark := w.unknown(node.Type); mark != "" {
+	mark := w.unknown(node.Type)
+	parts := w.blocks(node.Content)
+	if own := attrText(node); own != "" {
+		parts = append([]string{own}, parts...)
+	}
+	text := strings.Join(parts, "\n\n")
+	if mark != "" {
 		return strings.TrimSuffix(mark+"\n"+text, "\n")
 	}
 	return text
@@ -149,9 +154,12 @@ func codeBlock(node adfNode) string {
 	for _, child := range node.Content {
 		code.WriteString(child.Text)
 	}
-	text := strings.TrimSuffix(code.String(), "\n")
-	fence := strings.Repeat("`", max(3, longestRun(text, '`')+1))
 	language, _ := node.Attrs["language"].(string)
+	return codeFence(language, strings.TrimSuffix(code.String(), "\n"))
+}
+
+func codeFence(language, text string) string {
+	fence := strings.Repeat("`", max(3, longestRun(text, '`')+1))
 	return fence + language + "\n" + text + "\n" + fence
 }
 
@@ -217,19 +225,16 @@ func (w *markdownWriter) inline(nodes []adfNode) string {
 			line.WriteString(attrText(node))
 		default:
 			line.WriteString(w.unknown(node.Type))
-			if text := attrText(node); text != "" {
-				line.WriteString(text)
-			} else {
-				line.WriteString(w.inline(node.Content))
-			}
+			line.WriteString(attrText(node))
+			line.WriteString(w.inline(node.Content))
 		}
 	}
 	return line.String()
 }
 
-// attrText is the text, name or address in an inline node's attributes.
+// attrText is the text, name, title or address in a node's attributes.
 func attrText(node adfNode) string {
-	for _, attr := range []string{"text", "shortName", "url", "timestamp"} {
+	for _, attr := range []string{"text", "shortName", "title", "alt", "url", "timestamp"} {
 		if value, ok := node.Attrs[attr].(string); ok && value != "" {
 			return value
 		}

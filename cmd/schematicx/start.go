@@ -420,7 +420,7 @@ func identityNames(cfg config.Config) []string {
 // toolServers connects the engine's runs to MCP servers with mcpclient, on the gateway's side of the engine.
 type toolServers struct {
 	log *slog.Logger
-	// hidden are the variables holding GitHub tokens, which Connect refuses a server naming.
+	// hidden are the variables only the gateway reads, which Connect refuses a server naming.
 	hidden []string
 	// access holds the access of the servers signed in to with `schematicx mcp connect`.
 	access mcpauth.Store
@@ -878,7 +878,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: settings.Identities, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 		MCPServers: servers.Servers, ToolServers: toolServers{
-			log: logger, hidden: gateway.TokenEnvs(cfg.Identities), access: mcpauth.NewStore(home),
+			log: logger, hidden: gatewayEnvs(cfg), access: mcpauth.NewStore(home),
 			allows: throughGateway.AllowsTool,
 		},
 	}

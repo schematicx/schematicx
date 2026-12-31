@@ -967,3 +967,25 @@ func TestLoad_ReadsBackAJiraBlockWriteWrote(t *testing.T) {
 		t.Errorf("jira (-want +got):\n%s", diff)
 	}
 }
+
+func TestLoad_RefusesAnMCPServerNamingTheJiraAccess(t *testing.T) {
+	// Given a config whose jira block reads its access from ACME_JIRA, which an MCP server sends as its token
+	content := jiraRepos + `jira:
+  site: https://acme.atlassian.net
+  token_env: ACME_JIRA
+  projects:
+    - { key: ABC, repo: acme/widgets }
+mcp_servers:
+  docs:
+    url: https://mcp.example.com
+    token_env: ACME_JIRA
+`
+
+	// When loading it
+	_, err := loadConfig(t, content)
+
+	// Then it is refused, naming the server and the variable
+	if err == nil || !strings.Contains(err.Error(), "docs names ACME_JIRA") {
+		t.Errorf("err = %v, want a refusal naming docs and ACME_JIRA", err)
+	}
+}
