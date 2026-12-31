@@ -1,15 +1,20 @@
 package gateway_test
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
@@ -153,6 +158,117 @@ func TestPassThrough_AnswersThatNothingWasTakenWhileTheEngineCannotBeReached(t *
 	// Then it answers 503 saying the call was not taken, so it is safe to send again
 	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get(factory.NotTakenHeader) == "" {
 		t.Errorf("POST /mcp/run = %d with %s %q, want 503 with it set", resp.StatusCode, factory.NotTakenHeader,
+			resp.Header.Get(factory.NotTakenHeader))
+	}
+}
+
+// throughTo serves PassThrough of /runner/v1/ and /mcp/ to the stand-in engine handler.
+func throughTo(t *testing.T, engine http.Handler) *httptest.Server {
+	t.Helper()
+	engineServer := httptest.NewServer(engine)
+	t.Cleanup(engineServer.Close)
+	engineURL, err := url.Parse(engineServer.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	through := httptest.NewServer(gateway.PassThrough(engineURL, []string{"/runner/v1/", "/mcp/"},
+		engineServer.Client().Transport, slog.New(slog.DiscardHandler)))
+	t.Cleanup(through.Close)
+	return through
+}
+
+func TestPassThrough_PassesAnEightMebibyteAnswerOnWhole(t *testing.T) {
+	// Given an engine answering 8 MiB of varied bytes
+	answer := make([]byte, 8<<20)
+	for i := range answer {
+		answer[i] = byte(i * 7 % 251)
+	}
+	through := throughTo(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(answer) }))
+
+	// When a runner's call is passed through
+	status, got := sendThrough(t, through.URL, http.MethodPost, "/runner/v1/take", "Bearer runner", "{}")
+
+	// Then the whole answer arrives unchanged
+	if status != http.StatusOK || !bytes.Equal([]byte(got), answer) {
+		t.Errorf("answer = %d with %d bytes, want 200 with the %d bytes the engine wrote", status, len(got), len(answer))
+	}
+}
+
+func TestPassThrough_PassesAHeldAnswersFirstChunkOnBeforeItsLast(t *testing.T) {
+	// Given an engine that writes a first chunk of an answer of known length and holds the last until told
+	release := make(chan struct{})
+	through := throughTo(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// With a known length the proxy would otherwise buffer the answer, as it streams only answers of unknown length.
+		w.Header().Set("Content-Length", strconv.Itoa(len("first\nlast\n")))
+		_, _ = io.WriteString(w, "first\n")
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = io.WriteString(w, "last\n")
+	}))
+	// A deadline turns an answer collected whole, which never comes while the engine holds, into a failure.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, through.URL+"/mcp/run-token", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When an agent's call is passed through and the first line of its answer read
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	reader := bufio.NewReader(resp.Body)
+	first, err := reader.ReadString('\n')
+
+	// Then the first chunk arrived while the engine still held the last, which follows once it is released
+	if err != nil || first != "first\n" {
+		t.Fatalf("first chunk = %q, %v; want %q", first, err, "first\n")
+	}
+	close(release)
+	rest, _ := io.ReadAll(reader)
+	if string(rest) != "last\n" {
+		t.Errorf("rest = %q, want %q", rest, "last\n")
+	}
+}
+
+func TestPassThrough_AnswersBadGatewayWithoutNotTakenWhenTheEngineDropsTheConnectionAfterTheRequest(t *testing.T) {
+	// Given an engine that reads a whole request and then drops its connection without answering
+	reached := make(chan string, 1)
+	through := throughTo(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		reached <- string(body)
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.Close()
+	}))
+
+	// When an agent's MCP call is passed through
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, through.URL+"/mcp/run-token",
+		strings.NewReader(`{"id":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	// Then the call reached the engine, and the answer is 502 without saying it was not taken
+	if got := <-reached; got != `{"id":1}` {
+		t.Errorf("the engine got %q, want the call", got)
+	}
+	if resp.StatusCode != http.StatusBadGateway || resp.Header.Get(factory.NotTakenHeader) != "" {
+		t.Errorf("POST /mcp/run-token = %d with %s %q, want 502 without it", resp.StatusCode, factory.NotTakenHeader,
 			resp.Header.Get(factory.NotTakenHeader))
 	}
 }
