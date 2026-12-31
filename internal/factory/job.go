@@ -40,11 +40,13 @@ type Job struct {
 }
 
 // JobReceipt is what storing a job's report did. Stored tells the report was stored, with Seqs the work item's seq
-// after each of its entries. When it was not, Expected is the number the job waits for, or 0 when the report was
+// after each of its entries and Entries what each became: the entry with its seq, or for an answer the tools entry
+// it answered, with that entry's own seq. An answer whose call was not found has seq 0 and a zero entry. When it was not, Expected is the number the job waits for, or 0 when the report was
 // stored before and is confirmed.
 type JobReceipt struct {
 	Stored   bool
 	Seqs     []int64
+	Entries  []Entry
 	Expected int64
 }
 

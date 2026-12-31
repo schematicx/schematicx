@@ -657,9 +657,9 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 }
 
 const latestToolsEntriesHolding = `-- name: LatestToolsEntriesHolding :many
-SELECT id, data FROM run_entries
+SELECT id, seq, data, created_at FROM run_entries
 WHERE run_id = ?1 AND kind = 'tools' AND instr(data, ?2) > 0
-ORDER BY id DESC LIMIT 5
+ORDER BY seq DESC LIMIT 5
 `
 
 type LatestToolsEntriesHoldingParams struct {
@@ -668,8 +668,10 @@ type LatestToolsEntriesHoldingParams struct {
 }
 
 type LatestToolsEntriesHoldingRow struct {
-	ID   int64
-	Data string
+	ID        int64
+	Seq       int64
+	Data      string
+	CreatedAt string
 }
 
 func (q *Queries) LatestToolsEntriesHolding(ctx context.Context, arg LatestToolsEntriesHoldingParams) ([]LatestToolsEntriesHoldingRow, error) {
@@ -681,7 +683,12 @@ func (q *Queries) LatestToolsEntriesHolding(ctx context.Context, arg LatestTools
 	var items []LatestToolsEntriesHoldingRow
 	for rows.Next() {
 		var i LatestToolsEntriesHoldingRow
-		if err := rows.Scan(&i.ID, &i.Data); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Seq,
+			&i.Data,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

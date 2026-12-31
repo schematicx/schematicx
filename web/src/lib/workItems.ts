@@ -214,14 +214,23 @@ export function toWorkItemDetail(wire: WorkItemDetailResponse, timeZone?: string
   return detail;
 }
 
+/** The chat with `entry` added, or put in the place of the tools entry of the same seq, whose calls it answers. */
+function withEntry(chat: ChatEntry[], issue: number, entry: RunEntryWire, timeZone?: string): ChatEntry[] {
+  const added = [toChatEntry(issue, entry, timeZone)].flat();
+  const seq = entry.kind === "tools" ? entry.seq : undefined;
+  const at = seq === undefined ? -1 : chat.findIndex((shown) => shown.kind === "tools" && shown.seq === seq);
+  return at < 0 ? [...chat, ...added] : chat.toSpliced(at, 1, ...added);
+}
+
 /**
- * A work item after one event of its live stream: a new entry goes before Thinking, and Thinking shows only while
- * the item is running, not while it waits for the person's reply.
+ * A work item after one event of its live stream: a new entry goes before Thinking, an answered tools entry takes the
+ * place of the one it answers, and Thinking shows only while the item is running, not while it waits for the person's
+ * reply.
  */
 export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
   if (event.type !== "moved" && event.agent) return applySpawnEvent(item, event, event.agent);
-  const said: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
-  if (event.type === "entry") said.push(...[toChatEntry(item.issue, event.entry, timeZone)].flat());
+  const shown: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
+  const said = event.type === "entry" ? withEntry(shown, item.issue, event.entry, timeZone) : shown;
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   const next: WorkItemDetail = { ...item, status, chat };

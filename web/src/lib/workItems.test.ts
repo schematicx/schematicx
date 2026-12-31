@@ -753,3 +753,18 @@ test("Given events from two streams before any answer When the answer covers som
   // Then
   expect([next.seq, next.pending, said(next)]).toEqual([4, [], ["one", "two", "three"]]);
 });
+
+test("Given a live chat showing a running command When its tools entry comes again failed Then the chat shows it failed in its place", () => {
+  // Given
+  const running = { name: "Bash", arg: "go test ./...", detail: "", state: "running" } as const;
+  const live = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, { type: "answer", item: toWorkItemDetail(DETAIL, "UTC"), seq: 1 });
+  const started = reduceLiveWorkItem(live, { type: "event", event: { type: "entry", seq: 2, entry: { kind: "tools", seq: 2, tools: [running] } } });
+
+  // When
+  const failed = { ...running, detail: "FAIL internal/a", state: "failed" } as const;
+  const after = reduceLiveWorkItem(started, { type: "event", event: { type: "entry", seq: 3, entry: { kind: "tools", seq: 2, tools: [failed] } } });
+
+  // Then
+  const tools = after.item?.chat.filter((entry) => entry.kind === "tools").map((entry) => entry.tools);
+  expect(tools).toEqual([[failed]]);
+});

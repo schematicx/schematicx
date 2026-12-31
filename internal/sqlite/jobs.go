@@ -160,12 +160,15 @@ func storeJobReport(ctx context.Context, q *Queries, jobID int64, holder string,
 		}
 	}
 	seqs := make([]int64, 0, len(entries))
+	stored := make([]factory.Entry, 0, len(entries))
 	for _, e := range entries {
 		if e.Kind == factory.KindAnswer {
-			if err := answerCall(ctx, q, j.RunID, e); err != nil {
+			answered, seq, err := answerCall(ctx, q, j.RunID, e)
+			if err != nil {
 				return factory.JobReceipt{}, fmt.Errorf("answer a call: %w", err)
 			}
-			seqs = append(seqs, 0)
+			seqs = append(seqs, seq)
+			stored = append(stored, answered)
 			continue
 		}
 		seq, err := addEntry(ctx, q, j.RunID, e)
@@ -173,6 +176,8 @@ func storeJobReport(ctx context.Context, q *Queries, jobID int64, holder string,
 			return factory.JobReceipt{}, fmt.Errorf("add %s entry: %w", e.Kind, err)
 		}
 		seqs = append(seqs, seq)
+		e.Seq = seq
+		stored = append(stored, e)
 	}
 	if _, err := q.AdvanceJobReport(ctx, AdvanceJobReportParams{Number: number, ID: jobID}); err != nil {
 		return factory.JobReceipt{}, fmt.Errorf("advance last report: %w", err)
@@ -182,7 +187,7 @@ func storeJobReport(ctx context.Context, q *Queries, jobID int64, holder string,
 			return factory.JobReceipt{}, fmt.Errorf("end: %w", err)
 		}
 	}
-	return factory.JobReceipt{Stored: true, Seqs: seqs}, nil
+	return factory.JobReceipt{Stored: true, Seqs: seqs, Entries: stored}, nil
 }
 
 func jobOf(j Job) factory.Job {
@@ -274,23 +279,26 @@ func formatLease(t time.Time) string {
 // answerCall sets the answer e of the call it names in the latest of run runID's tools entries holding it. The
 // program's stream gives the call before its answer, so an answer without its call is a stream the parser read wrong
 // and is left out.
-func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) error {
+// answerCall sets the answer e on its call in the latest tools entry of run runID holding it and bumps the work item's
+// seq. It returns that tools entry, with its own seq, and the new seq; an answer whose call is not found changes
+// nothing and gives a zero entry and seq 0.
+func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) (factory.Entry, int64, error) {
 	var a factory.AnswerData
 	if err := json.Unmarshal(e.Data, &a); err != nil {
-		return err
+		return factory.Entry{}, 0, err
 	}
 	id, err := json.Marshal(a.ID)
 	if err != nil {
-		return err
+		return factory.Entry{}, 0, err
 	}
 	rows, err := q.LatestToolsEntriesHolding(ctx, LatestToolsEntriesHoldingParams{RunID: runID, Needle: `"id":` + string(id)})
 	if err != nil {
-		return err
+		return factory.Entry{}, 0, err
 	}
 	for _, row := range rows {
 		var d factory.ToolsData
 		if err := json.Unmarshal([]byte(row.Data), &d); err != nil {
-			return fmt.Errorf("entry %d: %w", row.ID, err)
+			return factory.Entry{}, 0, fmt.Errorf("entry %d: %w", row.ID, err)
 		}
 		i := slices.IndexFunc(d.Tools, func(c factory.ToolCall) bool { return c.ID == a.ID })
 		if i < 0 {
@@ -299,9 +307,23 @@ func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) e
 		d.Tools[i].Answer(a)
 		data, err := json.Marshal(d)
 		if err != nil {
-			return err
+			return factory.Entry{}, 0, err
 		}
-		return q.SetRunEntryData(ctx, SetRunEntryDataParams{Data: string(data), ID: row.ID})
+		at, err := time.Parse(time.RFC3339, row.CreatedAt)
+		if err != nil {
+			return factory.Entry{}, 0, fmt.Errorf("entry %d created_at %q: %w", row.ID, row.CreatedAt, err)
+		}
+		if err := q.SetRunEntryData(ctx, SetRunEntryDataParams{Data: string(data), ID: row.ID}); err != nil {
+			return factory.Entry{}, 0, err
+		}
+		seq, err := q.BumpWorkItemSeqForRun(ctx, runID)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrNotFound
+		}
+		if err != nil {
+			return factory.Entry{}, 0, fmt.Errorf("bump seq: %w", err)
+		}
+		return factory.Entry{Seq: row.Seq, Kind: factory.KindTools, Data: data, At: at}, seq, nil
 	}
-	return nil
+	return factory.Entry{}, 0, nil
 }

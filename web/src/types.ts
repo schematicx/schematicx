@@ -120,7 +120,8 @@ export type RunEntryWire =
    */
   | { kind: "handoff"; from: string; at: string; text: string; outcome?: string; earlier: string[] }
   | { kind: "message"; text: string }
-  | { kind: "tools"; tools: ToolCallWire[] }
+  /** `seq` names the entry: once one of its calls is answered, the stream sends it again with the same seq. */
+  | { kind: "tools"; tools: ToolCallWire[]; seq?: number }
   /** A codex agent's progress sentence from its report call. */
   | { kind: "report"; text: string }
   /** What the agent asked the person, and when; its run waits for the reply. */

@@ -201,7 +201,7 @@ func (s *Store) EarlierAgents(ctx context.Context, letter string, number int) ([
 }
 
 // AddRunEntry appends e to run runID and bumps its work item's seq, in one transaction, and returns the new seq. An
-// answer is set on its call instead, and gives seq 0.
+// answer is set on its call instead; one whose call is not found changes nothing and gives seq 0.
 func (s *Store) AddRunEntry(ctx context.Context, runID int64, e factory.Entry) (int64, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -209,7 +209,7 @@ func (s *Store) AddRunEntry(ctx context.Context, runID int64, e factory.Entry) (
 	}
 	var seq int64
 	if e.Kind == factory.KindAnswer {
-		err = answerCall(ctx, New(tx), runID, e)
+		_, seq, err = answerCall(ctx, New(tx), runID, e)
 	} else {
 		seq, err = addEntry(ctx, New(tx), runID, e)
 	}

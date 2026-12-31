@@ -656,7 +656,8 @@ stream never completed a turn stores no usage.
 
 claude's `tool_use` blocks, too, are tools entries at once, state `ok` and `waiting` set, those of one stream line
 together; the `tool_result` that names one by its `tool_use_id` is its answer, as codex's `item.completed` is. The page
-is sent a call that is `waiting` with the state `running`, and its end state once its answer came.
+is sent a call that is `waiting` with the state `running`, and its end state once its answer came: an answer bumps
+the work item's seq, and the event stream sends the answered tools entry again under that seq, with its own.
 
 For both programs a call's input and its answer are each kept to 64 KiB: a longer one keeps its first and its last
 32 KiB, cut on whole characters, with a line `[… N characters left out …]` between them, and `input_cut` or

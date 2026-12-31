@@ -46,7 +46,8 @@ export type ChatEntry =
   | { kind: 'message'; text: string }
   /** What the person replied to the agent. */
   | { kind: 'reply'; text: string }
-  | { kind: 'tools'; tools: ToolCall[] }
+  /** `seq` names the run's entry, which comes again with the same seq once one of its calls is answered. */
+  | { kind: 'tools'; tools: ToolCall[]; seq?: number }
   /** A codex agent's progress sentence from its report call. */
   | { kind: 'report'; text: string }
   | { kind: 'thinking' }

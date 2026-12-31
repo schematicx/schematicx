@@ -791,6 +791,12 @@ func entryWire(e factory.Entry) (json.RawMessage, error) {
 			return nil, fmt.Errorf("entry %d tools: %w", e.Seq, err)
 		}
 		fields["tools"] = tools
+		// The seq names the entry, so a page can put the entry in its place again once a call of it is answered.
+		seq, err := json.Marshal(e.Seq)
+		if err != nil {
+			return nil, fmt.Errorf("entry %d seq: %w", e.Seq, err)
+		}
+		fields["seq"] = seq
 	}
 	kind, err := json.Marshal(e.Kind)
 	if err != nil {

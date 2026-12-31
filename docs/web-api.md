@@ -353,6 +353,10 @@ after its entries too. When the wait ends it sends the `event` entry, then the `
 stays open. A hold until a sign-in sends the `sign_in_needed` entry, then `status: queued`, the run's stored status;
 its end sends the `signed_in` entry, then `status: queued` again, and the run's `running` once it starts. Only `done` and `failed` end the stream.
 
+A `tools` entry carries its own `seq`. A call is sent `running` while it waits for its answer; once the answer comes,
+the stream sends the entry again, its calls' states updated, under a new event `seq` but with the entry's own `seq`
+kept, and the page puts it in the place of the entry of that `seq`.
+
 A spawned agent's entries and statuses arrive on the same stream, each with `agent: { station, number }` naming it;
 events of the main line have no `agent`. A spawned agent's `done` or `failed` status ends only that agent's run, so the
 stream stays open.

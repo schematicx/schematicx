@@ -296,3 +296,49 @@ func TestGetWorkItem_ShowsAStartedCommandAsRunningUntilItFails(t *testing.T) {
 		})
 	}
 }
+
+func TestEventStream_SendsAStartedCommandAgainOnceItFails(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's event stream, opened before its claude runs go test ./internal/..., which fails, and then finishes
+	f := newServer(t)
+	eng, _ := newStreamEngine(t, f)
+	failed := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,` +
+		`"content":"FAIL internal/a"}]}}`
+	installClaude(t, eng, "finish_ok\necho '"+bashToolUse+"'\nprintf '%s\\n' '"+failed+"'\ncat '"+successStream(t)+"'")
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+
+	// When the run goes
+	runOnce(t, eng)
+	type sent struct {
+		Seq      int64
+		EntrySeq any
+		State    any
+	}
+	var got []sent
+	var last int64
+	for _, e := range stream.rest() {
+		if e.Seq <= last {
+			t.Errorf("event seq %d after %d, want each above the one before", e.Seq, last)
+		}
+		last = e.Seq
+		if e.Entry == nil || e.Entry["kind"] != factory.KindTools {
+			continue
+		}
+		calls, _ := e.Entry["tools"].([]any)
+		call, _ := calls[0].(map[string]any)
+		got = append(got, sent{Seq: e.Seq, EntrySeq: e.Entry["seq"], State: call["state"]})
+	}
+
+	// Then the command's entry comes as running, and later, with its own seq kept, as failed
+	if len(got) != 2 {
+		t.Fatalf("tools events = %+v, want the call started and then answered", got)
+	}
+	want := []sent{
+		{Seq: got[0].Seq, EntrySeq: float64(got[0].Seq), State: "running"},
+		{Seq: got[1].Seq, EntrySeq: float64(got[0].Seq), State: "failed"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("tools events (-want +got):\n%s", diff)
+	}
+}

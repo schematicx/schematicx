@@ -96,7 +96,7 @@ func (a *api) workItemEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			switch {
 			case e.Entry != nil:
-				err = stream.sendAgentEntry(*e.Entry, agent)
+				err = stream.sendAgentEntry(e.Seq, *e.Entry, agent)
 			case e.Moved != nil:
 				err = stream.send(eventWire{Type: "moved", Seq: e.Seq, Station: e.Moved.Station, Number: &e.Moved.Number})
 			default:
@@ -123,16 +123,17 @@ type eventStream struct {
 }
 
 func (s *eventStream) sendEntry(e factory.Entry) error {
-	return s.sendAgentEntry(e, nil)
+	return s.sendAgentEntry(e.Seq, e, nil)
 }
 
-// sendAgentEntry sends e as an entry of the spawned agent, or of the main line when agent is nil.
-func (s *eventStream) sendAgentEntry(e factory.Entry, agent *parentWire) error {
+// sendAgentEntry sends e, at the work item's change count seq, as an entry of the spawned agent, or of the main line
+// when agent is nil.
+func (s *eventStream) sendAgentEntry(seq int64, e factory.Entry, agent *parentWire) error {
 	entry, err := entryWire(e)
 	if err != nil {
 		return err
 	}
-	return s.send(eventWire{Type: "entry", Seq: e.Seq, Entry: entry, Agent: agent})
+	return s.send(eventWire{Type: "entry", Seq: seq, Entry: entry, Agent: agent})
 }
 
 func (s *eventStream) send(e eventWire) error {

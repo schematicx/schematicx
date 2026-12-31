@@ -14,7 +14,8 @@ type Event struct {
 	// WorkItem is the work item's reference, such as G-12.
 	WorkItem string
 	// Seq is the work item's change count after the change.
-	Seq   int64
+	Seq int64
+	// Entry is a new entry, or a tools entry whose call got its answer, which has the Seq it was added with.
 	Entry *factory.Entry
 	// Moved is where a done run sent the work item, with a new agent queued there.
 	Moved  *factory.Move
