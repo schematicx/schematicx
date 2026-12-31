@@ -164,3 +164,42 @@ func TestRead_AcceptsAFactoryWhereAStationBeforeSetRepoIsSkippedToABuildingStati
 		t.Errorf("Read: %v, want it accepted", err)
 	}
 }
+
+func TestRead_RefusesASpawnThreeLevelsDownAtABuildingStationWhenTheFactorysDepthIsThree(t *testing.T) {
+	// Given a factory with spawn depth 3 whose hand-started triage, listing Read, spawns at research, which spawns at
+	// design, which spawns at implement, which lists Edit
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\nspawn_limits: { depth: 3 }\n")
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nspawns: [research]\nnext: end\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/research.md", "---\ntools: [Read]\nspawns: [design]\nnext: end\n---\nR.\n")
+	writeFile(t, dir, "factories/minimal/stations/design.md", "---\ntools: [Read]\nspawns: [implement]\nnext: end\n---\nD.\n")
+	writeFile(t, dir, "factories/minimal/stations/implement.md", "---\ntools: [Read, Edit]\nnext: end\n---\nI.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused on triage's starts_on naming the spawns down to implement
+	assertProblemMessage(t, err, "factories/minimal/stations/triage.md", "starts_on.manual",
+		"reaches implement, which needs one, by triage spawning research spawning design spawning implement before "+
+			"any station listing set_repo")
+}
+
+func TestRead_EndsTheSpawnWalkOnACycleWhenTheFactoryHasNoDepthLimit(t *testing.T) {
+	// Given a factory with no spawn depth limit whose hand-started triage, listing Read, spawns at research, which
+	// spawns at design, which spawns at research again, and no station needs a repo
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml",
+		"name: Minimal\nletter: M\ncolor: red\nspawn_limits: { depth: none }\n")
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nspawns: [research]\nnext: end\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/research.md", "---\ntools: [Read]\nspawns: [design]\nnext: end\n---\nR.\n")
+	writeFile(t, dir, "factories/minimal/stations/design.md", "---\ntools: [Read]\nspawns: [research]\nnext: end\n---\nD.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+	// Then it ends and is accepted
+	if err != nil {
+		t.Errorf("Read: %v, want it accepted", err)
+	}
+}
