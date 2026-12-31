@@ -189,6 +189,7 @@ linters:
             - github.com/schematicx/schematicx/internal/worktree$
             - github.com/schematicx/schematicx/internal/process$
             - github.com/schematicx/schematicx/internal/agentcli$
+            - github.com/schematicx/schematicx/internal/porttest$
             - encoding/json$
             - os/exec$
             - syscall$

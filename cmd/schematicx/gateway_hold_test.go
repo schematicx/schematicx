@@ -3,7 +3,6 @@ package main
 import (
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,19 +12,15 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/porttest"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
 func TestRelayThroughTheGateway_HoldsAnMCPCallWhileTheEngineIsStoppedAndCarriesItOutOnceItIsBack(t *testing.T) {
 	// Given a runner's relay reaching a stopped engine's address through the gateway's pass-through, which tells when it
 	// first failed to reach it
-	var lc net.ListenConfig
-	reserved, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	engineAddr := reserved.Addr().String()
-	_ = reserved.Close()
+	reserved := porttest.Reserve(t)
+	engineAddr := reserved.Addr()
 	refused := make(chan struct{})
 	var once atomic.Bool
 	through := gateway.PassThrough(&url.URL{Scheme: "http", Host: engineAddr}, []string{agentsMCPPrefix},
@@ -74,7 +69,7 @@ func TestRelayThroughTheGateway_HoldsAnMCPCallWhileTheEngineIsStoppedAndCarriesI
 		answered <- string(body)
 	}()
 	<-refused
-	listener, err := lc.Listen(t.Context(), "tcp", engineAddr)
+	listener, err := reserved.Listen()
 	if err != nil {
 		t.Fatal(err)
 	}

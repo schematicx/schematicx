@@ -35,6 +35,7 @@ import (
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/porttest"
 )
 
 type startResult struct {
@@ -229,25 +230,11 @@ func rewriteConfig(t *testing.T, home string, change func(*config.Config)) {
 	}
 }
 
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	var lc net.ListenConfig
-	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return addr
-}
-
 func TestStart_RefusesAZeroSessionIdleDaysWithoutListening(t *testing.T) {
 	// Given a home whose config listens on a free address with session_idle_days 0
 	home := t.TempDir()
 	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
-	addr := freeAddress(t)
+	addr := porttest.Reserve(t).Addr()
 	rewriteConfig(t, home, func(c *config.Config) {
 		c.Listen = addr
 		c.SessionIdleDays = 0
