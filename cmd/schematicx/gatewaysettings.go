@@ -65,8 +65,8 @@ func checkAnnounced(cfg config.Config, settings gatewayjobs.Settings) error {
 }
 
 // firstSettings keeps the first settings a gateway announces, which the engine is built from; a gateway that announces
-// others later, as after it started again with other settings, is warned of, and they count from the engine's next
-// start.
+// others later, as after it started again with other settings, is warned of: the engine goes on with the first until
+// its next start, while the gateway already applies the others.
 type firstSettings struct {
 	mu     sync.Mutex
 	first  *gatewayjobs.Settings
@@ -88,8 +88,9 @@ func (f *firstSettings) announce(s gatewayjobs.Settings) {
 	}
 	if !slices.Equal(f.first.Identities, s.Identities) || !slices.Equal(f.first.MayMerge, s.MayMerge) ||
 		!slices.Equal(f.first.Repos, s.Repos) {
-		f.logger.Warn("the gateway announced other settings than those the engine started with; they count from the "+
-			"engine's next start", "identities", s.Identities, "may_merge", s.MayMerge, "repos", s.Repos)
+		f.logger.Warn("the gateway announced other settings than those the engine started with and already applies "+
+			"them; the engine goes on with its own until its next start",
+			"identities", s.Identities, "may_merge", s.MayMerge, "repos", s.Repos)
 	}
 }
 

@@ -49,6 +49,31 @@ func TestMergePR_ReportsMergedWhenTheGatewaysAnswerToAMergeGitHubCarriedOutWasLo
 	}
 }
 
+// disallowedMerge is Pulls whose gateway refuses each merge, as one started again without the repo in its may_merge.
+type disallowedMerge struct{ engine.Pulls }
+
+func (disallowedMerge) MergePullRequest(_ context.Context, repo string, _ int, _ string) (github.MergeAnswer, error) {
+	return github.MergeAnswer{}, &gateway.MergeNotAllowedError{Repo: repo}
+}
+
+func TestMergePR_SaysTheGatewayMayNotMergeWhenItsMayMergeDoesNotListTheRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given a mergeable pull request #5 in a repo the engine may merge in and the gateway may not
+	f := checksFixture(t, &mergeGitHub{})
+	f.engine.Pulls = disallowedMerge{f.engine.Pulls}
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then the refusal names the gateway's may_merge and does not blame GitHub
+	want := "pull request #5 was not merged: the gateway may not merge pull requests of acme/widgets: " +
+		"its may_merge does not list it. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want an error %q", answer, want)
+	}
+}
+
 // lostCommentAnswer is Pulls whose comments GitHub posts, unless unsent, but whose answer to each is lost on its way
 // back from the gateway.
 type lostCommentAnswer struct {

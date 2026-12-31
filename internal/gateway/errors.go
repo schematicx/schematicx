@@ -285,6 +285,9 @@ func (e *MergeNotAllowedError) Error() string {
 	return fmt.Sprintf("the gateway may not merge pull requests of %s: its may_merge does not list it", e.Repo)
 }
 
+// MergeNotAllowed tells a caller that knows no gateway that the merge was refused before GitHub was asked.
+func (e *MergeNotAllowedError) MergeNotAllowed() bool { return true }
+
 // ErrKeyRefused is the gateway refusing a request whose key is missing or wrong.
 var ErrKeyRefused = errors.New("the gateway refused the key")
 
