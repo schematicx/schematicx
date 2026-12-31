@@ -61,6 +61,9 @@ type subIssuesGitHub struct {
 	// listedFirst, with linkRefused, is put at the head of the list along with the issue, as when another child of
 	// the same title was linked meanwhile.
 	listedFirst map[string]any
+	// closeRefused has a POST that refuseLink refuses close the issue, as when a person closed it before the task was
+	// filed again.
+	closeRefused bool
 }
 
 type githubRefusal struct {
@@ -105,6 +108,9 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if g.listedFirst != nil {
 				g.subs = append([]map[string]any{g.listedFirst}, g.subs...)
 			}
+		}
+		if id, ok := in["sub_issue_id"].(float64); ok && g.closeRefused {
+			g.created[int64(id)]["state"] = "closed"
 		}
 		if g.refuseLinks--; g.refuseLinks == 0 {
 			g.refuseLink = nil
