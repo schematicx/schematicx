@@ -35,7 +35,6 @@ import (
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/httpapi"
-	"github.com/schematicx/schematicx/internal/porttest"
 )
 
 type startResult struct {
@@ -231,32 +230,32 @@ func rewriteConfig(t *testing.T, home string, change func(*config.Config)) {
 }
 
 func TestStart_RefusesAZeroSessionIdleDaysWithoutListening(t *testing.T) {
-	// Given a home whose config listens on a reserved address, which refuses dials, with session_idle_days 0
+	// Given a home whose config has session_idle_days 0
 	home := t.TempDir()
 	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
-	addr := porttest.Reserve(t).Addr()
-	rewriteConfig(t, home, func(c *config.Config) {
-		c.Listen = addr
-		c.SessionIdleDays = 0
-	})
+	rewriteConfig(t, home, func(c *config.Config) { c.SessionIdleDays = 0 })
+	listened := false
+	listen := func(string) (net.Listener, error) {
+		listened = true
+		return nil, net.ErrClosed
+	}
 
-	// When running start
-	code, stdout, stderr := runCommand("start", "--home", home)
+	// When serving the home
+	var out, errOut bytes.Buffer
+	code := serveHome(t.Context(), startOptions{home: home}, listen, &out, &errOut, slog.New(slog.DiscardHandler))
 
-	// Then it exits 2 naming session_idle_days, prints no address, and nothing accepts a connection there
+	// Then it returns 2 naming session_idle_days, prints no address, and never listens
 	if code != 2 {
-		t.Errorf("start = %d, want 2", code)
+		t.Errorf("serveHome = %d, want 2", code)
 	}
-	if !strings.Contains(stderr, "session_idle_days") {
-		t.Errorf("stderr %q does not name session_idle_days", stderr)
+	if !strings.Contains(errOut.String(), "session_idle_days") {
+		t.Errorf("stderr %q does not name session_idle_days", errOut.String())
 	}
-	if stdout != "" {
-		t.Errorf("stdout = %q, want no address", stdout)
+	if out.String() != "" {
+		t.Errorf("stdout = %q, want no address", out.String())
 	}
-	var d net.Dialer
-	if conn, err := d.DialContext(t.Context(), "tcp", addr); err == nil {
-		_ = conn.Close()
-		t.Errorf("a connection to %s was accepted", addr)
+	if listened {
+		t.Error("serveHome listened despite session_idle_days 0")
 	}
 }
 

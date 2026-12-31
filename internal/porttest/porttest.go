@@ -27,11 +27,16 @@ type Reservation struct {
 // Reserve binds a socket to a free port on 127.0.0.1 and closes it at the test's end, unless Listen handed it on.
 func Reserve(t testing.TB) *Reservation {
 	t.Helper()
+	// A process forked between the two calls would keep the port after the test released it.
+	syscall.ForkLock.RLock()
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err == nil {
+		syscall.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
 	if err != nil {
 		t.Fatalf("reserve a port: socket: %v", err)
 	}
-	syscall.CloseOnExec(fd)
 	// No SO_REUSEADDR: on Linux two sockets that both set it may bind one port while neither listens.
 	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
 		_ = syscall.Close(fd)

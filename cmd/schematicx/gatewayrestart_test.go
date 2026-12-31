@@ -52,8 +52,8 @@ func TestEngineRestart_TheGatewayStartedOnceGoesOnAndTheTicketEndsMergedWithEach
 esac
 finish_ok; cat '`+stream+"'")
 	listener := keptListener(t)
-	engine := childEngine{Home: home, Listen: listener.Addr().String()}
-	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen, "may_merge: [acme/widgets]\n"),
+	engine := childEngine{Home: home}
+	gw := startGatewayOn(t, gatewayFolder(t, "http://"+listener.Addr().String(), "may_merge: [acme/widgets]\n"),
 		gitHubServer.URL, map[string]string{"acme/widgets": fakeGitHub.origin})
 	_, stopEngine := startChildEngine(t, engine, listener)
 	runnerDir := t.TempDir()

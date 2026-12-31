@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -28,18 +29,15 @@ import (
 // childEngineEnv holds the childEngine a test binary started with it serves as `schematicx engine start` does.
 const childEngineEnv = "SCHEMATICX_TEST_CHILD_ENGINE"
 
-// childEngine is the home and address of an engine alone run in a process of its own, which reaches GitHub only
-// through a gateway.
+// childEngine is the home of an engine alone run in a process of its own, which serves on the listener it got as fd 3
+// and reaches GitHub only through a gateway.
 type childEngine struct {
-	Home   string `json:"home"`
-	Listen string `json:"listen"`
+	Home string `json:"home"`
 	// Log writes the engine's log on stderr instead of discarding it.
 	Log bool `json:"log,omitempty"`
 	// JobLease and GatewayWait are the startOptions of the same names.
 	JobLease    time.Duration `json:"jobLease,omitempty"`
 	GatewayWait time.Duration `json:"gatewayWait,omitempty"`
-	// Inherited serves on the listener the process got as fd 3 instead of opening Listen.
-	Inherited bool `json:"inherited,omitempty"`
 }
 
 // runChildEngine serves the childEngine in childEngineEnv until the process gets SIGTERM, as `schematicx engine start`
@@ -62,11 +60,10 @@ func runChildEngine() {
 		logOut = os.Stderr
 	}
 	listen := func(string) (net.Listener, error) {
-		if c.Inherited {
-			return net.FileListener(os.NewFile(3, "inherited listener"))
-		}
-		var lc net.ListenConfig
-		return lc.Listen(context.Background(), "tcp", c.Listen)
+		inherited := os.NewFile(3, "inherited listener")
+		// FileListener listens on a copy of the socket.
+		defer func() { _ = inherited.Close() }()
+		return net.FileListener(inherited)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	code := serveHome(ctx, opts, listen, os.Stdout, os.Stderr, slog.New(slog.NewTextHandler(logOut, nil)))
@@ -103,14 +100,14 @@ func listenerFile(t *testing.T, l *net.TCPListener) *os.File {
 
 // startChildEngine runs c in a process of its own, serving on l, and returns its base URL once it has recovered, and
 // a stop of the process with SIGTERM, as an update stops it, that waits for its end and returns its exit code, -1 when
-// it had to be killed. l stays open in the test, so the address is never free between one child and the next.
+// it had to be killed. l stays open in the test, so the address is never free between one child and the next;
+// a connection made in between waits for the next child instead of being refused.
 func startChildEngine(t *testing.T, c childEngine, l *net.TCPListener) (string, func() int) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Listen, c.Inherited = l.Addr().String(), true
 	value, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +184,20 @@ func waitDetail(t *testing.T, base string, cookie *http.Cookie, what string, don
 	}
 }
 
+// waitForRefusedMCPCall waits until the gateway logging to log answered an agent's MCP call that it could not reach the
+// engine, failing the test after 30 seconds.
+func waitForRefusedMCPCall(t *testing.T, log *syncBuffer) {
+	t.Helper()
+	refused := fmt.Sprintf("route=%s status=%d", agentsMCPPrefix, http.StatusServiceUnavailable)
+	deadline := time.Now().Add(30 * time.Second)
+	for !strings.Contains(log.String(), refused) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the gateway refused no MCP call; its log %q", log.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestEngineRestart_TheRunnersAgentGoesOnAndItsRunEndsDoneWithEachOutputOnceAndOnePost(t *testing.T) {
 	// Given the engine alone in a process of its own, a gateway beside it and a separate runner, on a home whose minimal factory builds
 	// issue 7 as M-1 and opens its PR, and a claude that says one thing, says a second thing and opens the PR once the
@@ -230,9 +241,25 @@ say 3 "After the restart."
 finish_ok; tail -n 1 '`+stream+"'")
 	// The gateway is started first, as it waits for an engine that is not there yet.
 	listener := keptListener(t)
-	engine := childEngine{Home: home, Listen: listener.Addr().String()}
-	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen, ""), gitHubServer.URL,
-		map[string]string{"acme/widgets": fakeGitHub.origin})
+	engine := childEngine{Home: home}
+	var engineAway atomic.Bool
+	gatewayLog := &syncBuffer{}
+	gw, stopGateway := startGatewayWith(t, gatewayOptions{
+		dir: gatewayFolder(t, "http://"+listener.Addr().String(), ""), gitHubURL: gitHubServer.URL,
+		gitHubGitURL: func(config.Repo) string { return fakeGitHub.origin },
+		dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if engineAway.Load() {
+				return nil, syscall.ECONNREFUSED
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		},
+	}, slog.New(slog.NewTextHandler(gatewayLog, nil)))
+	t.Cleanup(func() {
+		if result := stopGateway(); result.code != 0 {
+			t.Errorf("gateway start = %d, stderr %q; want 0", result.code, result.stderr)
+		}
+	})
 	_, stopEngine := startChildEngine(t, engine, listener)
 	runnerDir := t.TempDir()
 	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), runnerDir)
@@ -252,12 +279,15 @@ finish_ok; tail -n 1 '`+stream+"'")
 	})
 	waitForFile(t, began)
 
-	// When the engine's process stops with SIGTERM while the agent works on and calls open_pr, the engine starts again
-	// on the same address and database, and the agent goes on until it finishes
+	// When the engine's process stops with SIGTERM while the agent works on and calls open_pr, which the gateway cannot
+	// pass on, the engine starts again on the same address and database, and the agent goes on until it finishes
+	engineAway.Store(true)
 	stopEngine()
 	if err := os.WriteFile(stopped, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	waitForRefusedMCPCall(t, gatewayLog)
+	engineAway.Store(false)
 	base, _ := startChildEngine(t, engine, listener)
 	cookie := signInCookie(t, base, token)
 	if d := getDetail(t, base, cookie); d.Status != "running" {

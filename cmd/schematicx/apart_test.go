@@ -238,8 +238,8 @@ finish_ok; cat '`+stream+"'")
 		t.Fatal(err)
 	}
 	listener := keptListener(t)
-	engine := childEngine{Home: home, Listen: listener.Addr().String(), Log: true, Inherited: true}
-	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen,
+	engine := childEngine{Home: home, Log: true}
+	gw := startGatewayOn(t, gatewayFolder(t, "http://"+listener.Addr().String(),
 		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"), gitHubServer.URL,
 		map[string]string{"acme/widgets": fakeGitHub.origin})
 	t.Setenv("GITHUB_TOKEN", mainMarker)
@@ -264,9 +264,9 @@ finish_ok; cat '`+stream+"'")
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "http://" + engine.Listen
+	base := "http://" + listener.Addr().String()
 	waitForServer(t, engineProcess, base)
-	runnerWall := walled(t, engine.Listen, runnerProbe)
+	runnerWall := walled(t, listener.Addr().String(), runnerProbe)
 	runnerProcess := startChild(t, apartEnv(bin, keys, append(runnerWall, childRunnerEnv+"="+string(runnerValue))...))
 
 	// When the engine runs M-1 until it ends, and the runner and the engine stop

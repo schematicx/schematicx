@@ -193,10 +193,10 @@ func TestEngineStart_StopsWhileTheEndOfARunsGrantWaitsForAGatewayThatIsAway(t *t
 	fakeClaudeOnPath(t, fakeclaude.Header(t)+"[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'\nexec sleep 300")
 	listener := keptListener(t)
 	child := childEngine{
-		Home: opts.home, Listen: listener.Addr().String(), JobLease: 2 * time.Second, GatewayWait: 100 * time.Millisecond,
+		Home: opts.home, JobLease: 2 * time.Second, GatewayWait: 100 * time.Millisecond,
 	}
 	gw, stopGateway := startGatewayWith(t, gatewayOptions{
-		dir: gatewayFolder(t, "http://"+child.Listen, ""), gitHubURL: opts.github.GitHubURL,
+		dir: gatewayFolder(t, "http://"+listener.Addr().String(), ""), gitHubURL: opts.github.GitHubURL,
 		gitHubGitURL: func(repo config.Repo) string { return homeOrigins(t, opts.home)[strings.ToLower(repo.GitHub)] },
 	}, slog.New(slog.DiscardHandler))
 	engine, stopEngine := startChildEngine(t, child, listener)
