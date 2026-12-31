@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,9 +36,10 @@ type toolGroup struct {
 }
 
 type pendingCall struct {
-	id   string
 	call ToolCall
-	done bool
+	// parts are the Answer outputs of the parts of the call's answer after the first.
+	parts []Output
+	done  bool
 }
 
 // NewStreamParser is a parser that logs the lines it skips to log.
@@ -147,9 +149,9 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 			if tool, ok := strings.CutPrefix(name, mcpToolPrefix); ok {
 				name = endpointToolName(tool)
 			}
-			call := ToolCall{Name: name, Arg: toolArg(c.Input)}
+			call := ToolCall{ID: c.ID, Name: name, Arg: toolArg(c.Input)}
 			call.setInput(string(c.Input))
-			g.calls = append(g.calls, pendingCall{id: c.ID, call: call})
+			g.calls = append(g.calls, pendingCall{call: call})
 		}
 	}
 	return outputs
@@ -173,10 +175,48 @@ func (p *StreamParser) group(messageID string) *toolGroup {
 func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
 	for _, c := range l.Message.Content {
 		if c.Type == "tool_result" {
-			p.resolve(c)
+			p.resolve(c.ToolUseID, func(call *ToolCall) []Output {
+				text := resultText(c.Content)
+				call.Detail = cut(firstNonEmptyLine(text))
+				call.State = ToolOK
+				if c.IsError {
+					call.State = ToolFailed
+				}
+				return call.answer(text, at)
+			})
 		}
 	}
-	// A group whose result line was skipped never completes; it must not hold back the groups after it.
+	return p.completeGroups(at)
+}
+
+// Skipped answers the calls a tool result line too long to read names in its start, with AnswerOverLineLimit and the
+// state the line's start shows, so that their group comes out in its place.
+func (p *StreamParser) Skipped(prefix []byte, at time.Time) []Output {
+	ids := toolUseIDs.FindAllSubmatch(prefix, -1)
+	if len(ids) == 0 {
+		return nil
+	}
+	state := ToolOK
+	if errorResult.Match(prefix) {
+		state = ToolFailed
+	}
+	for _, id := range ids {
+		p.resolve(string(id[1]), func(call *ToolCall) []Output {
+			call.Detail, call.State = AnswerOverLineLimit, state
+			return nil
+		})
+	}
+	return p.completeGroups(at)
+}
+
+var (
+	toolUseIDs  = regexp.MustCompile(`"tool_use_id"\s*:\s*"([^"\\]+)"`)
+	errorResult = regexp.MustCompile(`"is_error"\s*:\s*true`)
+)
+
+// completeGroups is the outputs of the groups whose calls all have their results, each followed by the later parts of
+// its answers. A group whose result line was skipped never completes; it must not hold back the groups after it.
+func (p *StreamParser) completeGroups(at time.Time) []Output {
 	var outputs []Output
 	var waiting []*toolGroup
 	for _, g := range p.pending {
@@ -184,13 +224,13 @@ func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
 			waiting = append(waiting, g)
 			continue
 		}
-		outputs = append(outputs, g.output(at))
+		outputs = append(outputs, g.outputs(at)...)
 	}
 	p.pending = waiting
 	return outputs
 }
 
-// Unanswered is a Tools output of each group still waiting, its calls without a result failed with NoAnswer.
+// Unanswered is the outputs of each group still waiting, its calls without a result failed with NoAnswer.
 func (p *StreamParser) Unanswered(at time.Time) []Output {
 	var outputs []Output
 	for _, g := range p.pending {
@@ -200,39 +240,38 @@ func (p *StreamParser) Unanswered(at time.Time) []Output {
 				c.call.State, c.call.Detail = ToolFailed, NoAnswer
 			}
 		}
-		outputs = append(outputs, g.output(at))
+		outputs = append(outputs, g.outputs(at)...)
 	}
 	p.pending = nil
 	return outputs
 }
 
-func (g *toolGroup) output(at time.Time) Output {
+// outputs is g's Tools output, read at at, followed by the later parts of its calls' answers.
+func (g *toolGroup) outputs(at time.Time) []Output {
 	tools := make([]ToolCall, 0, len(g.calls))
+	var parts []Output
 	for _, c := range g.calls {
 		tools = append(tools, c.call)
+		parts = append(parts, c.parts...)
 	}
-	return Output{Kind: Tools, Tools: tools, At: at}
+	return append([]Output{{Kind: Tools, Tools: tools, At: at}}, parts...)
 }
 
-func (p *StreamParser) resolve(result contentBlock) {
+// resolve gives the waiting call id its result through answer, which sets the call's fields and returns the Answer
+// outputs of its answer's later parts.
+func (p *StreamParser) resolve(id string, answer func(call *ToolCall) []Output) {
 	for _, g := range p.pending {
 		for i := range g.calls {
 			c := &g.calls[i]
-			if c.id != result.ToolUseID || c.done {
+			if c.call.ID != id || c.done {
 				continue
 			}
 			c.done = true
-			text := resultText(result.Content)
-			c.call.Detail = cut(firstNonEmptyLine(text))
-			c.call.setOutput(text)
-			c.call.State = ToolOK
-			if result.IsError {
-				c.call.State = ToolFailed
-			}
+			c.parts = answer(&c.call)
 			return
 		}
 	}
-	p.log.Debug("skip a tool result without its tool call", "tool_use_id", result.ToolUseID)
+	p.log.Debug("skip a tool result without its tool call", "tool_use_id", id)
 }
 
 func (g *toolGroup) complete() bool {

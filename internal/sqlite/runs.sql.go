@@ -656,6 +656,45 @@ func (q *Queries) LatestRunOfWorkItem(ctx context.Context, workItemID int64) (Ru
 	return i, err
 }
 
+const latestToolsEntriesHolding = `-- name: LatestToolsEntriesHolding :many
+SELECT id, data FROM run_entries
+WHERE run_id = ?1 AND kind = 'tools' AND instr(data, ?2) > 0
+ORDER BY id DESC LIMIT 5
+`
+
+type LatestToolsEntriesHoldingParams struct {
+	RunID  int64
+	Needle string
+}
+
+type LatestToolsEntriesHoldingRow struct {
+	ID   int64
+	Data string
+}
+
+func (q *Queries) LatestToolsEntriesHolding(ctx context.Context, arg LatestToolsEntriesHoldingParams) ([]LatestToolsEntriesHoldingRow, error) {
+	rows, err := q.db.QueryContext(ctx, latestToolsEntriesHolding, arg.RunID, arg.Needle)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LatestToolsEntriesHoldingRow
+	for rows.Next() {
+		var i LatestToolsEntriesHoldingRow
+		if err := rows.Scan(&i.ID, &i.Data); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentRuns = `-- name: ListAgentRuns :many
 SELECT r.id, r.work_item_id, r.status, r.failure_reason, r.started_at, r.ended_at, r.input_tokens, r.output_tokens, r.mcp_token_hash, r.finish_summary, r.finish_short, r.finish_outcome, r.finish_next, r.station, r.agent_number, r.session_id, r.question, r.reply, r.replied_at, r.resume_prompt, r.parent_run_id, r.parent_station, r.parent_number, r.spawn_title, r.spawn_message, r.depth, r.collected, r.waits_on_spawns, r.spawn_branch, r.reviewed_head, r.provider, r.model, r.cache_read_tokens, r.cache_creation_tokens, r.issue_updated, r.retry_note, r.read_head, r.station_prompt, r.spawn_subissue FROM runs r
 WHERE r.work_item_id = ?1
@@ -2188,6 +2227,20 @@ func (q *Queries) SetQueuedRunRetryNote(ctx context.Context, arg SetQueuedRunRet
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setRunEntryData = `-- name: SetRunEntryData :exec
+UPDATE run_entries SET data = ? WHERE id = ?
+`
+
+type SetRunEntryDataParams struct {
+	Data string
+	ID   int64
+}
+
+func (q *Queries) SetRunEntryData(ctx context.Context, arg SetRunEntryDataParams) error {
+	_, err := q.db.ExecContext(ctx, setRunEntryData, arg.Data, arg.ID)
+	return err
 }
 
 const setRunMCPTokenHash = `-- name: SetRunMCPTokenHash :execrows

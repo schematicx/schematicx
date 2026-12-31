@@ -384,14 +384,13 @@ func callReadRun(ctx context.Context, o *Oversight, args json.RawMessage) (engin
 	if refusal, ok := refuseStepInputs(in.Steps, in.Step, in.From); !ok {
 		return refusal, nil
 	}
-	agent, err := o.workItems.AgentRun(ctx, letter, number, in.Station, in.Number)
+	r, err := o.workItems.LatestAgentRun(ctx, letter, number, in.Station, in.Number)
 	if errors.Is(err, sqlite.ErrNotFound) {
 		return toolError("There is no agent %s %d of work item %s.", in.Station, in.Number, ref), nil
 	}
 	if err != nil {
 		return engine.ToolResult{}, fmt.Errorf("read run: %w", err)
 	}
-	r := agent.Run
 	a := runAnswer{
 		Ref: ref, Station: r.Station, Number: r.Number, Status: string(r.Status), StartedAt: formatTime(r.StartedAt),
 		EndedAt: formatTime(r.EndedAt), Title: r.SpawnTitle, Summary: r.Finish.Summary, Outcome: r.Finish.Outcome,

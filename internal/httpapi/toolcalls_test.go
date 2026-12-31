@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -100,31 +101,36 @@ func TestReadRunTool_NamesTheLastCommandOfAClaudeThatExitedWith143BeforeItsAnswe
 	}
 	want := []factory.ToolCall{{
 		Name: "Bash", Arg: "go test ./internal/...", Detail: "no answer: the program ended first",
-		State: factory.ToolFailed, Input: `{"command":"go test ./internal/..."}`,
+		State: factory.ToolFailed, ID: "t1", Input: `{"command":"go test ./internal/..."}`,
 	}}
 	if diff := cmp.Diff(want, calls); diff != "" {
 		t.Errorf("tool calls in steps (-want +got):\n%s", diff)
 	}
 }
 
-func TestRunner_StoresAToolAnswerOverTheBoundUpToItWithoutTheReportBeingRefused(t *testing.T) {
+// bigAnswerClaude is a claude script whose Bash call answers size bytes of a followed by a last line, then finishes.
+func bigAnswerClaude(t *testing.T, size int, last string) string {
+	t.Helper()
+	return "finish_ok\necho '" + bashToolUse + "'\n" +
+		`printf '%s' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"'` + "\n" +
+		"head -c " + strconv.Itoa(size) + " /dev/zero | tr '\\0' a\n" +
+		`printf '%s\n' '\n` + last + `"}]}}'` + "\n" +
+		"cat '" + successStream(t) + "'"
+}
+
+func TestRunner_StoresAToolAnswerManyTimesTheReportLimitWholeWithoutTheReportBeingRefused(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 whose claude's tool call answers 6 MiB, over the 1 MiB bound, through a runner API whose body limit
-	// is 4 MiB
-	const answer, bound = 6 << 20, 1 << 20
+	// Given G-1 whose claude's tool call answers 6 MiB and a last line, through a runner API whose body limit is 4 MiB
+	const size = 6 << 20
 	f, _ := newServerOverHTTP(t, nil, func(a *httpapi.RunnerAPI) { a.MaxBody = 4 << 20 })
 	eng, _ := newStreamEngine(t, f)
-	installClaude(t, eng, "finish_ok\necho '"+bashToolUse+"'\n"+
-		`printf '%s' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"'`+"\n"+
-		"head -c "+strconv.Itoa(answer)+" /dev/zero | tr '\\0' a\n"+
-		`echo '"}]}}'`+"\n"+
-		"cat '"+successStream(t)+"'")
+	installClaude(t, eng, bigAnswerClaude(t, size, "FAIL internal/z"))
 
 	// When the run goes to its end
 	runOnce(t, eng)
 
-	// Then it is done, and its call keeps the first 1 MiB of the answer and how much was cut
+	// Then it is done, and its call keeps the whole answer, to its last line, with nothing cut
 	run := latestRun(t, f)
 	if run.Status != factory.RunDone {
 		t.Fatalf("run = %s (%s), want done", run.Status, run.FailureReason)
@@ -144,7 +150,60 @@ func TestRunner_StoresAToolAnswerOverTheBoundUpToItWithoutTheReportBeingRefused(
 		}
 		calls = append(calls, data.Tools...)
 	}
-	if len(calls) != 1 || calls[0].Output != strings.Repeat("a", bound) || calls[0].OutputCut != answer-bound {
-		t.Errorf("calls = %d, want one whose output is %d bytes of a with %d cut", len(calls), bound, answer-bound)
+	want := strings.Repeat("a", size) + "\nFAIL internal/z"
+	if len(calls) != 1 || calls[0].Output != want || calls[0].OutputCut != 0 {
+		t.Errorf("calls = %d, want one whose output is the whole %d bytes", len(calls), len(want))
+	}
+}
+
+func TestReadRunTool_ReadsACommandsAnswerOverTheBoundToItsLastLine(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 whose claude's command answered 2.5 MiB and a last line, and a connection granted read_run
+	const size = 5 << 19
+	c, eng := newOversightRunServer(t)
+	installClaude(t, eng, bigAnswerClaude(t, size, "FAIL internal/z"))
+	runOnce(t, eng)
+	bearer := c.connectWith([]string{"read_run"})
+	var page struct {
+		Steps []struct {
+			ID   int64  `json:"id"`
+			Kind string `json:"kind"`
+		} `json:"steps"`
+	}
+	answerOf(t, "read_run", c.callWith(bearer, "read_run", `{"ref":"G-1","station":"implement","number":1,"steps":{}}`),
+		&page)
+	var step int64
+	for _, s := range page.Steps {
+		if s.Kind == factory.KindTools {
+			step = s.ID
+		}
+	}
+
+	// When it reads the command's step part by part, from each part's next
+	var text strings.Builder
+	for from := 0; ; {
+		var part struct {
+			Text string `json:"text"`
+			Next int    `json:"next"`
+		}
+		args := fmt.Sprintf(`{"ref":"G-1","station":"implement","number":1,"step":%d,"from":%d}`, step, from)
+		answerOf(t, "read_run", c.callWith(bearer, "read_run", args), &part)
+		text.WriteString(part.Text)
+		if part.Next == 0 {
+			break
+		}
+		from = part.Next
+	}
+
+	// Then the parts make the step's data, whose call's answer ends in its last line
+	var data factory.ToolsData
+	if err := json.Unmarshal([]byte(text.String()), &data); err != nil {
+		t.Fatalf("step %d's parts are not its data: %v", step, err)
+	}
+	if len(data.Tools) != 1 || !strings.HasSuffix(data.Tools[0].Output, "aaa\nFAIL internal/z") ||
+		len(data.Tools[0].Output) != size+len("\nFAIL internal/z") {
+		t.Errorf("step %d's calls = %d, want one whose answer is the whole %d bytes to its last line", step,
+			len(data.Tools), size+len("\nFAIL internal/z"))
 	}
 }

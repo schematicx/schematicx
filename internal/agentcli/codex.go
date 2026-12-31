@@ -3,6 +3,8 @@ package agentcli
 import (
 	"encoding/json"
 	"log/slog"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,12 +19,12 @@ const maxCodexError = 300
 const codexErrorDefault = "codex reported an error"
 
 // CodexParser turns the JSONL stream of `codex exec --json`, fed one line at a time, into outputs: agent messages, tool
-// calls with their answers once they complete, and the completed turn's token usage. It recreates the old engine's
-// CodexJsonParser.
+// calls as they start and their answers once they complete, and the completed turn's token usage. It recreates the old
+// engine's CodexJsonParser.
 type CodexParser struct {
 	log *slog.Logger
-	// waiting are the tool calls started and not completed yet, in the order they started.
-	waiting   []startedCall
+	// waiting are the ids of the tool calls started and not completed yet, in the order they started.
+	waiting   []string
 	usage     factory.Usage
 	sawResult bool
 	errorText string
@@ -33,11 +35,6 @@ type CodexParser struct {
 // NewCodexParser is a parser that logs the lines it skips to log.
 func NewCodexParser(log *slog.Logger) *CodexParser {
 	return &CodexParser{log: log}
-}
-
-type startedCall struct {
-	id   string
-	call ToolCall
 }
 
 type codexItem struct {
@@ -107,18 +104,24 @@ func (p *CodexParser) Feed(line []byte, at time.Time) []Output {
 	return nil
 }
 
-// started waits for the completion of an MCP tool call or shell command, but gives a report call's progress at once.
+// started is the output of an MCP tool call or shell command as it starts, waiting for its answer, or of a report
+// call's progress.
 func (p *CodexParser) started(item codexItem, at time.Time) []Output {
 	if item.Type == "mcp_tool_call" && item.Tool == "report" {
 		return p.report(item.Arguments, at)
 	}
-	if call, ok := codexCall(item); ok {
-		p.waiting = append(p.waiting, startedCall{id: item.ID, call: call})
+	call, ok := codexCall(item)
+	if !ok {
+		return nil
 	}
-	return nil
+	p.waiting = append(p.waiting, item.ID)
+	// The page shows the call's state as it starts; its answer sets the state it ends in.
+	call.State, call.Waiting = ToolOK, true
+	return []Output{{Kind: Tools, Tools: []ToolCall{call}, At: at}}
 }
 
-// completed is the output of an agent message, or of a tool call with its answer.
+// completed is the output of an agent message, or of a tool call's answer: an Answer output of the call given when it
+// started, or a Tools output when its start never came.
 func (p *CodexParser) completed(item codexItem, at time.Time) []Output {
 	switch item.Type {
 	case "agent_message":
@@ -135,27 +138,28 @@ func (p *CodexParser) completed(item codexItem, at time.Time) []Output {
 	default:
 		return nil
 	}
-	call, ok := p.takeStarted(item.ID)
-	if !ok {
+	kind, call := Answer, ToolCall{ID: item.ID}
+	if !p.takeWaiting(item.ID) {
+		kind = Tools
 		call, _ = codexCall(item)
 	}
 	call.State = ToolOK
 	if item.Status == "failed" || item.Error != nil || (item.ExitCode != nil && *item.ExitCode != 0) {
 		call.State = ToolFailed
 	}
-	call.setOutput(codexAnswer(item))
-	return []Output{{Kind: Tools, Tools: []ToolCall{call}, At: at}}
+	parts := call.answer(codexAnswer(item), at)
+	return append([]Output{{Kind: kind, Tools: []ToolCall{call}, At: at}}, parts...)
 }
 
 // codexCall is the tool call of an MCP tool call or shell command item, without its answer.
 func codexCall(item codexItem) (ToolCall, bool) {
-	var call ToolCall
+	call := ToolCall{ID: item.ID}
 	switch item.Type {
 	case "mcp_tool_call":
-		call = ToolCall{Name: endpointToolName(item.Tool), Arg: toolArg(item.Arguments)}
+		call.Name, call.Arg = endpointToolName(item.Tool), toolArg(item.Arguments)
 		call.setInput(string(item.Arguments))
 	case "command_execution":
-		call = ToolCall{Name: "Bash", Arg: cut(item.Command)}
+		call.Name, call.Arg = "Bash", cut(item.Command)
 		call.setInput(item.Command)
 	default:
 		return ToolCall{}, false
@@ -184,28 +188,48 @@ func codexAnswer(item codexItem) string {
 	return resultText(item.Result.Content)
 }
 
-func (p *CodexParser) takeStarted(id string) (ToolCall, bool) {
-	for i, s := range p.waiting {
-		if s.id == id {
-			p.waiting = append(p.waiting[:i], p.waiting[i+1:]...)
-			return s.call, true
-		}
+func (p *CodexParser) takeWaiting(id string) bool {
+	if i := slices.Index(p.waiting, id); i >= 0 {
+		p.waiting = slices.Delete(p.waiting, i, i+1)
+		return true
 	}
-	return ToolCall{}, false
+	return false
 }
 
-// Unanswered is a Tools output of the started calls that never completed, each failed with NoAnswer.
-func (p *CodexParser) Unanswered(at time.Time) []Output {
-	if len(p.waiting) == 0 {
+// Skipped answers the waiting call of an item.completed line too long to read, with AnswerOverLineLimit and the
+// state the line's start shows.
+func (p *CodexParser) Skipped(prefix []byte, at time.Time) []Output {
+	if !codexCompletedLine.Match(prefix) {
 		return nil
 	}
-	tools := make([]ToolCall, 0, len(p.waiting))
-	for _, s := range p.waiting {
-		s.call.State, s.call.Detail = ToolFailed, NoAnswer
-		tools = append(tools, s.call)
+	m := codexItemID.FindSubmatch(prefix)
+	if m == nil || !p.takeWaiting(string(m[1])) {
+		return nil
+	}
+	id := string(m[1])
+	call := ToolCall{ID: id, State: ToolOK, Detail: AnswerOverLineLimit}
+	if codexFailedStart.Match(prefix) {
+		call.State = ToolFailed
+	}
+	return []Output{{Kind: Answer, Tools: []ToolCall{call}, At: at}}
+}
+
+var (
+	// The item's id is the line's first id field.
+	codexItemID        = regexp.MustCompile(`"id"\s*:\s*"([^"\\]+)"`)
+	codexCompletedLine = regexp.MustCompile(`^\{\s*"type"\s*:\s*"item\.completed"`)
+	codexFailedStart   = regexp.MustCompile(`"status"\s*:\s*"failed"|"exit_code"\s*:\s*-?[1-9]`)
+)
+
+// Unanswered is an Answer output for each started call that never completed, failed with NoAnswer.
+func (p *CodexParser) Unanswered(at time.Time) []Output {
+	outputs := make([]Output, 0, len(p.waiting))
+	for _, id := range p.waiting {
+		call := ToolCall{ID: id, State: ToolFailed, Detail: NoAnswer}
+		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
 	}
 	p.waiting = nil
-	return []Output{{Kind: Tools, Tools: tools, At: at}}
+	return outputs
 }
 
 // report is the report output of a report call: its progress sentence, shown as progress rather than a tool step.

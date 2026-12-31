@@ -100,6 +100,14 @@ SELECT * FROM run_entries WHERE run_id = ? ORDER BY seq, id;
 SELECT * FROM run_entries WHERE run_id = sqlc.arg(run_id) AND id < sqlc.arg(before_id)
 ORDER BY id DESC LIMIT sqlc.arg(max_entries);
 
+-- name: LatestToolsEntriesHolding :many
+SELECT id, data FROM run_entries
+WHERE run_id = sqlc.arg(run_id) AND kind = 'tools' AND instr(data, sqlc.arg(needle)) > 0
+ORDER BY id DESC LIMIT 5;
+
+-- name: SetRunEntryData :exec
+UPDATE run_entries SET data = ? WHERE id = ?;
+
 -- name: CountRunEntries :one
 SELECT COUNT(*) FROM run_entries WHERE run_id = ?;
 

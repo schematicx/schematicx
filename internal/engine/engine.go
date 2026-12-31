@@ -251,7 +251,8 @@ type Store interface {
 	// whether it did.
 	ExtendJobLease(ctx context.Context, jobID int64, holder string, until time.Time) (bool, error)
 	// StoreJobReport stores report number of job jobID from its holder in one change: session unless "", entries in
-	// order and, when last, the job's end. A number at or below the last stored is confirmed and stores nothing; one
+	// order, an answer entry as the answer of its call in the run's latest tools entry holding it, and, when last, the
+	// job's end. A number at or below the last stored is confirmed and stores nothing; one
 	// past the next is refused with the next. A new report from another runner or on an ended job answers
 	// factory.ErrJobRefused.
 	StoreJobReport(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry, session string,

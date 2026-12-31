@@ -108,8 +108,14 @@ summary it finished with, why it failed, or the question it waits on. It reads a
 the same way.
 
 Two more inputs, both optional and not together, read the run's steps: the entries its chat shows, each with its `id`,
-`kind`, `at` and `data` (a message's text, a tools entry's calls with `arg`, `detail` and `state`, a report, a
-question, a reply, an event, the end).
+`kind`, `at` and `data` (a message's text, a tools entry's calls, a report, a question, a reply, an event, the end).
+A call has `name`, `arg`, `detail` and `state` as the chat shows them, and `id`, its id in the program's stream;
+`input`, what it was called with, kept to 1 MiB with `input_cut` the bytes left out; `output`, the text of its answer,
+kept whole; and `waiting` while its answer has not come, as for a command that still runs. A call whose answer is more
+than 1 MiB is stored in parts, and `output_cut` is the bytes still to come. A call the program never answered before it
+ended is `failed` with the detail `no answer: the program ended first`; one whose answer came on a line over 10 MiB has
+the detail `answer not kept: its line was over the 10 MiB limit` and no `output`. These limits are the store's; the
+cuts below are only of a page.
 
 - `steps`, an object with an optional `before` (a step id), answers the last steps before that id, or the last of all
   without it, in the order they happened: at most 20 steps and 20000 characters of their data. `total` is how many

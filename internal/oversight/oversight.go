@@ -26,8 +26,9 @@ type Store interface {
 	WorkItemDetail(ctx context.Context, letter string, number int) (sqlite.WorkItemDetail, error)
 	// Runs lists every run of a work item; an unknown one answers sqlite.ErrNotFound.
 	Runs(ctx context.Context, letter string, number int) ([]factory.Run, error)
-	// AgentRun reads an agent's latest run; an unknown work item or agent answers sqlite.ErrNotFound.
-	AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (sqlite.AgentRun, error)
+	// LatestAgentRun reads an agent's latest run without its entries; an unknown work item or agent answers
+	// sqlite.ErrNotFound.
+	LatestAgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (factory.Run, error)
 	// RunSteps answers the newest limit entries of run runID with an id below before, or the newest of all when before
 	// is 0, newest first, and how many entries the run has.
 	RunSteps(ctx context.Context, runID, before int64, limit int) ([]sqlite.RunStep, int, error)

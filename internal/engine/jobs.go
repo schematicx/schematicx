@@ -537,6 +537,9 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 		w.t.session.stored = true
 	}
 	for i, e := range entries {
+		if e.Kind == factory.KindAnswer {
+			continue
+		}
 		e.Seq = receipt.Seqs[i]
 		r.Events.Publish(Event{WorkItem: w.t.ref, Seq: e.Seq, Entry: &e, Agent: w.t.agent})
 	}

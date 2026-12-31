@@ -3,6 +3,7 @@
 package agentcli
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,6 +35,9 @@ const (
 	Tools
 	// End is the turn's result text.
 	End
+	// Answer is the answer, or the next part of it, of the one call in Tools, given before by a Tools output with the
+	// same call ID.
+	Answer
 )
 
 // The states of a tool call.
@@ -43,7 +47,7 @@ const (
 )
 
 // Output is one thing an agent's program printed that a reader completed, read at At. Text holds the text of a Text,
-// Report or End output, Tools the calls of a Tools output.
+// Report or End output, Tools the calls of a Tools output or the one call of an Answer output.
 type Output struct {
 	Kind  Kind
 	Text  string
@@ -51,9 +55,12 @@ type Output struct {
 	At    time.Time
 }
 
-// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state, and in full
-// its Input and the text of its answer, Output, each kept to MaxToolText bytes with how many bytes past it were cut.
+// ToolCall is one tool call: its ID in the program's stream, the tool, what it was called on, the first line of its
+// result and its state, and its Input, kept to MaxToolText bytes with how many bytes past it were cut. Output is the
+// text of its answer, or of a part of it, at most MaxToolText bytes, and OutputCut how many bytes of the answer follow
+// in the Answer outputs after this one. Waiting is set on a call given before its answer came.
 type ToolCall struct {
+	ID        string
 	Name      string
 	Arg       string
 	Detail    string
@@ -62,14 +69,19 @@ type ToolCall struct {
 	InputCut  int
 	Output    string
 	OutputCut int
+	Waiting   bool
 }
 
-// MaxToolText is how many bytes of a tool call's input or answer are kept, so that a report holding a group of calls
-// stays well under the runner's body limit.
+// MaxToolText is how many bytes of a tool call's input are kept, and how many bytes of its answer one output holds, so
+// that a report stays well under the runner's body limit.
 const MaxToolText = 1 << 20
 
 // NoAnswer is the detail of a tool call that was still waiting for its answer when the program's output ended.
 const NoAnswer = "no answer: the program ended first"
+
+// AnswerOverLineLimit is the detail of a tool call whose answer came on a line longer than the reader takes, so its
+// text was not kept.
+var AnswerOverLineLimit = fmt.Sprintf("answer not kept: its line was over the %d MiB limit", maxLineBytes>>20)
 
 // bounded is s kept to MaxToolText bytes, ending on a whole character, and how many bytes were cut.
 func bounded(s string) (string, int) {
@@ -85,7 +97,18 @@ func bounded(s string) (string, int) {
 
 func (c *ToolCall) setInput(s string) { c.Input, c.InputCut = bounded(s) }
 
-func (c *ToolCall) setOutput(s string) { c.Output, c.OutputCut = bounded(s) }
+// answer sets c's Output to the first part of text and returns the Answer outputs, read at at, of the parts after it.
+func (c *ToolCall) answer(text string, at time.Time) []Output {
+	c.Output, c.OutputCut = bounded(text)
+	var parts []Output
+	for rest := text[len(c.Output):]; rest != ""; {
+		part := ToolCall{ID: c.ID}
+		part.Output, part.OutputCut = bounded(rest)
+		rest = rest[len(part.Output):]
+		parts = append(parts, Output{Kind: Answer, Tools: []ToolCall{part}, At: at})
+	}
+	return parts
+}
 
 // Parser reads an agent program's output stream, one line at a time, into outputs and the turn's result.
 type Parser interface {
@@ -99,7 +122,10 @@ type Parser interface {
 	SessionID() string
 	// LastMessage is the agent's last text, "" when there was none.
 	LastMessage() string
-	// Unanswered is, at the end of the stream, the tool calls still waiting for their answers, as Tools outputs read
-	// at at whose waiting calls have failed with NoAnswer. It gives them once.
+	// Skipped reads the first bytes of a line too long to read whole and returns the outputs it completes, read at at:
+	// a tool call it answered has AnswerOverLineLimit as its detail.
+	Skipped(prefix []byte, at time.Time) []Output
+	// Unanswered is, at the end of the stream, the tool calls still waiting for their answers, failed with NoAnswer,
+	// as outputs read at at. It gives them once.
 	Unanswered(at time.Time) []Output
 }

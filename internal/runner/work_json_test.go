@@ -149,8 +149,8 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 				Outputs: []runner.Output{{
 					Kind: runner.Tools, Text: "Reading", At: at,
 					Tools: []runner.ToolCall{{
-						Name: "Read", Arg: "main.go", Detail: "12 lines", State: "done", Input: `{"file_path":"main.go"}`,
-						InputCut: 1, Output: "package main\n", OutputCut: 2,
+						ID: "t1", Name: "Read", Arg: "main.go", Detail: "12 lines", State: "done", Input: `{"file_path":"main.go"}`,
+						InputCut: 1, Output: "package main\n", OutputCut: 2, Waiting: true,
 					}},
 				}},
 				Session: "s-1",

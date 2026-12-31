@@ -3,8 +3,10 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
@@ -105,7 +107,8 @@ func (s *Store) EndJob(ctx context.Context, id int64) error {
 }
 
 // StoreJobReport stores report number of the job jobID that holder holds, in one change: session as the run's session
-// unless it is "" or the run has one, entries as the run's entries in order, and number as the job's last report;
+// unless it is "" or the run has one, entries as the run's entries in order, an answer entry as the answer of its call
+// in the run's latest tools entry holding it, with seq 0, and number as the job's last report;
 // the last report also ends the job. A number at or below the last report stored is confirmed and stores nothing; a
 // higher one than the next is refused with the next. A new report from a runner that is not the job's holder, or on a
 // job that has ended, answers factory.ErrJobRefused.
@@ -158,6 +161,13 @@ func storeJobReport(ctx context.Context, q *Queries, jobID int64, holder string,
 	}
 	seqs := make([]int64, 0, len(entries))
 	for _, e := range entries {
+		if e.Kind == factory.KindAnswer {
+			if err := answerCall(ctx, q, j.RunID, e); err != nil {
+				return factory.JobReceipt{}, fmt.Errorf("answer a call: %w", err)
+			}
+			seqs = append(seqs, 0)
+			continue
+		}
 		seq, err := addEntry(ctx, q, j.RunID, e)
 		if err != nil {
 			return factory.JobReceipt{}, fmt.Errorf("add %s entry: %w", e.Kind, err)
@@ -259,4 +269,39 @@ func (s *Store) RunEnded(ctx context.Context, runID int64) (bool, error) {
 // formatLease writes a lease end to the millisecond, at a fixed width so that lease ends compare as text.
 func formatLease(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+}
+
+// answerCall sets the answer e of the call it names in the latest of run runID's tools entries holding it. The
+// program's stream gives the call before its answer, so an answer without its call is a stream the parser read wrong
+// and is left out.
+func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) error {
+	var a factory.AnswerData
+	if err := json.Unmarshal(e.Data, &a); err != nil {
+		return err
+	}
+	id, err := json.Marshal(a.ID)
+	if err != nil {
+		return err
+	}
+	rows, err := q.LatestToolsEntriesHolding(ctx, LatestToolsEntriesHoldingParams{RunID: runID, Needle: `"id":` + string(id)})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var d factory.ToolsData
+		if err := json.Unmarshal([]byte(row.Data), &d); err != nil {
+			return fmt.Errorf("entry %d: %w", row.ID, err)
+		}
+		i := slices.IndexFunc(d.Tools, func(c factory.ToolCall) bool { return c.ID == a.ID })
+		if i < 0 {
+			continue
+		}
+		d.Tools[i].Answer(a)
+		data, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		return q.SetRunEntryData(ctx, SetRunEntryDataParams{Data: string(data), ID: row.ID})
+	}
+	return nil
 }

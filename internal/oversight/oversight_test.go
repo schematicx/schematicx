@@ -32,8 +32,8 @@ func (listed) Runs(context.Context, string, int) ([]factory.Run, error) {
 	return nil, sqlite.ErrNotFound
 }
 
-func (listed) AgentRun(context.Context, string, int, string, int) (sqlite.AgentRun, error) {
-	return sqlite.AgentRun{}, sqlite.ErrNotFound
+func (listed) LatestAgentRun(context.Context, string, int, string, int) (factory.Run, error) {
+	return factory.Run{}, sqlite.ErrNotFound
 }
 
 func (listed) RunSteps(context.Context, int64, int64, int) ([]sqlite.RunStep, int, error) {

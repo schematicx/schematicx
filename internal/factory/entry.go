@@ -19,6 +19,8 @@ const (
 	KindComment  = "comment"
 	KindDone     = "done"
 	KindFailed   = "failed"
+	// KindAnswer is never stored as an entry of its own: it sets the answer of a call of a tools entry before it.
+	KindAnswer = "answer"
 )
 
 // Entry is one thing that happened in a run, oldest first: the issue it started from, a message, the outcome.
@@ -73,17 +75,44 @@ const (
 )
 
 // ToolCall is one tool call: in the shape of ToolCallWire in web/src/types.ts the tool, what it was called on and the
-// first line of its result, and, kept for reading a run but not sent to the page, its full Input and the text of its
-// answer, Output, each up to a bound with how many bytes past it were cut.
+// first line of its result, and, kept for reading a run but not sent to the page, its ID in the program's stream, its
+// Input up to a bound with how many bytes past it were cut, the text of its answer, Output, with how many bytes of it
+// have not come yet, and Waiting while its answer has not come.
 type ToolCall struct {
 	Name      string `json:"name"`
 	Arg       string `json:"arg"`
 	Detail    string `json:"detail"`
 	State     string `json:"state"`
+	ID        string `json:"id,omitempty"`
 	Input     string `json:"input,omitempty"`
 	InputCut  int    `json:"input_cut,omitempty"`
 	Output    string `json:"output,omitempty"`
 	OutputCut int    `json:"output_cut,omitempty"`
+	Waiting   bool   `json:"waiting,omitempty"`
+}
+
+// AnswerData is an answer's data: the call ID it answers, the part of the answer's text it adds, how many bytes of the
+// answer are still to come, and the call's state and detail once they are known, "" on a later part.
+type AnswerData struct {
+	ID        string `json:"id"`
+	State     string `json:"state,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	Output    string `json:"output,omitempty"`
+	OutputCut int    `json:"output_cut,omitempty"`
+}
+
+// Answer sets c's answer from a: it adds a's part to the output and ends the wait, and takes a's state and detail when
+// it has them.
+func (c *ToolCall) Answer(a AnswerData) {
+	c.Output += a.Output
+	c.OutputCut = a.OutputCut
+	c.Waiting = false
+	if a.State != "" {
+		c.State = a.State
+	}
+	if a.Detail != "" {
+		c.Detail = a.Detail
+	}
 }
 
 // QuestionData is a question entry's data: what the agent asked the person and when.

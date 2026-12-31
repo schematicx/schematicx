@@ -644,14 +644,24 @@ codex's JSONL stream becomes the run's entries:
 | Line | Becomes |
 |---|---|
 | `thread.started` | The run's session: its `thread_id`. |
-| `item.started`, an `mcp_tool_call` | A tools entry named after the tool, with its arguments as for `claude`; a `report` call is instead a report entry, `{ kind: "report", text }`, holding its progress sentence, which the chat shows as a progress line rather than a tool step. |
-| `item.started`, a `command_execution` | A tools entry `Bash` with the command. |
+| `item.started`, an `mcp_tool_call` | At once, a tools entry named after the tool, with its arguments as for `claude`, state `ok` and `waiting` set; a `report` call is instead a report entry, `{ kind: "report", text }`, holding its progress sentence, which the chat shows as a progress line rather than a tool step. |
+| `item.started`, a `command_execution` | At once, a tools entry `Bash` with the command, state `ok` and `waiting` set. |
+| `item.completed`, an `mcp_tool_call` or `command_execution` | The answer of the call its `id` started: it clears `waiting`, keeps the result's text, the error's message, or a command's `aggregated_output` followed by `exit code N`, and sets the state to `failed` on a `failed` status, an error or a nonzero exit code, else `ok`. It changes the stored tools entry and adds none, so the page's chat shows the call as it started. A completed call whose start never came is a tools entry of its own. |
 | `item.completed`, an `agent_message` | A message entry; the last one is checked for `I stopped:` as for `claude`. |
 | `turn.completed` | The turn's usage: input is `input_tokens` less `cached_input_tokens`, cache read is `cached_input_tokens`, and output is `output_tokens`. |
 | `turn.failed`, `error` | The run's failure reason: the message, cut to 300 characters, or `codex reported an error`. |
 
 Any other line is skipped. Usage is summed over the run's turns and stored with each `turn.completed`; a run whose
 stream never completed a turn stores no usage.
+
+For both programs a call's answer is kept whole: one longer than 1 MiB comes from the runner in parts of at most 1 MiB,
+each added to the call in order, so no report outgrows the runner's body limit. A call's input is kept to 1 MiB, with
+`input_cut` the bytes left out. A line of the stream is read up to 10 MiB; a longer one is skipped, and when its start
+names the call it answers (claude's `tool_use_id`, codex's item `id`), that call is answered in its place with the
+detail `answer not kept: its line was over the 10 MiB limit`, state `failed` when the start shows an error, a failed
+status or a nonzero exit code, else `ok`. When the stream ends, by an exit or a kill, each call still waiting is
+answered `failed` with the detail `no answer: the program ended first`: claude's group of calls is then stored as a
+tools entry, codex's started call changes to failed.
 
 A codex run fails with:
 

@@ -68,10 +68,13 @@ const (
 	Tools
 	// End is the turn's result text.
 	End
+	// Answer is the answer, or the next part of it, of the one call in Tools, given before by a Tools output with the
+	// same call ID.
+	Answer
 )
 
 // Output is one thing an agent's program printed, read at At. Text holds the text of a Text, Report or End output,
-// Tools the calls of a Tools output.
+// Tools the calls of a Tools output or the one call of an Answer output.
 type Output struct {
 	Kind  Kind
 	Text  string
@@ -79,9 +82,12 @@ type Output struct {
 	At    time.Time
 }
 
-// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state, and in full
-// its Input and the text of its answer, Output, each kept to a bound with how many bytes past it were cut.
+// ToolCall is one tool call: its ID in the program's stream, the tool, what it was called on, the first line of its
+// result and its state, and its Input, kept to a bound with how many bytes past it were cut. Output is the text of its
+// answer, or of a part of it, and OutputCut how many bytes of the answer follow in the Answer outputs after this one.
+// Waiting is set on a call given before its answer came.
 type ToolCall struct {
+	ID        string
 	Name      string
 	Arg       string
 	Detail    string
@@ -90,6 +96,7 @@ type ToolCall struct {
 	InputCut  int
 	Output    string
 	OutputCut int
+	Waiting   bool
 }
 
 // Event is what one line of the program's output gave, and the session the output has named so far.
@@ -292,8 +299,8 @@ func outputsOf(outputs []agentcli.Output) []Output {
 		var tools []ToolCall
 		for _, c := range o.Tools {
 			tools = append(tools, ToolCall{
-				Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State,
-				Input: c.Input, InputCut: c.InputCut, Output: c.Output, OutputCut: c.OutputCut,
+				ID: c.ID, Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State,
+				Input: c.Input, InputCut: c.InputCut, Output: c.Output, OutputCut: c.OutputCut, Waiting: c.Waiting,
 			})
 		}
 		out = append(out, Output{Kind: kindOf(o.Kind), Text: o.Text, Tools: tools, At: o.At})
@@ -311,6 +318,8 @@ func kindOf(k agentcli.Kind) Kind {
 		return Tools
 	case agentcli.End:
 		return End
+	case agentcli.Answer:
+		return Answer
 	default:
 		return Kind(0)
 	}
