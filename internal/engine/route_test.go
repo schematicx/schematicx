@@ -62,8 +62,6 @@ func scriptedClaude(t *testing.T, eng *engine.Engine, scripts ...string) func() 
 		cases.WriteString(strconv.Itoa(i+1) + ")\n" + s + "\n;;\n")
 	}
 	fakeClaudeScript(t, eng, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
-prompt=; prev=
-for a in "$@"; do [ "$prev" = -p ] && prompt=$a; prev=$a; done
 printf '%s' "$prompt" | head -n 1 > '`+out+`/'$n
 case $n in
 `+cases.String()+`esac

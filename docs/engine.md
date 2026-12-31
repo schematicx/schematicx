@@ -623,7 +623,7 @@ codex exec --json --sandbox read-only --skip-git-repo-check
 
 Each `-c` value is one argument. The URL is the run's own MCP endpoint, as `claude` gets it in `--mcp-config`, with a
 wildcard listen host replaced by `127.0.0.1`; nothing is written to a file. The station's `tools` are not passed: codex
-gets its read-only sandbox and the factory's MCP tools. The prompt, the same as `claude`'s `-p`, goes to codex's stdin,
+gets its read-only sandbox and the factory's MCP tools. The prompt goes to codex's stdin, as it goes to claude's,
 which the closing `-` names. A turn that goes on in the run's thread (the finish reminder, a
 reply to `ask_person`, a spawner woken by its spawns) adds `resume <thread id>` after the flags, with its own prompt on
 stdin; a run with no stored thread starts a fresh `exec` with that prompt instead. A Retry of a failed codex run is a
@@ -816,7 +816,7 @@ An agent at a station that lists `ask_person` may ask the person a question inst
 engine appends the run's question entry and moves the run to `waiting`; the agent's turn then ends. A waiting run holds
 no working slot, so other work items' runs go on, and it keeps its worktree, its uncommitted work and its claude
 session for the reply. The work item reads `needs-input` until then. A waiting run survives a restart: only running
-runs are failed by one.
+runs are failed by one, and only those whose runner holds no live turn (see below).
 
 ## Holding for a merge
 
@@ -948,7 +948,7 @@ that enters a wait station without a PR keeps waiting, and the engine logs that 
 queued run at a wait station ever be found, it fails, saying the station is a wait station, without starting claude.
 
 Holds live only in the database, so they survive a restart: the restarted server checks them on its first pass, and
-the restart's recovery, which fails running runs, leaves them alone.
+the restart's recovery, which fails the running runs whose job no separate runner holds, leaves them alone.
 
 ## Merging
 
@@ -1195,8 +1195,48 @@ held queued runs start at once.
 
 ## Restarting without losing work
 
-A restart fails every run it finds running with `RestartReason`, `stopped by a restart`, so each of those turns
-ends unfinished and has to be retried. To restart without that:
+A running run whose turn's job a runner took and has not ended goes on across a restart of the engine. The run keeps
+its grant at the gateway, which the restarted engine renews for the time the run has left, and its MCP token, so its
+agent's tool calls are answered again; its time limit keeps the deadline stored before the restart, and each turn's job
+carries only the time left until it, and an extension's wait past it, so the runner stops a turn at the run's deadline
+while the engine is away. A later turn of the run, a reminder or a fresh session, gets a new MCP token. Each runner
+announces itself again every 30 seconds (`runner.DefaultAnnounceEvery`), so the restarted engine learns its places,
+counting the run's place among them. The restarted engine
+waits up to `RunnerReturnWait`, 10 minutes, for that runner to extend or report on the job. Once it does, its reports are
+stored as before: a report sent again is confirmed and not stored twice. The run then ends as it would have without the
+restart: done once its agent called `finish`, with one reminder when its turn ended without it, a fresh session when its
+session could not be resumed, or failed at its time limit. A runner that does not come back within the wait fails the run
+with `RunnerLostReason`, `its runner did not come back within 10 minutes of the engine's restart`, and the removal of
+its worktree is stored as a clean-up; the run can be retried as any failed run, also one that asked the person or
+waits on its spawns, as its worktree is gone. While a run goes on so, the restart
+does not remove every run's temporary folder, only those of the runs it failed.
+
+This holds for the runs of a separate `schematicx runner start`, across a restart of `schematicx engine start`. The
+runner `schematicx start` runs in its own process stops with it, so its runs still end with it: the restarted
+`schematicx start` fails each of them at once with `RestartReason`, without waiting for a runner that is gone
+(`Engine.ProcessHolder`). A stopped engine, on SIGTERM or Ctrl-C, stops only the turns of `ProcessHolder`: it leaves
+each turn of a separate runner going, with its job, folders and grant, as a killed or crashed engine does, so an update
+is a stop and a start. From the moment it is told to stop, it takes no new call from runners, agents' tools or people
+(`httpapi.Gate`): each is answered at once 503 with the header `Schematicx-Not-Taken: stopping`
+(`factory.NotTakenHeader`) and `{"error"}` saying that the engine is stopping and did not take the call, so a runner's
+client and its relay send it again to the restarted engine. Only the calls of its own runner still go in, so that runner
+ends its turns through the server. It starts no new run or clean-up (`Engine.StopStarting`), and ends at once the
+calls that stay open and may be sent again unchanged (`httpapi.LongCall`: event streams, and runners' held takes and
+lease extensions), without waiting for them. A call it took before always gives its own answer, never one of the gate's:
+a take that had already claimed a job gives it to its runner, and one that got nothing answers 204, so the runner's next
+take is refused at the door. The other calls it took may finish, with their contexts and their runs live, for at most
+`shutdownTimeout` (5 s); only then does it leave the turns to their runners and stop its gateway, so a `finish`, a
+question or a GitHub-backed tool already under way is carried out first. The context of a call still under way at that
+point is ended, and a call that ends well all the same still answers so. An agent's tool call that fails then may have
+been carried out: it answers 503 without `Schematicx-Not-Taken` (`httpapi.WriteCut`), so a runner's relay tells the
+agent so instead of sending it again, and a tool's own error result says so after its text. A report that reaches a job
+it left to its runner is answered as a call it did not take (`factory.ErrJobDetached`); a last report it stored before
+that still ends the run. It waits for the runs it went on with after its own start to end or be left to their runners in
+turn, and for no run that goes on elsewhere.
+
+The restart fails every other run it finds running, one whose job no runner took or whose job had ended, with
+`RestartReason`, `stopped by a restart`, so each of those turns ends unfinished and has to be retried. `schematicx
+start` with its own runner still ends its runs that way. To restart it without losing any run:
 
 1. Call `pause` with a reason. No new run starts; running agents and their spawns go on.
 2. Call `factory_status` until `paused` is true and `runningAgents` is 0. `runningAgents` counts running agents,
@@ -1241,8 +1281,11 @@ it.
 ### Spawn limits
 
 Spawning stays bounded. An agent is its work item, station and agent number, so its limits count over every run of
-it, resumed or retried. After the checks of its arguments, `spawn` refuses with the first limit that applies, in this
-order, and stores no run:
+it, resumed or retried. The numbers below are the defaults; a factory sets its own, or `none` for no limit, with
+`spawn_limits` in its `factory.yaml` (see [factory.yaml](definition.md#factoryyaml)), and a refusal names the
+factory's number. The limits are read from the definition current at each `spawn` call, so a changed one counts for
+an agent already running from its next spawn on. After the checks of its arguments, `spawn` refuses with the first
+limit that applies, in this order, and stores no run:
 
 1. A spawn of a spawn of a spawn: spawns go at most 2 levels deep. A spawn at depth 2 gets
    `Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2.`
@@ -1297,8 +1340,9 @@ and writes no label; its spawner gets it as `Outcome: failed` with the reason. R
 item's main line, so a failed spawn has no retry of its own: while its spawner waits, retrying the work item answers
 409.
 
-A restart fails a running spawn with `stopped by a restart`, as it does any running run, and removes the spawn's own
-worktree; its branch stays. A queued spawn stays queued, and a spawner waiting on its spawns stays waiting. On the
+A restart fails a running spawn whose turn's job no separate runner holds with `stopped by a restart`, as it does such
+a running run, and removes the spawn's own worktree; its branch stays. A spawn whose job a separate runner holds goes
+on, as under "Restarting without losing work". A queued spawn stays queued, and a spawner waiting on its spawns stays waiting. On the
 next pass the spawner whose spawns have all ended is resumed with their results, and queued spawns start before new
 work items at stations of equal priority.
 

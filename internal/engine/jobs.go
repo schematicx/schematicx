@@ -54,6 +54,10 @@ type jobWait struct {
 	leaseUntil time.Time
 	lapsed     bool
 	lastStored bool
+	// detached marks a job left to its runner as the engine shuts down: nothing of it is stored any more.
+	detached bool
+	// unreturned marks a job a restarted engine took over whose holder has not extended or reported on it since.
+	unreturned bool
 	// lapsedCh is closed once lapsed is set.
 	lapsedCh chan struct{}
 
@@ -177,6 +181,16 @@ func (b *jobBoard) withdraw(w *jobWait) bool {
 	return true
 }
 
+// restore puts w, a job a runner took before the engine restarted, back on the board.
+func (b *jobBoard) restore(w *jobWait) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.waiting == nil {
+		b.waiting = map[int64]*jobWait{}
+	}
+	b.waiting[w.id] = w
+}
+
 func (b *jobBoard) find(id int64) *jobWait {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -218,13 +232,21 @@ func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*j
 	return w, nil
 }
 
+// errDetached is the error of a turn left to its runner as the engine shuts down: the runner goes on with it, and the
+// restarted engine goes on with its run.
+var errDetached = errors.New("the engine shut down; the turn's runner goes on with it")
+
 // waitForJob waits until job's last report arrives, and answers it, or a failure: no runner took the job before the
 // turn was stopped, its runner did not extend the lease in time, which ends the job, or a report of its runner was
-// refused for good. Once turnCtx ends, its cause is
-// recorded on the job as its stop, for the answers to its runner.
-func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jobEnd, string, error) {
+// refused for good. Once turnCtx, which ends with ctx, ends, its cause is recorded on the job as its stop, for the
+// answers to its runner. Once ctx, the engine's, ends while a runner other than ProcessHolder holds the job, also after
+// turnCtx ended, that detaches the job, which answers its reports and extensions with factory.ErrJobDetached from then
+// on, answers errDetached and leaves the job live, as a killed engine does. A job whose last report was stored first is
+// answered as without the shutdown.
+func (r *Engine) waitForJob(ctx, turnCtx context.Context, job *jobWait) (jobEnd, string, error) {
+	storeCtx := context.WithoutCancel(ctx)
 	taken := job.takenCh
-	stopped := turnCtx.Done()
+	stopped, shutDown := turnCtx.Done(), ctx.Done()
 	var lease *time.Timer
 	var leaseEnded <-chan time.Time
 	defer func() {
@@ -256,20 +278,63 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 			return jobEnd{}, r.lapsedReason(job), nil
 		case <-stopped:
 			stopped = nil
+			if ctx.Err() != nil {
+				// The shutdown's own case decides whether the turn is stopped or left to its runner.
+				continue
+			}
 			job.stop(context.Cause(turnCtx))
 			if r.jobs.withdraw(job) {
-				if err := r.Store.EndJob(storeCtx, job.id); err != nil {
-					return jobEnd{}, "", err
-				}
-				return jobEnd{}, "no runner took the turn before it was stopped", nil
+				return r.endWithdrawn(storeCtx, job)
 			}
+		case <-shutDown:
+			stopped, shutDown = nil, nil
+			if r.jobs.withdraw(job) {
+				return r.endWithdrawn(storeCtx, job)
+			}
+			if job.holder == r.ProcessHolder {
+				job.stop(context.Cause(turnCtx))
+				continue
+			}
+			if r.beforeDetach != nil {
+				r.beforeDetach()
+			}
+			if job.detach() {
+				return jobEnd{}, "", errDetached
+			}
+			// The last report was stored before the job could be detached, so its end is the run's.
+			taken, leaseEnded = nil, nil
 		}
 	}
+}
+
+// detach marks w detached and reports true, or false when its last report was stored first.
+func (w *jobWait) detach() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.lastStored {
+		return false
+	}
+	w.detached = true
+	return true
+}
+
+// endWithdrawn ends w's job, which was withdrawn before a runner took it, and answers as waitForJob does.
+func (r *Engine) endWithdrawn(ctx context.Context, w *jobWait) (jobEnd, string, error) {
+	if err := r.Store.EndJob(ctx, w.id); err != nil {
+		return jobEnd{}, "", err
+	}
+	return jobEnd{}, "no runner took the turn before it was stopped", nil
 }
 
 // lapsedReason stops w's turn, so its holder's open extension answers the stop, and gives the run's failure.
 func (r *Engine) lapsedReason(w *jobWait) string {
 	w.stop(errLeaseLapsed)
+	w.mu.Lock()
+	unreturned := w.unreturned
+	w.mu.Unlock()
+	if unreturned {
+		return RunnerLostReason
+	}
 	return fmt.Sprintf("runner %s did not extend its job in time", w.holder)
 }
 
@@ -366,6 +431,7 @@ func (r *Engine) TakeJob(ctx context.Context, holder string) (int64, runner.Turn
 			continue
 		}
 		req.MCPURL, req.Authorization = w.mcpURL, w.authorization
+		req.TimeLimit = r.turnLimit(w.t.runID, req.TimeLimit)
 		w.mu.Lock()
 		w.given = &req
 		w.mu.Unlock()
@@ -407,7 +473,20 @@ func (r *Engine) RetakeJob(ctx context.Context, holder string, jobID int64) (run
 	if _, ok, err := r.extendLease(ctx, w); err != nil || !ok {
 		return runner.TurnRequest{}, false, err
 	}
-	return *given, true, nil
+	req := *given
+	req.TimeLimit = r.turnLimit(w.t.runID, req.TimeLimit)
+	return req, true, nil
+}
+
+// turnLimit is limit, or less when run runID's time limit ends sooner, so a runner that counts a turn's limit from its
+// take stops it at the run's deadline also while this engine is away. It ends an extension's wait after the deadline,
+// so while the engine is up its own stop reaches the runner first and the run fails with the time limit's reason.
+func (r *Engine) turnLimit(runID int64, limit time.Duration) time.Duration {
+	deadline, ok := r.runDeadline(runID)
+	if !ok {
+		return limit
+	}
+	return min(limit, max(time.Until(deadline), 0)+r.extendWait())
 }
 
 // ExtendJob moves the end of holder's lease on job jobID to JobLease from now and answers it, or false when holder
@@ -443,6 +522,9 @@ func (r *Engine) ExtendJob(ctx context.Context, holder string, jobID int64) (tim
 func (r *Engine) extendLease(ctx context.Context, w *jobWait) (time.Time, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.detached {
+		return time.Time{}, false, fmt.Errorf("extend job %d: %w", w.id, factory.ErrJobDetached)
+	}
 	now := r.now()
 	if w.lapsed || w.lastStored || !now.Before(w.leaseUntil) {
 		return time.Time{}, false, nil
@@ -453,6 +535,7 @@ func (r *Engine) extendLease(ctx context.Context, w *jobWait) (time.Time, bool, 
 		return time.Time{}, false, err
 	}
 	w.leaseUntil = until
+	w.unreturned = false
 	return until, true, nil
 }
 
@@ -488,6 +571,9 @@ func (r *Engine) ReportJob(ctx context.Context, holder string, jobID, number int
 		}
 		return false, 0, nil, err
 	}
+	if errors.Is(err, factory.ErrJobDetached) {
+		return false, 0, nil, err
+	}
 	if err != nil {
 		w.end(jobEnd{err: err})
 		return false, 0, nil, err
@@ -517,6 +603,9 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 	defer unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.detached {
+		return factory.JobReceipt{}, fmt.Errorf("report %d of job %d: %w", number, w.id, factory.ErrJobDetached)
+	}
 	if w.t.session.stored {
 		session = ""
 	}
@@ -527,8 +616,14 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 		}
 	}
 	receipt, err := r.Store.StoreJobReport(ctx, w.id, holder, number, entries, session, last)
-	if err != nil || !receipt.Stored {
+	if err != nil {
 		return receipt, err
+	}
+	if !w.lapsed {
+		w.unreturned = false
+	}
+	if !receipt.Stored {
+		return receipt, nil
 	}
 	if last {
 		w.lastStored = true
@@ -549,7 +644,7 @@ func (r *Engine) storeReport(ctx context.Context, w *jobWait, holder string, num
 // reason. A job whose lease lapsed or whose last report was stored keeps the end it has.
 func (r *Engine) refuseForGood(ctx context.Context, w *jobWait, refusal error) error {
 	w.mu.Lock()
-	if w.lapsed || w.lastStored {
+	if w.lapsed || w.lastStored || w.detached {
 		w.mu.Unlock()
 		return nil
 	}

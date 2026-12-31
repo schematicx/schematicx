@@ -163,7 +163,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 					InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheCreationTokens: 4,
 				},
 				SawResult: true, Session: "s-1", LastMessage: "Done.", ResultError: "max turns", ExitFailed: true,
-				ExitReason: "exit status 1", ResumeRefused: true, RefusalReason: "no such session",
+				ExitReason: "exit status 1", ResumeRefused: true, RefusalReason: "no such session", TimedOut: true,
 			})
 		},
 		"Repos": func(t *testing.T) {

@@ -137,7 +137,8 @@ func (r *Engine) cleanUp(ctx context.Context, c factory.Cleanup) error {
 // cleanUpNow stores c and sends it at once, without waiting for its answer, as cleanUp does on a wake. Called before
 // the run that leaves the folder ends, it is going before any later run of the work item asks its first action, which
 // waits for it (act), so the next run never prepares its worktree before the last one's is removed. It is tried again
-// as cleanUp's are. storeCtx is for the store, ctx for the action. Its error is only a failing store.
+// as cleanUp's are. After StopStarting it is only stored, for the next start. storeCtx is for the store, ctx for
+// the action. Its error is only a failing store.
 func (r *Engine) cleanUpNow(ctx, storeCtx context.Context, c factory.Cleanup) error {
 	r.cleanups.sending.Lock()
 	defer r.cleanups.sending.Unlock()
@@ -147,7 +148,7 @@ func (r *Engine) cleanUpNow(ctx, storeCtx context.Context, c factory.Cleanup) er
 		return err
 	}
 	c.ID, c.NextTry, c.CreatedAt = id, at, at
-	if r.actionHolder(c.WorkItem) != "" && r.cleanups.start(c) {
+	if !r.startsStopped.Load() && r.actionHolder(c.WorkItem) != "" && r.cleanups.start(c) {
 		go r.carryOutCleanup(ctx, c, false)
 	}
 	return nil
@@ -156,6 +157,9 @@ func (r *Engine) cleanUpNow(ctx, storeCtx context.Context, c factory.Cleanup) er
 // sendDueCleanups sends each due clean-up not going yet as an action of its own, once a runner is announced to carry
 // it out, and returns without waiting for their answers. The error is only a failing store.
 func (r *Engine) sendDueCleanups(ctx context.Context) error {
+	if r.startsStopped.Load() {
+		return nil
+	}
 	r.cleanups.sending.Lock()
 	defer r.cleanups.sending.Unlock()
 	due, err := r.Store.DueCleanups(ctx, r.now())
@@ -163,6 +167,9 @@ func (r *Engine) sendDueCleanups(ctx context.Context) error {
 		return err
 	}
 	for _, c := range due {
+		if r.startsStopped.Load() {
+			return nil
+		}
 		if r.actionHolder(c.WorkItem) == "" {
 			continue
 		}

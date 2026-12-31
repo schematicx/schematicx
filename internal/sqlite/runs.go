@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -800,11 +801,163 @@ func (s *Store) SetRunProvider(ctx context.Context, runID int64, provider, model
 	return nil
 }
 
+// SetRunDeadline stores deadline as the end of run runID's time limit; the zero time stores none.
+func (s *Store) SetRunDeadline(ctx context.Context, runID int64, deadline time.Time) error {
+	text := ""
+	if !deadline.IsZero() {
+		text = formatLease(deadline)
+	}
+	n, err := New(s.writer).SetRunDeadline(ctx, SetRunDeadlineParams{Deadline: text, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set deadline of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunReminded stores that run runID's agent was reminded to call finish.
+func (s *Store) SetRunReminded(ctx context.Context, runID int64) error {
+	n, err := New(s.writer).SetRunReminded(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set run %d reminded: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunFallback stores prompt as the prompt of the fresh session run runID falls back to; "" stores none.
+func (s *Store) SetRunFallback(ctx context.Context, runID int64, prompt string) error {
+	n, err := New(s.writer).SetRunFallback(ctx, SetRunFallbackParams{FallbackPrompt: prompt, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set fallback of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// SetRunGrantBranch stores branch as the branch run runID's gateway grant names.
+func (s *Store) SetRunGrantBranch(ctx context.Context, runID int64, branch string) error {
+	n, err := New(s.writer).SetRunGrantBranch(ctx, SetRunGrantBranchParams{GrantBranch: branch, ID: runID})
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set grant branch of run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// UnparkRun moves run runID, waiting for a reply or for its spawns, back to running, so it can be ended as a running run
+// is, or answers ErrNotFound when it does not wait.
+func (s *Store) UnparkRun(ctx context.Context, runID int64) error {
+	n, err := New(s.writer).UnparkRun(ctx, runID)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("unpark run %d: %w", runID, err)
+	}
+	return nil
+}
+
+// RunResume returns what run runID's turns stored for a restarted engine to go on with them, or ErrNotFound.
+func (s *Store) RunResume(ctx context.Context, runID int64) (factory.RunResume, error) {
+	row, err := New(s.reader).GetRunResume(ctx, runID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return factory.RunResume{}, fmt.Errorf("read what run %d keeps to resume: %w", runID, err)
+	}
+	resume := factory.RunResume{
+		Reminded: row.Reminded != 0, Fallback: row.FallbackPrompt, Branch: row.GrantBranch, MCPTokenHash: row.McpTokenHash,
+		Session: row.SessionID,
+		Usage: factory.Usage{
+			InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
+			CacheCreationTokens: row.CacheCreationTokens,
+		},
+	}
+	if row.Deadline != "" {
+		if resume.Deadline, err = time.Parse(time.RFC3339, row.Deadline); err != nil {
+			return factory.RunResume{}, fmt.Errorf("read the deadline of run %d: %w", runID, err)
+		}
+	}
+	resume.Parked = factory.Status(row.Status) == factory.RunWaiting
+	resume.Box = factory.FinishBox{
+		Failure: row.FinishFailure, Refusals: int(row.OutcomeRefusals), SignIn: row.SignInServer,
+		SignInResume: row.SignInResume,
+	}
+	if row.FinishSummary != "" {
+		resume.Box.Finish = &factory.Finish{
+			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
+			ReviewedHead: row.FinishReviewedHead, HoldFor: row.FinishHoldFor,
+		}
+	}
+	if row.FinishArrival != "" {
+		var arrival factory.Arrival
+		if err := json.Unmarshal([]byte(row.FinishArrival), &arrival); err != nil {
+			return factory.RunResume{}, fmt.Errorf("read the finish arrival of run %d: %w", runID, err)
+		}
+		resume.Box.Arrival = &arrival
+	}
+	return resume, nil
+}
+
+// SetRunFinishBox stores box as what running run runID's agent handed in or ran into, or ErrNotFound when no such run
+// is running. Only a box with a finish keeps its arrival.
+func (s *Store) SetRunFinishBox(ctx context.Context, runID int64, box factory.FinishBox) error {
+	params := SetRunFinishBoxParams{
+		FinishFailure: box.Failure, OutcomeRefusals: int64(box.Refusals), SignInServer: box.SignIn,
+		SignInResume: box.SignInResume, ID: runID,
+	}
+	if f := box.Finish; f != nil {
+		params.FinishSummary, params.FinishShort, params.FinishOutcome, params.FinishNext = f.Summary, f.Short,
+			f.Outcome, f.Next
+		params.FinishReviewedHead, params.FinishHoldFor = f.ReviewedHead, f.HoldFor
+		if box.Arrival != nil {
+			arrival, err := json.Marshal(box.Arrival)
+			if err != nil {
+				return fmt.Errorf("set finish box of run %d: %w", runID, err)
+			}
+			params.FinishArrival = string(arrival)
+		}
+	}
+	n, err := New(s.writer).SetRunFinishBox(ctx, params)
+	if err == nil && n == 0 {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set finish box of run %d: %w", runID, err)
+	}
+	return nil
+}
+
 // ListRunningRuns returns every running run with its work item's reference and repository, oldest first.
 func (s *Store) ListRunningRuns(ctx context.Context) ([]factory.RunningRun, error) {
 	rows, err := New(s.reader).ListRunningRuns(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list running runs: %w", err)
+	}
+	runs := make([]factory.RunningRun, 0, len(rows))
+	for _, row := range rows {
+		runs = append(runs, factory.RunningRun{
+			ID: row.ID, Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, ParentRunID: row.ParentRunID,
+		})
+	}
+	return runs, nil
+}
+
+// ListWaitingRuns returns every waiting run with its work item's reference and repository, oldest first.
+func (s *Store) ListWaitingRuns(ctx context.Context) ([]factory.RunningRun, error) {
+	rows, err := New(s.reader).ListWaitingRuns(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list waiting runs: %w", err)
 	}
 	runs := make([]factory.RunningRun, 0, len(rows))
 	for _, row := range rows {
@@ -942,6 +1095,10 @@ func toRun(row Run) (factory.Run, error) {
 		Replied:       row.Status == string(factory.RunWaiting) && row.RepliedAt.Valid,
 		SpawnTitle:    row.SpawnTitle,
 		Depth:         int(row.Depth),
+	}
+	// A running run holds its agent's finish too, kept for a restart, which is not yet the run's.
+	if r.Status == factory.RunRunning {
+		r.Finish = factory.Finish{}
 	}
 	if row.ParentRunID.Valid {
 		r.SpawnedBy = &factory.SpawnedBy{

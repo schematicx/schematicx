@@ -58,7 +58,8 @@ func InRun(runID int64) string { return "run " + strconv.FormatInt(runID, 10) }
 // GrantOf is OrderHeader's value for run runID's grant, which also lets the run's jobs in again after its end.
 func GrantOf(runID int64) string { return "grant " + strconv.FormatInt(runID, 10) }
 
-// RenewOf is OrderHeader's value for the renewal of run runID's grant.
+// RenewOf is OrderHeader's value for the renewal of run runID's grant, which, as a grant, lets the run's jobs in again
+// after an end: the gateway refuses the renewal and the jobs of a run whose grant it ended.
 func RenewOf(runID int64) string { return "renew " + strconv.FormatInt(runID, 10) }
 
 // EndOf is OrderHeader's value for the end of run runID's grant: it is handed out once the run's jobs taken before it
@@ -120,6 +121,11 @@ const (
 type order struct {
 	kind orderKind
 	run  int64
+}
+
+// grants reports whether o is a run's grant or its renewal, after which the run's jobs are let in.
+func (o order) grants() bool {
+	return o.kind == grantJob || o.kind == renewJob
 }
 
 // orderOf reads OrderHeader's value; one it cannot read is the engine's own job, which the gateway checks as any other.
@@ -231,8 +237,8 @@ func (b *Board) add(j *job) error {
 	b.last++
 	j.ID = b.last
 	switch j.order.kind {
-	case ownJob, inRunJob, renewJob:
-	case grantJob:
+	case ownJob, inRunJob:
+	case grantJob, renewJob:
 		b.grantedAt[j.order.run] = j.ID
 	case endJob:
 		b.endedAt[j.order.run] = j.ID
@@ -288,7 +294,7 @@ func (b *Board) giveUp(j *job) bool {
 	}
 	delete(b.live, j.ID)
 	b.waiting = slices.DeleteFunc(b.waiting, func(w *job) bool { return w == j })
-	if j.order.kind == grantJob {
+	if j.order.grants() {
 		b.withdrawGrant(j)
 	}
 	b.wake()
@@ -305,7 +311,7 @@ func (b *Board) withdrawGrant(j *job) {
 	}
 	last := b.grantTakenAt[run]
 	for id, w := range b.live {
-		if w.order == (order{kind: grantJob, run: run}) {
+		if w.order.run == run && w.order.grants() {
 			last = max(last, id)
 		}
 	}
@@ -335,7 +341,7 @@ func (b *Board) next() (Job, <-chan struct{}, bool) {
 	j := b.waiting[i]
 	b.waiting = slices.Delete(b.waiting, i, i+1)
 	j.taken = true
-	if j.order.kind == grantJob {
+	if j.order.grants() {
 		b.grantTakenAt[j.order.run] = max(b.grantTakenAt[j.order.run], j.ID)
 	}
 	j.TimeoutMS = timeLeft(j.deadline)

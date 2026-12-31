@@ -139,6 +139,13 @@ JOIN work_items ON work_items.id = runs.work_item_id
 WHERE runs.status = 'running'
 ORDER BY runs.id;
 
+-- name: ListWaitingRuns :many
+SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
+    CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id FROM runs
+JOIN work_items ON work_items.id = runs.work_item_id
+WHERE runs.status = 'waiting'
+ORDER BY runs.id;
+
 -- name: WorkItemBranchMadeForRun :one
 SELECT work_items.branch_made FROM work_items
 JOIN runs ON runs.work_item_id = work_items.id
@@ -278,7 +285,9 @@ WHERE runs.status = 'waiting' AND runs.replied_at IS NOT NULL
 ORDER BY runs.replied_at, runs.id;
 
 -- name: ResumeRun :execrows
-UPDATE runs SET status = 'running', replied_at = NULL, mcp_token_hash = ''
+UPDATE runs SET status = 'running', replied_at = NULL, mcp_token_hash = '', finish_summary = '', finish_short = '', finish_outcome = '',
+    finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = ? AND status = 'waiting' AND replied_at IS NOT NULL;
 
 -- name: HoldWorkItemForRun :execrows
@@ -308,7 +317,9 @@ WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
 
 -- name: RequeueRunningRun :execrows
 UPDATE runs SET status = 'queued',
-    resume_prompt = CASE WHEN session_id != '' THEN sqlc.arg(resume_prompt) ELSE '' END
+    resume_prompt = CASE WHEN session_id != '' THEN sqlc.arg(resume_prompt) ELSE '' END, finish_summary = '', finish_short = '', finish_outcome = '',
+    finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = sqlc.arg(id) AND status = 'running';
 
 -- name: HoldWorkItemForSignIn :execrows
@@ -444,7 +455,9 @@ ORDER BY s.id;
 UPDATE runs SET collected = 1 WHERE id = ? AND collected = 0;
 
 -- name: ResumeSpawner :execrows
-UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = ''
+UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = '', finish_summary = '', finish_short = '', finish_outcome = '',
+    finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1;
 
 -- name: SessionAndTokensOfRun :one
@@ -513,3 +526,33 @@ WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number)
     AND COALESCE((SELECT p.station = sqlc.arg(station) AND p.status = 'failed' FROM runs p
         WHERE p.work_item_id = r.work_item_id AND p.parent_run_id IS NULL AND p.status != 'queued'
         ORDER BY p.id DESC LIMIT 1), 0) = 0;
+
+-- name: UnparkRun :execrows
+UPDATE runs SET status = 'running', waits_on_spawns = 0, replied_at = NULL WHERE id = ? AND status = 'waiting';
+
+-- name: SetRunDeadline :execrows
+UPDATE runs SET deadline = ? WHERE id = ?;
+
+-- name: SetRunReminded :execrows
+UPDATE runs SET reminded = 1 WHERE id = ?;
+
+-- name: SetRunFallback :execrows
+UPDATE runs SET fallback_prompt = ? WHERE id = ?;
+
+-- name: SetRunGrantBranch :execrows
+UPDATE runs SET grant_branch = ? WHERE id = ?;
+
+-- name: GetRunResume :one
+SELECT deadline, reminded, fallback_prompt, grant_branch, mcp_token_hash, session_id, input_tokens, output_tokens,
+    cache_read_tokens, cache_creation_tokens, status, finish_summary, finish_short, finish_outcome, finish_next,
+    finish_reviewed_head, finish_hold_for, finish_arrival, finish_failure, outcome_refusals, sign_in_server,
+    sign_in_resume FROM runs WHERE id = ?;
+
+-- name: SetRunFinishBox :execrows
+UPDATE runs SET finish_summary = sqlc.arg(finish_summary), finish_short = sqlc.arg(finish_short),
+    finish_outcome = sqlc.arg(finish_outcome), finish_next = sqlc.arg(finish_next),
+    finish_reviewed_head = sqlc.arg(finish_reviewed_head), finish_hold_for = sqlc.arg(finish_hold_for),
+    finish_arrival = sqlc.arg(finish_arrival), finish_failure = sqlc.arg(finish_failure),
+    outcome_refusals = sqlc.arg(outcome_refusals), sign_in_server = sqlc.arg(sign_in_server),
+    sign_in_resume = sqlc.arg(sign_in_resume)
+WHERE id = sqlc.arg(id) AND status = 'running';

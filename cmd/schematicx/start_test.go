@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
+	agentrun "github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/factoryedit"
@@ -82,6 +84,12 @@ func startWithOptions(t *testing.T, opts startOptions) (string, func() startResu
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startOnListener(t, opts, listener)
+}
+
+// startOnListener is startWithOptions serving on listener, which it closes once the server returned.
+func startOnListener(t *testing.T, opts startOptions, listener net.Listener) (string, func() startResult) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	var out, errOut bytes.Buffer
 	done := make(chan int, 1)
@@ -858,6 +866,169 @@ func TestStart_FailsARunLeftRunningByARestartAndLetsItBeRetried(t *testing.T) {
 	}
 	if data, err := os.ReadFile(calls); err != nil || strings.Count(string(data), "call") != 1 {
 		t.Errorf("claude calls after the restart = %q, %v; want one", data, err)
+	}
+}
+
+func TestStart_FailsARunOfItsOwnRunnerWhoseTurnAKilledStartLeftLiveAtOnce(t *testing.T) {
+	// Given a home whose work item M-1 has a run held by a hanging claude, and its turn's job left live by a start
+	// that was killed instead of stopped
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	home, _, token, opts := runHome(t)
+	_, stop := startWithOptions(t, opts)
+	waitForFile(t, started)
+	if result := stop(); result.code != 0 {
+		t.Fatalf("first stop = %d, stderr %q", result.code, result.stderr)
+	}
+	reopenTurnJobs(t, filepath.Join(home, "schematicx.db"))
+
+	// When starting again and reading M-1
+	base, _ := startWithOptions(t, opts)
+	recovered := getDetail(t, base, signInCookie(t, base, token))
+
+	// Then M-1 reads failed by the restart, without waiting for its runner to come back
+	if recovered.Status != "failed" || recovered.Run.FailureReason != agentrun.RestartReason {
+		t.Errorf("M-1 after the restart = %+v, want failed with %q", recovered, agentrun.RestartReason)
+	}
+}
+
+func TestStart_EndsTheTurnOfItsOwnRunnerWithinTheShutdownTimeoutWhenStopped(t *testing.T) {
+	// Given a started server whose work item M-1 has a run held by a hanging claude of its own runner
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	home, _, _, opts := runHome(t)
+	_, stop := startWithOptions(t, opts)
+	waitForFile(t, started)
+
+	// When stopping the server
+	began := time.Now()
+	result := stop()
+	took := time.Since(began)
+
+	// Then it exits 0 within the shutdown timeout with the turn's job ended, as its runner's end got past the gate
+	if result.code != 0 || took >= shutdownTimeout {
+		t.Fatalf("stop = %d after %s, stderr %q; want 0 within %s", result.code, took, result.stderr, shutdownTimeout)
+	}
+	if live := liveTurnJobs(t, filepath.Join(home, "schematicx.db")); live != 0 {
+		t.Errorf("%d turn jobs live after the stop, want 0", live)
+	}
+}
+
+func TestStart_LetsACallThroughTheGatewayUnderWayWhenStoppedFinishWithItsRealAnswer(t *testing.T) {
+	// Given a started server whose definition is a clone of acme/factory, and a fake GitHub that holds its list of open
+	// pull requests, which has the open edit #3 of minimal, until the test lets it go
+	asked, release := make(chan struct{}), make(chan struct{})
+	var askedOnce sync.Once
+	fakeGitHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveTokensLoginAndLabelEvents(w, r) {
+			return
+		}
+		if r.URL.Path != "/repos/acme/factory/pulls" {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
+		askedOnce.Do(func() { close(asked) })
+		<-release
+		_, _ = io.WriteString(w, `[{"number":3,"html_url":"https://github.com/acme/factory/pull/3",`+
+			`"head":{"ref":"factory-edit/minimal-1"}}]`)
+	}))
+	t.Cleanup(fakeGitHub.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", gitClone(t), "--github", "acme/widgets", "--yes"))
+	var dir string
+	rewriteConfig(t, home, func(c *config.Config) { dir = c.Definition })
+	for _, args := range [][]string{
+		{"init", "--quiet", dir},
+		{"-C", dir, "remote", "add", "origin", "https://github.com/acme/factory.git"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	base, stop := startWithOptions(t, startOptions{
+		gitHubGitURL: cloneOrigin, home: home, pollInterval: time.Hour,
+		github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")},
+	})
+	cookie := signInCookie(t, base, token)
+	edit := `{"changes":[{"path":"factories/minimal/stations/triage.md","content":"Triage it.\n"}]}`
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/api/factories/minimal/edits",
+		strings.NewReader(edit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	answered := make(chan string, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answered <- err.Error()
+			return
+		}
+		_ = resp.Body.Close()
+		answered <- resp.Status
+	}()
+	<-asked
+
+	// When the server is stopped while GitHub holds the list, and GitHub answers once the server takes no new call
+	stopped := make(chan startResult, 1)
+	go func() { stopped <- stop() }()
+	for deadline := time.Now().Add(shutdownTimeout); ; time.Sleep(10 * time.Millisecond) {
+		if code, _ := httpGet(t, base+"/api/session"); code == http.StatusServiceUnavailable {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server never refused a new call after the stop")
+		}
+	}
+	close(release)
+
+	// Then the save gets GitHub's answer, refused for the open #3, and the server exits 0
+	if got := <-answered; got != "409 Conflict" {
+		t.Errorf("POST edits = %s, want 409 Conflict for the open edit #3", got)
+	}
+	if result := <-stopped; result.code != 0 {
+		t.Errorf("stop = %d, stderr %q; want 0", result.code, result.stderr)
+	}
+}
+
+// liveTurnJobs counts the turn jobs in the database at path that have not ended.
+func liveTurnJobs(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var n int
+	if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM jobs WHERE kind = 'turn' AND ended = 0").Scan(&n); err != nil {
+		t.Fatalf("count live turn jobs: %v", err)
+	}
+	return n
+}
+
+// reopenTurnJobs marks the turn jobs in the database at path not ended, as a process killed before it ended them
+// leaves them.
+func reopenTurnJobs(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	res, err := db.ExecContext(t.Context(), "UPDATE jobs SET ended = 0 WHERE kind = 'turn'")
+	if err != nil {
+		t.Fatalf("reopen turn jobs: %v", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		t.Fatalf("reopen turn jobs: %d rows, %v; want some", n, err)
 	}
 }
 

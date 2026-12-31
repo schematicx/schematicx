@@ -106,7 +106,7 @@ type Event struct {
 
 // TurnEnd is how a turn ended: StartFailure when the program never started, else what its output reported and how it
 // exited. ExitReason says how the program failed when ExitFailed; ResumeRefused tells that it refused to go on in
-// the session, for RefusalReason.
+// the session, for RefusalReason. TimedOut tells that the runner ended the program at the turn's time limit.
 type TurnEnd struct {
 	StartFailure  string
 	Usage         factory.Usage
@@ -118,6 +118,7 @@ type TurnEnd struct {
 	ExitReason    string
 	ResumeRefused bool
 	RefusalReason string
+	TimedOut      bool
 }
 
 // Turn is a started turn. Read Events until it closes, then End.
@@ -191,13 +192,12 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 		origin = worktree.OriginURL(ctx, dir)
 	}
 	t := agentcli.Turn{
-		Program: program, Provider: req.Provider, Dir: dir, Now: a.now,
+		Program: program, Provider: req.Provider, Dir: dir, Stdin: req.Prompt, Now: a.now,
 		Log: a.logger().With("work_item", req.Ref, "run", req.RunID),
 	}
 	if req.Provider == factory.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
 		t.Env = append(a.env(req, origin, "OPENAI_API_KEY", "TMPDIR"), "TMPDIR="+tmp)
-		t.Stdin = req.Prompt
 		t.Args = agentcli.CodexArgs(req.MCPURL, req.TimeLimit, req.Model, req.Session)
 		return t, nil
 	}
@@ -208,7 +208,7 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 	// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
 	t.Env = append(a.env(req, origin, "TMPDIR"), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", req.TimeLimit.Milliseconds()),
 		"TMPDIR="+tmp)
-	t.Args = agentcli.ClaudeArgs(req.Prompt, req.AllowedTools, mcpConfig, req.Model, req.Session)
+	t.Args = agentcli.ClaudeArgs(req.AllowedTools, mcpConfig, req.Model, req.Session)
 	return t, nil
 }
 

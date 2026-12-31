@@ -299,7 +299,7 @@ func TestRunOnce_GivesClaudeAHowToFinishSectionNamingTheNextStation(t *testing.T
 	}
 
 	// Then the prompt ends in a How to finish section that names no outcome and the station End
-	prompt := flagValue(t, called().args, "-p")
+	prompt := called().prompt
 	_, section, ok := strings.Cut(prompt, "\n\n## How to finish\n\n")
 	if !ok || !strings.Contains(section, "It takes no outcome: your work goes on to **End**.") {
 		t.Errorf("prompt = %q, want a How to finish section naming End", prompt)
@@ -456,7 +456,7 @@ func TestRunOnce_GivesAStationWithOutcomesAHowToFinishSectionListingEachOutcomeA
 	}
 
 	// Then the first prompt's How to finish section lists each outcome with the station it leads to
-	prompt := flagValue(t, starts()[0].args, "-p")
+	prompt := starts()[0].prompt
 	_, section, ok := strings.Cut(prompt, "\n\n## How to finish\n\n")
 	want := "- `approve`: the ticket goes to **End**.\n- `rework`: the ticket goes to **Implement**."
 	if !ok || !strings.Contains(section, want) {

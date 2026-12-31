@@ -419,7 +419,7 @@ func endAllFailingForRun2(t *testing.T, dir string) (g *gateway.Copies, writable
 		}
 	}
 	t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
-	return g, writable, g.EndAllRuns(t.Context())
+	return g, writable, g.EndAllRuns(t.Context(), nil)
 }
 
 func TestCopies_EndAllRunsFailsAgainForARunWhoseEndItCouldNotWrite(t *testing.T) {
@@ -429,7 +429,7 @@ func TestCopies_EndAllRunsFailsAgainForARunWhoseEndItCouldNotWrite(t *testing.T)
 	g, _, firstErr := endAllFailingForRun2(t, t.TempDir())
 
 	// When the engine ends every run again
-	err := g.EndAllRuns(t.Context())
+	err := g.EndAllRuns(t.Context(), nil)
 
 	// Then both ends fail, naming run 2
 	if firstErr == nil || !strings.Contains(firstErr.Error(), "run 2") {
@@ -449,7 +449,7 @@ func TestCopies_EndAllRunsKeepsTheEndOfARunWhoseEndItCouldNotWriteOnceItCan(t *t
 	writable()
 
 	// When the engine ends every run again, and new copies start over the same home folder
-	err := g.EndAllRuns(t.Context())
+	err := g.EndAllRuns(t.Context(), nil)
 	after := newGateway(t, gateway.CopiesConfig{Dir: dir, URL: func(string) string { return repo }})
 	renewErr := after.RenewRun(t.Context(),
 		factory.RunGrant{RunID: 2, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}})

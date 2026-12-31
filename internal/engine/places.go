@@ -45,7 +45,8 @@ func (r *Engine) Announce(_ context.Context, holder string, a runner.Announcemen
 	}
 	p := r.runners[holder]
 	if p == nil {
-		p = &runnerPlaces{}
+		// A run Recover went on with may hold a place on holder before holder announces itself to this engine.
+		p = &runnerPlaces{held: r.placesOnLocked(holder)}
 		r.runners[holder] = p
 	}
 	if p.draining && !a.Draining && a.Session != "" && a.Session == p.session {
@@ -316,6 +317,17 @@ func (r *Engine) providerAt(factoryKey, station string) string {
 	return st.RunsOn()
 }
 
+// placesOnLocked is how many runs hold a place on the runner holder; r.mu is held.
+func (r *Engine) placesOnLocked(holder string) int {
+	n := 0
+	for _, p := range r.placesHeld {
+		if p.holder == holder {
+			n++
+		}
+	}
+	return n
+}
+
 // runsOn returns the ids of the runs holding a place on the runner holder.
 func (r *Engine) runsOn(holder string) []int64 {
 	r.mu.Lock()
@@ -327,4 +339,47 @@ func (r *Engine) runsOn(holder string) []int64 {
 		}
 	}
 	return ids
+}
+
+// holdReattachedPlace gives run runID of the work item ref, which Recover went on with, a place on the runner holder,
+// which holds its job, and returns the function that frees it. The runner need not have announced itself: the place
+// sends the run's later turns and ref's actions to it, counts as working, and takes one of its places once it
+// announces itself.
+func (r *Engine) holdReattachedPlace(runID int64, ref, holder string) (release func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.working++
+	if p := r.runners[holder]; p != nil {
+		p.held++
+	}
+	if r.refHolders == nil {
+		r.refHolders = map[string]string{}
+	}
+	r.refHolders[ref] = holder
+	if r.placesHeld == nil {
+		r.placesHeld = map[int64]*heldPlace{}
+	}
+	place := &heldPlace{holder: holder}
+	r.placesHeld[runID] = place
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.working--
+		if p := r.runners[holder]; p != nil {
+			p.held--
+		}
+		if r.placesHeld[runID] == place {
+			delete(r.placesHeld, runID)
+		}
+	}
+}
+
+// forgetRefHolder stops sending the work item ref's actions to holder, a runner that did not come back, so they go
+// to whichever runner is announced.
+func (r *Engine) forgetRefHolder(ref, holder string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refHolders[ref] == holder {
+		delete(r.refHolders, ref)
+	}
 }

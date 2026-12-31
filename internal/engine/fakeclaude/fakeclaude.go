@@ -58,19 +58,18 @@ func Main() {
 // ARGS on the run's MCP endpoint as claude would, without the race detector's 1s sleep at exit, writing the JSON-RPC
 // answer to OUT when given and exiting 9 when the call fails, `list OUT`, which writes the answer to tools/list to OUT
 // that way, `finish ARGS [OUT]`, which calls finish that way, and `finish_ok`, which calls finish with OKFinishArgs.
-// $mcp_config is the --mcp-config claude got, $prompt its -p and $resume its --resume, empty without one. A call with
-// --output-format text runs the script EnvPRSummary names; any other call first does what EnvRecordTmpdir and EnvRun
-// ask.
+// $mcp_config is the --mcp-config claude got and $resume its --resume, empty without one. A call with
+// --output-format text runs the script EnvPRSummary names on claude's stdin; any other call reads its stdin into
+// $prompt, then does what EnvRecordTmpdir and EnvRun ask.
 func Header(t testing.TB) string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return `mcp_config=; prompt=; resume=; prev=; summary=
+	return `mcp_config=; resume=; prev=; summary=
 for a in "$@"; do
   [ "$prev" = --mcp-config ] && mcp_config=$a
-  [ "$prev" = -p ] && prompt=$a
   [ "$prev" = --resume ] && resume=$a
   [ "$prev" = --output-format ] && [ "$a" = text ] && summary=1
   prev=$a
@@ -79,6 +78,7 @@ if [ -n "$summary" ]; then
   [ -n "$` + EnvPRSummary + `" ] && exec sh "$` + EnvPRSummary + `" "$@"
   exit 1
 fi
+prompt=$(cat)
 [ -n "$` + EnvRecordTmpdir + `" ] && printf '%s\n' "$TMPDIR" >> "$` + EnvRecordTmpdir + `"
 if [ -n "$` + EnvRun + `" ]; then sh -c "$` + EnvRun + `" || exit 8; fi
 tool() { GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0" ` + envTool + `="$1" ` + envArgs + `="$2" ` + envOut + `="$3" ` + envList + `="$4" ` + envMCPConfig + `="$mcp_config" '` +

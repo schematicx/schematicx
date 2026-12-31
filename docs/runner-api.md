@@ -131,9 +131,13 @@ A refused body touches only its own call: nothing in the engine changes, and oth
 | 426 | the runner's protocol is too old | fails the call |
 | 400, 413 | the body is refused | fails the call with an error that `errors.Is` reports as `runner.ErrCallRefused` |
 | 409 | the engine refused the job (`factory.ErrJobRefused`), with the reason as `{"error"}` | fails the call with an error that `errors.Is` reports as `factory.ErrJobRefused` |
+| 503 | with `Schematicx-Not-Taken: stopping` (`factory.NotTakenHeader`): the engine is stopping and did not take the call, also on a job it left to its runner (`factory.ErrJobDetached`) | sends the call again |
 | 5xx | the engine failed | sends the call again |
 
 Every refusal but 426 has the body `{"error": "..."}`.
+
+While the engine recovers at its start (`Engine.Recover`), every call waits, so a call on a job a runner took before
+the restart is not refused before the job is restored. A call whose context ends first is answered 503.
 
 ## The client's retries
 
@@ -152,3 +156,8 @@ the refused report's number, the turn's end failing with that refusal instead, s
 
 Once Local's context has ended, a turn's reports together, then its end, and each action's answer it still sends may
 each take `ShutdownReportLimit` (5 s by default), so one the engine never answers does not hold up the shutdown.
+
+A turn's end has `TimedOut` set when the runner ended the program at the turn's `TimeLimit`, counted from when it
+took the job. The engine gives each turn's job, when taken and taken again, the time left until the run's deadline and
+an extension's wait (10 s by default), and no more than the station's limit, so the runner stops a turn soon after the
+run's deadline also while the engine is away. The engine still reads a time-limit stop from its own deadline.

@@ -585,7 +585,7 @@ func TestClient_EndAllRunsRefusesEveryRunTheGatewayKeptAcrossARestart(t *testing
 	engine := engineClient(t, after)
 
 	// When the engine ends every run at the new gateway
-	endErr := engine.EndAllRuns(t.Context())
+	endErr := engine.EndAllRuns(t.Context(), nil)
 
 	// Then both runs' comments are refused as not granted before reaching GitHub
 	if endErr != nil {
@@ -601,6 +601,38 @@ func TestClient_EndAllRunsRefusesEveryRunTheGatewayKeptAcrossARestart(t *testing
 	}
 	if n := r.calls.Load(); n != 0 {
 		t.Errorf("the stand-in GitHub got %d requests, want none", n)
+	}
+}
+
+func TestClient_EndAllRunsKeepsTheGrantsOfTheRunsItIsToldToKeep(t *testing.T) {
+	t.Parallel()
+
+	// Given runs 7 and 8 granted at a gateway, and a new gateway over the same home folder
+	r := newRestartable(t)
+	before := r.start(t)
+	for _, id := range []int64{grantedRun, grantedRun + 1} {
+		grant := commentGrant
+		grant.RunID = id
+		if _, err := engineClient(t, before).GrantRun(t.Context(), grant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := r.start(t)
+	engine := engineClient(t, after)
+
+	// When the engine ends every run at the new gateway but run 7, and renews run 7
+	if err := engine.EndAllRuns(t.Context(), []int64{grantedRun}); err != nil {
+		t.Fatalf("EndAllRuns = %v", err)
+	}
+	if _, err := engine.RenewRun(t.Context(), commentGrant); err != nil {
+		t.Fatalf("RenewRun = %v", err)
+	}
+
+	// Then run 7's renewal holds and run 8's comment is refused as not granted
+	err := engine.ForRun(grantedRun+1).CreateComment(t.Context(), widgets, grantedPR, "Looks good")
+	var refused *gateway.NotGrantedError
+	if !errors.As(err, &refused) {
+		t.Errorf("run 8: err = %v, want a *gateway.NotGrantedError", err)
 	}
 }
 
