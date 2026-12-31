@@ -64,7 +64,7 @@ async function stateProblem(browser, url, state, theme, targets) {
     if (linked !== expected) throw new Error(`its link on #states opens ${linked}, not ${expected}`);
     await gotoAddress(linked);
     await waitForShown();
-    await playSteps(start.steps, (name, arg) => targets[name](page, "live", arg), gotoHash, waitForShown);
+    await playSteps(start.steps, (name, arg) => targets[name](page, arg), gotoHash, waitForShown);
     await page.clock.runFor(state.settle ?? SETTLE);
     await page.getByTestId(state.expect).first().waitFor({ state: "visible", timeout: STEP_WAIT_MS }).catch((error) => {
       throw new Error(`its steps never showed ${state.expect}: ${firstLine(error)}`, { cause: error });

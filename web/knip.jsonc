@@ -9,7 +9,7 @@
     },
     // pixel-diff has its own package.json and npm ci; as a workspace its imports of ../explore count as uses.
     "pixel-diff": {
-      "entry": ["warm.mjs", "cache-check.mjs", "check-design.mjs", "check-a11y.mjs", "check-demo-file.mjs", "render-icon.mjs", "states/*.mjs", "*.test.mjs"],
+      "entry": ["warm.mjs", "cache-check.mjs", "check-a11y.mjs", "check-demo-file.mjs", "render-icon.mjs", "states/*.mjs", "*.test.mjs"],
       "project": ["**/*.mjs"]
     },
     // The playwright plugin would load playwright.config.mjs, which needs e2e's npm ci, run after this lint.

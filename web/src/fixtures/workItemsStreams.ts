@@ -46,7 +46,7 @@ export function snapshotStreams(fetcher: Fetcher, opened: FakeEventStream[] = []
     const stream = fakeEventStream(url);
     opened.push(stream);
     const path = url.replace("/api/work-items/stream", "/api/work-items");
-    // A promise rather than a timer, so it answers on a page whose clock is paused, as the design compare's is.
+    // A promise rather than a timer, so it answers on a page whose clock is paused.
     void Promise.resolve()
       .then(() => fetcher(path))
       .then(async (response) => {

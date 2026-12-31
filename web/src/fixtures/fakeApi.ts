@@ -399,18 +399,18 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * The server as the fixtures page shows it: signed out on `#token…`, and signing in as `state=` says.
  * On `#issues`, `#inbox`, `#prs` and `#activity` GET /api/work-items and GET /api/factories answer the old client's
  * fixture world (oldWorkItems on the floors oldFactories), and GET /api/activity its sample history (oldActivity), so
- * the Issues, Inbox, Pull requests and Activity pages match design/refs/app.html. On `#activity` each work item
+ * the Issues, Inbox, Pull requests and Activity pages show the old world's states. On `#activity` each work item
  * of that history answers too, so a row opens its page, and `#work-item/<id>/back=activity` answers the same. A work item
  * addressed by its issue number or floor ref (`#work-item/118`, `#work-item/M-9`) answers from the old world too, its
- * agents, pull requests, sub-issues and fail reason as the old world has them, and 404 for one it lacks. The compare
+ * agents, pull requests, sub-issues and fail reason as the old world has them, and 404 for one it lacks. A state
  * opens the page with no route and clicks the Issues link, the Inbox tile, the Pull requests link or the
  * Activity link, and the page builds a new server on every hashchange unless sameServer holds, so the click gets it.
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
  * `prs-only` keeps only #140's and #118's of core's PRs, and `spawns-back` gives #12 Review spawns, one of them still out.
  * `one-floor` lists only core, so the building has a single floor.
  * With `overviewWorld` "old", `#overview` answers the old world too: the building and each floor's map of its floors
- * (oldFactoryAnswers), so their rows and chips open the old world's work items. The compare asks for it. So does
- * a work item page, where one of Go's sample work items (`#work-item/w-13`) still answers from Go's sample.
+ * (oldFactoryAnswers), so their rows and chips open the old world's work items. The old world's states ask for it.
+ * So does a work item page, where one of Go's sample work items (`#work-item/w-13`) still answers from Go's sample.
  * A run the old world starts with the page starts at `pageStart` (UTC RFC 3339), by default the old world's clock.
  * Every other page answers the Go sample, as goSampleApi does.
  */
@@ -422,7 +422,7 @@ export function fakeApi(route: Route, scenes: readonly OldScene[] = [], { overvi
 
 /**
  * The world the building and floors answer for a fixtures page's query: `?world=old` asks for the old world, as the
- * compare does, but the `go-floors` scene keeps Go's sample, as the old world has no Full and a different Minimal.
+ * demo page's state links do, but the `go-floors` scene keeps Go's sample, as the old world has no Full and a different Minimal.
  */
 export function overviewWorldOf(search: string): World {
   const query = new URLSearchParams(search);
