@@ -61,8 +61,11 @@ func PassThrough(engine *url.URL, prefixes []string, transport http.RoundTripper
 			http.NotFound(w, r)
 			return
 		}
-		// Otherwise the server closes the body when the answer starts, and a transport still reading it cuts the answer off.
-		_ = http.NewResponseController(w).EnableFullDuplex()
+		// The HTTP/1 server closes the request body once the answer begins, which makes the proxy's transport drop the
+		// engine's connection mid-answer while it is still copying the body. HTTP/2 is full duplex already.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			logger.Warn("enable full duplex", "method", r.Method, "route", route(prefixes, path), "err", err)
+		}
 		proxy.ServeHTTP(w, r)
 	})
 }

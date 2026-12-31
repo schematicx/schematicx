@@ -23,8 +23,19 @@ servers are closed to the agents. The kit installs in about 75 seconds.
 
 You need `sbx` installed and signed in, a GitHub key that can work on your repository, and a Claude account for the
 agents. A ChatGPT account is optional: Codex runs read-only, and only for stations whose definition names
-`provider: codex`; every other station, and every station of the factory `init` sets up, runs on Claude Code. Then, on
-your machine:
+`provider: codex`; every other station, and every station of the factory `init` sets up, runs on Claude Code.
+
+`sbx` installs kits only from the sources in its `kit.allowedSources` setting, by default only `docker.io/` and
+`dhi.io/`. Allow Schematicx's kits first, on your machine:
+
+```sh
+sbx settings set kit.allowedSources '["docker.io/","dhi.io/","github.com/schematicx/"]'
+```
+
+This command replaces the whole list. If you have added sources of your own, include them in it, or `sbx` no longer
+installs kits from them.
+
+Then, also on your machine:
 
 ```sh
 # 1. Create the sandbox. The disk's size can't be changed later.
@@ -62,9 +73,14 @@ Inside the sandbox, the kit relays port 17243, which the sandbox publishes, to S
 
 The kit installs only what Schematicx needs. The tools a project's tests need, such as a JDK or Python packages, can go
 in a kit of your own, added with a second `--kit` in step 1. When the tests fetch packages as they run, such as
-`npm ci` or `go mod download`, that kit must allow the registries they need under `runtime`, not only under `install`:
+`npm ci` or `go mod download`, that kit must allow the registries they need under `runtime`, not only under `install`.
+
+The source of your own kit must be allowed too. The command replaces the whole list here as well, so keep Schematicx's
+source and any others you use in it:
 
 ```sh
+sbx settings set kit.allowedSources '["docker.io/","dhi.io/","github.com/schematicx/","github.com/<owner>/"]'
+
 DOCKER_SANDBOXES_ROOT_SIZE=50g sbx create --name schematicx -m 8g -p 127.0.0.1:7243:17243 \
   --kit "git+https://github.com/schematicx/schematicx.git#dir=sandbox/kit" \
   --kit "git+https://github.com/<owner>/<repo>.git#dir=<folder of your kit>" claude

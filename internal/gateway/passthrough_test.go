@@ -236,6 +236,30 @@ func TestPassThrough_PassesABodyAndItsAnswerOnWholeWhenTheAnswerStartsFirst(t *t
 	}
 }
 
+func TestPassThrough_PassesAnEightMebibyteAnswerOnWholeWhenTheEngineReadsTheRequestFirst(t *testing.T) {
+	// Given an engine that reads a request of 512 KiB whole before it answers 8 MiB of varied bytes
+	request := strings.Repeat("r", 512<<10)
+	answer := make([]byte, 8<<20)
+	for i := range answer {
+		answer[i] = byte(i * 7 % 251)
+	}
+	through := throughTo(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write(answer)
+	}))
+
+	// When a runner's call with that request is passed through
+	status, got := sendThrough(t, through.URL, http.MethodPost, "/runner/v1/take", "Bearer runner", request)
+
+	// Then the whole answer arrives unchanged
+	if status != http.StatusOK || !bytes.Equal([]byte(got), answer) {
+		t.Errorf("answer = %d with %d bytes, want 200 with the %d bytes the engine wrote", status, len(got), len(answer))
+	}
+}
+
 func TestPassThrough_PassesAHeldAnswersFirstChunkOnBeforeItsLast(t *testing.T) {
 	// Given an engine that writes a first chunk of an answer of known length and holds the last until told
 	release := make(chan struct{})
