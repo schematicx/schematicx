@@ -7,7 +7,7 @@ const describedAs = (name: string) => {
 };
 
 describe("ALLOW_TOOLS", () => {
-  it("Given read_run returns a run's status and outcome When the Allow page describes it Then it promises no messages or tool calls", () => {
+  it("Given read_run returns a run's status and its steps When the Allow page describes it Then it says a reader sees what agents wrote and ran", () => {
     // Given
     const name = "read_run";
 
@@ -16,7 +16,7 @@ describe("ALLOW_TOOLS", () => {
 
     // Then
     expect(text).toMatch(/status/);
-    expect(text).not.toMatch(/messages|tools it called|tool calls/i);
+    expect(text).toMatch(/sees what agents wrote and ran/);
   });
 
   it("Given end_work_item refuses while a run is live When the Allow page describes it Then it says so and does not claim to stop runs", () => {

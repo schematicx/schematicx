@@ -138,6 +138,17 @@ func (q *Queries) CountLiveSpawnsByStation(ctx context.Context, letter string) (
 	return items, nil
 }
 
+const countRunEntries = `-- name: CountRunEntries :one
+SELECT COUNT(*) FROM run_entries WHERE run_id = ?
+`
+
+func (q *Queries) CountRunEntries(ctx context.Context, runID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countRunEntries, runID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUncollectedSpawns = `-- name: CountUncollectedSpawns :one
 SELECT COUNT(*) FROM runs agent
 JOIN runs s ON s.parent_run_id IS NOT NULL AND s.work_item_id = agent.work_item_id
@@ -1314,6 +1325,47 @@ func (q *Queries) ListRunEntries(ctx context.Context, runID int64) ([]RunEntry, 
 	return items, nil
 }
 
+const listRunEntriesBefore = `-- name: ListRunEntriesBefore :many
+SELECT id, run_id, seq, kind, data, created_at FROM run_entries WHERE run_id = ?1 AND id < ?2
+ORDER BY id DESC LIMIT ?3
+`
+
+type ListRunEntriesBeforeParams struct {
+	RunID      int64
+	BeforeID   int64
+	MaxEntries int64
+}
+
+func (q *Queries) ListRunEntriesBefore(ctx context.Context, arg ListRunEntriesBeforeParams) ([]RunEntry, error) {
+	rows, err := q.db.QueryContext(ctx, listRunEntriesBefore, arg.RunID, arg.BeforeID, arg.MaxEntries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RunEntry
+	for rows.Next() {
+		var i RunEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.Seq,
+			&i.Kind,
+			&i.Data,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunningRuns = `-- name: ListRunningRuns :many
 SELECT runs.id, work_items.letter, work_items.number, work_items.repo,
     CAST(COALESCE(runs.parent_run_id, 0) AS INTEGER) AS parent_run_id FROM runs
@@ -2042,6 +2094,29 @@ func (q *Queries) ResumeSpawner(ctx context.Context, id int64) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const runEntryByID = `-- name: RunEntryByID :one
+SELECT id, run_id, seq, kind, data, created_at FROM run_entries WHERE run_id = ? AND id = ?
+`
+
+type RunEntryByIDParams struct {
+	RunID int64
+	ID    int64
+}
+
+func (q *Queries) RunEntryByID(ctx context.Context, arg RunEntryByIDParams) (RunEntry, error) {
+	row := q.db.QueryRowContext(ctx, runEntryByID, arg.RunID, arg.ID)
+	var i RunEntry
+	err := row.Scan(
+		&i.ID,
+		&i.RunID,
+		&i.Seq,
+		&i.Kind,
+		&i.Data,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const runReadHead = `-- name: RunReadHead :one

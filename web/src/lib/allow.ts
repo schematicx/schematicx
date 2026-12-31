@@ -15,7 +15,7 @@ export const ALLOW_TOOLS: AllowTool[] = [
   { name: "factory_status", group: "read", what: "Every floor and its stations: what is running, waiting, failed or stuck." },
   { name: "list_work_items", group: "read", what: "The work items on one floor or on all of them, with where each one is." },
   { name: "get_work_item", group: "read", what: "One work item in full: its stations, its agents and its history." },
-  { name: "read_run", group: "read", what: "An agent's latest run: its status, the summary it finished with, why it failed or what it asks." },
+  { name: "read_run", group: "read", what: "An agent's latest run: its status, how it ended or what it asks, and its steps. A connection that can read sees what agents wrote and ran." },
   { name: "activity", group: "read", what: "What happened in the factory lately, newest first." },
   { name: "retry", group: "write", what: "Starts a failed run again at the same station, as the Retry button does." },
   { name: "reply", group: "write", what: "Answers an agent that is waiting or stuck, as you would in its chat." },

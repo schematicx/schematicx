@@ -431,6 +431,37 @@ func TestReadRunTool_AnswersSummaryFailureAndQuestion(t *testing.T) {
 	}
 }
 
+func TestReadRunTool_ReadsStepsOverAConnectionGrantedOnlyReadRun(t *testing.T) {
+	t.Parallel()
+
+	// Given W-2, whose build 1 said "Go." and asks "Which colour?", and a connection granted only read_run
+	c := newReadToolsServer(t, fakeGitHub{})
+	bearer := c.connectWith([]string{"read_run"})
+
+	// When it calls read_run for that run's steps
+	var got struct {
+		Total int `json:"total"`
+		Steps []struct {
+			Kind string `json:"kind"`
+			Data struct {
+				Text string `json:"text"`
+			} `json:"data"`
+		} `json:"steps"`
+	}
+	answerOf(t, "read_run", c.callWith(bearer, "read_run", `{"ref":"W-2","station":"build","number":1,"steps":{}}`),
+		&got)
+
+	// Then it answers the message and the question, in the order they happened
+	var steps []string
+	for _, st := range got.Steps {
+		steps = append(steps, st.Kind+": "+st.Data.Text)
+	}
+	want := []string{"message: Go.", "question: Which colour?"}
+	if diff := cmp.Diff(want, steps); diff != "" || got.Total != 2 {
+		t.Errorf("total %d, steps (-want +got):\n%s", got.Total, diff)
+	}
+}
+
 func TestReadTools_AnswerAnUnknownRefOrRunWithAToolError(t *testing.T) {
 	t.Parallel()
 	c := newReadToolsServer(t, fakeGitHub{})
