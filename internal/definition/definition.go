@@ -402,11 +402,11 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 				continue
 			}
 			if station.Lists("set_repo") {
-				// Its skip.to is not followed: skip conditions read a PR or a review's pass, which need the repo.
 				continue
 			}
 			r.checkSpawnsBeforeSetRepo(rel, start.Name, stations, station, pathTo(from, station.Name), 1)
-			for _, target := range movesFrom(station) {
+			// Skips are not followed: skip conditions read a PR or a review's pass, which need the repo.
+			for _, target := range exitsOf(station) {
 				if _, seen := from[target]; !seen {
 					from[target] = station.Name
 					queue = append(queue, target)
@@ -443,17 +443,14 @@ func (r *reader) addRepoBeforeBuild(rel, start, station, path string) {
 			"listing set_repo: list set_repo on a station before it", station, path))
 }
 
-// movesFrom are the stations a work item can move to from station: its exits, in outcome order, then its skip's target.
-func movesFrom(station factory.Station) []string {
+// exitsOf are the stations station's exits lead to, in outcome order.
+func exitsOf(station factory.Station) []string {
 	var targets []string
 	if station.Next.Station != "" {
 		targets = append(targets, station.Next.Station)
 	}
 	for _, outcome := range slices.Sorted(maps.Keys(station.Next.Outcomes)) {
 		targets = append(targets, station.Next.Outcomes[outcome])
-	}
-	if station.Skip != nil && station.Skip.To != "" {
-		targets = append(targets, station.Skip.To)
 	}
 	return targets
 }

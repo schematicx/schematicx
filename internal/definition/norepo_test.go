@@ -146,3 +146,21 @@ func TestRead_AcceptsASetRepoStationWhoseSkipLeadsToABuildingStation(t *testing.
 		t.Errorf("Read: %v, want it accepted", err)
 	}
 }
+
+func TestRead_AcceptsAFactoryWhereAStationBeforeSetRepoIsSkippedToABuildingStationOnPassedChecks(t *testing.T) {
+	// Given a factory whose hand-started triage, listing Read, leads to plan, which lists set_repo, then build, which
+	// lists Edit, and triage is skipped to build once the pull request's checks pass
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nskip: { when: { checks_passed: true }, to: build }\nnext: plan\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/plan.md", "---\ntools: [Read, set_repo]\nnext: build\n---\nP.\n")
+	writeFile(t, dir, "factories/minimal/stations/build.md", "---\ntools: [Read, Edit]\nnext: end\n---\nB.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+	// Then it is accepted, as triage's skip can only hold once the work item has a pull request, which needs a repo
+	if err != nil {
+		t.Errorf("Read: %v, want it accepted", err)
+	}
+}
