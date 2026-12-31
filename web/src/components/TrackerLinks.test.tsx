@@ -4,7 +4,7 @@ import { TrackerLinks } from "./TrackerLinks";
 
 afterEach(() => {
   cleanup();
-  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const ISSUE_URL = "https://github.com/o/r/issues/937";
@@ -60,9 +60,11 @@ describe("TrackerLinks", () => {
 
   it("Given a browser without URL.canParse When a jira link renders Then it shows the key as a link", () => {
     // Given
-    vi.spyOn(URL, "canParse").mockImplementation(() => {
-      throw new TypeError("URL.canParse is not a function");
+    const CurrentURL = URL;
+    vi.stubGlobal("URL", function OlderURL(url: string) {
+      return new CurrentURL(url);
     });
+    expect("canParse" in URL).toBe(false);
 
     // When
     render(<TrackerLinks links={[{ tracker: "jira", key: "PROJ-12", url: "https://jira.example/browse/PROJ-12" }]} />);

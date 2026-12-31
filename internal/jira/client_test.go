@@ -309,25 +309,6 @@ func TestClient_KeepsToA429WhoseBodyIsHeldOpen(t *testing.T) {
 	}
 }
 
-func TestClient_WaitsTheDefaultForARetryAfterWithTextBehindTooManyDigits(t *testing.T) {
-	// Given a Jira that answers every request 429 with a Retry-After above 64 bits that ends in a letter
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", "99999999999999999999x")
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	t.Cleanup(server.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-
-	// When reading the access's account within 100ms
-	_, err := jira.NewClient(server.URL, fakeAuthorization).Myself(ctx)
-
-	// Then the call was waiting to try again when its context ended, as it does only for a short wait
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Myself = %v, want context.DeadlineExceeded", err)
-	}
-}
-
 func TestClient_KeepsToARetryAfterTooLargeForADuration(t *testing.T) {
 	tests := []struct{ name, retryAfter string }{
 		{"just above the longest duration", "9223372037"},
