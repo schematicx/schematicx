@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -16,15 +17,27 @@ import (
 // closed one done; GitHub has no state for in progress, which an open issue shows by its station label alone.
 type IssueTracker struct {
 	Client IssueClient
+	// LookDelay is the wait between two looks for an issue whose creation's answer was lost; zero means DefaultLookDelay.
+	LookDelay time.Duration
+	// Login reads the login Client creates issues as, "" while it is unknown; only an issue by it counts as the one whose
+	// creation's answer was lost, so without it none is found.
+	Login func(ctx context.Context) string
 }
 
 // NewIssueTracker is the IssueTracker reading and changing issues with client.
 func NewIssueTracker(client IssueClient) IssueTracker { return IssueTracker{Client: client} }
 
+// WithLogin is tr that reads the login its client creates issues as with login.
+func (tr IssueTracker) WithLogin(login func(ctx context.Context) string) IssueTracker {
+	tr.Login = login
+	return tr
+}
+
 // IssueClient is the calls on GitHub's issues that IssueTracker makes, as *Client answers them.
 type IssueClient interface {
 	ListOpenIssues(ctx context.Context, repo, label string) ([]Issue, error)
 	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]Issue, error)
+	NewestEntries(ctx context.Context, repo string, page int) (EntryPage, error)
 	Issue(ctx context.Context, repo string, number int) (Issue, error)
 	LabelAdders(ctx context.Context, repo string, number int) (map[string]string, error)
 	AddLabels(ctx context.Context, repo string, number int, labels ...string) error
@@ -127,10 +140,33 @@ func (tr IssueTracker) SetState(ctx context.Context, key string, change ticket.S
 	return errors.Join(errs...)
 }
 
+// Newest returns the key of the issue or pull request with the highest number among the 100 newest of the repo of the
+// issue with parentKey (owner/repo#12): GitHub numbers both in one series, so an issue created later has a higher one.
+func (tr IssueTracker) Newest(ctx context.Context, parentKey string) (string, error) {
+	repo, _, err := splitKey(parentKey)
+	if err != nil {
+		return "", err
+	}
+	page, err := tr.Client.NewestEntries(ctx, repo, 1)
+	if err != nil {
+		return "", err
+	}
+	newest := 0
+	for _, entry := range page.Entries {
+		newest = max(newest, entry.Number)
+	}
+	if newest == 0 {
+		return "", nil
+	}
+	return TicketKey(repo, newest), nil
+}
+
 // CreateSubTask opens an issue with in's title and Markdown text in the repo of the issue with parentKey
 // (owner/repo#12), marks it blocked by each of in.BlockedBy, which must be sub-issues of that issue, and adds it as
 // its sub-issue. A blocker GitHub refuses answers the issue with a *ticket.BlockerError naming the first one; failing
-// to add the sub-issue answers the issue with that error.
+// to add the sub-issue answers the issue with that error. An issue whose creation's answer was lost is
+// found by in.Attempt; when GitHub does not show it, no ticket is answered, with an error wrapping ticket.ErrMayExist. One
+// found closed is answered with an error wrapping ticket.ErrTicketClosed, neither marked nor linked.
 func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error) {
 	repo, parent, err := splitKey(parentKey)
 	if err != nil {
@@ -140,7 +176,12 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 	if err != nil {
 		return factory.Ticket{}, err
 	}
-	created, err := tr.Client.CreateIssue(ctx, repo, in.Title, in.Text)
+	created, err := tr.createIssue(ctx, repo, parentKey, in)
+	if errors.Is(err, ticket.ErrTicketClosed) {
+		return issueTicket(repo, Issue{
+			ID: created.ID, Number: created.Number, Title: in.Title, Body: in.Text, State: "closed",
+		}), err
+	}
 	if err != nil {
 		return factory.Ticket{}, err
 	}
@@ -155,6 +196,99 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 		return tk, err
 	}
 	return tk, blockerErr
+}
+
+// subTaskMarker is the CommentMarker kind that ends the text of an issue created as a sub-task; its ref is the
+// parent's key, then "/" and the attempt.
+const subTaskMarker = "subtask"
+
+// createIssue creates the issue in describes in repo as a sub-task of parentKey. With an attempt, an issue whose
+// creation's answer was lost, now or in an earlier call, is found by the marker its text carries; one found closed is
+// answered with an error wrapping ticket.ErrTicketClosed.
+func (tr IssueTracker) createIssue(ctx context.Context, repo, parentKey string, in ticket.NewSubTask,
+) (CreatedIssue, error) {
+	if in.Attempt == "" {
+		return tr.Client.CreateIssue(ctx, repo, in.Title, in.Text)
+	}
+	marker, err := CommentMarker(subTaskMarker, parentKey+"/"+in.Attempt)
+	if err != nil {
+		return CreatedIssue{}, err
+	}
+	after := 0
+	if in.After != "" {
+		if _, after, err = splitKey(in.After); err != nil {
+			return CreatedIssue{}, err
+		}
+	}
+	if in.MayExist {
+		issue, found, err := tr.findCreated(ctx, repo, marker, after)
+		if err != nil {
+			return CreatedIssue{}, fmt.Errorf("%w: %w", ticket.ErrMayExist, err)
+		}
+		if found {
+			return foundIssue(repo, issue)
+		}
+	}
+	created, err := tr.Client.CreateIssue(ctx, repo, in.Title, strings.TrimRight(in.Text, " \t\r\n")+"\n\n"+marker)
+	if err == nil || !outcomeUnknown(err) {
+		return created, err
+	}
+	issue, found, lookErr := tr.findCreated(ctx, repo, marker, after)
+	if found {
+		return foundIssue(repo, issue)
+	}
+	return CreatedIssue{}, fmt.Errorf("%w: %w", ticket.ErrMayExist, errors.Join(err, lookErr))
+}
+
+// foundIssue is issue of repo as the created one, with an error wrapping ticket.ErrTicketClosed when it is closed.
+func foundIssue(repo string, issue Issue) (CreatedIssue, error) {
+	created := CreatedIssue{Number: issue.Number, ID: issue.ID}
+	if issue.State == "closed" {
+		return created, fmt.Errorf("%s: %w", TicketKey(repo, issue.Number), ticket.ErrTicketClosed)
+	}
+	return created, nil
+}
+
+// findCreated looks for the issue by tr's login whose text ends with marker among repo's issues numbered above after,
+// open and closed, giving GitHub some seconds to show it. Not found without an error means a look read all of those.
+// Anyone can copy the marker, so an issue by another login is passed by.
+func (tr IssueTracker) findCreated(ctx context.Context, repo, marker string, after int) (Issue, bool, error) {
+	var created Issue
+	found, err := LookFor(ctx, tr.LookDelay, func(ctx context.Context) (bool, error) {
+		login := ""
+		if tr.Login != nil {
+			login = tr.Login(ctx)
+		}
+		if login == "" {
+			return false, errors.New("could not read the token's login from GitHub")
+		}
+		for number := 1; ; number++ {
+			page, err := tr.Client.NewestEntries(ctx, repo, number)
+			if err != nil {
+				return false, err
+			}
+			reachedAfter := false
+			for _, entry := range page.Entries {
+				if !entry.PullRequest && lastLine(entry.Body) == marker && strings.EqualFold(entry.Author, login) {
+					created = entry
+					return true, nil
+				}
+				reachedAfter = reachedAfter || entry.Number <= after
+			}
+			if reachedAfter || !page.More {
+				return false, nil
+			}
+		}
+	})
+	return created, found, err
+}
+
+// MarkedSubTaskOf reports whether body ends with the marker of an issue created as a sub-task of the issue with
+// parentKey (owner/repo#12). Anyone can type the marker, so it says nothing about who wrote body.
+func MarkedSubTaskOf(body, parentKey string) bool {
+	line := lastLine(body)
+	prefix := "<!-- schematicx kind=" + subTaskMarker + " ref=" + parentKey + "/"
+	return markerLinePattern.MatchString(line) && len(line) > len(prefix) && strings.EqualFold(line[:len(prefix)], prefix)
 }
 
 // LinkSubTask adds the issue with key (owner/repo#20) as a sub-issue of the issue with parentKey (owner/repo#12), and

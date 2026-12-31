@@ -125,6 +125,8 @@ func TestRunOnce_AScheduledItemTakesTheSlotFromALaterLabelledIssue(t *testing.T)
 	}
 }
 
+func (noIssues) Newest(context.Context, string) (string, error) { return "", nil }
+
 func (noIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
 	return factory.Ticket{}, ticket.ErrUnsupported
 }

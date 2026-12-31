@@ -62,3 +62,6 @@ export function branchUpdatedText(pr: number | undefined): string {
 export function unreportedText(pr: number | undefined): string {
   return `Timed out waiting for GitHub on ${pr === undefined ? "the PR" : `PR #${pr}`}`;
 }
+
+/** What a call shows when its run no longer runs and recorded no answer to it. */
+export const NO_ANSWER_TEXT = "no answer recorded";

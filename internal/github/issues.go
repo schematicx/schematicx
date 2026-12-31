@@ -125,6 +125,26 @@ func (c *Client) ListIssues(ctx context.Context, repo, state, label string, limi
 	return issues, nil
 }
 
+// EntryPage is one page of a repo's issues and pull requests.
+type EntryPage struct {
+	Entries []Issue
+	// More says GitHub has another page after this one.
+	More bool
+}
+
+// NewestEntries returns page (from 1) of the issues and pull requests of repo (owner/repo), open and closed, 100 to a
+// page, newest first.
+func (c *Client) NewestEntries(ctx context.Context, repo string, page int) (EntryPage, error) {
+	query := url.Values{
+		"state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"100"}, "page": {strconv.Itoa(page)},
+	}
+	entries, link, err := c.getPage(ctx, c.base()+"/repos/"+repo+"/issues?"+query.Encode())
+	if err != nil {
+		return EntryPage{}, fmt.Errorf("list page %d of the newest issues of %s: %w", page, repo, err)
+	}
+	return EntryPage{Entries: entries, More: nextLink(link) != ""}, nil
+}
+
 // Issue returns issue number of repo (owner/repo) as GitHub has it now.
 func (c *Client) Issue(ctx context.Context, repo string, number int) (Issue, error) {
 	var wire issueWire

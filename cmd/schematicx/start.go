@@ -245,7 +245,7 @@ func runClients(client *gateway.Client, identities map[string]*gateway.Client,
 		for name := range identities {
 			posters[name] = run.As(name)
 		}
-		tracker := github.NewIssueTracker(run)
+		tracker := github.NewIssueTracker(run).WithLogin(client.CurrentLogin)
 		return agentrun.RunClients{Pulls: run, Posters: posters, Tickets: tracker, Issues: tracker}
 	}
 }
@@ -770,7 +770,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems := workItemsSettings(cfg, def)
 	readThroughGateway(&workItems, cfg, settings.Identities, throughGateway)
 	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
-	tracker := github.NewIssueTracker(throughGateway)
+	tracker := github.NewIssueTracker(throughGateway).WithLogin(throughGateway.CurrentLogin)
 	identities := identityClients(throughGateway, settings.Identities)
 	var work *runner.Work
 	if gw != nil {

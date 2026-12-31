@@ -11,8 +11,13 @@ import (
 // ErrUnsupported is wrapped by the error of an operation the tracker cannot do; the engine goes on without it.
 var ErrUnsupported = errors.New("the tracker does not support this")
 
-// ErrTicketClosed is wrapped by the error of LinkSubTask for a ticket that is closed, which is not linked.
+// ErrTicketClosed is wrapped by the error of LinkSubTask, and of CreateSubTask for a ticket an earlier attempt created,
+// when the ticket is closed, which is not linked.
 var ErrTicketClosed = errors.New("the ticket is closed")
+
+// ErrMayExist is wrapped by the error of CreateSubTask for a ticket whose creation's answer was lost and that the
+// tracker does not show: it may still appear, so a retry passes the same Attempt with MayExist.
+var ErrMayExist = errors.New("the tracker may have created the ticket")
 
 // Tracker is a place tickets are kept in, such as GitHub's issues.
 type Tracker interface {
@@ -26,9 +31,14 @@ type Tracker interface {
 	// SetState sets the ticket with key to change.State, showing the move of its work item the tracker's own way. A
 	// tracker answers an error wrapping ErrUnsupported for a state it cannot show.
 	SetState(ctx context.Context, key string, change StateChange) error
+	// Newest returns a key that every sub-task of the ticket with parentKey created from now on is newer than, for
+	// NewSubTask's After; "" when the tracker has none.
+	Newest(ctx context.Context, parentKey string) (string, error)
 	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
 	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
-	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error.
+	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error. One
+	// the tracker may have created, but does not show, answers no ticket and an error wrapping ErrMayExist; one
+	// it shows closed answers it, not made a sub-task, with an error wrapping ErrTicketClosed.
 	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (factory.Ticket, error)
 	// LinkSubTask makes the existing ticket with key a sub-task of the ticket with parentKey, marked blocked by each of
 	// blockedBy it is not marked blocked by yet. A tracker that cannot link sub-tasks answers an error wrapping
@@ -93,6 +103,14 @@ type NewSubTask struct {
 	Text string
 	// BlockedBy are the keys of the sub-tasks of the same parent this one waits for.
 	BlockedBy []string
+	// Attempt is a random id kept in the created ticket's text, by which it is found when the answer to creating it is
+	// lost; without one it is not looked for.
+	Attempt string
+	// After is what Newest answered before the first call with Attempt, so the look for the ticket ends there; "" lets it
+	// go on through every ticket.
+	After string
+	// MayExist tells that an earlier call with the same Attempt may have created the ticket, so it is looked for first.
+	MayExist bool
 }
 
 // BlockerError is why a sub-task was created without being marked blocked by the sub-task with key Blocker.

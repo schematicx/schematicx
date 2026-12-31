@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,9 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -100,8 +104,8 @@ func TestCreateSubissue_FilesEachTaskAsASubIssueWithItsBlockersAndSections(t *te
 		var issue struct{ Body string }
 		_ = json.Unmarshal([]byte(posts[i].Body), &issue)
 		wantBody := "## Why\n\nThe plan needs it.\n\n## Do\n\n- Write it\n- Test it\n\n## Done when\n\n- It works\n"
-		if issue.Body != wantBody {
-			t.Errorf("issue body = %q, want %q", issue.Body, wantBody)
+		if !strings.HasPrefix(issue.Body, wantBody+"\n<!-- schematicx kind=subtask ref=acme/widgets#7/") {
+			t.Errorf("issue body = %q, want %q and the attempt's marker", issue.Body, wantBody)
 		}
 	}
 	if answers[2].IsError || answers[2].Content[0].Text != "Created sub-issue #22: Test the button" {
@@ -123,8 +127,238 @@ func TestCreateSubissue_AddsANotIncludedSectionWhenGiven(t *testing.T) {
 	// Then the issue's body ends with a Not included section
 	var issue struct{ Body string }
 	_ = json.Unmarshal([]byte(gh.posts()[0].Body), &issue)
-	if !strings.HasSuffix(issue.Body, "\n## Done when\n\n- Done\n\n## Not included\n\n- The icon\n") {
+	if !strings.Contains(issue.Body, "\n## Done when\n\n- Done\n\n## Not included\n\n- The icon\n\n<!-- ") {
 		t.Errorf("issue body = %q, want it to end with the Not included section", issue.Body)
+	}
+}
+
+func TestCreateSubissue_LinksOneIssueWhenGitHubsAnswerToItsCreationWasLost(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		// hidden is how many lists of issues do not show the created one yet; one call makes one.
+		hidden int
+		// calls is how often the agent files the task.
+		calls int
+	}{
+		"found by the first call":  {hidden: 0, calls: 1},
+		"found by the second call": {hidden: 1, calls: 2},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given a run on issue #7 that may only use create_subissue, reaching GitHub through the gateway, and a GitHub
+			// that creates the issue, breaks off its answer and lists it after the case's lists
+			gh := newSubIssuesGitHub()
+			gh.losesCreate, gh.hidden = true, tt.hidden
+			f := planFixture(t, gh)
+			throughGateway(t, f, gh)
+
+			// When the agent files the task the case's number of times
+			answers := createSubissueRun(t, f, slices.Repeat([]string{subissueArgs("Add the label")}, tt.calls)...)
+
+			// Then the last call answers #20 as created, and GitHub got one issue and its one link to #7
+			if last := answers[tt.calls-1]; last.IsError || last.Content[0].Text != "Created sub-issue #20: Add the label" {
+				t.Errorf("last answer = %+v, want Created sub-issue #20: Add the label", last)
+			}
+			var got []string
+			for _, p := range gh.posts() {
+				if p.Path != "/graphql" {
+					got = append(got, p.Path)
+				}
+			}
+			want := []string{"/repos/acme/widgets/issues", "/repos/acme/widgets/issues/7/sub_issues"}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("POSTs (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestCreateSubissue_LinksTheLostIssueWhenAHundredPullRequestsWereOpenedBeforeTheNextCall(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7 whose new issue #20 lost its answer, was not listed to the first call, and is on the second
+	// page of the repo's newest issues since
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.hidden, gh.newerPulls = true, 2, 100
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the second answer is #20, and GitHub got one issue and its one link to #7
+	if !answers[0].IsError {
+		t.Errorf("first answer = %+v, want an error", answers[0])
+	}
+	if a := answers[1]; a.IsError || a.Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", a)
+	}
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path != "/graphql" {
+			got = append(got, p.Path)
+		}
+	}
+	want := []string{"/repos/acme/widgets/issues", "/repos/acme/widgets/issues/7/sub_issues"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+}
+
+func TestCreateSubissue_FilesALostTaskThatNeverReachedGitHubWithoutReadingOlderIssues(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7, the repo's newest, whose first creation never reaches GitHub, and a GitHub that fails to
+	// list the issues older than #7
+	gh := newSubIssuesGitHub()
+	gh.dropsCreate, gh.failsOlder = true, true
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the first answer says the issue may exist, and the second that #20 was created
+	if a := answers[0]; !a.IsError || !strings.Contains(a.Content[0].Text, "it may exist") {
+		t.Errorf("first answer = %+v, want an error saying the issue may exist", a)
+	}
+	if a := answers[1]; a.IsError || a.Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", a)
+	}
+}
+
+func TestCreateSubissue_FilesOneIssueForOverlappingCallsWithTheSameTitle(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7 that may use create_subissue
+	gh := newSubIssuesGitHub()
+	f := planFixture(t, gh)
+	tools, _ := commentPRTools(t, f)
+
+	// When the agent files the same task in eight calls at once
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			answer, err := tools.Call(t.Context(), "create_subissue", json.RawMessage(subissueArgs("Add the label")))
+			if err != nil || answer.IsError {
+				t.Errorf("answer = %+v, %v; want a non-error", answer, err)
+			}
+		})
+	}
+	wg.Wait()
+
+	// Then GitHub got one issue
+	created := 0
+	for _, p := range gh.posts() {
+		if p.Path == "/repos/acme/widgets/issues" {
+			created++
+		}
+	}
+	if created != 1 {
+		t.Errorf("issues created = %d, want 1", created)
+	}
+}
+
+func TestCreateSubissue_SaysTheLostIssueMayStillAppearWhenGitHubRefusesTheNextOne(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose issue lost its answer and is never listed, and a GitHub that refuses the next creation
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.refusesNextCreate, gh.hidden = true, true, 100
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the second error says that the issue of the first call may still appear
+	if a := answers[1]; !a.IsError || !strings.Contains(a.Content[0].Text, "may still appear") {
+		t.Errorf("second answer = %+v, want an error saying the first issue may still appear", a)
+	}
+}
+
+func TestCreateSubissue_SaysHowAPersonCanSettleALostIssueThatCannotBeLookedFor(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose new issue lost its answer and is never listed
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.hidden = true, 100
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task
+	answer := createSubissueRun(t, f, subissueArgs("Add the label"))[0]
+
+	// Then the error says that a sub-issue of #7 with this title, linked by a person, settles it
+	want := "a person can link that issue to #7, or add a sub-issue with this title there"
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, want) {
+		t.Errorf("answer = %+v, want an error containing %q", answer, want)
+	}
+}
+
+func TestCreateSubissue_AnswersTheSubIssueAPersonLinkedForATaskWhoseLostIssueIsNeverListed(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose new issue #20 lost its answer and is never listed, and a person who links it to #7
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.hidden, gh.linksCreated = true, 100, true
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the first answer is an error, and the second names #20 as an existing sub-issue
+	if !answers[0].IsError {
+		t.Errorf("first answer = %+v, want an error", answers[0])
+	}
+	if a := answers[1]; a.IsError || !strings.HasPrefix(a.Content[0].Text, "#20 Add the label already exists") {
+		t.Errorf("second answer = %+v, want #20 Add the label already exists", a)
+	}
+}
+
+func TestCreateSubissue_FilesNothingWhenTheIssueWhoseAnswerWasLostWasClosedBeforeTheNextCall(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7, which has a sub-issue, whose new issue lost its answer, was not listed to the first call
+	// and is closed since
+	gh := newSubIssuesGitHub("Existing task")
+	gh.losesCreate, gh.closesCreated, gh.hidden = true, true, 1
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the second answer names #20 as closed, and GitHub got one issue and no link
+	wantText := "#20 Add the label, created earlier for this task, is closed; it is not filed again. " +
+		"Filing the task again creates a new issue."
+	if answers[1].IsError || answers[1].Content[0].Text != wantText {
+		t.Errorf("second answer = %+v, want %q", answers[1], wantText)
+	}
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path != "/graphql" {
+			got = append(got, p.Path)
+		}
+	}
+	if diff := cmp.Diff([]string{"/repos/acme/widgets/issues"}, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+}
+
+// throughGateway has f's runs reach gh's issues through f's gateway in the run's name, as the binary wires them.
+func throughGateway(t *testing.T, f fixture, gh *subIssuesGitHub) {
+	t.Helper()
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.gateway.setGitHub(server.URL)
+	client := f.gateway.engineClient()
+	f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
+		run := client.ForRun(runID).WithRegrant(regrant)
+		tracker := github.IssueTracker{Client: run, LookDelay: time.Minute, Login: client.CurrentLogin}
+		return engine.RunClients{Pulls: run, Tickets: tracker, Issues: tracker}
 	}
 }
 

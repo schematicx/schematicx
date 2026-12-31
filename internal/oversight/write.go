@@ -280,14 +280,14 @@ func (o *Oversight) runToStop(ctx context.Context, letter string, number int, st
 	ref := factory.Ref(letter, number)
 	var r factory.Run
 	if station != "" {
-		agent, err := o.workItems.AgentRun(ctx, letter, number, station, agentNumber)
+		agent, err := o.workItems.LatestAgentRun(ctx, letter, number, station, agentNumber)
 		if errors.Is(err, sqlite.ErrNotFound) {
 			return factory.Run{}, fmt.Sprintf("There is no agent %s %d of work item %s.", station, agentNumber, ref), nil
 		}
 		if err != nil {
 			return factory.Run{}, "", fmt.Errorf("stop run of %s: %w", ref, err)
 		}
-		r = agent.Run
+		r = agent
 	} else {
 		runs, err := o.workItems.Runs(ctx, letter, number)
 		if errors.Is(err, sqlite.ErrNotFound) {

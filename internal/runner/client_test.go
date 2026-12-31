@@ -104,6 +104,70 @@ func TestClient_SendsTheKeyAndTheProtocolVersionOnEveryCall(t *testing.T) {
 	}
 }
 
+func TestClient_ReportsToolCallsAsTheEnginesProtocolVersionReadsThem(t *testing.T) {
+	t.Parallel()
+	const start = `{"holder":"r1","number":1,"outputs":[{"Kind":3,"Text":"","Tools":[`
+	tests := []struct {
+		name, protocol, want string
+	}{
+		{
+			name: "an engine from before the header gets the call without its new fields, and no answer", protocol: "",
+			want: start + `{"Name":"Bash","Arg":"go test","Detail":"","State":"ok"}],"At":"2026-12-31T10:00:00Z"}]}`,
+		},
+		{
+			name: "an engine of version 2 gets the whole call and its answer", protocol: "2",
+			want: start + `{"ID":"t1","Name":"Bash","Arg":"go test","Detail":"","State":"ok","Input":"go test ./...",` +
+				`"Waiting":true}],"At":"2026-12-31T10:00:00Z"},{"Kind":5,"Text":"","Tools":[{"ID":"t1","Name":"","Arg":"",` +
+				`"Detail":"FAIL","State":"failed","Output":"FAIL"}],"At":"2026-12-31T10:00:00Z"}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given an engine whose answers name tt.protocol, and a job taken from it
+			var reported string
+			client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, r *http.Request) {
+				if tt.protocol != "" {
+					w.Header().Set(runner.ProtocolHeader, tt.protocol)
+				}
+				if r.URL.Path == "/runner/v1/jobs/take" {
+					writeJSON(t, w, runner.TakenJob{Job: 4})
+					return
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				reported = string(body)
+				writeJSON(t, w, runner.ReportReceipt{Stored: true})
+			})
+			if _, _, _, err := client.TakeJob(t.Context(), "r1"); err != nil {
+				t.Fatal(err)
+			}
+
+			// When reporting a started call and its answer
+			at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+			_, _, _, err := client.ReportJob(t.Context(), "r1", 4, 1, []runner.Output{
+				{Kind: runner.Tools, At: at, Tools: []runner.ToolCall{
+					{ID: "t1", Name: "Bash", Arg: "go test", State: "ok", Input: "go test ./...", Waiting: true},
+				}},
+				{Kind: runner.Answer, At: at, Tools: []runner.ToolCall{
+					{ID: "t1", Detail: "FAIL", State: "failed", Output: "FAIL"},
+				}},
+			}, "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Then the report holds what that engine reads
+			if diff := cmp.Diff(tt.want, reported); diff != "" {
+				t.Errorf("report (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestClient_AnnouncesDrainingAndReadsHowManyRunsHoldItsPlaces(t *testing.T) {
 	t.Parallel()
 

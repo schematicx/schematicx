@@ -36,8 +36,13 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 			want:  []parsedEntry{{Kind: "message", Data: factory.MessageData{Text: "Done."}}},
 		},
 		{
-			name:  "an MCP tool call is a tool step named after its tool",
-			lines: []string{mcpToolCallStarted("read_pr", `{"number":12}`)},
+			name: "a completed MCP tool call is a tool step named after its tool",
+			lines: []string{
+				mcpToolCallStarted("read_pr", `{"number":12}`),
+				`{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"schematicx",` +
+					`"tool":"read_pr","arguments":{"number":12},"result":{"content":[{"type":"text","text":"PR #12"}]},` +
+					`"error":null,"status":"completed"}}`,
+			},
 			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "read_pr", Arg: `{"number":12}`, State: "ok"},
 			}}}},
@@ -48,13 +53,34 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 			want:  []parsedEntry{{Kind: "report", Data: factory.ReportData{Text: "Writing the tests."}}},
 		},
 		{
-			name: "a shell command is a Bash step on the command",
+			name: "a completed shell command is a Bash step on the command",
 			lines: []string{
 				`{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"bash -lc ls",` +
 					`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
+				`{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"bash -lc ls",` +
+					`"aggregated_output":"README.md\n","exit_code":0,"status":"completed"}}`,
 			},
 			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 				{Name: "Bash", Arg: "bash -lc ls", State: "ok"},
+			}}}},
+		},
+		{
+			name: "a failed shell command is a failed Bash step",
+			lines: []string{
+				`{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"bash -lc 'go test'",` +
+					`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
+				`{"type":"item.completed","item":{"id":"item_2","type":"command_execution",` +
+					`"command":"bash -lc 'go test'","aggregated_output":"FAIL\n","exit_code":1,"status":"failed"}}`,
+			},
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
+				{Name: "Bash", Arg: "bash -lc 'go test'", State: "failed"},
+			}}}},
+		},
+		{
+			name:  "a started tool call is a running tool step before it completes",
+			lines: []string{mcpToolCallStarted("read_pr", `{"number":12}`)},
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
+				{Name: "read_pr", Arg: `{"number":12}`, State: "running"},
 			}}}},
 		},
 		{
@@ -62,7 +88,8 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 			lines: []string{
 				`{"type":"turn.started"}`,
 				`{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"thinking"}}`,
-				`{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls"}}`,
+				`{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","tool":"report",` +
+					`"arguments":{"progress":"Done."},"status":"completed"}}`,
 				`not json`,
 			},
 			want: nil,

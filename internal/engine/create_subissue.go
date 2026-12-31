@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,9 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if problem != "" {
 		return refused(problem), nil
 	}
+	// One call at a time, so an overlapping one with the same title finds what the first created.
+	unlock := s.engine.lockRef(createSubissueName + " " + factory.Ref(s.run.Letter, s.run.Number))
+	defer unlock()
 	tracker, subs, refusal, ok := s.subTasks(ctx, createSubissueName)
 	if !ok {
 		return refusal, nil
@@ -61,8 +65,30 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if unlinked != 0 {
 		return s.linkSubissue(ctx, tracker, unlinked, in.Title, blockers)
 	}
-	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey,
-		ticket.NewSubTask{Title: in.Title, Text: subissueBody(in), BlockedBy: blockers})
+	attempt, mayExist, err := s.engine.Store.SubissueAttempt(ctx, s.run.ID, in.Title)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if !mayExist {
+		newest, err := tracker.Newest(ctx, s.run.TicketKey)
+		if err != nil {
+			return refused("create_subissue could not reach GitHub, so nothing was created: " + oneLine(err)), nil
+		}
+		attempt = factory.SubissueAttempt{Title: in.Title, ID: rand.Text(), After: newest}
+		// Stored before creating, so that an issue GitHub created but whose answer was lost is found on the next call.
+		if err := s.engine.Store.SaveSubissueAttempt(ctx, s.run.ID, attempt); err != nil {
+			return ToolResult{}, err
+		}
+	}
+	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey, ticket.NewSubTask{
+		Title: in.Title, Text: subissueBody(in), BlockedBy: blockers,
+		Attempt: attempt.ID, After: attempt.After, MayExist: mayExist,
+	})
+	if err != nil && created.Key == "" && !mayExist && !errors.Is(err, ticket.ErrMayExist) {
+		if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {
+			return ToolResult{}, err
+		}
+	}
 	var blockerProblem string
 	var blockerErr *ticket.BlockerError
 	if errors.As(err, &blockerErr) {
@@ -75,11 +101,32 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			return ToolResult{}, err
 		}
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
+	case errors.Is(err, ticket.ErrTicketClosed):
+		if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {
+			return ToolResult{}, err
+		}
+		closed := closedSubissue(keyNumber(created.Key), in.Title)
+		closed.Text += " Filing the task again creates a new issue."
+		return closed, nil
+	case errors.Is(err, ticket.ErrMayExist):
+		return refused(fmt.Sprintf("create_subissue could not confirm whether GitHub created the issue, so it may exist: "+
+			"%s. File the task again with the same title, which looks for that issue before creating one. If that fails "+
+			"too, stop the run and name the task, GitHub's reason and the way on: a person can link that issue to #%d, or "+
+			"add a sub-issue with this title there, and filing the task again then answers it.",
+			oneLine(err), keyNumber(s.run.TicketKey))), nil
 	case err != nil && created.Key == "":
-		return refused("create_subissue could not create the issue: " + oneLine(err)), nil
+		reason := "create_subissue could not create the issue: " + oneLine(err)
+		if mayExist {
+			reason += ". The issue of an earlier call, whose answer was lost, may still appear; file the task again with " +
+				"the same title, which looks for that issue before creating one"
+		}
+		return refused(reason), nil
 	case err != nil:
 		if err := s.recordSubissue(ctx, factory.SubissueUnlinked,
 			factory.Ticket{Key: created.Key, Title: in.Title}); err != nil {
+			return ToolResult{}, err
+		}
+		if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {
 			return ToolResult{}, err
 		}
 		return refused(fmt.Sprintf("create_subissue created #%d but could not confirm it as a sub-issue of #%d: %s. "+
@@ -89,6 +136,9 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	}
 	number := keyNumber(created.Key)
 	if err := s.recordSubissue(ctx, factory.SubissuePlanned, factory.Ticket{Key: created.Key, Title: in.Title}); err != nil {
+		return ToolResult{}, err
+	}
+	if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {
 		return ToolResult{}, err
 	}
 	if blockerProblem != "" {
@@ -136,8 +186,7 @@ func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number
 		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, title, blockerProblemOf(blockerErr))), nil
 	}
 	if errors.Is(err, ticket.ErrTicketClosed) {
-		return ToolResult{Text: fmt.Sprintf("#%d %s, created earlier for this task, is closed; "+
-			"it is not filed again.", number, title)}, nil
+		return closedSubissue(number, title), nil
 	}
 	if err != nil {
 		return refused(fmt.Sprintf("create_subissue could not make #%d, created earlier for this task, a sub-issue "+
@@ -148,6 +197,11 @@ func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, title)}, nil
+}
+
+func closedSubissue(number int, title string) ToolResult {
+	return ToolResult{Text: fmt.Sprintf("#%d %s, created earlier for this task, is closed; it is not filed again.",
+		number, title)}
 }
 
 // blockerProblemOf says which blocker err could not mark the sub-issue blocked by, and why.

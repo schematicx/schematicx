@@ -1,5 +1,5 @@
 import type { ChatEvent, Provider } from "../issueTypes";
-import { branchUpdatedText, cleanText, clockTime, safePullUrl, skippedText, unreportedText } from "./text";
+import { branchUpdatedText, cleanText, clockTime, NO_ANSWER_TEXT, safePullUrl, skippedText, unreportedText } from "./text";
 
 export interface ToolStep {
   id?: string;
@@ -43,6 +43,7 @@ const pull = (value: unknown): number | undefined => (typeof value === "number" 
 
 // The result a step shows, from the stream parser's summary of what the tool returned.
 function resultOf(payload: Record<string, unknown>): { result: string; failed: boolean } {
+  if (payload['unanswered'] === true) return { result: NO_ANSWER_TEXT, failed: false };
   if (payload['failed'] === true) return { result: "failed", failed: true };
   const lines = typeof payload['lines'] === "number" ? payload['lines'] : 0;
   return { result: lines === 0 ? "ok" : lines === 1 ? "1 line" : `${lines} lines`, failed: false };

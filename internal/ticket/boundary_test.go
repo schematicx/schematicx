@@ -29,7 +29,7 @@ import (
 
 // issueMethods are the exported methods of github.Client that read or write issues.
 var issueMethods = []string{
-	"ListOpenIssues", "ListIssues", "Issue", "CreateIssue", "AddBlockedBy", "AddSubIssue", "ListSubIssues",
+	"ListOpenIssues", "ListIssues", "NewestEntries", "Issue", "CreateIssue", "AddBlockedBy", "AddSubIssue", "ListSubIssues",
 	"ListBlockedBy", "CloseIssue", "ReopenIssue", "AddLabels", "RemoveLabel", "ListLabelEvents", "LabelAdders",
 	"CreateComment", "PullRequestComments",
 }
@@ -49,7 +49,8 @@ type allowedCall struct {
 
 var allowedCalls = []allowedCall{
 	{"internal/engine/reviewrequest.go", "CreateComment", "a review request is a comment on the work item's pull request"},
-	{"internal/engine/pr.go", "CreateComment", "comment_pr comments on a pull request"},
+	{"internal/engine/commentpr.go", "CreateComment", "comment_pr comments on a pull request"},
+	{"internal/engine/commentpr.go", "PullRequestComments", "comment_pr looks for its comment on a pull request"},
 	{"internal/engine/pr.go", "PullRequestComments", "read_pr reads a pull request's conversation"},
 }
 

@@ -345,6 +345,14 @@ func shownRun(item factory.WorkItem, r *factory.Run) *factory.Run {
 	return r
 }
 
+// storedStatus is r's status, queued for a work item without a run.
+func storedStatus(r *factory.Run) factory.Status {
+	if r == nil {
+		return factory.RunQueued
+	}
+	return r.Status
+}
+
 // needsInput is the status of a work item whose latest run waits for the person's reply.
 const needsInput = "needs-input"
 
@@ -589,7 +597,7 @@ func (a *api) getWorkItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := a.now()
-	runBody, err := toRunWire(shownRun(d.Item, d.Run), d.Entries, now)
+	runBody, err := toRunWire(shownRun(d.Item, d.Run), storedStatus(d.Run), d.Entries, now)
 	if err != nil {
 		a.internalError(w, r, err)
 		return
@@ -648,11 +656,12 @@ func toAgentWires(item factory.WorkItem, agents []factory.Run) []agentWire {
 	return wires
 }
 
-// toRunWire is shown, a run as the client sees it, with its entries in the shape of RunEntryWire.
-func toRunWire(shown *factory.Run, entries []factory.Entry, now time.Time) (runWire, error) {
+// toRunWire is shown, a run as the client sees it, with its entries, as its stored status shows them, in the shape of
+// RunEntryWire.
+func toRunWire(shown *factory.Run, status factory.Status, entries []factory.Entry, now time.Time) (runWire, error) {
 	wires := make([]json.RawMessage, 0, len(entries))
 	for _, e := range entries {
-		wire, err := entryWire(e)
+		wire, err := entryWire(e, status)
 		if err != nil {
 			return runWire{}, err
 		}
@@ -706,7 +715,7 @@ func (a *api) getAgent(w http.ResponseWriter, r *http.Request) {
 	if shown.Status == factory.RunQueued {
 		shown.Status = factory.RunRunning
 	}
-	body, err := toRunWire(&shown, agent.Entries, a.now())
+	body, err := toRunWire(&shown, agent.Run.Status, agent.Entries, a.now())
 	if err != nil {
 		a.internalError(w, r, err)
 		return
@@ -780,11 +789,29 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// entryWire is e in the shape of RunEntryWire in web/src/types.ts: its data's fields with its kind.
-func entryWire(e factory.Entry) (json.RawMessage, error) {
+// entryWire is e of a run of status in the shape of RunEntryWire in web/src/types.ts: its data's fields with its kind,
+// a tools entry's calls without their full input and answer, which only read_run shows.
+func entryWire(e factory.Entry, status factory.Status) (json.RawMessage, error) {
+	e, err := e.ShownIn(status)
+	if err != nil {
+		return nil, err
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(e.Data, &fields); err != nil {
 		return nil, fmt.Errorf("entry %d data: %w", e.Seq, err)
+	}
+	if e.Kind == factory.KindTools {
+		tools, err := shownTools(e.Data)
+		if err != nil {
+			return nil, fmt.Errorf("entry %d tools: %w", e.Seq, err)
+		}
+		fields["tools"] = tools
+		// The seq names the entry, so a page can put the entry in its place again once a call of it is answered.
+		seq, err := json.Marshal(e.Seq)
+		if err != nil {
+			return nil, fmt.Errorf("entry %d seq: %w", e.Seq, err)
+		}
+		fields["seq"] = seq
 	}
 	kind, err := json.Marshal(e.Kind)
 	if err != nil {
@@ -796,6 +823,19 @@ func entryWire(e factory.Entry) (json.RawMessage, error) {
 		return nil, fmt.Errorf("entry %d: %w", e.Seq, err)
 	}
 	return wire, nil
+}
+
+// shownTools is the tools of a tools entry's data with only the fields the page shows.
+func shownTools(data json.RawMessage) (json.RawMessage, error) {
+	var d factory.ToolsData
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, err
+	}
+	shown := make([]factory.ToolCall, 0, len(d.Tools))
+	for _, c := range d.Tools {
+		shown = append(shown, factory.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
+	}
+	return json.Marshal(shown)
 }
 
 // parseRef splits a reference such as G-12 into its letter and number.

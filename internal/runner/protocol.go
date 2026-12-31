@@ -6,14 +6,19 @@ import (
 	"time"
 )
 
-// ProtocolVersion is the version of the runner protocol this runner speaks, sent on every call in ProtocolHeader.
-const ProtocolVersion = 1
+// ProtocolVersion is the version of the runner protocol this program speaks, sent in ProtocolHeader on every call by a
+// runner and on every answer by an engine. An engine of version 1 names none.
+const ProtocolVersion = 2
+
+// answerProtocolVersion is the first protocol version whose engine reads Answer outputs and the fields of ToolCall that
+// go with them.
+const answerProtocolVersion = 2
 
 // OldestProtocolVersion is the oldest runner protocol version the engine's side speaks; a call with an older one is
 // refused with 426 and a VersionRefusal.
 const OldestProtocolVersion = 1
 
-// ProtocolHeader is the header every call of the runner protocol carries its version in.
+// ProtocolHeader is the header every call of the runner protocol, and every answer to one, carries its version in.
 const ProtocolHeader = "Schematicx-Runner-Protocol"
 
 // ProtocolPath is the path under which the runner protocol's endpoints are served.

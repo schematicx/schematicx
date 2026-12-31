@@ -238,25 +238,46 @@ func (s *Store) AgentRun(ctx context.Context, letter string, number int, station
 func agentRun(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int) (AgentRun,
 	error,
 ) {
+	r, err := latestAgentRun(ctx, q, letter, number, station, agentNumber)
+	if err != nil {
+		return AgentRun{}, err
+	}
+	entries, err := runEntries(ctx, q, r.ID)
+	if err != nil {
+		return AgentRun{}, err
+	}
+	return AgentRun{Run: r, Entries: entries}, nil
+}
+
+// LatestAgentRun returns the latest run of agent agentNumber at station of the work item letter-number, without its
+// entries. An unknown work item or agent answers ErrNotFound.
+func (s *Store) LatestAgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (
+	factory.Run, error,
+) {
+	r, err := latestAgentRun(ctx, New(s.reader), letter, number, station, agentNumber)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	if err != nil {
+		return factory.Run{}, fmt.Errorf("read agent %s %d of %s: %w", station, agentNumber, factory.Ref(letter, number), err)
+	}
+	return r, nil
+}
+
+func latestAgentRun(ctx context.Context, q *Queries, letter string, number int, station string, agentNumber int) (
+	factory.Run, error,
+) {
 	workItemID, err := q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{
 		Letter: factory.NormalLetter(letter), Number: int64(number),
 	})
 	if err != nil {
-		return AgentRun{}, err
+		return factory.Run{}, err
 	}
 	row, err := q.LatestRunOfAgent(ctx, LatestRunOfAgentParams{
 		WorkItemID: workItemID, Station: station, AgentNumber: int64(agentNumber),
 	})
 	if err != nil {
-		return AgentRun{}, err
+		return factory.Run{}, err
 	}
-	r, err := toRun(row)
-	if err != nil {
-		return AgentRun{}, err
-	}
-	entries, err := runEntries(ctx, q, row.ID)
-	if err != nil {
-		return AgentRun{}, err
-	}
-	return AgentRun{Run: r, Entries: entries}, nil
+	return toRun(row)
 }

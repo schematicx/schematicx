@@ -34,11 +34,15 @@ func (t *Trust) IsOwnComment(author, body string) bool {
 	if t == nil || author == "" {
 		return false
 	}
-	body = strings.TrimRight(body, " \t\r\n")
-	lastLine := body[strings.LastIndex(body, "\n")+1:]
-	if !markerLinePattern.MatchString(lastLine) {
+	if !markerLinePattern.MatchString(lastLine(body)) {
 		return false
 	}
 	login := t.tokenLogin(t.ctx)
 	return (login != "" && strings.EqualFold(login, author)) || t.isIdentity(author)
+}
+
+// lastLine is body's last line, ignoring trailing whitespace.
+func lastLine(body string) string {
+	body = strings.TrimRight(body, " \t\r\n")
+	return body[strings.LastIndex(body, "\n")+1:]
 }

@@ -82,10 +82,8 @@ func TestGetWorkItem_ShowsWhyGitHubRefusedTheBranchUpdate(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entries = %v, want the issue and the tools entry", entries)
 	}
-	want := map[string]any{"kind": "tools", "tools": []any{
-		map[string]any{"name": "merge_pr", "arg": "{}", "detail": updateRefused, "state": "failed"},
-	}}
-	if diff := cmp.Diff(want, entries[1]); diff != "" {
+	want := []any{map[string]any{"name": "merge_pr", "arg": "{}", "detail": updateRefused, "state": "failed"}}
+	if diff := cmp.Diff(want, entries[1]["tools"]); diff != "" {
 		t.Errorf("tools entry (-want +got):\n%s", diff)
 	}
 }
