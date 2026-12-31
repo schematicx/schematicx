@@ -26,13 +26,20 @@ commands:
                      serve the client and the API on the config's listen address, printing only that address,
                      until interrupted
   engine start [--home <dir>]
-                     serve as start does but run no runner of its own, answering the runner API only with the key
-                     in SCHEMATICX_RUNNER_KEY, which must be set
-  runner start [--dir <folder>] --engine <url> [--name <holder>] [--max-agents <n>]
-                     take the jobs of the engine at --engine with the key in SCHEMATICX_RUNNER_KEY, running up to
-                     --max-agents agents (default 1) as --name (default the host name) in --dir (default
-                     $SCHEMATICX_RUNNER_HOME, then ~/.schematicx-runner); interrupted, it lets the running agents
-                     finish and starts no new run, and interrupted again, stops them
+                     serve as start does but run no runner or gateway of its own: wait for a gateway to take its
+                     jobs and announce its identities, may_merge and repos, answering the runner API and the
+                     gateway only with the key in SCHEMATICX_RUNNER_KEY, which must be set
+  gateway start [--dir <folder>]
+                     hold the GitHub keys for the engine gateway.yaml in --dir (default $SCHEMATICX_GATEWAY_HOME,
+                     then ~/.schematicx-gateway) names: take its jobs with the key in SCHEMATICX_RUNNER_KEY, keep
+                     copies of the repos, and serve runners the copies and the engine's runner API and MCP calls
+                     on gateway.yaml's listen address, printing only that address, until interrupted
+  runner start [--dir <folder>] --gateway <url> [--name <holder>] [--max-agents <n>]
+                     take the jobs of the engine through the gateway at --gateway (--engine is an older name for
+                     it) with the key in SCHEMATICX_RUNNER_KEY, running up to --max-agents agents (default 1) as
+                     --name (default the host name) in --dir (default $SCHEMATICX_RUNNER_HOME, then
+                     ~/.schematicx-runner); interrupted, it lets the running agents finish and starts no new run,
+                     and interrupted again, stops them
   runner stop [--dir <folder>]
                      stop the runner on --dir as one interrupt does, waiting until it exits
   mcp add <name> [--home <dir>] --url <url> [--token-env <VAR>]
@@ -125,6 +132,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 			return 2
 		}
 		return start(opts, stdout, stderr, logger)
+	case "gateway":
+		if len(args) < 2 || args[1] != "start" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		opts, ok := parseGatewayStart(args[2:], stderr)
+		if !ok {
+			return 2
+		}
+		return gatewayStart(opts, stdout, stderr, logger)
 	case "runner":
 		if len(args) < 2 {
 			fmt.Fprint(stderr, usage)

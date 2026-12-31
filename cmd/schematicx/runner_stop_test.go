@@ -46,8 +46,7 @@ func twoTicketHome(t *testing.T) (clone, token string, opts startOptions) {
 	}))
 	t.Cleanup(fakeGitHub.Close)
 	return clone, token, startOptions{
-		gitHubGitURL: cloneOrigin, engineOnly: true,
-		home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL, Main: staticToken("t")}, pollInterval: 10 * time.Millisecond,
+		engineOnly: true, home: home, github: gateway.Tokens{GitHubURL: fakeGitHub.URL}, pollInterval: 10 * time.Millisecond,
 	}
 }
 
@@ -116,11 +115,10 @@ func startStopFixture(t *testing.T) *stopFixture {
 	signal.Notify(caught, os.Interrupt, syscall.SIGTERM)
 	t.Cleanup(func() { signal.Stop(caught) })
 	clone, token, opts := twoTicketHome(t)
-	t.Setenv(runnerKeyEnv, "the-runners-key")
-	base, _ := startWithOptions(t, opts)
+	base, gw := startEngineAndGateway(t, opts, "")
 	f.base = base
 	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), f.dir)
-	args := []string{"--dir", f.dir, "--engine", base, "--name", "laptop", "--max-agents", "1"}
+	args := []string{"--dir", f.dir, "--gateway", gw, "--name", "laptop", "--max-agents", "1"}
 	runnerOpts, ok := parseRunnerStart(args, io.Discard)
 	if !ok {
 		t.Fatal("runner start's flags did not parse")

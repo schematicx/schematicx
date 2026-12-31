@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/gateway"
@@ -86,5 +88,55 @@ func TestGateway_QuotesGitHubsMessageOfARefusedReviewWhoseBodyIsLongOrQuoted(t *
 				t.Errorf("CreateReview = %v, want a *github.StatusError quoting %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestGateway_RefusesAMergeInARepoOutsideItsMayMergeBeforeAnythingReachesGitHub(t *testing.T) {
+	// Given a gateway that may merge only in acme/widgets, in front of a stand-in GitHub counting its requests
+	var requests atomic.Int32
+	standIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, `{"merged":true,"sha":"merged"}`)
+	}))
+	t.Cleanup(standIn.Close)
+	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("t")},
+		gateway.Settings{MayMerge: []string{"acme/widgets"}}, noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := engineClient(t, server)
+
+	// When the engine merges a pull request of acme/gadgets
+	_, err = client.MergePullRequest(t.Context(), "acme/gadgets", 5, "abc")
+
+	// Then the gateway refuses it naming the repo, and nothing reached GitHub
+	var refused *gateway.MergeNotAllowedError
+	if !errors.As(err, &refused) || refused.Repo != "acme/gadgets" {
+		t.Errorf("MergePullRequest = %v, want a *gateway.MergeNotAllowedError naming acme/gadgets", err)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("GitHub got %d requests, want none", n)
+	}
+}
+
+func TestGateway_MergesInARepoItsMayMergeListsInAnyCase(t *testing.T) {
+	// Given a gateway that may merge in acme/widgets, in front of a stand-in GitHub that merges
+	standIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"merged":true,"sha":"merged"}`)
+	}))
+	t.Cleanup(standIn.Close)
+	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("t")},
+		gateway.Settings{MayMerge: []string{"acme/widgets"}}, noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := engineClient(t, server)
+
+	// When the engine merges a pull request of Acme/Widgets
+	answer, err := client.MergePullRequest(t.Context(), "Acme/Widgets", 5, "abc")
+
+	// Then GitHub merged it
+	if err != nil || !answer.Merged {
+		t.Errorf("MergePullRequest = %+v, %v; want merged", answer, err)
 	}
 }

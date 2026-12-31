@@ -121,6 +121,10 @@ func (f *jobFeed) feed(ctx context.Context) {
 	}
 }
 
+func (f *jobFeed) Announce(ctx context.Context, settings gatewayjobs.Settings) error {
+	return f.taker.Announce(ctx, settings)
+}
+
 func (f *jobFeed) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	select {
 	case j := <-f.jobs:
@@ -142,7 +146,7 @@ func (f *jobFeed) Answer(ctx context.Context, id int64, answer gatewayjobs.Answe
 // the one before takes no more jobs and ends those it took, and the new one takes the jobs from then on.
 func (g *testGateway) restart(t *testing.T) {
 	t.Helper()
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: g.api, Main: staticToken(testGitHubKey)}, nil,
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: g.api, Main: staticToken(testGitHubKey)}, gateway.Settings{},
 		gateway.CopiesConfig{Dir: filepath.Join(g.home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

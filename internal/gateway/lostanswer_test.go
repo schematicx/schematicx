@@ -126,6 +126,10 @@ type losingTaker struct {
 	lost func()
 }
 
+func (l losingTaker) Announce(ctx context.Context, settings gatewayjobs.Settings) error {
+	return l.next.Announce(ctx, settings)
+}
+
 func (l losingTaker) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	return l.next.Take(ctx)
 }

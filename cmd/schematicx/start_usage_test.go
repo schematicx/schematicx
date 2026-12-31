@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,5 +106,17 @@ func gitRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestUsage_ListsGatewayStartAndTheRunnersGatewayFlag(t *testing.T) {
+	// Given no command
+	// When running schematicx
+	code, _, stderr := runCommand()
+
+	// Then the usage it prints lists gateway start and runner start's --gateway
+	if code != 2 || !strings.Contains(stderr, "\n  gateway start [--dir <folder>]\n") ||
+		!strings.Contains(stderr, "runner start [--dir <folder>] --gateway <url>") {
+		t.Errorf("code = %d, stderr = %q; want 2 listing gateway start and runner start --gateway", code, stderr)
 	}
 }

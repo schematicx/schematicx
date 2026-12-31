@@ -330,7 +330,7 @@ func TestServer_ServesItsCopiesUnderGitToARunWithoutTheGatewaysKey(t *testing.T)
 
 	// Given a gateway server keeping a copy of the repo, and a runner's clone with a new commit
 	gh, work := newGitHub(t)
-	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")}, nil,
+	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")}, gateway.Settings{},
 		gateway.CopiesConfig{Dir: t.TempDir(), URL: func(name string) string {
 			if name != repo {
 				return ""
@@ -360,7 +360,7 @@ func TestServer_RefusesARequestForAHostThatIsNotLocalBeforeMakingACopy(t *testin
 	// Given a gateway serving repo, which has no copy of it yet
 	gh, _ := newGitHub(t)
 	copies := t.TempDir()
-	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1"}, nil, gateway.CopiesConfig{
+	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1"}, gateway.Settings{}, gateway.CopiesConfig{
 		Dir: copies, URL: func(string) string { return gh.path(repo) },
 	}, slog.New(slog.DiscardHandler))
 	if err != nil {

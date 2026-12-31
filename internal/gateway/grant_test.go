@@ -292,7 +292,7 @@ func TestServer_GrantsAndEndsARunForItsClient(t *testing.T) {
 
 	// Given a gateway server keeping copies of repo, and its client
 	gh, _ := newGitHub(t)
-	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")}, nil,
+	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")}, gateway.Settings{},
 		gateway.CopiesConfig{Dir: t.TempDir(), URL: func(name string) string {
 			if name != repo {
 				return ""
@@ -335,7 +335,7 @@ func TestServer_RefusesAGrantOfARepoThatIsNoOwnerRepo(t *testing.T) {
 	t.Parallel()
 
 	// Given a gateway server keeping copies, and its client
-	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")}, nil,
+	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")}, gateway.Settings{},
 		noCopies(t), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

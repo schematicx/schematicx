@@ -100,15 +100,16 @@ func announce(t *testing.T, base, key string) int {
 }
 
 func TestEngineStart_AnswersTheRunnerAPIOnlyWithTheKeyFromTheVariable(t *testing.T) {
-	// Given the engine alone serving a home with SCHEMATICX_RUNNER_KEY set
+	// Given the engine alone serving a home with SCHEMATICX_RUNNER_KEY set, and its gateway
 	home, _, _, opts := runHome(t)
 	opts.engineOnly = true
 	t.Setenv(runnerKeyEnv, "the-runners-key")
 	base, stop := startWithOptions(t, opts)
+	gw := startGatewayOn(t, gatewayFolder(t, base, ""), opts.github.GitHubURL, homeOrigins(t, home))
 
-	// When a runner announces with another key and with the variable's
-	wrong := announce(t, base, "another-key")
-	right := announce(t, base, "the-runners-key")
+	// When a runner announces through the gateway with another key and with the variable's
+	wrong := announce(t, gw, "another-key")
+	right := announce(t, gw, "the-runners-key")
 	waitRecovered(t, base)
 
 	// Then the first answers 401, the second 204, and the engine printed its address
@@ -122,11 +123,9 @@ func TestEngineStart_AnswersTheRunnerAPIOnlyWithTheKeyFromTheVariable(t *testing
 }
 
 func TestEngineStart_LeavesALabelledTicketsWorkForARunnerThatAnnounces(t *testing.T) {
-	// Given the engine alone serving a home whose fake GitHub admits issue 7 as M-1, and M-1 admitted
+	// Given the engine alone serving a home whose fake GitHub admits issue 7 as M-1, its gateway, and M-1 admitted
 	_, _, token, opts := runHome(t)
-	opts.engineOnly = true
-	t.Setenv(runnerKeyEnv, "the-runners-key")
-	base, _ := startWithOptions(t, opts)
+	base, gw := startEngineAndGateway(t, opts, "")
 	cookie := signInCookie(t, base, token)
 	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(getWithCookie(t, base+"/api/work-items", cookie),
 		`"id":"M-1"`); {
@@ -136,9 +135,9 @@ func TestEngineStart_LeavesALabelledTicketsWorkForARunnerThatAnnounces(t *testin
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// When a runner with one place announces and takes a job or an action
+	// When a runner with one place announces through the gateway and takes a job or an action
 	// A runner of the program's own would be "local" with max_working places, so it would get M-1's work before this one.
-	jobs := &runner.Client{BaseURL: base, Key: "the-runners-key"}
+	jobs := &runner.Client{BaseURL: gw, Key: "the-runners-key"}
 	if err := jobs.Announce(t.Context(), "visitor", runner.Announcement{Places: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -197,22 +196,6 @@ func gitInfoRefs(t *testing.T, base string) int {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode
-}
-
-func TestEngineStart_RefusesAGitFetchWithoutARunsKeyOnItsAddress(t *testing.T) {
-	// Given the engine alone serving a home on acme/widgets
-	_, _, _, opts := runHome(t)
-	opts.engineOnly = true
-	t.Setenv(runnerKeyEnv, "the-runners-key")
-	base, _ := startWithOptions(t, opts)
-
-	// When git asks for acme/widgets' refs at the engine's address without a key
-	status := gitInfoRefs(t, base)
-
-	// Then the gateway refuses it with 403
-	if status != http.StatusForbidden {
-		t.Errorf("GET %sacme/widgets.git/info/refs = %d, want the gateway's 403", gateway.GitPrefix, status)
-	}
 }
 
 func TestStart_RefusesAGitFetchWithoutARunsKeyOnItsAddress(t *testing.T) {

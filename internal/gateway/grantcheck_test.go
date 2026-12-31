@@ -74,7 +74,7 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 		"vega":   {TokenCommand: tokenCommand(t, "ghp_vega_secret")},
 	}
 	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("ghp_main_secret")},
-		identities, gateway.CopiesConfig{
+		gateway.Settings{Identities: identities, MayMerge: []string{widgets}}, gateway.CopiesConfig{
 			Dir: t.TempDir(), URL: func(r string) string { return standIn.URL + "/" + r + ".git" },
 		}, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {

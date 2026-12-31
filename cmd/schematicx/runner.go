@@ -29,8 +29,9 @@ const runnerHomeEnv = "SCHEMATICX_RUNNER_HOME"
 
 type runnerOptions struct {
 	dir string
-	// engine is the engine's address, such as http://engine:8080.
-	engine    string
+	// gateway is the gateway's address, such as http://gateway:7244, the runner's one address for its work, its agents'
+	// tools and its code.
+	gateway   string
 	name      string
 	maxAgents int
 }
@@ -43,7 +44,8 @@ func parseRunnerStart(args []string, stderr io.Writer) (runnerOptions, bool) {
 	flags.Usage = func() { fmt.Fprint(stderr, usage) }
 	flags.StringVar(&opts.dir, "dir", "",
 		"the runner's folder (default $SCHEMATICX_RUNNER_HOME, then ~/.schematicx-runner)")
-	flags.StringVar(&opts.engine, "engine", "", "the engine's address")
+	flags.StringVar(&opts.gateway, "gateway", "", "the gateway's address, for work, tools and code")
+	flags.StringVar(&opts.gateway, "engine", "", "an older name for --gateway")
 	flags.StringVar(&opts.name, "name", "", "the holder the runner takes jobs as (default the host name)")
 	flags.IntVar(&opts.maxAgents, "max-agents", 1, "how many agents run at once")
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 || opts.maxAgents < 1 {
@@ -90,10 +92,11 @@ func runnerStart(opts runnerOptions, stderr io.Writer, logger *slog.Logger) int 
 	return serveRunner(ctx, drain, opts, stderr, logger)
 }
 
-// serveRunner announces a runner of opts.maxAgents places to the engine at opts.engine and takes its jobs in the folder
-// until ctx ends, or until its drain, which drain's closing starts, is over. It reads no config, definition or
-// database: the engine names the repos, which are cloned into the folder from the relay, the runner's address for its
-// agents. It returns 1 when the key, the engine or the folder is missing or the engine refuses the announcement.
+// serveRunner announces a runner of opts.maxAgents places to the engine through the gateway at opts.gateway and takes
+// its jobs in the folder until ctx ends, or until its drain, which drain's closing starts, is over. It reads no config,
+// definition or database: the engine names the repos, which are cloned into the folder from the relay, the runner's
+// address for its agents, which passes their tools and git on to the gateway. It returns 1 when the key, the gateway or
+// the folder is missing or the engine refuses the announcement.
 func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions, stderr io.Writer,
 	logger *slog.Logger,
 ) int {
@@ -102,7 +105,7 @@ func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions,
 		fmt.Fprintf(stderr, "runner start needs the engine's runner key in %s, which is empty or unset\n", runnerKeyEnv)
 		return 1
 	}
-	engine, err := engineURL(opts.engine)
+	gatewayAddress, err := gatewayURL(opts.gateway)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -142,11 +145,11 @@ func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions,
 	}
 	// GitHub's keys and the runner's own are left out before the scan, as from every agent.
 	agentEnv := agentcli.WithoutEnv(os.Environ(), append(slices.Clip(runner.GitHubKeyEnvs), work.HiddenEnvs...)...)
-	work.HiddenEnvs = append(work.HiddenEnvs, hiddenFromAgents(agentEnv, key, engine)...)
-	jobs := runnerClient(engine.String(), key, logger)
+	work.HiddenEnvs = append(work.HiddenEnvs, hiddenFromAgents(agentEnv, key, gatewayAddress)...)
+	jobs := runnerClient(gatewayAddress.String(), key, logger)
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Holder: name, Places: opts.maxAgents, Logger: logger,
-		Relay: &runner.Relay{Engine: engine.String(), Logger: logger}, Drain: drain,
+		Relay: &runner.Relay{Engine: gatewayAddress.String(), Logger: logger}, Drain: drain,
 	}
 	if err := local.Run(ctx); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -224,18 +227,18 @@ func runnerStop(dir string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// engineURL is --engine's value as an http or https address without a trailing slash.
-func engineURL(raw string) (*url.URL, error) {
+// gatewayURL is --gateway's value as an http or https address without a trailing slash.
+func gatewayURL(raw string) (*url.URL, error) {
 	if raw == "" {
-		return nil, fmt.Errorf("runner start needs the engine's address in --engine")
+		return nil, fmt.Errorf("runner start needs the gateway's address in --gateway")
 	}
 	u, err := url.Parse(strings.TrimSuffix(raw, "/"))
 	if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("--engine %q is not an http or https address", raw)
+		return nil, fmt.Errorf("--gateway %q is not an http or https address", raw)
 	}
 	// The protocol's paths are appended to the address, so they would land in a query or a fragment.
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, fmt.Errorf("--engine %q has a query or a fragment, which the engine's address cannot have", raw)
+		return nil, fmt.Errorf("--gateway %q has a query or a fragment, which the gateway's address cannot have", raw)
 	}
 	return u, nil
 }
@@ -260,15 +263,15 @@ func runnerDir(dir string) (string, error) {
 	return abs, nil
 }
 
-// hiddenFromAgents are the names of environ's variables whose value holds key or names engine's address, which no
-// agent's program, git or hook gets. The address is named by engine's host after "//" or a URL's userinfo, or, with a
-// port, standing alone, so that a path or a list holding the host's name as a word, such as HOME=/srv/engine, is kept.
-func hiddenFromAgents(environ []string, key string, engine *url.URL) []string {
+// hiddenFromAgents are the names of environ's variables whose value holds key or names the gateway's address, which no
+// agent's program, git or hook gets. The address is named by its host after "//" or a URL's userinfo, or, with a port,
+// standing alone, so that a path or a list holding the host's name as a word, such as HOME=/srv/gateway, is kept.
+func hiddenFromAgents(environ []string, key string, gateway *url.URL) []string {
 	var names []string
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
-		if ok && (strings.Contains(value, key) || isURLAt(value, engine.Host) ||
-			namesAddress(value, engine.Host, engine.Port() != "")) {
+		if ok && (strings.Contains(value, key) || isURLAt(value, gateway.Host) ||
+			namesAddress(value, gateway.Host, gateway.Port() != "")) {
 			names = append(names, name)
 		}
 	}

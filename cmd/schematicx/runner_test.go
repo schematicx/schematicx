@@ -75,8 +75,8 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 }
 
 func TestRunnerStart_TakesALabelledTicketThroughAStationWhoseAgentReachesOnlyTheRelay(t *testing.T) {
-	// Given the engine alone serving a home whose fake GitHub admits issue 7 as M-1, a runner folder holding the
-	// clone of acme/widgets, no GitHub key in the environment, and a fake claude that records its environment,
+	// Given the engine alone serving a home whose fake GitHub admits issue 7 as M-1, its gateway holding GitHub's key in
+	// GITHUB_TOKEN, a runner folder holding the clone of acme/widgets, and a fake claude that records its environment,
 	// arguments, MCP config and worktree's origin, then reports and finishes
 	records := t.TempDir()
 	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
@@ -91,21 +91,18 @@ func TestRunnerStart_TakesALabelledTicketThroughAStationWhoseAgentReachesOnlyThe
 		"tool report '{\"progress\":\"Adding the widget.\"}' '"+records+"/report'\n"+
 		"finish_ok; cat '"+stream+"'")
 	home, clone, token, opts := runHome(t)
-	opts.engineOnly = true
-	t.Setenv(runnerKeyEnv, "the-runners-key")
-	for _, name := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
+	t.Setenv("GH_TOKEN", "")
+	if err := os.Unsetenv("GH_TOKEN"); err != nil {
+		t.Fatal(err)
 	}
-	base, _ := startWithOptions(t, opts)
+	base, gw := startEngineAndGateway(t, opts, "")
 	dir := t.TempDir()
 	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), dir)
-	t.Setenv("SCHEMATICX_TEST_ENGINE", base)
+	// The runner knows only the gateway's address, which it keeps from its agents.
+	t.Setenv("SCHEMATICX_TEST_GATEWAY", gw)
 
-	// When the runner starts on the folder for the engine and M-1's run is read until it ends
-	stopRunner := startRunner(t, "--dir", dir, "--engine", base, "--name", "laptop")
+	// When the runner starts on the folder for the gateway and M-1's run is read until it ends
+	stopRunner := startRunner(t, "--dir", dir, "--gateway", gw, "--name", "laptop")
 	cookie := signInCookie(t, base, token)
 	d := getDetail(t, base, cookie)
 	for deadline := time.Now().Add(30 * time.Second); d.Status != "done" && d.Status != "failed"; {
@@ -117,8 +114,8 @@ func TestRunnerStart_TakesALabelledTicketThroughAStationWhoseAgentReachesOnlyThe
 	}
 
 	// Then the run ended done, the agent's report call was answered, its environment, arguments and MCP config hold
-	// neither the runner key nor the engine's address, its MCP config names the relay, and its worktree's origin is
-	// the relay's address of acme/widgets
+	// neither the runner key, GitHub's key, the engine's address nor the gateway's, its MCP config names the relay,
+	// and its worktree's origin is the relay's address of acme/widgets
 	if d.Status != "done" {
 		t.Errorf("M-1 = %+v on %s, want done", d, filepath.Base(home))
 	}
@@ -126,16 +123,17 @@ func TestRunnerStart_TakesALabelledTicketThroughAStationWhoseAgentReachesOnlyThe
 		!strings.Contains(string(report), `"result"`) || strings.Contains(string(report), `"isError":true`) {
 		t.Errorf("the agent's report call answered %q, %v; want a result", report, err)
 	}
-	engineHost := strings.TrimPrefix(base, "http://")
+	engineHost, gatewayHost := strings.TrimPrefix(base, "http://"), strings.TrimPrefix(gw, "http://")
 	for _, name := range []string{"env", "args", "mcp"} {
 		data, err := os.ReadFile(filepath.Join(records, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for line := range strings.SplitSeq(string(data), "\n") {
-			if strings.Contains(line, "the-runners-key") || strings.Contains(line, engineHost) {
-				t.Errorf("the agent's %s holds %q, want neither the runner key nor the engine's address %s", name,
-					line, engineHost)
+			if strings.Contains(line, "the-runners-key") || strings.Contains(line, engineHost) ||
+				strings.Contains(line, gatewayHost) || strings.HasPrefix(line, "GITHUB_TOKEN=") {
+				t.Errorf("the agent's %s holds %q, want neither the keys, the engine's address %s nor the gateway's %s",
+					name, line, engineHost, gatewayHost)
 			}
 		}
 	}
@@ -167,16 +165,16 @@ func TestRunnerStart_ExitsNamingTheKeyVariableWithoutIt(t *testing.T) {
 	}
 }
 
-func TestRunnerStart_ExitsNamingEngineWithoutIt(t *testing.T) {
+func TestRunnerStart_ExitsNamingGatewayWithoutIt(t *testing.T) {
 	// Given the runner key set
 	t.Setenv(runnerKeyEnv, "the-runners-key")
 
-	// When running schematicx runner start without --engine
+	// When running schematicx runner start without --gateway
 	code, _, stderr := runCommand("runner", "start", "--dir", t.TempDir())
 
-	// Then it exits non-zero naming --engine
-	if code == 0 || !strings.Contains(stderr, "--engine") {
-		t.Errorf("runner start = %d, stderr %q; want non-zero naming --engine", code, stderr)
+	// Then it exits non-zero naming --gateway
+	if code == 0 || !strings.Contains(stderr, "--gateway") {
+		t.Errorf("runner start = %d, stderr %q; want non-zero naming --gateway", code, stderr)
 	}
 }
 

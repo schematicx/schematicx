@@ -135,7 +135,7 @@ func identityGateway(t *testing.T, standIn *httptest.Server, main github.TokenSo
 	identities map[string]config.Identity, logs io.Writer,
 ) *gateway.Client {
 	t.Helper()
-	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: main}, identities, noCopies(t),
+	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: main}, gateway.Settings{Identities: identities}, noCopies(t),
 		slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -453,5 +453,54 @@ func TestTokenEnvs_AreGitHubsTokenVariablesAndEachIdentitysTokenEnv(t *testing.T
 	want := []string{"ALTAIR_CREDENTIAL", "GH_ENTERPRISE_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITHUB_TOKEN"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("TokenEnvs (-want +got):\n%s", diff)
+	}
+}
+
+func TestGateway_ReadsTheMainTokenFromTheVariableMainEnvNames(t *testing.T) {
+	// Given a GitHub knowing token ghp_factory as factory-bot, FACTORY_TOKEN holding it and GITHUB_TOKEN another, and
+	// a gateway whose main token is MainEnv FACTORY_TOKEN
+	standIn := newLoginStandIn(t, map[string]string{"ghp_factory": "factory-bot", "ghp_other": "other-bot"})
+	t.Setenv("FACTORY_TOKEN", "ghp_factory")
+	t.Setenv("GITHUB_TOKEN", "ghp_other")
+	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, MainEnv: "FACTORY_TOKEN"}, gateway.Settings{},
+		noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := engineClient(t, server)
+
+	// When reading the main token's login
+	login, err := client.Login(t.Context())
+	// Then it is FACTORY_TOKEN's login
+	if err != nil || login != "factory-bot" {
+		t.Errorf("Login = %q, %v; want factory-bot", login, err)
+	}
+}
+
+func TestGateway_WithMainEnvUnsetAsksGHForNoTokenAndNamesTheVariable(t *testing.T) {
+	// Given a gh on PATH printing a token GitHub knows, FACTORY_TOKEN unset, and a gateway whose MainEnv is FACTORY_TOKEN
+	standIn := newLoginStandIn(t, map[string]string{"ghp_from_gh": "gh-bot"})
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho ghp_from_gh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FACTORY_TOKEN", "")
+	server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, MainEnv: "FACTORY_TOKEN"}, gateway.Settings{},
+		noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := engineClient(t, server)
+
+	// When reading the main token's login
+	login, err := client.Login(t.Context())
+
+	// Then no login is read, the error names FACTORY_TOKEN, and nothing reached GitHub
+	if login != "" || err == nil || !strings.Contains(err.Error(), "FACTORY_TOKEN") {
+		t.Errorf("Login = %q, %v; want no login and an error naming FACTORY_TOKEN", login, err)
+	}
+	if n := standIn.requestCount(); n != 0 {
+		t.Errorf("GitHub got %d requests, want none", n)
 	}
 }

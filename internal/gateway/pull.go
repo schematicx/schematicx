@@ -16,6 +16,8 @@ import (
 // JobTaker gives the jobs the engine asks the gateway to carry out, and hands their answers back, as
 // *gatewayjobs.Taker does.
 type JobTaker interface {
+	// Announce sends the gateway's settings to the engine.
+	Announce(ctx context.Context, settings gatewayjobs.Settings) error
 	// Take waits for the next job, reporting false once ctx ends.
 	Take(ctx context.Context) (gatewayjobs.Job, bool, error)
 	// Wanted waits a while for job id's caller to stop waiting for it, reporting false once it has.
@@ -36,8 +38,15 @@ const jobTimeLimit = 10 * time.Minute
 // its caller stops waiting for it, or ctx ends, so that a stopped run's end, which waits for its jobs, does not wait for
 // a GitHub or origin that is slow to answer. A job id it has started is not carried out again, also when a take gives
 // it again: its kept answer is sent instead, until the board has stored one, after which no take gives the job. Pull
-// returns once every answer is handed in. Its error is a take taker refused.
+// returns once every answer is handed in. Before its first take it announces the gateway's settings: its identities'
+// names, may_merge and repos. Its error is the announcement or a take taker refused.
 func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
+	if err := taker.Announce(ctx, s.announced); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("announce the gateway's settings to the engine: %w", err)
+	}
 	started := &startedJobs{byID: map[int64]*startedJob{}}
 	var wg sync.WaitGroup
 	defer wg.Wait()
