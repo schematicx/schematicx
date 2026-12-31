@@ -235,6 +235,42 @@ func TestCreateSubissue_LinksTheIssueCreatedEarlierWhenATaskIsFiledAgainAfterIts
 	}
 }
 
+func TestCreateSubissue_CreatesANewIssueWhenTheIssueCreatedEarlierWasClosedBeforeTheTaskIsFiledAgain(t *testing.T) {
+	t.Parallel()
+
+	// Given issue #7, GitHub refusing the first sub-issue link only, and a person closing the issue it refused
+	gh := newSubIssuesGitHub()
+	gh.refuseLink = &githubRefusal{status: http.StatusUnprocessableEntity, message: "Try again"}
+	gh.refuseLinks = 1
+	gh.closeRefused = true
+	f := planFixture(t, gh)
+
+	// When the agent files the task, whose link fails, and then files it again
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then GitHub created #20 and then #21, linked only #21 to #7, and the task is answered as #21
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path == "/repos/acme/widgets/issues" {
+			got = append(got, p.Path)
+		} else {
+			got = append(got, p.Path+" "+p.Body)
+		}
+	}
+	want := []string{
+		"/repos/acme/widgets/issues",
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1020}`,
+		"/repos/acme/widgets/issues",
+		`/repos/acme/widgets/issues/7/sub_issues {"sub_issue_id":1021}`,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+	if answers[1].IsError || answers[1].Content[0].Text != "Created sub-issue #21: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #21: Add the label", answers[1])
+	}
+}
+
 func TestCreateSubissue_RecordsAsPlannedAnIssueGitHubLinkedThoughItAnsweredTheLinkWithAnError(t *testing.T) {
 	t.Parallel()
 
