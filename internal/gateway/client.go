@@ -162,6 +162,16 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]github
 	return reviews, nil
 }
 
+// PullRequestComments returns every comment in the conversation of pull request number in repo (owner/repo), oldest
+// first.
+func (c *Client) PullRequestComments(ctx context.Context, repo string, number int) ([]github.IssueComment, error) {
+	var comments []github.IssueComment
+	if err := c.call(ctx, http.MethodGet, repo, pullPath(number, "/conversation"), nil, &comments); err != nil {
+		return nil, fmt.Errorf("read conversation comments of PR #%d in %s: %w", number, repo, err)
+	}
+	return comments, nil
+}
+
 // PullRequestFiles returns every file pull request number in repo (owner/repo) changes.
 func (c *Client) PullRequestFiles(ctx context.Context, repo string, number int) ([]github.PullRequestFile, error) {
 	var files []github.PullRequestFile

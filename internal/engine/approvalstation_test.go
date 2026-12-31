@@ -46,6 +46,8 @@ func (g *approvalGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr["mergeable"], pr["mergeable_state"] = false, "dirty"
 		}
 		_ = json.NewEncoder(w).Encode(pr)
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
+		_, _ = w.Write([]byte(`[]`))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/pulls/12/reviews":
 		g.reviewReads++
 		if g.failingReviewReads > 0 {

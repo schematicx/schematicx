@@ -31,7 +31,7 @@ import (
 var issueMethods = []string{
 	"ListOpenIssues", "ListIssues", "Issue", "CreateIssue", "AddBlockedBy", "AddSubIssue", "ListSubIssues",
 	"ListBlockedBy", "CloseIssue", "ReopenIssue", "AddLabels", "RemoveLabel", "ListLabelEvents", "LabelAdders",
-	"CreateComment",
+	"CreateComment", "PullRequestComments",
 }
 
 // nonIssueMethods are the exported methods of github.Client that call no issue endpoint.
@@ -50,6 +50,7 @@ type allowedCall struct {
 var allowedCalls = []allowedCall{
 	{"internal/engine/reviewrequest.go", "CreateComment", "a review request is a comment on the work item's pull request"},
 	{"internal/engine/pr.go", "CreateComment", "comment_pr comments on a pull request"},
+	{"internal/engine/pr.go", "PullRequestComments", "read_pr reads a pull request's conversation"},
 }
 
 var repoRoot = filepath.Join("..", "..")

@@ -256,7 +256,8 @@ it; without `Actions: read`, each failed Actions check is still shown, with a li
 log is not served by `api.github.com`: GitHub answers a redirect to a signed URL on another host (such as
 `*.actions.githubusercontent.com` or `*.blob.core.windows.net`), which the gateway follows without the token, so the
 gateway's network must reach that host too. When it cannot, or that host answers a refusal, the check says so without
-the URL and names no permission.
+the URL and names no permission. The PR's conversation comments are read with the permission that reads the PR, as
+GitHub's issue comments endpoint takes `Pull requests: read` or `Issues: read`.
 
 ### The gateway
 

@@ -144,6 +144,10 @@ func (s *Server) endpoints() []endpoint {
 			by: anyOf(onPR, toolReadPR, toolReviewPR, toolMergePR), handle: s.reviews,
 		},
 		{
+			pattern: "GET " + repo + "/pulls/{number}/conversation", who: both, by: anyOf(onPR, toolReadPR),
+			handle: s.conversation,
+		},
+		{
 			pattern: "POST " + repo + "/pulls/{number}/reviews", who: both, by: anyOf(onPR|postsAs, toolReviewPR),
 			handle: s.createReview,
 		},
