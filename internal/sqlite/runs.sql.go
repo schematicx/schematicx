@@ -2165,7 +2165,7 @@ const requeueRunningRun = `-- name: RequeueRunningRun :execrows
 UPDATE runs SET status = 'queued',
     resume_prompt = CASE WHEN session_id != '' THEN ?1 ELSE '' END, finish_summary = '', finish_short = '', finish_outcome = '',
     finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
-    outcome_refusals = 0, sign_in_server = '', sign_in_resume = ''
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = ?2 AND status = 'running'
 `
 
@@ -2185,7 +2185,7 @@ func (q *Queries) RequeueRunningRun(ctx context.Context, arg RequeueRunningRunPa
 const resumeRun = `-- name: ResumeRun :execrows
 UPDATE runs SET status = 'running', replied_at = NULL, mcp_token_hash = '', finish_summary = '', finish_short = '', finish_outcome = '',
     finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
-    outcome_refusals = 0, sign_in_server = '', sign_in_resume = ''
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = ? AND status = 'waiting' AND replied_at IS NOT NULL
 `
 
@@ -2200,7 +2200,7 @@ func (q *Queries) ResumeRun(ctx context.Context, id int64) (int64, error) {
 const resumeSpawner = `-- name: ResumeSpawner :execrows
 UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = '', finish_summary = '', finish_short = '', finish_outcome = '',
     finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
-    outcome_refusals = 0, sign_in_server = '', sign_in_resume = ''
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1
 `
 

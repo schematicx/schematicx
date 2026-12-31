@@ -268,7 +268,7 @@ ORDER BY runs.replied_at, runs.id;
 -- name: ResumeRun :execrows
 UPDATE runs SET status = 'running', replied_at = NULL, mcp_token_hash = '', finish_summary = '', finish_short = '', finish_outcome = '',
     finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
-    outcome_refusals = 0, sign_in_server = '', sign_in_resume = ''
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = ? AND status = 'waiting' AND replied_at IS NOT NULL;
 
 -- name: HoldWorkItemForRun :execrows
@@ -300,7 +300,7 @@ WHERE wait_run_id = sqlc.arg(run_id) AND wait_for != '';
 UPDATE runs SET status = 'queued',
     resume_prompt = CASE WHEN session_id != '' THEN sqlc.arg(resume_prompt) ELSE '' END, finish_summary = '', finish_short = '', finish_outcome = '',
     finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
-    outcome_refusals = 0, sign_in_server = '', sign_in_resume = ''
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = sqlc.arg(id) AND status = 'running';
 
 -- name: HoldWorkItemForSignIn :execrows
@@ -438,7 +438,7 @@ UPDATE runs SET collected = 1 WHERE id = ? AND collected = 0;
 -- name: ResumeSpawner :execrows
 UPDATE runs SET status = 'running', waits_on_spawns = 0, mcp_token_hash = '', finish_summary = '', finish_short = '', finish_outcome = '',
     finish_next = '', finish_reviewed_head = '', finish_hold_for = '', finish_arrival = '', finish_failure = '',
-    outcome_refusals = 0, sign_in_server = '', sign_in_resume = ''
+    outcome_refusals = 0, sign_in_server = '', sign_in_resume = '', reminded = 0, fallback_prompt = ''
 WHERE id = ? AND status = 'waiting' AND waits_on_spawns = 1;
 
 -- name: SessionAndTokensOfRun :one

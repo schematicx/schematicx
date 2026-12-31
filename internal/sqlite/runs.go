@@ -874,7 +874,7 @@ func (s *Store) RunResume(ctx context.Context, runID int64) (factory.RunResume, 
 		Failure: row.FinishFailure, Refusals: int(row.OutcomeRefusals), SignIn: row.SignInServer,
 		SignInResume: row.SignInResume,
 	}
-	if row.FinishNext != "" {
+	if row.FinishSummary != "" {
 		resume.Box.Finish = &factory.Finish{
 			Summary: row.FinishSummary, Short: row.FinishShort, Outcome: row.FinishOutcome, Next: row.FinishNext,
 			ReviewedHead: row.FinishReviewedHead, HoldFor: row.FinishHoldFor,

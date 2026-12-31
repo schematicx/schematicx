@@ -1084,3 +1084,24 @@ func TestRuns_GiveARunningRunNoFinishBeforeItEnds(t *testing.T) {
 		t.Errorf("runs = %+v, want one without a finish", runs)
 	}
 }
+
+func TestRunResume_KeepsAFinishThatNamesNoNextStation(t *testing.T) {
+	// Given a running spawned agent's run whose box holds its finish, which names no next station
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	finish := factory.Finish{Summary: "Reads well.", Short: "approved", Outcome: "approved"}
+	if err := s.SetRunFinishBox(t.Context(), runID, factory.FinishBox{Finish: &finish}); err != nil {
+		t.Fatalf("SetRunFinishBox: %v", err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then its box holds that finish
+	if diff := cmp.Diff(&finish, got.Box.Finish); diff != "" {
+		t.Errorf("finish (-want +got):\n%s", diff)
+	}
+}
