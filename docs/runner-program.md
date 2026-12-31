@@ -64,7 +64,8 @@ again; only the engine's refusal, or a stop in its answer, stops the turn.
 Each report the engine has not stored yet is held as a numbered JSON file in `held-reports/<job>/` of the runner's
 folder (`Local.HeldReports`), and sent again, in order, once the engine answers; the file goes once the engine stored
 the report, and the job's folder with the turn. At most 10 000 reports of a turn are held (`Local.MaxHeldReports`);
-past that the runner stops the turn and logs it, and still sends every report it holds. A report the engine failed to
+past that the runner stops the turn and logs it, holds none of the output that still comes, and still sends every
+report it holds. A report the engine failed to
 take is sent again every 2 s (`Local.ReportRetry`), beside the client's own retries.
 
 Since no engine may be there to stop it, the runner stops each turn itself at the turn's time limit, counted from

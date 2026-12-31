@@ -181,10 +181,10 @@ func (r *Relay) serveMCP(w http.ResponseWriter, req *http.Request) {
 	proxy.ErrorHandler = func(w http.ResponseWriter, out *http.Request, err error) {
 		r.logger().Warn("forward a call to the engine", "err", err)
 		switch {
-		case turn.ended.Err() != nil:
-			http.Error(w, "the turn ended during the call", http.StatusBadGateway)
 		case errors.Is(err, errMaybeDelivered):
 			writeMaybeDelivered(w, body)
+		case turn.ended.Err() != nil:
+			http.Error(w, "the turn ended during the call", http.StatusBadGateway)
 		case errors.Is(out.Context().Err(), context.DeadlineExceeded):
 			http.Error(w, "the engine did not answer within the call's time limit", http.StatusGatewayTimeout)
 		default:

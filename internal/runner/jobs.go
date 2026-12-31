@@ -407,9 +407,12 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 	limit := l.maxHeldReports()
 	stopped := false
 	for e := range turn.Events() {
+		if stopped {
+			// Still read, so the program's output cannot block its end, but not held past the limit.
+			continue
+		}
 		n, err := held.add(report{outputs: e.Outputs, session: e.Session})
 		switch {
-		case stopped:
 		case err != nil:
 			stopped = true
 			log.Error("hold a report; stopping the turn", "err", err)

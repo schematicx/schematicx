@@ -350,9 +350,14 @@ func waitForFile(t *testing.T, path string) {
 // pausingClaude is Work for G-1's run 1 whose claude says one, waits 20 s, then says two.
 func pausingClaude(t *testing.T) *runner.Work {
 	t.Helper()
+	return claudeRunning(t, "cat <<'EOF'\n"+claudeSaying("one")+"EOF\nsleep 20\ncat <<'EOF'\n"+claudeSaying("two")+"EOF\n")
+}
+
+// claudeRunning is a Work with G-1's worktree and run 1's temporary folder, whose claude runs script.
+func claudeRunning(t *testing.T, script string) *runner.Work {
+	t.Helper()
 	program := filepath.Join(t.TempDir(), "agent")
-	script := "#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + claudeSaying("one") + "EOF\nsleep 20\ncat <<'EOF'\n" +
-		claudeSaying("two") + "EOF\n"
+	script = "#!/bin/sh\ncat >/dev/null\n" + script
 	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

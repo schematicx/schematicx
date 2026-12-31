@@ -346,7 +346,7 @@ func TestRelay_SaysACallMayHaveBeenCarriedOutWhenTheEngineDoesNotAnswerByTheTurn
 	}
 }
 
-func TestRelay_EndsACallUnderWayWhenItsTurnEnds(t *testing.T) {
+func TestRelay_SaysACallUnderWayMayHaveBeenCarriedOutWhenItsTurnEnds(t *testing.T) {
 	// Given a turn without a time limit registered for an engine that never answers, and a call under way
 	release := make(chan struct{})
 	arrived := make(chan struct{}, 1)
@@ -363,21 +363,23 @@ func TestRelay_EndsACallUnderWayWhenItsTurnEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unregister()
-	answered := make(chan int, 1)
+	answered := make(chan string, 1)
 	go func() {
-		status, _ := postMCP(t, local)
-		answered <- status
+		_, body := postMCP(t, local)
+		answered <- body
 	}()
 	<-arrived
 
 	// When the turn ends
 	endTurn()
 
-	// Then the call answers 502
+	// Then the call answers that it may have been carried out
 	select {
-	case status := <-answered:
-		if status != http.StatusBadGateway {
-			t.Errorf("call = %d, want 502", status)
+	case body := <-answered:
+		var answer jsonRPCError
+		_ = json.Unmarshal([]byte(body), &answer)
+		if !strings.Contains(answer.Error.Message, "may have been carried out") {
+			t.Errorf("call = %q, want that it may have been carried out", body)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("the call did not end with its turn")

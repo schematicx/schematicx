@@ -107,3 +107,40 @@ func TestLocal_StopsTheTurnAndLogsItWhenMoreReportsAreUnconfirmedThanItsLimit(t 
 		t.Errorf("end = %+v as report %d, want the end as report 4 after the three held", jobs.end, jobs.endNumber)
 	}
 }
+
+func TestLocal_HoldsNoReportThatComesAfterItStoppedTheTurnAtItsLimit(t *testing.T) {
+	// Given a job whose claude prints 200 texts at once, an engine that cannot be reached, and a local runner that
+	// holds at most 2 reports
+	texts := make([]string, 200)
+	for i := range texts {
+		texts[i] = "more"
+	}
+	jobs := &awayJobs{req: runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."}, away: true}
+	var logs strings.Builder
+	var logsMu sync.Mutex
+	logger := slog.New(slog.NewTextHandler(lockedWriter{w: &logs, mu: &logsMu}, nil))
+	local := &runner.Local{
+		Jobs: jobs, Work: claudeRunning(t, "cat <<'EOF'\n"+claudeSaying(texts...)+"EOF\n"), MaxHeldReports: 2,
+		ReportRetry: 10 * time.Millisecond, Logger: logger,
+	}
+	ran := make(chan error, 1)
+	go func() { ran <- local.Run(t.Context()) }()
+
+	// When the limit is passed, and the engine answers again
+	waitUntil(t, "the stop logged", func() bool {
+		logsMu.Lock()
+		defer logsMu.Unlock()
+		return strings.Contains(logs.String(), "more reports are unconfirmed than the runner holds; stopping the turn")
+	})
+	jobs.back()
+	if err := <-ran; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// Then only the three reports up to the stop were held, followed by the turn's end
+	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
+	if jobs.end == nil || jobs.endNumber != 4 {
+		t.Errorf("end = %+v as report %d, want the end as report 4 after the three held", jobs.end, jobs.endNumber)
+	}
+}
