@@ -215,7 +215,7 @@ const goScreen = (name, route, expect, steps, more = {}) => ({ name, route, expe
 const states = [
   goScreen("work-items-empty", "#work-items/empty", "work-items-empty", [{ click: "issuesButton" }, { wait: "workItemsEmpty" }], { scene: ["empty"] }),
   goScreen("work-items-github-error", "#work-items/github-error", "work-items-github-error", [{ goto: "#issues/github-error" }, { wait: "githubError" }]),
-  goScreen("work-items-unreadable-repo", "#work-items/unreadable-repo", "work-items-unreadable-repo", [
+  goScreen("work-items-unreadable-repo", "#work-items/unreadable-repo", "work-items-unreadable-repos", [
     { goto: "#issues/unreadable-repo" },
     { wait: "unreadableRepos" },
   ]),
