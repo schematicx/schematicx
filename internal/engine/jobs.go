@@ -230,11 +230,17 @@ func (r *Engine) addJob(ctx context.Context, t turn, req runner.TurnRequest) (*j
 	return w, nil
 }
 
+// errDetached is the error of a turn left to its runner as the engine shuts down: the runner goes on with it, and the
+// restarted engine goes on with its run.
+var errDetached = errors.New("the engine shut down; the turn's runner goes on with it")
+
 // waitForJob waits until job's last report arrives, and answers it, or a failure: no runner took the job before the
 // turn was stopped, its runner did not extend the lease in time, which ends the job, or a report of its runner was
-// refused for good. Once turnCtx ends, its cause is
-// recorded on the job as its stop, for the answers to its runner.
-func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jobEnd, string, error) {
+// refused for good. Once turnCtx ends, its cause is recorded on the job as its stop, for the answers to its runner,
+// unless ctx, the engine's, ended while a runner other than ProcessHolder holds the job: that answers errDetached and
+// leaves the job live, as a killed engine does.
+func (r *Engine) waitForJob(ctx, turnCtx context.Context, job *jobWait) (jobEnd, string, error) {
+	storeCtx := context.WithoutCancel(ctx)
 	taken := job.takenCh
 	stopped := turnCtx.Done()
 	var lease *time.Timer
@@ -268,6 +274,9 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 			return jobEnd{}, r.lapsedReason(job), nil
 		case <-stopped:
 			stopped = nil
+			if ctx.Err() != nil && r.leftToItsRunner(job) {
+				return jobEnd{}, "", errDetached
+			}
 			job.stop(context.Cause(turnCtx))
 			if r.jobs.withdraw(job) {
 				if err := r.Store.EndJob(storeCtx, job.id); err != nil {
@@ -276,6 +285,16 @@ func (r *Engine) waitForJob(storeCtx, turnCtx context.Context, job *jobWait) (jo
 				return jobEnd{}, "no runner took the turn before it was stopped", nil
 			}
 		}
+	}
+}
+
+// leftToItsRunner reports whether a runner that outlives this process holds w: one other than ProcessHolder.
+func (r *Engine) leftToItsRunner(w *jobWait) bool {
+	select {
+	case <-w.takenCh:
+		return w.holder != r.ProcessHolder
+	default:
+		return false
 	}
 }
 

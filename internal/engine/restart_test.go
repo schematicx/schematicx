@@ -852,3 +852,45 @@ func waitUntilHeld(t *testing.T, eng *engine.Engine, want int) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestRunOnce_LeavesATurnOfASeparateRunnerGoingWhenTheEngineShutsDownForTheRestartToGoOnWith(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run whose turn remoteHolder, a runner of its own, took
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, remoteHolder)
+	ctx, shutDown := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	jobID, req := takeTurn(t, f.engine)
+
+	// When the engine shuts down, and a restarted engine recovers and remoteHolder finishes the turn
+	shutDown()
+	if err := <-ran; err == nil || err.Error() != context.Canceled.Error() {
+		t.Fatalf("RunOnce = %v, want only %v", err, context.Canceled)
+	}
+	_, extended, stop, err := f.engine.ExtendJob(t.Context(), remoteHolder, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stillRunning := detail(t, f.store).Run.Status
+	eng := engineAfterRestart(t, f)
+	announce(t, eng, remoteHolder)
+	if err := eng.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	wait := runInBackground(t, eng)
+	finishTurn(t, eng, jobID, req, fakeclaude.OKFinishArgs)
+	wait()
+
+	// Then the shut-down engine told remoteHolder no stop, the run stayed running, and the restarted engine ended it done
+	if extended && stop != nil {
+		t.Errorf("stop after the shutdown = %+v, want none", stop)
+	}
+	if stillRunning != factory.RunRunning {
+		t.Errorf("run after the shutdown = %s, want running", stillRunning)
+	}
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}

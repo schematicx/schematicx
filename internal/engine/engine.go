@@ -1305,6 +1305,9 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 func (r *Engine) settleRun(ctx context.Context, runID int64, w factory.WorkItem, agent *AgentRef, box *finishBox,
 	reason string, finish *factory.Finish, err error, end func(context.Context, string, *factory.Finish) error,
 ) (failedWith string, endErr, runErr error) {
+	if errors.Is(err, errDetached) {
+		return "", nil, nil
+	}
 	if box.hasAsked() {
 		// The run waits for the person's reply; returning frees its working slot.
 		return "", nil, err
@@ -1608,7 +1611,13 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.giveGrant(runCtx, grant); err != nil {
 		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 	}
-	defer r.endGrant(storeCtx, runID, log)
+	// A turn left to its runner at the engine's shutdown keeps its grant and folders, for the restarted engine.
+	detached := false
+	defer func() {
+		if !detached {
+			r.endGrant(storeCtx, runID, log)
+		}
+	}()
 	reason, signIn := r.connectServers(runCtx, runID, station, configured)
 	if signIn != "" && box.holdForSignIn(signIn, turnPrompt(start)) {
 		return "", nil, nil
@@ -1661,7 +1670,11 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			return orStopped(runCtx, reason), nil, err
 		}
 	}
-	defer r.releaseFolders(ctx, runID, w, station, spawnRunID, box, log)
+	defer func() {
+		if !detached {
+			r.releaseFolders(ctx, runID, w, station, spawnRunID, box, log)
+		}
+	}()
 	answer, err := r.act(runCtx, ref, runID, runner.ActionRequest{Kind: runner.ActionPrepareTmp, Ref: ref, RunID: runID})
 	if err := failed(answer, err); err != nil {
 		if errors.Is(context.Cause(runCtx), errTimeLimit) {
@@ -1726,7 +1739,9 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 			}
 		}
 	}
-	return r.runTurns(ctx, runCtx, procCtx, turns, nil)
+	reason, finish, err := r.runTurns(ctx, runCtx, procCtx, turns, nil)
+	detached = errors.Is(err, errDetached)
+	return reason, finish, err
 }
 
 // agentTurns is what the turns of one run carry from one to the next: the next turn's request, the prompt the run's
@@ -1756,7 +1771,7 @@ func (r *Engine) runTurns(ctx, runCtx, procCtx context.Context, a *agentTurns, j
 		var end runner.TurnEnd
 		var err error
 		if job != nil {
-			end, err = r.awaitTurn(storeCtx, procCtx, a.t, job, &a.total)
+			end, err = r.awaitTurn(ctx, procCtx, a.t, job, &a.total)
 			job = nil
 		} else {
 			if a.req.MCPURL == "" {
@@ -2311,21 +2326,22 @@ type sessionStore struct {
 // the program.
 func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRequest, total *factory.Usage,
 ) (runner.TurnEnd, error) {
-	storeCtx := context.WithoutCancel(ctx)
-	job, err := r.addJob(storeCtx, t, req)
+	job, err := r.addJob(context.WithoutCancel(ctx), t, req)
 	if err != nil {
 		return runner.TurnEnd{}, err
 	}
-	return r.awaitTurn(storeCtx, procCtx, t, job, total)
+	return r.awaitTurn(ctx, procCtx, t, job, total)
 }
 
-// awaitTurn waits under procCtx for the last report of job, t's turn, and goes on as runTurn does.
-func (r *Engine) awaitTurn(storeCtx, procCtx context.Context, t turn, job *jobWait, total *factory.Usage,
+// awaitTurn waits under procCtx for the last report of job, t's turn, and goes on as runTurn does. When ctx, the
+// engine's, ends while a runner other than ProcessHolder holds the job, it answers errDetached.
+func (r *Engine) awaitTurn(ctx, procCtx context.Context, t turn, job *jobWait, total *factory.Usage,
 ) (runner.TurnEnd, error) {
+	storeCtx := context.WithoutCancel(ctx)
 	turnCtx, stopTurn := context.WithCancelCause(procCtx)
 	defer stopTurn(nil)
 	defer r.jobs.remove(job.id)
-	got, failure, err := r.waitForJob(storeCtx, turnCtx, job)
+	got, failure, err := r.waitForJob(ctx, turnCtx, job)
 	if err != nil {
 		return runner.TurnEnd{}, err
 	}

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -175,13 +176,22 @@ func (r *Engine) reattachedTurns(ctx, runCtx context.Context, runID int64, ra *r
 	defer ra.stopRun(nil)
 	defer ra.cancel()
 	defer r.agentEnded(runID)
-	defer r.endGrant(storeCtx, runID, ra.log)
+	// A turn left to its runner at the engine's shutdown keeps its grant and folders, for the restarted engine.
+	detached := false
+	defer func() {
+		if !detached {
+			r.endGrant(storeCtx, runID, ra.log)
+		}
+	}()
 	defer r.releaseServers(runID)
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, ra.box, stop)
 	reason, finish, err := r.runTurns(ctx, runCtx, procCtx, ra.turns, ra.job)
 	stop(nil)
+	if detached = errors.Is(err, errDetached); detached {
+		return reason, finish, err
+	}
 	if reason != RunnerLostReason {
 		r.releaseFolders(ctx, runID, ra.w, ra.station, ra.spawnRunID, ra.box, ra.log)
 		return reason, finish, err

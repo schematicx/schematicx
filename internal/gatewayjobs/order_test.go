@@ -402,3 +402,27 @@ func abandonedTakenAction(t *testing.T, board *gatewayjobs.Board, gw *gateway) g
 	<-action
 	return j
 }
+
+func TestBoard_LetsARunsActionsInAgainAfterARenewalThatFollowsTheEndOfEveryRun(t *testing.T) {
+	// Given the end of every run, as a restarted engine sends it keeping run 7, and then run 7's renewal, on the board
+	board, server := served(t, 50*time.Millisecond)
+	gw := gatewayOf(t, server)
+	onBoard(t, board, [2]string{gatewayjobs.EndOfAll, "/end-all"}, [2]string{gatewayjobs.RenewOf(7), "/renew"})
+
+	// When an action in its name is sent and the gateway answers each job it takes
+	got := sendOrdered(t.Context(), board, gatewayjobs.InRun(7), "/action")
+	var took []string
+	for range 3 {
+		j, ok := gw.take()
+		if !ok {
+			break
+		}
+		took = append(took, j.Path)
+		gw.answer(j, "done")
+	}
+
+	// Then the action is handed out after the renewal and answered
+	if r := <-got; r.err != nil || !slices.Equal(took, []string{"/end-all", "/renew", "/action"}) {
+		t.Errorf("took %v and the action got %+v, want [/end-all /renew /action] and its answer", took, r)
+	}
+}
