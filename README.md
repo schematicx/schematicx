@@ -79,6 +79,16 @@ is in [docs/definition.md](docs/definition.md). Two examples ship with the binar
 `schematicx init --example <name>` copies one into the home: [examples/minimal](examples/minimal) and
 [examples/full](examples/full). `schematicx check [<folder>]` reads a definition folder, or every folder under `examples/`, and prints the next three runs of each schedule.
 
+## Jira
+
+Work can also start from a Jira Cloud site's tickets. Give `config.yaml` a `jira` block with the `site`, the
+`projects` polled, each with its `key` and the `repo` its work is done in, the `trusted_account_ids` whose labels
+start work, and optionally `token_env`, the variable holding the access (`JIRA_AUTHORIZATION` when left out). A
+trusted account's `factory:<key>` label on a ticket starts work, within about a minute or two. The gateway alone
+reads the access, the base64 of `<name>@<domain>:<api-token>`; a gateway of its own takes `site` and `token_env` in
+its `gateway.yaml`. The factory only reads Jira. See [docs/engine.md](docs/engine.md#jira) and
+[docs/gateway.md](docs/gateway.md#jira).
+
 ## Agents and accounts
 
 **Agents and accounts.** Agents run on each provider's official CLI, today Claude Code and Codex, with that CLI's own

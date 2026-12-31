@@ -178,6 +178,45 @@ A work item a station's schedule started has no ticket: no ticket is read, no st
 
 Pull requests, reviews, checks and merging are not about tickets and stay on GitHub, whatever the tracker.
 
+### Jira
+
+Tickets can also come from a Jira Cloud site. The home's `config.yaml` names the site, the projects polled and the
+repo each project's work is done in, and the accounts whose labels start work:
+
+```yaml
+# config.yaml
+jira:
+  site: https://example.atlassian.net
+  token_env: JIRA_AUTHORIZATION
+  projects:
+    - key: ABC
+      repo: acme/widgets
+  trusted_account_ids: [<account-id>]
+```
+
+- `site` (required) is the site's `https` address, without a path, query, fragment or user; `http` is taken only for
+  a loopback host. A trailing `/` is dropped.
+- `token_env` names the variable holding the Jira access, which only the gateway reads
+  ([gateway.md](gateway.md#jira)); `JIRA_AUTHORIZATION` when left out. It may not start with `SCHEMATICX_`, and no
+  MCP server may name it in its `env` or `token_env`. Like every identity's and MCP server's access, the variable is
+  taken out of the environment of every agent. Under `schematicx engine start` the gateway's `gateway.yaml` names the
+  variable instead, and this one is only hidden from the agents.
+- `projects` (at least one) are the projects polled, each with its `key`, such as `ABC` (a capital letter, then
+  capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once.
+- `trusted_account_ids` are the Jira accountIds whose labels start work; none when left out.
+
+A ticket starts work the way a GitHub issue does: a label `factory:<key>` names the factory, and the ticket of a
+listed project, not in Jira's done status category, becomes a work item of its project's repo. Only a label added by
+a trusted account counts, as the ticket's history names who last added it; a label added by the account of the
+gateway's access never does, as that is the factory's own. Until the gateway has read that account, Jira is not
+polled. A ticket that moves to another project keeps its one work item.
+
+The engine polls Jira as it polls GitHub, about once a minute. Jira's search may not yet show a label just added, so a
+ticket can start one round later, about two minutes after it was labelled.
+
+The Jira tracker only reads: writing to Jira (states, comments, labels, sub-tasks) answers `ErrUnsupported`, so a Jira
+ticket's status and labels stay as people set them. Jira's webhooks and Jira Data Center are not supported.
+
 ## Identities
 
 Everything the factory posts on GitHub comes from the main token, unless a station's `posts_as` names an identity.
