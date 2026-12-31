@@ -75,7 +75,7 @@ export function useRoute(): Route {
   return route;
 }
 
-/** Named routes, one per pixel-diff target. */
+/** Named routes, one per state of the demo page. */
 export const ROUTES: { name: string; hash: string; shows: string }[] = [
   { name: 'token', hash: '#token', shows: 'The approved token page, empty; Continue enabled.' },
   { name: 'token-wrong', hash: '#token/state=wrong', shows: 'A pasted token (dots) with a red border and “That token is not valid.”' },

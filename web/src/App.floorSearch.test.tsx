@@ -11,7 +11,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-// The old world on every page, as the compare's #overview has it; its server answers work item C-118's page.
+// The old world on every page, as the demo page's #overview has it; its server answers work item C-118's page.
 async function mountWorld() {
   render(<App api={fakeApi(parseRoute("#work-item/C-118"), [], { overviewWorld: "old" })} />);
   await screen.findByTestId("inbox-tile-count");

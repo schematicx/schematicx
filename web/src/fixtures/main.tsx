@@ -18,7 +18,7 @@ pageTheme().start();
 // Only the dev server and the one-file demo carry the list, so web/dist, which the binary embeds, stays as small.
 const stateIndex = __DEMO_INDEX__ ? await import("./stateIndex") : undefined;
 
-// The demo page (`web/fixtures.html`): the App over a fake server, which pixel-diff compares with the design.
+// The demo page (`web/fixtures.html`): the App over a fake server, and the design of every screen.
 // Each state is reached the way a user reaches it, through the DOM, so the components have no fixture branches.
 
 const SAMPLE_PASTED_TOKEN = "sxk_8f3a1c9e7b2d4f60a5e1c3b7";
@@ -160,7 +160,7 @@ const query = new URLSearchParams(window.location.search);
 if (query.get("static") === "1") {
   document.documentElement.classList.add("static");
 }
-// Only on asking, outside #root: the compare and the axe check screenshot and scan the whole page, so it would show.
+// Only on asking, outside #root: the axe check scans the whole page, so it would show.
 if (stateIndex !== undefined && query.get("index") === "1") {
   const link = document.createElement("a");
   link.className = "state-index-link";

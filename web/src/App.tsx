@@ -55,7 +55,7 @@ import "./styles/go-map.css";
 export { POLL_INTERVAL_MS } from "./lib/useAnswer";
 
 /** How far `scroll=mid` scrolls the chat's output, in px. */
-// The design asks for 520, but its ref settles at 509 once its fonts swap in; the ref is what pixel-diff compares.
+// Not the 520 the old design asked for: its reference settled at 509 once its fonts swapped in, and states keep that.
 const SCROLL_MID = 509;
 
 // Retry for a failed work item; `failed` is set while the last Retry did not reach the server.

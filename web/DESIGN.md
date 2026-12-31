@@ -69,8 +69,8 @@ Anything else may be left failing, and the hand-over lists it; whoever builds th
 - `src/styles.test.ts`, for colours that aren't theme tokens;
 - lint (`npm run lint`), such as an unchecked cast of the answer's JSON;
 - missing tests for the new component and answer;
-- `make check-design`: the compare fails on the new state, as `design/refs/app.html` has no such screen, and the
-  accessibility check on its contrast or labels.
+- `make check-design`: the accessibility check on the new state's contrast or labels, and the demo file check when
+  the state cannot be reached from `file://` or does not show its `expect` test id.
 
 ## Designs never built
 
