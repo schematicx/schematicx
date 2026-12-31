@@ -35,6 +35,8 @@ type fakeJira struct {
 	workflow map[string][]fakeTransition
 	// moves are the transitions POSTed, each as the issue's key and the transition's id, in order.
 	moves []string
+	// comments are each issue's comments, oldest first.
+	comments map[string][]jira.Comment
 }
 
 // fakeTransition is a move of a fake workflow to status to, which asks for a field without a default when required.
@@ -66,7 +68,7 @@ var searchPattern = regexp.MustCompile(`^project = "([^"]*)" AND statusCategory 
 func newFakeJira(t *testing.T) (*fakeJira, string) {
 	t.Helper()
 	f := &fakeJira{
-		issues: map[string]jira.Issue{}, changelog: map[string][]jira.History{},
+		issues: map[string]jira.Issue{}, changelog: map[string][]jira.History{}, comments: map[string][]jira.Comment{},
 		accounts: map[string]string{fakeAuthorization: "factory-account"}, workflow: defaultWorkflow(),
 	}
 	mux := http.NewServeMux()
@@ -75,6 +77,10 @@ func newFakeJira(t *testing.T) (*fakeJira, string) {
 	mux.HandleFunc("GET /rest/api/3/issue/{key}/changelog", f.changes)
 	mux.HandleFunc("GET /rest/api/3/issue/{key}/transitions", f.transitions)
 	mux.HandleFunc("POST /rest/api/3/issue/{key}/transitions", f.transition)
+	mux.HandleFunc("GET /rest/api/3/issue/{key}/comment", f.listComments)
+	mux.HandleFunc("POST /rest/api/3/issue/{key}/comment", func(w http.ResponseWriter, r *http.Request) {
+		f.addComment(w, r, f.accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")])
+	})
 	mux.HandleFunc("GET /rest/api/3/myself", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"accountId": f.accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")]})
 	})
@@ -243,6 +249,72 @@ func (f *fakeJira) changes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"startAt": start, "maxResults": pageSize, "total": len(all), "isLast": end >= len(all),
 		"values": all[min(start, end):end],
+	})
+}
+
+// putComment adds a comment by author with body to the issue with key.
+func (f *fakeJira) putComment(key, author string, body json.RawMessage) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := strconv.Itoa(20000 + len(f.comments[key]))
+	f.comments[key] = append(f.comments[key], jira.Comment{ID: id, Author: jira.User{AccountID: author}, Body: body})
+	return id
+}
+
+// commented answers the comments on the issue with key, each as Markdown.
+func (f *fakeJira) commented(key string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var texts []string
+	for _, c := range f.comments[key] {
+		texts = append(texts, jira.Markdown(c.Body))
+	}
+	return texts
+}
+
+// addComment keeps the body's document as a comment by author, refusing a body that is not one.
+func (f *fakeJira) addComment(w http.ResponseWriter, r *http.Request, author string) {
+	key := r.PathValue("key")
+	f.mu.Lock()
+	_, ok := f.issues[key]
+	f.mu.Unlock()
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Issue does not exist."}})
+		return
+	}
+	var body struct {
+		Body json.RawMessage `json:"body"`
+	}
+	var doc struct {
+		Type    string `json:"type"`
+		Version int    `json:"version"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || json.Unmarshal(body.Body, &doc) != nil || doc.Type != "doc" ||
+		doc.Version != 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Comment body is not valid."}})
+		return
+	}
+	id := f.putComment(key, author, body.Body)
+	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, map[string]any{"id": id, "author": map[string]string{"accountId": author}, "body": body.Body})
+}
+
+func (f *fakeJira) listComments(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := r.PathValue("key")
+	if _, ok := f.issues[key]; !ok {
+		w.WriteHeader(http.StatusNotFound)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Issue does not exist."}})
+		return
+	}
+	all := f.comments[key]
+	start, _ := strconv.Atoi(r.URL.Query().Get("startAt"))
+	end := min(start+pageSize, len(all))
+	writeJSON(w, map[string]any{
+		"startAt": start, "maxResults": pageSize, "total": len(all), "comments": all[min(start, end):end],
 	})
 }
 

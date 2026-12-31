@@ -2,6 +2,7 @@ package jira
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,13 +26,16 @@ type API interface {
 	Changelog(ctx context.Context, key string) (Changelog, error)
 	Transitions(ctx context.Context, key string) ([]Transition, error)
 	Transition(ctx context.Context, key, id string) error
+	AddComment(ctx context.Context, key string, body json.RawMessage) (string, error)
+	Comments(ctx context.Context, key string) ([]Comment, error)
+	Myself(ctx context.Context) (string, error)
 }
 
 var _ API = (*Client)(nil)
 
 // Tracker is a Jira site's issues as a ticket.Tracker: a label is a start signal and a project is what Started lists.
-// Of the writes it only moves an issue forward through its workflow; every other one answers an error wrapping
-// ticket.ErrUnsupported.
+// Of the writes it only moves an issue forward through its workflow and comments on it; every other one answers an
+// error wrapping ticket.ErrUnsupported.
 type Tracker struct {
 	api  API
 	site string
@@ -237,9 +241,78 @@ func (tr Tracker) List(_ context.Context, project string, _ ticket.ListQuery) ([
 	return nil, unsupported("list the tickets of %s", project)
 }
 
-// Comment answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
-func (tr Tracker) Comment(_ context.Context, key, _ string) error {
-	return unsupported("comment on %s", key)
+// Comment posts markdown, as a document in Jira's format, as a comment on the issue with key (ABC-12).
+func (tr Tracker) Comment(ctx context.Context, key, markdown string) error {
+	_, err := tr.PostComment(ctx, key, markdown)
+	return err
+}
+
+// PostComment posts markdown, as a document in Jira's format, as a comment on the issue with key (ABC-12) and answers
+// the comment's id. Jira lets nobody choose that id, so a comment whose answer was lost is found with OwnComment.
+func (tr Tracker) PostComment(ctx context.Context, key, markdown string) (string, error) {
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	return tr.api.AddComment(ctx, key, ADF(markdown))
+}
+
+// OwnComment answers the id of the oldest comment on the issue with key (ABC-12) by the access's own account whose
+// text links to link or holds it, "" when there is none.
+func (tr Tracker) OwnComment(ctx context.Context, key, link string) (string, error) {
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	own, err := tr.api.Myself(ctx)
+	if err != nil {
+		return "", err
+	}
+	comments, err := tr.api.Comments(ctx, key)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range comments {
+		if c.Author.AccountID == own && holdsLink(c.Body, link) {
+			return c.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// containsWhole reports whether text holds link not followed by more of an address, so PR 5's is not found in PR 50's.
+func containsWhole(text, link string) bool {
+	for i := strings.Index(text, link); i >= 0; {
+		end := i + len(link)
+		if end == len(text) || !isWordByte(text[end]) && !strings.ContainsRune("/-", rune(text[end])) {
+			return true
+		}
+		next := strings.Index(text[i+1:], link)
+		if next < 0 {
+			return false
+		}
+		i += 1 + next
+	}
+	return false
+}
+
+// holdsLink reports whether body, a document in Jira's format, has a link to link or text holding it.
+func holdsLink(body json.RawMessage, link string) bool {
+	var doc adfNode
+	if link == "" || json.Unmarshal(body, &doc) != nil {
+		return false
+	}
+	var holds func(adfNode) bool
+	holds = func(n adfNode) bool {
+		if containsWhole(n.Text, link) {
+			return true
+		}
+		for _, m := range n.Marks {
+			if href, _ := m.Attrs["href"].(string); m.Type == "link" && href == link {
+				return true
+			}
+		}
+		return slices.ContainsFunc(n.Content, holds)
+	}
+	return holds(doc)
 }
 
 func unsupported(format string, args ...any) error {

@@ -52,8 +52,9 @@ func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
 			Key:     func(n int) string { return "ABC-" + strconv.Itoa(n) },
 			Unsupported: []trackertest.Operation{
 				trackertest.SubTasks, trackertest.CreateSubTask, trackertest.Blockers, trackertest.AddLabel,
-				trackertest.List, trackertest.Comment,
+				trackertest.List,
 			},
+			Comments:    fake.commented,
 			ForwardOnly: true,
 			Put: func(tk factory.Ticket, startedBy map[string]string) error {
 				var changes []jira.History
@@ -299,7 +300,6 @@ func TestTracker_WritesButMovesAndListsAnswerErrUnsupported(t *testing.T) {
 			_, err := tracker.List(t.Context(), "ABC", ticket.ListQuery{States: ticket.AnyState, Limit: 5})
 			return err
 		}},
-		{"Comment", func() error { return tracker.Comment(t.Context(), "ABC-1", "Hello") }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -313,6 +313,39 @@ func TestTracker_WritesButMovesAndListsAnswerErrUnsupported(t *testing.T) {
 				t.Errorf("%s = %v, want an error wrapping ticket.ErrUnsupported", tt.name, err)
 			}
 		})
+	}
+}
+
+func TestTracker_OwnCommentFindsTheAccessesCommentHoldingTheLinkOnAnyPage(t *testing.T) {
+	// Given ABC-1 with, before the factory's comment linking to PR 5, one by acc-ann linking to it, one of the
+	// factory's linking to PR 4 and one of the factory's holding PR 5's address within a longer one
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("See [#5]("+link+")"))
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#4](https://github.com/acme/widgets/pull/4)"))
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#50]("+link+"0) at "+link+"0"))
+	posted, err := tracker.PostComment(t.Context(), "ABC-1", "Pull request: [acme/widgets#5]("+link+")")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When looking for the factory's comment linking to PR 5, and to PR 6
+	found, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := tracker.OwnComment(t.Context(), "ABC-1", "https://github.com/acme/widgets/pull/6")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the one posted is found, on the second page, and none links to PR 6
+	if posted == "" || found != posted {
+		t.Errorf("OwnComment = %q, want the posted comment %q", found, posted)
+	}
+	if none != "" {
+		t.Errorf("OwnComment for PR 6 = %q, want none", none)
 	}
 }
 

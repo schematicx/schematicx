@@ -287,6 +287,7 @@ type TicketWrite struct {
 	LastError        string
 	Sent             int64
 	TrackerCommentID string
+	Link             string
 }
 
 type VisitGrant struct {

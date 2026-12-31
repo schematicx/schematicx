@@ -66,6 +66,8 @@ type Poller struct {
 	// WritesOf names the tracker, such as jira, whose tickets' pending writes each pass tries again through Tracker
 	// before it admits any; "" tries none.
 	WritesOf string
+	// Comments, when set, sends the pending comments of WritesOf's tickets; nil leaves them pending.
+	Comments TicketCommenter
 	// Interval is the time between polls; zero means DefaultPollInterval.
 	Interval time.Duration
 	Logger   *slog.Logger
@@ -255,7 +257,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	}
 	var retryErr error
 	if p.WritesOf != "" {
-		retryErr = RetryTicketWrites(ctx, p.Tracker, p.Store, p.Logger, p.WritesOf)
+		retryErr = RetryTicketWrites(ctx, p.Tracker, p.Comments, p.Store, p.Logger, p.WritesOf)
 	}
 	p.Definition.ReloadIfChanged()
 	def := p.Definition.Current()

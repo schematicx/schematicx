@@ -14,8 +14,11 @@ type TicketWrite struct {
 	Kind    TicketWriteKind
 	// State is what a state write sets the ticket to.
 	State State
-	// Text is what a comment says.
-	Text      string
+	// Text is what a comment says, as Markdown.
+	Text string
+	// Link is what a comment is about, such as its PR's URL; a work item has one comment per link, found by it on the
+	// ticket when the tracker's answer to it was lost.
+	Link      string
 	CreatedAt time.Time
 	Status    TicketWriteStatus
 	// Attempts counts the tries that got an answer or failed; LastError is the latest failure's, "" for none.
