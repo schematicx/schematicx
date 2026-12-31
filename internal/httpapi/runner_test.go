@@ -479,6 +479,33 @@ func TestRunnerAPI_AnswersARefusedJobWith409AndItsReason(t *testing.T) {
 	}
 }
 
+func TestRunnerAPI_AnswersADetachedJobWith503(t *testing.T) {
+	t.Parallel()
+
+	// Given the runner API of an engine that has left job 7 to its runner as it shuts down
+	f := newRouter(t, "127.0.0.1:0")
+	jobs := detachedJobs{Jobs: f.engine}
+	server := httptest.NewServer(httpapi.NewRunner(jobs, runnerKey, slog.New(slog.DiscardHandler)))
+	t.Cleanup(server.Close)
+
+	// When the runner extends job 7
+	status, body := postRunner(t, server.URL, "jobs/7/extend", "Bearer "+runnerKey, currentProtocol, `{"holder":"r1"}`)
+
+	// Then it answers 503, which the runner's client sends again
+	if status != http.StatusServiceUnavailable {
+		t.Errorf("extend = %d %q, want 503", status, body)
+	}
+}
+
+// detachedJobs answers every extension as the engine does for a job it left to its runner as it shut down.
+type detachedJobs struct {
+	httpapi.Jobs
+}
+
+func (detachedJobs) ExtendJob(context.Context, string, int64) (time.Time, bool, *runner.TurnStop, error) {
+	return time.Time{}, false, nil, factory.ErrJobDetached
+}
+
 // entriesOf is the run's entries of the work item G-1 without the times they were stored at.
 func entriesOf(t *testing.T, f fixture) (string, []map[string]any) {
 	t.Helper()

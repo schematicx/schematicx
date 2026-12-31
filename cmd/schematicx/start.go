@@ -866,8 +866,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	stopPulling()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		fmt.Fprintf(stderr, "shut down: %v\n", err)
+	shutdownErr := server.Shutdown(shutdownCtx)
+	// The agents of turns left to their runners call their tools until the server stops.
+	engine.ReleaseDetached()
+	if shutdownErr != nil {
+		fmt.Fprintf(stderr, "shut down: %v\n", shutdownErr)
 		return 1
 	}
 	if err := <-served; !errors.Is(err, http.ErrServerClosed) {

@@ -450,6 +450,8 @@ type Engine struct {
 	// refHolders are the runners where a run of each work item ref last took a place, which its actions go to.
 	refHolders map[string]string
 	finishes   map[int64]*finishBox
+	// detachedRuns are the runs whose turns were left to their runners at the shutdown, for ReleaseDetached.
+	detachedRuns []int64
 	// servers are the MCP servers each running run is connected to, by run ID.
 	servers map[int64]*runServers
 	stops   map[int64]*runStop
@@ -1289,14 +1291,20 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 	}
 	log := r.Logger.With("work_item", w.Ref(), "run", runID)
 	box := r.openFinishBox(ctx, runID, w)
+	detached := false
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
-	defer r.closeFinishBox(runID)
+	defer func() { r.closeRun(runID, detached) }()
 	var failedWith string
 	var endErr error
 	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
-	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
+	defer func() {
+		if !detached {
+			r.forgetStop(runID, failedWith, endErr, endFailed)
+		}
+	}()
 	if found {
 		reason, finish, err := r.runAgent(ctx, runID, w, start, fac, station, configured, box, log)
+		detached = errors.Is(err, errDetached)
 		var runErr error
 		failedWith, endErr, runErr = r.settleRun(ctx, runID, w, spawnAgent(start.spawn), box, reason, finish, err, end)
 		return runErr
@@ -1584,7 +1592,14 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	}()
 	runDeadline, _ := runCtx.Deadline()
 	r.stoppable(runID, stopRun, runDeadline)
-	defer r.agentEnded(runID)
+	// A turn left to its runner at the engine's shutdown keeps its grant, folders, servers and tools, for the restarted
+	// engine and for the calls its agent makes until the server stops.
+	detached := false
+	defer func() {
+		if !detached {
+			r.agentEnded(runID)
+		}
+	}()
 	if err := r.Store.SetRunDeadline(storeCtx, runID, runDeadline); err != nil {
 		return "", nil, err
 	}
@@ -1622,8 +1637,6 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if err := r.giveGrant(runCtx, grant); err != nil {
 		return orStopped(runCtx, "Could not grant the run its repo at the gateway: "+err.Error()), nil, nil
 	}
-	// A turn left to its runner at the engine's shutdown keeps its grant and folders, for the restarted engine.
-	detached := false
 	defer func() {
 		if !detached {
 			r.endGrant(storeCtx, runID, log)
@@ -1636,7 +1649,11 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 	if reason != "" {
 		return orStopped(runCtx, reason), nil, nil
 	}
-	defer r.releaseServers(runID)
+	defer func() {
+		if !detached {
+			r.releaseServers(runID)
+		}
+	}()
 	// A codex run without a thread starts a fresh exec with the resume prompt; claude cannot go on without its session.
 	if start.resume != nil && start.resume.session == "" && provider != factory.ProviderCodex {
 		return orStopped(runCtx, "the run has no claude session to resume"), nil, nil
