@@ -101,10 +101,14 @@ cannot announce itself or take a job or an action.
 `draining` and `places` came within version 1: a runner that sends neither is read as before, never draining, so the
 version stays.
 
-The output kind `runner.Answer`, and a tool call's `ID`, `Input`, `InputCut`, `Output`, `OutputCut` and `Waiting`,
-came within version 1 too: an older runner never sends them, so an engine reads its reports as before. An engine older
-than them refuses a report that holds one, and the version check cannot catch that, since it only refuses runners
-older than the engine: update the engine before its runners.
+Every answer to a call with the right key carries the engine's own version in the same header. An engine of version 1
+sends no such header.
+
+Version 2 added the output kind `runner.Answer`, and a tool call's `ID`, `Input`, `InputCut`, `Output`, `OutputCut` and
+`Waiting`. An engine of version 2 still takes the calls of a runner of version 1, which sends none of them. An engine
+of version 1 would refuse a report that holds one, so `runner.Client` leaves them out of its reports while the engine's
+last answer named no version or an older one. The runs go on, so the engine and its runners may be updated in either
+order. Until the engine is updated, it stores each call as it started, in state `ok`, and never its answer or failure.
 
 ## Bodies
 

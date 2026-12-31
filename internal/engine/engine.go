@@ -2158,6 +2158,9 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 	if err != nil {
 		return runner.TurnEnd{}, err
 	}
+	if failure == "" && got.err == nil {
+		failure = got.end.StartFailure
+	}
 	if failure != "" {
 		if err := r.answerWaitingCalls(storeCtx, t, failure); err != nil {
 			return runner.TurnEnd{}, err
@@ -2181,7 +2184,7 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 }
 
 // answerWaitingCalls fails the calls of t's run still waiting for their answers, with the turn's failure, and sends the
-// changed entries: a turn that failed this way got no last report, so its program's answers never come.
+// changed entries: a turn that failed this way has no end of its program, so the program's answers never come.
 func (r *Engine) answerWaitingCalls(ctx context.Context, t turn, failure string) error {
 	unlock := r.lockRef(t.ref)
 	defer unlock()

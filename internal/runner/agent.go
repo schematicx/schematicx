@@ -83,18 +83,19 @@ type Output struct {
 
 // ToolCall is one tool call: its ID in the program's stream, the tool, what it was called on, the first line of its
 // result and its state, its Input and the text of its answer, Output, each with how many characters were left out of
-// its middle. Waiting is set on a call given before its answer came.
+// its middle. Waiting is set on a call given before its answer came. The fields left out when empty came with protocol
+// version 2; an engine of version 1 refuses a report that names one.
 type ToolCall struct {
-	ID        string
+	ID        string `json:",omitempty"`
 	Name      string
 	Arg       string
 	Detail    string
 	State     string
-	Input     string
-	InputCut  int
-	Output    string
-	OutputCut int
-	Waiting   bool
+	Input     string `json:",omitempty"`
+	InputCut  int    `json:",omitempty"`
+	Output    string `json:",omitempty"`
+	OutputCut int    `json:",omitempty"`
+	Waiting   bool   `json:",omitempty"`
 }
 
 // Event is what one line of the program's output gave, and the session the output has named so far.

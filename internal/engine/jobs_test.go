@@ -729,40 +729,28 @@ func TestReportJob_RefusesAnUnreadableReportFromAnotherRunnerWithoutEndingTheRun
 	}
 }
 
-func TestRunOnce_FailsTheCallsStillWaitingOfATurnWhoseRunnerDoesNotExtendTheJobInTime(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1, a job lease of 300 ms on the real clock, and a runner "remote-1" that takes the turn's job, reports a
-	// started command whose answer has not come, and never extends the job
-	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
-	announce(t, f.engine, "remote-1")
-	fakeClaude(t, f.engine, "")
-	f.engine.JobLease = 300 * time.Millisecond
-	f.engine.Now = time.Now
-	ctx, cancel := context.WithCancel(t.Context())
+// startCommand takes the turn's job as remote-1 and stores report 1 of it, a started command whose answer has not come.
+func startCommand(t *testing.T, f fixture) int64 {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	go func() {
-		jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
-		if err != nil || !ok {
-			t.Errorf("take = %t, %v; want a job", ok, err)
-			return
-		}
-		started := runner.ToolCall{ID: "t1", Name: "Bash", Arg: "go test ./...", State: factory.ToolOK, Waiting: true}
-		if stored, _, _, err := f.engine.ReportJob(ctx, "remote-1", jobID, 1,
-			[]runner.Output{{Kind: runner.Tools, Tools: []runner.ToolCall{started}, At: time.Now()}}, "", nil,
-		); !stored || err != nil {
-			t.Errorf("report = %t, %v; want stored", stored, err)
-		}
-	}()
-
-	// When the engine runs once
-	if err := f.engine.RunOnce(ctx); err != nil {
-		t.Fatalf("RunOnce: %v", err)
+	jobID, _, ok, err := f.engine.TakeJob(ctx, "remote-1")
+	if err != nil || !ok {
+		t.Fatalf("take = %t, %v; want a job", ok, err)
 	}
+	started := runner.ToolCall{ID: "t1", Name: "Bash", Arg: "go test ./...", State: factory.ToolOK, Waiting: true}
+	stored, _, _, err := f.engine.ReportJob(ctx, "remote-1", jobID, 1,
+		[]runner.Output{{Kind: runner.Tools, Tools: []runner.ToolCall{started}, At: time.Now()}}, "", nil)
+	if !stored || err != nil {
+		t.Fatalf("report = %t, %v; want stored", stored, err)
+	}
+	return jobID
+}
 
-	// Then the command is failed, no longer waiting, saying its answer never came because remote-1 went away
+func callsOf(t *testing.T, entries []factory.Entry) []factory.ToolCall {
+	t.Helper()
 	var calls []factory.ToolCall
-	for _, e := range detail(t, f.store).Entries {
+	for _, e := range entries {
 		if e.Kind != factory.KindTools {
 			continue
 		}
@@ -772,11 +760,81 @@ func TestRunOnce_FailsTheCallsStillWaitingOfATurnWhoseRunnerDoesNotExtendTheJobI
 		}
 		calls = append(calls, d.Tools...)
 	}
+	return calls
+}
+
+func TestRunOnce_FailsTheCallsStillWaitingOfATurnWhoseRunnerDoesNotExtendTheJobInTime(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose runner remote-1 reported a started command, and a clock past the end of its job's lease
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	clock := &testClock{at: time.Now()}
+	f.engine.JobLease = time.Hour
+	f.engine.Now = clock.now
+	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	jobID := startCommand(t, f)
+	clock.set(clock.now().Add(2 * time.Hour))
+
+	// When remote-1 sends its next report too late
+	if _, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 2, nil, "", nil); !errors.Is(err, factory.ErrJobRefused) {
+		t.Errorf("late report = %v, want refused with ErrJobRefused", err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the command is failed, no longer waiting, saying its answer never came because remote-1 went away
 	want := []factory.ToolCall{{
 		Name: "Bash", Arg: "go test ./...", State: factory.ToolFailed, ID: "t1",
 		Detail: "no answer: runner remote-1 did not extend its job in time",
 	}}
-	if diff := cmp.Diff(want, calls); diff != "" {
+	if diff := cmp.Diff(want, callsOf(t, detail(t, f.store).Entries)); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunOnce_FailsTheCallsStillWaitingOfATurnWhoseLastReportIsAStartFailure(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose runner remote-1 reported a started command, and a live chat of it
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	f.engine.Events = &engine.Events{}
+	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	jobID := startCommand(t, f)
+	events, unsubscribe := f.engine.Events.Subscribe("G-1")
+	defer unsubscribe()
+
+	// When remote-1 ends the turn in place of report 2, which the engine refused
+	refusal := "The engine refused report 2 of the turn: 413"
+	stored, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 2, nil, "",
+		&runner.TurnEnd{StartFailure: refusal})
+	if !stored || err != nil {
+		t.Errorf("end = %t, %v; want stored", stored, err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the command is failed with the refusal, both in the store and in the live chat
+	want := []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: factory.ToolFailed, ID: "t1", Detail: "no answer: " + refusal,
+	}}
+	if diff := cmp.Diff(want, callsOf(t, detail(t, f.store).Entries)); diff != "" {
+		t.Errorf("stored calls (-want +got):\n%s", diff)
+	}
+	var sent []factory.Entry
+	for len(events) > 0 {
+		if e := <-events; e.Entry != nil {
+			sent = append(sent, *e.Entry)
+		}
+	}
+	if diff := cmp.Diff(want, callsOf(t, sent)); diff != "" {
+		t.Errorf("calls sent to the live chat (-want +got):\n%s", diff)
 	}
 }

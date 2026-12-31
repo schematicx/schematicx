@@ -258,6 +258,32 @@ func TestRunnerAPI_RefusesAnOversizedOrInvalidBodyWhileAnotherRunGoesOn(t *testi
 	}
 }
 
+func TestRunnerAPI_NamesItsProtocolVersionOnAnAnswer(t *testing.T) {
+	t.Parallel()
+
+	// Given a runner API that holds a take for a millisecond
+	_, api := newServerOverHTTP(t, nil, func(a *httpapi.RunnerAPI) { a.HoldFor = time.Millisecond })
+
+	// When a runner of protocol 1 takes a job
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, api.url+runner.ProtocolPath+"jobs/take",
+		strings.NewReader(`{"holder":"old","session":"s1","take":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+runnerKey)
+	req.Header.Set(runner.ProtocolHeader, "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	// Then it is answered, naming the engine's version 2
+	if got := resp.Header.Get(runner.ProtocolHeader); resp.StatusCode != http.StatusNoContent || got != "2" {
+		t.Errorf("answer = %d with protocol %q, want 204 with 2", resp.StatusCode, got)
+	}
+}
+
 func TestRunnerAPI_TakeAnswersNoJobOnceItHasHeldTheCall(t *testing.T) {
 	t.Parallel()
 
