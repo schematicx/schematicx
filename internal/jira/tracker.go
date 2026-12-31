@@ -275,8 +275,8 @@ func (tr Tracker) PostComment(ctx context.Context, key, markdown string) (string
 }
 
 // OwnComment answers the id of the oldest comment on the issue with key (ABC-12) by the access's own account whose
-// text links to link or holds it, "" when there is none. It answers an error when a comment it had read was deleted
-// meanwhile, since that moves a later one to a place it takes for read.
+// text links to link or holds it, "" when there is none. It answers an error when it cannot tell: a comment it had read
+// was deleted meanwhile, which moves a later one to a place it takes for read, or Jira counts comments it does not give.
 func (tr Tracker) OwnComment(ctx context.Context, key, link string) (string, error) {
 	if err := checkKey(key); err != nil {
 		return "", err
@@ -287,29 +287,62 @@ func (tr Tracker) OwnComment(ctx context.Context, key, link string) (string, err
 	}
 	last := ""
 	for read := 0; ; {
-		// Each later page starts at the last comment read: another one in its place tells that one was deleted.
-		page, err := tr.api.Comments(ctx, key, max(read-1, 0))
+		page, err := tr.commentsAfter(ctx, key, read, last)
 		if err != nil {
 			return "", err
 		}
-		unread := page.Comments
-		if read > 0 {
-			if len(unread) == 0 || unread[0].ID != last {
-				return "", fmt.Errorf("look for a comment on %s: its comments changed while they were read", key)
-			}
-			unread = unread[1:]
-		}
-		for _, c := range unread {
+		for _, c := range page.Comments {
 			if c.Author.AccountID == own && holdsLink(c.Body, link) {
 				return c.ID, nil
 			}
 		}
-		read += len(unread)
-		if len(unread) == 0 || read >= page.Total {
+		read += len(page.Comments)
+		if read >= page.Total {
 			return "", nil
 		}
-		last = unread[len(unread)-1].ID
+		if len(page.Comments) == 0 {
+			return "", fmt.Errorf("look for a comment on %s: Jira gave %d of its %d comments", key, read, page.Total)
+		}
+		last = page.Comments[len(page.Comments)-1].ID
 	}
+}
+
+// commentsAfter is a page of the comments on the issue with key after the first read ones, the last of which has the id
+// last. It answers an error when another comment is in the place of that one, which tells that one was deleted.
+func (tr Tracker) commentsAfter(ctx context.Context, key string, read int, last string) (CommentPage, error) {
+	if read == 0 {
+		return tr.api.Comments(ctx, key, 0)
+	}
+	page, err := tr.commentsFrom(ctx, key, read, last)
+	if err != nil {
+		return CommentPage{}, err
+	}
+	page.Comments = page.Comments[1:]
+	if len(page.Comments) > 0 || read >= page.Total {
+		return page, nil
+	}
+	// Jira may give fewer comments than asked for, down to only the one already read.
+	next, err := tr.api.Comments(ctx, key, read)
+	if err != nil {
+		return CommentPage{}, err
+	}
+	// Checked after the read: a comment deleted before it would have moved an unread one out of next.
+	if _, err := tr.commentsFrom(ctx, key, read, last); err != nil {
+		return CommentPage{}, err
+	}
+	return next, nil
+}
+
+// commentsFrom is a page of the comments on the issue with key from the read-th on, which must have the id last.
+func (tr Tracker) commentsFrom(ctx context.Context, key string, read int, last string) (CommentPage, error) {
+	page, err := tr.api.Comments(ctx, key, read-1)
+	if err != nil {
+		return CommentPage{}, err
+	}
+	if len(page.Comments) == 0 || page.Comments[0].ID != last {
+		return CommentPage{}, fmt.Errorf("look for a comment on %s: its comments changed while they were read", key)
+	}
+	return page, nil
 }
 
 // containsWhole reports whether text holds link not followed by more of an address, so PR 5's is not found in PR 50's.

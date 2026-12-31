@@ -663,3 +663,83 @@ func TestTracker_OwnCommentDoesNotAnswerNoneWhenADeletedCommentMovedItToAReadPla
 		t.Errorf("OwnComment = %q and no error, want an error", id)
 	}
 }
+
+// shortPages is an API whose pages of comments hold at most size comments and that calls read, when set, after each.
+type shortPages struct {
+	jira.API
+	size int
+	read func(startAt int)
+}
+
+func (s shortPages) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	page, err := s.API.Comments(ctx, key, startAt)
+	page.Comments = page.Comments[:min(s.size, len(page.Comments))]
+	if s.read != nil {
+		s.read(startAt)
+	}
+	return page, err
+}
+
+func TestTracker_OwnCommentFindsTheLinkOnALaterPageWhenAPageHoldsOneComment(t *testing.T) {
+	// Given ABC-1 with two of alice's comments and then the factory's linking to PR 5, read one comment a page
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Great"))
+	want := fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	tracker := jira.NewTracker(shortPages{API: jira.NewClient(site, fakeAuthorization), size: 1}, site)
+
+	// When looking for the factory's comment
+	got, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it is found
+	if err != nil || got != want {
+		t.Errorf("OwnComment = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestTracker_OwnCommentDoesNotAnswerNoneWhenACommentIsDeletedBetweenPagesOfOneComment(t *testing.T) {
+	// Given ABC-1 with alice's comment, the factory's linking to PR 5 and one more of alice's, read one comment a page,
+	// whose first comment is deleted once the first page was read twice
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Great"))
+	firstPageReads := 0
+	tracker := jira.NewTracker(shortPages{API: jira.NewClient(site, fakeAuthorization), size: 1, read: func(startAt int) {
+		if startAt > 0 {
+			return
+		}
+		if firstPageReads++; firstPageReads == 2 {
+			fake.deleteFirstComment("ABC-1")
+		}
+	}}, site)
+
+	// When looking for the factory's comment
+	id, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it answers an error, not that there is none
+	if err == nil {
+		t.Errorf("OwnComment = %q and no error, want an error", id)
+	}
+}
+
+func TestTracker_OwnCommentDoesNotAnswerNoneWhenJiraReportsCommentsItDoesNotGive(t *testing.T) {
+	// Given ABC-1 with a comment that Jira counts but gives on no page
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	tracker := jira.NewTracker(shortPages{API: jira.NewClient(site, fakeAuthorization), size: 0}, site)
+
+	// When looking for the factory's comment
+	id, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it answers an error, not that there is none
+	if err == nil {
+		t.Errorf("OwnComment = %q and no error, want an error", id)
+	}
+}
