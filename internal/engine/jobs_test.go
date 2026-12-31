@@ -838,3 +838,44 @@ func TestRunOnce_FailsTheCallsStillWaitingOfATurnWhoseLastReportIsAStartFailure(
 		t.Errorf("calls sent to the live chat (-want +got):\n%s", diff)
 	}
 }
+
+func TestRunOnce_FailsTheCallsStillWaitingOfATurnWhoseReportCannotBeStored(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose runner remote-1 reported a started command, and a store that fails to store report 2
+	diskFull := errors.New("disk full")
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), func(s *sqlite.Store) engine.Store {
+		fs := &faultStore{Store: s}
+		fs.storeJobReport = func(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry,
+			session string, last bool,
+		) (factory.JobReceipt, error) {
+			if number == 2 {
+				return factory.JobReceipt{}, diskFull
+			}
+			return s.StoreJobReport(ctx, jobID, holder, number, entries, session, last)
+		}
+		return fs
+	})
+	announce(t, f.engine, "remote-1")
+	fakeClaude(t, f.engine, "")
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(t.Context()) }()
+	jobID := startCommand(t, f)
+
+	// When remote-1 sends report 2
+	if _, _, _, err := f.engine.ReportJob(t.Context(), "remote-1", jobID, 2, nil, "", nil); !errors.Is(err, diskFull) {
+		t.Errorf("report 2 = %v, want %v", err, diskFull)
+	}
+	if err := <-ran; !errors.Is(err, diskFull) {
+		t.Errorf("RunOnce = %v, want %v", err, diskFull)
+	}
+
+	// Then the command is failed, no longer waiting, with the store's failure
+	want := []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: factory.ToolFailed, ID: "t1",
+		Detail: "no answer: Could not store the run's output: disk full",
+	}}
+	if diff := cmp.Diff(want, callsOf(t, detail(t, f.store).Entries)); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}

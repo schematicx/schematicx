@@ -108,7 +108,7 @@ func (s *Store) EndJob(ctx context.Context, id int64) error {
 
 // StoreJobReport stores report number of the job jobID that holder holds, in one change: session as the run's session
 // unless it is "" or the run has one, entries as the run's entries in order, an answer entry as the answer of its call
-// in the run's latest tools entry holding it, with seq 0, and number as the job's last report;
+// in the run's latest tools entry holding it, and number as the job's last report;
 // the last report also ends the job. A number at or below the last report stored is confirmed and stores nothing; a
 // higher one than the next is refused with the next. A new report from a runner that is not the job's holder, or on a
 // job that has ended, answers factory.ErrJobRefused.
@@ -324,6 +324,15 @@ func answerCall(ctx context.Context, q *Queries, runID int64, e factory.Entry) (
 		return factory.Entry{Seq: row.Seq, Kind: factory.KindTools, Data: data, At: at}, seq, nil
 	}
 	return factory.Entry{}, 0, nil
+}
+
+// ListRunsWithWaitingCalls gives the runs, whatever their status, with a call still waiting for its answer.
+func (s *Store) ListRunsWithWaitingCalls(ctx context.Context) ([]int64, error) {
+	ids, err := New(s.reader).ListRunsWithWaitingCalls(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the runs with waiting calls: %w", err)
+	}
+	return ids, nil
 }
 
 // AnswerWaitingCalls fails every call of run runID still waiting for its answer, with detail, in one change, for a

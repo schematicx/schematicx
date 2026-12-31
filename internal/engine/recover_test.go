@@ -898,3 +898,46 @@ func TestRecover_FailsTheCallsARunningRunLeftWaitingWithTheRestartReason(t *test
 		t.Errorf("calls (-want +got):\n%s", diff)
 	}
 }
+
+func TestRecover_FailsTheCallAWaitingRunLeftWaitingAndKeepsItsQuestion(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with a run its ask_person call parked, whose answer to that call was never reported
+	f := newFixture(t, "")
+	startRunningRun(t, f)
+	runID := detail(t, f.store).Run.ID
+	started, err := factory.NewEntry(factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{{
+		Name: "ask_person", Arg: "Which label?", State: factory.ToolOK, ID: "t1", Waiting: true,
+	}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.AddRunEntry(t.Context(), runID, started); err != nil {
+		t.Fatal(err)
+	}
+	question, err := factory.NewEntry(factory.KindQuestion, factory.QuestionData{Text: "Which label?"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.ParkRun(t.Context(), runID, question, "Which label?"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the engine recovers
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+
+	// Then the call is failed, no longer waiting, and the run still waits with its question
+	d := detail(t, f.store)
+	want := []factory.ToolCall{{
+		Name: "ask_person", Arg: "Which label?", State: factory.ToolFailed, ID: "t1",
+		Detail: "no answer: stopped by a restart",
+	}}
+	if diff := cmp.Diff(want, callsOf(t, d.Entries)); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+	if d.Run.Status != factory.RunWaiting || d.Run.Question != "Which label?" {
+		t.Errorf("run = %+v, want waiting with its question", d.Run)
+	}
+}

@@ -111,6 +111,11 @@ SELECT id, seq, data, created_at FROM run_entries
 WHERE run_id = sqlc.arg(run_id) AND kind = 'tools' AND instr(data, '"waiting":true') > 0
 ORDER BY seq;
 
+-- name: ListRunsWithWaitingCalls :many
+SELECT DISTINCT run_id FROM run_entries
+WHERE kind = 'tools' AND instr(data, '"waiting":true') > 0
+ORDER BY run_id;
+
 -- name: SetRunEntryData :exec
 UPDATE run_entries SET data = ? WHERE id = ?;
 

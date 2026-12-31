@@ -697,3 +697,60 @@ func TestCodexParser_KeepsAnMCPCallsStructuredContentWhenItHasNoText(t *testing.
 		t.Errorf("calls (-want +got):\n%s", diff)
 	}
 }
+
+func TestCodexParser_KeepsTheBlocksOfAnMCPResultThatAreNotTextAsJSON(t *testing.T) {
+	t.Parallel()
+
+	const image = `{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}`
+	const resource = `{"type":"resource","resource":{"uri":"file:///log.txt","text":"FAIL"}}`
+	for _, tt := range []struct{ name, result, want string }{
+		{"only an image", `{"content":[` + image + `],"structured_content":null}`, image},
+		{
+			"text and a resource", `{"content":[{"type":"text","text":"1 log"},` + resource + `],"structured_content":null}`,
+			"1 log\n" + resource,
+		},
+		{
+			"an image and structured content", `{"content":[` + image + `],"structured_content":{"width":2}}`,
+			image + "\n" + `{"width":2}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a screenshot call that completed with the result
+			lines := []string{`{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"browser",` +
+				`"tool":"screenshot","arguments":{},"result":` + tt.result + `,"error":null,"status":"completed"}}`}
+
+			// When feeding the line to a codex parser
+			calls := feedCalls(agentcli.NewCodexParser(slog.New(slog.DiscardHandler)), lines)
+
+			// Then the call's answer holds every block
+			if len(calls) != 1 || calls[0].Output != tt.want {
+				t.Errorf("calls = %+v, want one with the answer %q", calls, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamParser_KeepsAnImageOfAToolResultAsJSONAndOutOfItsDetail(t *testing.T) {
+	t.Parallel()
+
+	// Given a claude Read call whose result is an image
+	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}`
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read",` +
+			`"input":{"file_path":"a.png"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[` + image + `]}]}}`,
+	}
+
+	// When feeding the lines to a claude parser
+	calls := feedCalls(agentcli.NewStreamParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the call's answer is the image's JSON and its detail is empty
+	want := []factory.ToolCall{{
+		Name: "Read", Arg: "a.png", State: agentcli.ToolOK, ID: "t1", Input: `{"file_path":"a.png"}`, Output: image,
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}

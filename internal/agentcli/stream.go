@@ -164,12 +164,12 @@ func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
 		if c.Type != "tool_result" || !p.takeWaiting(c.ToolUseID) {
 			continue
 		}
-		text := resultText(c.Content)
+		answer, text := resultText(c.Content)
 		call := ToolCall{ID: c.ToolUseID, Detail: cut(firstNonEmptyLine(text)), State: ToolOK}
 		if c.IsError {
 			call.State = ToolFailed
 		}
-		call.setAnswer(text)
+		call.setAnswer(answer)
 		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
 	}
 	return outputs
@@ -235,23 +235,30 @@ func toolArg(input json.RawMessage) string {
 	return cut(compact.String())
 }
 
-// resultText is a tool result's content, which claude sends either as a string or as text blocks.
-func resultText(content json.RawMessage) string {
+// resultText is a tool result's content, a string or a list of blocks, as one answer and as its text alone. The answer
+// holds each text block's text, and each other block as the JSON it came as.
+func resultText(content json.RawMessage) (answer, text string) {
 	var s string
 	if json.Unmarshal(content, &s) == nil {
-		return s
+		return s, s
 	}
-	var blocks []contentBlock
+	var blocks []json.RawMessage
 	if json.Unmarshal(content, &blocks) != nil {
-		return ""
+		return "", ""
 	}
-	var texts []string
+	var parts, texts []string
 	for _, b := range blocks {
-		if b.Type == "text" {
-			texts = append(texts, b.Text)
+		var block struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
 		}
+		if json.Unmarshal(b, &block) == nil && block.Type == "text" {
+			parts, texts = append(parts, block.Text), append(texts, block.Text)
+			continue
+		}
+		parts = append(parts, string(b))
 	}
-	return strings.Join(texts, "\n")
+	return strings.Join(parts, "\n"), strings.Join(texts, "\n")
 }
 
 func firstNonEmptyLine(s string) string {

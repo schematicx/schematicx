@@ -646,7 +646,7 @@ codex's JSONL stream becomes the run's entries:
 | `thread.started` | The run's session: its `thread_id`. |
 | `item.started`, an `mcp_tool_call` | At once, a tools entry named after the tool, with its arguments as for `claude`, state `ok` and `waiting` set; a `report` call is instead a report entry, `{ kind: "report", text }`, holding its progress sentence, which the chat shows as a progress line rather than a tool step. |
 | `item.started`, a `command_execution` | At once, a tools entry `Bash` with the command, state `ok` and `waiting` set. |
-| `item.completed`, an `mcp_tool_call` or `command_execution` | The answer of the call its `id` started: it clears `waiting`, keeps the result's text, or its `structured_content` as JSON when it has no text, the error's message, or a command's `aggregated_output` followed by `exit code N`, and sets the state to `failed` on a `failed` status, an error or a nonzero exit code, else `ok`. It changes the stored tools entry and adds none, so the page's chat shows the call where it started. A completed call whose start never came is a tools entry of its own. |
+| `item.completed`, an `mcp_tool_call` or `command_execution` | The answer of the call its `id` started: it clears `waiting`, keeps the result's text blocks as text and each other block as its JSON, with its `structured_content` as JSON when it has no text, the error's message, or a command's `aggregated_output` followed by `exit code N`, and sets the state to `failed` on a `failed` status, an error or a nonzero exit code, else `ok`. It changes the stored tools entry and adds none, so the page's chat shows the call where it started. A completed call whose start never came is a tools entry of its own. |
 | `item.completed`, an `agent_message` | A message entry; the last one is checked for `I stopped:` as for `claude`. |
 | `turn.completed` | The turn's usage: input is `input_tokens` less `cached_input_tokens`, cache read is `cached_input_tokens`, and output is `output_tokens`. |
 | `turn.failed`, `error` | The run's failure reason: the message, cut to 300 characters, or `codex reported an error`. |
@@ -666,9 +666,10 @@ names the call it answers (claude's `tool_use_id`, codex's item `id`), that call
 detail `answer not kept: its line was over the 10 MiB limit`, state `failed` when the start shows an error, a failed
 status or a nonzero exit code, else `ok`. When the stream ends, by an exit or a kill, each call still waiting is
 answered `failed` with the detail `no answer: the program ended first`. A turn that fails without the program's end,
-because its runner stopped extending its job, a report was refused for good or the engine restarted, answers each
-call of its run still waiting `failed` with `no answer: ` and the failure reason, and sends the changed tools entries
-as an answer does. A call that comes without an id cannot be answered, so it is a tools entry that is not `waiting`.
+because its runner stopped extending its job, a report was refused for good or could not be stored, or the engine
+restarted, answers each call of its run still waiting `failed` with `no answer: ` and the failure reason, and sends the
+changed tools entries as an answer does. A restart does so for a run that waits for a reply too, and leaves the run
+waiting. A call that comes without an id cannot be answered, so it is a tools entry that is not `waiting`.
 
 A codex run fails with:
 

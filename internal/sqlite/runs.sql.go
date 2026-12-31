@@ -1525,6 +1525,35 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 	return items, nil
 }
 
+const listRunsWithWaitingCalls = `-- name: ListRunsWithWaitingCalls :many
+SELECT DISTINCT run_id FROM run_entries
+WHERE kind = 'tools' AND instr(data, '"waiting":true') > 0
+ORDER BY run_id
+`
+
+func (q *Queries) ListRunsWithWaitingCalls(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listRunsWithWaitingCalls)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var run_id int64
+		if err := rows.Scan(&run_id); err != nil {
+			return nil, err
+		}
+		items = append(items, run_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSpawns = `-- name: ListSpawns :many
 SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended,
     s.spawn_subissue

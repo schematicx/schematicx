@@ -172,7 +172,7 @@ func codexCall(item codexItem) (ToolCall, bool) {
 }
 
 // codexAnswer is a completed item's answer: a command's output and exit code, or an MCP call's error, or its result's
-// text, or its structured content as JSON when it has no text.
+// content, with its structured content as JSON when that has no text.
 func codexAnswer(item codexItem) string {
 	if item.Type == "command_execution" {
 		if item.ExitCode == nil {
@@ -190,13 +190,15 @@ func codexAnswer(item codexItem) string {
 	if item.Result == nil {
 		return ""
 	}
-	if text := resultText(item.Result.Content); text != "" {
-		return text
+	answer, text := resultText(item.Result.Content)
+	structured := item.Result.StructuredContent
+	if text != "" || len(structured) == 0 || string(structured) == "null" {
+		return answer
 	}
-	if structured := item.Result.StructuredContent; len(structured) > 0 && string(structured) != "null" {
+	if answer == "" {
 		return string(structured)
 	}
-	return ""
+	return answer + "\n" + string(structured)
 }
 
 func (p *CodexParser) takeWaiting(id string) bool {
