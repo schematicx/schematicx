@@ -5,6 +5,10 @@ firewall, and the engine needs no address for it. The program's own runner (`run
 uses the same API. It reaches it through `runner.Client` on the server's own listener address, so there is one way to
 reach the engine.
 
+The engine also serves the gateway's copies of the repos at that address, under `/git/`, so a runner fetches its code
+from and hands its commits in to the same address. A request there needs a granted run's key, or the runner's own for
+a fetch, as the gateway asks.
+
 The engine side is `httpapi.RunnerAPI` (`internal/httpapi/runner.go`). The client is `runner.Client`
 (`internal/runner/client.go`). The bodies are defined in `internal/runner/protocol.go`.
 
@@ -15,7 +19,8 @@ call.
 
 | Path | Body | Answer |
 | --- | --- | --- |
-| `announce` | `{"holder", "places", "unavailable", "protocol"}` | 204 |
+| `announce` | `{"holder", "places", "unavailable", "draining", "session", "protocol"}` | 204 |
+| `places` | `{"holder"}` | 200 `{"held"}` |
 | `jobs/take` | `{"holder", "session", "take"}` | 200 `{"job", "request"}`, 204 when no job came, or 410 when the take has ended |
 | `jobs/{id}/extend` | `{"holder"}` | 200 `{"extended", "until", "stop"}` |
 | `jobs/{id}/reports` | `{"holder", "number", "outputs", "session", "end"}` | 200 `{"stored", "expected", "stop"}` |
@@ -26,7 +31,14 @@ The announcement gives these fields:
 
 - `places`: how many runs the runner works for at once, at least 1.
 - `unavailable`: for each provider whose program the runner cannot start, the reason.
+- `draining`: `true` while the runner is going away: it takes no new run's place, while the runs holding its places
+  keep them until they end. Left out, it is `false`.
+- `session`: a name the runner picks at each start. Once a session announced itself draining, the engine ignores its
+  announcements without draining, which can only be earlier ones that arrived late; a new start ends the drain.
 - `protocol`: the protocol version the runner speaks.
+
+`places` answers `held`, how many runs hold a place on the runner, counting each clean-up of a run's folders still
+under way there as one, so a draining runner learns when none does and it may exit.
 
 The data inside the bodies is a turn's request, its outputs, its end and its stop, and an action's request and
 answer. It uses encoding/json's default shape, keyed by the Go field names of `runner.TurnRequest`, `runner.Output`,
@@ -72,7 +84,9 @@ it. The answer is written after the next take may be served, so an answer that s
 
 ## Key
 
-`schematicx start` makes a random key when it starts (crypto/rand) and gives it to its own runner in memory. Every call
+`schematicx start` makes a random key when it starts (crypto/rand) and gives it to its own runner in memory.
+`schematicx engine start` runs no runner of its own and takes the key from the environment variable
+`SCHEMATICX_RUNNER_KEY`; it refuses to start, with exit 1, while the variable is empty or unset. Every call
 carries the key as `Authorization: Bearer <key>`. The engine compares it in constant time. A missing or wrong key
 answers 401. The engine logs the method, path and remote address of the refused call, never the header or the key.
 
@@ -84,14 +98,17 @@ Every call carries the runner's protocol version in the `Schematicx-Runner-Proto
 `{"error": "...", "needed": <oldest version>}`. The engine refuses the call before it reaches the engine: such a runner
 cannot announce itself or take a job or an action.
 
+`draining` and `places` came within version 1: a runner that sends neither is read as before, never draining, so the
+version stays.
+
 ## Bodies
 
-An announcement, a take and an extension may be up to 64 KiB. A report or an answer may be up to 64 MiB
-(`RunnerAPI.MaxBody`), since it may carry a diff or a design file. Refusals:
+An announcement, a take, an extension and a question of the places held may be up to 64 KiB. A report or an answer
+may be up to 64 MiB (`RunnerAPI.MaxBody`), since it may carry a diff or a design file. Refusals:
 
 - A larger body answers 413.
-- A body that is not one JSON object, has an unknown field or names no holder answers 400. So does an announcement
-  of fewer than 1 place, a take without a session or numbered below 1, a report numbered below 1 and an answer without
+- A body that is not one JSON object, has an unknown field or one of the wrong type (such as a `draining` that is not
+  `true` or `false`) or names no holder answers 400. So does an announcement of fewer than 1 place, a take without a session or numbered below 1, a report numbered below 1 and an answer without
   an `answer` or with `null`.
 - A path whose job id is not a positive number answers 400.
 

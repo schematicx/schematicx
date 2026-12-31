@@ -48,6 +48,8 @@ type startOptions struct {
 	// gitHubGitURL is the address the gateway reaches a configured repo at with git; nil means gitHubGitURL's, with
 	// SCHEMATICX_GITHUB_GIT_ROOT as its root.
 	gitHubGitURL func(repo config.Repo) string
+	// engineOnly starts no runner of the program's own and takes the runner API's key from runnerKeyEnv.
+	engineOnly bool
 	// gatewayListener wraps the handler of the gateway's listener; nil serves the gateway as it is.
 	gatewayListener func(http.Handler) http.Handler
 	// jobLease is how long the local runner holds a job it took or extended; zero means engine.DefaultJobLease.
@@ -59,15 +61,20 @@ const shutdownTimeout = 5 * time.Second
 // lockServer takes the home's exclusive server lock until unlock or the process ends, so a second start on the same
 // home cannot fail the first one's live runs or remove their worktrees.
 func lockServer(home string) (unlock func(), err error) {
-	path := filepath.Join(home, ".server.lock")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the lock file sits in the home the operator names
+	return lockFolder(filepath.Join(home, ".server.lock"), fmt.Sprintf("home %s is already served by another schematicx", home))
+}
+
+// lockFolder takes the exclusive lock of the file at path until unlock or the process ends, failing with busy when
+// another process holds it.
+func lockFolder(path, busy string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the lock file sits in the folder the operator names
 	if err != nil {
-		return nil, fmt.Errorf("open server lock %s: %w", path, err)
+		return nil, fmt.Errorf("open lock %s: %w", path, err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("home %s is already served by another schematicx", home)
+			return nil, errors.New(busy)
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
@@ -114,17 +121,18 @@ func start(opts startOptions, stdout, stderr io.Writer, logger *slog.Logger) int
 
 // workItemsSettings gives GET /api/work-items and GET /api/usage the config's repositories and the definition's
 // factories, and the trigger label of the first labelled station with its factory's label in the current definition,
-// taking factories by key; GitHub reads as ok until a poller's status is set.
+// taking factories by key; GitHub reads as ok, with no repo unreadable, until a poller's status is set.
 func workItemsSettings(cfg config.Config, def *definition.Holder) httpapi.WorkItems {
 	repos := make([]string, 0, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		repos = append(repos, r.GitHub)
 	}
 	return httpapi.WorkItems{
-		Repos:         repos,
-		TriggerLabels: func() (string, string) { return triggerLabels(*def.Current()) },
-		GitHub:        func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
-		Definition:    def,
+		Repos:           repos,
+		TriggerLabels:   func() (string, string) { return triggerLabels(*def.Current()) },
+		GitHub:          func() httpapi.GitHubStatus { return httpapi.GitHubStatus{OK: true} },
+		UnreadableRepos: func() []string { return nil },
+		Definition:      def,
 	}
 }
 
@@ -583,6 +591,11 @@ func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, reads *
 func serveHome(ctx context.Context, opts startOptions, listen func(addr string) (net.Listener, error),
 	stdout, stderr io.Writer, logger *slog.Logger,
 ) int {
+	runnerKey, err := opts.runnerKey()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	home, err := resolveHome(opts.home)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -657,12 +670,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
 	tracker := github.NewIssueTracker(throughGateway)
 	identities := identityClients(throughGateway, gw.Identities())
-	work := localWork(home, cfg, gatewayURL, logger)
-	work.CurrentHiddenEnvs = servers.HiddenEnvs
-	work.Authorization = gw.Copies().RunnerAuthorization()
-	for _, hook := range work.HooksLeftBehind(ctx) {
-		fmt.Fprintf(stderr, "warning: %s does not run before pushes; only a pre-push hook under a core.hooksPath inside "+
-			"the repo does\n", hook)
+	var work *runner.Work
+	if !opts.engineOnly {
+		work = localWork(home, cfg, gatewayURL, logger)
+		work.CurrentHiddenEnvs = servers.HiddenEnvs
+		work.Authorization = gw.Copies().RunnerAuthorization()
+		for _, hook := range work.HooksLeftBehind(ctx) {
+			fmt.Fprintf(stderr, "warning: %s does not run before pushes; only a pre-push hook under a core.hooksPath "+
+				"inside the repo does\n", hook)
+		}
 	}
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Repos: repoNames(cfg), Logger: logger, Now: time.Now,
@@ -684,7 +700,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return paused
 	}
 	poller.Admit = engine.Admit
-	poller.ProblemChanged = func() { events.Changed("") }
+	poller.ReadingChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {
 		servers.Servers()
 		if err := engine.CheckWaits(ctx); err != nil && ctx.Err() == nil {
@@ -692,10 +708,12 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		}
 	}
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
-	runnerKey := rand.Text()
+	workItems.UnreadableRepos = poller.UnreadableRepos
 	gatewayJobsKey := rand.Text()
 	rest := http.NewServeMux()
 	rest.Handle(runner.ProtocolPath, httpapi.NewRunner(engine, runnerKey, logger))
+	// Runners fetch from and hand in to the gateway's copies at the engine's one address, under the gateway's own auth.
+	rest.Handle(gateway.GitPrefix, gw)
 	recovered := make(chan struct{})
 	rest.Handle("/", afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
 		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine)))
@@ -786,18 +804,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopRunning()
 		<-ran
 	}()
-	jobs := &runner.Client{
-		BaseURL: engineURL, Key: runnerKey,
-		HTTP: &http.Client{Transport: direct}, Logger: logger,
-	}
-	local := &runner.Local{Jobs: jobs, Work: work, Places: cfg.MaxWorking, ExtendEvery: opts.jobLease / 3, Logger: logger}
 	tookJobs := make(chan struct{})
-	go func() {
-		defer close(tookJobs)
-		if err := local.Run(runCtx); err != nil {
-			logger.Error("run the engine's jobs", "err", err)
-		}
-	}()
+	if work == nil {
+		close(tookJobs)
+	} else {
+		go func() {
+			defer close(tookJobs)
+			runLocal(runCtx, engineURL, runnerKey, work, cfg.MaxWorking, opts.jobLease/3, logger)
+		}()
+	}
 	defer func() {
 		stopRunning()
 		<-tookJobs
@@ -844,6 +859,32 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	return code
+}
+
+// runnerClient is the runner's client of the engine at baseURL. The runner calls the engine directly, so neither its
+// calls nor the key go through a proxy.
+func runnerClient(baseURL, key string, logger *slog.Logger) *runner.Client {
+	direct := &http.Transport{
+		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
+	}
+	return &runner.Client{BaseURL: baseURL, Key: key, HTTP: &http.Client{Transport: direct}, Logger: logger}
+}
+
+// runLocal runs the program's own runner on work with places until ctx ends, taking the jobs of the engine at engineURL
+// with key and extending each job's lease every extendEvery, or runner.DefaultExtendEvery when it is zero.
+func runLocal(ctx context.Context, engineURL, key string, work *runner.Work, places int, extendEvery time.Duration,
+	logger *slog.Logger,
+) {
+	jobs := runnerClient(engineURL, key, logger)
+	// The agents reach the engine's MCP endpoints through the relay; their clones keep the gateway's listener as origin.
+	local := &runner.Local{
+		Jobs: jobs, Work: work, Places: places, ExtendEvery: extendEvery, Logger: logger,
+		Relay: &runner.Relay{Logger: logger},
+	}
+	if err := local.Run(ctx); err != nil {
+		logger.Error("run the engine's jobs", "err", err)
+	}
 }
 
 // repoNames are the owner/repo names of cfg's repos, in its order.

@@ -1,6 +1,10 @@
 package runner
 
-import "time"
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
 
 // ProtocolVersion is the version of the runner protocol this runner speaks, sent on every call in ProtocolHeader.
 const ProtocolVersion = 1
@@ -24,10 +28,33 @@ type AnnounceBody struct {
 	Holder      string            `json:"holder"`
 	Places      int               `json:"places"`
 	Unavailable map[string]string `json:"unavailable,omitempty"`
+	Draining    StrictBool        `json:"draining,omitempty"`
+	Session     string            `json:"session,omitempty"`
 	Protocol    int               `json:"protocol"`
 }
 
-// HolderBody is the body of POST jobs/{id}/extend.
+// StrictBool is a JSON true or false; unlike bool, which encoding/json leaves as it is for null, it refuses null.
+type StrictBool bool
+
+// UnmarshalJSON reads true or false and refuses anything else, null too.
+func (b *StrictBool) UnmarshalJSON(data []byte) error {
+	var v *bool
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if v == nil {
+		return errors.New("null is neither true nor false")
+	}
+	*b = StrictBool(*v)
+	return nil
+}
+
+// HeldPlaces answers POST places: how many runs hold a place on the holder.
+type HeldPlaces struct {
+	Held int `json:"held"`
+}
+
+// HolderBody is the body of POST jobs/{id}/extend and places.
 type HolderBody struct {
 	Holder string `json:"holder"`
 }

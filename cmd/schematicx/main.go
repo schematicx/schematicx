@@ -25,6 +25,16 @@ commands:
   start [--home <dir>]
                      serve the client and the API on the config's listen address, printing only that address,
                      until interrupted
+  engine start [--home <dir>]
+                     serve as start does but run no runner of its own, answering the runner API only with the key
+                     in SCHEMATICX_RUNNER_KEY, which must be set
+  runner start [--dir <folder>] --engine <url> [--name <holder>] [--max-agents <n>]
+                     take the jobs of the engine at --engine with the key in SCHEMATICX_RUNNER_KEY, running up to
+                     --max-agents agents (default 1) as --name (default the host name) in --dir (default
+                     $SCHEMATICX_RUNNER_HOME, then ~/.schematicx-runner); interrupted, it lets the running agents
+                     finish and starts no new run, and interrupted again, stops them
+  runner stop [--dir <folder>]
+                     stop the runner on --dir as one interrupt does, waiting until it exits
   mcp add <name> [--home <dir>] --url <url> [--token-env <VAR>]
   mcp add <name> [--home <dir>] [--env <VAR>]... -- <program> [args...]
                      connect to an MCP server and list its tools, then add it to config.yaml's mcp_servers,
@@ -98,6 +108,44 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, logger *slog.
 			return 2
 		}
 		return start(opts, stdout, stderr, logger)
+	case "engine":
+		if len(args) < 2 || args[1] != "start" {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		opts := startOptions{engineOnly: true}
+		flags := flag.NewFlagSet("engine start", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		flags.Usage = func() { fmt.Fprint(stderr, usage) }
+		flags.StringVar(&opts.home, "home", "", "the home folder (default $SCHEMATICX_HOME, then ~/.schematicx)")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() > 0 {
+			if err == nil {
+				fmt.Fprint(stderr, usage)
+			}
+			return 2
+		}
+		return start(opts, stdout, stderr, logger)
+	case "runner":
+		if len(args) < 2 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		switch args[1] {
+		case "start":
+			opts, ok := parseRunnerStart(args[2:], stderr)
+			if !ok {
+				return 2
+			}
+			return runnerStart(opts, stderr, logger)
+		case "stop":
+			dir, ok := parseRunnerStop(args[2:], stderr)
+			if !ok {
+				return 2
+			}
+			return runnerStop(dir, stdout, stderr)
+		}
+		fmt.Fprint(stderr, usage)
+		return 2
 	case "mcp":
 		if len(args) < 2 {
 			fmt.Fprint(stderr, usage)

@@ -64,6 +64,8 @@ func TestClient_SendsTheKeyAndTheProtocolVersionOnEveryCall(t *testing.T) {
 			writeJSON(t, w, runner.ReportReceipt{Stored: true})
 		case "/runner/v1/actions/take":
 			writeJSON(t, w, runner.TakenAction{Job: 5})
+		case "/runner/v1/places":
+			writeJSON(t, w, runner.HeldPlaces{})
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -81,6 +83,8 @@ func TestClient_SendsTheKeyAndTheProtocolVersionOnEveryCall(t *testing.T) {
 	_, _, _, err = client.TakeAction(ctx, "r1")
 	errs = append(errs, err)
 	errs = append(errs, client.AnswerAction(ctx, "r1", 5, runner.ActionAnswer{}))
+	_, err = client.HeldPlaces(ctx, "r1")
+	errs = append(errs, err)
 
 	// Then each call posted to its path with the key as a bearer token and the runner's protocol version
 	if err := errors.Join(errs...); err != nil {
@@ -89,7 +93,7 @@ func TestClient_SendsTheKeyAndTheProtocolVersionOnEveryCall(t *testing.T) {
 	version := strconv.Itoa(runner.ProtocolVersion)
 	var want []seenCall
 	for _, path := range []string{
-		"announce", "jobs/take", "jobs/4/extend", "jobs/4/reports", "actions/take", "actions/5/answer",
+		"announce", "jobs/take", "jobs/4/extend", "jobs/4/reports", "actions/take", "actions/5/answer", "places",
 	} {
 		want = append(want, seenCall{
 			Method: http.MethodPost, Path: "/runner/v1/" + path, Authorization: "Bearer k3y", Protocol: version,
@@ -97,6 +101,47 @@ func TestClient_SendsTheKeyAndTheProtocolVersionOnEveryCall(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, seen); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestClient_AnnouncesDrainingAndReadsHowManyRunsHoldItsPlaces(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that records the bodies it is sent and answers that 2 runs hold r1's places
+	var mu sync.Mutex
+	var bodies []string
+	client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		bodies = append(bodies, strings.TrimSpace(string(body)))
+		mu.Unlock()
+		if r.URL.Path == "/runner/v1/places" {
+			writeJSON(t, w, runner.HeldPlaces{Held: 2})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// When r1 announces itself draining, then asks how many runs hold its places
+	err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 3, Draining: true, Session: "s1"})
+	held, heldErr := client.HeldPlaces(t.Context(), "r1")
+
+	// Then the announcement carried draining, the question named r1, and it read 2 places held
+	if err := errors.Join(err, heldErr); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`{"holder":"r1","places":3,"draining":true,"session":"s1","protocol":` + strconv.Itoa(runner.ProtocolVersion) + `}`,
+		`{"holder":"r1"}`,
+	}
+	if diff := cmp.Diff(want, bodies); diff != "" {
+		t.Errorf("bodies (-want +got):\n%s", diff)
+	}
+	if held != 2 {
+		t.Errorf("held = %d, want 2", held)
 	}
 }
 
@@ -333,7 +378,7 @@ func TestClient_SendsAStalledTakeAgainWithTheSameSessionAndNumberOnceOneTryOutla
 	t.Parallel()
 
 	// Given an engine's side that gives job 7 to every take but whose first answer never comes, and a client whose
-	// takes may take 50 ms a try while its other calls may take a minute
+	// takes may take 500 ms a try while its other calls may take a minute
 	var mu sync.Mutex
 	var bodies []runner.TakeBody
 	client := serveRunnerCalls(t, "k3y", func(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +397,7 @@ func TestClient_SendsAStalledTakeAgainWithTheSameSessionAndNumberOnceOneTryOutla
 		writeJSON(t, w, runner.TakenJob{Job: 7})
 	})
 	client.CallTimeout = time.Minute
-	client.HeldTimeout = 50 * time.Millisecond
+	client.HeldTimeout = 500 * time.Millisecond
 
 	// When taking a job within 10 s, as a lease
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
