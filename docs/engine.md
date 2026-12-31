@@ -409,10 +409,12 @@ of its own: once a measure action's turn in its work item's queue has come, the 
 the one repo (`PUT /gateway/v1/reads`, `Copies.GrantRead`) for the time limits of the action's two tries, plus the up
 to 15 seconds the grant's answer may take to arrive. The engine's own work between the tries, such as ending the first
 one's job, is not counted in. The time is counted on the gateway's clock, and one that is not positive is refused.
-The engine sends the key in the `MeasureRequest`, never stored or logged, and ends it (`DELETE /gateway/v1/reads/{id}`) once the action
-ends, also when it fails. The key fetches that repo alone and pushes nothing; the gateway holds it in memory only, so after a restart it
-is refused. When the grant fails or takes over 15 seconds, the engine logs it and the runner fetches with its own key,
-or fails to fetch and measures what the clone has. The runner's other fetch that no run makes, finding a work item's
+The engine sends the key in the `MeasureRequest`, never stored or logged. Once the action ends, also when it fails, the
+engine asks the gateway once to end the key (`DELETE /gateway/v1/reads/{id}`), for up to 15 seconds, and logs it when
+that fails. A key whose end did not reach the gateway works until its time has passed or the gateway starts again, as
+the gateway holds it in memory only. The key fetches that repo alone and pushes nothing. When the grant fails or takes
+over 15 seconds, the engine logs it and the runner fetches with its own key, or fails to fetch and measures what the
+clone has. The runner's other fetch that no run makes, finding a work item's
 branch, and its measuring fetch when no read key comes, send the runner's key (`Copies.RunnerAuthorization`), which
 fetches but never pushes; only `schematicx start` hands its runner that key. The agent's program gets its run's git key
 in its git's environment, as a header for its worktree's origin alone, so a `git fetch` in its worktree works while the
