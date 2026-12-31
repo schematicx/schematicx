@@ -159,7 +159,8 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 
 // LinkSubTask adds the issue with key (owner/repo#20) as a sub-issue of the issue with parentKey (owner/repo#12), and
 // marks it blocked by each of blockedBy, which must be sub-issues of that issue, it is not marked blocked by yet. A
-// blocker that cannot be read or marked answers a *ticket.BlockerError naming the first one.
+// blocker that cannot be read or marked answers a *ticket.BlockerError naming the first one. A closed issue is not added
+// and answers an error wrapping ticket.ErrTicketClosed.
 func (tr IssueTracker) LinkSubTask(ctx context.Context, parentKey, key string, blockedBy []string) error {
 	repo, parent, err := splitKey(parentKey)
 	if err != nil {
@@ -176,6 +177,9 @@ func (tr IssueTracker) LinkSubTask(ctx context.Context, parentKey, key string, b
 	child, err := tr.Client.Issue(ctx, childRepo, number)
 	if err != nil {
 		return err
+	}
+	if child.State == "closed" {
+		return fmt.Errorf("link %s as a sub-issue of %s: %w", key, parentKey, ticket.ErrTicketClosed)
 	}
 	if err := tr.Client.AddSubIssue(ctx, repo, parent, child.ID); err != nil {
 		return err

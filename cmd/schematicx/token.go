@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 )
 
 // tokenReset replaces the home's access token: it stores the hash of a new token, ends every session so each browser
@@ -26,7 +25,7 @@ func tokenReset(flagHome string, stdout, stderr io.Writer, logger *slog.Logger) 
 		fmt.Fprintf(stderr, "home %s is not set up; run `schematicx init` first\n", home)
 		return 1
 	}
-	token, err := replaceToken(context.Background(), filepath.Join(home, "schematicx.db"), logger)
+	token, err := replaceToken(context.Background(), home, logger)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

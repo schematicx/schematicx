@@ -136,3 +136,25 @@ func TestIssueTrackerLinkSubTask_LeavesABlockerTheIssueIsAlreadyMarkedBlockedByA
 		t.Errorf("writes (-want +got):\n%s", diff)
 	}
 }
+
+func TestIssueTrackerLinkSubTask_RefusesAClosedIssueWithoutLinkingIt(t *testing.T) {
+	// Given acme/widgets#7, and issue #150 that a person closed
+	tracker, fake := newIssueTracker(t)
+	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
+	fake.put("acme/widgets#150", map[string]any{"id": 1150, "number": 150, "state": "closed"}, nil)
+
+	// When linking #150 as a sub-task of #7
+	err := tracker.LinkSubTask(t.Context(), "acme/widgets#7", "acme/widgets#150", nil)
+
+	// Then the error is ErrTicketClosed and #7 has no sub-issue
+	if !errors.Is(err, ticket.ErrTicketClosed) {
+		t.Errorf("err = %v, want ErrTicketClosed", err)
+	}
+	subs, err := tracker.SubTasks(t.Context(), "acme/widgets#7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(subs) != 0 {
+		t.Errorf("SubTasks = %v, want none", subs)
+	}
+}

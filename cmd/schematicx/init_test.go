@@ -20,6 +20,7 @@ import (
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/sqlite"
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 )
 
 func TestInit_CreatesTheHomeWithConfigDefinitionAndDatabase(t *testing.T) {
@@ -862,5 +863,63 @@ func TestInit_SetsUpTheHomeOnceTheLockIsReleased(t *testing.T) {
 	}
 	if !strings.Contains(second, "already set up") {
 		t.Errorf("second stdout %q does not say already set up", second)
+	}
+}
+
+func TestInit_ForceRefusesToMigrateWhileAServerHoldsTheHome(t *testing.T) {
+	// Given a set-up home whose database lacks the latest migration, and another process holding its server lock
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes", "--force"}
+	mustInit(t, args...)
+	database := filepath.Join(home, "schematicx.db")
+	sqlitetest.WriteOneMigrationBehind(t, database)
+	before := sqlitetest.LatestMigration(t, database)
+	holdServerLock(t, home)
+
+	// When running init --force on it
+	code, stdout, stderr := runCommand(append([]string{"init"}, args...)...)
+
+	// Then it exits 1 saying a running schematicx holds the home, prints no token, and leaves the database as it was
+	if code != 1 || !strings.Contains(stderr, "a running schematicx holds home "+home) {
+		t.Errorf("init = %d, stderr %q; want 1 saying a running schematicx holds home %s", code, stderr, home)
+	}
+	if tokenLine.MatchString(stdout) {
+		t.Errorf("stdout %q holds a token", stdout)
+	}
+	if got := sqlitetest.LatestMigration(t, database); got != before {
+		t.Errorf("latest migration = %d, want unchanged %d", got, before)
+	}
+}
+
+func TestInit_ForceReplacesTheTokenOnAFullyMigratedDatabaseWhileAServerHoldsTheHome(t *testing.T) {
+	// Given a set-up home whose database is fully migrated, and another process holding its server lock
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes", "--force"}
+	mustInit(t, args...)
+	holdServerLock(t, home)
+
+	// When running init --force on it
+	token := tokenLine.FindString(mustInit(t, args...))
+
+	// Then the stored hash is the new token's
+	if token == "" || storedTokenHash(t, home) != access.Hash(token) {
+		t.Errorf("stored hash is not the hash of the printed token %q", token)
+	}
+}
+
+func TestInit_ForceMigratesADatabaseThatIsBehindWhenNoServerHoldsTheHome(t *testing.T) {
+	// Given a set-up home whose database lacks the latest migration, and no server
+	home := t.TempDir()
+	args := []string{"--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes", "--force"}
+	mustInit(t, args...)
+	database := filepath.Join(home, "schematicx.db")
+	sqlitetest.WriteOneMigrationBehind(t, database)
+
+	// When running init --force on it
+	mustInit(t, args...)
+
+	// Then the database has every migration
+	if diff := cmp.Diff(migrationFileNumbers(t), appliedMigrations(t, database)); diff != "" {
+		t.Errorf("applied migrations (-want +got):\n%s", diff)
 	}
 }

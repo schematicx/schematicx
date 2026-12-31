@@ -35,6 +35,8 @@ type runGrants struct {
 	restored map[int64]*runReach
 	// restoredUntil is the Until of each restored run's grant.
 	restoredUntil map[int64]time.Time
+	// owed are the runs whose end could not be written to their file, with their grant's Until, so a later end writes it.
+	owed map[int64]time.Time
 	// changed is closed and replaced each time a restored run is renewed or ended.
 	changed chan struct{}
 	// waiting counts the requests waiting on a restored run.
@@ -87,7 +89,7 @@ func newRunGrants(now func() time.Time, dir string) (*runGrants, error) {
 	g := &runGrants{
 		now: now, dir: dir, byRun: map[int64]factory.RunGrant{}, reached: map[int64]*runReach{},
 		ended: map[int64]bool{}, restored: map[int64]*runReach{}, restoredUntil: map[int64]time.Time{},
-		changed: make(chan struct{}),
+		owed: map[int64]time.Time{}, changed: make(chan struct{}),
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("read the runs' grants: %w", err)
@@ -234,6 +236,7 @@ func (g *runGrants) publishWith(grant factory.RunGrant, reach *runReach) error {
 	g.byRun[grant.RunID] = grant
 	g.reached[grant.RunID] = reach
 	delete(g.ended, grant.RunID)
+	delete(g.owed, grant.RunID)
 	g.settle(grant.RunID)
 	return nil
 }
@@ -301,7 +304,8 @@ func (g *runGrants) endAll() error {
 	var errs []error
 	ids := slices.Collect(maps.Keys(g.byRun))
 	ids = append(ids, slices.Collect(maps.Keys(g.restored))...)
-	for _, id := range slices.Sorted(slices.Values(ids)) {
+	ids = append(ids, slices.Collect(maps.Keys(g.owed))...)
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
 		errs = append(errs, g.endLocked(id))
 	}
 	return errors.Join(errs...)
@@ -313,6 +317,9 @@ func (g *runGrants) endLocked(runID int64) error {
 	if restored, ok := g.restoredUntil[runID]; ok {
 		until = restored
 	}
+	if owed, ok := g.owed[runID]; ok && until.IsZero() {
+		until = owed
+	}
 	delete(g.byRun, runID)
 	delete(g.reached, runID)
 	g.ended[runID] = true
@@ -322,8 +329,10 @@ func (g *runGrants) endLocked(runID int64) error {
 		err = os.WriteFile(g.path(runID), nil, 0o600)
 	}
 	if err != nil {
+		g.owed[runID] = until
 		return fmt.Errorf("keep the end of run %d: %w", runID, err)
 	}
+	delete(g.owed, runID)
 	if !until.IsZero() {
 		// Best effort: an empty marker, or one cut off in its write, is kept for good, which refuses no less.
 		_ = g.writeEndedUntil(runID, until)

@@ -4,13 +4,18 @@ package sqlitetest
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/sqlite"
+	"github.com/schematicx/schematicx/internal/sqlite/migrations"
 )
 
 var template = sync.OnceValues(migratedFile)
@@ -39,6 +44,63 @@ func Open(t testing.TB) *sqlite.Store {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+// WriteOneMigrationBehind creates at path a database migrated by every embedded migration but the last, as an older
+// version left it, replacing any database there.
+func WriteOneMigrationBehind(t testing.TB, path string) {
+	t.Helper()
+	names, err := fs.Glob(migrations.Files, "*.sql")
+	if err != nil || len(names) < 2 {
+		t.Fatalf("list migrations: %v (found %d)", err, len(names))
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("remove old database: %v", err)
+		}
+	}
+	db := openRaw(t, path)
+	defer func() { _ = db.Close() }()
+	// fs.Glob sorts the names, and the numbers are zero-padded, so this is migration order.
+	for _, name := range names[:len(names)-1] {
+		data, err := fs.ReadFile(migrations.Files, name)
+		if err != nil {
+			t.Fatalf("read migration %s: %v", name, err)
+		}
+		if _, err := db.ExecContext(t.Context(), string(data)); err != nil {
+			t.Fatalf("apply migration %s: %v", name, err)
+		}
+		var version int64
+		if _, err := fmt.Sscanf(name, "%d_", &version); err != nil {
+			t.Fatalf("migration number of %s: %v", name, err)
+		}
+		record := sqlite.RecordMigrationParams{Version: version, AppliedAt: time.Now().UTC().Format(time.RFC3339)}
+		if err := sqlite.New(db).RecordMigration(t.Context(), record); err != nil {
+			t.Fatalf("record migration %s: %v", name, err)
+		}
+	}
+}
+
+// LatestMigration returns the highest migration recorded in the database at path.
+func LatestMigration(t testing.TB, path string) int64 {
+	t.Helper()
+	db := openRaw(t, path)
+	defer func() { _ = db.Close() }()
+	latest, err := sqlite.New(db).LatestMigration(t.Context())
+	if err != nil {
+		t.Fatalf("latest migration of %s: %v", path, err)
+	}
+	return latest
+}
+
+func openRaw(t testing.TB, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open database %s: %v", path, err)
+	}
+	db.SetMaxOpenConns(1)
+	return db
 }
 
 func migratedFile() (data []byte, err error) {

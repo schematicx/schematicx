@@ -174,7 +174,7 @@ func initHome(opts initOptions, stdin io.Reader, stdout, stderr io.Writer, logge
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	token, err := replaceToken(ctx, paths.database, logger)
+	token, err := replaceToken(ctx, home, logger)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -327,8 +327,9 @@ func writeConfig(paths homePaths, repo config.Repo, definitionDir string) error 
 
 // replaceToken migrates the database, stores the hash of a new access token and ends every session, returning the
 // token so the caller can print it; the token must never reach the logger or an error.
-func replaceToken(ctx context.Context, database string, logger *slog.Logger) (string, error) {
-	s, err := sqlite.Open(ctx, database)
+func replaceToken(ctx context.Context, home string, logger *slog.Logger) (string, error) {
+	database := filepath.Join(home, "schematicx.db")
+	s, err := openWithoutServer(ctx, home)
 	if err != nil {
 		return "", err
 	}
