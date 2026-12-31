@@ -12,17 +12,20 @@ import (
 
 const hasWorkItem = `-- name: HasWorkItem :one
 SELECT EXISTS (
-    SELECT 1 FROM work_items w JOIN tickets t ON t.id = w.ticket_id WHERE t.tracker = ? AND t.key = ?
+    SELECT 1 FROM work_items w JOIN tickets t ON t.id = w.ticket_id
+    WHERE t.tracker = ?1
+        AND (t.key = ?2 OR (t.tracker_id <> '' AND t.tracker_id = ?3))
 )
 `
 
 type HasWorkItemParams struct {
-	Tracker string
-	Key     string
+	Tracker   string
+	Key       string
+	TrackerID string
 }
 
 func (q *Queries) HasWorkItem(ctx context.Context, arg HasWorkItemParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, hasWorkItem, arg.Tracker, arg.Key)
+	row := q.db.QueryRowContext(ctx, hasWorkItem, arg.Tracker, arg.Key, arg.TrackerID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

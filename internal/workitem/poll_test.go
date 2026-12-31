@@ -944,11 +944,11 @@ type failingStore struct {
 
 var errDiskFull = errors.New("disk full")
 
-func (s failingStore) HasWorkItem(ctx context.Context, tracker, key string) (bool, error) {
+func (s failingStore) HasWorkItem(ctx context.Context, tracker, key, trackerID string) (bool, error) {
 	if s.failHas {
 		return false, errDiskFull
 	}
-	return s.Store.HasWorkItem(ctx, tracker, key)
+	return s.Store.HasWorkItem(ctx, tracker, key, trackerID)
 }
 
 func (s failingStore) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error) {
