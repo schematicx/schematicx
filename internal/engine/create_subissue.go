@@ -65,20 +65,24 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if unlinked != 0 {
 		return s.linkSubissue(ctx, tracker, unlinked, in.Title, blockers)
 	}
-	attempt, err := s.engine.Store.SubissueAttempt(ctx, s.run.ID, in.Title)
+	attempt, mayExist, err := s.engine.Store.SubissueAttempt(ctx, s.run.ID, in.Title)
 	if err != nil {
 		return ToolResult{}, err
 	}
-	mayExist := attempt != ""
 	if !mayExist {
-		attempt = rand.Text()
+		newest, err := tracker.Newest(ctx, s.run.TicketKey)
+		if err != nil {
+			return refused("create_subissue could not reach GitHub, so nothing was created: " + oneLine(err)), nil
+		}
+		attempt = factory.SubissueAttempt{Title: in.Title, ID: rand.Text(), After: newest}
 		// Stored before creating, so that an issue GitHub created but whose answer was lost is found on the next call.
-		if err := s.engine.Store.SaveSubissueAttempt(ctx, s.run.ID, in.Title, attempt); err != nil {
+		if err := s.engine.Store.SaveSubissueAttempt(ctx, s.run.ID, attempt); err != nil {
 			return ToolResult{}, err
 		}
 	}
 	created, err := tracker.CreateSubTask(ctx, s.run.TicketKey, ticket.NewSubTask{
-		Title: in.Title, Text: subissueBody(in), BlockedBy: blockers, Attempt: attempt, MayExist: mayExist,
+		Title: in.Title, Text: subissueBody(in), BlockedBy: blockers,
+		Attempt: attempt.ID, After: attempt.After, MayExist: mayExist,
 	})
 	if err != nil && created.Key == "" && !mayExist && !errors.Is(err, ticket.ErrMayExist) {
 		if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {

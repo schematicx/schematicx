@@ -12,26 +12,27 @@ func TestSubissueAttempt_AnswersALaterRunOfTheSameWorkItemUntilItIsDeleted(t *te
 	// Given a run of G-1 that stored an attempt for the task "Add"
 	s := openRunStore(t)
 	first, later := startRun(t, s, 1), startRun(t, s, 1)
-	if err := s.SaveSubissueAttempt(t.Context(), first, "Add", "a1"); err != nil {
+	want := factory.SubissueAttempt{Title: "Add", ID: "a1", After: "acme/widgets#7"}
+	if err := s.SaveSubissueAttempt(t.Context(), first, want); err != nil {
 		t.Fatal(err)
 	}
 
 	// When a later run of G-1 reads it, deletes it and reads it again
-	before, err := s.SubissueAttempt(t.Context(), later, "Add")
+	before, found, err := s.SubissueAttempt(t.Context(), later, "Add")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteSubissueAttempt(t.Context(), later, "Add"); err != nil {
 		t.Fatal(err)
 	}
-	after, err := s.SubissueAttempt(t.Context(), later, "Add")
+	_, foundAfter, err := s.SubissueAttempt(t.Context(), later, "Add")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Then it answers the attempt before the delete and none after it
-	if before != "a1" || after != "" {
-		t.Errorf("attempts = %q then %q, want a1 then none", before, after)
+	if diff := cmp.Diff(want, before); !found || foundAfter || diff != "" {
+		t.Errorf("found = %t, after the delete %t, attempt (-want +got):\n%s", found, foundAfter, diff)
 	}
 }
 

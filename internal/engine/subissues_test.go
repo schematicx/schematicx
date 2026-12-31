@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,9 +66,15 @@ type subIssuesGitHub struct {
 	// filed again.
 	closeRefused bool
 	// losesCreate breaks the answer to an issue's creation off after its status, and hidden is how many
-	// lists of the repo's issues leave out the created ones.
+	// lists of the repo's issues after a creation leave out the created ones.
 	losesCreate bool
 	hidden      int
+	// newerPulls is how many pull requests, newer than the created issues, the lists show once one is created.
+	newerPulls int
+	// dropsCreate breaks the answer to the next creation off after its status, and creates nothing.
+	dropsCreate bool
+	// failsOlder has the lists of issues name a page after #7's, which is answered with a 502.
+	failsOlder bool
 	// closesCreated creates each issue closed, as when a person closed it right after.
 	closesCreated bool
 	// refusesNextCreate refuses to create an issue once one is created.
@@ -90,6 +97,39 @@ func newSubIssuesGitHub(existing ...string) *subIssuesGitHub {
 	return g
 }
 
+// listIssues answers a page of 100 of the newer pull requests, the created issues and #7, newest first.
+func (g *subIssuesGitHub) listIssues(w http.ResponseWriter, r *http.Request) {
+	entries := []map[string]any{}
+	if len(g.created) > 0 {
+		for i := range g.newerPulls {
+			number := 1000 + g.newerPulls - i
+			entries = append(entries, map[string]any{
+				"number": number, "id": 9000 + number, "state": "open", "pull_request": map[string]any{"url": "x"},
+			})
+		}
+		if g.hidden--; g.hidden < 0 {
+			for _, id := range slices.Backward(slices.Sorted(maps.Keys(g.created))) {
+				entries = append(entries, g.created[id])
+			}
+		}
+	}
+	entries = append(entries, map[string]any{"number": 7, "id": 1007, "state": "open"})
+	if state := r.URL.Query().Get("state"); state != "all" {
+		entries = slices.DeleteFunc(entries, func(entry map[string]any) bool { return entry["state"] != state })
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	first := min(100*max(page-1, 0), len(entries))
+	last := min(first+100, len(entries))
+	if g.failsOlder && first == len(entries) {
+		http.Error(w, `{"message":"bad gateway"}`, http.StatusBadGateway)
+		return
+	}
+	if last < len(entries) || g.failsOlder {
+		w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?page=%d>; rel="next"`, r.Host, r.URL.Path, max(page, 1)+1))
+	}
+	_ = json.NewEncoder(w).Encode(entries[first:last])
+}
+
 func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	g.mu.Lock()
@@ -106,16 +146,12 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 		_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"factory-bot"}}}`))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues":
-		issues := []map[string]any{}
-		if g.hidden--; g.hidden < 0 {
-			state := r.URL.Query().Get("state")
-			for _, issue := range g.created {
-				if state == "all" || issue["state"] == state {
-					issues = append(issues, issue)
-				}
-			}
-		}
-		_ = json.NewEncoder(w).Encode(issues)
+		g.listIssues(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues" && g.dropsCreate:
+		g.dropsCreate = false
+		w.WriteHeader(http.StatusCreated)
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues" && g.refusesNextCreate && len(g.created) > 0:
 		http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues":

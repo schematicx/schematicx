@@ -662,15 +662,20 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 	s.answer(w, r, "list issues", issues, err)
 }
 
-func (s *Server) newestIssues(w http.ResponseWriter, r *http.Request) {
-	issues, err := s.githubOf(r).NewestIssues(r.Context(), repoOf(r))
-	s.learnCreated(r, issues)
-	s.answer(w, r, "list newest issues", issues, err)
+func (s *Server) newestEntries(w http.ResponseWriter, r *http.Request) {
+	number, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if err != nil || number < 1 {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the page is not a number from 1"})
+		return
+	}
+	page, err := s.githubOf(r).NewestEntries(r.Context(), repoOf(r), number)
+	s.learnCreated(r, page.Entries)
+	s.answer(w, r, "list newest entries", page, err)
 }
 
-// learnCreated adds to the reach of the run that sent r those of issues that were created as sub-tasks of its ticket by
+// learnCreated adds to the reach of the run that sent r those issues among entries that were created as sub-tasks of its ticket by
 // the main token's login, so a run can link one whose creation's answer was lost.
-func (s *Server) learnCreated(r *http.Request, issues []github.Issue) {
+func (s *Server) learnCreated(r *http.Request, entries []github.Issue) {
 	c, ok := callerOfContext(r)
 	if !ok || c.who != byRun || s.copies == nil {
 		return
@@ -680,8 +685,8 @@ func (s *Server) learnCreated(r *http.Request, issues []github.Issue) {
 		return
 	}
 	parent := github.TicketKey(grant.Repo, grant.Issue)
-	issues = slices.DeleteFunc(slices.Clone(issues), func(issue github.Issue) bool {
-		return !github.MarkedSubTaskOf(issue.Body, parent)
+	issues := slices.DeleteFunc(slices.Clone(entries), func(issue github.Issue) bool {
+		return issue.PullRequest || !github.MarkedSubTaskOf(issue.Body, parent)
 	})
 	if len(issues) == 0 {
 		return

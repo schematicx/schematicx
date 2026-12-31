@@ -190,15 +190,15 @@ func (c lostCreate) CreateIssue(ctx context.Context, repo, title, body string) (
 	return github.CreatedIssue{}, lostAnswerError{}
 }
 
-func (c lostCreate) NewestIssues(ctx context.Context, repo string) ([]github.Issue, error) {
+func (c lostCreate) NewestEntries(ctx context.Context, repo string, page int) (github.EntryPage, error) {
 	if c.listErr != nil {
-		return nil, c.listErr
+		return github.EntryPage{}, c.listErr
 	}
-	issues, err := c.IssueClient.NewestIssues(ctx, repo)
-	for i := range issues {
-		issues[i].Body = strings.TrimRight(issues[i].Body, "\n")
+	entries, err := c.IssueClient.NewestEntries(ctx, repo, page)
+	for i := range entries.Entries {
+		entries.Entries[i].Body = strings.TrimRight(entries.Entries[i].Body, "\n")
 	}
-	return issues, err
+	return entries, err
 }
 
 // issueCount is how many issues acme/widgets has.
@@ -341,7 +341,7 @@ func TestIssueTrackerCreateSubTask_FindsTheLostIssueInARepoWithManyPagesOfClosed
 	// Given a lost issue #101 among the newest entries of a GitHub that fails on any page of older pull requests
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /repos/acme/widgets/issues", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("page") {
+		if r.URL.Query().Get("page") != "1" {
 			http.Error(w, `{"message":"read past the newest entries"}`, http.StatusBadGateway)
 			return
 		}
@@ -371,6 +371,76 @@ func TestIssueTrackerCreateSubTask_FindsTheLostIssueInARepoWithManyPagesOfClosed
 	// Then #101 is answered as the sub-task
 	if err != nil || got.Key != "acme/widgets#101" {
 		t.Errorf("CreateSubTask = %q, %v; want acme/widgets#101", got.Key, err)
+	}
+}
+
+// pagedEntries is an IssueClient whose repo has a page of pull requests per element of pages, numbered as it says, and
+// more after them that fail to be read. It creates issue #900.
+type pagedEntries struct {
+	github.IssueClient
+	pages   [][]int
+	created int
+}
+
+func (c *pagedEntries) NewestEntries(_ context.Context, _ string, page int) (github.EntryPage, error) {
+	if page > len(c.pages) {
+		return github.EntryPage{}, errors.New("bad gateway")
+	}
+	entries := github.EntryPage{More: true}
+	for _, number := range c.pages[page-1] {
+		entries.Entries = append(entries.Entries, github.Issue{Number: number, PullRequest: true})
+	}
+	return entries, nil
+}
+
+func (c *pagedEntries) CreateIssue(context.Context, string, string, string) (github.CreatedIssue, error) {
+	c.created++
+	return github.CreatedIssue{Number: 900, ID: 1900}, nil
+}
+
+func (c *pagedEntries) AddSubIssue(context.Context, string, int, int64) error { return nil }
+
+func TestIssueTrackerCreateSubTask_CreatesTheIssueOnceEveryEntrySinceTheAttemptWasLookedThrough(t *testing.T) {
+	// Given an attempt made after #100 that never reached GitHub, and #100 on the second page of the newest entries
+	client := &pagedEntries{pages: [][]int{{202, 201}, {101, 100}}}
+	tracker := github.IssueTracker{Client: client, LookDelay: time.Minute, Login: factoryLogin}
+
+	// When creating the sub-task again
+	got, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", ticket.NewSubTask{
+		Title: "Add", Text: "Add it.", Attempt: "a1", After: "acme/widgets#100", MayExist: true,
+	})
+	// Then it is created, without reading the pages before the attempt
+	if err != nil || got.Key != "acme/widgets#900" {
+		t.Errorf("CreateSubTask = %q, %v; want acme/widgets#900", got.Key, err)
+	}
+}
+
+func TestIssueTrackerCreateSubTask_CreatesNothingWhenAnEntrySinceTheAttemptCannotBeRead(t *testing.T) {
+	// Given an attempt made after #100, and a GitHub that fails before the pages reach #100
+	client := &pagedEntries{pages: [][]int{{202, 201}, {102, 101}}}
+	tracker := github.IssueTracker{Client: client, LookDelay: time.Minute, Login: factoryLogin}
+
+	// When creating the sub-task again
+	_, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", ticket.NewSubTask{
+		Title: "Add", Text: "Add it.", Attempt: "a1", After: "acme/widgets#100", MayExist: true,
+	})
+
+	// Then the error says that it may exist, and no issue was created
+	if !errors.Is(err, ticket.ErrMayExist) || client.created != 0 {
+		t.Errorf("err = %v with %d issues created, want ErrMayExist and none", err, client.created)
+	}
+}
+
+func TestIssueTrackerNewest_AnswersTheHighestNumberAmongIssuesAndPullRequests(t *testing.T) {
+	// Given a repo that lists pull request #202 after #201
+	tracker := github.IssueTracker{Client: &pagedEntries{pages: [][]int{{201, 202, 90}}}}
+
+	// When asking for the newest
+	got, err := tracker.Newest(t.Context(), "acme/widgets#7")
+
+	// Then it is #202
+	if err != nil || got != "acme/widgets#202" {
+		t.Errorf("Newest = %q, %v; want acme/widgets#202", got, err)
 	}
 }
 

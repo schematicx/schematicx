@@ -1,9 +1,9 @@
 -- name: SaveSubissueAttempt :exec
-INSERT INTO subissue_attempts (work_item_id, title, attempt)
-SELECT runs.work_item_id, sqlc.arg(title), sqlc.arg(attempt) FROM runs WHERE runs.id = sqlc.arg(run_id);
+INSERT INTO subissue_attempts (work_item_id, title, attempt, after_key)
+SELECT runs.work_item_id, sqlc.arg(title), sqlc.arg(attempt), sqlc.arg(after_key) FROM runs WHERE runs.id = sqlc.arg(run_id);
 
 -- name: SubissueAttempt :one
-SELECT attempt FROM subissue_attempts
+SELECT attempt, after_key FROM subissue_attempts
 WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND title = sqlc.arg(title);
 
 -- name: DeleteSubissueAttempt :exec

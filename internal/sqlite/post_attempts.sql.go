@@ -79,23 +79,29 @@ func (q *Queries) SaveCommentAttempt(ctx context.Context, arg SaveCommentAttempt
 }
 
 const saveSubissueAttempt = `-- name: SaveSubissueAttempt :exec
-INSERT INTO subissue_attempts (work_item_id, title, attempt)
-SELECT runs.work_item_id, ?1, ?2 FROM runs WHERE runs.id = ?3
+INSERT INTO subissue_attempts (work_item_id, title, attempt, after_key)
+SELECT runs.work_item_id, ?1, ?2, ?3 FROM runs WHERE runs.id = ?4
 `
 
 type SaveSubissueAttemptParams struct {
-	Title   string
-	Attempt string
-	RunID   int64
+	Title    string
+	Attempt  string
+	AfterKey string
+	RunID    int64
 }
 
 func (q *Queries) SaveSubissueAttempt(ctx context.Context, arg SaveSubissueAttemptParams) error {
-	_, err := q.db.ExecContext(ctx, saveSubissueAttempt, arg.Title, arg.Attempt, arg.RunID)
+	_, err := q.db.ExecContext(ctx, saveSubissueAttempt,
+		arg.Title,
+		arg.Attempt,
+		arg.AfterKey,
+		arg.RunID,
+	)
 	return err
 }
 
 const subissueAttempt = `-- name: SubissueAttempt :one
-SELECT attempt FROM subissue_attempts
+SELECT attempt, after_key FROM subissue_attempts
 WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = ?1) AND title = ?2
 `
 
@@ -104,9 +110,14 @@ type SubissueAttemptParams struct {
 	Title string
 }
 
-func (q *Queries) SubissueAttempt(ctx context.Context, arg SubissueAttemptParams) (string, error) {
+type SubissueAttemptRow struct {
+	Attempt  string
+	AfterKey string
+}
+
+func (q *Queries) SubissueAttempt(ctx context.Context, arg SubissueAttemptParams) (SubissueAttemptRow, error) {
 	row := q.db.QueryRowContext(ctx, subissueAttempt, arg.RunID, arg.Title)
-	var attempt string
-	err := row.Scan(&attempt)
-	return attempt, err
+	var i SubissueAttemptRow
+	err := row.Scan(&i.Attempt, &i.AfterKey)
+	return i, err
 }

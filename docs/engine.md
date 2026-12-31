@@ -147,6 +147,8 @@ A tracker does these operations:
 - **StartedBy**: name, per start signal of a ticket, whoever last gave it.
 - **SetState**: set a ticket's state on each move of its work item, showing the move the tracker's own way: GitHub
   moves the station label, takes the trigger label off, and closes or reopens the issue.
+- **Newest**: name the newest ticket before a sub-task is created, so that one whose creation's answer was lost is
+  looked for only among those created since.
 - **CreateSubTask** and **SubTasks**: create a sub-task of a ticket, marked blocked by other sub-tasks, and list a
   ticket's sub-tasks in the tracker's order.
 - **Comment**: post a comment on a ticket.

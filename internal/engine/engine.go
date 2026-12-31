@@ -339,11 +339,12 @@ type Store interface {
 	RecordComment(ctx context.Context, runID int64, attempt factory.CommentAttempt, e factory.Entry) (int64, error)
 	// DeleteCommentAttempt forgets the attempt run runID stored for text on PR pr, if any.
 	DeleteCommentAttempt(ctx context.Context, runID int64, pr int, text string) error
-	// SaveSubissueAttempt stores attempt as the id of the issue the work item of run runID is about to create for the
-	// task titled title, for which it holds none yet.
-	SaveSubissueAttempt(ctx context.Context, runID int64, title, attempt string) error
-	// SubissueAttempt returns the attempt any run of run runID's work item stored for the task titled title, "" for none.
-	SubissueAttempt(ctx context.Context, runID int64, title string) (string, error)
+	// SaveSubissueAttempt stores attempt as an issue the work item of run runID is about to create; it holds none for the
+	// title yet.
+	SaveSubissueAttempt(ctx context.Context, runID int64, attempt factory.SubissueAttempt) error
+	// SubissueAttempt returns the attempt any run of run runID's work item stored for the task titled title, and false
+	// when none did.
+	SubissueAttempt(ctx context.Context, runID int64, title string) (factory.SubissueAttempt, bool, error)
 	// DeleteSubissueAttempt forgets the attempt stored for the task titled title of run runID's work item, if any.
 	DeleteSubissueAttempt(ctx context.Context, runID int64, title string) error
 	// ReviewVerdicts returns, by identity, the latest approve or request_changes kept on the work item of run runID,

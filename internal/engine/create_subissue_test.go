@@ -174,6 +174,60 @@ func TestCreateSubissue_LinksOneIssueWhenGitHubsAnswerToItsCreationWasLost(t *te
 	}
 }
 
+func TestCreateSubissue_LinksTheLostIssueWhenAHundredPullRequestsWereOpenedBeforeTheNextCall(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7 whose new issue #20 lost its answer, was not listed to the first call, and is on the second
+	// page of the repo's newest issues since
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.hidden, gh.newerPulls = true, 2, 100
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the second answer is #20, and GitHub got one issue and its one link to #7
+	if !answers[0].IsError {
+		t.Errorf("first answer = %+v, want an error", answers[0])
+	}
+	if a := answers[1]; a.IsError || a.Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", a)
+	}
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path != "/graphql" {
+			got = append(got, p.Path)
+		}
+	}
+	want := []string{"/repos/acme/widgets/issues", "/repos/acme/widgets/issues/7/sub_issues"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+}
+
+func TestCreateSubissue_FilesALostTaskThatNeverReachedGitHubWithoutReadingOlderIssues(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7, the repo's newest, whose first creation never reaches GitHub, and a GitHub that fails to
+	// list the issues older than #7
+	gh := newSubIssuesGitHub()
+	gh.dropsCreate, gh.failsOlder = true, true
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the first answer says the issue may exist, and the second that #20 was created
+	if a := answers[0]; !a.IsError || !strings.Contains(a.Content[0].Text, "it may exist") {
+		t.Errorf("first answer = %+v, want an error saying the issue may exist", a)
+	}
+	if a := answers[1]; a.IsError || a.Content[0].Text != "Created sub-issue #20: Add the label" {
+		t.Errorf("second answer = %+v, want Created sub-issue #20: Add the label", a)
+	}
+}
+
 func TestCreateSubissue_FilesOneIssueForOverlappingCallsWithTheSameTitle(t *testing.T) {
 	t.Parallel()
 

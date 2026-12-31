@@ -31,6 +31,9 @@ type Tracker interface {
 	// SetState sets the ticket with key to change.State, showing the move of its work item the tracker's own way. A
 	// tracker answers an error wrapping ErrUnsupported for a state it cannot show.
 	SetState(ctx context.Context, key string, change StateChange) error
+	// Newest returns a key that every sub-task of the ticket with parentKey created from now on is newer than, for
+	// NewSubTask's After; "" when the tracker has none.
+	Newest(ctx context.Context, parentKey string) (string, error)
 	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
 	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
 	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error. One
@@ -103,6 +106,9 @@ type NewSubTask struct {
 	// Attempt is a random id kept in the created ticket's text, by which it is found when the answer to creating it is
 	// lost; without one it is not looked for.
 	Attempt string
+	// After is what Newest answered before the first call with Attempt, so the look for the ticket ends there; "" lets it
+	// go on through every ticket.
+	After string
 	// MayExist tells that an earlier call with the same Attempt may have created the ticket, so it is looked for first.
 	MayExist bool
 }

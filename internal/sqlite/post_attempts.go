@@ -66,26 +66,29 @@ func (s *Store) DeleteCommentAttempt(ctx context.Context, runID int64, pr int, t
 	return nil
 }
 
-// SaveSubissueAttempt stores attempt as the id of the issue the work item of run runID is about to create for the task
-// titled title, for which it holds none yet.
-func (s *Store) SaveSubissueAttempt(ctx context.Context, runID int64, title, attempt string) error {
-	err := New(s.writer).SaveSubissueAttempt(ctx, SaveSubissueAttemptParams{RunID: runID, Title: title, Attempt: attempt})
+// SaveSubissueAttempt stores attempt as an issue the work item of run runID is about to create; it holds none for the
+// title yet.
+func (s *Store) SaveSubissueAttempt(ctx context.Context, runID int64, attempt factory.SubissueAttempt) error {
+	err := New(s.writer).SaveSubissueAttempt(ctx, SaveSubissueAttemptParams{
+		RunID: runID, Title: attempt.Title, Attempt: attempt.ID, AfterKey: attempt.After,
+	})
 	if err != nil {
-		return fmt.Errorf("save sub-issue attempt of run %d for %q: %w", runID, title, err)
+		return fmt.Errorf("save sub-issue attempt of run %d for %q: %w", runID, attempt.Title, err)
 	}
 	return nil
 }
 
-// SubissueAttempt returns the attempt any run of run runID's work item stored for the task titled title, "" for none.
-func (s *Store) SubissueAttempt(ctx context.Context, runID int64, title string) (string, error) {
-	attempt, err := New(s.reader).SubissueAttempt(ctx, SubissueAttemptParams{RunID: runID, Title: title})
+// SubissueAttempt returns the attempt any run of run runID's work item stored for the task titled title, and false when
+// none did.
+func (s *Store) SubissueAttempt(ctx context.Context, runID int64, title string) (factory.SubissueAttempt, bool, error) {
+	row, err := New(s.reader).SubissueAttempt(ctx, SubissueAttemptParams{RunID: runID, Title: title})
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return factory.SubissueAttempt{}, false, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read sub-issue attempt of run %d for %q: %w", runID, title, err)
+		return factory.SubissueAttempt{}, false, fmt.Errorf("read sub-issue attempt of run %d for %q: %w", runID, title, err)
 	}
-	return attempt, nil
+	return factory.SubissueAttempt{Title: title, ID: row.Attempt, After: row.AfterKey}, true, nil
 }
 
 // DeleteSubissueAttempt forgets the attempt stored for the task titled title of run runID's work item, if any.

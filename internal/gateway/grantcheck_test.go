@@ -422,7 +422,7 @@ func TestGateway_LetsARunAttachOnlyTheListedIssuesTheFactoryCreatedForItsTicket(
 			// Given a run granted create_subissue alone that listed the repo's newest issues, as after a lost answer
 			g := grantedGateway(t, io.Discard)
 			run := g.grant(t, "", "create_subissue")
-			if _, err := run.NewestIssues(t.Context(), widgets); err != nil {
+			if _, err := run.NewestEntries(t.Context(), widgets, 1); err != nil {
 				t.Fatal(err)
 			}
 			g.calls.Store(0)

@@ -259,6 +259,7 @@ type SubissueAttempt struct {
 	WorkItemID int64
 	Title      string
 	Attempt    string
+	AfterKey   string
 }
 
 type Ticket struct {

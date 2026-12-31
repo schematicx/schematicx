@@ -37,7 +37,7 @@ func (tr IssueTracker) WithLogin(login func(ctx context.Context) string) IssueTr
 type IssueClient interface {
 	ListOpenIssues(ctx context.Context, repo, label string) ([]Issue, error)
 	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]Issue, error)
-	NewestIssues(ctx context.Context, repo string) ([]Issue, error)
+	NewestEntries(ctx context.Context, repo string, page int) (EntryPage, error)
 	Issue(ctx context.Context, repo string, number int) (Issue, error)
 	LabelAdders(ctx context.Context, repo string, number int) (map[string]string, error)
 	AddLabels(ctx context.Context, repo string, number int, labels ...string) error
@@ -140,6 +140,27 @@ func (tr IssueTracker) SetState(ctx context.Context, key string, change ticket.S
 	return errors.Join(errs...)
 }
 
+// Newest returns the key of the issue or pull request with the highest number among the 100 newest of the repo of the
+// issue with parentKey (owner/repo#12): GitHub numbers both in one series, so an issue created later has a higher one.
+func (tr IssueTracker) Newest(ctx context.Context, parentKey string) (string, error) {
+	repo, _, err := splitKey(parentKey)
+	if err != nil {
+		return "", err
+	}
+	page, err := tr.Client.NewestEntries(ctx, repo, 1)
+	if err != nil {
+		return "", err
+	}
+	newest := 0
+	for _, entry := range page.Entries {
+		newest = max(newest, entry.Number)
+	}
+	if newest == 0 {
+		return "", nil
+	}
+	return TicketKey(repo, newest), nil
+}
+
 // CreateSubTask opens an issue with in's title and Markdown text in the repo of the issue with parentKey
 // (owner/repo#12), marks it blocked by each of in.BlockedBy, which must be sub-issues of that issue, and adds it as
 // its sub-issue. A blocker GitHub refuses answers the issue with a *ticket.BlockerError naming the first one; failing
@@ -193,8 +214,14 @@ func (tr IssueTracker) createIssue(ctx context.Context, repo, parentKey string, 
 	if err != nil {
 		return CreatedIssue{}, err
 	}
+	after := 0
+	if in.After != "" {
+		if _, after, err = splitKey(in.After); err != nil {
+			return CreatedIssue{}, err
+		}
+	}
 	if in.MayExist {
-		issue, found, err := tr.findCreated(ctx, repo, marker)
+		issue, found, err := tr.findCreated(ctx, repo, marker, after)
 		if err != nil {
 			return CreatedIssue{}, fmt.Errorf("%w: %w", ticket.ErrMayExist, err)
 		}
@@ -206,7 +233,7 @@ func (tr IssueTracker) createIssue(ctx context.Context, repo, parentKey string, 
 	if err == nil || !outcomeUnknown(err) {
 		return created, err
 	}
-	issue, found, lookErr := tr.findCreated(ctx, repo, marker)
+	issue, found, lookErr := tr.findCreated(ctx, repo, marker, after)
 	if found {
 		return foundIssue(repo, issue)
 	}
@@ -222,9 +249,10 @@ func foundIssue(repo string, issue Issue) (CreatedIssue, error) {
 	return created, nil
 }
 
-// findCreated looks for the issue by tr's login whose text ends with marker among repo's newest issues, open and
-// closed, giving GitHub some seconds to show it. Anyone can copy the marker, so an issue by another login is passed by.
-func (tr IssueTracker) findCreated(ctx context.Context, repo, marker string) (Issue, bool, error) {
+// findCreated looks for the issue by tr's login whose text ends with marker among repo's issues numbered above after,
+// open and closed, giving GitHub some seconds to show it. Not found without an error means a look read all of those.
+// Anyone can copy the marker, so an issue by another login is passed by.
+func (tr IssueTracker) findCreated(ctx context.Context, repo, marker string, after int) (Issue, bool, error) {
 	var created Issue
 	found, err := LookFor(ctx, tr.LookDelay, func(ctx context.Context) (bool, error) {
 		login := ""
@@ -234,17 +262,23 @@ func (tr IssueTracker) findCreated(ctx context.Context, repo, marker string) (Is
 		if login == "" {
 			return false, errors.New("could not read the token's login from GitHub")
 		}
-		issues, err := tr.Client.NewestIssues(ctx, repo)
-		if err != nil {
-			return false, err
-		}
-		for _, issue := range issues {
-			if lastLine(issue.Body) == marker && strings.EqualFold(issue.Author, login) {
-				created = issue
-				return true, nil
+		for number := 1; ; number++ {
+			page, err := tr.Client.NewestEntries(ctx, repo, number)
+			if err != nil {
+				return false, err
+			}
+			reachedAfter := false
+			for _, entry := range page.Entries {
+				if !entry.PullRequest && lastLine(entry.Body) == marker && strings.EqualFold(entry.Author, login) {
+					created = entry
+					return true, nil
+				}
+				reachedAfter = reachedAfter || entry.Number <= after
+			}
+			if reachedAfter || !page.More {
+				return false, nil
 			}
 		}
-		return false, nil
 	})
 	return created, found, err
 }

@@ -327,6 +327,8 @@ cat '`+stream+`'`)
 	}
 }
 
+func (readyIssue) Newest(context.Context, string) (string, error) { return "", nil }
+
 func (readyIssue) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
 	return factory.Ticket{}, ticket.ErrUnsupported
 }

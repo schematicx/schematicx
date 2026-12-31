@@ -173,8 +173,8 @@ func (s *Server) endpoints() []endpoint {
 			handle: s.listIssues,
 		},
 		{
-			pattern: "GET " + repo + "/newest-issues", who: both, by: anyOf(0, toolCreateSubissue),
-			handle: s.newestIssues,
+			pattern: "GET " + repo + "/newest-entries", who: both, by: anyOf(0, toolCreateSubissue),
+			handle: s.newestEntries,
 		},
 		{
 			pattern: "POST " + repo + "/issues", who: both, by: anyOf(0, toolCreateSubissue),
