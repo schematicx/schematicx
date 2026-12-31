@@ -9,7 +9,7 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-// The old world's floors, as the compare opens them.
+// The old world's floors, as the demo page's states open them.
 function renderOldWorld(hash: string) {
   window.location.hash = hash;
   render(<App api={fakeApi(parseRoute(hash), ["overview"], { overviewWorld: "old" })} />);

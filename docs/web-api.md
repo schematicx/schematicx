@@ -145,8 +145,8 @@ picking one opens its map at 100% with no panel. The map is read again every pol
   canvas width, never above 100%. `zoom=<percent>` in the hash opens the map at that zoom. Dragging the background or a
   plain wheel pans the map. Zooming and opening or closing a panel replace the hash, so Back does not walk through them.
 
-Pixel-diff compares the states `overview`, `overview-station`, `overview-zoom`, `overview-empty` and
-`work-item-from-overview` with `design/refs/app.html`.
+The demo page's states for it are `overview`, `overview-station`, `overview-zoom`, `overview-empty` and
+`work-item-from-overview`.
 
 ## Definition editor
 
@@ -434,5 +434,5 @@ under 20 lines (left out of the median, the line and the scale), a ▲ for one a
 dot's card names its ref, title, tokens per 100 lines, lines and merge time. `#usage` is not this page: it opens Work
 items, as any unknown page does.
 
-Its pixel-diff states are the `metrics…` states of `web/pixel-diff/states/app.mjs`, compared against
-`design/refs/app.html`. Each has `clock: "2026-11-23T14:40:00Z"`, so both pages draw the sample PRs on the same day.
+Its demo page states are the `metrics…` states of `web/pixel-diff/states/app.mjs`. Each has
+`clock: "2026-11-23T14:40:00Z"`, so every state draws the sample PRs on the same day.

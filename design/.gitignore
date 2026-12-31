@@ -1,6 +1,0 @@
-# Only text is committed: src/, refs/app.html and the change briefs.
-node_modules/
-changes/*
-!changes/*/
-changes/*/*
-!changes/*/BRIEF.md

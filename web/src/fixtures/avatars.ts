@@ -1,5 +1,5 @@
-// The reviewers' GitHub avatars of the fixture world, as design/src/lib/avatars.ts inlines them so the page needs no
-// network. GITHUB_AVATAR_URLS gives each login's avatar URL as GitHub would send it; INLINED_AVATARS maps that URL to
+// The reviewers' GitHub avatars of the fixture world, inlined so the demo page needs no network.
+// GITHUB_AVATAR_URLS gives each login's avatar URL as GitHub would send it; INLINED_AVATARS maps that URL to
 // the image. The fixture page swaps one for the other (see main.tsx); the real page only ever loads GitHub's URL.
 export const GITHUB_AVATAR_URLS: Record<string, string> = {
   "schematicx-amberjack[bot]": "https://avatars.githubusercontent.com/in/1001?v=4",
