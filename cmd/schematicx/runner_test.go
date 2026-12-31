@@ -171,7 +171,7 @@ func TestRunnerStart_KeepsAJiraAccessInItsEnvironmentFromTheAgent(t *testing.T) 
 
 	// When the runner starts and M-1 runs until it ends
 	startRunner(t, "--dir", dir, "--gateway", gw, "--name", "laptop")
-	waitDetail(t, base, signInCookie(t, base, token), "an end", func(d detailWire) bool {
+	waitDetail(t, base, signInCookie(t, base, token), "M-1's end", func(d detailWire) bool {
 		return d.Status == "done" || d.Status == "failed"
 	})
 
