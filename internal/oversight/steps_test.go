@@ -374,7 +374,8 @@ func TestReadRun_RefusesTheNextPartOfAStepThatChangedSinceThePartBefore(t *testi
 	}
 
 	// When the command gets its answer, and then the next part is read with the first part's version
-	if _, _, err := s.AnswerWaitingCalls(t.Context(), runs[0], "no answer: stopped"); err != nil {
+	answered := newEntry(t, factory.KindAnswer, factory.AnswerData{ID: "t1", State: factory.ToolOK, Output: "0123456789"})
+	if _, err := s.AddRunEntry(t.Context(), runs[0], answered); err != nil {
 		t.Fatal(err)
 	}
 	result, err := readRunTools(s).Call(t.Context(), "read_run", json.RawMessage(fmt.Sprintf(
@@ -383,5 +384,85 @@ func TestReadRun_RefusesTheNextPartOfAStepThatChangedSinceThePartBefore(t *testi
 	// Then it answers a tool error that says to read the step again from its start
 	if err != nil || !result.IsError || !strings.Contains(result.Text, "again") {
 		t.Errorf("read_run = %+v, %v; want a tool error saying to read the step again", result, err)
+	}
+}
+
+// addStartedCommand stores a command of runID that has no answer yet.
+func addStartedCommand(t *testing.T, s *sqlite.Store, runID int64) {
+	t.Helper()
+	started := newEntry(t, factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: factory.ToolOK, ID: "t1", Input: "go test ./...", Waiting: true,
+	}}})
+	if _, err := s.AddRunEntry(t.Context(), runID, started); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func parkRun(t *testing.T, s *sqlite.Store, runID int64) {
+	t.Helper()
+	question := newEntry(t, factory.KindQuestion, factory.QuestionData{Text: "Which label?"})
+	if _, _, err := s.ParkRun(t.Context(), runID, question, "Which label?"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func endRun(status factory.Status) func(*testing.T, *sqlite.Store, int64) {
+	return func(t *testing.T, s *sqlite.Store, runID int64) {
+		t.Helper()
+		if _, err := s.EndRun(t.Context(), runID, status, "", statusAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReadRun_ShowsACallWithoutAnAnswerAsRunningOnlyWhileItsRunIs(t *testing.T) {
+	unanswered := factory.ToolCall{
+		Name: "Bash", Arg: "go test ./...", Detail: "no answer recorded", State: "unanswered", ID: "t1",
+		Input: "go test ./...",
+	}
+	running := factory.ToolCall{Name: "Bash", Arg: "go test ./...", State: "running", ID: "t1", Input: "go test ./..."}
+	for _, tc := range []struct {
+		status string
+		move   func(t *testing.T, s *sqlite.Store, runID int64)
+		want   factory.ToolCall
+	}{
+		{status: "running", move: func(*testing.T, *sqlite.Store, int64) {}, want: running},
+		{status: "waiting", move: parkRun, want: unanswered},
+		{status: "done", move: endRun(factory.RunDone), want: unanswered},
+		{status: "failed", move: endRun(factory.RunFailed), want: unanswered},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			// Given G-1 whose build 1 started a command that got no answer, and whose run then has the status
+			s, runs := startedRuns(t, 1)
+			addStartedCommand(t, s, runs[0])
+			tc.move(t, s, runs[0])
+
+			// When reading its steps, and the command's step in full
+			var page stepsPage
+			decodeAnswer(t, callReadRun(t, s, `{"ref":"G-1","station":"build","number":1,"steps":{}}`), &page)
+			var paged, full factory.ToolsData
+			var id int64
+			for _, st := range page.Steps {
+				if st.Kind == factory.KindTools {
+					id = st.ID
+					decodeAnswer(t, string(st.Data), &paged)
+				}
+			}
+			var part stepPart
+			decodeAnswer(t, callReadRun(t, s, fmt.Sprintf(`{"ref":"G-1","station":"build","number":1,"step":%d}`, id)), &part)
+			decodeAnswer(t, part.Text, &full)
+
+			// Then both show the call as the run's status says
+			if page.Status != tc.status {
+				t.Fatalf("status = %s, want %s", page.Status, tc.status)
+			}
+			want := factory.ToolsData{Tools: []factory.ToolCall{tc.want}}
+			if diff := cmp.Diff(want, paged); diff != "" {
+				t.Errorf("call in the page (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(want, full); diff != "" {
+				t.Errorf("call in full (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

@@ -37,7 +37,6 @@ func TestWaitingToolsEntryQueries_SearchOnlyTheEntriesWithAWaitingCallThroughThe
 		args  []any
 	}{
 		{name: "LatestWaitingToolsEntriesHolding", query: latestWaitingToolsEntriesHolding, args: []any{1, `"id":"t1"`}},
-		{name: "WaitingToolsEntries", query: waitingToolsEntries, args: []any{1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

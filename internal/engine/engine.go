@@ -257,11 +257,6 @@ type Store interface {
 	// factory.ErrJobRefused.
 	StoreJobReport(ctx context.Context, jobID int64, holder string, number int64, entries []factory.Entry, session string,
 		last bool) (factory.JobReceipt, error)
-	// ListRunsWithWaitingCalls gives the runs, whatever their status, with a call still waiting for its answer.
-	ListRunsWithWaitingCalls(ctx context.Context) ([]int64, error)
-	// AnswerWaitingCalls fails every call of run runID still waiting for its answer, with detail, and returns the tools
-	// entries it changed, each with its own seq, and the work item's new seq for each.
-	AnswerWaitingCalls(ctx context.Context, runID int64, detail string) ([]factory.Entry, []int64, error)
 	// SetRunSession stores claude's session of run runID unless the run has one already.
 	SetRunSession(ctx context.Context, runID int64, session string) error
 	// ParkRun moves the running run to waiting with text as its question and appends the question entry in one
@@ -961,27 +956,17 @@ func (r *Engine) RefreshIssue(ctx context.Context, letter string, number int, hi
 }
 
 // Recover ends every job left by an earlier process, taken or not, so no runner takes one and no report is stored on one.
-// It fails every call still waiting for its answer, of waiting runs too. It ends every grant the gateway holds, then
-// every run left running by an earlier process as failed with RestartReason and a failed entry saying it, and stores
-// the removal of those runs' worktrees and a prune of each clone's worktree list as clean-ups. It also stores the
-// removal of everything under <home>/tmp, whether or not any run was left running: no turn runs yet, and no waiting run
-// keeps anything there. Waiting runs, and their worktrees, are left as they are: no process of theirs was lost, and
-// a reply resumes them from the stored session with a new TMPDIR. It then sends the due clean-ups, those left from
-// before the restart too, without waiting for them: with no runner announced yet, they go once one is. Call it
-// before Run or RunOnce: a run they started would be failed too. Its error is only a failing store.
+// It ends every grant the gateway holds, then every run left running by an earlier process as failed with RestartReason
+// and a failed entry saying it, and stores the removal of those runs' worktrees and a prune of each clone's worktree
+// list as clean-ups. It also stores the removal of everything under <home>/tmp, whether or not any run was left
+// running: no turn runs yet, and no waiting run keeps anything there. Waiting runs, and their worktrees, are left as
+// they are: no process of theirs was lost, and a reply resumes them from the stored session with a new TMPDIR. It then
+// sends the due clean-ups, those left from before the restart too, without waiting for them: with no runner announced
+// yet, they go once one is. Call it before Run or RunOnce: a run they started would be failed too. Its error is only a
+// failing store.
 func (r *Engine) Recover(ctx context.Context) error {
 	if err := r.Store.EndUnendedJobs(ctx); err != nil {
 		return fmt.Errorf("recover jobs: %w", err)
-	}
-	// Not only running runs: one parked by ask_person may have left the ask's own call waiting for its answer.
-	waiting, err := r.Store.ListRunsWithWaitingCalls(ctx)
-	if err != nil {
-		return fmt.Errorf("recover waiting calls: %w", err)
-	}
-	for _, runID := range waiting {
-		if _, _, err := r.Store.AnswerWaitingCalls(ctx, runID, noAnswerDetail(RestartReason)); err != nil {
-			return fmt.Errorf("recover waiting calls: %w", err)
-		}
 	}
 	running, err := r.Store.ListRunningRuns(ctx)
 	if err != nil {
@@ -1220,7 +1205,7 @@ func (r *Engine) runStarted(ctx context.Context, runID int64, w factory.WorkItem
 			if ctx.Err() != nil {
 				return err
 			}
-			endErr = endFailed(storeFailure(err))
+			endErr = endFailed("Could not store the run's output: " + err.Error())
 			return errors.Join(err, endErr)
 		}
 		if reason != "" && ctx.Err() != nil {
@@ -2164,21 +2149,14 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 	}
 	defer r.jobs.remove(job.id)
 	got, failure, err := r.waitForJob(storeCtx, turnCtx, job)
-	if err == nil {
-		err = got.err
-	}
 	if err != nil {
-		r.endUnstoredTurn(storeCtx, t, job, err)
 		return runner.TurnEnd{}, err
 	}
-	if failure == "" {
-		failure = got.end.StartFailure
-	}
 	if failure != "" {
-		if err := r.answerWaitingCalls(storeCtx, t, failure); err != nil {
-			return runner.TurnEnd{}, err
-		}
 		return runner.TurnEnd{StartFailure: failure}, nil
+	}
+	if got.err != nil {
+		return runner.TurnEnd{}, got.err
 	}
 	end := got.end
 	if end.SawResult {
@@ -2191,42 +2169,6 @@ func (r *Engine) runTurn(ctx, procCtx context.Context, t turn, req runner.TurnRe
 		}
 	}
 	return end, nil
-}
-
-// endUnstoredTurn ends job, whose turn ended because the store failed with cause, and fails the calls it left waiting.
-// The store may fail here too: that is only logged, so cause stays the turn's error, and Recover fails the calls then.
-func (r *Engine) endUnstoredTurn(ctx context.Context, t turn, job *jobWait, cause error) {
-	// Ended first, so a report the runner sends again cannot store another waiting call afterwards.
-	err := r.Store.EndJob(ctx, job.id)
-	if err == nil {
-		err = r.answerWaitingCalls(ctx, t, storeFailure(cause))
-	}
-	if err != nil {
-		r.Logger.Error("fail the waiting calls of a turn the store failed", "run", t.runID, "err", err)
-	}
-}
-
-func storeFailure(err error) string {
-	return "Could not store the run's output: " + err.Error()
-}
-
-// answerWaitingCalls fails the calls of t's run still waiting for their answers, with the turn's failure, and sends the
-// changed entries: a turn that failed this way has no end of its program, so the program's answers never come.
-func (r *Engine) answerWaitingCalls(ctx context.Context, t turn, failure string) error {
-	unlock := r.lockRef(t.ref)
-	defer unlock()
-	entries, seqs, err := r.Store.AnswerWaitingCalls(ctx, t.runID, noAnswerDetail(failure))
-	if err != nil {
-		return err
-	}
-	for i := range entries {
-		r.Events.Publish(Event{WorkItem: t.ref, Seq: seqs[i], Entry: &entries[i], Agent: t.agent})
-	}
-	return nil
-}
-
-func noAnswerDetail(failure string) string {
-	return "no answer: " + failure
 }
 
 // stopAfterFinish stops claude, as the time limit does, once FinishGrace has passed after finish ended the run.

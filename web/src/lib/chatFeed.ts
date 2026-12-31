@@ -67,7 +67,7 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
           const id = `tool-${seq + 1}`;
           push("tool", { verb: tool.name, target: tool.arg, id });
           if (tool.state === "running") seq += SEQS_PER_TOOL - 1;
-          else push("tool_result", { id, failed: tool.state === "failed" });
+          else push("tool_result", { id, failed: tool.state === "failed", ...(tool.state === "unanswered" && { unanswered: true }) });
         }
         return;
       case "report":

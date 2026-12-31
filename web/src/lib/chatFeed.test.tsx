@@ -117,6 +117,20 @@ describe("chatEventsOf", () => {
     expect(transcript.phase).toBe(phase);
   });
 
+  it("Given a failed run's command without an answer When translated Then its step says no answer was recorded", () => {
+    // Given
+    const run = runOf([
+      { kind: "tools", tools: [{ name: "Bash", arg: "npm test", detail: "no answer recorded", state: "unanswered" }] },
+      { kind: "failed", at: LATER, text: "claude exited with code 143" },
+    ]);
+
+    // When
+    const { entries } = transcriptOf(chatEventsOf(run, 1));
+
+    // Then
+    expect(entries.flatMap((e) => (e.kind === "tools" ? e.steps.map((step) => step.result) : []))).toEqual(["no answer recorded"]);
+  });
+
   it("Given a tool still running When it finishes in a later answer Then the events before it keep their seqs", () => {
     // Given
     const before = chatEventsOf(runOf([{ kind: "tools", tools: [{ name: "Run", arg: "npm test", detail: "", state: "running" }] }]), 1);

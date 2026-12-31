@@ -198,17 +198,6 @@ var (
 	errorResult = regexp.MustCompile(`"is_error"\s*:\s*true`)
 )
 
-// Unanswered is an Answer output for each call still waiting, failed with NoAnswer.
-func (p *StreamParser) Unanswered(at time.Time) []Output {
-	outputs := make([]Output, 0, len(p.waiting))
-	for _, id := range p.waiting {
-		call := ToolCall{ID: id, State: ToolFailed, Detail: NoAnswer}
-		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
-	}
-	p.waiting = nil
-	return outputs
-}
-
 func (p *StreamParser) takeWaiting(id string) bool {
 	if i := slices.Index(p.waiting, id); i >= 0 {
 		p.waiting = slices.Delete(p.waiting, i, i+1)
@@ -236,27 +225,23 @@ func toolArg(input json.RawMessage) string {
 }
 
 // resultText is a tool result's content, a string or a list of blocks, as one answer and as its text alone. The answer
-// holds each text block's text, and each other block as the JSON it came as.
+// holds each text block's text and, for each other block, such as a picture, sound or file, its kind alone: [image].
 func resultText(content json.RawMessage) (answer, text string) {
 	var s string
 	if json.Unmarshal(content, &s) == nil {
 		return s, s
 	}
-	var blocks []json.RawMessage
+	var blocks []contentBlock
 	if json.Unmarshal(content, &blocks) != nil {
 		return "", ""
 	}
 	var parts, texts []string
 	for _, b := range blocks {
-		var block struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(b, &block) == nil && block.Type == "text" {
-			parts, texts = append(parts, block.Text), append(texts, block.Text)
+		if b.Type == "text" {
+			parts, texts = append(parts, b.Text), append(texts, b.Text)
 			continue
 		}
-		parts = append(parts, string(b))
+		parts = append(parts, "["+b.Type+"]")
 	}
 	return strings.Join(parts, "\n"), strings.Join(texts, "\n")
 }

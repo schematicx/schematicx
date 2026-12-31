@@ -1,7 +1,7 @@
-import type { AgentSummary, ChatEntry, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
+import type { AgentSummary, ChatEntry, ToolCall, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
 import { bannerOf } from "./banner";
 import { providerLine } from "./provider";
-import { branchUpdatedText, skippedText, unreportedText } from "./text";
+import { branchUpdatedText, NO_ANSWER_TEXT, skippedText, unreportedText } from "./text";
 import { clockText, elapsedText } from "./time";
 import type {
   AgentRefWire,
@@ -222,6 +222,17 @@ function withEntry(chat: ChatEntry[], issue: number, entry: RunEntryWire, timeZo
   return at < 0 ? [...chat, ...added] : chat.toSpliced(at, 1, ...added);
 }
 
+/** The chat as a run of `status` shows it: its calls without an answer are running only while the run is. */
+function withRunStatus(chat: ChatEntry[], status: WorkItemStatus): ChatEntry[] {
+  const shown = (tool: ToolCall): ToolCall =>
+    tool.state !== "running" && tool.state !== "unanswered"
+      ? tool
+      : status === "running"
+        ? { ...tool, state: "running", detail: "" }
+        : { ...tool, state: "unanswered", detail: NO_ANSWER_TEXT };
+  return chat.map((entry) => (entry.kind === "tools" ? { ...entry, tools: entry.tools.map(shown) } : entry));
+}
+
 /**
  * A work item after one event of its live stream: a new entry goes before Thinking, an answered tools entry takes the
  * place of the one it answers, and Thinking shows only while the item is running, not while it waits for the person's
@@ -230,8 +241,11 @@ function withEntry(chat: ChatEntry[], issue: number, entry: RunEntryWire, timeZo
 export function applyWorkItemEvent(item: WorkItemDetail, event: WorkItemEventWire, timeZone?: string): WorkItemDetail {
   if (event.type !== "moved" && event.agent) return applySpawnEvent(item, event, event.agent);
   const shown: ChatEntry[] = item.chat.filter((entry) => entry.kind !== "thinking");
-  const said = event.type === "entry" ? withEntry(shown, item.issue, event.entry, timeZone) : shown;
   const status = event.type === "status" ? shownStatus(event.status) : item.status;
+  const said =
+    event.type === "entry" ? withEntry(shown, item.issue, event.entry, timeZone)
+    : event.type === "status" ? withRunStatus(shown, status)
+    : shown;
   const chat: ChatEntry[] = status === "running" ? [...said, { kind: "thinking" }] : said;
   const next: WorkItemDetail = { ...item, status, chat };
   // Only a question to the person waits right after the question; every other wait, after a done or event entry, is a

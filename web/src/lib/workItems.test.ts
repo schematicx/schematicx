@@ -768,3 +768,37 @@ test("Given a live chat showing a running command When its tools entry comes aga
   const tools = after.item?.chat.filter((entry) => entry.kind === "tools").map((entry) => entry.tools);
   expect(tools).toEqual([[failed]]);
 });
+
+const callIn = (live: ReturnType<typeof reduceLiveWorkItem>) =>
+  live.item?.chat.flatMap((entry) => (entry.kind === "tools" ? entry.tools.map((tool) => [tool.state, tool.detail]) : []));
+
+const liveWithRunningCommand = () => {
+  const live = reduceLiveWorkItem(NO_LIVE_WORK_ITEM, { type: "answer", item: toWorkItemDetail(DETAIL, "UTC"), seq: 1 });
+  const running = { name: "Bash", arg: "go test ./...", detail: "", state: "running" } as const;
+  return reduceLiveWorkItem(live, { type: "event", event: { type: "entry", seq: 2, entry: { kind: "tools", seq: 2, tools: [running] } } });
+};
+
+test.each(["waiting", "done", "failed"] as const)(
+  "Given a live chat showing a running command When the stream says its run is %s Then the command shows no answer was recorded",
+  (status) => {
+    // Given
+    const live = liveWithRunningCommand();
+
+    // When
+    const after = reduceLiveWorkItem(live, { type: "event", event: { type: "status", seq: 3, status } });
+
+    // Then
+    expect(callIn(after)).toEqual([["unanswered", "no answer recorded"]]);
+  },
+);
+
+test("Given a waiting run's command without an answer When the run goes on Then the command shows as running, as a new answer would", () => {
+  // Given
+  const waiting = reduceLiveWorkItem(liveWithRunningCommand(), { type: "event", event: { type: "status", seq: 3, status: "waiting" } });
+
+  // When
+  const resumed = reduceLiveWorkItem(waiting, { type: "event", event: { type: "status", seq: 4, status: "running" } });
+
+  // Then
+  expect(callIn(resumed)).toEqual([["running", ""]]);
+});

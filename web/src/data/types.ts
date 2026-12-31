@@ -35,7 +35,7 @@ export interface ToolCall {
   name: string;
   arg: string;
   detail: string;
-  state: 'ok' | 'running' | 'failed';
+  state: 'ok' | 'running' | 'failed' | 'unanswered';
 }
 
 export type ChatEntry =

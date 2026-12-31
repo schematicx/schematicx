@@ -108,7 +108,8 @@ interface ToolCallWire {
   name: string;
   arg: string;
   detail: string;
-  state: "ok" | "running" | "failed";
+  /** "running" only while the call's run is; a call without an answer in any other run is "unanswered". */
+  state: "ok" | "running" | "failed" | "unanswered";
 }
 
 /** One entry of a run, oldest first: the issue it started from, the agent's messages and tool calls, the outcome. */

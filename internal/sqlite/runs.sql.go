@@ -1525,35 +1525,6 @@ func (q *Queries) ListRunsOfWorkItem(ctx context.Context, workItemID int64) ([]R
 	return items, nil
 }
 
-const listRunsWithWaitingCalls = `-- name: ListRunsWithWaitingCalls :many
-SELECT DISTINCT run_id FROM run_entries
-WHERE kind = 'tools' AND instr(data, '"waiting":true') > 0
-ORDER BY run_id
-`
-
-func (q *Queries) ListRunsWithWaitingCalls(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, listRunsWithWaitingCalls)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var run_id int64
-		if err := rows.Scan(&run_id); err != nil {
-			return nil, err
-		}
-		items = append(items, run_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listSpawns = `-- name: ListSpawns :many
 SELECT s.id, s.station, s.agent_number, s.spawn_branch, CAST(s.status IN ('done', 'failed') AS INTEGER) AS ended,
     s.spawn_subissue
@@ -2595,47 +2566,6 @@ func (q *Queries) WaitHeldByRun(ctx context.Context, runID sql.NullInt64) (bool,
 	var held bool
 	err := row.Scan(&held)
 	return held, err
-}
-
-const waitingToolsEntries = `-- name: WaitingToolsEntries :many
-SELECT id, seq, data, created_at FROM run_entries
-WHERE run_id = ?1 AND kind = 'tools' AND instr(data, '"waiting":true') > 0
-ORDER BY seq
-`
-
-type WaitingToolsEntriesRow struct {
-	ID        int64
-	Seq       int64
-	Data      string
-	CreatedAt string
-}
-
-func (q *Queries) WaitingToolsEntries(ctx context.Context, runID int64) ([]WaitingToolsEntriesRow, error) {
-	rows, err := q.db.QueryContext(ctx, waitingToolsEntries, runID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []WaitingToolsEntriesRow
-	for rows.Next() {
-		var i WaitingToolsEntriesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Seq,
-			&i.Data,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const workItemBranchMadeForRun = `-- name: WorkItemBranchMadeForRun :one

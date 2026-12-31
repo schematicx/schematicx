@@ -108,17 +108,14 @@ summary it finished with, why it failed, or the question it waits on. It reads a
 the same way.
 
 Two more inputs, both optional and not together, read the run's steps: the entries its chat shows, each with its `id`,
-`kind`, `at` and `data` (a message's text, a tools entry's calls, a report, a question, a reply, an event, the end).
-A call has `name`, `arg`, `detail` and `state` as the chat shows them, and `id`, its id in the program's stream;
-`input`, what it was called with; `output`, the text of its answer; and `waiting` while its answer has not come, as
-for a command that still runs. Of an input and of an answer at most 64 KiB is stored: a longer one keeps its first and
-its last 32 KiB with a line `[… N characters left out …]` between them, and `input_cut` or `output_cut` is that N.
-A call the program never answered before it
-ended is `failed` with the detail `no answer: the program ended first`, and one still waiting when its turn failed
-without the program's end, as when its runner stopped extending the job or the engine restarted, is `failed` with
-`no answer: ` and the run's failure reason. One whose answer came on a line over 10 MiB has
-the detail `answer not kept: its line was over the 10 MiB limit` and no `output`. These limits are the store's; the
-cuts below are only of a page.
+`kind`, `at` and `data` (a message's text, a tools entry's calls, a report, a question, a reply, an event, the end). A
+call has `name`, `arg`, `detail` and `state` as the chat shows them, and `id`, its id in the program's stream; `input`,
+what it was called with; and `output`, the text of its answer, which names a picture, sound or file only by its kind,
+as `[image]`. A call without an answer has the state `running` while the run's `status` is `running`, and in any other
+status the state `unanswered` with the detail `no answer recorded`. Of an input and of an answer at most 64 KiB is
+stored: a longer one keeps its first and its last 32 KiB with a line `[… N characters left out …]` between them, and
+`input_cut` or `output_cut` is that N. A call whose answer came on a line over 10 MiB has the detail `answer not kept:
+its line was over the 10 MiB limit` and no `output`. These limits are the store's; the cuts below are only of a page.
 
 - `steps`, an object with an optional `before` (a step id), answers the last steps before that id, or the last of all
   without it, in the order they happened: at most 20 steps and 20000 characters of their data. `total` is how many
@@ -129,8 +126,8 @@ cuts below are only of a page.
 - `step`, a step id, with an optional `from` (a character offset, 0 when left out) and `version`, answers that step's
   data in full, as JSON text in parts of at most 50000 characters: `length` is its size, `version` names the data the
   part was cut from, and `next`, when more is left, is the `from` of the next part. A tools entry changes in place when
-  a call's answer comes, so pass each part's `version` with the next `from`: a step that changed since answers a tool
-  error saying to read it again from 0.
+  a call's answer comes or its run stops running, so pass each part's `version` with the next `from`: a step that
+  changed since answers a tool error saying to read it again from 0.
 
 A step of another run, an unknown step id, `from` or `version` without `step`, a negative `from` or one past the
 step's end, a `version` the step no longer has, and `steps` with `step` answer a tool error. Steps hold text from anyone, written by the agent or by tools; the answer

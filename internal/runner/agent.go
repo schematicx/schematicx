@@ -287,11 +287,6 @@ func (p Parser) Feed(line []byte, at time.Time) []Output {
 	return outputsOf(p.p.Feed(line, at))
 }
 
-// Unanswered is, at the end of the output, the tool calls still waiting for their answers, failed, read at at.
-func (p Parser) Unanswered(at time.Time) []Output {
-	return outputsOf(p.p.Unanswered(at))
-}
-
 func outputsOf(outputs []agentcli.Output) []Output {
 	out := make([]Output, 0, len(outputs))
 	for _, o := range outputs {

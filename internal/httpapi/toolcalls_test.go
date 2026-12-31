@@ -97,7 +97,7 @@ func TestReadRunTool_NamesTheLastCommandOfAClaudeThatExitedWith143BeforeItsAnswe
 	answerOf(t, "read_run", c.callWith(bearer, "read_run", `{"ref":"G-1","station":"implement","number":1,"steps":{}}`),
 		&got)
 
-	// Then a tools step holds the command with its full input, failed without an answer
+	// Then a tools step holds the command with its full input, with no answer recorded
 	var calls []factory.ToolCall
 	for _, st := range got.Steps {
 		if st.Kind == factory.KindTools {
@@ -105,8 +105,8 @@ func TestReadRunTool_NamesTheLastCommandOfAClaudeThatExitedWith143BeforeItsAnswe
 		}
 	}
 	want := []factory.ToolCall{{
-		Name: "Bash", Arg: "go test ./internal/...", Detail: "no answer: the program ended first",
-		State: factory.ToolFailed, ID: "t1", Input: `{"command":"go test ./internal/..."}`,
+		Name: "Bash", Arg: "go test ./internal/...", Detail: "no answer recorded",
+		State: "unanswered", ID: "t1", Input: `{"command":"go test ./internal/..."}`,
 	}}
 	if diff := cmp.Diff(want, calls); diff != "" {
 		t.Errorf("tool calls in steps (-want +got):\n%s", diff)
@@ -340,5 +340,112 @@ func TestEventStream_SendsAStartedCommandAgainOnceItFails(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("tools events (-want +got):\n%s", diff)
+	}
+}
+
+// startedCommand is a tools entry of a command, called id, that has no answer yet.
+func startedCommand(t *testing.T, id string) factory.Entry {
+	t.Helper()
+	return entry(t, factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: factory.ToolOK, ID: id, Waiting: true,
+	}}}, start)
+}
+
+func TestPage_ShowsACallWithoutAnAnswerAsRunningOnlyWhileItsRunIs(t *testing.T) {
+	t.Parallel()
+
+	end := func(status factory.Status) func(*testing.T, fixture, int64) {
+		return func(t *testing.T, f fixture, runID int64) {
+			t.Helper()
+			if _, err := f.store.EndRun(t.Context(), runID, status, "", start); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tt := range []struct {
+		status        string
+		move          func(*testing.T, fixture, int64)
+		state, detail string
+	}{
+		{"running", func(*testing.T, fixture, int64) {}, "running", ""},
+		{
+			"waiting", func(t *testing.T, f fixture, runID int64) { t.Helper(); parkRun(t, f, runID) },
+			"unanswered", "no answer recorded",
+		},
+		{"done", end(factory.RunDone), "unanswered", "no answer recorded"},
+		{"failed", end(factory.RunFailed), "unanswered", "no answer recorded"},
+	} {
+		t.Run(tt.status, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1 whose run started a command that got no answer, and then has the status
+			f := newServer(t)
+			runID := insertRunningRun(t, f)
+			if _, err := f.store.AddRunEntry(t.Context(), runID, startedCommand(t, "t1")); err != nil {
+				t.Fatal(err)
+			}
+			tt.move(t, f, runID)
+
+			// When reading G-1, its agent's run and its event stream
+			item := toolsOf(detailOf(t, f).Run.Entries)
+			code, body := getAuthed(t, f, "/api/work-items/G-1/agents/"+latestRun(t, f).Station+"/1")
+			var agent struct {
+				Entries []map[string]any `json:"entries"`
+			}
+			if err := json.Unmarshal([]byte(body), &agent); err != nil {
+				t.Fatalf("agent = %d %s: %v", code, body, err)
+			}
+			_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+			var streamed []any
+			for len(streamed) == 0 {
+				e, ok := stream.next()
+				if !ok {
+					t.Fatal("the stream ended without the command")
+				}
+				streamed = toolsOf([]map[string]any{e.Entry})
+			}
+
+			// Then each shows the command as the run's status says
+			want := []any{[]any{map[string]any{
+				"name": "Bash", "arg": "go test ./...", "detail": tt.detail, "state": tt.state,
+			}}}
+			for name, got := range map[string][]any{
+				"work item": item, "agent": toolsOf(agent.Entries), "event stream": streamed,
+			} {
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("tools of the %s (-want +got):\n%s", name, diff)
+				}
+			}
+		})
+	}
+}
+
+func TestEventStream_SendsACommandStoredAfterItsRunWaitsAsUnanswered(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's event stream, opened while its run ran, which then sent that the run waits
+	f := newServer(t)
+	runID := insertRunningRun(t, f)
+	_, _, stream := openEvents(t, f, "/api/work-items/G-1/events")
+	_, waitSeq := parkRun(t, f, runID)
+	f.events.Publish(engine.Event{WorkItem: "G-1", Seq: waitSeq, Status: factory.RunWaiting})
+
+	// When a command without an answer is stored
+	publishEntry(t, f, runID, startedCommand(t, "t1"))
+	var sent []any
+	for len(sent) == 0 {
+		e, ok := stream.next()
+		if !ok {
+			t.Fatal("the stream ended without the command")
+		}
+		sent = toolsOf([]map[string]any{e.Entry})
+	}
+
+	// Then the stream sends it as unanswered
+	want := []any{[]any{map[string]any{
+		"name": "Bash", "arg": "go test ./...", "detail": "no answer recorded", "state": "unanswered",
+	}}}
+	if diff := cmp.Diff(want, sent); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
 	}
 }

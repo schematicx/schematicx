@@ -314,56 +314,6 @@ func feedCalls(p agentcli.Parser, lines []string) []factory.ToolCall {
 	return toolCalls(feedOutputs(p, lines))
 }
 
-func TestStreamParser_GivesACallWhoseStreamEndedBeforeItsResultAtTheEndWithItsFullInputAsFailed(t *testing.T) {
-	t.Parallel()
-
-	// Given a claude stream whose last line is a Bash call with a long command, which never got its result
-	command := "go test ./... " + strings.Repeat("-run X ", 60)
-	lines := []string{
-		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash",` +
-			`"input":{"command":"` + command + `"}}]}}`,
-	}
-	p := agentcli.NewStreamParser(slog.New(slog.DiscardHandler))
-	outputs := feedOutputs(p, lines)
-
-	// When the stream ends
-	calls := toolCalls(append(outputs, p.Unanswered(now)...))
-
-	// Then the call comes out failed with no answer and its full input
-	want := []factory.ToolCall{{
-		Name: "Bash", Arg: string([]rune(command)[:199]) + "…", Detail: agentcli.NoAnswer, State: agentcli.ToolFailed,
-		ID: "t1", Input: `{"command":"` + command + `"}`,
-	}}
-	if diff := cmp.Diff(want, calls); diff != "" {
-		t.Errorf("unanswered calls (-want +got):\n%s", diff)
-	}
-}
-
-func TestCodexParser_GivesACommandWhoseStreamEndedBeforeItCompletedAtTheEndWithItsFullInputAsFailed(t *testing.T) {
-	t.Parallel()
-
-	// Given a codex stream whose last line starts a command, which never completed
-	command := "bash -lc 'go test ./... " + strings.Repeat("-run X ", 60) + "'"
-	lines := []string{
-		`{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"` + command + `",` +
-			`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
-	}
-	p := agentcli.NewCodexParser(slog.New(slog.DiscardHandler))
-	outputs := feedOutputs(p, lines)
-
-	// When the stream ends
-	calls := toolCalls(append(outputs, p.Unanswered(now)...))
-
-	// Then the command comes out failed with no answer and its full input
-	want := []factory.ToolCall{{
-		Name: "Bash", Arg: string([]rune(command)[:199]) + "…", Detail: agentcli.NoAnswer, State: agentcli.ToolFailed,
-		ID: "item_1", Input: command,
-	}}
-	if diff := cmp.Diff(want, calls); diff != "" {
-		t.Errorf("unanswered calls (-want +got):\n%s", diff)
-	}
-}
-
 func TestStreamParser_KeepsAToolResultInFullWhileItsDetailIsItsFirstLine(t *testing.T) {
 	t.Parallel()
 
@@ -580,7 +530,6 @@ func TestStreamParser_GivesACallWhoseResultLineWasTooLongInItsPlaceWithoutAnAnsw
 			`"input":{"file_path":"b.go"}}]}}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","content":"package b"}]}}`,
 	})...)
-	outputs = append(outputs, p.Unanswered(now)...)
 
 	// Then a.go comes first, answered but with its answer not kept, and b.go after it
 	want := []factory.ToolCall{
@@ -608,12 +557,11 @@ func TestCodexParser_AnswersACommandWhoseCompletedLineWasTooLongWithoutItsOutput
 			`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
 	})
 
-	// When the start of its too long completed line is skipped and the stream ends
+	// When the start of its too long completed line is skipped
 	outputs = append(outputs, p.Skipped([]byte(`{"type":"item.completed","item":{"id":"item_1",`+
 		`"type":"command_execution","command":"cat big","aggregated_output":"aaaa`), now)...)
-	outputs = append(outputs, p.Unanswered(now)...)
 
-	// Then the command is answered, with its answer not kept, rather than failed for want of an answer
+	// Then the command is answered, with its answer not kept, rather than left waiting
 	want := []factory.ToolCall{{
 		Name: "Bash", Arg: "cat big", Detail: agentcli.AnswerOverLineLimit, State: agentcli.ToolOK, ID: "item_1",
 		Input: "cat big",
@@ -623,7 +571,7 @@ func TestCodexParser_AnswersACommandWhoseCompletedLineWasTooLongWithoutItsOutput
 	}
 }
 
-func TestStreamParser_GivesACallWithoutAnIDAsNotWaitingAndNoAnswerForItAtTheEnd(t *testing.T) {
+func TestStreamParser_GivesACallWithoutAnIDAsNotWaiting(t *testing.T) {
 	t.Parallel()
 
 	// Given a claude stream with a Bash call that has no id
@@ -632,24 +580,20 @@ func TestStreamParser_GivesACallWithoutAnIDAsNotWaitingAndNoAnswerForItAtTheEnd(
 			`"input":{"command":"go test ./..."}}]}}`,
 	}
 	p := agentcli.NewStreamParser(slog.New(slog.DiscardHandler))
-	outputs := feedOutputs(p, lines)
 
-	// When the stream ends
-	unanswered := p.Unanswered(now)
+	// When feeding the lines to it
+	calls := feedCalls(p, lines)
 
-	// Then the call is given as not waiting, and no answer without an id comes for it
+	// Then the call is given as not waiting, as no answer can name it
 	want := []factory.ToolCall{{
 		Name: "Bash", Arg: "go test ./...", State: agentcli.ToolOK, Input: `{"command":"go test ./..."}`,
 	}}
-	if diff := cmp.Diff(want, toolCalls(outputs)); diff != "" {
+	if diff := cmp.Diff(want, calls); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)
-	}
-	if len(unanswered) != 0 {
-		t.Errorf("unanswered = %+v, want none", unanswered)
 	}
 }
 
-func TestCodexParser_GivesACommandWithoutAnIDAsNotWaitingAndNoAnswerForItAtTheEnd(t *testing.T) {
+func TestCodexParser_GivesACommandWithoutAnIDAsNotWaiting(t *testing.T) {
 	t.Parallel()
 
 	// Given a codex stream that has started a command that has no id
@@ -658,18 +602,14 @@ func TestCodexParser_GivesACommandWithoutAnIDAsNotWaitingAndNoAnswerForItAtTheEn
 			`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
 	}
 	p := agentcli.NewCodexParser(slog.New(slog.DiscardHandler))
-	outputs := feedOutputs(p, lines)
 
-	// When the stream ends
-	unanswered := p.Unanswered(now)
+	// When feeding the lines to it
+	calls := feedCalls(p, lines)
 
-	// Then the command is given as not waiting, and no answer without an id comes for it
+	// Then the command is given as not waiting, as no answer can name it
 	want := []factory.ToolCall{{Name: "Bash", Arg: "go test ./...", State: agentcli.ToolOK, Input: "go test ./..."}}
-	if diff := cmp.Diff(want, toolCalls(outputs)); diff != "" {
+	if diff := cmp.Diff(want, calls); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)
-	}
-	if len(unanswered) != 0 {
-		t.Errorf("unanswered = %+v, want none", unanswered)
 	}
 }
 
@@ -698,20 +638,22 @@ func TestCodexParser_KeepsAnMCPCallsStructuredContentWhenItHasNoText(t *testing.
 	}
 }
 
-func TestCodexParser_KeepsTheBlocksOfAnMCPResultThatAreNotTextAsJSON(t *testing.T) {
+func TestCodexParser_NamesTheKindOfAnMCPResultsBlocksThatAreNotText(t *testing.T) {
 	t.Parallel()
 
 	const image = `{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}`
+	const audio = `{"type":"audio","data":"UklGRg==","mimeType":"audio/wav"}`
 	const resource = `{"type":"resource","resource":{"uri":"file:///log.txt","text":"FAIL"}}`
 	for _, tt := range []struct{ name, result, want string }{
-		{"only an image", `{"content":[` + image + `],"structured_content":null}`, image},
+		{"only an image", `{"content":[` + image + `],"structured_content":null}`, "[image]"},
 		{
-			"text and a resource", `{"content":[{"type":"text","text":"1 log"},` + resource + `],"structured_content":null}`,
-			"1 log\n" + resource,
+			"text between a sound and a file",
+			`{"content":[` + audio + `,{"type":"text","text":"1 log"},` + resource + `],"structured_content":null}`,
+			"[audio]\n1 log\n[resource]",
 		},
 		{
 			"an image and structured content", `{"content":[` + image + `],"structured_content":{"width":2}}`,
-			image + "\n" + `{"width":2}`,
+			"[image]\n" + `{"width":2}`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -724,7 +666,7 @@ func TestCodexParser_KeepsTheBlocksOfAnMCPResultThatAreNotTextAsJSON(t *testing.
 			// When feeding the line to a codex parser
 			calls := feedCalls(agentcli.NewCodexParser(slog.New(slog.DiscardHandler)), lines)
 
-			// Then the call's answer holds every block
+			// Then the call's answer names each such block's kind in its place, without its content
 			if len(calls) != 1 || calls[0].Output != tt.want {
 				t.Errorf("calls = %+v, want one with the answer %q", calls, tt.want)
 			}
@@ -732,23 +674,26 @@ func TestCodexParser_KeepsTheBlocksOfAnMCPResultThatAreNotTextAsJSON(t *testing.
 	}
 }
 
-func TestStreamParser_KeepsAnImageOfAToolResultAsJSONAndOutOfItsDetail(t *testing.T) {
+func TestStreamParser_KeepsAFailureBetweenTwoLargeImagesOfAToolResult(t *testing.T) {
 	t.Parallel()
 
-	// Given a claude Read call whose result is an image
-	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}`
+	// Given a claude call whose result is a failure message between two images of 100 KiB
+	image := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` +
+		strings.Repeat("A", 100<<10) + `"}}`
 	lines := []string{
 		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read",` +
 			`"input":{"file_path":"a.png"}}]}}`,
-		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[` + image + `]}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[` + image +
+			`,{"type":"text","text":"FAIL: no button"},` + image + `]}]}}`,
 	}
 
 	// When feeding the lines to a claude parser
 	calls := feedCalls(agentcli.NewStreamParser(slog.New(slog.DiscardHandler)), lines)
 
-	// Then the call's answer is the image's JSON and its detail is empty
+	// Then the answer holds the message with the images' kind around it, and the detail is the message
 	want := []factory.ToolCall{{
-		Name: "Read", Arg: "a.png", State: agentcli.ToolOK, ID: "t1", Input: `{"file_path":"a.png"}`, Output: image,
+		Name: "Read", Arg: "a.png", Detail: "FAIL: no button", State: agentcli.ToolOK, ID: "t1",
+		Input: `{"file_path":"a.png"}`, Output: "[image]\nFAIL: no button\n[image]",
 	}}
 	if diff := cmp.Diff(want, calls); diff != "" {
 		t.Errorf("calls (-want +got):\n%s", diff)

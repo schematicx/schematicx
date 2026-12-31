@@ -234,17 +234,6 @@ var (
 	codexFailedStart   = regexp.MustCompile(`"status"\s*:\s*"failed"|"exit_code"\s*:\s*-?[1-9]`)
 )
 
-// Unanswered is an Answer output for each started call that never completed, failed with NoAnswer.
-func (p *CodexParser) Unanswered(at time.Time) []Output {
-	outputs := make([]Output, 0, len(p.waiting))
-	for _, id := range p.waiting {
-		call := ToolCall{ID: id, State: ToolFailed, Detail: NoAnswer}
-		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
-	}
-	p.waiting = nil
-	return outputs
-}
-
 // report is the report output of a report call: its progress sentence, shown as progress rather than a tool step.
 func (p *CodexParser) report(arguments json.RawMessage, at time.Time) []Output {
 	var args struct {

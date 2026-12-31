@@ -73,9 +73,6 @@ type ToolCall struct {
 // MaxToolText is how many bytes of a tool call's input, and of its answer, are kept: the first and the last half.
 const MaxToolText = 64 << 10
 
-// NoAnswer is the detail of a tool call that was still waiting for its answer when the program's output ended.
-const NoAnswer = "no answer: the program ended first"
-
 // AnswerOverLineLimit is the detail of a tool call whose answer came on a line longer than the reader takes, so its
 // text was not kept.
 var AnswerOverLineLimit = fmt.Sprintf("answer not kept: its line was over the %d MiB limit", maxLineBytes>>20)
@@ -119,7 +116,4 @@ type Parser interface {
 	// Skipped reads the first bytes of a line too long to read whole and returns the outputs it completes, read at at:
 	// a tool call it answered has AnswerOverLineLimit as its detail.
 	Skipped(prefix []byte, at time.Time) []Output
-	// Unanswered is, at the end of the stream, the tool calls still waiting for their answers, failed with NoAnswer,
-	// as outputs read at at. It gives them once.
-	Unanswered(at time.Time) []Output
 }

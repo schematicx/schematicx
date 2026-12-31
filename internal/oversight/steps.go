@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/sqlite"
 )
 
@@ -51,7 +52,7 @@ type stepsAnswer struct {
 }
 
 // stepPart is part of one step's data as JSON text, from character From on; Next is where the next part starts, 0 at
-// the end. Version names the data the part was cut from: a tool call's answer changes its step in place.
+// the end. Version names the data the part was cut from: a tool call's answer, or its run's status, changes its step.
 type stepPart struct {
 	runAnswer
 	ID      int64  `json:"id"`
@@ -101,6 +102,9 @@ func (o *Oversight) readSteps(ctx context.Context, a runAnswer, runID int64, bef
 	}
 	steps, text := make([]runStep, 0, stepsPerPage), 0
 	for _, row := range rows {
+		if row.Entry, err = row.Entry.ShownIn(factory.Status(a.Status)); err != nil {
+			return engine.ToolResult{}, fmt.Errorf("read run steps: %w", err)
+		}
 		s := pagedStep(row)
 		size := len([]rune(string(s.Data))) + len([]rune(s.Text))
 		if len(steps) == stepsPerPage || (len(steps) > 0 && text+size > stepsPageText) {
@@ -138,9 +142,12 @@ func (o *Oversight) readStep(ctx context.Context, a runAnswer, runID, id int64, 
 	if err != nil {
 		return engine.ToolResult{}, fmt.Errorf("read run step: %w", err)
 	}
+	if row.Entry, err = row.Entry.ShownIn(factory.Status(a.Status)); err != nil {
+		return engine.ToolResult{}, fmt.Errorf("read run step: %w", err)
+	}
 	current := dataVersion(row.Entry.Data)
 	if version != nil && *version != current {
-		return toolError("read_run: step %d changed since the part of version %s, as a tool call's answer came; "+
+		return toolError("read_run: step %d changed since the part of version %s, as a tool call's answer came or its run stopped; "+
 			"read it again from 0: its version is now %s.", id, *version, current), nil
 	}
 	data := []rune(string(row.Entry.Data))

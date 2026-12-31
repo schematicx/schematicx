@@ -2,6 +2,8 @@ package factory
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"time"
 )
 
@@ -72,9 +74,13 @@ type ToolsData struct {
 const (
 	ToolOK     = "ok"
 	ToolFailed = "failed"
-	// ToolRunning is the state the page is sent for a call waiting for its answer; it is never stored.
-	ToolRunning = "running"
+	// ToolRunning and ToolUnanswered are how a call without an answer is shown, by its run's status; never stored.
+	ToolRunning    = "running"
+	ToolUnanswered = "unanswered"
 )
+
+// NoAnswerRecorded is the detail a call is shown with when its run no longer runs and gave it no answer.
+const NoAnswerRecorded = "no answer recorded"
 
 // ToolCall is one tool call: in the shape of ToolCallWire in web/src/types.ts the tool, what it was called on and the
 // first line of its result, and, kept for reading a run but not sent to the page, its ID in the program's stream, its
@@ -113,6 +119,44 @@ func (c *ToolCall) Answer(a AnswerData) {
 	if a.Detail != "" {
 		c.Detail = a.Detail
 	}
+}
+
+// shownIn is c as a run of status shows it: one without an answer is running only while the run is.
+func (c ToolCall) shownIn(status Status) ToolCall {
+	if !c.Waiting {
+		return c
+	}
+	c.Waiting = false
+	if status == RunRunning {
+		c.State = ToolRunning
+	} else {
+		c.State, c.Detail = ToolUnanswered, NoAnswerRecorded
+	}
+	return c
+}
+
+// ShownIn is e as a run of status shows it: the calls of a tools entry that have no answer are running while the run
+// is, and else unanswered.
+func (e Entry) ShownIn(status Status) (Entry, error) {
+	if e.Kind != KindTools {
+		return e, nil
+	}
+	var d ToolsData
+	if err := json.Unmarshal(e.Data, &d); err != nil {
+		return Entry{}, fmt.Errorf("tools entry %d: %w", e.Seq, err)
+	}
+	if !slices.ContainsFunc(d.Tools, func(c ToolCall) bool { return c.Waiting }) {
+		return e, nil
+	}
+	for i, c := range d.Tools {
+		d.Tools[i] = c.shownIn(status)
+	}
+	data, err := json.Marshal(d)
+	if err != nil {
+		return Entry{}, fmt.Errorf("tools entry %d: %w", e.Seq, err)
+	}
+	e.Data = data
+	return e, nil
 }
 
 // QuestionData is a question entry's data: what the agent asked the person and when.
