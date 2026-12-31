@@ -141,7 +141,7 @@ function toDetailWire(item: WorkItemDetail): WorkItemDetailResponse {
   const run = toRunWire(item);
   const detail: WorkItemDetailResponse = {
     seq: 0,
-    ...toWire(summary),
+    ...toWire({ ...summary, status: item.status === "queued" ? "running" : item.status }),
     run,
     waitingOnSpawns: 0,
     agents: agents.map(({ startTime, endTime, duration: _dur, provider = "claude", ...agent }): AgentWire => {

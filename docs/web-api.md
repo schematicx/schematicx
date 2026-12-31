@@ -355,7 +355,9 @@ its end sends the `signed_in` entry, then `status: queued` again. Once the run s
 `running`, and one on the main line its `issue` entry, with no status. Only `done` and `failed` end the stream.
 
 A main-line `issue` entry opens a run each time it starts, and a `running` after `done`, `failed` or a hold on GitHub
-is a new run's. The page asks for the work item again at both, as only the answer says which run's entries to show.
+is a new run's. The page asks for the work item again at both, as only the answer says which run's entries to show. It
+tells a hold on GitHub by the run's `done` entry: a run that waits for a reply or its spawned agents has none, and goes
+on in place.
 
 A `tools` entry carries its own `seq`. A call without an answer is sent `running` while its run is running, and else
 `unanswered` with the detail `no answer recorded`; a `status` event sends no such entry again, so the page changes the

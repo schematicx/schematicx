@@ -72,8 +72,8 @@ export type ChatEntry =
     };
 
 /** One agent of a work item, one per visit to a station, at the state of its latest run. */
-/** "queued" only for a spawned agent that has not started yet. */
-type AgentStatus = WorkItemStatus | 'queued';
+/** "queued" for a spawned agent that has not started yet, and for a run held for a sign-in. */
+export type AgentStatus = WorkItemStatus | 'queued';
 
 export interface AgentSummary {
   station: string;
@@ -98,7 +98,8 @@ export interface AgentSummary {
 }
 
 /** A work item with what its page and its agent's chat page show. */
-export interface WorkItemDetail extends WorkItemSummary {
+export interface WorkItemDetail extends Omit<WorkItemSummary, "status"> {
+  status: AgentStatus;
   /** Clock time the agent started, e.g. "14:20". */
   startTime: string;
   /** `link` is where the person acts, such as the PR a GitHub wait is for. */

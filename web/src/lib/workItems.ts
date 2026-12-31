@@ -1,4 +1,4 @@
-import type { AgentSummary, ChatEntry, ToolCall, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
+import type { AgentStatus, AgentSummary, ChatEntry, ToolCall, WorkItemDetail, WorkItemStatus, WorkItemSummary } from "../data/types";
 import { bannerOf } from "./banner";
 import { providerLine } from "./provider";
 import { branchUpdatedText, NO_ANSWER_TEXT, skippedText, unreportedText } from "./text";
@@ -14,7 +14,9 @@ import type {
   WorkItemWire,
 } from "../types";
 
-function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItemStatus {
+function shownStatus(status: WorkItemWire["status"] | AgentStatusWire): WorkItemStatus;
+function shownStatus(status: WorkItemWire["status"] | AgentStatusWire | "queued"): AgentStatus;
+function shownStatus(status: WorkItemWire["status"] | AgentStatusWire | "queued"): AgentStatus {
   return status === "needs-input" ? "waiting" : status;
 }
 
@@ -173,7 +175,7 @@ function toAgentSummary(wire: AgentWire, timeZone?: string): AgentSummary {
   const agent: AgentSummary = {
     station,
     number,
-    status: status === "queued" ? status : shownStatus(status),
+    status: shownStatus(status),
     startTime: clockText(startedAt, timeZone),
     duration: endedAt ? elapsedText((Date.parse(endedAt) - Date.parse(startedAt)) / 1000) : "",
     provider,
@@ -223,7 +225,7 @@ function withEntry(chat: ChatEntry[], issue: number, entry: RunEntryWire, timeZo
 }
 
 /** The chat as a run of `status` shows it: its calls without an answer are running only while the run is. */
-function withRunStatus(chat: ChatEntry[], status: WorkItemStatus): ChatEntry[] {
+function withRunStatus(chat: ChatEntry[], status: AgentStatus): ChatEntry[] {
   const shown = (tool: ToolCall): ToolCall =>
     tool.state !== "running" && tool.state !== "unanswered"
       ? tool
@@ -286,12 +288,13 @@ export type LiveWorkItemChange =
 
 export const NO_LIVE_WORK_ITEM: LiveWorkItem = { item: undefined, seq: 0, pending: [] };
 
-// A finished, failed or GitHub-held item goes on in a new run; a run waiting for the person goes on as the same run. An
-// issue entry opens a run at each start, a new one or one held for a sign-in. Only an answer says which run is shown.
+// After a done entry or a failure the item goes on in a new run; a wait for the person or for spawned agents ends in the
+// same run. An issue entry opens a run at each start. Only an answer says which run is shown.
 const startsRun = (item: WorkItemDetail, event: WorkItemEventWire) => {
   if (event.type === "moved" || event.agent) return false;
   if (event.type === "entry") return event.entry.kind === "issue";
-  return event.status === "running" && (item.status === "done" || item.status === "failed" || item.waitingOnGitHub === true);
+  if (event.status !== "running") return false;
+  return item.status === "done" || item.status === "failed" || item.chat.some((entry) => entry.kind === "done");
 };
 
 // Applies the pending events that follow on from `seq` without a gap or a run's start; the rest wait for an answer.

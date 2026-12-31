@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import type { RunEntryWire, WorkItemDetailResponse, WorkItemEventWire, WorkItemWire } from "../types";
 import { applyWorkItemEvent, NO_LIVE_WORK_ITEM, reduceLiveWorkItem, toAgentChat, toWorkItemDetail, toWorkItemSummary } from "./workItems";
-import { parseJson } from "./wireJson";
 
 const WIRE: WorkItemWire = {
   id: "w-13",
@@ -826,19 +825,33 @@ test("Given a hold on GitHub over a run with an unanswered command When the hold
   // Given
   const held = sendTo(
     liveWithRunningCommand(),
-    { type: "entry", seq: 3, entry: { kind: "event", event: "threads_open", pr: 12, at: "2026-12-03T13:40:00Z" } },
+    { type: "entry", seq: 3, entry: { kind: "done", text: "Built.", next: "review", at: "2026-12-03T13:30:00Z" } },
     { type: "status", seq: 4, status: "waiting" },
   );
 
   // When
-  const resumed = sendTo(held, { type: "status", seq: 5, status: "running" });
+  const resumed = sendTo(
+    held,
+    { type: "entry", seq: 5, entry: { kind: "event", event: "replied", pr: 12, at: "2026-12-03T13:40:00Z" } },
+    { type: "status", seq: 6, status: "running" },
+  );
 
   // Then
-  expect([callIn(resumed), resumed.pending.map((event) => event.seq)]).toEqual([[["unanswered", "no answer recorded"]], [5]]);
+  expect([callIn(resumed), resumed.pending.map((event) => event.seq)]).toEqual([[["unanswered", "no answer recorded"]], [6]]);
 });
 
-// The stream sends a sign-in hold as queued, which WorkItemEventWire does not name.
-const queuedAt = (seq: number) => parseJson<WorkItemEventWire>(JSON.stringify({ type: "status", seq, status: "queued" }));
+test("Given a parent waiting for its spawned agents after a tool call When they finish Then its run goes on in place without an answer", () => {
+  // Given
+  const waiting = sendTo(liveWithRunningCommand(), { type: "status", seq: 3, status: "waiting" });
+
+  // When
+  const resumed = sendTo(waiting, { type: "status", seq: 4, status: "running" }, { type: "entry", seq: 5, entry: SAY("Merging.") });
+
+  // Then
+  expect([resumed.item?.status, said(resumed), resumed.pending]).toEqual(["running", ["Merging."], []]);
+});
+
+const queuedAt = (seq: number): WorkItemEventWire => ({ type: "status", seq, status: "queued" });
 
 test("Given a run held for a sign-in with an unanswered command When the run starts again Then an answer shows the command running", () => {
   // Given
