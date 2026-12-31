@@ -304,6 +304,31 @@ func TestGatewayStart_ExitsNamingTheKeyVariableWithoutIt(t *testing.T) {
 	}
 }
 
+func TestGatewayStart_ExitsOneNamingTheKeyVariableWhenTheEngineRefusesItsKey(t *testing.T) {
+	// Given a stand-in engine taking the key the-runners-key, and a gateway folder naming it, with another key set
+	_, engine := newStandInEngine(t)
+	dir := gatewayFolder(t, engine, "")
+	t.Setenv(runnerKeyEnv, "a-wrong-key")
+	t.Setenv("GITHUB_TOKEN", "t")
+	listen := func(string) (net.Listener, error) {
+		var lc net.ListenConfig
+		return lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	// When the gateway starts on the folder
+	var out, errOut syncBuffer
+	code := serveGateway(ctx, gatewayOptions{dir: dir, gitHubURL: "http://127.0.0.1:1"}, listen, &out, &errOut,
+		slog.New(slog.DiscardHandler))
+
+	// Then it exits 1 by itself, before the time limit, naming the key's variable
+	if code != 1 || ctx.Err() != nil || !strings.Contains(errOut.String(), runnerKeyEnv) {
+		t.Errorf("gateway start = %d after %v, stderr %q; want 1 by itself naming %s", code, ctx.Err(), errOut.String(),
+			runnerKeyEnv)
+	}
+}
+
 // standInEngine serves a board of gateway jobs under the key the gateway takes it with, and records every other
 // request as its method and path.
 type standInEngine struct {

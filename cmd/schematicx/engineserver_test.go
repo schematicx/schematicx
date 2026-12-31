@@ -45,7 +45,7 @@ func TestEngineServer_HoldsTheGatewaysWantedForItsFullTimeAfterTheSignal(t *test
 
 	// When the gateway asks whether the job is still wanted
 	asked := time.Now()
-	wanted, err := taker.Wanted(t.Context(), j.ID)
+	wanted, err := taker.Wanted(t.Context(), j)
 
 	// Then the request is held for its full time, not answered at once, and the job is still wanted
 	if held := time.Since(asked); held < holdFor || !wanted || err != nil {

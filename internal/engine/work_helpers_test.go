@@ -134,12 +134,12 @@ func (f *jobFeed) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	}
 }
 
-func (f *jobFeed) Wanted(ctx context.Context, id int64) (bool, error) {
-	return f.taker.Wanted(ctx, id)
+func (f *jobFeed) Wanted(ctx context.Context, job gatewayjobs.Job) (bool, error) {
+	return f.taker.Wanted(ctx, job)
 }
 
-func (f *jobFeed) Answer(ctx context.Context, id int64, answer gatewayjobs.Answer) (bool, error) {
-	return f.taker.Answer(ctx, id, answer)
+func (f *jobFeed) Answer(ctx context.Context, job gatewayjobs.Job, answer gatewayjobs.Answer) (bool, error) {
+	return f.taker.Answer(ctx, job, answer)
 }
 
 // restart puts a new gateway over g's home folder in the place of the one serving now, as a gateway's restart does:
