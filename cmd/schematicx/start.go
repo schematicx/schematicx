@@ -198,7 +198,7 @@ func jiraTokens(tokens gateway.Tokens, cfg config.Config) gateway.Tokens {
 }
 
 // withJira is tracker, or with cfg's jira block a tracker sending Jira's keys to Jira through client and every other
-// key to tracker, so that a Jira ticket's writes end in ticket.ErrUnsupported, not in GitHub's parse of its key.
+// key to tracker, so that a Jira ticket's writes never reach GitHub's parse of its key.
 func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client) ticket.Tracker {
 	if cfg.Jira == nil {
 		return tracker
