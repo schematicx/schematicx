@@ -514,3 +514,34 @@ func TestReadRun_ShowsTheStatusAndTheStepsOfOneMomentWhenTheRunParksMeanwhile(t 
 		t.Errorf("status = %s, steps (-want +got):\n%s", page.Status, diff)
 	}
 }
+
+func TestReadRun_AnswersAStepsCallWithItsFullInputAndAnswer(t *testing.T) {
+	// Given G-1 whose build 1 ran a command with an input and an answer
+	s, runs := startedRuns(t, 1)
+	call := factory.ToolCall{
+		Name: "Bash", Arg: "go test ./...", Detail: "ok  internal/a", State: factory.ToolOK, ID: "t1",
+		Input: `{"command":"go test ./..."}`, Output: "ok  internal/a\nok  internal/b\n",
+	}
+	entry := newEntry(t, factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{call}})
+	if _, err := s.AddRunEntry(t.Context(), runs[0], entry); err != nil {
+		t.Fatal(err)
+	}
+
+	// When reading the run's steps
+	var page stepsPage
+	decodeAnswer(t, callReadRun(t, s, `{"ref":"G-1","station":"build","number":1,"steps":{}}`), &page)
+
+	// Then the command's step holds the call with its whole input and answer
+	var read factory.ToolsData
+	for _, st := range page.Steps {
+		if st.Kind != factory.KindTools {
+			continue
+		}
+		if err := json.Unmarshal(st.Data, &read); err != nil {
+			t.Fatalf("decode step %s: %v", st.Data, err)
+		}
+	}
+	if diff := cmp.Diff([]factory.ToolCall{call}, read.Tools); diff != "" {
+		t.Errorf("tools (-want +got):\n%s", diff)
+	}
+}

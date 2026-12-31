@@ -13,7 +13,7 @@ var migratedTemplate = sync.OnceValues(migratedTemplateFile)
 
 // openMigrated opens a copy, in t.TempDir(), of a database migrated by every embedded migration.
 // Each call writes a new file, so tests never share state.
-func openMigrated(t *testing.T) *Store {
+func openMigrated(t testing.TB) *Store {
 	t.Helper()
 	data, err := migratedTemplate()
 	if err != nil {
@@ -27,7 +27,7 @@ func openMigrated(t *testing.T) *Store {
 }
 
 // reopen opens the database at path with Open, migrating it to the latest version, and closes it when the test ends.
-func reopen(t *testing.T, path string) *Store {
+func reopen(t testing.TB, path string) *Store {
 	t.Helper()
 	s, err := Open(t.Context(), path)
 	if err != nil {
