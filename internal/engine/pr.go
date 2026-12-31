@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
@@ -506,16 +507,57 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	}
 	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
+	started := s.engine.now()
 	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
-		if outcomeUnknown(err) {
+		if !outcomeUnknown(err) {
+			return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
+		}
+		held, known := s.holdsComment(ctx, number, in.Text, started)
+		if !known {
 			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost, so the comment may be on pull request "+
 				"#%d already; read the pull request before commenting again: %s", number,
 				commandoutput.FirstLine(err.Error(), err))), nil
 		}
-		return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
+		if !held {
+			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost and the comment is not on pull request "+
+				"#%d; call comment_pr again: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
+		}
 	}
+	return s.recordComment(ctx, number, in.Text)
+}
+
+// commentClockSlack is how long before a call's start a comment GitHub dates may be and still count as the call's,
+// since GitHub's clock is not the engine's.
+const commentClockSlack = time.Minute
+
+// holdsComment reports whether pull request number has a comment of text by the poster's login made since started.
+// known is false while the login is unknown or the comments cannot be read.
+func (s ToolSet) holdsComment(ctx context.Context, number int, text string, started time.Time) (held, known bool) {
+	_, login, _, ok := s.answerer(ctx)
+	if !ok || login == "" {
+		return false, false
+	}
+	comments, err := s.pulls().PullRequestComments(ctx, s.run.Repo, number)
+	if err != nil {
+		return false, false
+	}
+	since := started.Add(-commentClockSlack)
+	for _, c := range comments {
+		if !sameBody(c.Body, text) || !strings.EqualFold(c.Author, login) {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, c.CreatedAt)
+		if err == nil && !at.Before(since) {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// recordComment records the comment of text on pull request number in the run's history and answers that it is posted.
+func (s ToolSet) recordComment(ctx context.Context, number int, text string) (ToolResult, error) {
 	at := s.engine.now()
-	entry, err := factory.NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: in.Text, At: formatTime(at)}, at)
+	entry, err := factory.NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: text, At: formatTime(at)}, at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}

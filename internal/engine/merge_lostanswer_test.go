@@ -44,35 +44,95 @@ func TestMergePR_ReportsMergedWhenTheGatewaysAnswerToAMergeGitHubCarriedOutWasLo
 	}
 }
 
-// lostCommentAnswer is Pulls whose comments GitHub posts, but whose answer to each is lost on its way back from the
-// gateway.
-type lostCommentAnswer struct{ engine.Pulls }
+// lostCommentAnswer is Pulls whose comments GitHub posts, unless unsent, but whose answer to each is lost on its way
+// back from the gateway.
+type lostCommentAnswer struct {
+	engine.Pulls
+	unsent bool
+}
 
 func (l lostCommentAnswer) CreateComment(ctx context.Context, repo string, number int, body string) error {
-	if err := l.Pulls.CreateComment(ctx, repo, number, body); err != nil {
-		return err
+	if !l.unsent {
+		if err := l.Pulls.CreateComment(ctx, repo, number, body); err != nil {
+			return err
+		}
 	}
 	return &gateway.OutcomeUnknownError{
 		Method: http.MethodPost, Path: "/gateway/v1/repos/acme/widgets/issues/12/comments", Err: io.ErrUnexpectedEOF,
 	}
 }
 
-func TestCommentPR_SaysTheCommentMayBePostedWhenTheGatewaysAnswerWasLost(t *testing.T) {
+// lostCommentFixture is a comment_pr fixture on PR #12 whose token's login is factory-bot and whose gateway loses
+// the answer to each comment, posting it unless unsent.
+func lostCommentFixture(t *testing.T, gh *commentPRGitHub, unsent bool) fixture {
+	t.Helper()
+	f := commentPRFixture(t, gh)
+	f.engine.Pulls = lostCommentAnswer{Pulls: f.engine.Pulls, unsent: unsent}
+	f.engine.Trust = github.NewTrust("factory-bot", nil)
+	setPR(t, f, 12)
+	return f
+}
+
+func TestCommentPR_RecordsTheCommentWhenTheGatewaysAnswerWasLostButGitHubHasIt(t *testing.T) {
 	t.Parallel()
 
 	// Given a station listing comment_pr whose open PR #12 takes the comment, with the gateway's answer to it lost
 	gh := &commentPRGitHub{state: "open"}
-	f := commentPRFixture(t, gh)
-	f.engine.Pulls = lostCommentAnswer{f.engine.Pulls}
-	setPR(t, f, 12)
+	f := lostCommentFixture(t, gh, false)
 
 	// When the agent calls comment_pr
 	answer := commentPRRun(t, f, textArgs(t, "hi"))
 
-	// Then the answer is an error saying the comment may be posted already, not that GitHub could not be reached
+	// Then it answers that it commented, records one comment entry, and GitHub holds the comment once
+	if answer.IsError || answer.Content[0].Text != "Commented on pull request #12." {
+		t.Errorf("answer = %+v, want %q", answer, "Commented on pull request #12.")
+	}
+	if got := commentEntries(t, f); len(got) != 1 || got[0].PR != 12 || got[0].Text != "hi" {
+		t.Errorf("comment entries = %+v, want one of \"hi\" on #12", got)
+	}
+	if got := gh.posted(); len(got) != 1 {
+		t.Errorf("comments = %q, want the one comment", got)
+	}
+}
+
+func TestCommentPR_SaysTheCommentIsNotPostedWhenTheGatewaysAnswerWasLostAndGitHubLacksIt(t *testing.T) {
+	t.Parallel()
+
+	// Given a station listing comment_pr whose open PR #12 never gets the comment, with the gateway's answer lost
+	gh := &commentPRGitHub{state: "open"}
+	f := lostCommentFixture(t, gh, true)
+
+	// When the agent calls comment_pr
+	answer := commentPRRun(t, f, textArgs(t, "hi"))
+
+	// Then the answer is an error saying the comment is not on #12, and no comment entry is recorded
+	want := "comment_pr: GitHub's answer was lost and the comment is not on pull request #12; call comment_pr again"
+	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, want) {
+		t.Errorf("answer = %+v, want an error starting %q", answer, want)
+	}
+	if got := commentEntries(t, f); len(got) != 0 {
+		t.Errorf("comment entries = %+v, want none", got)
+	}
+}
+
+func TestCommentPR_SaysTheCommentMayBePostedWhenTheAnswerWasLostAndTheCommentsCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	// Given a station listing comment_pr whose open PR #12 takes the comment, with the gateway's answer to it lost
+	// and the PR's comments unreadable
+	gh := &commentPRGitHub{state: "open", listStatus: http.StatusInternalServerError}
+	f := lostCommentFixture(t, gh, false)
+
+	// When the agent calls comment_pr
+	answer := commentPRRun(t, f, textArgs(t, "hi"))
+
+	// Then the answer is an error saying the comment may be posted already, and no comment entry is recorded
 	want := "comment_pr: GitHub's answer was lost, so the comment may be on pull request #12 already"
 	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, want) {
 		t.Errorf("answer = %+v, want an error starting %q", answer, want)
+	}
+	if got := commentEntries(t, f); len(got) != 0 {
+		t.Errorf("comment entries = %+v, want none", got)
 	}
 }
 
