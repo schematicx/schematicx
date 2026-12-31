@@ -11,7 +11,8 @@ import (
 // ErrUnsupported is wrapped by the error of an operation the tracker cannot do; the engine goes on without it.
 var ErrUnsupported = errors.New("the tracker does not support this")
 
-// ErrTicketClosed is wrapped by the error of LinkSubTask for a ticket that is closed, which is not linked.
+// ErrTicketClosed is wrapped by the error of LinkSubTask, and of CreateSubTask for a ticket an earlier attempt created,
+// when the ticket is closed, which is not linked.
 var ErrTicketClosed = errors.New("the ticket is closed")
 
 // ErrMayExist is wrapped by the error of CreateSubTask for a ticket whose creation's answer was lost and that the
@@ -33,7 +34,8 @@ type Tracker interface {
 	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
 	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
 	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error. One
-	// the tracker may have created, but does not show, answers no ticket and an error wrapping ErrMayExist.
+	// the tracker may have created, but does not show, answers no ticket and an error wrapping ErrMayExist; one
+	// it shows closed answers it, not made a sub-task, with an error wrapping ErrTicketClosed.
 	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (factory.Ticket, error)
 	// LinkSubTask makes the existing ticket with key a sub-task of the ticket with parentKey, marked blocked by each of
 	// blockedBy it is not marked blocked by yet. A tracker that cannot link sub-tasks answers an error wrapping

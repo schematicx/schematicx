@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/engine"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 )
@@ -146,51 +147,96 @@ func TestCommentPR_SaysTheCommentMayBePostedWhenTheAnswerWasLostAndTheCommentsCa
 	}
 }
 
-func TestCommentPR_PostsNothingMoreWhenCalledAgainAfterACommentWhoseAnswerWasLost(t *testing.T) {
+func TestCommentPR_PostsNothingMoreWhenTheNextCallFindsTheCommentWhoseAnswerWasLost(t *testing.T) {
 	t.Parallel()
 
-	tests := map[string]struct {
-		// hidden is how many reads of the comments after the post do not show it yet; one call makes one.
-		hidden int
-	}{
-		"found by the first call":  {hidden: 0},
-		"found by the second call": {hidden: 1},
+	// Given a run that may only use comment_pr, whose gateway posts the comment on PR #12 and loses the answer, and a
+	// GitHub that does not show the comment to the first call
+	gh := &commentPRGitHub{state: "open", hidden: 1}
+	f := grantedCommentFixture(t, gh)
+	forRun := f.engine.ForRun
+	f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
+		clients := forRun(runID, regrant)
+		clients.Pulls = lostCommentAnswer{Pulls: clients.Pulls}
+		return clients
 	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			// Given a run that may only use comment_pr, whose gateway posts the comment on PR #12 and loses the answer, and a
-			// GitHub that shows the comment after the case's reads
-			gh := &commentPRGitHub{state: "open", hidden: tt.hidden}
-			f := grantedCommentFixture(t, gh)
-			forRun := f.engine.ForRun
-			f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
-				clients := forRun(runID, regrant)
-				clients.Pulls = lostCommentAnswer{Pulls: clients.Pulls}
-				return clients
-			}
-			f.engine.Trust = github.NewTrust("factory-bot", nil)
-			f.engine.LostAnswerDelay = time.Minute
-			setPR(t, f, 12)
-			out := filepath.Join(t.TempDir(), "second")
-			args := textArgs(t, "hi")
+	f.engine.Trust = github.NewTrust("factory-bot", nil)
+	f.engine.LostAnswerDelay = time.Minute
+	setPR(t, f, 12)
+	out := filepath.Join(t.TempDir(), "second")
+	args := textArgs(t, "hi")
 
-			// When the agent calls comment_pr twice with the same text
-			fakeClaude(t, f.engine, "tool comment_pr '"+args+"' /dev/null\ntool comment_pr '"+args+"' '"+out+"'")
-			if err := f.engine.RunOnce(t.Context()); err != nil {
-				t.Fatalf("RunOnce: %v", err)
-			}
+	// When the agent calls comment_pr twice with the same text
+	fakeClaude(t, f.engine, "tool comment_pr '"+args+"' /dev/null\ntool comment_pr '"+args+"' '"+out+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
 
-			// Then the second call succeeds, GitHub got the comment once, and the history holds one entry
-			if answer := readToolAnswer(t, out); answer.IsError {
-				t.Errorf("second answer = %+v, want a non-error", answer)
-			}
-			if got := gh.posted(); len(got) != 1 {
-				t.Errorf("comments posted = %q, want one", got)
-			}
-			if got := commentEntries(t, f); len(got) != 1 || got[0].Text != "hi" {
-				t.Errorf("comment entries = %+v, want one of \"hi\"", got)
-			}
-		})
+	// Then the second call says the comment is there already, GitHub got it once, and the history holds one entry
+	answer := readToolAnswer(t, out)
+	if answer.IsError || !strings.Contains(answer.Content[0].Text, "nothing was posted again") {
+		t.Errorf("second answer = %+v, want a non-error saying nothing was posted again", answer)
+	}
+	if got := gh.posted(); len(got) != 1 {
+		t.Errorf("comments posted = %q, want one", got)
+	}
+	if got := commentEntries(t, f); len(got) != 1 || got[0].Text != "hi" {
+		t.Errorf("comment entries = %+v, want one of \"hi\"", got)
+	}
+}
+
+func TestCommentPR_DoesNotTakeAStrangersCommentOfTheSameTextForTheLostOne(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose comment "hi" on PR #12 never reaches GitHub, its answer lost, while a stranger posts "hi"
+	gh := &commentPRGitHub{state: "open", strangers: []string{"hi"}}
+	f := lostCommentFixture(t, gh, true)
+
+	// When the agent calls comment_pr
+	answer := commentPRRun(t, f, textArgs(t, "hi"))
+
+	// Then the answer is an error saying the comment could not be found, and no comment entry is recorded
+	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, commentNotFound) {
+		t.Errorf("answer = %+v, want an error starting %q", answer, commentNotFound)
+	}
+	if got := commentEntries(t, f); len(got) != 0 {
+		t.Errorf("comment entries = %+v, want none", got)
+	}
+}
+
+// failingRecord is a Store that fails to record a comment.
+type failingRecord struct{ engine.Store }
+
+func (failingRecord) RecordComment(context.Context, int64, factory.CommentAttempt, factory.Entry) (int64, error) {
+	return 0, errors.New("disk full")
+}
+
+func TestCommentPR_PostsNothingMoreWhenCalledAgainAfterAPostedCommentCouldNotBeRecorded(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose comment on PR #12 was posted and answered, but could not be recorded in the history
+	gh := &commentPRGitHub{state: "open"}
+	f := commentPRFixture(t, gh)
+	f.engine.Trust = github.NewTrust("factory-bot", nil)
+	f.engine.LostAnswerDelay = time.Minute
+	tools, _ := commentPRTools(t, f)
+	args := json.RawMessage(textArgs(t, "hi"))
+	recording := f.engine.Store
+	f.engine.Store = failingRecord{recording}
+	if answer, err := tools.Call(t.Context(), "comment_pr", args); err == nil {
+		t.Fatalf("first call = %+v, want an error", answer)
+	}
+	f.engine.Store = recording
+
+	// When the agent calls comment_pr again
+	answer, err := tools.Call(t.Context(), "comment_pr", args)
+
+	// Then it succeeds, with one comment posted and one entry recorded
+	if err != nil || answer.IsError {
+		t.Errorf("second call = %+v, %v; want a non-error", answer, err)
+	}
+	if posted, entries := gh.posted(), commentEntries(t, f); len(posted) != 1 || len(entries) != 1 {
+		t.Errorf("%d comments posted with %d entries, want one each", len(posted), len(entries))
 	}
 }
 
@@ -223,10 +269,10 @@ func TestCommentPR_PostsTheCommentOnTheNextCallWhenTheLostOneNeverReachedGitHub(
 	}
 }
 
-func TestCommentPR_PostsNothingMoreAfterAFoundCommentWasEditedOnGitHub(t *testing.T) {
+func TestCommentPR_PostsANewCommentWhenCalledAgainAfterTheLostOneWasFound(t *testing.T) {
 	t.Parallel()
 
-	// Given a run whose comment "hi" on PR #12 was found after its answer was lost, and edited on GitHub since
+	// Given a run whose comment "hi" on PR #12 lost its answer, was found and was answered as posted
 	gh := &commentPRGitHub{state: "open"}
 	f := lostCommentFixture(t, gh, false)
 	tools, _ := commentPRTools(t, f)
@@ -234,17 +280,16 @@ func TestCommentPR_PostsNothingMoreAfterAFoundCommentWasEditedOnGitHub(t *testin
 	if answer, err := tools.Call(t.Context(), "comment_pr", args); err != nil || answer.IsError {
 		t.Fatalf("first call = %+v, %v; want a non-error", answer, err)
 	}
-	gh.edit("edited")
 
 	// When the agent calls comment_pr again with "hi"
 	answer, err := tools.Call(t.Context(), "comment_pr", args)
 
-	// Then it succeeds, with one comment posted and one entry recorded in all
+	// Then it is posted and recorded a second time
 	if err != nil || answer.IsError {
 		t.Errorf("second call = %+v, %v; want a non-error", answer, err)
 	}
-	if posted, entries := gh.posted(), commentEntries(t, f); len(posted) != 1 || len(entries) != 1 {
-		t.Errorf("%d comments posted with %d entries, want one each", len(posted), len(entries))
+	if posted, entries := gh.posted(), commentEntries(t, f); len(posted) != 2 || len(entries) != 2 {
+		t.Errorf("%d comments posted with %d entries, want two each", len(posted), len(entries))
 	}
 }
 

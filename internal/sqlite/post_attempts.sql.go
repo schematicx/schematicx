@@ -10,7 +10,7 @@ import (
 )
 
 const commentAttempt = `-- name: CommentAttempt :one
-SELECT after_id, recorded FROM comment_attempts WHERE run_id = ? AND pr = ? AND text = ?
+SELECT after_id FROM comment_attempts WHERE run_id = ? AND pr = ? AND text = ?
 `
 
 type CommentAttemptParams struct {
@@ -19,16 +19,11 @@ type CommentAttemptParams struct {
 	Text  string
 }
 
-type CommentAttemptRow struct {
-	AfterID  int64
-	Recorded int64
-}
-
-func (q *Queries) CommentAttempt(ctx context.Context, arg CommentAttemptParams) (CommentAttemptRow, error) {
+func (q *Queries) CommentAttempt(ctx context.Context, arg CommentAttemptParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, commentAttempt, arg.RunID, arg.Pr, arg.Text)
-	var i CommentAttemptRow
-	err := row.Scan(&i.AfterID, &i.Recorded)
-	return i, err
+	var after_id int64
+	err := row.Scan(&after_id)
+	return after_id, err
 }
 
 const deleteCommentAttempt = `-- name: DeleteCommentAttempt :exec
@@ -62,17 +57,15 @@ func (q *Queries) DeleteSubissueAttempt(ctx context.Context, arg DeleteSubissueA
 }
 
 const saveCommentAttempt = `-- name: SaveCommentAttempt :exec
-INSERT INTO comment_attempts (run_id, pr, text, after_id, recorded)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT (run_id, pr, text) DO UPDATE SET after_id = excluded.after_id, recorded = excluded.recorded
+INSERT INTO comment_attempts (run_id, pr, text, after_id)
+VALUES (?, ?, ?, ?)
 `
 
 type SaveCommentAttemptParams struct {
-	RunID    int64
-	Pr       int64
-	Text     string
-	AfterID  int64
-	Recorded int64
+	RunID   int64
+	Pr      int64
+	Text    string
+	AfterID int64
 }
 
 func (q *Queries) SaveCommentAttempt(ctx context.Context, arg SaveCommentAttemptParams) error {
@@ -81,7 +74,6 @@ func (q *Queries) SaveCommentAttempt(ctx context.Context, arg SaveCommentAttempt
 		arg.Pr,
 		arg.Text,
 		arg.AfterID,
-		arg.Recorded,
 	)
 	return err
 }

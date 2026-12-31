@@ -215,7 +215,7 @@ func TestIssueTrackerCreateSubTask_FindsAndLinksTheIssueGitHubCreatedWhenTheAnsw
 	if err != nil {
 		t.Fatal(err)
 	}
-	lost := github.NewIssueTracker(lostCreate{IssueClient: tracker.Client, reached: true})
+	lost := github.IssueTracker{Client: lostCreate{IssueClient: tracker.Client, reached: true}, Login: factoryLogin}
 
 	// When creating a sub-task blocked by #101
 	second, err := lost.CreateSubTask(t.Context(), "acme/widgets#7",
@@ -252,7 +252,9 @@ func TestIssueTrackerCreateSubTask_AnswersNoIssueWhenTheLostRequestNeverReachedG
 	if _, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", in); err != nil {
 		t.Fatal(err)
 	}
-	lost := github.IssueTracker{Client: lostCreate{IssueClient: tracker.Client}, LookDelay: time.Minute}
+	lost := github.IssueTracker{
+		Client: lostCreate{IssueClient: tracker.Client}, LookDelay: time.Minute, Login: factoryLogin,
+	}
 
 	// When creating the sub-task with an attempt of its own
 	in.Attempt = "a2"
@@ -274,7 +276,7 @@ func TestIssueTrackerCreateSubTask_LinksTheIssueOfAnEarlierAttemptInsteadOfCreat
 	in := ticket.NewSubTask{Title: "Add", Text: "Add it.", Attempt: "a1"}
 	lost := github.IssueTracker{
 		Client:    lostCreate{IssueClient: tracker.Client, reached: true, listErr: errors.New("bad gateway")},
-		LookDelay: time.Minute,
+		LookDelay: time.Minute, Login: factoryLogin,
 	}
 	if _, err := lost.CreateSubTask(t.Context(), "acme/widgets#7", in); !errors.Is(err, ticket.ErrMayExist) {
 		t.Fatalf("err = %v, want ErrMayExist", err)
@@ -290,5 +292,66 @@ func TestIssueTrackerCreateSubTask_LinksTheIssueOfAnEarlierAttemptInsteadOfCreat
 	// Then the issue created first is answered as the sub-task, and no other was created
 	if n := issueCount(t, tracker); got.Key != "acme/widgets#101" || n != 2 {
 		t.Errorf("Key = %q with %d issues, want acme/widgets#101 with #7 and #101", got.Key, n)
+	}
+}
+
+// lostSubTask creates a sub-task "Add" of acme/widgets#7 with attempt a1 whose answer was lost and whose lookup failed,
+// and answers what a later call creates it with.
+func lostSubTask(t *testing.T, tracker github.IssueTracker, fake *issueGitHub) ticket.NewSubTask {
+	t.Helper()
+	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
+	in := ticket.NewSubTask{Title: "Add", Text: "Add it.", Attempt: "a1"}
+	lost := github.IssueTracker{
+		Client:    lostCreate{IssueClient: tracker.Client, reached: true, listErr: errors.New("bad gateway")},
+		LookDelay: time.Minute, Login: factoryLogin,
+	}
+	if _, err := lost.CreateSubTask(t.Context(), "acme/widgets#7", in); !errors.Is(err, ticket.ErrMayExist) {
+		t.Fatalf("err = %v, want ErrMayExist", err)
+	}
+	in.MayExist = true
+	return in
+}
+
+func TestIssueTrackerCreateSubTask_PassesByAStrangersCopyOfTheLostIssue(t *testing.T) {
+	// Given the factory's issue #101 whose answer was lost, and a stranger's newer issue #150 with the same text
+	tracker, fake := newIssueTracker(t)
+	in := lostSubTask(t, tracker, fake)
+	original, err := tracker.Client.Issue(t.Context(), "acme/widgets", 101)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.put("acme/widgets#150", map[string]any{
+		"id": 1150, "number": 150, "state": "open", "body": original.Body, "created_at": "2030-01-01T00:00:00Z",
+		"user": map[string]any{"login": "stranger"},
+	}, nil)
+
+	// When creating the sub-task again
+	got, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", in)
+	// Then the factory's own issue is answered
+	if err != nil || got.Key != "acme/widgets#101" {
+		t.Errorf("CreateSubTask = %q, %v; want acme/widgets#101", got.Key, err)
+	}
+}
+
+func TestIssueTrackerCreateSubTask_AnswersALostIssueClosedSinceWithoutLinkingOrReplacingIt(t *testing.T) {
+	// Given the factory's issue #101 whose answer was lost, closed since
+	tracker, fake := newIssueTracker(t)
+	in := lostSubTask(t, tracker, fake)
+	if err := tracker.Client.CloseIssue(t.Context(), "acme/widgets", 101, "completed"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When creating the sub-task again
+	got, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", in)
+
+	// Then #101 is answered as closed, no other issue was created and #7 has no sub-issue
+	if got.Key != "acme/widgets#101" || !errors.Is(err, ticket.ErrTicketClosed) {
+		t.Errorf("CreateSubTask = %q, %v; want acme/widgets#101 and ErrTicketClosed", got.Key, err)
+	}
+	if n := issueCount(t, tracker); n != 2 {
+		t.Errorf("GitHub holds %d issues, want #7 and #101", n)
+	}
+	if subs, err := tracker.SubTasks(t.Context(), "acme/widgets#7"); err != nil || len(subs) != 0 {
+		t.Errorf("SubTasks = %v, %v; want none", subs, err)
 	}
 }

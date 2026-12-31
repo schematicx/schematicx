@@ -9,15 +9,10 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// SaveCommentAttempt stores attempt as a comment run runID is about to post, or whose posting it lost the answer to,
-// replacing what the run stored for the same text on the same PR.
+// SaveCommentAttempt stores attempt as a comment run runID is about to post; it holds none for the text on the PR yet.
 func (s *Store) SaveCommentAttempt(ctx context.Context, runID int64, attempt factory.CommentAttempt) error {
-	recorded := int64(0)
-	if attempt.Recorded {
-		recorded = 1
-	}
 	err := New(s.writer).SaveCommentAttempt(ctx, SaveCommentAttemptParams{
-		RunID: runID, Pr: int64(attempt.PR), Text: attempt.Text, AfterID: attempt.AfterID, Recorded: recorded,
+		RunID: runID, Pr: int64(attempt.PR), Text: attempt.Text, AfterID: attempt.AfterID,
 	})
 	if err != nil {
 		return fmt.Errorf("save comment attempt of run %d on PR #%d: %w", runID, attempt.PR, err)
@@ -29,14 +24,37 @@ func (s *Store) SaveCommentAttempt(ctx context.Context, runID int64, attempt fac
 func (s *Store) CommentAttempt(ctx context.Context, runID int64, pr int, text string) (factory.CommentAttempt, bool,
 	error,
 ) {
-	row, err := New(s.reader).CommentAttempt(ctx, CommentAttemptParams{RunID: runID, Pr: int64(pr), Text: text})
+	afterID, err := New(s.reader).CommentAttempt(ctx, CommentAttemptParams{RunID: runID, Pr: int64(pr), Text: text})
 	if errors.Is(err, sql.ErrNoRows) {
 		return factory.CommentAttempt{}, false, nil
 	}
 	if err != nil {
 		return factory.CommentAttempt{}, false, fmt.Errorf("read comment attempt of run %d on PR #%d: %w", runID, pr, err)
 	}
-	return factory.CommentAttempt{PR: pr, Text: text, AfterID: row.AfterID, Recorded: row.Recorded != 0}, true, nil
+	return factory.CommentAttempt{PR: pr, Text: text, AfterID: afterID}, true, nil
+}
+
+// RecordComment appends e, the entry of attempt's comment, to run runID, bumps its work item's seq and forgets the
+// attempt, in one transaction, and returns the new seq.
+func (s *Store) RecordComment(ctx context.Context, runID int64, attempt factory.CommentAttempt, e factory.Entry,
+) (int64, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("record comment of run %d on PR #%d: %w", runID, attempt.PR, err)
+	}
+	q := New(tx)
+	seq, err := addEntry(ctx, q, runID, e)
+	if err == nil {
+		err = q.DeleteCommentAttempt(ctx,
+			DeleteCommentAttemptParams{RunID: runID, Pr: int64(attempt.PR), Text: attempt.Text})
+	}
+	if err != nil {
+		return 0, errors.Join(fmt.Errorf("record comment of run %d on PR #%d: %w", runID, attempt.PR, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("record comment of run %d on PR #%d: commit: %w", runID, attempt.PR, err)
+	}
+	return seq, nil
 }
 
 // DeleteCommentAttempt forgets the attempt run runID stored for text on PR pr, if any.

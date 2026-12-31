@@ -224,6 +224,35 @@ func TestCreateSubissue_SaysTheLostIssueMayStillAppearWhenGitHubRefusesTheNextOn
 	}
 }
 
+func TestCreateSubissue_FilesNothingWhenTheIssueWhoseAnswerWasLostWasClosedBeforeTheNextCall(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7, which has a sub-issue, whose new issue lost its answer, was not listed to the first call
+	// and is closed since
+	gh := newSubIssuesGitHub("Existing task")
+	gh.losesCreate, gh.closesCreated, gh.hidden = true, true, 1
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the second answer names #20 as closed, and GitHub got one issue and no link
+	wantText := "#20 Add the label, created earlier for this task, is closed; it is not filed again."
+	if answers[1].IsError || answers[1].Content[0].Text != wantText {
+		t.Errorf("second answer = %+v, want %q", answers[1], wantText)
+	}
+	var got []string
+	for _, p := range gh.posts() {
+		if p.Path != "/graphql" {
+			got = append(got, p.Path)
+		}
+	}
+	if diff := cmp.Diff([]string{"/repos/acme/widgets/issues"}, got); diff != "" {
+		t.Errorf("POSTs (-want +got):\n%s", diff)
+	}
+}
+
 // throughGateway has f's runs reach gh's issues through f's gateway in the run's name, as the binary wires them.
 func throughGateway(t *testing.T, f fixture, gh *subIssuesGitHub) {
 	t.Helper()
@@ -233,7 +262,7 @@ func throughGateway(t *testing.T, f fixture, gh *subIssuesGitHub) {
 	client := f.gateway.engineClient()
 	f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
 		run := client.ForRun(runID).WithRegrant(regrant)
-		tracker := github.IssueTracker{Client: run, LookDelay: time.Minute}
+		tracker := github.IssueTracker{Client: run, LookDelay: time.Minute, Login: client.CurrentLogin}
 		return engine.RunClients{Pulls: run, Tickets: tracker, Issues: tracker}
 	}
 }

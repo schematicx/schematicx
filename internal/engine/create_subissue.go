@@ -97,6 +97,11 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			return ToolResult{}, err
 		}
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
+	case errors.Is(err, ticket.ErrTicketClosed):
+		if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {
+			return ToolResult{}, err
+		}
+		return closedSubissue(keyNumber(created.Key), in.Title), nil
 	case errors.Is(err, ticket.ErrMayExist):
 		return refused("create_subissue could not confirm whether GitHub created the issue, so it may exist: " +
 			oneLine(err) + ". File the task again with the same title, which looks for that issue before creating one. " +
@@ -173,8 +178,7 @@ func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number
 		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, title, blockerProblemOf(blockerErr))), nil
 	}
 	if errors.Is(err, ticket.ErrTicketClosed) {
-		return ToolResult{Text: fmt.Sprintf("#%d %s, created earlier for this task, is closed; "+
-			"it is not filed again.", number, title)}, nil
+		return closedSubissue(number, title), nil
 	}
 	if err != nil {
 		return refused(fmt.Sprintf("create_subissue could not make #%d, created earlier for this task, a sub-issue "+
@@ -185,6 +189,11 @@ func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue #%d: %s", number, title)}, nil
+}
+
+func closedSubissue(number int, title string) ToolResult {
+	return ToolResult{Text: fmt.Sprintf("#%d %s, created earlier for this task, is closed; it is not filed again.",
+		number, title)}
 }
 
 // blockerProblemOf says which blocker err could not mark the sub-issue blocked by, and why.

@@ -329,11 +329,13 @@ type Store interface {
 	RunReview(ctx context.Context, runID int64, commit string) (factory.PostedReview, bool, error)
 	// DeleteRunReview forgets the review run runID stored on commit, if any.
 	DeleteRunReview(ctx context.Context, runID int64, commit string) error
-	// SaveCommentAttempt stores attempt as a comment run runID is about to post, or whose posting it lost the answer to,
-	// replacing what the run stored for the same text on the same PR.
+	// SaveCommentAttempt stores attempt as a comment run runID is about to post; it holds none for the text on the PR yet.
 	SaveCommentAttempt(ctx context.Context, runID int64, attempt factory.CommentAttempt) error
 	// CommentAttempt returns the attempt run runID stored for text on PR pr, and false when it stored none.
 	CommentAttempt(ctx context.Context, runID int64, pr int, text string) (factory.CommentAttempt, bool, error)
+	// RecordComment appends e, the entry of attempt's comment, to run runID, bumps its work item's seq and forgets the
+	// attempt, in one transaction, and returns the new seq.
+	RecordComment(ctx context.Context, runID int64, attempt factory.CommentAttempt, e factory.Entry) (int64, error)
 	// DeleteCommentAttempt forgets the attempt run runID stored for text on PR pr, if any.
 	DeleteCommentAttempt(ctx context.Context, runID int64, pr int, text string) error
 	// SaveSubissueAttempt stores attempt as the id of the issue the work item of run runID is about to create for the
@@ -1506,9 +1508,14 @@ func (r *Engine) waitStation(factoryKey, station string) factory.WaitStation {
 
 // addRunEntry stores e in run runID of the work item ref and publishes it, for agent when the run is spawned.
 func (r *Engine) addRunEntry(ctx context.Context, runID int64, ref string, e factory.Entry, agent *AgentRef) error {
+	return r.publishRunEntry(ref, e, agent, func() (int64, error) { return r.Store.AddRunEntry(ctx, runID, e) })
+}
+
+// publishRunEntry stores e, an entry of a run of work item ref, with store, which answers its seq, and publishes it.
+func (r *Engine) publishRunEntry(ref string, e factory.Entry, agent *AgentRef, store func() (int64, error)) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
-	seq, err := r.Store.AddRunEntry(ctx, runID, e)
+	seq, err := store()
 	if err != nil {
 		return err
 	}

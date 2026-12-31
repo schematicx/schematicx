@@ -35,11 +35,10 @@ type Cleanup struct {
 }
 
 type CommentAttempt struct {
-	RunID    int64
-	Pr       int64
-	Text     string
-	AfterID  int64
-	Recorded int64
+	RunID   int64
+	Pr      int64
+	Text    string
+	AfterID int64
 }
 
 type Connection struct {

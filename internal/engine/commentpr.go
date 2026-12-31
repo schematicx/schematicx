@@ -80,10 +80,6 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if err != nil {
 		return ToolResult{}, err
 	}
-	// Someone may have edited or deleted the comment since, so a found one is not looked for again.
-	if attempt.Recorded {
-		return alreadyCommented(number), nil
-	}
 	if lost {
 		shown, err := s.showsComment(ctx, attempt)
 		if err != nil {
@@ -91,10 +87,11 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 				"nothing was posted, call comment_pr again: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
 		}
 		if shown {
-			if err := s.recordFoundComment(ctx, attempt); err != nil {
+			if err := s.recordComment(ctx, attempt); err != nil {
 				return ToolResult{}, err
 			}
-			return alreadyCommented(number), nil
+			return ToolResult{Text: fmt.Sprintf("Pull request #%d already got this comment from your earlier call, whose "+
+				"answer was lost; nothing was posted again.", number)}, nil
 		}
 	} else {
 		comments, err := s.pulls().PullRequestComments(ctx, s.run.Repo, number)
@@ -128,10 +125,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 		}
 		return refused(reason), nil
 	}
-	if err := s.recordComment(ctx, number, in.Text); err != nil {
-		return ToolResult{}, err
-	}
-	if err := s.engine.Store.DeleteCommentAttempt(ctx, s.run.ID, number, in.Text); err != nil {
+	if err := s.recordComment(ctx, attempt); err != nil {
 		return ToolResult{}, err
 	}
 	return commented(number), nil
@@ -141,13 +135,8 @@ func commented(number int) ToolResult {
 	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}
 }
 
-func alreadyCommented(number int) ToolResult {
-	return ToolResult{Text: fmt.Sprintf("Pull request #%d already got this comment from your earlier call, whose "+
-		"answer was lost; nothing was posted again.", number)}
-}
-
-// commentUnanswered answers attempt, whose post lost its answer with lost, by looking for the comment on the PR. The
-// attempt stays stored also when it is found, so the same call again posts nothing more.
+// commentUnanswered answers attempt, whose post lost its answer with lost, by looking for the comment on the PR. While
+// it is not found the attempt stays stored, so the same call again looks for it before posting.
 func (s ToolSet) commentUnanswered(ctx context.Context, attempt factory.CommentAttempt, lost error) (ToolResult, error) {
 	shown, err := s.showsComment(ctx, attempt)
 	if !shown {
@@ -156,7 +145,7 @@ func (s ToolSet) commentUnanswered(ctx context.Context, attempt factory.CommentA
 			"request #%d, where it may still appear; call comment_pr again with the same text, which looks for it "+
 			"before posting: %s", attempt.PR, commandoutput.FirstLine(err.Error(), err))), nil
 	}
-	if err := s.recordFoundComment(ctx, attempt); err != nil {
+	if err := s.recordComment(ctx, attempt); err != nil {
 		return ToolResult{}, err
 	}
 	return commented(attempt.PR), nil
@@ -183,22 +172,18 @@ func (s ToolSet) showsComment(ctx context.Context, attempt factory.CommentAttemp
 	})
 }
 
-// recordFoundComment records attempt's comment, found on the PR, in the run's history unless it is there already.
-func (s ToolSet) recordFoundComment(ctx context.Context, attempt factory.CommentAttempt) error {
-	if attempt.Recorded {
-		return nil
+// recordComment records attempt's comment in the run's history and forgets the attempt, both or neither, so the same
+// call again posts a new comment.
+func (s ToolSet) recordComment(ctx context.Context, attempt factory.CommentAttempt) error {
+	at := s.engine.now()
+	entry, err := factory.NewEntry(factory.KindComment,
+		factory.CommentData{PR: attempt.PR, Text: attempt.Text, At: formatTime(at)}, at)
+	if err == nil {
+		err = s.engine.publishRunEntry(factory.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run),
+			func() (int64, error) { return s.engine.Store.RecordComment(ctx, s.run.ID, attempt, entry) })
 	}
-	if err := s.recordComment(ctx, attempt.PR, attempt.Text); err != nil {
-		return err
-	}
-	attempt.Recorded = true
-	return s.engine.Store.SaveCommentAttempt(ctx, s.run.ID, attempt)
-}
-
-// recordComment records the comment of text on pull request number in the run's history.
-func (s ToolSet) recordComment(ctx context.Context, number int, text string) error {
-	if err := s.recordAnswer(ctx, factory.CommentData{PR: number, Text: text}, true); err != nil {
-		return fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
+	if err != nil {
+		return fmt.Errorf("record comment on PR #%d of run %d: %w", attempt.PR, s.run.ID, err)
 	}
 	return nil
 }

@@ -11,12 +11,11 @@ DELETE FROM subissue_attempts
 WHERE work_item_id = (SELECT work_item_id FROM runs WHERE runs.id = sqlc.arg(run_id)) AND title = sqlc.arg(title);
 
 -- name: SaveCommentAttempt :exec
-INSERT INTO comment_attempts (run_id, pr, text, after_id, recorded)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT (run_id, pr, text) DO UPDATE SET after_id = excluded.after_id, recorded = excluded.recorded;
+INSERT INTO comment_attempts (run_id, pr, text, after_id)
+VALUES (?, ?, ?, ?);
 
 -- name: CommentAttempt :one
-SELECT after_id, recorded FROM comment_attempts WHERE run_id = ? AND pr = ? AND text = ?;
+SELECT after_id FROM comment_attempts WHERE run_id = ? AND pr = ? AND text = ?;
 
 -- name: DeleteCommentAttempt :exec
 DELETE FROM comment_attempts WHERE run_id = ? AND pr = ? AND text = ?;

@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,6 +68,8 @@ type subIssuesGitHub struct {
 	// lists of the repo's issues leave out the created ones.
 	losesCreate bool
 	hidden      int
+	// closesCreated creates each issue closed, as when a person closed it right after.
+	closesCreated bool
 	// refusesNextCreate refuses to create an issue once one is created.
 	refusesNextCreate bool
 }
@@ -107,7 +108,12 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues":
 		issues := []map[string]any{}
 		if g.hidden--; g.hidden < 0 {
-			issues = slices.AppendSeq(issues, maps.Values(g.created))
+			state := r.URL.Query().Get("state")
+			for _, issue := range g.created {
+				if state == "all" || issue["state"] == state {
+					issues = append(issues, issue)
+				}
+			}
 		}
 		_ = json.NewEncoder(w).Encode(issues)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues" && g.refusesNextCreate && len(g.created) > 0:
@@ -116,6 +122,9 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		issue := map[string]any{
 			"number": g.next, "id": 1000 + g.next, "title": in["title"], "state": "open",
 			"body": in["body"], "user": map[string]any{"login": "factory-bot"},
+		}
+		if g.closesCreated {
+			issue["state"] = "closed"
 		}
 		g.created[int64(1000+g.next)] = issue
 		g.next++

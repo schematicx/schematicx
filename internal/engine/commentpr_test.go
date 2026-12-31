@@ -32,6 +32,8 @@ type commentPRGitHub struct {
 	// comments leave the posted ones out.
 	earlier []string
 	hidden  int
+	// strangers are the texts of the comments someone else posts after the test's first list of comments.
+	strangers []string
 	// afterComment runs once a comment is recorded, before GitHub answers it.
 	afterComment func()
 	// beforePull runs before GitHub answers a read of PR #12.
@@ -76,6 +78,10 @@ func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			texts = append(texts, g.comments...)
 		}
+		own := len(texts)
+		if !first {
+			texts = append(texts, g.strangers...)
+		}
 		g.mu.Unlock()
 		if g.listStatus != 0 && !first {
 			http.Error(w, `{"message":"Server Error"}`, g.listStatus)
@@ -92,8 +98,12 @@ func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		list := []comment{}
 		for i, body := range texts {
+			login := "factory-bot"
+			if i >= own {
+				login = "stranger"
+			}
 			list = append(list, comment{
-				ID: int64(i + 1), User: user{Login: "factory-bot"}, Body: body, CreatedAt: now.Format(time.RFC3339),
+				ID: int64(i + 1), User: user{Login: login}, Body: body, CreatedAt: now.Format(time.RFC3339),
 			})
 		}
 		_ = json.NewEncoder(w).Encode(list)
@@ -106,15 +116,6 @@ func (g *commentPRGitHub) posted() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]string(nil), g.comments...)
-}
-
-// edit gives every comment posted so far the text body.
-func (g *commentPRGitHub) edit(body string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for i := range g.comments {
-		g.comments[i] = body
-	}
 }
 
 // commentPRFixture is a fixture whose implement station lists comment_pr, reading gh.
