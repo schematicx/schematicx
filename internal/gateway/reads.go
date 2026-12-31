@@ -45,12 +45,15 @@ func randomRead() (id, key string, err error) {
 }
 
 // GrantRead lets a key fetch repo, and nothing else, until EndRead with the answered id or until lifetime has passed on
-// the gateway's own clock. It answers the id and the Authorization header's value of the key. The grant is held in
-// memory only: a gateway that starts again refuses its key.
+// the gateway's own clock; a lifetime that is not positive is an error. It answers the id and the Authorization header's
+// value of the key. The grant is held in memory only: a gateway that starts again refuses its key.
 func (g *Copies) GrantRead(_ context.Context, repo string, lifetime time.Duration,
 ) (id, authorization string, err error) {
 	if _, err := g.copyPath(repo); err != nil {
 		return "", "", fmt.Errorf("grant a read of %s: %w", repo, err)
+	}
+	if lifetime <= 0 {
+		return "", "", fmt.Errorf("grant a read of %s: its lifetime %v is not positive", repo, lifetime)
 	}
 	id, key, err := randomRead()
 	if err != nil {

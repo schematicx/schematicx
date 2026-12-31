@@ -218,6 +218,7 @@ const readGrantLimit = 15 * time.Second
 func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorization string, end func()) {
 	grantCtx, cancel := context.WithTimeout(ctx, readGrantLimit)
 	defer cancel()
+	// The lifetime starts at the grant, whose answer may take readGrantLimit to arrive before the first try starts.
 	lifetime := readGrantLimit + readOnlyTries*r.actionLimit(runner.ActionMeasureMerged)
 	id, authorization, err := r.remote().GrantRead(grantCtx, repo, lifetime)
 	if err != nil {

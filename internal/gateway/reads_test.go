@@ -190,6 +190,39 @@ func TestServer_GrantsAndEndsAReadForItsClient(t *testing.T) {
 	}
 }
 
+func TestServer_RefusesToGrantAReadWithoutAPositiveLifetime(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		lifetime time.Duration
+	}{
+		{name: "zero, as when omitted", lifetime: 0},
+		{name: "negative", lifetime: -time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a gateway server keeping copies of repo
+			gh, _ := newGitHub(t)
+			server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")},
+				gateway.Settings{}, gateway.CopiesConfig{Dir: t.TempDir(), URL: gh.path}, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// When its client asks for a read of repo with that lifetime
+			_, authorization, err := engineClient(t, server).GrantRead(t.Context(), repo, tt.lifetime)
+
+			// Then it is refused for its lifetime, with no key
+			if err == nil || !strings.Contains(err.Error(), "lifetime") || authorization != "" {
+				t.Errorf("GrantRead() = %q, %v, want no key and an error naming the lifetime", authorization, err)
+			}
+		})
+	}
+}
+
 func TestServer_GrantsAReadForItsLifetimeWhenItsClockIsAheadOfItsClients(t *testing.T) {
 	t.Parallel()
 

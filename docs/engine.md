@@ -406,8 +406,9 @@ grant and try once more, unless the run has ended. The gateway refuses the renew
 grant it holds, in one step. Only posts name the `posts_as` identity: a run's other calls that name one are refused.
 Measuring merged PRs, which no run makes, as the run it is filed under may have ended long ago, fetches with a read key
 of its own: once a measure action's turn in its work item's queue has come, the engine has the gateway grant a read of
-the one repo (`PUT /gateway/v1/reads`, `Copies.GrantRead`) for as long as the action and its second try may take, counted
-on the gateway's clock, sends its key in the `MeasureRequest`, never stored or logged, and ends it (`DELETE /gateway/v1/reads/{id}`) once the action
+the one repo (`PUT /gateway/v1/reads`, `Copies.GrantRead`) for as long as the action and its second try may take, plus
+the 15 seconds the grant's answer may take to arrive, so the key can't end during the second try. The time is counted
+on the gateway's clock, and one that is not positive is refused. The engine sends the key in the `MeasureRequest`, never stored or logged, and ends it (`DELETE /gateway/v1/reads/{id}`) once the action
 ends, also when it fails. The key fetches that repo alone and pushes nothing; the gateway holds it in memory only, so after a restart it
 is refused. When the grant fails or takes over 15 seconds, the engine logs it and the runner fetches with its own key,
 or fails to fetch and measures what the clone has. The runner's other fetch that no run makes, finding a work item's
