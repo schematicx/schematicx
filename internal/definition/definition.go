@@ -402,19 +402,37 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 				continue
 			}
 			if station.Lists("set_repo") {
+				// Its skip.to is not followed: skip conditions read a PR or a review's pass, which need the repo.
 				continue
 			}
-			for _, spawned := range station.Spawns {
-				if target, ok := stations[spawned]; ok && target.NeedsRepo() {
-					r.addRepoBeforeBuild(rel, start.Name, spawned, pathTo(from, station.Name)+" spawning "+spawned)
-				}
-			}
+			r.checkSpawnsBeforeSetRepo(rel, start.Name, stations, station, pathTo(from, station.Name), 1)
 			for _, target := range movesFrom(station) {
 				if _, seen := from[target]; !seen {
 					from[target] = station.Name
 					queue = append(queue, target)
 				}
 			}
+		}
+	}
+}
+
+// checkSpawnsBeforeSetRepo refuses a spawn by station, reached by path, at a station that needs a repo, down to
+// factory.MaxSpawnDepth levels below the main line. A spawned station listing set_repo stops the walk below it, as its
+// agent can set the repo before it spawns.
+func (r *reader) checkSpawnsBeforeSetRepo(
+	rel, start string, stations map[string]factory.Station, station factory.Station, path string, depth int,
+) {
+	for _, spawned := range station.Spawns {
+		target, ok := stations[spawned]
+		if !ok {
+			continue
+		}
+		way := path + " spawning " + spawned
+		switch {
+		case target.NeedsRepo():
+			r.addRepoBeforeBuild(rel, start, spawned, way)
+		case !target.Lists("set_repo") && depth < factory.MaxSpawnDepth:
+			r.checkSpawnsBeforeSetRepo(rel, start, stations, target, way, depth+1)
 		}
 	}
 }

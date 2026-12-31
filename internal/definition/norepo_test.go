@@ -87,3 +87,62 @@ func TestRead_RefusesAFactoryWhereAWorkItemStartedByHandReachesAStationWhoseOnly
 	assertProblemMessage(t, err, "factories/minimal/stations/triage.md", "starts_on.manual",
 		"reaches verify, which needs one, by triage → verify before any station listing set_repo")
 }
+
+func TestRead_RefusesAFactoryWhereAWorkItemStartedByHandSpawnsTwoLevelsDownAtABuildingStationBeforeSetRepo(t *testing.T) {
+	// Given a factory whose hand-started triage, listing Read, spawns at research, listing Read, which spawns at
+	// implement, which lists Edit
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nspawns: [research]\nnext: end\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/research.md", "---\ntools: [Read]\n"+
+		"spawns: [implement]\nnext: end\n---\nR.\n")
+	writeFile(t, dir, "factories/minimal/stations/implement.md", "---\ntools: [Read, Edit]\nnext: end\n---\nI.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused on triage's starts_on naming the spawns down to implement
+	assertProblemMessage(t, err, "factories/minimal/stations/triage.md", "starts_on.manual",
+		"reaches implement, which needs one, by triage spawning research spawning implement before any station "+
+			"listing set_repo")
+}
+
+func TestRead_AcceptsAFactoryWhereASpawnedStationWithSetRepoSpawnsAtABuildingStation(t *testing.T) {
+	// Given a factory whose hand-started triage, listing Read, spawns at research, listing Read and set_repo, which
+	// spawns at implement, which lists Edit
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nspawns: [research]\nnext: end\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/research.md", "---\ntools: [Read, set_repo]\n"+
+		"spawns: [implement]\nnext: end\n---\nR.\n")
+	writeFile(t, dir, "factories/minimal/stations/implement.md", "---\ntools: [Read, Edit]\nnext: end\n---\nI.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+	// Then it is accepted, as research's agent can set the repo before it spawns
+	if err != nil {
+		t.Errorf("Read: %v, want it accepted", err)
+	}
+}
+
+func TestRead_AcceptsASetRepoStationWhoseSkipLeadsToABuildingStation(t *testing.T) {
+	// Given a factory whose hand-started plan, listing Read and set_repo, leads to build, which lists Edit, and to
+	// review, which reviews the pull request and sends changes back to plan, and plan is skipped to build once review
+	// has passed
+	dir := t.TempDir()
+	writeMinimalFactory(t, dir)
+	writeFile(t, dir, "factories/minimal/stations/plan.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read, set_repo]\nskip: { when: { passed: [review] }, to: build }\nnext: build\n---\nP.\n")
+	writeFile(t, dir, "factories/minimal/stations/build.md", "---\ntools: [Read, Edit]\nnext: review\n---\nB.\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md", "---\ntools: [Read, read_pr]\n"+
+		"next: { pass: end, changes: plan }\n---\nR.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+	// Then it is accepted, as plan's skip can only hold once review has run, which needs the repo plan sets
+	if err != nil {
+		t.Errorf("Read: %v, want it accepted", err)
+	}
+}

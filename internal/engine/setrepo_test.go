@@ -141,6 +141,21 @@ func TestSetRepo_RefusesToChangeTheRepoOfAGitHubIssueBeforeItsBranchIsMade(t *te
 	}
 }
 
+func TestSetRepo_AnswersAsAlreadySetTheRepoAGitHubIssueHasInOtherCapitals(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of G-1, from issue acme/widgets#7, at a station listing set_repo, with Acme/Widgets served
+	f, runID := setRepoFixture(t, issueItem(7, "The save button has no label."))
+
+	// When its agent calls set_repo with acme/widgets
+	answer := call(t, runTools(t, f, runID), "set_repo", `{"repo":"acme/widgets"}`)
+
+	// Then it is answered as already set, not refused
+	if answer.IsError || !strings.Contains(answer.Text, "already") {
+		t.Errorf("set_repo = %+v, want it answered as already set", answer)
+	}
+}
+
 func TestSetRepo_RefusesToChangeTheRepoOnceAPullRequestIsStored(t *testing.T) {
 	t.Parallel()
 

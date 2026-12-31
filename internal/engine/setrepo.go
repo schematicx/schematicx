@@ -48,7 +48,7 @@ func callSetRepo(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("set_repo of run %d: %w", s.run.ID, err)
 	}
-	if w.Repo == repo {
+	if strings.EqualFold(w.Repo, repo) {
 		return ToolResult{Text: "The work item's repo is already " + repo + "."}, nil
 	}
 	if github.IssueNumber(w.Ticket) != 0 {

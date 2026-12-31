@@ -142,7 +142,6 @@ func (s ToolSet) spawnSubissue(ctx context.Context, raw json.RawMessage) (int, T
 }
 
 const (
-	maxSpawnDepth     = 2
 	maxWaitingSpawns  = 4
 	maxSpawnsPerAgent = 12
 )
@@ -152,9 +151,9 @@ const (
 // neither the total nor a limit of their own, so a long review loop never runs out. The caller holds the work item's
 // lock, so no spawn lands between the count and the insert.
 func (r *Engine) spawnLimit(ctx context.Context, sr factory.StationRun, station string) (string, error) {
-	if sr.Depth >= maxSpawnDepth {
+	if sr.Depth >= factory.MaxSpawnDepth {
 		return fmt.Sprintf("Not spawned: spawns go at most %d levels deep, and you are a spawn at depth %d.",
-			maxSpawnDepth, sr.Depth), nil
+			factory.MaxSpawnDepth, sr.Depth), nil
 	}
 	tally, err := r.Store.SpawnTally(ctx, sr.ID)
 	if err != nil {

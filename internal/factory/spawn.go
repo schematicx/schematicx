@@ -1,5 +1,8 @@
 package factory
 
+// MaxSpawnDepth is how many levels of spawns go below the main line: a run at that depth spawns no further.
+const MaxSpawnDepth = 2
+
 // SpawnedBy is the agent that spawned a run: its run, station and number.
 type SpawnedBy struct {
 	RunID   int64
