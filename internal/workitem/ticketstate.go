@@ -25,8 +25,10 @@ type TicketWrites interface {
 		factory.TicketWrite, error)
 	// PendingTicketWrites returns the pending writes to tickets of tracker, oldest first.
 	PendingTicketWrites(ctx context.Context, tracker string) ([]factory.TicketWrite, error)
-	// SetTicketWriteOutcome counts one more try of the write with id and keeps status and lastError as its outcome.
-	SetTicketWriteOutcome(ctx context.Context, id int64, status factory.TicketWriteStatus, lastError string) error
+	// SetTicketWriteOutcome counts one more try of the write with id and keeps status and lastError as its outcome, and
+	// nextTry as when a pending one is tried again.
+	SetTicketWriteOutcome(ctx context.Context, id int64, status factory.TicketWriteStatus, lastError string,
+		nextTry time.Time) error
 	// AddTicketCommentWrite keeps a pending comment of text, about link, on the ticket of the work item
 	// letter-number, unless one about link is kept already, and returns the kept write, whatever its status.
 	AddTicketCommentWrite(ctx context.Context, letter string, number int, link, text string, at time.Time) (
@@ -39,7 +41,7 @@ type TicketWrites interface {
 
 // SetTicketState sets w's ticket to change through tickets. A Jira ticket's write is kept in writes and tried at once,
 // unless RetryTicketWrites is sending writes's writes right now or an earlier state of the ticket is still pending: one
-// not tried or that fails stays pending for it, and one whose workflow offers no fitting move is given up with one
+// not tried or that fails stays pending for it, one that could not be kept is logged and not sent, and one whose workflow offers no fitting move is given up with one
 // warning, so a later write of the same state that finds it done or given up does nothing. Any other ticket is set as
 // the Kotlin LabelMirror.move did: a failure is logged and dropped, since the next move sets the state again.
 // An error wrapping ticket.ErrUnsupported is a state the tracker cannot show and is not logged. A nil tickets, or a
@@ -58,15 +60,15 @@ func SetTicketState(ctx context.Context, tickets StateSetter, writes TicketWrite
 	defer unlock()
 	kept, err := writes.AddTicketStateWrite(ctx, w.Letter, w.Number, change.State, at)
 	if err != nil {
-		log.Error("keep a write to a work item's ticket; trying it once", "state", change.State, "work_item", w.Ref(),
+		log.Error("keep a write to a work item's ticket; it is not sent", "state", change.State, "work_item", w.Ref(),
 			"ticket", w.Ticket.Key, "err", err)
-		setOnce(ctx, tickets, log, w, change)
 		return
 	}
-	if kept.Status != factory.WritePending || !locked || waitsForEarlierState(ctx, writes, log, kept) {
+	if kept.Status != factory.WritePending || !locked || kept.NextTry.After(at) ||
+		waitsForEarlierState(ctx, writes, log, kept) {
 		return
 	}
-	tryWrite(ctx, tickets, writes, log, kept, change)
+	tryWrite(ctx, tickets, writes, log, kept, change, at)
 }
 
 // waitsForEarlierState reports whether an earlier state write of w's ticket is still pending: a workflow may offer done
@@ -92,11 +94,11 @@ func setOnce(ctx context.Context, tickets StateSetter, log *slog.Logger, w facto
 		"work_item", w.Ref(), "ticket", w.Ticket.Key, "err", err)
 }
 
-// RetryTicketWrites tries the pending writes to tickets of tracker again, the states through tickets and the comments
+// RetryTicketWrites tries the pending writes to tickets of tracker that are due at now again, the states through tickets and the comments
 // through comments, oldest first; a nil comments leaves the comments pending. A ticket whose state still fails keeps
 // its later states for a later call, so they reach the tracker in order; a failing comment holds back nothing.
 func RetryTicketWrites(ctx context.Context, tickets StateSetter, comments TicketCommenter, writes TicketWrites,
-	log *slog.Logger, tracker string,
+	log *slog.Logger, tracker string, now time.Time,
 ) error {
 	unlock := sending(writes)
 	defer unlock()
@@ -107,8 +109,8 @@ func RetryTicketWrites(ctx context.Context, tickets StateSetter, comments Ticket
 	failed := map[string]bool{}
 	for _, w := range pending {
 		if w.Kind == factory.TicketCommentWrite {
-			if comments != nil {
-				tryComment(ctx, comments, writes, log, w)
+			if comments != nil && !w.NextTry.After(now) {
+				tryComment(ctx, comments, writes, log, w, now)
 			}
 			continue
 		}
@@ -119,7 +121,7 @@ func RetryTicketWrites(ctx context.Context, tickets StateSetter, comments Ticket
 		if w.State == factory.Done {
 			change.Reason = ticket.Completed
 		}
-		if !tryWrite(ctx, tickets, writes, log, w, change) {
+		if w.NextTry.After(now) || !tryWrite(ctx, tickets, writes, log, w, change, now) {
 			failed[w.Ticket] = true
 		}
 	}
@@ -160,9 +162,26 @@ func trySending(writes TicketWrites) (unlock func(), locked bool) {
 	return lock.Unlock, true
 }
 
-// tryWrite sends w as change and keeps its outcome, reporting whether it is no longer pending.
+// promptTries is how many tries of a write are made one each poll round; later ones wait twice as long each time, up to
+// maxRetryWait, so that a write Jira keeps refusing, as without a permission, is neither lost nor sent and logged each
+// round.
+const (
+	promptTries  = 5
+	maxRetryWait = time.Hour
+)
+
+// nextTry is when a write that failed at now, after attempts earlier tries, is tried again.
+func nextTry(attempts int, now time.Time) time.Time {
+	late := attempts + 1 - promptTries
+	if late < 0 {
+		return now
+	}
+	return now.Add(min(2*time.Minute<<min(late, 10), maxRetryWait))
+}
+
+// tryWrite sends w as change at now and keeps its outcome, reporting whether it is no longer pending.
 func tryWrite(ctx context.Context, tickets StateSetter, writes TicketWrites, log *slog.Logger, w factory.TicketWrite,
-	change ticket.StateChange,
+	change ticket.StateChange, now time.Time,
 ) bool {
 	log = log.With("state", w.State, "work_item", factory.Ref(w.Letter, w.Number), "ticket", w.Ticket)
 	err := tickets.SetState(ctx, w.Ticket, change)
@@ -176,9 +195,9 @@ func tryWrite(ctx context.Context, tickets StateSetter, writes TicketWrites, log
 		status, lastError = factory.WriteGivenUp, err.Error()
 	default:
 		status, lastError = factory.WritePending, err.Error()
-		log.Error("set the state of a work item's ticket; trying again at a later poll", "err", err)
+		log.Error("set the state of a work item's ticket; trying again later", "err", err)
 	}
-	if err := writes.SetTicketWriteOutcome(ctx, w.ID, status, lastError); err != nil {
+	if err := writes.SetTicketWriteOutcome(ctx, w.ID, status, lastError, nextTry(w.Attempts, now)); err != nil {
 		log.Error("keep the outcome of a write to a work item's ticket", "err", err)
 	}
 	return status != factory.WritePending

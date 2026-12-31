@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -36,9 +35,9 @@ const (
 	closedPRInterval   = time.Hour
 )
 
-// MirrorPullRequestsOnTickets makes the writes to Jira tickets that their work items' stored PRs still lack: the
-// comment with the link of a PR stored just before a restart, and the move to done once the PR is merged, whether or not
-// the work item has ended. A PR not merged yet or that could not be read is read again after unmergedPRInterval, and one
+// MirrorPullRequestsOnTickets makes the writes to Jira tickets that their work items' PRs, also replaced ones, still
+// lack: the comment with the link of a PR stored just before a restart, and the move to done once the PR is merged,
+// whether or not the work item has ended. A PR not merged yet or that could not be read is read again after unmergedPRInterval, and one
 // closed without a merge, which can be reopened, after closedPRInterval. A failure is logged; without TicketComments, so
 // without Jira, it does nothing.
 func (r *Engine) MirrorPullRequestsOnTickets(ctx context.Context) {
@@ -91,10 +90,7 @@ func (r *Engine) setDoneOnceMerged(ctx context.Context, pr factory.TicketPullReq
 		log.Error("read a work item to set its ticket done", "err", err)
 		return
 	}
-	// A work item admitted by an older version has no in progress write, and a workflow may offer done only after it.
-	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, ticket.StateChange{State: factory.InProgress}, r.now())
-	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
-	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, done, r.now())
+	r.setTicketDone(ctx, w)
 }
 
 func (r *Engine) readPullRequestAgain(ctx context.Context, pr factory.TicketPullRequest, after time.Duration) {

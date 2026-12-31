@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/jira"
@@ -37,6 +38,9 @@ const maxJiraComment = 256 << 10
 
 // jiraSiteParam names the Jira site the engine's settings read.
 const jiraSiteParam = "site"
+
+// jiraStartAtParam is how many of an issue's comments to skip before the page read.
+const jiraStartAtParam = "startAt"
 
 // jiraOf is s's Jira client, or false after answering that the gateway holds no Jira access, or one to another site than
 // r names.
@@ -137,8 +141,13 @@ func (s *Server) jiraComments(w http.ResponseWriter, r *http.Request) {
 	if !isKey {
 		return
 	}
-	comments, err := client.Comments(r.Context(), key)
-	s.answerJira(w, r, "jira comments", comments, err)
+	startAt, err := strconv.Atoi(r.URL.Query().Get(jiraStartAtParam))
+	if err != nil || startAt < 0 {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "startAt is not how many comments to skip"})
+		return
+	}
+	page, err := client.Comments(r.Context(), key, startAt)
+	s.answerJira(w, r, "jira comments", page, err)
 }
 
 func (s *Server) jiraComment(w http.ResponseWriter, r *http.Request) {
@@ -305,13 +314,15 @@ func (j JiraClient) AddComment(ctx context.Context, key string, body json.RawMes
 	return added.ID, nil
 }
 
-// Comments returns every comment on the issue with key (ABC-12), oldest first.
-func (j JiraClient) Comments(ctx context.Context, key string) ([]jira.Comment, error) {
-	var comments []jira.Comment
-	if err := j.get(ctx, "/issues/"+url.PathEscape(key)+"/comments", nil, &comments); err != nil {
-		return nil, fmt.Errorf("read the comments of Jira issue %s through the gateway: %w", key, err)
+// Comments returns a page of the comments on the issue with key (ABC-12), oldest first, from the one after the first
+// startAt.
+func (j JiraClient) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	var page jira.CommentPage
+	query := url.Values{jiraStartAtParam: {strconv.Itoa(startAt)}}
+	if err := j.get(ctx, "/issues/"+url.PathEscape(key)+"/comments", query, &page); err != nil {
+		return jira.CommentPage{}, fmt.Errorf("read the comments of Jira issue %s through the gateway: %w", key, err)
 	}
-	return comments, nil
+	return page, nil
 }
 
 // Myself returns the accountId of the account of the gateway's Jira access.

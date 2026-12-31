@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"time"
 
@@ -108,12 +107,12 @@ func (s *Store) PendingTicketWrites(ctx context.Context, tracker string) ([]fact
 }
 
 // SetTicketWriteOutcome counts one more try of the write with id and keeps status and lastError, "" for none, as its
-// outcome.
+// outcome, and nextTry as when a pending one is tried again.
 func (s *Store) SetTicketWriteOutcome(ctx context.Context, id int64, status factory.TicketWriteStatus,
-	lastError string,
+	lastError string, nextTry time.Time,
 ) error {
 	n, err := New(s.writer).SetTicketWriteOutcome(ctx, SetTicketWriteOutcomeParams{
-		Status: string(status), LastError: lastError, ID: id,
+		Status: string(status), LastError: lastError, NextTry: nextTry.UTC().Format(time.RFC3339), ID: id,
 	})
 	if err == nil && n == 0 {
 		err = fmt.Errorf("no such write")
@@ -124,7 +123,7 @@ func (s *Store) SetTicketWriteOutcome(ctx context.Context, id int64, status fact
 	return nil
 }
 
-// PullRequestsMissingTicketWrites returns the PRs of work items from tracker's tickets that lack a write to the ticket:
+// PullRequestsMissingTicketWrites returns every PR work items from tracker's tickets ever had that lacks a write to the ticket:
 // the comment with the PR's link, or, when the PR's next read is due at now, the move to done, oldest work item first.
 func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker string, now time.Time) (
 	[]factory.TicketPullRequest, error,
@@ -149,7 +148,7 @@ func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker str
 // PullRequestsMissingTicketWrites does not answer it as needing done before; SetPullRequest makes it due at once.
 func (s *Store) SetPullRequestNextRead(ctx context.Context, letter string, number, pr int, next time.Time) error {
 	_, err := New(s.writer).SetPullRequestNextRead(ctx, SetPullRequestNextReadParams{
-		NextRead: next.UTC().Format(time.RFC3339), Letter: letter, Number: int64(number), PrNumber: sql.NullInt64{Int64: int64(pr), Valid: true},
+		NextRead: next.UTC().Format(time.RFC3339), Letter: letter, Number: int64(number), PrNumber: int64(pr),
 	})
 	if err != nil {
 		return fmt.Errorf("keep the next read of PR #%d of %s: %w", pr, factory.Ref(letter, number), err)
@@ -162,10 +161,17 @@ func ticketWrite(row PendingTicketWritesRow) (factory.TicketWrite, error) {
 	if err != nil {
 		return factory.TicketWrite{}, fmt.Errorf("read ticket write %d: %w", row.ID, err)
 	}
+	var nextTry time.Time
+	if row.NextTry != "" {
+		if nextTry, err = time.Parse(time.RFC3339, row.NextTry); err != nil {
+			return factory.TicketWrite{}, fmt.Errorf("read ticket write %d: %w", row.ID, err)
+		}
+	}
 	return factory.TicketWrite{
 		ID: row.ID, Letter: row.Letter, Number: int(row.Number), Tracker: row.Tracker, Ticket: row.TicketKey,
 		Kind: factory.TicketWriteKind(row.Kind), State: factory.State(row.State), Text: row.Text, CreatedAt: created,
 		Status: factory.TicketWriteStatus(row.Status), Attempts: int(row.Attempts), LastError: row.LastError,
 		Sent: row.Sent != 0, TrackerCommentID: row.TrackerCommentID, Link: row.Link,
+		NextTry: nextTry,
 	}, nil
 }

@@ -157,6 +157,9 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		state := "closed"
 		if existing.Merged {
 			state = "merged"
+			if err := s.recordMissedMerge(ctx, *existing); err != nil {
+				return ToolResult{}, err
+			}
 		}
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
@@ -166,9 +169,10 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		if want := factory.BranchFor(target.ref, box.ticketKey); target.branch != want {
 			return refused(fmt.Sprintf("open_pr: the branch %s is not named after the Jira ticket's key, so its name may "+
 				"hold the ticket's private text and it is not pushed. Commit your work, rename the branch with "+
-				"`git branch -m %s %s`, and end your turn with \"I stopped: the branch was renamed, retry this "+
-				"station.\" Do not call open_pr again in this run: only a new run may push the new name.",
-				target.branch, target.branch, want)), nil
+				"`git branch -m %[1]s %[2]s`, and end your turn with \"I stopped: the branch was renamed, retry this "+
+				"station.\" If you cannot change the repo, as in a read-only sandbox, end it with \"I stopped: run "+
+				"`git branch -m %[1]s %[2]s` in the clone of %[3]s, then retry this station.\" Do not call open_pr "+
+				"again in this run: only a new run may push the new name.", target.branch, want, s.run.Repo)), nil
 		}
 	}
 	if _, refusal := s.engine.push(ctx, target); refusal != "" {
@@ -186,16 +190,41 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		}
 		existing = &opened
 	}
-	if err := s.engine.Store.SetPullRequest(ctx, s.run.ID, existing.Number, existing.URL); err != nil {
+	if err := s.recordPullRequest(ctx, *existing); err != nil {
 		return ToolResult{}, err
 	}
-	s.engine.commentPullRequestOnTicket(ctx, s.run.Letter, s.run.Number, s.run.Repo, existing.Number, existing.URL)
-	if err := s.engine.Store.SetPullRequestDetails(ctx, s.run.ID, existing.Title, existing.Additions,
-		existing.Deletions); err != nil {
-		return ToolResult{}, err
+	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
+}
+
+// recordPullRequest stores pr as the work item's and comments its link on a Jira ticket.
+func (s ToolSet) recordPullRequest(ctx context.Context, pr github.PullRequest) error {
+	if err := s.engine.Store.SetPullRequest(ctx, s.run.ID, pr.Number, pr.URL); err != nil {
+		return err
+	}
+	s.engine.commentPullRequestOnTicket(ctx, s.run.Letter, s.run.Number, s.run.Repo, pr.Number, pr.URL)
+	if err := s.engine.Store.SetPullRequestDetails(ctx, s.run.ID, pr.Title, pr.Additions, pr.Deletions); err != nil {
+		return err
 	}
 	s.engine.Events.Changed(factory.Ref(s.run.Letter, s.run.Number))
-	return ToolResult{Text: fmt.Sprintf("PR #%d is open: %s", existing.Number, existing.URL)}, nil
+	return nil
+}
+
+// recordMissedMerge records pr, merged, for a Jira ticket's work item that has no PR stored, as after a stop between
+// opening and storing it, so that the ticket still gets its link and goes to done. One merged before the work item
+// existed is another home's, whose branch had the same name.
+func (s ToolSet) recordMissedMerge(ctx context.Context, pr github.PullRequest) error {
+	w, err := s.engine.Store.WorkItem(ctx, s.run.Letter, s.run.Number)
+	if err != nil {
+		return err
+	}
+	if w.Ticket.JiraKey() == "" || pr.MergedAt.Before(w.CreatedAt) {
+		return nil
+	}
+	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
+	if err != nil || number != 0 {
+		return err
+	}
+	return s.recordPullRequest(ctx, pr)
 }
 
 const pushBranchName = "push_branch"

@@ -39,12 +39,8 @@ func jiraWorkItem(t *testing.T, s *sqlite.Store, key string) factory.WorkItem {
 // commentsOn answers the comments on key, each as Markdown with its author.
 func commentsOn(t *testing.T, api *jiratest.API, key string) []string {
 	t.Helper()
-	comments, err := api.Comments(t.Context(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var texts []string
-	for _, c := range comments {
+	for _, c := range api.CommentsOn(key) {
 		texts = append(texts, c.Author.AccountID+": "+jira.Markdown(c.Body))
 	}
 	return texts
@@ -54,7 +50,7 @@ func retryJiraWrites(t *testing.T, api *jiratest.API, s *sqlite.Store) {
 	t.Helper()
 	tracker := jira.NewTracker(api, "https://example.atlassian.net")
 	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, slog.New(slog.DiscardHandler),
-		jira.TrackerName); err != nil {
+		jira.TrackerName, pollTime); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -239,7 +235,9 @@ func TestCommentOnTicket_LeavesTheCommentToTheRetryWhileARetrySends(t *testing.T
 	api := &heldJira{held: prLink, posting: make(chan struct{}), release: make(chan struct{}), posts: map[string]int{}}
 	log := slog.New(slog.DiscardHandler)
 	retried := make(chan error)
-	go func() { retried <- workitem.RetryTicketWrites(t.Context(), nil, api, s, log, jira.TrackerName) }()
+	go func() {
+		retried <- workitem.RetryTicketWrites(t.Context(), nil, api, s, log, jira.TrackerName, pollTime)
+	}()
 	<-api.posting
 
 	// When G-2 comments PR 6 on its ticket, and then the retry goes on and a later retry runs
@@ -249,7 +247,7 @@ func TestCommentOnTicket_LeavesTheCommentToTheRetryWhileARetrySends(t *testing.T
 	if err := <-retried; err != nil {
 		t.Fatal(err)
 	}
-	if err := workitem.RetryTicketWrites(t.Context(), nil, api, s, log, jira.TrackerName); err != nil {
+	if err := workitem.RetryTicketWrites(t.Context(), nil, api, s, log, jira.TrackerName, pollTime); err != nil {
 		t.Fatal(err)
 	}
 

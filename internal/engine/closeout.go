@@ -26,8 +26,8 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 	if !r.prMerged(ctx, w, runID) {
 		return
 	}
+	r.setTicketDone(ctx, w)
 	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
-	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, done, r.now())
 	log := r.Logger.With("work_item", w.Ref(), "ticket", w.Ticket.Key)
 	subs, err := r.Tickets.SubTasks(ctx, w.Ticket.Key)
 	if err != nil {
@@ -48,6 +48,22 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 			log.Error("close a sub-task of a merged work item", "sub_task", sub.Key, "err", err)
 		}
 	}
+}
+
+// setTicketDone sets w's ticket done as completed. A Jira ticket goes in progress first, since a workflow may offer done
+// only from there; when that move cannot be kept, done is not kept either and is left to MirrorPullRequestsOnTickets.
+func (r *Engine) setTicketDone(ctx context.Context, w factory.WorkItem) {
+	if w.Ticket.JiraKey() != "" {
+		if _, err := r.Store.AddTicketStateWrite(ctx, w.Letter, w.Number, factory.InProgress, r.now()); err != nil {
+			r.Logger.Error("keep the in progress write of a merged work item's ticket; trying again later",
+				"work_item", w.Ref(), "ticket", w.Ticket.Key, "err", err)
+			return
+		}
+		workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, ticket.StateChange{State: factory.InProgress},
+			r.now())
+	}
+	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
+	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, done, r.now())
 }
 
 // hasMergeStation reports whether factory has a merge station.

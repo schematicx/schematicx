@@ -561,3 +561,69 @@ func TestTracker_SetStateAnswersErrNoFittingMoveWhenJiraRefusesTheMoveWith400(t 
 		t.Errorf("SetState = %v, want an error wrapping ticket.ErrNoFittingMove", err)
 	}
 }
+
+// refusingFirst is an API whose first transition Jira refuses with a 400.
+type refusingFirst struct {
+	jira.API
+	refused bool
+}
+
+func (r *refusingFirst) Transition(ctx context.Context, key, id string) error {
+	if !r.refused {
+		r.refused = true
+		return refusingMoves{}.Transition(ctx, key, id)
+	}
+	return r.API.Transition(ctx, key, id)
+}
+
+func TestTracker_SetStateTakesAnotherFittingMoveWhenJiraRefusesTheUsualOneWith400(t *testing.T) {
+	// Given ABC-1 in a to-do status offering Done, which Jira refuses with a 400, and Released, both of category done
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	done := jira.StatusCategory{Key: "done"}
+	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {
+		{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+		{id: "41", to: jira.Status{Name: "Released", StatusCategory: done}},
+	}})
+	tracker := jira.NewTracker(&refusingFirst{API: jira.NewClient(site, fakeAuthorization)}, site)
+
+	// When setting it done
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+	// Then it is moved to Released
+	if err != nil {
+		t.Errorf("SetState = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]string{"ABC-1 41"}, fake.moved()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+// firstPageOnly is an API that fails to read any page of comments but the first.
+type firstPageOnly struct{ jira.API }
+
+func (f firstPageOnly) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	if startAt > 0 {
+		return jira.CommentPage{}, errors.New("no later page")
+	}
+	return f.API.Comments(ctx, key, startAt)
+}
+
+func TestTracker_OwnCommentReadsNoPageAfterTheOneHoldingTheLink(t *testing.T) {
+	// Given ABC-1 with the factory's comment linking to PR 5 first of more comments than a page holds
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	want := fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	for range pageSize {
+		fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	}
+	tracker := jira.NewTracker(firstPageOnly{jira.NewClient(site, fakeAuthorization)}, site)
+
+	// When looking for it
+	got, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it is found without reading the second page
+	if err != nil || got != want {
+		t.Errorf("OwnComment = %q, %v; want %q", got, err, want)
+	}
+}

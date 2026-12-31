@@ -30,10 +30,7 @@ func TestOpenPR_CalledTwiceForOnePRKeepsOneCommentOnTheJiraTicket(t *testing.T) 
 	if posts := gh.posts(); len(posts) != 1 {
 		t.Fatalf("PR POSTs = %+v, want one", posts)
 	}
-	comments, err := api.Comments(t.Context(), "ABC-12")
-	if err != nil {
-		t.Fatal(err)
-	}
+	comments := api.CommentsOn("ABC-12")
 	link := "https://github.com/acme/widgets/pull/12"
 	want := "Pull request: [acme/widgets#12](" + link + ")"
 	if len(comments) != 1 || jira.Markdown(comments[0].Body) != want {

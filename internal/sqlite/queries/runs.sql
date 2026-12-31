@@ -231,7 +231,7 @@ ORDER BY (SELECT MIN(v.id) FROM runs v
 SELECT * FROM runs WHERE work_item_id = ? AND station = ? AND agent_number = ? ORDER BY id DESC LIMIT 1;
 
 -- name: SetWorkItemPullRequestForRun :execrows
-UPDATE work_items SET pr_number = ?, pr_url = ?, pr_next_read = ''
+UPDATE work_items SET pr_number = ?, pr_url = ?
 WHERE id = (SELECT work_item_id FROM runs WHERE runs.id = ?);
 
 -- name: SetWorkItemPullRequestDetailsForRun :execrows

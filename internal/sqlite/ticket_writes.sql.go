@@ -7,7 +7,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 )
 
 const addTicketCommentWrite = `-- name: AddTicketCommentWrite :exec
@@ -31,6 +30,33 @@ func (q *Queries) AddTicketCommentWrite(ctx context.Context, arg AddTicketCommen
 		arg.CreatedAt,
 		arg.Letter,
 		arg.Number,
+	)
+	return err
+}
+
+const addTicketPullRequestForRun = `-- name: AddTicketPullRequestForRun :exec
+INSERT INTO ticket_pull_requests (work_item_id, number, url)
+SELECT w.id, ?1, ?2
+FROM runs r
+JOIN work_items w ON w.id = r.work_item_id
+JOIN tickets t ON t.id = w.ticket_id
+WHERE r.id = ?3 AND t.tracker = ?4
+ON CONFLICT (work_item_id, number) DO UPDATE SET url = excluded.url, next_read = ''
+`
+
+type AddTicketPullRequestForRunParams struct {
+	Number  int64
+	Url     string
+	RunID   int64
+	Tracker string
+}
+
+func (q *Queries) AddTicketPullRequestForRun(ctx context.Context, arg AddTicketPullRequestForRunParams) error {
+	_, err := q.db.ExecContext(ctx, addTicketPullRequestForRun,
+		arg.Number,
+		arg.Url,
+		arg.RunID,
+		arg.Tracker,
 	)
 	return err
 }
@@ -72,7 +98,7 @@ func (q *Queries) MarkTicketWriteSent(ctx context.Context, id int64) (int64, err
 
 const pendingTicketWrites = `-- name: PendingTicketWrites :many
 SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.text, tw.created_at, tw.status,
-    tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link
+    tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link, tw.next_try
 FROM ticket_writes tw
 JOIN work_items w ON w.id = tw.work_item_id
 JOIN tickets t ON t.id = w.ticket_id
@@ -96,6 +122,7 @@ type PendingTicketWritesRow struct {
 	Sent             int64
 	TrackerCommentID string
 	Link             string
+	NextTry          string
 }
 
 func (q *Queries) PendingTicketWrites(ctx context.Context, tracker string) ([]PendingTicketWritesRow, error) {
@@ -123,6 +150,7 @@ func (q *Queries) PendingTicketWrites(ctx context.Context, tracker string) ([]Pe
 			&i.Sent,
 			&i.TrackerCommentID,
 			&i.Link,
+			&i.NextTry,
 		); err != nil {
 			return nil, err
 		}
@@ -140,17 +168,18 @@ func (q *Queries) PendingTicketWrites(ctx context.Context, tracker string) ([]Pe
 const pullRequestsMissingTicketWrites = `-- name: PullRequestsMissingTicketWrites :many
 SELECT letter, number, repo, pr_number, pr_url, needs_comment, needs_done
 FROM (
-    SELECT w.id, w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number, CAST(w.pr_url AS TEXT) AS pr_url,
+    SELECT w.id, w.letter, w.number, w.repo, p.number AS pr_number, p.url AS pr_url,
         CAST(NOT EXISTS (SELECT 1 FROM ticket_writes c
-            WHERE c.work_item_id = w.id AND c.kind = 'comment' AND c.link = w.pr_url) AS INTEGER) AS needs_comment,
-        CAST(w.pr_next_read <= ?1 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
+            WHERE c.work_item_id = w.id AND c.kind = 'comment' AND c.link = p.url) AS INTEGER) AS needs_comment,
+        CAST(p.next_read <= ?1 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
             WHERE d.work_item_id = w.id AND d.kind = 'state' AND d.state = 'done') AS INTEGER) AS needs_done
-    FROM work_items w
+    FROM ticket_pull_requests p
+    JOIN work_items w ON w.id = p.work_item_id
     JOIN tickets t ON t.id = w.ticket_id
-    WHERE t.tracker = ?2 AND w.pr_number > 0 AND w.pr_url != ''
+    WHERE t.tracker = ?2
 ) prs
 WHERE needs_comment = 1 OR needs_done = 1
-ORDER BY id
+ORDER BY id, pr_number
 `
 
 type PullRequestsMissingTicketWritesParams struct {
@@ -200,23 +229,24 @@ func (q *Queries) PullRequestsMissingTicketWrites(ctx context.Context, arg PullR
 }
 
 const setPullRequestNextRead = `-- name: SetPullRequestNextRead :execrows
-UPDATE work_items SET pr_next_read = ?1
-WHERE letter = ?2 AND number = ?3 AND pr_number = ?4
+UPDATE ticket_pull_requests SET next_read = ?1
+WHERE ticket_pull_requests.number = ?2 AND work_item_id = (SELECT w.id FROM work_items w
+    WHERE w.letter = ?3 AND w.number = ?4)
 `
 
 type SetPullRequestNextReadParams struct {
 	NextRead string
+	PrNumber int64
 	Letter   string
 	Number   int64
-	PrNumber sql.NullInt64
 }
 
 func (q *Queries) SetPullRequestNextRead(ctx context.Context, arg SetPullRequestNextReadParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setPullRequestNextRead,
 		arg.NextRead,
+		arg.PrNumber,
 		arg.Letter,
 		arg.Number,
-		arg.PrNumber,
 	)
 	if err != nil {
 		return 0, err
@@ -244,18 +274,25 @@ func (q *Queries) SetTicketCommentDone(ctx context.Context, arg SetTicketComment
 }
 
 const setTicketWriteOutcome = `-- name: SetTicketWriteOutcome :execrows
-UPDATE ticket_writes SET status = ?1, attempts = attempts + 1, last_error = ?2
-WHERE id = ?3
+UPDATE ticket_writes SET status = ?1, attempts = attempts + 1, last_error = ?2,
+    next_try = ?3
+WHERE id = ?4
 `
 
 type SetTicketWriteOutcomeParams struct {
 	Status    string
 	LastError string
+	NextTry   string
 	ID        int64
 }
 
 func (q *Queries) SetTicketWriteOutcome(ctx context.Context, arg SetTicketWriteOutcomeParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setTicketWriteOutcome, arg.Status, arg.LastError, arg.ID)
+	result, err := q.db.ExecContext(ctx, setTicketWriteOutcome,
+		arg.Status,
+		arg.LastError,
+		arg.NextTry,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -264,7 +301,7 @@ func (q *Queries) SetTicketWriteOutcome(ctx context.Context, arg SetTicketWriteO
 
 const ticketCommentWrite = `-- name: TicketCommentWrite :one
 SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.text, tw.created_at, tw.status,
-    tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link
+    tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link, tw.next_try
 FROM ticket_writes tw
 JOIN work_items w ON w.id = tw.work_item_id
 JOIN tickets t ON t.id = w.ticket_id
@@ -293,6 +330,7 @@ type TicketCommentWriteRow struct {
 	Sent             int64
 	TrackerCommentID string
 	Link             string
+	NextTry          string
 }
 
 func (q *Queries) TicketCommentWrite(ctx context.Context, arg TicketCommentWriteParams) (TicketCommentWriteRow, error) {
@@ -314,13 +352,14 @@ func (q *Queries) TicketCommentWrite(ctx context.Context, arg TicketCommentWrite
 		&i.Sent,
 		&i.TrackerCommentID,
 		&i.Link,
+		&i.NextTry,
 	)
 	return i, err
 }
 
 const ticketStateWrite = `-- name: TicketStateWrite :one
 SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.text, tw.created_at, tw.status,
-    tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link
+    tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link, tw.next_try
 FROM ticket_writes tw
 JOIN work_items w ON w.id = tw.work_item_id
 JOIN tickets t ON t.id = w.ticket_id
@@ -349,6 +388,7 @@ type TicketStateWriteRow struct {
 	Sent             int64
 	TrackerCommentID string
 	Link             string
+	NextTry          string
 }
 
 func (q *Queries) TicketStateWrite(ctx context.Context, arg TicketStateWriteParams) (TicketStateWriteRow, error) {
@@ -370,6 +410,7 @@ func (q *Queries) TicketStateWrite(ctx context.Context, arg TicketStateWritePara
 		&i.Sent,
 		&i.TrackerCommentID,
 		&i.Link,
+		&i.NextTry,
 	)
 	return i, err
 }

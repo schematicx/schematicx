@@ -65,8 +65,8 @@ Besides its reads, the gateway offers the engine fixed actions on an issue, whic
   id, the status it leads to with its category, and whether it asks for a required field without a default.
 - `POST /gateway/v1/jira/issues/{key}/transitions` with `{"id":"21"}`, an id of digits, moves the issue by that
   transition.
-- `GET /gateway/v1/jira/issues/{key}/comments` lists the issue's comments, each with its id, author's accountId and
-  body.
+- `GET /gateway/v1/jira/issues/{key}/comments?startAt=<n>` lists one page of the issue's comments after the first `n`,
+  oldest first, each with its id, author's accountId and body, and how many there are in all.
 - `POST /gateway/v1/jira/issues/{key}/comments` with `{"body":{…}}`, a document in Jira's format of at most 256 KiB,
   comments on the issue and answers the comment's id.
 

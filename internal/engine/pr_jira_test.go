@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
@@ -125,8 +128,9 @@ func TestOpenPR_RefusesAnUnpublishedBranchNamedAfterAJiraTicketsTitleUntilItIsRe
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the first call is refused naming the rename, the second opens the PR, and only the new name is on GitHub
-	if a := readToolAnswer(t, first); !a.IsError || !strings.Contains(a.Content[0].Text, "git branch -m "+old+" "+renamed) {
+	// Then the first call is refused naming the rename, also for a person when the agent cannot write, the second opens the PR, and only the new name is on GitHub
+	if a := readToolAnswer(t, first); !a.IsError || !strings.Contains(a.Content[0].Text, "git branch -m "+old+" "+renamed) ||
+		!strings.Contains(a.Content[0].Text, "I stopped: run `git branch -m "+old+" "+renamed+"` in the clone of") {
 		t.Errorf("first open_pr = %+v, want a refusal naming the rename", a)
 	}
 	if a := readToolAnswer(t, second); a.IsError {
@@ -135,5 +139,49 @@ func TestOpenPR_RefusesAnUnpublishedBranchNamedAfterAJiraTicketsTitleUntilItIsRe
 	branches := gitIn(t, f.origin, "for-each-ref", "--format=%(refname)", "refs/heads/")
 	if strings.Contains(branches, "zebra") || !strings.Contains(branches, "refs/heads/"+renamed+"\n") {
 		t.Errorf("origin's branches = %q, want %s and none named after the title", branches, renamed)
+	}
+}
+
+func TestOpenPR_RecordsAPRMergedBeforeItWasStoredForItsJiraTicket(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// mergedAfter is how long after G-1 was admitted its branch's PR #5 was merged.
+		mergedAfter time.Duration
+		want        []int
+	}{
+		{"merged since the admission", time.Hour, []int{5}},
+		{"merged before it, by another home's work item", -time.Hour, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Given G-1 from Jira ticket ABC-12 with no PR stored, and its branch's PR #5 merged on GitHub
+			gh := &pullsGitHub{}
+			f := jiraPRFixture(t, gh)
+			w, err := f.store.WorkItem(t.Context(), "G", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			merged := ghPull(5, "closed", true)
+			merged["merged_at"] = w.CreatedAt.Add(c.mergedAfter).UTC().Format(time.RFC3339)
+			gh.pulls = []map[string]any{merged}
+
+			// When the agent calls open_pr
+			answer := openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+			// Then it is refused as merged, and only a PR merged since the admission waits for its writes to ABC-12
+			if !answer.IsError || !strings.Contains(answer.Content[0].Text, "PR #5") {
+				t.Errorf("open_pr = %+v, want a refusal naming PR #5", answer)
+			}
+			missing, err := f.store.PullRequestsMissingTicketWrites(t.Context(), factory.JiraTracker, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []int
+			for _, pr := range missing {
+				got = append(got, pr.PR)
+			}
+			if diff := cmp.Diff(c.want, got); diff != "" {
+				t.Errorf("PRs missing writes (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

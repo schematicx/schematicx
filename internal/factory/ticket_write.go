@@ -24,6 +24,8 @@ type TicketWrite struct {
 	// Attempts counts the tries that got an answer or failed; LastError is the latest failure's, "" for none.
 	Attempts  int
 	LastError string
+	// NextTry is when a pending write is tried again, the zero time for at once.
+	NextTry time.Time
 	// Sent and TrackerCommentID are whether and as which comment the tracker took a comment.
 	Sent             bool
 	TrackerCommentID string

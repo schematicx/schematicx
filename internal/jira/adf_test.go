@@ -54,6 +54,27 @@ func TestADF_WritesEachMarkdownKindAsJirasNodes(t *testing.T) {
 				{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"second"}]}]}]}]`,
 		},
 		{
+			name:     "a heading, a rule and a quote in list items, which may hold none",
+			markdown: "- # Why\n- ***\n- > quoted",
+			content: `[{"type":"bulletList","content":[
+				{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Why"}]}]},
+				{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"---"}]}]},
+				{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"quoted"}]}]}]}]`,
+		},
+		{
+			name:     "a list item starting with a list, which must start with a paragraph",
+			markdown: "- - a",
+			content: `[{"type":"bulletList","content":[{"type":"listItem","content":[
+				{"type":"paragraph"},
+				{"type":"bulletList","content":[
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]}]}]}]}]`,
+		},
+		{
+			name:     "a heading in a quote",
+			markdown: "> # Why",
+			content:  `[{"type":"blockquote","content":[{"type":"paragraph","content":[{"type":"text","text":"Why"}]}]}]`,
+		},
+		{
 			name:     "a code span",
 			markdown: "run `go test ./...` now",
 			content: `[{"type":"paragraph","content":[

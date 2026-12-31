@@ -2,8 +2,10 @@ package engine_test
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/jira"
@@ -289,16 +292,47 @@ func TestMirrorPullRequestsOnTickets_CommentsAPRStoredJustBeforeARestartOnce(t *
 	f.engine.MirrorPullRequestsOnTickets(t.Context())
 
 	// Then ABC-12 has one comment, linking to the PR
-	comments, err := api.Comments(t.Context(), "ABC-12")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var got []string
-	for _, c := range comments {
+	for _, c := range api.CommentsOn("ABC-12") {
 		got = append(got, jira.Markdown(c.Body))
 	}
 	want := []string{"Pull request: [acme/widgets#12](https://github.com/acme/widgets/pull/12)"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("comments (-want +got):\n%s", diff)
+	}
+}
+
+// inProgressUnkept is a store that can keep no in progress write.
+type inProgressUnkept struct{ engine.Store }
+
+func (s inProgressUnkept) AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State,
+	at time.Time,
+) (factory.TicketWrite, error) {
+	if state == factory.InProgress {
+		return factory.TicketWrite{}, errors.New("disk full")
+	}
+	return s.Store.AddTicketStateWrite(ctx, letter, number, state, at)
+}
+
+func TestMirrorPullRequestsOnTickets_KeepsNoDoneWhileItsInProgressCannotBeKept(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with its PR #5 merged and no writes, in a Jira offering done only from in progress, and a pass during
+	// which the store could keep no in progress write
+	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
+	f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
+	f.engine.Tickets = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
+	deleteTicketWrites(t, f.fixture)
+	store := f.engine.Store
+	f.engine.Store = inProgressUnkept{store}
+	f.passAfter(0)
+	f.engine.Store = store
+
+	// When the next pass runs
+	f.passAfter(time.Minute)
+
+	// Then ABC-12 went in progress and then done
+	if diff := cmp.Diff([]string{"ABC-12 21", "ABC-12 31"}, api.Posted()); diff != "" {
+		t.Errorf("transition POSTs (-want +got):\n%s", diff)
 	}
 }

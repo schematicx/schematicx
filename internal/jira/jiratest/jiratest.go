@@ -230,14 +230,21 @@ func (a *API) AddComment(_ context.Context, key string, body json.RawMessage) (s
 	return id, nil
 }
 
-// Comments answers the comments on issue key, oldest first, or a 404 when there is no such issue.
-func (a *API) Comments(ctx context.Context, key string) ([]jira.Comment, error) {
+// Comments answers the comments on issue key after the first startAt, oldest first, or a 404 when there is no such
+// issue.
+func (a *API) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
 	if _, err := a.GetIssue(ctx, key); err != nil {
-		return nil, err
+		return jira.CommentPage{}, err
 	}
+	all := a.CommentsOn(key)
+	return jira.CommentPage{Comments: all[min(startAt, len(all)):], Total: len(all)}, nil
+}
+
+// CommentsOn answers every comment on issue key, oldest first.
+func (a *API) CommentsOn(key string) []jira.Comment {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return slices.Clone(a.comments[key]), nil
+	return slices.Clone(a.comments[key])
 }
 
 // Myself answers Own.

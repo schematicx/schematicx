@@ -33,7 +33,7 @@ func TestAddTicketStateWrite_KeepsOneWritePerWorkItemAndState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetTicketWriteOutcome(t.Context(), first.ID, factory.WriteDone, ""); err != nil {
+	if err := s.SetTicketWriteOutcome(t.Context(), first.ID, factory.WriteDone, "", writeTime); err != nil {
 		t.Fatal(err)
 	}
 
@@ -47,7 +47,7 @@ func TestAddTicketStateWrite_KeepsOneWritePerWorkItemAndState(t *testing.T) {
 	want := factory.TicketWrite{
 		ID: first.ID, Letter: "G", Number: number, Tracker: factory.JiraTracker, Ticket: "ABC-7",
 		Kind: factory.TicketStateWrite, State: factory.InProgress, CreatedAt: writeTime, Status: factory.WriteDone,
-		Attempts: 1,
+		Attempts: 1, NextTry: writeTime,
 	}
 	if diff := cmp.Diff(want, again); diff != "" {
 		t.Errorf("kept write (-want +got):\n%s", diff)
@@ -70,7 +70,7 @@ func TestPendingTicketWrites_ListsThePendingWritesOfTheTrackerOldestFirst(t *tes
 	keep(g1, factory.InProgress)
 	given := keep(g2, factory.InProgress)
 	keep(g1, factory.Done)
-	if err := s.SetTicketWriteOutcome(t.Context(), given.ID, factory.WriteGivenUp, "no move"); err != nil {
+	if err := s.SetTicketWriteOutcome(t.Context(), given.ID, factory.WriteGivenUp, "no move", writeTime); err != nil {
 		t.Fatal(err)
 	}
 
@@ -113,17 +113,20 @@ func TestSetTicketWriteOutcome_CountsEachTryAndKeepsTheLatestError(t *testing.T)
 
 	// When two tries fail, the second with "Jira answered 503"
 	for _, msg := range []string{"timeout", "Jira answered 503"} {
-		if err := s.SetTicketWriteOutcome(t.Context(), w.ID, factory.WritePending, msg); err != nil {
+		if err := s.SetTicketWriteOutcome(t.Context(), w.ID, factory.WritePending, msg, writeTime.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// Then the write is still pending after two tries, with the second error
+	// Then the write is still pending after two tries, with the second error and next try
 	pending, err := s.PendingTicketWrites(t.Context(), factory.JiraTracker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []factory.TicketWrite{{Status: factory.WritePending, Attempts: 2, LastError: "Jira answered 503"}}
+	want := []factory.TicketWrite{{
+		Status: factory.WritePending, Attempts: 2, LastError: "Jira answered 503",
+		NextTry: writeTime.Add(time.Hour),
+	}}
 	only := cmpopts.IgnoreFields(factory.TicketWrite{}, "ID", "Letter", "Number", "Tracker", "Ticket", "Kind", "State",
 		"CreatedAt")
 	if diff := cmp.Diff(want, pending, only); diff != "" {
@@ -168,5 +171,37 @@ func TestAddTicketCommentWrite_KeepsOneCommentPerWorkItemAndLink(t *testing.T) {
 	}
 	if other.ID == first.ID || other.Status != factory.WritePending || other.Sent {
 		t.Errorf("write about PR 6 = %+v, want a new pending one", other)
+	}
+}
+
+func TestPullRequestsMissingTicketWrites_ListsAReplacedPRToo(t *testing.T) {
+	// Given a run of G-1 from ABC-7 whose PR 5 was replaced by PR 6 before either was commented
+	s := openMigrated(t)
+	number := jiraItem(t, s, "ABC-7")
+	run, _, err := s.StartRun(t.Context(), "G", number, writeTime, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pulls = "https://github.com/acme/widgets/pull/"
+	for pr, url := range map[int]string{5: pulls + "5", 6: pulls + "6"} {
+		if err := s.SetPullRequest(t.Context(), run, pr, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// When listing the PRs missing writes
+	got, err := s.PullRequestsMissingTicketWrites(t.Context(), factory.JiraTracker, writeTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then both lack their comment and the move to done
+	pull := func(pr int, url string) factory.TicketPullRequest {
+		return factory.TicketPullRequest{
+			Letter: "G", Number: number, Repo: "acme/widgets", PR: pr, URL: url, NeedsComment: true, NeedsDone: true,
+		}
+	}
+	if diff := cmp.Diff([]factory.TicketPullRequest{pull(5, pulls+"5"), pull(6, pulls+"6")}, got); diff != "" {
+		t.Errorf("PRs (-want +got):\n%s", diff)
 	}
 }

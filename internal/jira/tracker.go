@@ -27,7 +27,7 @@ type API interface {
 	Transitions(ctx context.Context, key string) ([]Transition, error)
 	Transition(ctx context.Context, key, id string) error
 	AddComment(ctx context.Context, key string, body json.RawMessage) (string, error)
-	Comments(ctx context.Context, key string) ([]Comment, error)
+	Comments(ctx context.Context, key string, startAt int) (CommentPage, error)
 	Myself(ctx context.Context) (string, error)
 }
 
@@ -165,8 +165,9 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 // SetState moves the issue with key (ABC-12) by a transition its workflow offers to a status of change.State's category
 // that asks for no field: the one to a status named Done or In Progress, so that merged work is not shown as Won't Do,
 // or else the first. An issue already in that category or one further along (to do, in progress, done)
-// is left as it is, so SetState never moves one back. When no transition fits, or Jira refuses the move with a 400, it
-// answers an error wrapping ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger is not taken off.
+// is left as it is, so SetState never moves one back. A move Jira refuses with a 400, as a workflow's
+// validator may, is followed by the next fitting one. When none fits or is left, it answers an error wrapping
+// ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger is not taken off.
 func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
 	if err := checkKey(key); err != nil {
 		return err
@@ -175,37 +176,43 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 	if !ok {
 		return fmt.Errorf("set the state of %s in Jira: %q is no state", key, change.State)
 	}
-	issue, err := tr.api.GetIssue(ctx, key)
-	if err != nil {
-		return err
-	}
-	status := issue.Fields.Status
-	if stateOrder[state(status.StatusCategory.Key)] >= wanted {
-		return nil
-	}
 	category := categoryKeys[change.State]
-	transitions, err := tr.api.Transitions(ctx, key)
-	if err != nil {
-		return err
+	refused := map[string]bool{}
+	var refusal error
+	for {
+		// Read again after a refusal: someone may have moved the issue meanwhile.
+		issue, err := tr.api.GetIssue(ctx, key)
+		if err != nil {
+			return err
+		}
+		status := issue.Fields.Status
+		if stateOrder[state(status.StatusCategory.Key)] >= wanted {
+			return nil
+		}
+		transitions, err := tr.api.Transitions(ctx, key)
+		if err != nil {
+			return err
+		}
+		fitting := slices.DeleteFunc(slices.Clone(transitions), func(t Transition) bool {
+			return t.To.StatusCategory.Key != category || t.NeedsField || refused[t.ID]
+		})
+		if len(fitting) == 0 {
+			return errors.Join(fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category,
+				ticket.ErrNoFittingMove), refusal)
+		}
+		move := fitting[0]
+		if i := slices.IndexFunc(fitting, func(t Transition) bool {
+			return strings.EqualFold(t.To.Name, usualNames[change.State])
+		}); i >= 0 {
+			move = fitting[i]
+		}
+		err = tr.api.Transition(ctx, key, move.ID)
+		if answer := (*StatusError)(nil); !errors.As(err, &answer) || answer.Code != http.StatusBadRequest {
+			return err
+		}
+		refused[move.ID] = true
+		refusal = errors.Join(refusal, fmt.Errorf("move %s to %s: %w", key, move.To.Name, err))
 	}
-	fitting := slices.DeleteFunc(slices.Clone(transitions), func(t Transition) bool {
-		return t.To.StatusCategory.Key != category || t.NeedsField
-	})
-	if len(fitting) == 0 {
-		return fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category,
-			ticket.ErrNoFittingMove)
-	}
-	move := fitting[0]
-	if i := slices.IndexFunc(fitting, func(t Transition) bool {
-		return strings.EqualFold(t.To.Name, usualNames[change.State])
-	}); i >= 0 {
-		move = fitting[i]
-	}
-	err = tr.api.Transition(ctx, key, move.ID)
-	if refused := (*StatusError)(nil); errors.As(err, &refused) && refused.Code == http.StatusBadRequest {
-		return fmt.Errorf("move %s to %s: %w: %w", key, move.To.Name, ticket.ErrNoFittingMove, err)
-	}
-	return err
 }
 
 // usualNames is the name Jira's own workflows give the status of each state a ticket is moved to.
@@ -277,16 +284,21 @@ func (tr Tracker) OwnComment(ctx context.Context, key, link string) (string, err
 	if err != nil {
 		return "", err
 	}
-	comments, err := tr.api.Comments(ctx, key)
-	if err != nil {
-		return "", err
-	}
-	for _, c := range comments {
-		if c.Author.AccountID == own && holdsLink(c.Body, link) {
-			return c.ID, nil
+	for read := 0; ; {
+		page, err := tr.api.Comments(ctx, key, read)
+		if err != nil {
+			return "", err
+		}
+		for _, c := range page.Comments {
+			if c.Author.AccountID == own && holdsLink(c.Body, link) {
+				return c.ID, nil
+			}
+		}
+		read += len(page.Comments)
+		if len(page.Comments) == 0 || read >= page.Total {
+			return "", nil
 		}
 	}
-	return "", nil
 }
 
 // containsWhole reports whether text holds link not followed by more of an address, so PR 5's is not found in PR 50's.

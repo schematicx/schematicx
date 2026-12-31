@@ -239,16 +239,20 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
   rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
   every hour once it is closed without a merge, since it can be reopened. A work item without a merged PR leaves its
   ticket in progress. Each move takes a transition the ticket's workflow offers to that category that asks for no field:
-  the one to a status named In Progress or Done, or else the first. A ticket already in that category or further along
-  is not moved back. When the workflow offers no fitting move, or only one that asks for a field, that is logged once as
-  a warning and the ticket stays where it is.
+  the one to a status named In Progress or Done, or else the first; when Jira refuses one with a 400, the next fitting
+  one. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
+  only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
+  is.
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
-  comment was never kept, as after a stop between the two, gets it at the next poll round.
+  comment was never kept, as after a stop between the two, gets it at the next poll round. Every PR a work item had
+  counts, also one another PR replaced, and one merged before the engine could store it, which `open_pr` stores then.
 
 The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
 
-A write Jira does not take, such as one failing on a network error, is kept in the store and tried again each poll
-round, and the work goes on without it. A ticket's moves are made in order, so Done waits for a pending In progress; a
+A write Jira does not take, such as one failing on a network error or for want of a permission, is kept in the store and
+tried again, and the work goes on without it: neither a run nor the admission of other tickets waits for it. The first
+five tries are made one each poll round, and later ones wait two minutes, then twice as long each time, up to an hour.
+Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits for a pending In progress; a
 failing comment holds back no move. A comment whose answer was lost is looked for on the ticket, among the comments of
 the gateway's account, before it is sent again, so it is posted once.
 
@@ -256,7 +260,8 @@ Labels stay as people set them, and no sub-task is created: those writes answer 
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
 nothing the engine writes on GitHub holds the ticket's title or text. Its branch is named after the key too: `open_pr`
 refuses to publish one that is not, such as one an older version named after the title, and tells the agent to rename it
-and stop, so that a retry pushes the new name. Jira's webhooks and Jira Data Center are not supported.
+and stop, so that a retry pushes the new name. An agent that cannot change the repo, such as Codex in its read-only
+sandbox, is told to stop with the command for a person to run in the clone. Jira's webhooks and Jira Data Center are not supported.
 
 ## Identities
 

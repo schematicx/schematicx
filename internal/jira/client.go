@@ -253,23 +253,21 @@ func (c *Client) AddComment(ctx context.Context, key string, body json.RawMessag
 	return added.ID, nil
 }
 
-// Comments returns every comment on the issue with key (ABC-12), oldest first, reading them page by page.
-func (c *Client) Comments(ctx context.Context, key string) ([]Comment, error) {
-	var comments []Comment
-	for {
-		query := url.Values{"startAt": {strconv.Itoa(len(comments))}, "maxResults": {"100"}, "orderBy": {"created"}}
-		var page struct {
-			Comments []Comment `json:"comments"`
-			Total    int       `json:"total"`
-		}
-		if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/comment", query, &page); err != nil {
-			return nil, fmt.Errorf("read the comments of Jira issue %s: %w", key, err)
-		}
-		comments = append(comments, page.Comments...)
-		if len(page.Comments) == 0 || len(comments) >= page.Total {
-			return comments, nil
-		}
+// CommentPage is one page of an issue's comments and how many the issue has in all.
+type CommentPage struct {
+	Comments []Comment `json:"comments"`
+	Total    int       `json:"total"`
+}
+
+// Comments returns a page of the comments on the issue with key (ABC-12), oldest first, from the one after the first
+// startAt.
+func (c *Client) Comments(ctx context.Context, key string, startAt int) (CommentPage, error) {
+	query := url.Values{"startAt": {strconv.Itoa(startAt)}, "maxResults": {"100"}, "orderBy": {"created"}}
+	var page CommentPage
+	if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/comment", query, &page); err != nil {
+		return CommentPage{}, fmt.Errorf("read the comments of Jira issue %s: %w", key, err)
 	}
+	return page, nil
 }
 
 // Myself returns the accountId of the account the access belongs to, asking Jira until it has answered once.

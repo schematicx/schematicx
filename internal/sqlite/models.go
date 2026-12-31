@@ -275,6 +275,13 @@ type Ticket struct {
 	State     string
 }
 
+type TicketPullRequest struct {
+	WorkItemID int64
+	Number     int64
+	Url        string
+	NextRead   string
+}
+
 type TicketWrite struct {
 	ID               int64
 	WorkItemID       int64
@@ -285,6 +292,7 @@ type TicketWrite struct {
 	Status           string
 	Attempts         int64
 	LastError        string
+	NextTry          string
 	Sent             int64
 	TrackerCommentID string
 	Link             string
@@ -328,7 +336,6 @@ type WorkItem struct {
 	PrReviews      sql.NullString
 	PrReviewsFinal int64
 	WaitServer     string
-	PrNextRead     string
 }
 
 type WorkItemHistory struct {

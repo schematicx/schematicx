@@ -63,7 +63,7 @@ func adfBlocks(lines []string) []adfNode {
 			for ; i < len(lines) && quoteLine.MatchString(lines[i]); i++ {
 				quoted = append(quoted, quoteLine.FindStringSubmatch(lines[i])[1])
 			}
-			blocks = append(blocks, adfNode{Type: "blockquote", Content: nonEmpty(adfBlocks(quoted))})
+			blocks = append(blocks, adfNode{Type: "blockquote", Content: contained(adfBlocks(quoted))})
 		case itemLine.MatchString(line):
 			var list adfNode
 			list, i = adfList(lines, i)
@@ -89,12 +89,35 @@ func startsBlock(line string) bool {
 		quoteLine.MatchString(line) || itemLine.MatchString(line)
 }
 
-// nonEmpty is blocks, or one empty paragraph for none, since ADF's quotes and list items need a block.
-func nonEmpty(blocks []adfNode) []adfNode {
-	if len(blocks) == 0 {
+// contained is blocks as ADF's quotes and list items may hold them, which is paragraphs, lists and code blocks and at
+// least one block: a heading becomes a paragraph, a rule its dashes, and a quote its own blocks.
+func contained(blocks []adfNode) []adfNode {
+	var kept []adfNode
+	for _, b := range blocks {
+		switch b.Type {
+		case "heading":
+			kept = append(kept, adfNode{Type: "paragraph", Content: b.Content})
+		case "rule":
+			kept = append(kept, adfNode{Type: "paragraph", Content: []adfNode{{Type: "text", Text: "---"}}})
+		case "blockquote":
+			kept = append(kept, b.Content...)
+		default:
+			kept = append(kept, b)
+		}
+	}
+	if len(kept) == 0 {
 		return []adfNode{{Type: "paragraph", Content: []adfNode{}}}
 	}
-	return blocks
+	return kept
+}
+
+// listItemContent is contained, after an empty paragraph when it starts with a list, which ADF lets no item do.
+func listItemContent(blocks []adfNode) []adfNode {
+	kept := contained(blocks)
+	if kept[0].Type == "bulletList" || kept[0].Type == "orderedList" {
+		kept = append([]adfNode{{Type: "paragraph", Content: []adfNode{}}}, kept...)
+	}
+	return kept
 }
 
 // adfCodeBlock is the fenced code block starting at lines[start] and the index of the line after it; an unclosed one
@@ -174,7 +197,7 @@ func adfList(lines []string, start int) (adfNode, int) {
 			// A lazy line goes on the paragraph above it.
 			body = append(body, strings.TrimLeft(line, " "))
 		}
-		list.Content = append(list.Content, adfNode{Type: "listItem", Content: nonEmpty(adfBlocks(body))})
+		list.Content = append(list.Content, adfNode{Type: "listItem", Content: listItemContent(adfBlocks(body))})
 		if i < len(lines) && strings.TrimSpace(lines[i]) == "" {
 			next := i + 1
 			if next < len(lines) {

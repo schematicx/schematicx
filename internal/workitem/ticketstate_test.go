@@ -2,6 +2,8 @@ package workitem_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -49,8 +51,12 @@ func pendingJiraWrites(t *testing.T, s *sqlite.Store) []string {
 	return writes
 }
 
+// pollOnce retries p's pending writes and then polls, as Run does side by side.
 func pollOnce(t *testing.T, p *workitem.Poller) {
 	t.Helper()
+	if err := p.RetryWrites(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.PollOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +192,7 @@ func TestRetryTicketWrites_KeepsATicketsLaterWriteWhileAnEarlierOneFails(t *test
 	log := slog.New(slog.DiscardHandler)
 
 	// When retrying the pending Jira writes
-	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName); err != nil {
+	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName, pollTime); err != nil {
 		t.Fatal(err)
 	}
 
@@ -214,7 +220,7 @@ func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.
 	// When setting G-1's ticket done, and then retrying the pending writes
 	workitem.SetTicketState(t.Context(), tracker, s, log, w,
 		ticket.StateChange{State: factory.Done, Reason: ticket.Completed}, pollTime)
-	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName); err != nil {
+	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName, pollTime); err != nil {
 		t.Fatal(err)
 	}
 
@@ -255,5 +261,124 @@ func TestRetryTicketWrites_SetsATicketDoneWhileItsCommentKeepsFailing(t *testing
 	}
 	if diff := cmp.Diff([]string{"ABC-7 "}, pendingJiraWrites(t, s)); diff != "" {
 		t.Errorf("pending writes (-want +got):\n%s", diff)
+	}
+}
+
+func TestRetryTicketWrites_TriesAWriteJiraKeepsRefusingEachRoundAtFirstAndThenHourlyUntilItIsTaken(t *testing.T) {
+	// Given G-1 from ABC-7 with a pending in progress write, which Jira refuses with a 403 for 30 tries
+	s := sqlitetest.Open(t)
+	w := jiraWorkItem(t, s, "ABC-7")
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
+		t.Fatal(err)
+	}
+	forbidden := &jira.StatusError{Method: http.MethodPost, Path: "/rest/api/3/issue/ABC-7/transitions", Code: 403}
+	api := &jiratest.API{}
+	api.Put("ABC-7", "alice")
+	for range 30 {
+		api.AnswerNext(jiratest.Answer{Err: forbidden})
+	}
+	tracker := jira.NewTracker(api, "https://example.atlassian.net")
+	// retryFor retries each minute from minute from until minute to and answers how many tries reached Jira.
+	retryFor := func(from, to int) int {
+		t.Helper()
+		before := len(api.Posted())
+		for minute := from; minute < to; minute++ {
+			if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, slog.New(slog.DiscardHandler),
+				jira.TrackerName, pollTime.Add(time.Duration(minute)*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return len(api.Posted()) - before
+	}
+
+	// When retrying each minute for five minutes, for five hours, for ten hours, and for two days
+	first, backingOff, late := retryFor(0, 5), retryFor(5, 300), retryFor(300, 900)
+	retryFor(900, 3780)
+
+	// Then each of the first five tries it, the ten hours try it ten times, and it is taken once Jira allows it
+	if first != 5 || backingOff > 11 || late != 10 {
+		t.Errorf("tries = %d, %d and %d, want 5, at most 11 and 10", first, backingOff, late)
+	}
+	if got := api.Category("ABC-7"); got != "indeterminate" {
+		t.Errorf("ABC-7 in category %q, want indeterminate", got)
+	}
+}
+
+// stuckJira is a Jira that answers no move of ABC-7 until the call is ended, telling stuck once one began.
+type stuckJira struct {
+	*jiratest.API
+	stuck chan struct{}
+}
+
+func (j *stuckJira) Transition(ctx context.Context, key, id string) error {
+	if key != "ABC-7" {
+		return j.API.Transition(ctx, key, id)
+	}
+	close(j.stuck)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestRun_AdmitsATicketWhileTheRetryOfAnothersWriteHangs(t *testing.T) {
+	// Given G-1 from ABC-7 with a pending in progress write, a Jira that never answers its move, and a new ABC-8
+	// labelled factory:g and ready by alice
+	s := sqlitetest.Open(t)
+	w := jiraWorkItem(t, s, "ABC-7")
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
+		t.Fatal(err)
+	}
+	api := &stuckJira{API: &jiratest.API{}, stuck: make(chan struct{})}
+	api.Put("ABC-7", "alice")
+	p := jiraPoller(api.API, s, &bytes.Buffer{})
+	p.Tracker = jira.NewTracker(api, "https://example.atlassian.net")
+	p.Interval = 10 * time.Millisecond
+	created := make(chan string, 1)
+	p.Created = func(workItem string) { created <- workItem }
+	ctx, stop := context.WithCancel(t.Context())
+	ran := make(chan struct{})
+	go func() { defer close(ran); p.Run(ctx) }()
+	<-api.stuck
+
+	// When ABC-8 is labelled while the move of ABC-7 hangs
+	api.Put("ABC-8", "alice", "factory:g", "ready")
+
+	// Then ABC-8 is admitted as G-2
+	select {
+	case got := <-created:
+		if got != "G-2" {
+			t.Errorf("created %s, want G-2", got)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("ABC-8 was not admitted while the move of ABC-7 hung")
+	}
+	stop()
+	<-ran
+}
+
+// fullStore is a store that can keep no state write.
+type fullStore struct{ *sqlite.Store }
+
+func (fullStore) AddTicketStateWrite(context.Context, string, int, factory.State, time.Time) (factory.TicketWrite, error) {
+	return factory.TicketWrite{}, errors.New("disk full")
+}
+
+func TestSetTicketState_SendsNoMoveOfAJiraTicketThatCouldNotBeKept(t *testing.T) {
+	// Given G-1 from ABC-7 and a store that can keep no write
+	s := sqlitetest.Open(t)
+	w := jiraWorkItem(t, s, "ABC-7")
+	api := &jiratest.API{}
+	api.Put("ABC-7", "alice")
+	var logs bytes.Buffer
+
+	// When setting its ticket done
+	workitem.SetTicketState(t.Context(), jira.NewTracker(api, "https://example.atlassian.net"), fullStore{s},
+		slog.New(slog.NewTextHandler(&logs, nil)), w, ticket.StateChange{State: factory.Done}, pollTime)
+
+	// Then Jira got no move, and the failure is logged
+	if got := api.Posted(); len(got) != 0 {
+		t.Errorf("transition POSTs = %v, want none", got)
+	}
+	if !strings.Contains(logs.String(), "disk full") {
+		t.Errorf("log %q names no failure", logs.String())
 	}
 }

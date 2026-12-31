@@ -394,8 +394,8 @@ func TestServer_RefusesAJiraMoveWhoseIdIsNotDigits(t *testing.T) {
 	}
 }
 
-// commentableJira is a Jira keeping the comments POSTed on ABC-1 by the gateway's access, acc-factory, and counting
-// every request it got.
+// commentableJira is a Jira keeping the comments POSTed on ABC-1 by the gateway's access, acc-factory, answering them in
+// pages of two, and counting every request it got.
 func commentableJira(t *testing.T) (site string, requests *atomic.Int64) {
 	t.Helper()
 	requests = &atomic.Int64{}
@@ -425,7 +425,9 @@ func commentableJira(t *testing.T) (site string, requests *atomic.Int64) {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(comment)
 		case "GET /rest/api/3/issue/ABC-1/comment":
-			_ = json.NewEncoder(w).Encode(map[string]any{"startAt": 0, "total": len(comments), "comments": comments})
+			start, _ := strconv.Atoi(r.URL.Query().Get("startAt"))
+			page := comments[start:min(start+2, len(comments))]
+			_ = json.NewEncoder(w).Encode(map[string]any{"startAt": start, "total": len(comments), "comments": page})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -501,5 +503,38 @@ func TestServer_RefusesAJiraCommentThatIsNoDocument(t *testing.T) {
 	}
 	if n := requests.Load(); n != 0 {
 		t.Errorf("Jira got %d requests, want none", n)
+	}
+}
+
+func TestJiraClient_ReadsOnePageOfCommentsACall(t *testing.T) {
+	// Given a gateway to a Jira answering comments in pages of two, with three on ABC-1
+	site, _ := commentableJira(t)
+	client := jiraGateway(t, site, &bytes.Buffer{}).Jira(site)
+	var want []string
+	for range 3 {
+		id, err := client.AddComment(t.Context(), "ABC-1", jira.ADF("Hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, id)
+	}
+
+	// When reading the comments from the first and from the third on
+	var got [][]string
+	for _, startAt := range []int{0, 2} {
+		page, err := client.Comments(t.Context(), "ABC-1", startAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range page.Comments {
+			ids = append(ids, c.ID)
+		}
+		got = append(got, ids)
+	}
+
+	// Then the first call answers two and the second the third
+	if diff := cmp.Diff([][]string{want[:2], want[2:]}, got); diff != "" {
+		t.Errorf("pages (-want +got):\n%s", diff)
 	}
 }

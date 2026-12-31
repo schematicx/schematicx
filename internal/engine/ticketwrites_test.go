@@ -79,12 +79,12 @@ func TestRunOnce_AFailingJiraMoveStillMovesTheWorkItemAndThePollMakesItLater(t *
 		t.Errorf("pending writes (-want +got):\n%s", diff)
 	}
 
-	// When the Jira poller makes its next pass
+	// When the Jira poller next retries the pending writes
 	poller := &workitem.Poller{
 		Tracker: jira.NewTracker(api, jiraSite), Store: f.store, Definition: f.engine.Definition,
 		WritesOf: jira.TrackerName, Logger: f.engine.Logger, Now: f.engine.Now,
 	}
-	if err := poller.PollOnce(t.Context()); err != nil {
+	if err := poller.RetryWrites(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 

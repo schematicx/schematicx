@@ -63,8 +63,8 @@ type Poller struct {
 	// RepoOf, when set, makes Repos the tracker's scopes, such as Jira projects: a ticket listed for scope s becomes a
 	// work item of the repo RepoOf[s], and no schedule ticks, since schedules name repos. Nil keeps Repos as repos.
 	RepoOf map[string]string
-	// WritesOf names the tracker, such as jira, whose tickets' pending writes each pass tries again through Tracker
-	// before it admits any; "" tries none.
+	// WritesOf names the tracker, such as jira, whose tickets' pending writes Run tries again through Tracker, beside its
+	// polls; "" tries none.
 	WritesOf string
 	// Comments, when set, sends the pending comments of WritesOf's tickets; nil leaves them pending.
 	Comments TicketCommenter
@@ -223,8 +223,24 @@ func refusesEveryRepo(code int) bool {
 	return code == http.StatusForbidden || code == http.StatusTooManyRequests || code >= http.StatusInternalServerError
 }
 
-// Run polls at once and then every Interval until ctx is done, logging each failed poll.
+// Run polls at once and then every Interval until ctx is done, logging each failed poll. It calls RetryWrites as often,
+// in a loop of its own so that slow writes hold back no admission, and answers once both have stopped.
 func (p *Poller) Run(ctx context.Context) {
+	var retries sync.WaitGroup
+	defer retries.Wait()
+	if p.WritesOf != "" {
+		retries.Go(func() { p.every(ctx, "try the pending ticket writes again", p.RetryWrites) })
+	}
+	p.every(ctx, "poll the tracker", p.PollOnce)
+}
+
+// RetryWrites tries the pending writes of WritesOf's tickets that are due again.
+func (p *Poller) RetryWrites(ctx context.Context) error {
+	return RetryTicketWrites(ctx, p.Tracker, p.Comments, p.Store, p.Logger, p.WritesOf, p.now())
+}
+
+// every calls pass at once and then every Interval until ctx is done, logging each failure as what.
+func (p *Poller) every(ctx context.Context, what string, pass func(context.Context) error) {
 	interval := p.Interval
 	if interval <= 0 {
 		interval = DefaultPollInterval
@@ -232,8 +248,8 @@ func (p *Poller) Run(ctx context.Context) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		if err := p.PollOnce(ctx); err != nil && ctx.Err() == nil {
-			p.Logger.Error("poll the tracker", "err", err)
+		if err := pass(ctx); err != nil && ctx.Err() == nil {
+			p.Logger.Error(what, "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -243,7 +259,7 @@ func (p *Poller) Run(ctx context.Context) {
 	}
 }
 
-// PollOnce first tries the pending writes of WritesOf's tickets again and reads the definition again when its folder
+// PollOnce first reads the definition again when its folder
 // changed, and starts the work items of the station schedules that are due, then lists, for each repo and factory,
 // the open issues labelled factory:<key> and admits each new one at the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
 // except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll that
@@ -254,10 +270,6 @@ func (p *Poller) Run(ctx context.Context) {
 func (p *Poller) PollOnce(ctx context.Context) error {
 	if p.AfterPass != nil {
 		defer p.AfterPass(ctx)
-	}
-	var retryErr error
-	if p.WritesOf != "" {
-		retryErr = RetryTicketWrites(ctx, p.Tracker, p.Comments, p.Store, p.Logger, p.WritesOf)
 	}
 	p.Definition.ReloadIfChanged()
 	def := p.Definition.Current()
@@ -279,7 +291,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 			}
 			if problem := p.problemOf(err); problem != nil && ctx.Err() == nil {
 				p.setProblem(problem)
-				return errors.Join(retryErr, scheduleErr, err)
+				return errors.Join(scheduleErr, err)
 			}
 			if listedNotFound(err) {
 				unreadable[repo] = true
@@ -295,7 +307,7 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 		p.setUnreadable(unreadable)
 		p.setProblem(listProblem)
 	}
-	return errors.Join(append([]error{retryErr, scheduleErr}, errs...)...)
+	return errors.Join(append([]error{scheduleErr}, errs...)...)
 }
 
 // pollFactory admits the new tickets of repo, a scope with RepoOf, into f; skipped holds the ambiguous tickets already logged in this poll, by
