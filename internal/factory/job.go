@@ -13,6 +13,10 @@ var ErrJobRefused = errors.New("job refused")
 // runner sends it again to the engine that starts next.
 var ErrJobDetached = errors.New("the engine is shutting down and left the job to its runner")
 
+// NotTakenHeader is set on an engine's 503 for a call it did not carry out because it is stopping, so that the call
+// is safe to send again once the engine is back.
+const NotTakenHeader = "Schematicx-Not-Taken"
+
 // JobKind is what a job carries out.
 type JobKind string
 

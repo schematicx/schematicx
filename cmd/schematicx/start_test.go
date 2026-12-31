@@ -892,6 +892,43 @@ func TestStart_FailsARunOfItsOwnRunnerWhoseTurnAKilledStartLeftLiveAtOnce(t *tes
 	}
 }
 
+func TestStart_EndsTheTurnOfItsOwnRunnerWithinTheShutdownTimeoutWhenStopped(t *testing.T) {
+	// Given a started server whose work item M-1 has a run held by a hanging claude of its own runner
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, "[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'; exec sleep 60")
+	home, _, _, opts := runHome(t)
+	_, stop := startWithOptions(t, opts)
+	waitForFile(t, started)
+
+	// When stopping the server
+	began := time.Now()
+	result := stop()
+	took := time.Since(began)
+
+	// Then it exits 0 within the shutdown timeout with the turn's job ended, as its runner's end got past the gate
+	if result.code != 0 || took >= shutdownTimeout {
+		t.Fatalf("stop = %d after %s, stderr %q; want 0 within %s", result.code, took, result.stderr, shutdownTimeout)
+	}
+	if live := liveTurnJobs(t, filepath.Join(home, "schematicx.db")); live != 0 {
+		t.Errorf("%d turn jobs live after the stop, want 0", live)
+	}
+}
+
+// liveTurnJobs counts the turn jobs in the database at path that have not ended.
+func liveTurnJobs(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var n int
+	if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM jobs WHERE kind = 'turn' AND ended = 0").Scan(&n); err != nil {
+		t.Fatalf("count live turn jobs: %v", err)
+	}
+	return n
+}
+
 // reopenTurnJobs marks the turn jobs in the database at path not ended, as a process killed before it ended them
 // leaves them.
 func reopenTurnJobs(t *testing.T, path string) {

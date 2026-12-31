@@ -46,6 +46,8 @@ its restart, and is never sent twice, so a tool that posts to GitHub never posts
   have carried the call out and died before its answer), is not tried again. The agent gets a JSON-RPC error for its call's id that
   the engine restarted or stopped answering during the call, that it may have been carried out, and to check before
   calling the tool again.
+- An answer 503 with `Schematicx-Not-Taken` (`factory.NotTakenHeader`) is the engine saying that it is stopping and did
+  not take the call, so the relay holds the call and sends it again as for a failed dial, until the engine is back.
 - A held call is cut at the turn's time limit (504) and when the turn ends (502), so no call hangs while the engine is
   away.
 

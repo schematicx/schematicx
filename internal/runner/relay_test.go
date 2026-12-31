@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
 )
 
@@ -224,6 +225,38 @@ func TestRelay_DoesNotSendACallAgainThatAProxyInFrontOfTheEngineAnswered502(t *t
 				t.Errorf("call = %d %q, want 200 with a JSON-RPC error that it may have been carried out", got, body)
 			}
 		})
+	}
+}
+
+func TestRelay_HoldsACallTheStoppingEngineDidNotTakeAndDeliversItOnceWhenTheEngineIsBack(t *testing.T) {
+	// Given an engine that answers its first two calls that it is stopping and did not take them, and then carries
+	// out each call
+	var tries, carriedOut atomic.Int32
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		if tries.Add(1) <= 2 {
+			w.Header().Set(factory.NotTakenHeader, "stopping")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		carriedOut.Add(1)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+	}))
+	defer engine.Close()
+	relay := startRelay(t, "")
+	local, unregister, err := relay.Register(t.Context(), engine.URL+"/mcp/tok", 9*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unregister()
+
+	// When the agent posts a call
+	status, body := postMCP(t, local)
+
+	// Then the engine carried it out once and the agent got the engine's answer
+	want := relayOutcome{http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{}}`, 1}
+	if diff := cmp.Diff(want, relayOutcome{status, body, carriedOut.Load()}); diff != "" {
+		t.Errorf("call (-want +got):\n%s", diff)
 	}
 }
 

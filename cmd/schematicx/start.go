@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -723,14 +724,19 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	workItems.UnreadableRepos = poller.UnreadableRepos
 	gatewayJobsKey := rand.Text()
+	// The program's own runner ends its turns through the server after the gate has closed, so that its runs end too.
+	localRunnerKey := rand.Text()
+	gate := &httpapi.Gate{Through: func(r *http.Request) bool {
+		return subtle.ConstantTimeCompare([]byte(r.Header.Get(localRunnerHeader)), []byte(localRunnerKey)) == 1
+	}}
 	rest := http.NewServeMux()
 	recovered := make(chan struct{})
 	// A runner's call on a job it took before the restart would be refused for good before Recover restored the job.
-	rest.Handle(runner.ProtocolPath, afterClosed(recovered, httpapi.NewRunner(engine, runnerKey, logger)))
+	rest.Handle(runner.ProtocolPath, gate.Wrap(afterClosed(recovered, httpapi.NewRunner(engine, runnerKey, logger))))
 	// Runners fetch from and hand in to the gateway's copies at the engine's one address, under the gateway's own auth.
 	rest.Handle(gateway.GitPrefix, gw)
-	rest.Handle("/", afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
-		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine)))
+	rest.Handle("/", gate.Wrap(afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
+		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine))))
 	unused := newConns{conns: map[net.Conn]struct{}{}}
 	server := engineServer(ctx, gatewayjobs.NewHandler(board, gatewayJobsKey, logger), rest, logger)
 	server.ConnState = unused.track
@@ -826,7 +832,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	} else {
 		go func() {
 			defer close(tookJobs)
-			runLocal(runCtx, engineURL, runnerKey, work, cfg.MaxWorking, opts.jobLease/3, logger)
+			runLocal(runCtx, engineURL, runnerKey, localRunnerKey, work, cfg.MaxWorking, opts.jobLease/3, logger)
 		}()
 	}
 	defer func() {
@@ -855,6 +861,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		code = 1
 	case <-ctx.Done():
 	}
+	// From here the engine takes no new call, and the calls it took end, within a few seconds, before its runs are left
+	// to their runners: a finish or a question an agent handed in is stored first.
+	drainCtx, drained := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	gate.Close(drainCtx)
+	drained()
 	// The runner reaches the engine through the server, so it sends its turns' ends before the server stops.
 	stopRunning()
 	<-tookJobs
@@ -866,11 +877,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	stopPulling()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
-	shutdownErr := server.Shutdown(shutdownCtx)
-	// The agents of turns left to their runners call their tools until the server stops.
-	engine.ReleaseDetached()
-	if shutdownErr != nil {
-		fmt.Fprintf(stderr, "shut down: %v\n", shutdownErr)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		fmt.Fprintf(stderr, "shut down: %v\n", err)
 		return 1
 	}
 	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
@@ -890,12 +898,28 @@ func runnerClient(baseURL, key string, logger *slog.Logger) *runner.Client {
 	return &runner.Client{BaseURL: baseURL, Key: key, HTTP: &http.Client{Transport: direct}, Logger: logger}
 }
 
+// localRunnerHeader carries the key of the program's own runner, whose calls a stopping engine still takes.
+const localRunnerHeader = "Schematicx-Local-Runner"
+
+// withHeader sends each request through base with the header name set to value.
+type withHeader struct {
+	base        http.RoundTripper
+	name, value string
+}
+
+func (h withHeader) RoundTrip(req *http.Request) (*http.Response, error) {
+	out := req.Clone(req.Context())
+	out.Header.Set(h.name, h.value)
+	return h.base.RoundTrip(out)
+}
+
 // runLocal runs the program's own runner on work with places until ctx ends, taking the jobs of the engine at engineURL
 // with key and extending each job's lease every extendEvery, or runner.DefaultExtendEvery when it is zero.
-func runLocal(ctx context.Context, engineURL, key string, work *runner.Work, places int, extendEvery time.Duration,
-	logger *slog.Logger,
+func runLocal(ctx context.Context, engineURL, key, localKey string, work *runner.Work, places int,
+	extendEvery time.Duration, logger *slog.Logger,
 ) {
 	jobs := runnerClient(engineURL, key, logger)
+	jobs.HTTP.Transport = withHeader{base: jobs.HTTP.Transport, name: localRunnerHeader, value: localKey}
 	// The agents reach the engine's MCP endpoints through the relay; their clones keep the gateway's listener as origin.
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Places: places, ExtendEvery: extendEvery, Logger: logger,

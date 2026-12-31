@@ -122,7 +122,7 @@ A refused body touches only its own call: nothing in the engine changes, and oth
 | 426 | the runner's protocol is too old | fails the call |
 | 400, 413 | the body is refused | fails the call with an error that `errors.Is` reports as `runner.ErrCallRefused` |
 | 409 | the engine refused the job (`factory.ErrJobRefused`), with the reason as `{"error"}` | fails the call with an error that `errors.Is` reports as `factory.ErrJobRefused` |
-| 503 | the engine is shutting down and left the job to its runner (`factory.ErrJobDetached`) | sends the call again |
+| 503 | with `Schematicx-Not-Taken: stopping` (`factory.NotTakenHeader`): the engine is stopping and did not take the call, also on a job it left to its runner (`factory.ErrJobDetached`) | sends the call again |
 | 5xx | the engine failed | sends the call again |
 
 Every refusal but 426 has the body `{"error": "..."}`.

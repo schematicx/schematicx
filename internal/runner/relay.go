@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
 )
 
 // relayGitPrefix is where git reaches the repos at the relay, and at the engine it forwards to.
@@ -196,7 +198,8 @@ func (r *Relay) serveMCP(w http.ResponseWriter, req *http.Request) {
 var errMaybeDelivered = errors.New("the call may have reached the engine")
 
 // holdingTransport sends one MCP call, whose body it holds, again and again while the engine cannot be reached, until it
-// answers or the call's context ends. It never sends the call again once any of it may have reached the engine.
+// answers or the call's context ends, also while the engine answers that it is stopping and did not take the call. It
+// never sends the call again once any of it may have reached the engine.
 type holdingTransport struct {
 	base *http.Transport
 	body []byte
@@ -223,6 +226,10 @@ func (t *holdingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		case err != nil && wrote.Load():
 			return nil, fmt.Errorf("%w: %w", errMaybeDelivered, err)
 		case err != nil:
+		case resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(factory.NotTakenHeader) != "":
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			_ = resp.Body.Close()
+			err = fmt.Errorf("the engine answered %s: it is stopping and did not take the call", resp.Status)
 		case resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable:
 			// Something in front of the engine answers for it, also when the engine carried the call out and died
 			// before its answer.

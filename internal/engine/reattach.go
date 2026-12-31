@@ -148,19 +148,13 @@ func (r *Engine) goOn(ctx, runCtx context.Context, runID int64, ra *reattachedRu
 		}
 		return r.end(ctx, runID, ra.w, reason, finish)
 	}
-	detached := false
 	// The box stays open until the run has ended, so a finish call in between answers that the run has ended.
-	defer func() { r.closeRun(runID, detached) }()
+	defer r.closeFinishBox(runID)
 	var failedWith string
 	var endErr error
 	endFailed := func(reason string) error { return end(context.WithoutCancel(ctx), reason, nil) }
-	defer func() {
-		if !detached {
-			r.forgetStop(runID, failedWith, endErr, endFailed)
-		}
-	}()
+	defer func() { r.forgetStop(runID, failedWith, endErr, endFailed) }()
 	reason, finish, err := r.reattachedTurns(ctx, runCtx, runID, ra)
-	detached = errors.Is(err, errDetached)
 	// A parked run whose runner is lost has no worktree left to resume in, so it fails to be retried instead of waiting.
 	if reason == RunnerLostReason && err == nil && ra.box.forgetAsk() {
 		err = r.Store.UnparkRun(context.WithoutCancel(ctx), runID)
@@ -181,16 +175,15 @@ func (r *Engine) reattachedTurns(ctx, runCtx context.Context, runID int64, ra *r
 	storeCtx := context.WithoutCancel(ctx)
 	defer ra.stopRun(nil)
 	defer ra.cancel()
-	// A turn left to its runner at the engine's shutdown keeps its grant, folders, servers and tools, for the restarted
-	// engine and for the calls its agent makes until the server stops.
+	defer r.agentEnded(runID)
+	// A turn left to its runner at the engine's shutdown keeps its grant and folders, for the restarted engine.
 	detached := false
 	defer func() {
 		if !detached {
-			r.releaseServers(runID)
 			r.endGrant(storeCtx, runID, ra.log)
-			r.agentEnded(runID)
 		}
 	}()
+	defer r.releaseServers(runID)
 	procCtx, stop := context.WithCancelCause(runCtx)
 	defer stop(nil)
 	go r.stopAfterFinish(procCtx, ra.box, stop)
@@ -212,31 +205,4 @@ func (r *Engine) reattachedTurns(ctx, runCtx context.Context, runID int64, ra *r
 		}
 	}
 	return reason, finish, err
-}
-
-// closeRun closes the finish box of run runID, whose goroutine returns, unless its turn was left to its runner: then
-// its box, servers and stop stay until ReleaseDetached, so a call its agent makes before the server stops is still
-// carried out and stored for the restarted engine.
-func (r *Engine) closeRun(runID int64, detached bool) {
-	if !detached {
-		r.closeFinishBox(runID)
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.detachedRuns = append(r.detachedRuns, runID)
-}
-
-// ReleaseDetached ends what the runs whose turns were left to their runners at the shutdown still hold in this
-// engine: their servers, finish boxes and stops. Call it once the server that serves their tools has stopped.
-func (r *Engine) ReleaseDetached() {
-	r.mu.Lock()
-	runIDs := r.detachedRuns
-	r.detachedRuns = nil
-	r.mu.Unlock()
-	for _, runID := range runIDs {
-		r.releaseServers(runID)
-		r.closeFinishBox(runID)
-		r.forgetStop(runID, "", nil, nil)
-	}
 }

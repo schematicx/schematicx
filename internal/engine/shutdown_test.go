@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
-
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
@@ -189,85 +187,5 @@ func TestRun_ReturnsOnceARunItWentOnWithAfterTheRestartHasEnded(t *testing.T) {
 				t.Errorf("run = %+v, want done", d.Run)
 			}
 		})
-	}
-}
-
-// finishedRun is the finish fakeclaude.OKFinishArgs hands in at a station whose next station is End.
-var finishedRun = factory.Finish{
-	Summary: "The button gets the label Save.\nNext: **End**", Short: "labelled the button", Next: factory.End,
-}
-
-func TestRunOnce_KeepsAFinishCalledAfterTheShutdownLeftTheTurnToItsRunnerForTheRestartedEngine(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1's run whose turn remoteHolder took, and an engine that shut down and left the turn to remoteHolder
-	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
-	announce(t, f.engine, remoteHolder)
-	ctx, shutDown := context.WithCancel(t.Context())
-	ran := make(chan error, 1)
-	go func() { ran <- f.engine.RunOnce(ctx) }()
-	jobID, req := takeTurn(t, f.engine)
-	shutDown()
-	if err := <-ran; !errors.Is(err, context.Canceled) {
-		t.Fatalf("RunOnce = %v, want %v", err, context.Canceled)
-	}
-
-	// When its agent calls finish through the shut-down engine before its server stops, and a restarted engine
-	// recovers and remoteHolder ends the turn there
-	token := req.MCPURL[strings.LastIndex(req.MCPURL, "/")+1:]
-	result := callTool(t, f.engine, token, "finish", fakeclaude.OKFinishArgs)
-	f.engine.ReleaseDetached()
-	if result.IsError {
-		t.Fatalf("finish after the shutdown = %+v, want accepted", result)
-	}
-	eng := recovered(t, f)
-	wait := runInBackground(t, eng)
-	if _, _, _, err := eng.ReportJob(t.Context(), remoteHolder, jobID, 1, nil, "", endOfTurn); err != nil {
-		t.Fatalf("end the turn: %v", err)
-	}
-	wait()
-
-	// Then the run is done with that finish
-	d := detail(t, f.store)
-	if diff := cmp.Diff(finishedRun, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
-		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
-	}
-}
-
-func TestRecover_KeepsAFinishCalledAfterASecondShutdownLeftTheTurnToItsRunnerForTheNextEngine(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1's run going on after a restart, and that engine shut down too, leaving the turn to remoteHolder
-	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
-	left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
-	first := engineAfterRestart(t, f)
-	announce(t, first, remoteHolder)
-	ctx, shutDown := context.WithCancel(t.Context())
-	if err := first.Recover(ctx); err != nil {
-		t.Fatalf("Recover: %v", err)
-	}
-	ran := make(chan error, 1)
-	go func() { ran <- first.RunOnce(ctx) }()
-	shutDown()
-	if err := <-ran; !errors.Is(err, context.Canceled) {
-		t.Fatalf("RunOnce = %v, want %v", err, context.Canceled)
-	}
-
-	// When its agent calls finish through the shut-down engine before its server stops, and the next engine recovers
-	// and remoteHolder ends the turn there
-	result := callTool(t, first, left.token, "finish", fakeclaude.OKFinishArgs)
-	first.ReleaseDetached()
-	if result.IsError {
-		t.Fatalf("finish after the shutdown = %+v, want accepted", result)
-	}
-	eng := recovered(t, f)
-	wait := runInBackground(t, eng)
-	report(t, eng, left, 2, "two", endOfTurn)
-	wait()
-
-	// Then the run is done with that finish
-	d := detail(t, f.store)
-	if diff := cmp.Diff(finishedRun, d.Run.Finish); d.Run.Status != factory.RunDone || diff != "" {
-		t.Errorf("run %+v; finish (-want +got):\n%s", d.Run, diff)
 	}
 }

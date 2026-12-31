@@ -491,9 +491,9 @@ func TestRunnerAPI_AnswersADetachedJobWith503(t *testing.T) {
 	// When the runner extends job 7
 	status, body := postRunner(t, server.URL, "jobs/7/extend", "Bearer "+runnerKey, currentProtocol, `{"holder":"r1"}`)
 
-	// Then it answers 503, which the runner's client sends again
-	if status != http.StatusServiceUnavailable {
-		t.Errorf("extend = %d %q, want 503", status, body)
+	// Then it answers that the engine is stopping and did not take the call, which the runner's client sends again
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, httpapi.StoppingText) {
+		t.Errorf("extend = %d %q, want 503 with %q", status, body, httpapi.StoppingText)
 	}
 }
 
