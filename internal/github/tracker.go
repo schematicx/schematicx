@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
@@ -16,6 +17,8 @@ import (
 // closed one done; GitHub has no state for in progress, which an open issue shows by its station label alone.
 type IssueTracker struct {
 	Client IssueClient
+	// LookDelay is the wait between two looks for an issue whose creation's answer was lost; zero means DefaultLookDelay.
+	LookDelay time.Duration
 }
 
 // NewIssueTracker is the IssueTracker reading and changing issues with client.
@@ -130,9 +133,8 @@ func (tr IssueTracker) SetState(ctx context.Context, key string, change ticket.S
 // CreateSubTask opens an issue with in's title and Markdown text in the repo of the issue with parentKey
 // (owner/repo#12), marks it blocked by each of in.BlockedBy, which must be sub-issues of that issue, and adds it as
 // its sub-issue. A blocker GitHub refuses answers the issue with a *ticket.BlockerError naming the first one; failing
-// to add the sub-issue answers the issue with that error. When the answer to creating the issue is lost after the
-// request went out, the newest of the repo's open issues with in's title and text is taken as the one created; when
-// there is none, no ticket is answered, with an error saying the issue was not created.
+// to add the sub-issue answers the issue with that error. An issue whose creation's answer was lost is
+// found by in.Attempt; when GitHub does not show it, no ticket is answered, with an error wrapping ticket.ErrMayExist.
 func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error) {
 	repo, parent, err := splitKey(parentKey)
 	if err != nil {
@@ -142,7 +144,7 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 	if err != nil {
 		return factory.Ticket{}, err
 	}
-	created, err := tr.createIssue(ctx, repo, in)
+	created, err := tr.createIssue(ctx, repo, parentKey, in)
 	if err != nil {
 		return factory.Ticket{}, err
 	}
@@ -159,27 +161,70 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 	return tk, blockerErr
 }
 
-// lostCreateLookback is how many of a repo's newest open issues are searched for one whose creation's answer was lost.
-const lostCreateLookback = 30
+// subTaskMarker is the CommentMarker kind that ends the text of an issue created as a sub-task; its ref is the
+// parent's key, then "/" and the attempt.
+const subTaskMarker = "subtask"
 
-// createIssue creates the issue in describes in repo, finding it among repo's newest open issues when the answer to
-// creating it was lost.
-func (tr IssueTracker) createIssue(ctx context.Context, repo string, in ticket.NewSubTask) (CreatedIssue, error) {
-	created, err := tr.Client.CreateIssue(ctx, repo, in.Title, in.Text)
-	var unknown interface{ OutcomeUnknown() bool }
-	if err == nil || !errors.As(err, &unknown) || !unknown.OutcomeUnknown() {
-		return created, err
+// lostCreateLookback is how many of a repo's newest open issues are searched for one whose creation's answer was lost.
+const lostCreateLookback = 100
+
+// createIssue creates the issue in describes in repo as a sub-task of parentKey. With an attempt, an issue whose
+// creation's answer was lost, now or in an earlier call, is found by the marker its text carries.
+func (tr IssueTracker) createIssue(ctx context.Context, repo, parentKey string, in ticket.NewSubTask,
+) (CreatedIssue, error) {
+	if in.Attempt == "" {
+		return tr.Client.CreateIssue(ctx, repo, in.Title, in.Text)
 	}
-	issues, listErr := tr.Client.ListIssues(ctx, repo, "open", "", lostCreateLookback)
-	if listErr != nil {
-		return CreatedIssue{}, errors.Join(err, fmt.Errorf("look for the issue %q in %s: %w", in.Title, repo, listErr))
+	marker, err := CommentMarker(subTaskMarker, parentKey+"/"+in.Attempt)
+	if err != nil {
+		return CreatedIssue{}, err
 	}
-	for _, issue := range issues {
-		if issue.Title == in.Title && issue.Body == in.Text {
-			return CreatedIssue{Number: issue.Number, ID: issue.ID}, nil
+	if in.MayExist {
+		created, found, err := tr.findCreated(ctx, repo, marker)
+		if err != nil {
+			return CreatedIssue{}, fmt.Errorf("%w: %w", ticket.ErrMayExist, err)
+		}
+		if found {
+			return created, nil
 		}
 	}
-	return CreatedIssue{}, fmt.Errorf("issue %q was not created in %s: %w", in.Title, repo, err)
+	created, err := tr.Client.CreateIssue(ctx, repo, in.Title, strings.TrimRight(in.Text, " \t\r\n")+"\n\n"+marker)
+	if err == nil || !outcomeUnknown(err) {
+		return created, err
+	}
+	created, found, lookErr := tr.findCreated(ctx, repo, marker)
+	if found {
+		return created, nil
+	}
+	return CreatedIssue{}, fmt.Errorf("%w: %w", ticket.ErrMayExist, errors.Join(err, lookErr))
+}
+
+// findCreated looks for the issue whose text ends with marker among repo's newest open issues, giving GitHub some
+// seconds to show it.
+func (tr IssueTracker) findCreated(ctx context.Context, repo, marker string) (CreatedIssue, bool, error) {
+	var created CreatedIssue
+	found, err := LookFor(ctx, tr.LookDelay, func(ctx context.Context) (bool, error) {
+		issues, err := tr.Client.ListIssues(ctx, repo, "open", "", lostCreateLookback)
+		if err != nil {
+			return false, err
+		}
+		for _, issue := range issues {
+			if lastLine(issue.Body) == marker {
+				created = CreatedIssue{Number: issue.Number, ID: issue.ID}
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	return created, found, err
+}
+
+// MarkedSubTaskOf reports whether body ends with the marker of an issue created as a sub-task of the issue with
+// parentKey (owner/repo#12). Anyone can type the marker, so it says nothing about who wrote body.
+func MarkedSubTaskOf(body, parentKey string) bool {
+	line := lastLine(body)
+	prefix := "<!-- schematicx kind=" + subTaskMarker + " ref=" + parentKey + "/"
+	return markerLinePattern.MatchString(line) && len(line) > len(prefix) && strings.EqualFold(line[:len(prefix)], prefix)
 }
 
 // LinkSubTask adds the issue with key (owner/repo#20) as a sub-issue of the issue with parentKey (owner/repo#12), and

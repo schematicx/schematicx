@@ -144,8 +144,8 @@ func (s *Server) endpoints() []endpoint {
 			by: anyOf(onPR, toolReadPR, toolReviewPR, toolMergePR), handle: s.reviews,
 		},
 		{
-			pattern: "GET " + repo + "/pulls/{number}/conversation", who: both, by: anyOf(onPR, toolReadPR),
-			handle: s.conversation,
+			pattern: "GET " + repo + "/pulls/{number}/conversation", who: both,
+			by: anyOf(onPR, toolReadPR, toolCommentPR), handle: s.conversation,
 		},
 		{
 			pattern: "POST " + repo + "/pulls/{number}/reviews", who: both, by: anyOf(onPR|postsAs, toolReviewPR),
@@ -168,7 +168,10 @@ func (s *Server) endpoints() []endpoint {
 			by: slices.Concat(anyOf(onPR|postsAs, toolCommentPR), anyOf(onListed, toolSkipSubissue)), handle: s.createComment,
 		},
 		{pattern: "GET " + repo + "/open-issues", who: byEngine, handle: s.listOpenIssues},
-		{pattern: "GET " + repo + "/issues", who: both, by: anyOf(0, toolListIssues), handle: s.listIssues},
+		{
+			pattern: "GET " + repo + "/issues", who: both, by: anyOf(0, toolListIssues, toolCreateSubissue),
+			handle: s.listIssues,
+		},
 		{
 			pattern: "POST " + repo + "/issues", who: both, by: anyOf(0, toolCreateSubissue),
 			handle: s.createIssue,

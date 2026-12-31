@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,10 @@ type subIssuesGitHub struct {
 	// closeRefused has a POST that refuseLink refuses close the issue, as when a person closed it before the task was
 	// filed again.
 	closeRefused bool
+	// losesCreate breaks the answer to an issue's creation off after its status, and hidden is how many
+	// lists of the repo's issues leave out the created ones.
+	losesCreate bool
+	hidden      int
 }
 
 type githubRefusal struct {
@@ -95,10 +100,26 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Link", g.link)
 		}
 		_ = json.NewEncoder(w).Encode(append([]map[string]any{}, g.subs...))
+	case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"factory-bot"}}}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues":
+		issues := []map[string]any{}
+		if g.hidden--; g.hidden < 0 {
+			issues = slices.AppendSeq(issues, maps.Values(g.created))
+		}
+		_ = json.NewEncoder(w).Encode(issues)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues":
-		issue := map[string]any{"number": g.next, "id": 1000 + g.next, "title": in["title"], "state": "open"}
+		issue := map[string]any{
+			"number": g.next, "id": 1000 + g.next, "title": in["title"], "state": "open",
+			"body": in["body"], "user": map[string]any{"login": "factory-bot"},
+		}
 		g.created[int64(1000+g.next)] = issue
 		g.next++
+		if g.losesCreate {
+			w.WriteHeader(http.StatusCreated)
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(issue)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues/7/sub_issues" && g.refuseLink != nil:

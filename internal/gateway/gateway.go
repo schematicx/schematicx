@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -658,7 +659,41 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issues, err := s.githubOf(r).ListIssues(r.Context(), repoOf(r), query.Get("state"), query.Get("label"), limit)
+	s.learnCreated(r, issues)
 	s.answer(w, r, "list issues", issues, err)
+}
+
+// learnCreated adds to the reach of the run that sent r those of issues that were created as sub-tasks of its ticket by
+// the main token's login, so a run can link one whose creation's answer was lost.
+func (s *Server) learnCreated(r *http.Request, issues []github.Issue) {
+	c, ok := callerOfContext(r)
+	if !ok || c.who != byRun || s.copies == nil {
+		return
+	}
+	grant, ok := s.copies.grants.live(c.runID)
+	if !ok || grant.Issue == 0 {
+		return
+	}
+	parent := github.TicketKey(grant.Repo, grant.Issue)
+	issues = slices.DeleteFunc(slices.Clone(issues), func(issue github.Issue) bool {
+		return !github.MarkedSubTaskOf(issue.Body, parent)
+	})
+	if len(issues) == 0 {
+		return
+	}
+	login, err := s.githubOf(r).Login(r.Context())
+	if err != nil || login == "" {
+		s.logger.Warn("gateway could not tell which issues a run created", "run", c.runID, "err", err)
+		return
+	}
+	s.learn(r, func(reach *runReach) {
+		for _, issue := range issues {
+			if strings.EqualFold(issue.Author, login) {
+				reach.created[issue.Number] = true
+				reach.createdIDs[issue.ID] = true
+			}
+		}
+	})
 }
 
 func (s *Server) createIssue(w http.ResponseWriter, r *http.Request) {

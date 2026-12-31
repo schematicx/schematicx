@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,9 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -100,8 +103,8 @@ func TestCreateSubissue_FilesEachTaskAsASubIssueWithItsBlockersAndSections(t *te
 		var issue struct{ Body string }
 		_ = json.Unmarshal([]byte(posts[i].Body), &issue)
 		wantBody := "## Why\n\nThe plan needs it.\n\n## Do\n\n- Write it\n- Test it\n\n## Done when\n\n- It works\n"
-		if issue.Body != wantBody {
-			t.Errorf("issue body = %q, want %q", issue.Body, wantBody)
+		if !strings.HasPrefix(issue.Body, wantBody+"\n<!-- schematicx kind=subtask ref=acme/widgets#7/") {
+			t.Errorf("issue body = %q, want %q and the attempt's marker", issue.Body, wantBody)
 		}
 	}
 	if answers[2].IsError || answers[2].Content[0].Text != "Created sub-issue #22: Test the button" {
@@ -123,8 +126,64 @@ func TestCreateSubissue_AddsANotIncludedSectionWhenGiven(t *testing.T) {
 	// Then the issue's body ends with a Not included section
 	var issue struct{ Body string }
 	_ = json.Unmarshal([]byte(gh.posts()[0].Body), &issue)
-	if !strings.HasSuffix(issue.Body, "\n## Done when\n\n- Done\n\n## Not included\n\n- The icon\n") {
+	if !strings.Contains(issue.Body, "\n## Done when\n\n- Done\n\n## Not included\n\n- The icon\n\n<!-- ") {
 		t.Errorf("issue body = %q, want it to end with the Not included section", issue.Body)
+	}
+}
+
+func TestCreateSubissue_LinksOneIssueWhenGitHubsAnswerToItsCreationWasLost(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		// hidden is how many lists of issues do not show the created one yet; one call makes six.
+		hidden int
+		// calls is how often the agent files the task.
+		calls int
+	}{
+		"found by the first call":  {hidden: 0, calls: 1},
+		"found by the second call": {hidden: 6, calls: 2},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given a run on issue #7 that may only use create_subissue, reaching GitHub through the gateway, and a GitHub
+			// that creates the issue, breaks off its answer and lists it after the case's lists
+			gh := newSubIssuesGitHub()
+			gh.losesCreate, gh.hidden = true, tt.hidden
+			f := planFixture(t, gh)
+			throughGateway(t, f, gh)
+
+			// When the agent files the task the case's number of times
+			answers := createSubissueRun(t, f, slices.Repeat([]string{subissueArgs("Add the label")}, tt.calls)...)
+
+			// Then the last call answers #20 as created, and GitHub got one issue and its one link to #7
+			if last := answers[tt.calls-1]; last.IsError || last.Content[0].Text != "Created sub-issue #20: Add the label" {
+				t.Errorf("last answer = %+v, want Created sub-issue #20: Add the label", last)
+			}
+			var got []string
+			for _, p := range gh.posts() {
+				if p.Path != "/graphql" {
+					got = append(got, p.Path)
+				}
+			}
+			want := []string{"/repos/acme/widgets/issues", "/repos/acme/widgets/issues/7/sub_issues"}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("POSTs (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// throughGateway has f's runs reach gh's issues through f's gateway in the run's name, as the binary wires them.
+func throughGateway(t *testing.T, f fixture, gh *subIssuesGitHub) {
+	t.Helper()
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.gateway.setGitHub(server.URL)
+	client := f.gateway.engineClient()
+	f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
+		run := client.ForRun(runID).WithRegrant(regrant)
+		tracker := github.IssueTracker{Client: run, LookDelay: time.Millisecond}
+		return engine.RunClients{Pulls: run, Tickets: tracker, Issues: tracker}
 	}
 }
 

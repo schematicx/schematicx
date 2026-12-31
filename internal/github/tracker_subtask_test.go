@@ -3,7 +3,9 @@ package github_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -168,9 +170,11 @@ func (lostAnswerError) Error() string        { return "the answer was lost" }
 func (lostAnswerError) OutcomeUnknown() bool { return true }
 
 // lostCreate is an IssueClient whose CreateIssue answers lostAnswerError, after calling through when reached is set.
+// Its lists answer listErr when that is set, and issue texts without their trailing newlines.
 type lostCreate struct {
 	github.IssueClient
 	reached bool
+	listErr error
 }
 
 func (c lostCreate) CreateIssue(ctx context.Context, repo, title, body string) (github.CreatedIssue, error) {
@@ -182,7 +186,28 @@ func (c lostCreate) CreateIssue(ctx context.Context, repo, title, body string) (
 	return github.CreatedIssue{}, lostAnswerError{}
 }
 
-func TestIssueTrackerCreateSubTask_FindsTheIssueGitHubCreatedWhenTheAnswerWasLost(t *testing.T) {
+func (c lostCreate) ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error) {
+	if c.listErr != nil {
+		return nil, c.listErr
+	}
+	issues, err := c.IssueClient.ListIssues(ctx, repo, state, label, limit)
+	for i := range issues {
+		issues[i].Body = strings.TrimRight(issues[i].Body, "\n")
+	}
+	return issues, err
+}
+
+// issueCount is how many issues acme/widgets has.
+func issueCount(t *testing.T, tracker github.IssueTracker) int {
+	t.Helper()
+	issues, err := tracker.Client.ListIssues(t.Context(), "acme/widgets", "all", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(issues)
+}
+
+func TestIssueTrackerCreateSubTask_FindsAndLinksTheIssueGitHubCreatedWhenTheAnswerWasLost(t *testing.T) {
 	// Given acme/widgets#7 with sub-issue #101, and a GitHub that creates the next issue but whose answer is lost
 	tracker, fake := newIssueTracker(t)
 	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
@@ -194,7 +219,7 @@ func TestIssueTrackerCreateSubTask_FindsTheIssueGitHubCreatedWhenTheAnswerWasLos
 
 	// When creating a sub-task blocked by #101
 	second, err := lost.CreateSubTask(t.Context(), "acme/widgets#7",
-		ticket.NewSubTask{Title: "Test", Text: "Test it.", BlockedBy: []string{first.Key}})
+		ticket.NewSubTask{Title: "Test", Text: "Test it.\n", BlockedBy: []string{first.Key}, Attempt: "a1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,12 +228,8 @@ func TestIssueTrackerCreateSubTask_FindsTheIssueGitHubCreatedWhenTheAnswerWasLos
 	if second.Key != "acme/widgets#102" {
 		t.Errorf("Key = %q, want acme/widgets#102", second.Key)
 	}
-	issues, err := tracker.Client.ListIssues(t.Context(), "acme/widgets", "all", "", 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(issues) != 3 {
-		t.Errorf("GitHub holds %d issues, want #7, #101 and #102", len(issues))
+	if n := issueCount(t, tracker); n != 3 {
+		t.Errorf("GitHub holds %d issues, want #7, #101 and #102", n)
 	}
 	if diff := cmp.Diff([]string{"block acme/widgets#102 by 1101"}, fake.written()); diff != "" {
 		t.Errorf("writes (-want +got):\n%s", diff)
@@ -223,34 +244,51 @@ func TestIssueTrackerCreateSubTask_FindsTheIssueGitHubCreatedWhenTheAnswerWasLos
 }
 
 func TestIssueTrackerCreateSubTask_AnswersNoIssueWhenTheLostRequestNeverReachedGitHub(t *testing.T) {
-	// Given acme/widgets#7, and a GitHub the create request never reached though its answer was lost
+	// Given acme/widgets#7, an older issue created for the same task by another attempt, and a GitHub the create request
+	// never reached though its answer was lost
 	tracker, fake := newIssueTracker(t)
 	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
-	lost := github.NewIssueTracker(lostCreate{IssueClient: tracker.Client})
-
-	// When creating a sub-task
-	got, err := lost.CreateSubTask(t.Context(), "acme/widgets#7", ticket.NewSubTask{Title: "Add", Text: "Add it."})
-
-	// Then no issue is answered, the error keeps the lost answer, and nothing was created or linked
-	if err == nil || got.Key != "" {
-		t.Fatalf("CreateSubTask = %q, %v; want no key and an error", got.Key, err)
+	in := ticket.NewSubTask{Title: "Add", Text: "Add it.", Attempt: "a1"}
+	if _, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", in); err != nil {
+		t.Fatal(err)
 	}
-	var unknown lostAnswerError
-	if !errors.As(err, &unknown) {
-		t.Errorf("err = %v, want it to wrap the lost answer", err)
+	lost := github.IssueTracker{Client: lostCreate{IssueClient: tracker.Client}, LookDelay: time.Millisecond}
+
+	// When creating the sub-task with an attempt of its own
+	in.Attempt = "a2"
+	got, err := lost.CreateSubTask(t.Context(), "acme/widgets#7", in)
+
+	// Then no issue is answered, the error says it may exist, and nothing was created
+	if got.Key != "" || !errors.Is(err, ticket.ErrMayExist) {
+		t.Errorf("CreateSubTask = %q, %v; want no key and ErrMayExist", got.Key, err)
 	}
-	issues, err := tracker.Client.ListIssues(t.Context(), "acme/widgets", "all", "", 100)
+	if n := issueCount(t, tracker); n != 2 {
+		t.Errorf("GitHub holds %d issues, want #7 and the older one", n)
+	}
+}
+
+func TestIssueTrackerCreateSubTask_LinksTheIssueOfAnEarlierAttemptInsteadOfCreatingAnother(t *testing.T) {
+	// Given acme/widgets#7, and an issue created for a sub-task whose answer was lost and whose lookup failed
+	tracker, fake := newIssueTracker(t)
+	fake.put("acme/widgets#7", map[string]any{"id": 1007, "number": 7, "state": "open"}, nil)
+	in := ticket.NewSubTask{Title: "Add", Text: "Add it.", Attempt: "a1"}
+	lost := github.IssueTracker{
+		Client:    lostCreate{IssueClient: tracker.Client, reached: true, listErr: errors.New("bad gateway")},
+		LookDelay: time.Millisecond,
+	}
+	if _, err := lost.CreateSubTask(t.Context(), "acme/widgets#7", in); !errors.Is(err, ticket.ErrMayExist) {
+		t.Fatalf("err = %v, want ErrMayExist", err)
+	}
+
+	// When creating the sub-task again with the same attempt and another wording
+	in.Text, in.MayExist = "Add it now.", true
+	got, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 1 {
-		t.Errorf("GitHub holds %d issues, want only #7", len(issues))
-	}
-	subs, err := tracker.SubTasks(t.Context(), "acme/widgets#7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(subs) != 0 {
-		t.Errorf("SubTasks = %v, want none", subs)
+
+	// Then the issue created first is answered as the sub-task, and no other was created
+	if n := issueCount(t, tracker); got.Key != "acme/widgets#101" || n != 2 {
+		t.Errorf("Key = %q with %d issues, want acme/widgets#101 with #7 and #101", got.Key, n)
 	}
 }

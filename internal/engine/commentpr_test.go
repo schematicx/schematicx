@@ -21,12 +21,17 @@ import (
 
 // commentPRGitHub is a fake GitHub that answers PR #12 in the state the test chooses, and records the body of each
 // comment posted on #12, answering commentStatus to it when that is set. It lists the comments it holds as posted by
-// factory-bot at now, or answers listStatus to the list when that is set.
+// factory-bot at now.
 type commentPRGitHub struct {
 	state         string
 	merged        bool
 	commentStatus int
-	listStatus    int
+	// listStatus answers each list of comments after the first with that status when it is set.
+	listStatus int
+	// earlier are the texts of the comments factory-bot posted before the test's, and hidden is how many lists of
+	// comments leave the posted ones out.
+	earlier []string
+	hidden  int
 	// afterComment runs once a comment is recorded, before GitHub answers it.
 	afterComment func()
 	// beforePull runs before GitHub answers a read of PR #12.
@@ -34,6 +39,7 @@ type commentPRGitHub struct {
 
 	mu       sync.Mutex
 	comments []string
+	lists    int
 }
 
 func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +67,17 @@ func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
 	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
-		if g.listStatus != 0 {
+		g.mu.Lock()
+		g.lists++
+		first := g.lists == 1
+		texts := append([]string(nil), g.earlier...)
+		if len(g.comments) > 0 && g.hidden > 0 {
+			g.hidden--
+		} else {
+			texts = append(texts, g.comments...)
+		}
+		g.mu.Unlock()
+		if g.listStatus != 0 && !first {
 			http.Error(w, `{"message":"Server Error"}`, g.listStatus)
 			return
 		}
@@ -75,7 +91,7 @@ func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			CreatedAt string `json:"created_at"`
 		}
 		list := []comment{}
-		for i, body := range g.posted() {
+		for i, body := range texts {
 			list = append(list, comment{
 				ID: int64(i + 1), User: user{Login: "factory-bot"}, Body: body, CreatedAt: now.Format(time.RFC3339),
 			})

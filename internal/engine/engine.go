@@ -329,6 +329,20 @@ type Store interface {
 	RunReview(ctx context.Context, runID int64, commit string) (factory.PostedReview, bool, error)
 	// DeleteRunReview forgets the review run runID stored on commit, if any.
 	DeleteRunReview(ctx context.Context, runID int64, commit string) error
+	// SaveCommentAttempt stores attempt as a comment run runID is about to post, or whose posting it lost the answer to,
+	// replacing what the run stored for the same text on the same PR.
+	SaveCommentAttempt(ctx context.Context, runID int64, attempt factory.CommentAttempt) error
+	// CommentAttempt returns the attempt run runID stored for text on PR pr, and false when it stored none.
+	CommentAttempt(ctx context.Context, runID int64, pr int, text string) (factory.CommentAttempt, bool, error)
+	// DeleteCommentAttempt forgets the attempt run runID stored for text on PR pr, if any.
+	DeleteCommentAttempt(ctx context.Context, runID int64, pr int, text string) error
+	// SaveSubissueAttempt stores attempt as the id of the issue the work item of run runID is about to create for the
+	// task titled title, for which it holds none yet.
+	SaveSubissueAttempt(ctx context.Context, runID int64, title, attempt string) error
+	// SubissueAttempt returns the attempt any run of run runID's work item stored for the task titled title, "" for none.
+	SubissueAttempt(ctx context.Context, runID int64, title string) (string, error)
+	// DeleteSubissueAttempt forgets the attempt stored for the task titled title of run runID's work item, if any.
+	DeleteSubissueAttempt(ctx context.Context, runID int64, title string) error
 	// ReviewVerdicts returns, by identity, the latest approve or request_changes kept on the work item of run runID,
 	// on any commit and from any of its runs; comments and reviews still being posted are left out.
 	ReviewVerdicts(ctx context.Context, runID int64) (map[string]string, error)
@@ -411,6 +425,9 @@ type Engine struct {
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero
 	// means DefaultMergeRetryDelay.
 	MergeRetryDelay time.Duration
+	// LostAnswerDelay is the wait between two looks for what a write to GitHub whose answer was lost did; zero means
+	// github.DefaultLookDelay.
+	LostAnswerDelay time.Duration
 	// MergePRLimit is how long one merge_pr call may take in all; zero means DefaultMergePRLimit.
 	MergePRLimit time.Duration
 	// GitHubRequestTimeout is how long each GitHub request merge_pr makes may take before it gives up; zero means

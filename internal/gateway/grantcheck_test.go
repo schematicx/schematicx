@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -31,6 +32,9 @@ const (
 	createdSub    = 30
 	createdSubID  = 3000
 	unrelatedID   = 9900
+	// strangersID is an issue marked as a sub-task of grantedIssue by another login, otherTicketsID one of issue #4.
+	strangersID    = 3100
+	otherTicketsID = 3200
 )
 
 // granted is a gateway in front of a stand-in GitHub that counts the requests reaching it, holding identities altair
@@ -64,6 +68,15 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/issues"):
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"number":`+strconv.Itoa(createdSub)+`,"id":`+strconv.Itoa(createdSubID)+`}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"factory-bot"}}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/"+widgets+"/issues":
+			const marker = "<!-- schematicx kind=subtask ref=acme/widgets#"
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				markedIssue(createdSubID, "factory-bot", marker+"3/a1 -->"),
+				markedIssue(strangersID, "stranger", marker+"3/a1 -->"),
+				markedIssue(otherTicketsID, "factory-bot", marker+"4/a1 -->"),
+			})
 		default:
 			_, _ = io.WriteString(w, `{}`)
 		}
@@ -81,6 +94,14 @@ func grantedGateway(t *testing.T, logs io.Writer) granted {
 		t.Fatal(err)
 	}
 	return granted{server: server, engine: engineClient(t, server), calls: &calls}
+}
+
+// markedIssue is an open issue with id, whose number is a hundredth of it, by login, ending with marker.
+func markedIssue(id int, login, marker string) map[string]any {
+	return map[string]any{
+		"number": id / 100, "id": id, "title": "Task", "state": "open", "body": "Text\n\n" + marker,
+		"user": map[string]any{"login": login},
+	}
 }
 
 // grant grants grantedRun widgets with grantedBranch, grantedPR, grantedIssue, tools and identity, and answers its
@@ -385,6 +406,40 @@ func TestGateway_RefusesAttachingAnIssueTheRunDidNotCreateAsASubIssue(t *testing
 	g.wantRefused(t, err, "id 9900")
 }
 
+func TestGateway_LetsARunAttachOnlyTheListedIssuesTheFactoryCreatedForItsTicket(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		id      int64
+		refused string
+	}{
+		"created for its ticket":       {id: createdSubID},
+		"marked by a stranger":         {id: strangersID, refused: "id 3100"},
+		"created for another ticket's": {id: otherTicketsID, refused: "id 3200"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			// Given a run granted create_subissue alone that listed the repo's issues, as after a lost answer
+			g := grantedGateway(t, io.Discard)
+			run := g.grant(t, "", "create_subissue")
+			if _, err := run.ListIssues(t.Context(), widgets, "open", "", 100); err != nil {
+				t.Fatal(err)
+			}
+			g.calls.Store(0)
+
+			// When the run attaches the case's issue to its ticket
+			err := run.AddSubIssue(t.Context(), widgets, grantedIssue, tt.id)
+
+			// Then only the one the factory created for its ticket reaches GitHub
+			if tt.refused != "" {
+				g.wantRefused(t, err, tt.refused)
+			} else if err != nil {
+				t.Errorf("err = %v, want nil", err)
+			}
+		})
+	}
+}
+
 func TestGateway_RefusesBlockingAListedSubIssueTheRunDidNotCreate(t *testing.T) {
 	t.Parallel()
 
@@ -503,12 +558,12 @@ func TestGateway_LetsARunWithReadPRReadTheConversationComments(t *testing.T) {
 	}
 }
 
-func TestGateway_RefusesTheConversationCommentsToARunWithoutReadPR(t *testing.T) {
+func TestGateway_RefusesTheConversationCommentsToARunWithoutReadPROrCommentPR(t *testing.T) {
 	t.Parallel()
 
-	// Given a run granted PR #5 with the comment tool alone
+	// Given a run granted PR #5 with the review tool alone
 	g := grantedGateway(t, io.Discard)
-	run := g.grant(t, "", "comment_pr")
+	run := g.grant(t, "", "review_pr")
 
 	// When the run reads the conversation comments of its PR
 	_, err := run.PullRequestComments(t.Context(), widgets, grantedPR)

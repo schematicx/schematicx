@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
@@ -443,129 +442,6 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		shown: shown, left: leftReviews, head: before.HeadSHA,
 	}, conversation, checks, trust.Trusted)
 	return ToolResult{Text: "Head commit: " + before.HeadSHA + "\n" + reading}, nil
-}
-
-const (
-	commentPRName     = "comment_pr"
-	commentPRMaxRunes = 4000
-)
-
-var commentPRTool = mcpTool{
-	name:   commentPRName,
-	listed: true,
-	info: func(factory.Station) ToolInfo {
-		return ToolInfo{
-			Name: commentPRName,
-			Description: "Post one comment on the work item's own open pull request. The text is plain Markdown of " +
-				"at most 4,000 characters.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string",` +
-				`"description":"The comment, plain Markdown of at most 4,000 characters."}},"required":["text"],` +
-				`"additionalProperties":false}`),
-		}
-	},
-	call: callCommentPR,
-}
-
-func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResult, error) {
-	var in struct {
-		Text string `json:"text"`
-	}
-	_ = json.Unmarshal(args, &in)
-	if strings.TrimSpace(in.Text) == "" {
-		return refused("comment_pr: the text is empty; it takes {\"text\": string}."), nil
-	}
-	if n := utf8.RuneCountInString(in.Text); n > commentPRMaxRunes {
-		return refused(fmt.Sprintf("comment_pr: the text is %d characters long, more than %d.", n,
-			commentPRMaxRunes)), nil
-	}
-	if s.pulls() == nil {
-		return refused("comment_pr cannot reach GitHub: no GitHub client is set up."), nil
-	}
-	poster, ok := s.poster()
-	if !ok {
-		return refused(fmt.Sprintf("comment_pr cannot post as %s: no such identity is set up.", s.station.PostsAs)), nil
-	}
-	if s.identityUnchecked() {
-		return refused(fmt.Sprintf("comment_pr cannot post as %s yet: %s", s.station.PostsAs, uncheckedIdentities)), nil
-	}
-	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
-	if err != nil {
-		return ToolResult{}, err
-	}
-	if number == 0 {
-		return refused("comment_pr: the work item has no pull request yet."), nil
-	}
-	pr, err := s.pulls().PullRequest(ctx, s.run.Repo, number)
-	if err != nil {
-		return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
-	}
-	if pr.Merged {
-		return refused(fmt.Sprintf("comment_pr: pull request #%d is merged.", number)), nil
-	}
-	if pr.State != "open" {
-		return refused(fmt.Sprintf("comment_pr: pull request #%d is closed.", number)), nil
-	}
-	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
-	ctx = context.WithoutCancel(ctx)
-	started := s.engine.now()
-	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
-		if !outcomeUnknown(err) {
-			return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
-		}
-		held, known := s.holdsComment(ctx, number, in.Text, started)
-		if !known {
-			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost, so the comment may be on pull request "+
-				"#%d already; read the pull request before commenting again: %s", number,
-				commandoutput.FirstLine(err.Error(), err))), nil
-		}
-		if !held {
-			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost and the comment is not on pull request "+
-				"#%d; call comment_pr again: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
-		}
-	}
-	return s.recordComment(ctx, number, in.Text)
-}
-
-// commentClockSlack is how long before a call's start a comment GitHub dates may be and still count as the call's,
-// since GitHub's clock is not the engine's.
-const commentClockSlack = time.Minute
-
-// holdsComment reports whether pull request number has a comment of text by the poster's login made since started.
-// known is false while the login is unknown or the comments cannot be read.
-func (s ToolSet) holdsComment(ctx context.Context, number int, text string, started time.Time) (held, known bool) {
-	_, login, _, ok := s.answerer(ctx)
-	if !ok || login == "" {
-		return false, false
-	}
-	comments, err := s.pulls().PullRequestComments(ctx, s.run.Repo, number)
-	if err != nil {
-		return false, false
-	}
-	since := started.Add(-commentClockSlack)
-	for _, c := range comments {
-		if !sameBody(c.Body, text) || !strings.EqualFold(c.Author, login) {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339, c.CreatedAt)
-		if err == nil && !at.Before(since) {
-			return true, true
-		}
-	}
-	return false, true
-}
-
-// recordComment records the comment of text on pull request number in the run's history and answers that it is posted.
-func (s ToolSet) recordComment(ctx context.Context, number int, text string) (ToolResult, error) {
-	at := s.engine.now()
-	entry, err := factory.NewEntry(factory.KindComment, factory.CommentData{PR: number, Text: text, At: formatTime(at)}, at)
-	if err != nil {
-		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
-	}
-	ref := factory.Ref(s.run.Letter, s.run.Number)
-	if err := s.engine.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
-		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
-	}
-	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}, nil
 }
 
 const answerThreadName = "answer_thread"

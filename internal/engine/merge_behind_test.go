@@ -726,14 +726,16 @@ func TestMergePR_SaysGitHubGaveNoAnswerToTheUpdate(t *testing.T) {
 	gh := &mergeGitHub{hangs: map[string]bool{"/repos/acme/widgets/pulls/5/update-branch": true}}
 	f := behindFixture(t, gh)
 	f.engine.GitHubRequestTimeout = 50 * time.Millisecond
+	f.engine.LostAnswerDelay = time.Millisecond
 	gh.onHang(f.engine.GitHubRequestsTimeOutOnCall())
 
 	// When the agent calls merge_pr
 	answer := mergeRunOnce(t, f)
 
 	// Then it is refused saying GitHub gave no answer to the update, and nothing merged
-	want := "pull request #5 was not updated: GitHub gave no answer to the update of its branch within 50ms; nothing " +
-		"was merged. Call merge_pr again, which reads the PR first. Do not work around this."
+	want := "pull request #5 may not be updated: GitHub gave no answer to the update of its branch within 50ms, and " +
+		"its branch was still not updated when read after it; nothing was merged. Call merge_pr again, which reads " +
+		"the PR first. Do not work around this."
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
 	}

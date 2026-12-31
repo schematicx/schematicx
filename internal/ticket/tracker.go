@@ -14,6 +14,10 @@ var ErrUnsupported = errors.New("the tracker does not support this")
 // ErrTicketClosed is wrapped by the error of LinkSubTask for a ticket that is closed, which is not linked.
 var ErrTicketClosed = errors.New("the ticket is closed")
 
+// ErrMayExist is wrapped by the error of CreateSubTask for a ticket whose creation's answer was lost and that the
+// tracker does not show: it may still appear, so a retry passes the same Attempt with MayExist.
+var ErrMayExist = errors.New("the tracker may have created the ticket")
+
 // Tracker is a place tickets are kept in, such as GitHub's issues.
 type Tracker interface {
 	// Started returns the tickets of repo that are not done and carry the start signal, such as GitHub's factory:<key>
@@ -28,7 +32,8 @@ type Tracker interface {
 	SetState(ctx context.Context, key string, change StateChange) error
 	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
 	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
-	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error.
+	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error. One
+	// the tracker may have created, but does not show, answers no ticket and an error wrapping ErrMayExist.
 	CreateSubTask(ctx context.Context, parentKey string, in NewSubTask) (factory.Ticket, error)
 	// LinkSubTask makes the existing ticket with key a sub-task of the ticket with parentKey, marked blocked by each of
 	// blockedBy it is not marked blocked by yet. A tracker that cannot link sub-tasks answers an error wrapping
@@ -93,6 +98,11 @@ type NewSubTask struct {
 	Text string
 	// BlockedBy are the keys of the sub-tasks of the same parent this one waits for.
 	BlockedBy []string
+	// Attempt is a random id kept in the created ticket's text, by which it is found when the answer to creating it is
+	// lost; without one it is not looked for.
+	Attempt string
+	// MayExist tells that an earlier call with the same Attempt may have created the ticket, so it is looked for first.
+	MayExist bool
 }
 
 // BlockerError is why a sub-task was created without being marked blocked by the sub-task with key Blocker.
