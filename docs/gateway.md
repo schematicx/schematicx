@@ -55,8 +55,19 @@ jira:
   token_env: JIRA_AUTHORIZATION
 ```
 
-A `jira` block lets the gateway read a Jira Cloud site for the engine ([engine.md](engine.md#jira)); without it the
-gateway answers every read of Jira with an error saying it holds no Jira access.
+A `jira` block lets the gateway read a Jira Cloud site for the engine ([engine.md](engine.md#jira)), and move its
+issues; without it the gateway answers every call on Jira with an error saying it holds no Jira access.
+
+Besides its reads, the gateway offers the engine two fixed actions on an issue, which a run's key cannot call:
+
+- `GET /gateway/v1/jira/issues/{key}/transitions` lists the moves Jira offers the issue from its status: each one's
+  id, the status it leads to with its category, and whether it asks for a required field without a default.
+- `POST /gateway/v1/jira/issues/{key}/transitions` with `{"id":"21"}`, an id of digits, moves the issue by that
+  transition.
+
+The engine moves a ticket to a status of category In Progress when its work starts and Done when it ends, never back,
+and only by a move that asks for no field. The access's account needs Jira's Browse projects and Transition issues
+permissions in the project.
 
 - `site` (required) is the site's `https` address, as in the engine's `config.yaml`.
 - `token_env` names the variable holding the access; `JIRA_AUTHORIZATION` when left out. It may not start with
