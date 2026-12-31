@@ -26,8 +26,7 @@ const maxCodexStderr = 2000
 // claude's stream-json lines can carry whole files, far beyond bufio's 64 KiB default.
 const maxLineBytes = 10 << 20
 
-// Turn is one start of an agent's program: Program run with Args in Dir with Env, reading Stdin when Provider is
-// codex. Now dates its outputs, Log gets what the turn skips.
+// Turn is one start of an agent's program: Program run with Args in Dir with Env, reading Stdin. Now dates its outputs, Log gets what the turn skips.
 type Turn struct {
 	Program  string
 	Provider string
@@ -62,9 +61,7 @@ func (t Turn) Run(ctx context.Context, onLine func(outputs []Output, session str
 	cmd := exec.CommandContext(ctx, t.Program, t.Args...) //nolint:gosec // program is the configured claude or codex binary from Program; arguments are built by the caller, no shell
 	cmd.Dir = t.Dir
 	cmd.Env = t.Env
-	if t.Provider == ProviderCodex {
-		cmd.Stdin = strings.NewReader(t.Stdin)
-	}
+	cmd.Stdin = strings.NewReader(t.Stdin)
 	process.KillGroupOnCancel(cmd)
 	cmd.WaitDelay = process.DrainDelay
 	// Pipes of our own, not exec's, so Wait returns when claude exits even while a child of it holds them open.

@@ -18,7 +18,7 @@ import (
 // The session the recorded success stream names.
 const recordedSession = "5f2c9a3e-1b7d-4c1e-9a0b-2f6d8e4c7a10"
 
-// claudeStart is what one start of the fake claude got: its -p prompt and its --resume session.
+// claudeStart is what one start of the fake claude got: its prompt and its --resume session.
 type claudeStart struct {
 	prompt string
 	resume string

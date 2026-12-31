@@ -101,7 +101,7 @@ func TestRunOnce_GivesAScheduledItemsAgentTheStationPromptAndTitleWithoutAModelO
 	// and no --model
 	call := called()
 	prompt := "Build what the issue asks for.\n\n<issue>\nSweep stale branches\n</issue>\n\n## How to finish"
-	if got := flagValue(t, call.args, "-p"); !strings.HasPrefix(got, prompt) {
+	if got := call.prompt; !strings.HasPrefix(got, prompt) {
 		t.Errorf("prompt = %q, want it to start with %q", got, prompt)
 	}
 	tools := strings.Split(flagValue(t, call.args, "--allowedTools"), ",")
