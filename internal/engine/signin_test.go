@@ -196,7 +196,13 @@ type signInFixture struct {
 
 func newSignInFixture(t *testing.T) signInFixture {
 	t.Helper()
-	f := newFixture(t, "")
+	return newSignInFixtureForItem(t, issueItem(7, "The save button has no label."))
+}
+
+// newSignInFixtureForItem is newSignInFixture with item stored as G-1.
+func newSignInFixtureForItem(t *testing.T, item factory.WorkItem) signInFixture {
+	t.Helper()
+	f := newFixtureForItem(t, "", item, nil)
 	server := &signInServer{record: t.TempDir()}
 	httpServer := httptest.NewServer(server)
 	t.Cleanup(httpServer.Close)
@@ -253,6 +259,26 @@ func TestRunOnce_HoldsTheWorkItemForASignInWhenTheServerHasNoAccess(t *testing.T
 	}
 	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("claude calls file: %v, want claude never run", err)
+	}
+}
+
+func TestRunOnce_HoldsAJiraWorkItemForASignInWithoutACommentOnItsTicket(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 from Jira ticket ABC-12 at a station naming a tool of sentry, which has no stored access
+	item := issueItem(7, "The save button has no label.")
+	item.Ticket = &factory.Ticket{Tracker: factory.JiraTracker, Key: "ABC-12", TrackerID: "10012", State: factory.InProgress}
+	f := newSignInFixtureForItem(t, item)
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then G-1 waits for a sign-in to sentry and ABC-12 has no comment
+	if diff := cmp.Diff([]string{"G-1 sentry"}, signInWaits(t, f.store)); diff != "" {
+		t.Errorf("sign-in waits (-want +got):\n%s", diff)
+	}
+	if comments := f.tracker.Comments("ABC-12"); len(comments) != 0 {
+		t.Errorf("ticket comments = %q, want none", comments)
 	}
 }
 

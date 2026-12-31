@@ -37,9 +37,10 @@ type TicketWrites interface {
 }
 
 // SetTicketState sets w's ticket to change through tickets. A Jira ticket's write is kept in writes and tried at once,
-// unless RetryTicketWrites is sending writes's writes right now: one not tried or that fails stays pending for it, and one whose workflow offers no fitting move is given up with
-// one warning, so a later write of the same state that finds it done or given up does nothing. Any other ticket is
-// set as the Kotlin LabelMirror.move did: a failure is logged and dropped, since the next move sets the state again.
+// unless RetryTicketWrites is sending writes's writes right now: one not tried or that fails stays pending for it, and
+// one whose workflow offers no fitting move is given up with one warning, so a later write of the same state that finds
+// it done or given up does nothing. Any other ticket is set as the Kotlin LabelMirror.move did: a failure is logged and
+// dropped, since the next move sets the state again.
 // An error wrapping ticket.ErrUnsupported is a state the tracker cannot show and is not logged. A nil tickets, or a
 // work item with no ticket, does nothing; at is when the write is made.
 func SetTicketState(ctx context.Context, tickets StateSetter, writes TicketWrites, log *slog.Logger, w factory.WorkItem,

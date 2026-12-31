@@ -22,9 +22,8 @@ type TicketCommenter interface {
 
 // CommentOnTicket keeps a comment of markdown about link, such as a PR's URL, for w's Jira ticket in writes and tries
 // it at once through comments, unless RetryTicketWrites is sending writes's writes right now; one not tried or that
-// fails stays pending for it. A work item gets one comment per
-// link: a later call about the same link does nothing. A nil comments or writes, or a work item whose ticket is not
-// Jira's, does nothing; at is when the write is made.
+// fails stays pending for it. A work item gets one comment per link: a later call about the same link does nothing. A
+// nil comments or writes, or a work item whose ticket is not Jira's, does nothing; at is when the write is made.
 func CommentOnTicket(ctx context.Context, comments TicketCommenter, writes TicketWrites, log *slog.Logger,
 	w factory.WorkItem, link, markdown string, at time.Time,
 ) {
