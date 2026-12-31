@@ -517,6 +517,44 @@ func TestCheck_WithAGatewaysFolderTakesAPostsAsItsGatewayYAMLNames(t *testing.T)
 	}
 }
 
+func TestCheck_WithAGatewaysFolderTakesAPostsAsAMergeKeyBringsIn(t *testing.T) {
+	// Given a gateway's folder whose identities get altair through a YAML merge key, and a station posting as altair
+	home := writeCheckHome(t, "")
+	gatewayDir := gatewayFolder(t, "http://engine.internal:7243", "identities:\n"+
+		"  vega: { token_env: VEGA_GITHUB_TOKEN }\n"+
+		"  <<: { altair: { token_env: ALTAIR_GITHUB_TOKEN } }\n")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\nnext: end\nposts_as: altair\n---\nR.\n")
+
+	// When checking it with the home and the gateway's folder
+	code, stdout, stderr := runCommand("check", "--home", home, "--gateway", gatewayDir, dir)
+
+	// Then it prints ok and exits 0
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+}
+
+func TestCheck_RefusesAGatewayThatDoesNotServeARepoOfTheConfig(t *testing.T) {
+	// Given a home listing acme/widgets, a gateway's folder listing only acme/other, and a valid definition
+	home := writeCheckHome(t, "")
+	gatewayDir := t.TempDir()
+	writeFile(t, gatewayDir, config.GatewayFile, "engine: http://engine.internal:7243\nrepos: [acme/other]\n")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nR.\n")
+
+	// When checking it with the home and the gateway's folder
+	code, stdout, stderr := runCommand("check", "--home", home, "--gateway", gatewayDir, dir)
+
+	// Then it names the repo and exits 1
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "the gateway does not serve acme/widgets") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming acme/widgets", code, stdout, stderr)
+	}
+}
+
 func TestCheck_WithAHomeRefusesAToolOfAnMCPServerTheConfigDoesNotName(t *testing.T) {
 	// Given a home naming no MCP servers and a station using every tool of sentry
 	home := writeCheckHome(t, "")

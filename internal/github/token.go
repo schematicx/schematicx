@@ -31,7 +31,8 @@ type EnvOrGH struct {
 // The sources EnvOrGH names; an EnvToken names its variable.
 const (
 	SourceEnv = "GITHUB_TOKEN"
-	SourceGH  = "gh"
+	// SourceGH holds a '=', which no variable's name can, so a variable named gh is not taken for the gh CLI.
+	SourceGH = "cli=gh"
 )
 
 // SourcedTokenSource is a TokenSource that also names where each token came from: SourceGH or the

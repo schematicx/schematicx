@@ -150,7 +150,11 @@ type UnauthorizedError struct {
 
 func (e *UnauthorizedError) Error() string {
 	from := ""
-	if e.Source != "" {
+	switch e.Source {
+	case "":
+	case SourceGH:
+		from = " from gh auth token"
+	default:
 		from = " from " + e.Source
 	}
 	return fmt.Sprintf("GitHub refused the token%s: 401 Unauthorized: %s", from, e.Detail)

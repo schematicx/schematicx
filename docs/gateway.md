@@ -37,7 +37,8 @@ identities:
 - `may_merge` are the repositories whose pull requests the gateway merges; none when left out. Each must be in `repos`.
 - `identities` are the GitHub identities stations may post as, as in [engine.md](engine.md#identities), in the order
   their reviewers are listed. A key comes only from an environment variable: an identity with `token_command` is
-  refused, naming it. `schematicx check --home <home> --gateway <dir>` checks a definition's names against them.
+  refused, naming it. `schematicx check --home <home> --gateway <dir>` checks a definition's names against them,
+  and that the gateway serves each repo of `config.yaml`.
 
 An unknown key, a missing `engine`, no repo, or an identity with `token_command` exits 2 naming what is wrong. A folder
 without `gateway.yaml` exits 1 naming the file.

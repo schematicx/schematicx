@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -58,7 +59,7 @@ func checkAnnounced(cfg config.Config, settings gatewayjobs.Settings) error {
 		}
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("refuse to start: %s", strings.Join(problems, "; "))
+		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
 }

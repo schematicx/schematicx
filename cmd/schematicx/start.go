@@ -757,7 +757,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	close(gatewayKnown)
 	if err := checkAnnounced(cfg, settings); err != nil {
 		_ = listener.Close()
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "refuse to start: %v\n", err)
 		return 1
 	}
 	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), settings.Identities, outsideReviewerNames(cfg),

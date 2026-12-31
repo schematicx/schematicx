@@ -597,6 +597,13 @@ func TestPollOnce_A401AfterAnAdmittingPollKeepsTheItemAndStoresTheProblem(t *tes
 			},
 			want: workitem.GitHubProblem{Tool: "WIDGETS_TOKEN", Fix: "set WIDGETS_TOKEN to a valid token"},
 		},
+		{
+			name: "token from a token_env named gh",
+			tokens: github.EnvToken{
+				Name: "gh", LookupEnv: func(string) (string, bool) { return "from-env", true },
+			},
+			want: workitem.GitHubProblem{Tool: "gh", Fix: "set gh to a valid token"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

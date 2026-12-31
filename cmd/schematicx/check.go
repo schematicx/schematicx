@@ -6,14 +6,17 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 )
 
 const examplesDir = "examples"
@@ -70,7 +73,10 @@ func loadCheckSettings(flagHome, gatewayFolder string) (checkSettings, error) {
 	if err != nil {
 		return settings, err
 	}
-	settings.identities = gw.IdentityOrder
+	settings.identities = slices.Sorted(maps.Keys(gw.Identities))
+	if err := checkAnnounced(cfg, gatewayjobs.Settings{Identities: settings.identities, Repos: gw.Repos}); err != nil {
+		return settings, err
+	}
 	return settings, nil
 }
 
