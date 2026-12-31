@@ -674,6 +674,17 @@ describe("the status banner", () => {
     expect(banner.primary).toMatchObject({ kind: "open", label: "Open Spec" });
   });
 
+  it("Given a work item without a repo waiting on its PR When choosing Then no Open PR button is offered", () => {
+    // Given
+    const t = ticket({ repo: "", waitingOn: "github", waitingPr: 22, stations: { spec: view("waiting") } });
+
+    // When
+    const banner = overviewBanner(t, STATIONS);
+
+    // Then
+    expect(banner.primary).toMatchObject({ kind: "open", label: "Open Spec" });
+  });
+
   it("Given a station title with control characters When choosing Then the banner shows it cleaned", () => {
     // Given
     const t = ticket({ stations: { build: view("running") } });

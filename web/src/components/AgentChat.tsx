@@ -4,9 +4,14 @@ import { agentName, agentParam, handedFrom } from '../lib/agents';
 import { OfflineBanner } from './OfflineBanner';
 import { RetryFailed } from './RetryFailed';
 import { useStickyScroll } from '../lib/useStickyScroll';
+import { issueUrl, repoText } from '../lib/text';
 
-function issueUrl(item: { repo: string; issue: number }) {
-  return `https://github.com/${item.repo}/issues/${item.issue}`;
+function ItemSource({ item }: { item: Pick<WorkItemDetail, 'repo' | 'issue' | 'scheduledBy'> }) {
+  const repo = repoText(item.repo);
+  if (item.scheduledBy) return <span data-testid="work-item-scheduled">{repo} · Scheduled · {item.scheduledBy}</span>;
+  const url = issueUrl({ repo: item.repo, number: item.issue });
+  if (url === null) return <span data-testid="work-item-no-repo">{repo}</span>;
+  return <a href={url} target="_blank" rel="noreferrer" data-testid="work-item-issue-link">{repo} #{item.issue}</a>;
 }
 
 export interface AgentChatProps {
@@ -235,9 +240,7 @@ export function AgentChat({ item, agent, chat, offline = false, scrollTo, onRetr
           <header className="ch-head">
             <h1 className="ch-title" data-testid="agent-title">{name}</h1>
             <div className="ch-sub" data-testid="agent-sub">
-              {item.scheduledBy
-                ? <span data-testid="work-item-scheduled">{item.repo} · Scheduled · {item.scheduledBy}</span>
-                : <a href={issueUrl(item)} target="_blank" rel="noreferrer" data-testid="work-item-issue-link">{item.repo} #{item.issue}</a>}
+              <ItemSource item={item} />
               <span className="ch-dot">·</span>{STATUS_WORD[status]}
             </div>
           </header>

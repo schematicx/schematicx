@@ -8,6 +8,9 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
 
 ## Statuses
 
+- A work item's `repo`, in `GET /api/work-items`, `GET /api/work-items/{id}` and the activity entries, is its GitHub
+  repository as `owner/repo`, or `""` for a work item whose repo is not set yet, until a station sets one. The client
+  then shows "No repo chosen yet" and no link to GitHub.
 - A work item in `GET /api/work-items` and `GET /api/work-items/{id}` is `running`, `needs-input`, `done` or `failed`.
   It needs input while its latest run waits for the person's reply, or while it is held at its station after its
   agent finished there or at a wait station, where no agent runs and `agents` has none (see

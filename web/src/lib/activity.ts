@@ -29,7 +29,8 @@ export interface ActivityEvent {
 
 /** The event's GitHub issue as a link, the way a work item's snapshot lists it; none for a work item without an issue. */
 export function eventLinks(event: ActivityEvent): WorkItemLink[] {
-  return event.number === undefined ? [] : [{ tracker: "github", key: `${event.repo}#${event.number}`, url: issueUrl(event) }];
+  const url = issueUrl(event);
+  return url === null ? [] : [{ tracker: "github", key: `${event.repo}#${event.number}`, url }];
 }
 
 export interface Activity {

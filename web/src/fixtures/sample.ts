@@ -254,6 +254,17 @@ const SCHEDULED: WorkItemDetail = {
   chat: [{ kind: 'message', text: 'I’ll look for stale branches.' }, { kind: 'thinking' }],
 };
 
+/** Not in WORK_ITEMS: a work item whose repo no station has set yet, so the server sends repo ''. */
+const NO_REPO_ITEM: WorkItemDetail = {
+  id: 'w-17', factory: 'full', issue: 0, title: 'Pick where the onboarding guide lives', repo: '', station: 'Triage', status: 'running', elapsed: '0m 40s', started: '3 Dec 15:10', startedAt: '2026-12-03T15:10:00Z',
+  startTime: '15:10',
+  issueLabel: '',
+  banner: { title: 'Triage is running', body: 'Started at 15:10, running for 0m 40s. Open its chat to follow along.' },
+  duration: '0m 40s · now',
+  agents: [{ station: 'Triage', number: 1, status: 'running', startTime: '15:10', duration: '0m 40s · now' }],
+  chat: [{ kind: 'message', text: 'I’ll find the repo the guide belongs in.' }, { kind: 'thinking' }],
+};
+
 export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'w-1': BUILD_AGAIN,
   'w-13': RUNNING,
@@ -265,6 +276,7 @@ export const WORK_ITEM_DETAILS: Record<string, WorkItemDetail> = {
   'spawns-queued': SPAWNS_QUEUED,
   'spawns-back': SPAWNS_BACK,
   'w-16': SCHEDULED,
+  'w-17': NO_REPO_ITEM,
 };
 
 /** The factories GET /api/factories lists, ordered by key, shaped as examples/full and examples/minimal. */
