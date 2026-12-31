@@ -147,6 +147,8 @@ A tracker does these operations:
 - **StartedBy**: name, per start signal of a ticket, whoever last gave it.
 - **SetState**: set a ticket's state on each move of its work item, showing the move the tracker's own way: GitHub
   moves the station label, takes the trigger label off, and closes or reopens the issue.
+- **Newest**: name the newest ticket before a sub-task is created, so that one whose creation's answer was lost is
+  looked for only among those created since.
 - **CreateSubTask** and **SubTasks**: create a sub-task of a ticket, marked blocked by other sub-tasks, and list a
   ticket's sub-tasks in the tracker's order.
 - **Comment**: post a comment on a ticket.
@@ -1046,8 +1048,9 @@ and fails the run after an unreported one, saying GitHub never reported whether 
 GitHub refuses to merge a PR whose branch is behind its base, and reads its `mergeable_state` as `behind`. After the
 conflict and mergeability gates and before the approval gate, `merge_pr` asks GitHub to update a behind PR's branch
 (`PUT /repos/{repo}/pulls/{n}/update-branch`, pinned with `expected_head_sha` to the head it read), merges nothing, and
-on GitHub's 202 records that it requested the update, from that head, in a `{ event: "branch_updated", head }` entry and ends the run held
-for `pr_settled`, its finish short `waits for checks after update`. A spawned run is never held, so its `merge_pr` on a behind PR is refused
+on GitHub's 202, or after a lost answer once the PR shows a new head, records the update, from that head, in a
+`{ event: "branch_updated", head }` entry and ends the run held for `pr_settled`, its finish short `waits for checks after
+update`. A spawned run is never held, so its `merge_pr` on a behind PR is refused
 before any update is requested and sends GitHub nothing; the work item's own merge station updates the branch. That hold judges the new head, not the old one: it
 settles once the PR's head is no longer the head it updated from and the new head has checks of which none still runs.
 The 10 minutes only bound how long the new head, or its first check, may be missing: GitHub registers a new head's check
@@ -1078,15 +1081,21 @@ the run. A 422 for a merge conflict, or a PR that GitHub reports `dirty` or not
 mergeable after the update, is refused with the conflict gate's wording, "it has conflicts with its base", so the
 station's rules send the work item where a conflict goes; an update hold that ends on a conflict settles with `{ event:
 "conflict" }`. Any other refusal (403, 404, another 422, a 5xx) is refused as `pull request #n was not updated: GitHub
-refused the update: <status> <message>`, and an update that gets no answer within the request timeout says so; the next
-`merge_pr` reads the PR afresh. Updates are bounded: when the last three ended runs at the station are update holds in a
+refused the update: <status> <message>`; the next `merge_pr` reads the PR afresh.
+
+When the answer to the update is lost, or does not come within the request timeout, GitHub may have updated the branch, so
+`merge_pr` reads the PR every 3 seconds for up to 30 seconds, within its time limit: GitHub updates the branch some time
+after it takes the request. A head that moved off the one the update was pinned to is recorded and held as after a 202, and
+a conflict is refused as above. When the head stays, or the PR cannot be read, `merge_pr` is refused saying why the branch
+may be updated, with no entry and no hold; a later update is pinned to the head read then, so it cannot update the
+same head twice. Updates are bounded: when the last three ended runs at the station are update holds in a
 row, the next `merge_pr` that finds the PR behind fails the run rather than update a fourth time, saying the base moved
 three times in a row while the checks ran. A hold for the PR's mergeability or for its checks between them keeps the
 count, as does a hold after a merge refused as not up to date; any other run, such as one at the station before,
 starts the count again.
 
-The engine stores nothing about an update beyond the run's hold and its entry, and reconciles nothing when GitHub's
-answer to an update is lost, the engine stops halfway, a push comes in after the wait, or an older engine version takes
+The engine stores nothing about an update beyond the run's hold and its entry, and reconciles nothing after the
+reads that follow a lost answer, or when the engine stops halfway, a push comes in after the wait, or an older engine version takes
 over. "Require branches to be up to date" is part of GitHub's rule for required status checks, so where a PR can be
 `behind`, GitHub also refuses to merge a head whose required checks have not passed or not started. That is the safety
 net: the next `merge_pr` reads the PR afresh and carries on from what it finds, with no head carried over from the wait.

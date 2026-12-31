@@ -1,6 +1,7 @@
 package github_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -242,6 +243,8 @@ func (f *issueGitHub) subIssueHandlers(mux *http.ServeMux) {
 		number := 100 + len(f.issues)
 		issue := map[string]any{
 			"id": 1000 + number, "number": number, "title": in.Title, "body": in.Body, "state": "open",
+			"user":           map[string]any{"login": "factory-bot"},
+			"created_at":     "2026-01-01T00:00:00Z",
 			"repository_url": "https://api.github.com/repos/" + r.PathValue("owner") + "/" + r.PathValue("repo"),
 			"labels":         []map[string]any{},
 		}
@@ -354,8 +357,11 @@ func newIssueTracker(t *testing.T) (github.IssueTracker, *issueGitHub) {
 	server := httptest.NewServer(fake.handler())
 	t.Cleanup(server.Close)
 	client := &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")}
-	return github.IssueTracker{Client: client}, fake
+	return github.IssueTracker{Client: client, Login: factoryLogin}, fake
 }
+
+// factoryLogin is the login the fake shows as the author of each issue created on it.
+func factoryLogin(context.Context) string { return "factory-bot" }
 
 func TestIssueTracker_PassesTheSharedTrackerTests(t *testing.T) {
 	trackertest.Run(t, func(t *testing.T) trackertest.Harness {

@@ -32,6 +32,8 @@ type TicketTracker interface {
 	Read(ctx context.Context, key string) (factory.Ticket, error)
 	// SetState sets the ticket with key to change, as ticket.Tracker's SetState does.
 	SetState(ctx context.Context, key string, change ticket.StateChange) error
+	// Newest returns a key every sub-task created from now on is newer than, as ticket.Tracker's Newest does.
+	Newest(ctx context.Context, parentKey string) (string, error)
 	// CreateSubTask creates a sub-task of the ticket with parentKey, as ticket.Tracker's CreateSubTask does.
 	CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error)
 	// LinkSubTask makes the ticket with key a sub-task of the ticket with parentKey, as ticket.Tracker's LinkSubTask does.

@@ -115,6 +115,9 @@ func (m *Memory) SetState(_ context.Context, key string, change ticket.StateChan
 	return nil
 }
 
+// Newest answers "": this tracker creates no sub-tasks.
+func (m *Memory) Newest(context.Context, string) (string, error) { return "", nil }
+
 // CreateSubTask answers an error wrapping ticket.ErrUnsupported: this tracker has no sub-tasks.
 func (m *Memory) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (factory.Ticket, error) {
 	return factory.Ticket{}, fmt.Errorf("create a sub-task of ticket %s: %w", parentKey, ticket.ErrUnsupported)

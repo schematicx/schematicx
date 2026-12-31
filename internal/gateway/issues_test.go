@@ -61,8 +61,17 @@ func issueHandlers(mux *http.ServeMux, refuse func(http.ResponseWriter, int)) {
 		_, _ = io.WriteString(w, subIssuesJSON(hundred...))
 	}
 	mux.HandleFunc("GET /repos/acme/widgets/issues", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("state") == "closed" {
+		switch r.URL.Query().Get("state") {
+		case "closed":
 			_, _ = io.WriteString(w, "["+issueJSON(3, "closed")+"]")
+			return
+		case "all":
+			if r.URL.Query().Get("page") == "2" {
+				_, _ = io.WriteString(w, "["+issueJSON(3, "closed")+"]")
+				return
+			}
+			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?page=2>; rel="next"`)
+			_, _ = io.WriteString(w, "["+pullAsIssueJSON+","+issueJSON(7, "open")+"]")
 			return
 		}
 		_, _ = io.WriteString(w, "["+issueJSON(7, "open")+","+pullAsIssueJSON+"]")
@@ -144,6 +153,18 @@ var issueCases = []gatewayCase{
 			return p.ListIssues(ctx, "acme/widgets", "closed", "", 10)
 		},
 		want: []github.Issue{wantIssue(3, "closed")},
+	},
+	{
+		name: "NewestEntries answers a page of the open and closed issues and pull requests and that another follows",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.NewestEntries(ctx, "acme/widgets", 1) },
+		want: github.EntryPage{More: true, Entries: []github.Issue{
+			{ID: 120, Number: 12, Title: "A PR", State: "open", Labels: []string{}, PullRequest: true}, wantIssue(7, "open"),
+		}},
+	},
+	{
+		name: "NewestEntries answers the last page",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.NewestEntries(ctx, "acme/widgets", 2) },
+		want: github.EntryPage{Entries: []github.Issue{wantIssue(3, "closed")}},
 	},
 	{
 		name: "Issue answers the issue",

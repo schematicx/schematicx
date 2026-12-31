@@ -306,6 +306,8 @@ func TestGetWorkItemTool_AnswersTheWorkItemsHistory(t *testing.T) {
 	}
 }
 
+func (fakeTickets) Newest(context.Context, string) (string, error) { return "", nil }
+
 func (fakeTickets) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
 	return factory.Ticket{}, ticket.ErrUnsupported
 }

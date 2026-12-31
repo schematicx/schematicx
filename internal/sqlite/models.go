@@ -34,6 +34,13 @@ type Cleanup struct {
 	CreatedAt   string
 }
 
+type CommentAttempt struct {
+	RunID   int64
+	Pr      int64
+	Text    string
+	AfterID int64
+}
+
 type Connection struct {
 	ID        int64
 	Name      string
@@ -246,6 +253,13 @@ type SqliteMaster struct {
 	TblName  string
 	Rootpage int64
 	Sql      sql.NullString
+}
+
+type SubissueAttempt struct {
+	WorkItemID int64
+	Title      string
+	Attempt    string
+	AfterKey   string
 }
 
 type Ticket struct {

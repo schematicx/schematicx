@@ -20,11 +20,20 @@ import (
 )
 
 // commentPRGitHub is a fake GitHub that answers PR #12 in the state the test chooses, and records the body of each
-// comment posted on #12, answering commentStatus to it when that is set.
+// comment posted on #12, answering commentStatus to it when that is set. It lists the comments it holds as posted by
+// factory-bot at now.
 type commentPRGitHub struct {
 	state         string
 	merged        bool
 	commentStatus int
+	// listStatus answers each list of comments after the first with that status when it is set.
+	listStatus int
+	// earlier are the texts of the comments factory-bot posted before the test's, and hidden is how many lists of
+	// comments leave the posted ones out.
+	earlier []string
+	hidden  int
+	// strangers are the texts of the comments someone else posts after the test's first list of comments.
+	strangers []string
 	// afterComment runs once a comment is recorded, before GitHub answers it.
 	afterComment func()
 	// beforePull runs before GitHub answers a read of PR #12.
@@ -32,6 +41,7 @@ type commentPRGitHub struct {
 
 	mu       sync.Mutex
 	comments []string
+	lists    int
 }
 
 func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +68,45 @@ func (g *commentPRGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":1}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues/12/comments":
+		g.mu.Lock()
+		g.lists++
+		first := g.lists == 1
+		texts := append([]string(nil), g.earlier...)
+		if len(g.comments) > 0 && g.hidden > 0 {
+			g.hidden--
+		} else {
+			texts = append(texts, g.comments...)
+		}
+		own := len(texts)
+		if !first {
+			texts = append(texts, g.strangers...)
+		}
+		g.mu.Unlock()
+		if g.listStatus != 0 && !first {
+			http.Error(w, `{"message":"Server Error"}`, g.listStatus)
+			return
+		}
+		type user struct {
+			Login string `json:"login"`
+		}
+		type comment struct {
+			ID        int64  `json:"id"`
+			User      user   `json:"user"`
+			Body      string `json:"body"`
+			CreatedAt string `json:"created_at"`
+		}
+		list := []comment{}
+		for i, body := range texts {
+			login := "factory-bot"
+			if i >= own {
+				login = "stranger"
+			}
+			list = append(list, comment{
+				ID: int64(i + 1), User: user{Login: login}, Body: body, CreatedAt: now.Format(time.RFC3339),
+			})
+		}
+		_ = json.NewEncoder(w).Encode(list)
 	default:
 		http.NotFound(w, r)
 	}

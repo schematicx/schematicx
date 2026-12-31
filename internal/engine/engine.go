@@ -330,6 +330,23 @@ type Store interface {
 	RunReview(ctx context.Context, runID int64, commit string) (factory.PostedReview, bool, error)
 	// DeleteRunReview forgets the review run runID stored on commit, if any.
 	DeleteRunReview(ctx context.Context, runID int64, commit string) error
+	// SaveCommentAttempt stores attempt as a comment run runID is about to post; it holds none for the text on the PR yet.
+	SaveCommentAttempt(ctx context.Context, runID int64, attempt factory.CommentAttempt) error
+	// CommentAttempt returns the attempt run runID stored for text on PR pr, and false when it stored none.
+	CommentAttempt(ctx context.Context, runID int64, pr int, text string) (factory.CommentAttempt, bool, error)
+	// RecordComment appends e, the entry of attempt's comment, to run runID, bumps its work item's seq and forgets the
+	// attempt, in one transaction, and returns the new seq.
+	RecordComment(ctx context.Context, runID int64, attempt factory.CommentAttempt, e factory.Entry) (int64, error)
+	// DeleteCommentAttempt forgets the attempt run runID stored for text on PR pr, if any.
+	DeleteCommentAttempt(ctx context.Context, runID int64, pr int, text string) error
+	// SaveSubissueAttempt stores attempt as an issue the work item of run runID is about to create; it holds none for the
+	// title yet.
+	SaveSubissueAttempt(ctx context.Context, runID int64, attempt factory.SubissueAttempt) error
+	// SubissueAttempt returns the attempt any run of run runID's work item stored for the task titled title, and false
+	// when none did.
+	SubissueAttempt(ctx context.Context, runID int64, title string) (factory.SubissueAttempt, bool, error)
+	// DeleteSubissueAttempt forgets the attempt stored for the task titled title of run runID's work item, if any.
+	DeleteSubissueAttempt(ctx context.Context, runID int64, title string) error
 	// ReviewVerdicts returns, by identity, the latest approve or request_changes kept on the work item of run runID,
 	// on any commit and from any of its runs; comments and reviews still being posted are left out.
 	ReviewVerdicts(ctx context.Context, runID int64) (map[string]string, error)
@@ -412,6 +429,9 @@ type Engine struct {
 	// MergeRetryDelay is the wait before merge_pr retries a merge GitHub refused because the base branch moved; zero
 	// means DefaultMergeRetryDelay.
 	MergeRetryDelay time.Duration
+	// LostAnswerDelay is the wait between two looks for what a write to GitHub whose answer was lost did; zero means
+	// github.DefaultLookDelay, and github.LookFor's 30 seconds or more a single look.
+	LostAnswerDelay time.Duration
 	// MergePRLimit is how long one merge_pr call may take in all; zero means DefaultMergePRLimit.
 	MergePRLimit time.Duration
 	// GitHubRequestTimeout is how long each GitHub request merge_pr makes may take before it gives up; zero means
@@ -1490,9 +1510,14 @@ func (r *Engine) waitStation(factoryKey, station string) factory.WaitStation {
 
 // addRunEntry stores e in run runID of the work item ref and publishes it, for agent when the run is spawned.
 func (r *Engine) addRunEntry(ctx context.Context, runID int64, ref string, e factory.Entry, agent *AgentRef) error {
+	return r.publishRunEntry(ref, e, agent, func() (int64, error) { return r.Store.AddRunEntry(ctx, runID, e) })
+}
+
+// publishRunEntry stores e, an entry of a run of work item ref, with store, which answers its seq, and publishes it.
+func (r *Engine) publishRunEntry(ref string, e factory.Entry, agent *AgentRef, store func() (int64, error)) error {
 	unlock := r.lockRef(ref)
 	defer unlock()
-	seq, err := r.Store.AddRunEntry(ctx, runID, e)
+	seq, err := store()
 	if err != nil {
 		return err
 	}

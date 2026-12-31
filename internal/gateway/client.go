@@ -267,6 +267,17 @@ func (c *Client) ListIssues(ctx context.Context, repo, state, label string, limi
 	return issues, nil
 }
 
+// NewestEntries returns page (from 1) of the issues and pull requests of repo (owner/repo), open and closed, 100 to a
+// page, newest first.
+func (c *Client) NewestEntries(ctx context.Context, repo string, page int) (github.EntryPage, error) {
+	var entries github.EntryPage
+	path := "/newest-entries?" + url.Values{"page": {strconv.Itoa(page)}}.Encode()
+	if err := c.call(ctx, http.MethodGet, repo, path, nil, &entries); err != nil {
+		return github.EntryPage{}, fmt.Errorf("list page %d of the newest issues of %s: %w", page, repo, err)
+	}
+	return entries, nil
+}
+
 // Issue returns issue number of repo (owner/repo) as GitHub has it now.
 func (c *Client) Issue(ctx context.Context, repo string, number int) (github.Issue, error) {
 	var issue github.Issue

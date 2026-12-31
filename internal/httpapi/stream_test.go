@@ -390,6 +390,8 @@ func TestWorkItemEvents_NeitherEndsNorSendsAnythingOnAChangeOutsideTheRun(t *tes
 	}
 }
 
+func (labelledIssues) Newest(context.Context, string) (string, error) { return "", nil }
+
 func (labelledIssues) CreateSubTask(context.Context, string, ticket.NewSubTask) (factory.Ticket, error) {
 	return factory.Ticket{}, ticket.ErrUnsupported
 }
