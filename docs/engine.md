@@ -1223,8 +1223,11 @@ it.
 ### Spawn limits
 
 Spawning stays bounded. An agent is its work item, station and agent number, so its limits count over every run of
-it, resumed or retried. After the checks of its arguments, `spawn` refuses with the first limit that applies, in this
-order, and stores no run:
+it, resumed or retried. The numbers below are the defaults; a factory sets its own, or `none` for no limit, with
+`spawn_limits` in its `factory.yaml` (see [factory.yaml](definition.md#factoryyaml)), and a refusal names the
+factory's number. The limits are read from the definition current at each `spawn` call, so a changed one counts for
+an agent already running from its next spawn on. After the checks of its arguments, `spawn` refuses with the first
+limit that applies, in this order, and stores no run:
 
 1. A spawn of a spawn of a spawn: spawns go at most 2 levels deep. A spawn at depth 2 gets
    `Not spawned: spawns go at most 2 levels deep, and you are a spawn at depth 2.`

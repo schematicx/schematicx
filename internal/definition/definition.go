@@ -53,6 +53,7 @@ var (
 	factoryKeys = keys{
 		"name": nil, "letter": nil, "color": nil, "description": nil, "model": nil,
 		"subissue_done_label": nil,
+		"spawn_limits":        {"depth": nil, "waiting": nil, "total": nil},
 	}
 	stationKeys = keys{
 		"starts_on":  {"label": nil, "schedule": nil, "repos": nil, "manual": nil},
@@ -135,6 +136,11 @@ func (r *reader) readFactory(key string) factory.Factory {
 	}
 	f := written.factory(key)
 	f.SubissueDoneLabel = f.SubissueDone()
+	f.SpawnLimits = factory.SpawnLimits{
+		Depth:   r.spawnLimit(file, "depth", written.SpawnLimits.Depth),
+		Waiting: r.spawnLimit(file, "waiting", written.SpawnLimits.Waiting),
+		Total:   r.spawnLimit(file, "total", written.SpawnLimits.Total),
+	}
 
 	summary, err := os.ReadFile(filepath.Join(dir, "pr-summary.md")) //nolint:gosec // the path is under the definition folder Read was given: the operator's, or an edit's temp copy
 	switch {
@@ -157,6 +163,25 @@ func (r *reader) readFactory(key string) factory.Factory {
 		f.Stations = append(f.Stations, r.readStation(rel+"/stations/"+entry.Name(), path))
 	}
 	return f
+}
+
+// spawnLimit is spawn_limits.key as written in node: 0 when left out, factory.NoSpawnLimit for none, or a whole number
+// of at least 1; anything else is refused and left out.
+func (r *reader) spawnLimit(file, key string, node yaml.Node) factory.SpawnLimit {
+	value := resolve(&node)
+	if value.Kind == 0 || value.ShortTag() == "!!null" {
+		return 0
+	}
+	if value.ShortTag() == "!!str" && value.Value == "none" {
+		return factory.NoSpawnLimit
+	}
+	var n int
+	if value.ShortTag() == "!!int" && value.Decode(&n) == nil && n >= 1 {
+		return factory.SpawnLimit(n)
+	}
+	r.add(file, "spawn_limits."+key, fmt.Sprintf(
+		"spawn_limits.%s is %s; it must be a whole number of at least 1 or none", key, value.Value))
+	return 0
 }
 
 func (r *reader) readStation(file, path string) factory.Station {
@@ -404,7 +429,8 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 			if station.Lists("set_repo") {
 				continue
 			}
-			r.checkSpawnsBeforeSetRepo(rel, start.Name, stations, station, pathTo(from, station.Name), 1)
+			r.checkSpawnsBeforeSetRepo(rel, start.Name, f.SpawnDepth(), stations, station, pathTo(from, station.Name),
+				[]string{station.Name})
 			// Skips are not followed: skip conditions read a PR or a review's pass, which need the repo.
 			for _, target := range exitsOf(station) {
 				if _, seen := from[target]; !seen {
@@ -416,11 +442,13 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 	}
 }
 
-// checkSpawnsBeforeSetRepo refuses a spawn by station, reached by path, at a station that needs a repo, down to
-// factory.MaxSpawnDepth levels below the main line. A spawned station listing set_repo stops the walk below it, as its
-// agent can set the repo before it spawns.
+// checkSpawnsBeforeSetRepo refuses a spawn by station, reached by path, at a station that needs a repo, down to depth
+// levels below the main line. A spawned station listing set_repo stops the walk below it, as its agent can set the
+// repo before it spawns. A station already on onPath, the stations from the main line down to station, ends the walk
+// too: what it spawns was walked from its first visit.
 func (r *reader) checkSpawnsBeforeSetRepo(
-	rel, start string, stations map[string]factory.Station, station factory.Station, path string, depth int,
+	rel, start string, depth factory.SpawnLimit, stations map[string]factory.Station, station factory.Station,
+	path string, onPath []string,
 ) {
 	for _, spawned := range station.Spawns {
 		target, ok := stations[spawned]
@@ -431,8 +459,8 @@ func (r *reader) checkSpawnsBeforeSetRepo(
 		switch {
 		case target.NeedsRepo():
 			r.addRepoBeforeBuild(rel, start, spawned, way)
-		case !target.Lists("set_repo") && depth < factory.MaxSpawnDepth:
-			r.checkSpawnsBeforeSetRepo(rel, start, stations, target, way, depth+1)
+		case !target.Lists("set_repo") && !depth.Reached(len(onPath)) && !slices.Contains(onPath, spawned):
+			r.checkSpawnsBeforeSetRepo(rel, start, depth, stations, target, way, append(slices.Clip(onPath), spawned))
 		}
 	}
 }
