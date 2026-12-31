@@ -271,3 +271,57 @@ func TestRunOnce_PlansAWorkItemWithoutARepoIntoTheSecondServedRepoThenBuildsAndM
 		t.Errorf("runs (-want +got):\n%s", diff)
 	}
 }
+
+func TestSpawn_StartsASpawnOfASpawnThatSetTheRepoAtTheHeadOfItsCheckoutOfThatRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, which has no repo, at plan, which spawns research, which lists set_repo and spawns implement, which
+	// lists Edit, with two served repos, and agents where research sets the repo to acme/other and spawns implement
+	f, otherOrigin := twoReposFixture(t)
+	otherHead := pushFile(t, otherOrigin, "other.txt", "other")
+	f.engine.Definition = definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+		Key: "gizmo", Letter: "G", Model: "claude-opus-5-5", Stations: []factory.Station{
+			{
+				Name: "plan", StartsOn: factory.StartsOn{Label: "ready"}, Tools: []factory.Tool{{Name: "Read"}},
+				Spawns: []string{"research"}, Next: factory.Next{Station: factory.End}, Prompt: "P.",
+			},
+			{
+				Name: "research", Tools: []factory.Tool{{Name: "Read"}, {Name: "set_repo"}},
+				Spawns: []string{"implement"}, Next: factory.Next{Station: factory.End}, Prompt: "R.",
+			},
+			{Name: "implement", Tools: writingTools, Next: factory.Next{Station: factory.End}, Prompt: "I."},
+		},
+	}}})
+	dir := t.TempDir()
+	fakeClaudeStream(t, f.engine, "success.jsonl", `case "$prompt" in
+*'Label it.'*)
+echo "$(git rev-parse HEAD) $(git symbolic-ref --short HEAD)" > '`+dir+`/implement-start'
+finish_ok ;;
+*'Find the repo.'*)
+if [ -z "$resume" ]; then
+tool set_repo '{"repo":"acme/other"}'
+tool spawn '{"station":"implement","title":"Label","message":"Label it."}' '`+dir+`/spawn'
+tool wait '{}'
+else
+finish_ok
+fi ;;
+*)
+if [ -z "$resume" ]; then
+tool spawn '{"station":"research","title":"Repo","message":"Find the repo."}'
+tool wait '{}'
+else
+finish_ok
+fi ;;
+esac`)
+
+	// When the engine runs once
+	runOnce(t, f.engine)
+
+	// Then implement started on its own branch at the head of acme/other's main, which research read
+	if answer := readToolAnswer(t, filepath.Join(dir, "spawn")); answer.IsError {
+		t.Fatalf("spawn = %+v, want it accepted", answer)
+	}
+	if got, want := readNote(t, dir, "implement-start"), otherHead+" schematicx/G-1-spawn-implement-1"; got != want {
+		t.Errorf("implement started on %q, want %q", got, want)
+	}
+}

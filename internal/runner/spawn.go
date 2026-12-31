@@ -13,8 +13,8 @@ import (
 )
 
 // prepareSpawn adds the checkout of the spawned run req.SpawnRunID in clone. A spawn with a Branch gets that local
-// branch, started at the HEAD of its source's worktree, or at the head of the work item's branch when that worktree is
-// gone; a branch an earlier turn made, or one only the clone's copy of origin has, is checked out as it is. A spawn
+// branch, started at the HEAD of its source's worktree, or when that worktree is gone at the HEAD of its spawner's
+// checkout of the repo in the spawner's read folder, or else at the head of the work item's branch; a branch an earlier turn made, or one only the clone's copy of origin has, is checked out as it is. A spawn
 // without one gets that commit detached.
 func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequest, log *slog.Logger,
 ) (Prepared, error) {
@@ -29,7 +29,11 @@ func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequ
 	var commit string
 	if !branchExisted {
 		var err error
-		if commit, err = lockedSpawnSource(ctx, clone, req.Ref, f.Path(req.Ref, req.SourceSpawnRunID)); err != nil {
+		sources := []string{f.Path(req.Ref, req.SourceSpawnRunID)}
+		if req.SpawnerRunID != 0 {
+			sources = append(sources, readCheckout(f.ReadPath(req.SpawnerRunID), f.repoName(req.Repo)))
+		}
+		if commit, err = lockedSpawnSource(ctx, clone, req.Ref, sources); err != nil {
 			return Prepared{}, &PrepareError{Step: StepSource, FirstLine: err.Error(), Err: err}
 		}
 	}
@@ -62,19 +66,23 @@ func (f *Folders) lockedSpawnBranch(ctx context.Context, clone, branch string) (
 }
 
 // lockedSpawnSource is spawnSource holding the clone's lock, which the source's run holds while removing its worktree.
-func lockedSpawnSource(ctx context.Context, clone, ref, sourceWorktree string) (string, error) {
+func lockedSpawnSource(ctx context.Context, clone, ref string, sources []string) (string, error) {
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	return spawnSource(ctx, clone, ref, sourceWorktree)
+	return spawnSource(ctx, clone, ref, sources)
 }
 
-// spawnSource is the commit a spawn reads: the HEAD of its source's worktree, else the head of the work item's branch.
-func spawnSource(ctx context.Context, clone, ref, sourceWorktree string) (string, error) {
-	if _, err := os.Stat(sourceWorktree); err == nil {
-		out, err := worktree.Git(ctx, sourceWorktree, "rev-parse", "HEAD")
+// spawnSource is the commit a spawn reads: the HEAD of the first of the checkouts sources that is there, else the head
+// of the work item's branch.
+func spawnSource(ctx context.Context, clone, ref string, sources []string) (string, error) {
+	for _, source := range sources {
+		if _, err := os.Stat(source); err != nil {
+			continue
+		}
+		out, err := worktree.Git(ctx, source, "rev-parse", "HEAD")
 		if err != nil {
 			return "", errors.New(commandoutput.FirstLine(out, err))
 		}

@@ -312,7 +312,8 @@ func (r *Engine) addSpawnWorktree(ctx, runCtx context.Context, runID int64, w fa
 ) (string, error) {
 	ref := w.Ref()
 	req := runner.FolderRequest{
-		Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID, Authorization: r.runAuthorization(runID),
+		Repo: w.Repo, Ref: ref, RunID: runID, SpawnRunID: runID, SpawnerRunID: sp.SpawnedBy.RunID,
+		Authorization: r.runAuthorization(runID),
 	}
 	if sp.Depth > 1 {
 		req.SourceSpawnRunID = sp.SpawnedBy.RunID

@@ -22,6 +22,18 @@ func (f *Folders) ReadPath(runID int64) string {
 	return filepath.Join(f.Home, "reads", strconv.FormatInt(runID, 10))
 }
 
+// readCheckout is the checkout of repo, as owner/repo, in the read folder dir.
+func readCheckout(dir, repo string) string {
+	owner, name, _ := strings.Cut(repo, "/")
+	return filepath.Join(dir, owner, name)
+}
+
+// repoName is repo spelt as the runner's Clones name it.
+func (f *Folders) repoName(repo string) string {
+	c, _ := f.config(repo)
+	return c.Repo
+}
+
 // prepareRead makes run req.RunID's read folder anew, with one checkout of origin's default branch, detached, of each
 // of req.Repos. A failure leaves no read folder. Its error is a *PrepareError, or ErrNoClone.
 func (f *Folders) prepareRead(ctx context.Context, req FolderRequest) (Prepared, error) {
@@ -55,9 +67,7 @@ func (f *Folders) addReadCheckout(ctx context.Context, repo, dir, authorization 
 	if err != nil {
 		return &PrepareError{Step: StepClone, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}
-	c, _ := f.config(repo)
-	owner, name, _ := strings.Cut(c.Repo, "/")
-	into := filepath.Join(dir, owner, name)
+	into := readCheckout(dir, f.repoName(repo))
 	if err := os.MkdirAll(filepath.Dir(into), 0o700); err != nil {
 		return &PrepareError{Step: StepAdd, FirstLine: commandoutput.FirstLine("", err), Err: err}
 	}

@@ -1192,7 +1192,9 @@ up at once, and a run waiting on a person's reply stays waiting, as it survives 
 An agent at a station with `spawns` gets the `spawn` and `wait` tools. `spawn` starts a helper agent at one of those
 stations on the same work item, with a title and a message. The spawned agent is the next agent at its station, gets its
 own run, prompt and claude session, and works in its own worktree, started at the HEAD of its spawner's worktree,
-unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. At a station that lists `Edit`, `Write`
+unpushed commits included; a spawn of a spawn starts at its own spawner's HEAD. A spawner that works in a read-only
+folder, as its work item had no repo when its turn began, and called `set_repo` before `spawn`, has no worktree: its
+spawn starts at the HEAD of the spawner's checkout of the chosen repo in that folder. At a station that lists `Edit`, `Write`
 or `Bash` the worktree is on a new local branch `schematicx/<ref>-spawn-<station>-<n>`, where `<n>` is the spawn's agent
 number; the station is in the name because agent numbers count per station. The branch is never pushed: a spawned
 agent is not offered `open_pr` or `push_branch`, even when its station lists them. When the spawn's run ends its

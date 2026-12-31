@@ -124,3 +124,30 @@ func TestPrepare_LeavesNoReadFolderWhenARepoHasNoClone(t *testing.T) {
 		t.Errorf("run 3's read folder: %v, want it gone", err)
 	}
 }
+
+func TestPrepare_StartsASpawnAtTheHeadOfItsSpawnersReadCheckoutOfTheRepoWhenNoSourceWorktreeIsThere(t *testing.T) {
+	t.Parallel()
+
+	// Given run 3's read folder of o/a and o/b, and no worktree or branch of G-5
+	f, heads := twoServedRepos(t)
+	if _, err := f.Prepare(t.Context(), readRequest(3)); err != nil {
+		t.Fatalf("prepare the read folder: %v", err)
+	}
+
+	// When a writing spawn 4 of run 3 is prepared in o/b
+	branch := "schematicx/G-5-spawn-implement-1"
+	_, err := f.Prepare(t.Context(), runner.FolderRequest{
+		Repo: "o/b", Ref: "G-5", RunID: 4, SpawnRunID: 4, SpawnerRunID: 3, Branch: branch,
+	})
+	// Then its checkout is on its own branch at o/b's head that run 3 read
+	if err != nil {
+		t.Fatalf("prepare the spawn: %v", err)
+	}
+	checkout := f.Path("G-5", 4)
+	if got := gitIn(t, checkout, []string{"rev-parse", "HEAD"}); got != heads["o/b"] {
+		t.Errorf("spawn HEAD = %s, want o/b's %s", got, heads["o/b"])
+	}
+	if got := gitIn(t, checkout, []string{"branch", "--show-current"}); got != branch {
+		t.Errorf("spawn branch = %q, want %q", got, branch)
+	}
+}

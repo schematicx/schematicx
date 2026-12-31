@@ -82,7 +82,7 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 		"FolderRequest": func(t *testing.T) {
 			roundTrip(t, runner.FolderRequest{
 				Repo: "acme/widgets", Ref: "G-1", RunID: 7, SpawnRunID: 8, Branch: "schematicx/G-1-work", BranchMade: true,
-				SourceSpawnRunID: 6, Authorization: "Basic run-key", Repos: []string{"acme/widgets", "acme/other"},
+				SourceSpawnRunID: 6, SpawnerRunID: 5, Authorization: "Basic run-key", Repos: []string{"acme/widgets", "acme/other"},
 			})
 		},
 		"Prepared": func(t *testing.T) {

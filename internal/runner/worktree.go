@@ -36,6 +36,9 @@ type FolderRequest struct {
 	BranchMade bool
 	// SourceSpawnRunID is the spawned run whose checkout a spawn starts from, or 0 for the work item's own worktree.
 	SourceSpawnRunID int64
+	// SpawnerRunID is the run that spawned a spawn. When that run worked in a read folder, before the work item had a
+	// repo, and its source worktree is not there, the spawn starts at the HEAD of its checkout of Repo there.
+	SpawnerRunID int64
 	// Authorization is the value of the Authorization header the run's fetches from origin send: the run's key.
 	Authorization string
 }
