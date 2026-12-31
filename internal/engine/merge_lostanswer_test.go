@@ -77,13 +77,16 @@ func TestMergePR_SaysTheGatewayMayNotMergeWhenItsMayMergeDoesNotListTheRepo(t *t
 // lateDisallowedMerge is disallowedMerge whose refusal of a merge arrives only once merge_pr's budget has run out.
 type lateDisallowedMerge struct {
 	disallowedMerge
-	budget time.Duration
+	t *testing.T
 }
 
 func (l lateDisallowedMerge) MergePullRequest(ctx context.Context, repo string, number int, sha string,
 ) (github.MergeAnswer, error) {
-	// The budget began before this call, so it has run out once its whole length passed from here.
-	time.Sleep(l.budget)
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Minute):
+		l.t.Error("merge_pr's budget had not run out a minute into the merge")
+	}
 	return l.disallowedMerge.MergePullRequest(ctx, repo, number, sha)
 }
 
@@ -94,7 +97,7 @@ func TestMergePR_SaysTheGatewayMayNotMergeWhenItsRefusalArrivesAfterTheBudgetRan
 	f := checksFixture(t, &mergeGitHub{})
 	f.engine.GitHubRequestTimeout = time.Second
 	f.engine.MergePRLimit = 5 * time.Second
-	f.engine.Pulls = lateDisallowedMerge{disallowedMerge{f.engine.Pulls}, f.engine.MergePRLimit}
+	f.engine.Pulls = lateDisallowedMerge{disallowedMerge{f.engine.Pulls}, t}
 
 	// When the agent calls merge_pr
 	answer := callMergePR(t, f, 5, "{}")
