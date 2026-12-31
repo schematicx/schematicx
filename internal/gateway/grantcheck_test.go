@@ -424,3 +424,35 @@ func TestGateway_LetsARunCreateASubIssueBlockedByAListedOne(t *testing.T) {
 			addErr, g.calls.Load())
 	}
 }
+
+func TestGateway_LetsARunWithReadPRReadTheFailedChecks(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted the read_pr tool
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "read_pr")
+
+	// When the run reads the failed checks of abc
+	_, err := run.FailedChecks(t.Context(), widgets, "abc")
+	// Then the gateway carries it out with GitHub
+	if err != nil {
+		t.Fatalf("FailedChecks: %v", err)
+	}
+	if n := g.calls.Load(); n == 0 {
+		t.Error("the stand-in GitHub got no request, want the failed checks read")
+	}
+}
+
+func TestGateway_RefusesTheFailedChecksToARunWithoutReadPR(t *testing.T) {
+	t.Parallel()
+
+	// Given a run granted PR #5 with the comment tool alone
+	g := grantedGateway(t, io.Discard)
+	run := g.grant(t, "", "comment_pr")
+
+	// When the run reads the failed checks of abc
+	_, err := run.FailedChecks(t.Context(), widgets, "abc")
+
+	// Then the gateway refuses it, naming read_pr, and GitHub got nothing
+	g.wantRefused(t, err, "read_pr")
+}

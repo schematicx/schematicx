@@ -196,7 +196,8 @@ func standIn(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 		_, _ = io.WriteString(w, pullJSON)
 	})
 	mux.HandleFunc("GET /repos/acme/widgets/commits/abc/check-runs", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"check_runs":[{"name":"test","status":"completed","conclusion":"failure"}]}`)
+		_, _ = io.WriteString(w, `{"check_runs":[{"id":1,"name":"test","head_sha":"abc","status":"completed",`+
+			`"conclusion":"failure","app":{"slug":"ci-app"},"output":{"title":"1 failed","summary":"TestFoo"}}]}`)
 	})
 	mux.HandleFunc("GET /repos/acme/widgets/commits/abc/status", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"statuses":[{"context":"lint","state":"pending"}]}`)
@@ -210,6 +211,9 @@ func standIn(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 	mux.HandleFunc("/repos/acme/busy/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Retry-After", "30")
 		refuse(w, http.StatusTooManyRequests)
+	})
+	mux.HandleFunc("/repos/acme/sealed/", func(w http.ResponseWriter, _ *http.Request) {
+		refuse(w, http.StatusForbidden)
 	})
 	mux.HandleFunc("/repos/acme/spent/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-RateLimit-Remaining", "0")
@@ -304,6 +308,7 @@ type errorKind struct {
 	OutcomeUnknown bool
 	TooManySubs    bool
 	TooManyBlocks  bool
+	Permission     string
 }
 
 func kindOf(err error) *errorKind {
@@ -319,6 +324,10 @@ func kindOf(err error) *errorKind {
 	var status *github.StatusError
 	var unreadable *github.BodyReadError
 	var unknown *gateway.OutcomeUnknownError
+	var permission *github.PermissionError
+	if errors.As(err, &permission) {
+		kind.Permission = permission.Permission
+	}
 	if errors.As(err, &status) {
 		kind.Type, kind.Code, kind.Method, kind.Path = "status", status.Code, status.Method, status.Path
 	}
@@ -371,6 +380,11 @@ var pullCases = []gatewayCase{
 		name: "Checks answers the check runs and statuses",
 		call: func(ctx context.Context, p pulls) (any, error) { return p.Checks(ctx, "acme/widgets", "abc") },
 		want: []github.Check{{Name: "test", Failed: true}, {Name: "lint", Pending: true}},
+	},
+	{
+		name: "FailedChecks answers the failed check runs with their output",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.FailedChecks(ctx, "acme/widgets", "abc") },
+		want: github.FailedCheckList{Checks: []github.CheckFailure{{Name: "test", Summary: "1 failed\n\nTestFoo"}}},
 	},
 	{
 		name: "ListOpenPullRequests answers the open pull requests",
@@ -608,6 +622,15 @@ var pullCases = []gatewayCase{
 		wantErr: &errorKind{
 			Type: "rate limit", Code: 403, Method: "GET", Path: "/repos/acme/spent/commits/abc/check-runs",
 			Wait: 7 * time.Second,
+		},
+	},
+	{
+		name: "a 403 on the check runs is the Checks: read permission missing",
+		call: func(ctx context.Context, p pulls) (any, error) { return p.FailedChecks(ctx, "acme/sealed", "abc") },
+		want: github.FailedCheckList{},
+		wantErr: &errorKind{
+			Type: "status", Code: 403, Method: "GET", Path: "/repos/acme/sealed/commits/abc/check-runs",
+			Permission: "Checks: read",
 		},
 	},
 	{

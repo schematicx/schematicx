@@ -498,6 +498,11 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 	s.answer(w, r, "checks", checks, err)
 }
 
+func (s *Server) failedChecks(w http.ResponseWriter, r *http.Request) {
+	failures, err := s.githubOf(r).FailedChecks(r.Context(), repoOf(r), r.PathValue("sha"))
+	s.answer(w, r, "failed checks", failures, err)
+}
+
 func (s *Server) defaultBranch(w http.ResponseWriter, r *http.Request) {
 	branch, err := s.githubOf(r).DefaultBranch(r.Context(), repoOf(r))
 	s.answer(w, r, "default branch", defaultBranchWire{DefaultBranch: branch}, err)
