@@ -129,6 +129,11 @@ type pushWire struct {
 // doneWire is the answer to a write that answers nothing but that it was done.
 type doneWire struct{}
 
+// endAllWire is the body of ending every run's grant: the runs whose grants are kept.
+type endAllWire struct {
+	Keep []int64 `json:"keep"`
+}
+
 // exchangeTimeoutHeader carries the github.WithExchangeTimeout of the client's context, in milliseconds, to the
 // gateway's calls to GitHub.
 const exchangeTimeoutHeader = "X-Gateway-Exchange-Timeout-Ms"
@@ -461,7 +466,11 @@ func (s *Server) endAllRuns(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, errorWire{Kind: kindFailed, Message: "the gateway keeps no copies of the repos"})
 		return
 	}
-	if err := s.copies.EndAllRuns(r.Context()); err != nil {
+	var body endAllWire
+	if !s.decode(w, r, "end every run", &body) {
+		return
+	}
+	if err := s.copies.EndAllRuns(r.Context(), body.Keep); err != nil {
 		s.writeError(w, errorWire{Kind: kindFailed, Message: err.Error()})
 		return
 	}

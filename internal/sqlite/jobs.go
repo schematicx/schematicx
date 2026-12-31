@@ -80,12 +80,29 @@ func (s *Store) ExtendJobLease(ctx context.Context, jobID int64, holder string, 
 	return n == 1, nil
 }
 
-// EndUnendedJobs marks every job that has not ended as ended, taken or not.
-func (s *Store) EndUnendedJobs(ctx context.Context) error {
-	if err := New(s.writer).EndUnendedJobs(ctx); err != nil {
-		return fmt.Errorf("end unended jobs: %w", err)
+// EndUnresumableJobs marks every job that has not ended as ended, but the turn jobs a runner took of running or waiting
+// runs: the actions, the untaken turn jobs and the turn jobs of runs that have ended or are queued.
+func (s *Store) EndUnresumableJobs(ctx context.Context) error {
+	if err := New(s.writer).EndUnresumableJobs(ctx); err != nil {
+		return fmt.Errorf("end unresumable jobs: %w", err)
 	}
 	return nil
+}
+
+// ResumableJobs returns the turn jobs a runner took and that have not ended of the running or waiting runs, oldest
+// first.
+func (s *Store) ResumableJobs(ctx context.Context) ([]factory.ResumableJob, error) {
+	rows, err := New(s.reader).ListResumableJobs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list resumable jobs: %w", err)
+	}
+	jobs := make([]factory.ResumableJob, 0, len(rows))
+	for _, j := range rows {
+		jobs = append(jobs, factory.ResumableJob{
+			ID: j.ID, RunID: j.RunID, Holder: j.Holder, LastReport: j.LastReport, Request: []byte(j.Request),
+		})
+	}
+	return jobs, nil
 }
 
 // UntakeJob gives back the job id that holder took and that has not ended, so the next take may get it.

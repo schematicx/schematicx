@@ -84,6 +84,11 @@ func (r *Engine) BeforeCallsWait(f func()) {
 	r.beforeCallsWait = f
 }
 
+// BeforeDetach has the engine's shutdown call f just before it detaches a job left to its runner.
+func (r *Engine) BeforeDetach(f func()) {
+	r.beforeDetach = f
+}
+
 // AgentEnded is agentEnded: the agent of run runID has ended.
 func (r *Engine) AgentEnded(runID int64) {
 	r.agentEnded(runID)

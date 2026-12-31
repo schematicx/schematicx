@@ -217,7 +217,9 @@ func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
 	return g.copies().EndRun(ctx, runID)
 }
 
-func (g *testGateway) EndAllRuns(ctx context.Context) error { return g.copies().EndAllRuns(ctx) }
+func (g *testGateway) EndAllRuns(ctx context.Context, keep []int64) error {
+	return g.copies().EndAllRuns(ctx, keep)
+}
 
 // toGitHub passes a request of the gateway to the stand-in GitHub API set with setGitHub, answering 502 without one.
 func (g *testGateway) toGitHub(w http.ResponseWriter, r *http.Request) {

@@ -52,6 +52,8 @@ type finishBox struct {
 	signIn       string
 	signInResume string
 	done         chan struct{}
+	// keep stores what the box holds each time it changes, so a restarted engine reopens it as it was.
+	keep func(factory.FinishBox)
 	// body is the work item's issue body, where fetch_design finds the design files to fetch.
 	body string
 	// issue and title are the work item's issue number and title, which open_pr's PR closes and is titled.
@@ -67,6 +69,7 @@ func (b *finishBox) set(f factory.Finish) bool {
 		return false
 	}
 	b.finish = &f
+	b.kept()
 	close(b.done)
 	return true
 }
@@ -79,6 +82,7 @@ func (b *finishBox) setArriving(f factory.Finish, to factory.Arrival) bool {
 		return false
 	}
 	b.finish, b.arrival = &f, &to
+	b.kept()
 	close(b.done)
 	return true
 }
@@ -105,6 +109,9 @@ func (b *finishBox) refuseOutcome() (left int, ok bool) {
 	left = outcomeTries - b.refusals
 	if left <= 0 {
 		b.failure = NoValidOutcomeReason
+	}
+	b.kept()
+	if left <= 0 {
 		close(b.done)
 	}
 	return left, true
@@ -118,8 +125,26 @@ func (b *finishBox) fail(reason string) bool {
 		return false
 	}
 	b.failure = reason
+	b.kept()
 	close(b.done)
 	return true
+}
+
+// kept hands what the box holds to keep. Call it with mu held.
+func (b *finishBox) kept() {
+	if b.keep == nil {
+		return
+	}
+	held := factory.FinishBox{Failure: b.failure, Refusals: b.refusals, SignIn: b.signIn, SignInResume: b.signInResume}
+	if b.finish != nil {
+		f := *b.finish
+		held.Finish = &f
+	}
+	if b.arrival != nil {
+		a := *b.arrival
+		held.Arrival = &a
+	}
+	b.keep(held)
 }
 
 // ended reports whether the run has finished or its agent has asked, or is asking, the person. Call it with mu held.
@@ -161,6 +186,15 @@ func (b *finishBox) hasAsked() bool {
 	return b.asked
 }
 
+// forgetAsk makes the box as if its agent never asked or waited on its spawns, and reports whether it had.
+func (b *finishBox) forgetAsk() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	asked := b.asked
+	b.asked = false
+	return asked
+}
+
 // holdForSignIn marks the run as held until a sign-in to server, to resume its session with resume then, and closes
 // done, so a running agent is stopped, or answers false when the run has finished already.
 func (b *finishBox) holdForSignIn(server, resume string) bool {
@@ -171,6 +205,7 @@ func (b *finishBox) holdForSignIn(server, resume string) bool {
 	}
 	b.signIn = server
 	b.signInResume = resume
+	b.kept()
 	close(b.done)
 	return true
 }
@@ -210,16 +245,45 @@ func (b *finishBox) result() (factory.Finish, bool) {
 	return *b.finish, true
 }
 
-// openFinishBox makes the box where finish hands in run runID's result; until it is closed, finish calls go to it.
-func (r *Engine) openFinishBox(runID int64, w factory.WorkItem) *finishBox {
+// openFinishBox makes the box where finish hands in run runID's result, which stores what it holds on the run under ctx,
+// without its end, each time it changes; until it is closed, finish calls go to it.
+func (r *Engine) openFinishBox(ctx context.Context, runID int64, w factory.WorkItem) *finishBox {
+	return r.reopenFinishBox(ctx, runID, w, factory.FinishBox{}, false)
+}
+
+// reopenFinishBox is openFinishBox for a box that already holds held, and whose agent's question or wait parked the run
+// when parked, as a run's box was before the engine restarted.
+func (r *Engine) reopenFinishBox(ctx context.Context, runID int64, w factory.WorkItem, held factory.FinishBox,
+	parked bool,
+) *finishBox {
+	storeCtx := context.WithoutCancel(ctx)
+	box := &finishBox{
+		done: make(chan struct{}), body: w.Body, issue: github.IssueNumber(w.Ticket), title: w.Title,
+		finish: held.Finish, failure: held.Failure, refusals: held.Refusals, signIn: held.SignIn,
+		signInResume: held.SignInResume, asked: parked,
+		keep: func(held factory.FinishBox) { r.keepFinishBox(storeCtx, runID, held) },
+	}
+	if held.Finish != nil {
+		box.arrival = held.Arrival
+	}
+	if box.ended() {
+		close(box.done)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.finishes == nil {
 		r.finishes = map[int64]*finishBox{}
 	}
-	box := &finishBox{done: make(chan struct{}), body: w.Body, issue: github.IssueNumber(w.Ticket), title: w.Title}
 	r.finishes[runID] = box
 	return box
+}
+
+// keepFinishBox stores held as what run runID's box holds. A failure is only logged: the run goes on from the box in
+// memory, and only a restart before its end loses what was not stored.
+func (r *Engine) keepFinishBox(ctx context.Context, runID int64, held factory.FinishBox) {
+	if err := r.Store.SetRunFinishBox(ctx, runID, held); err != nil {
+		r.Logger.Error("store the run's finish box", "run", runID, "err", err)
+	}
 }
 
 func (r *Engine) closeFinishBox(runID int64) {

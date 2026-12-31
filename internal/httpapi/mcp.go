@@ -18,6 +18,10 @@ const maxMCPBody = 100_000
 // defaultMCPProtocolVersion is answered to an initialize that names no protocol version.
 const defaultMCPProtocolVersion = "2025-06-18"
 
+// cutNote follows the error result of a tool call whose context ended, as the tool may have acted before that.
+const cutNote = "The engine stopped during this call, so it may have been carried out all the same. " +
+	"Check whether it was before calling the tool again."
+
 // JSON-RPC 2.0 error codes.
 const (
 	rpcParseError     = -32700
@@ -75,7 +79,8 @@ func (a *api) mcpMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 // mcp handles POST /mcp/{token}, the MCP endpoint of the running run whose token is token: one JSON-RPC 2.0 message
 // per request, answered as one JSON body. It serves initialize, ping, tools/list and tools/call; a notification
 // answers 202 without a body. An unknown token or a run that is not running answers 404, and a body over 100 000
-// characters 413.
+// characters 413. A tool call that fails after its context ended answers 503 with CutText, or its error result with
+// cutNote.
 func (a *api) mcp(w http.ResponseWriter, r *http.Request) {
 	tools, ok, err := a.mcpTools.MCPTools(r.Context(), r.PathValue("token"))
 	if err != nil {
@@ -161,9 +166,19 @@ func (a *api) answerMCP(w http.ResponseWriter, r *http.Request, tools mcpToolSet
 			return
 		}
 		result, err := tools.Call(r.Context(), p.Name, p.Arguments)
+		// A tool cut off by the end of its context can fail after its post reached GitHub.
+		cut := r.Context().Err() != nil
+		if err != nil && cut {
+			a.logger.Error("a tool call was cut off", "tool", p.Name, "err", err)
+			WriteCut(w)
+			return
+		}
 		if err != nil {
 			a.internalError(w, r, err)
 			return
+		}
+		if result.IsError && cut {
+			result.Text += "\n\n" + cutNote
 		}
 		a.writeRPCResult(w, r, id, mcpCallResult{
 			Content: []mcpContent{{Type: "text", Text: result.Text}}, IsError: result.IsError,

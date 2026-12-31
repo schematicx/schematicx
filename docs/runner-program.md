@@ -36,10 +36,42 @@ The runner's agents talk only to the runner. At start it serves a relay on `127.
   repos. It is each clone's origin, so the agent's git and the runner's hand-overs reach the engine through it. The
   relay passes on the caller's own `Authorization`, the run's key, and adds none.
 
-A call the engine refuses or drops answers 502 at once, and an MCP call is cut at the turn's time limit (504) and when
-the turn ends, so no call hangs while the engine is away.
+A git request the engine refuses or drops answers 502 at once. An MCP call is held while the engine is away, as during
+its restart, and is never sent twice, so a tool that posts to GitHub never posts twice because of a restart:
+
+- The relay reads the call's body once. While a try fails before any of the call could have reached the engine (the
+  dial fails), it waits, from 50 ms growing to 1 s, and tries again.
+- Once the request's headers were written (the trace's `WroteHeaders`), a failure, such as the connection dropping,
+  the time limit passing before an answer, or something in front of the engine answering 502 or 503 (the engine may
+  have carried the call out and died before its answer, or the engine stopped while carrying it out), is not tried
+  again. The agent gets a JSON-RPC error for its call's id that
+  the engine restarted or stopped answering during the call, that it may have been carried out, and to check before
+  calling the tool again.
+- An answer 503 with `Schematicx-Not-Taken` (`factory.NotTakenHeader`) is the engine saying that it is stopping and did
+  not take the call, so the relay holds the call and sends it again as for a failed dial, until the engine is back.
+- A held call is cut at the turn's time limit (504) and when the turn ends (502), so no call hangs while the engine is
+  away.
+
+The relay does not use the transport's own retry of idempotent requests for this; POST is not one of them.
 
 `schematicx start`'s own runner uses the relay for MCP too; its clones keep the gateway's address as origin.
+
+## While the engine is away
+
+A turn goes on when the engine cannot be reached. An extension of the job's lease that fails is logged and tried
+again; only the engine's refusal, or a stop in its answer, stops the turn.
+
+Each report the engine has not stored yet is held as a numbered JSON file in `held-reports/<job>/` of the runner's
+folder (`Local.HeldReports`), and sent again, in order, once the engine answers; the file goes once the engine stored
+the report, and the job's folder with the turn. At most 10 000 reports of a turn are held (`Local.MaxHeldReports`);
+past that the runner stops the turn and logs it, holds none of the output that still comes, and still sends every
+report it holds. A report the engine failed to
+take is sent again every 2 s (`Local.ReportRetry`), beside the client's own retries.
+
+Since no engine may be there to stop it, the runner stops each turn itself at the turn's time limit, counted from
+when it took the job, and sends its end with `TimedOut` set once the engine answers.
+
+The held reports are for memory and size only: a runner that starts again clears them and does not resume its turns.
 
 ## What the agents do not get
 

@@ -944,3 +944,164 @@ func TestSetRunSession_KeepsTheFirstSessionOfTheRun(t *testing.T) {
 		t.Errorf("session = %q, want session-1", got)
 	}
 }
+
+func TestRunResume_ReturnsWhatTheRunsTurnsStored(t *testing.T) {
+	// Given a running run whose deadline, reminder, fallback, MCP token hash, grant branch and tokens were stored
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	deadline := admitted.Add(time.Hour + 1500*time.Millisecond)
+	if err := s.SetRunDeadline(t.Context(), runID, deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunReminded(t.Context(), runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunFallback(t.Context(), runID, "start afresh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunMCPTokenHash(t.Context(), runID, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunGrantBranch(t.Context(), runID, "schematicx/G-1-label"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunTokens(t.Context(), runID, factory.Usage{InputTokens: 3, OutputTokens: 4}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it holds each, the deadline to the millisecond
+	want := factory.RunResume{
+		Deadline: deadline, Reminded: true, Fallback: "start afresh", Branch: "schematicx/G-1-label", MCPTokenHash: "abc",
+		Usage: factory.Usage{InputTokens: 3, OutputTokens: 4},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("resume (-want +got):\n%s", diff)
+	}
+}
+
+func TestRunResume_HasNoDeadlineOnceItIsCleared(t *testing.T) {
+	// Given a running run whose deadline was stored and then cleared, as while it waits for its clone
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	if err := s.SetRunDeadline(t.Context(), runID, admitted.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunDeadline(t.Context(), runID, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it has no deadline
+	if !got.Deadline.IsZero() {
+		t.Errorf("deadline = %v, want none", got.Deadline)
+	}
+}
+
+func TestRunResume_ReturnsTheStoredFinishBoxWithItsArrival(t *testing.T) {
+	// Given a running run whose finish box was stored with a finish, its arrival past a skipped station, a refusal, a
+	// failure and a sign-in hold
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	skipped := newEntry(t, factory.KindEvent)
+	box := factory.FinishBox{
+		Finish: &factory.Finish{
+			Summary: "Labelled it.\nNext: **Review**", Short: "labelled", Outcome: "pass", Next: "review",
+			ReviewedHead: "abc123", HoldFor: "pr_merged",
+		},
+		Arrival: &factory.Arrival{
+			Station: "review", Wait: factory.WaitStation{WaitFor: "ci", Next: "merge"}, Skipped: []factory.Entry{skipped},
+		},
+		Failure: "no valid outcome", Refusals: 2, SignIn: "linear", SignInResume: "Signed in; go on.",
+	}
+	if err := s.SetRunFinishBox(t.Context(), runID, box); err != nil {
+		t.Fatalf("SetRunFinishBox: %v", err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then its box is the stored one, and the run is not parked
+	if diff := cmp.Diff(box, got.Box); diff != "" {
+		t.Errorf("box (-want +got):\n%s", diff)
+	}
+	if got.Parked {
+		t.Error("parked = true, want false")
+	}
+}
+
+func TestSetRunFinishBox_RefusesARunThatIsNotRunning(t *testing.T) {
+	// Given G-1's run parked with a question
+	s := openRunStore(t)
+	runID := waitingRun(t, s)
+
+	// When a finish box is stored on it
+	err := s.SetRunFinishBox(t.Context(), runID, factory.FinishBox{Refusals: 1})
+
+	// Then it is refused as not found, and the run is read as parked with an empty box
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("SetRunFinishBox = %v, want ErrNotFound", err)
+	}
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Parked || got.Box.Refusals != 0 {
+		t.Errorf("resume = %+v, want parked with no refusals", got)
+	}
+}
+
+func TestRuns_GiveARunningRunNoFinishBeforeItEnds(t *testing.T) {
+	// Given a running run whose agent's finish was stored in its finish box
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	finish := factory.Finish{Summary: "Labelled it.\nNext: **End**", Short: "labelled", Next: factory.End}
+	if err := s.SetRunFinishBox(t.Context(), runID, factory.FinishBox{Finish: &finish}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the work item's runs are read
+	runs, err := s.Runs(t.Context(), "G", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the running run has no finish, as it has not ended done
+	if len(runs) != 1 || runs[0].Finish != (factory.Finish{}) {
+		t.Errorf("runs = %+v, want one without a finish", runs)
+	}
+}
+
+func TestRunResume_KeepsAFinishThatNamesNoNextStation(t *testing.T) {
+	// Given a running spawned agent's run whose box holds its finish, which names no next station
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	finish := factory.Finish{Summary: "Reads well.", Short: "approved", Outcome: "approved"}
+	if err := s.SetRunFinishBox(t.Context(), runID, factory.FinishBox{Finish: &finish}); err != nil {
+		t.Fatalf("SetRunFinishBox: %v", err)
+	}
+
+	// When what the run keeps to resume is read
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then its box holds that finish
+	if diff := cmp.Diff(&finish, got.Box.Finish); diff != "" {
+		t.Errorf("finish (-want +got):\n%s", diff)
+	}
+}

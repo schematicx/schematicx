@@ -482,3 +482,34 @@ func TestCollectSpawns_NamesTheSubissueEachSpawnBuilt(t *testing.T) {
 		t.Errorf("subissues (-want +got):\n%s", diff)
 	}
 }
+
+func TestCollectSpawns_ResumesTheSpawnerUnremindedWithoutAFallback(t *testing.T) {
+	// Given a spawner that was reminded and keeps a fallback prompt, parked on its two spawns, both of which ended
+	s := openRunStore(t)
+	spawner, first, second := spawnerWithTwoSpawns(t, s)
+	if err := s.SetRunReminded(t.Context(), spawner); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunFallback(t.Context(), spawner, "Start afresh."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ParkRunOnSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	endSpawn(t, s, first, factory.RunDone, "", factory.Finish{Summary: "Reads well.", Short: "approved"})
+	endSpawn(t, s, second, factory.RunDone, "", factory.Finish{Summary: "Reads well.", Short: "approved"})
+
+	// When collecting the spawner's spawns
+	if _, err := s.CollectSpawns(t.Context(), spawner); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+
+	// Then the resumed spawner was not reminded and has no fallback
+	got, err := s.RunResume(t.Context(), spawner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Reminded || got.Fallback != "" {
+		t.Errorf("reminded %v, fallback %q; want false and none", got.Reminded, got.Fallback)
+	}
+}

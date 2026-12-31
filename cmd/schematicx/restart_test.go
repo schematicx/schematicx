@@ -1,0 +1,249 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
+	"github.com/schematicx/schematicx/internal/gateway"
+)
+
+// childEngineEnv holds the childEngine a test binary started with it serves as `schematicx engine start` does.
+const childEngineEnv = "SCHEMATICX_TEST_CHILD_ENGINE"
+
+// childEngine is the home, fake GitHub and address of an engine alone run in a process of its own.
+type childEngine struct {
+	Home      string `json:"home"`
+	GitHubURL string `json:"gitHubURL"`
+	Listen    string `json:"listen"`
+}
+
+// runChildEngine serves the childEngine in childEngineEnv until the process gets SIGTERM, as `schematicx engine start`
+// does, or is killed, printing its address once it has recovered, and exits; without the variable it returns.
+func runChildEngine() {
+	value := os.Getenv(childEngineEnv)
+	if value == "" {
+		return
+	}
+	var c childEngine
+	if err := json.Unmarshal([]byte(value), &c); err != nil {
+		fmt.Fprintln(os.Stderr, "child engine:", err)
+		os.Exit(1)
+	}
+	opts := startOptions{
+		gitHubGitURL: cloneOrigin, home: c.Home, pollInterval: 10 * time.Millisecond, engineOnly: true,
+		github: gateway.Tokens{GitHubURL: c.GitHubURL, Main: staticToken("t")},
+	}
+	listen := func(string) (net.Listener, error) {
+		var lc net.ListenConfig
+		return lc.Listen(context.Background(), "tcp", c.Listen)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	code := serveHome(ctx, opts, listen, os.Stdout, os.Stderr, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	stop()
+	os.Exit(code)
+}
+
+// startChildEngine runs c in a process of its own and returns its base URL once it has recovered, and a stop of the
+// process with SIGTERM, as an update stops it, that waits for its end.
+func startChildEngine(t *testing.T, c childEngine) (string, func()) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), self)
+	cmd.Env = append(os.Environ(), childEngineEnv+"="+string(value))
+	stderr := &syncBuffer{}
+	cmd.Stderr = stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	addr := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		addr <- strings.TrimSpace(line)
+		_, _ = io.Copy(io.Discard, stdout)
+	}()
+	go func() {
+		defer close(waited)
+		_ = cmd.Wait()
+	}()
+	kill := func() {
+		_ = cmd.Process.Kill()
+		<-waited
+	}
+	t.Cleanup(kill)
+	terminate := func() {
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Errorf("send SIGTERM to the child engine: %v", err)
+		}
+		select {
+		case <-waited:
+		case <-time.After(30 * time.Second):
+			kill()
+			t.Errorf("the child engine did not stop within 30s of SIGTERM; stderr %q", stderr.String())
+		}
+	}
+	select {
+	case base := <-addr:
+		if base == "" {
+			kill()
+			t.Fatalf("the child engine printed no address; stderr %q", stderr.String())
+		}
+		return strings.TrimSuffix(base, "/"), terminate
+	case <-time.After(30 * time.Second):
+		kill()
+		t.Fatalf("the child engine did not recover within 30s; stderr %q", stderr.String())
+		return "", nil
+	}
+}
+
+// waitDetail reads M-1 from the engine at base until done holds for it, failing the test after 30 seconds.
+func waitDetail(t *testing.T, base string, cookie *http.Cookie, what string, done func(detailWire) bool) detailWire {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		d := getDetail(t, base, cookie)
+		if done(d) {
+			return d
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("M-1 did not get %s; it reads %+v", what, d)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestEngineRestart_TheRunnersAgentGoesOnAndItsRunEndsDoneWithEachOutputOnceAndOnePost(t *testing.T) {
+	// Given the engine alone in a process of its own and a separate runner, on a home whose minimal factory builds
+	// issue 7 as M-1 and opens its PR, and a claude that says one thing, says a second thing and opens the PR once the
+	// engine's process has stopped, says a third once it has started again, then calls finish
+	records := t.TempDir()
+	began := filepath.Join(records, "began")
+	stopped, restarted := filepath.Join(records, "stopped"), filepath.Join(records, "restarted")
+	clone := gitClone(t)
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
+	var stations string
+	rewriteConfig(t, home, func(c *config.Config) {
+		stations = filepath.Join(c.Definition, "factories", "minimal", "stations")
+	})
+	if err := os.Remove(filepath.Join(stations, "answer.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, stations, "build.md", "---\nstarts_on: { label: ready }\ntools: [Bash, open_pr]\nnext: end\n---\n"+
+		"Build the widget and open its pull request.\n")
+	fakeGitHub := &mergingGitHub{origin: cloneOrigin(config.Repo{Path: clone})}
+	gitHubServer := httptest.NewServer(fakeGitHub)
+	t.Cleanup(gitHubServer.Close)
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+`say() {
+  printf '{"type":"assistant","message":{"id":"msg_%s","type":"message","role":"assistant",'`+
+		`'"content":[{"type":"text","text":"%s"}]}}\n' "$1" "$2"
+}
+head -n 1 '`+stream+`'
+say 1 "Before the restart."
+echo widget > widget.txt && git add widget.txt &&
+  git -c user.name=test -c user.email=test commit --quiet -m "Add a widget" || exit 7
+touch '`+began+`'
+while [ ! -e '`+stopped+`' ]; do sleep 0.01; done
+say 2 "While the engine is away."
+tool open_pr '{}'
+while [ ! -e '`+restarted+`' ]; do sleep 0.01; done
+say 3 "After the restart."
+finish_ok; tail -n 1 '`+stream+"'")
+	t.Setenv(runnerKeyEnv, "the-runners-key")
+	engine := childEngine{Home: home, GitHubURL: gitHubServer.URL, Listen: "127.0.0.1:0"}
+	base, stopEngine := startChildEngine(t, engine)
+	runnerDir := t.TempDir()
+	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), runnerDir)
+	runnerOpts, ok := parseRunnerStart([]string{"--dir", runnerDir, "--engine", base, "--name", "laptop"}, io.Discard)
+	if !ok {
+		t.Fatal("runner start's flags did not parse")
+	}
+	runnerCtx, stopRunner := context.WithCancel(t.Context())
+	runnerDone := make(chan struct{})
+	go func() {
+		defer close(runnerDone)
+		serveRunner(runnerCtx, nil, runnerOpts, io.Discard, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	t.Cleanup(func() {
+		stopRunner()
+		<-runnerDone
+	})
+	waitForFile(t, began)
+
+	// When the engine's process stops with SIGTERM while the agent works on and calls open_pr, the engine starts again
+	// on the same address and database, and the agent goes on until it finishes
+	stopEngine()
+	if err := os.WriteFile(stopped, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine.Listen = strings.TrimPrefix(base, "http://")
+	base, _ = startChildEngine(t, engine)
+	cookie := signInCookie(t, base, token)
+	if d := getDetail(t, base, cookie); d.Status != "running" {
+		t.Fatalf("M-1 after the restart = %+v, want running", d)
+	}
+	if err := os.WriteFile(restarted, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	detail := waitDetail(t, base, cookie, "an end", func(d detailWire) bool { return d.Status != "running" })
+
+	// Then M-1 ends done, its entries hold each thing the agent said once and in order and the finish handed in after
+	// the restart, and its PR was opened once
+	if detail.Status != "done" {
+		t.Errorf("M-1 = %+v, want done", detail)
+	}
+	var said []string
+	ends := 0
+	for _, e := range detail.Run.Entries {
+		switch e.Kind {
+		case "message":
+			said = append(said, e.Text)
+		case "done":
+			ends++
+		}
+	}
+	want := []string{"Before the restart.", "While the engine is away.", "After the restart."}
+	if diff := cmp.Diff(want, said); diff != "" {
+		t.Errorf("what the agent said in M-1's entries (-want +got):\n%s\nentries: %+v", diff, detail.Run.Entries)
+	}
+	if ends != 1 {
+		t.Errorf("done entries = %d, want 1; entries: %+v", ends, detail.Run.Entries)
+	}
+	if got := fakeGitHub.openedPulls(); got != 1 {
+		t.Errorf("pull requests opened = %d, want 1", got)
+	}
+}

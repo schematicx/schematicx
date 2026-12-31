@@ -197,3 +197,64 @@ func TestResumeRun_RefusesAWaitingRunWithoutAReply(t *testing.T) {
 		t.Errorf("run = %s, want waiting", d.Run.Status)
 	}
 }
+
+func TestResumeRun_StartsTheResumedRunWithAnEmptyFinishBox(t *testing.T) {
+	// Given G-1's run whose box holds two outcome refusals, parked with a question and replied to
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	if err := s.SetRunFinishBox(t.Context(), runID, factory.FinishBox{Refusals: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ParkRun(t.Context(), runID, questionEntry(t, "Which colour?"), "Which colour?"); err != nil {
+		t.Fatalf("park run: %v", err)
+	}
+	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+
+	// When resuming it
+	if _, err := s.ResumeRun(t.Context(), runID); err != nil {
+		t.Fatalf("ResumeRun: %v", err)
+	}
+
+	// Then the running run's box is empty, as the resumed turn's agent has refused nothing yet
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Parked || got.Box.Refusals != 0 {
+		t.Errorf("resume = %+v, want running with an empty box", got)
+	}
+}
+
+func TestResumeRun_StartsTheResumedRunUnremindedWithoutAFallback(t *testing.T) {
+	// Given G-1's run whose agent was reminded and which keeps a fallback prompt, parked with a question and replied to
+	s := openRunStore(t)
+	runID := runningRun(t, s)
+	if err := s.SetRunReminded(t.Context(), runID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRunFallback(t.Context(), runID, "Start afresh."); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ParkRun(t.Context(), runID, questionEntry(t, "Which colour?"), "Which colour?"); err != nil {
+		t.Fatalf("park run: %v", err)
+	}
+	if _, _, err := s.ReplyToRun(t.Context(), "g", 1, "implement", 1, replyEntry(t, "Blue."), "Blue.", nil); err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+
+	// When resuming it
+	if _, err := s.ResumeRun(t.Context(), runID); err != nil {
+		t.Fatalf("ResumeRun: %v", err)
+	}
+
+	// Then the resumed run was not reminded and has no fallback, as its resumed turn's agent was not reminded yet
+	got, err := s.RunResume(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Reminded || got.Fallback != "" {
+		t.Errorf("reminded %v, fallback %q; want false and none", got.Reminded, got.Fallback)
+	}
+}

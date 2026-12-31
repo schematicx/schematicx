@@ -101,11 +101,11 @@ type failingEndAll struct {
 	calls *atomic.Int64
 }
 
-func (f failingEndAll) EndAllRuns(ctx context.Context) error {
+func (f failingEndAll) EndAllRuns(ctx context.Context, keep []int64) error {
 	if f.calls.Add(1) <= f.fails {
 		return errors.New("the gateway answered: the gateway is closing")
 	}
-	return f.Remote.EndAllRuns(ctx)
+	return f.Remote.EndAllRuns(ctx, keep)
 }
 
 func TestRecover_EndsEveryGrantAgainOnTheNextPassWhenItFailedAndThenNoMore(t *testing.T) {

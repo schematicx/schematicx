@@ -9,6 +9,14 @@ import (
 // a job that has ended or whose deadline passed.
 var ErrJobRefused = errors.New("job refused")
 
+// ErrJobDetached answers a report on or an extension of a job its engine left to its runner as it shuts down: the
+// runner sends it again to the engine that starts next.
+var ErrJobDetached = errors.New("the engine is shutting down and left the job to its runner")
+
+// NotTakenHeader is set on an engine's 503 for a call it did not carry out because it is stopping, so that the call
+// is safe to send again once the engine is back.
+const NotTakenHeader = "Schematicx-Not-Taken"
+
 // JobKind is what a job carries out.
 type JobKind string
 
@@ -50,3 +58,13 @@ type JobReceipt struct {
 
 // Refused tells that the report came before the one the job waits for.
 func (r JobReceipt) Refused() bool { return r.Expected != 0 }
+
+// ResumableJob is a turn job a runner took and that has not ended, of a run that is running: what a restarted engine
+// waits on to go on with the run. LastReport is the number of its last stored report.
+type ResumableJob struct {
+	ID         int64
+	RunID      int64
+	Holder     string
+	LastReport int64
+	Request    []byte
+}

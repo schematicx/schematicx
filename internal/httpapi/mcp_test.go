@@ -1,11 +1,14 @@
 package httpapi_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/httpapi"
 )
 
 const mcpToken = "a-long-random-token-of-the-run-0123456789abcdef"
@@ -575,5 +579,78 @@ func TestFactoryMCP_RefusesPauseToAConnectionNotGivenIt(t *testing.T) {
 	}
 	if _, paused := c.f.engine.Paused(); paused {
 		t.Error("the engine is paused, want not paused")
+	}
+}
+
+// cutTools are the engine's tools, each request for which waits until its context ended before it gets them.
+type cutTools struct {
+	tools   httpapi.MCPTools
+	entered chan struct{}
+}
+
+func (c cutTools) MCPTools(ctx context.Context, token string) (engine.ToolSet, bool, error) {
+	tools, ok, err := c.tools.MCPTools(ctx, token)
+	close(c.entered)
+	<-ctx.Done()
+	return tools, ok, err
+}
+
+// callCutTool calls the tool with params as the run of newMCPServer behind a gate that closes, with no time left for
+// the calls under way, once the call is.
+func callCutTool(t *testing.T, params string) *httptest.ResponseRecorder {
+	t.Helper()
+	f := newMCPServer(t)
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "comment_pr"}}
+	f.engine.Pulls = &github.Client{}
+	tools := cutTools{tools: f.engine, entered: make(chan struct{})}
+	gate := &httpapi.Gate{}
+	h := gate.Wrap(httpapi.New(slog.New(slog.DiscardHandler), f.store, f.events, f.listen, 90, f.clock.now,
+		testWorkItems, f.engine, f.engine, tools))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+f.listen+"/mcp/"+mcpToken,
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`))
+	rec := httptest.NewRecorder()
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		h.ServeHTTP(rec, req)
+	}()
+	<-tools.entered
+	noTime, cancel := context.WithCancel(t.Context())
+	cancel()
+	gate.Close(noTime)
+	<-served
+	return rec
+}
+
+func TestMCP_AnswersAToolCallThatFailsAfterItsContextEndedThatItMayHaveBeenCarriedOut(t *testing.T) {
+	t.Parallel()
+
+	// Given a stopping engine that ends the context of a call of comment_pr under way
+
+	// When the tool fails on its ended context
+	rec := callCutTool(t, `{"name":"comment_pr","arguments":{"text":"Done."}}`)
+
+	// Then it answers 503 that the call may have been carried out, without the header that has a relay send it again
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), httpapi.CutText) {
+		t.Errorf("call = %d %s, want 503 with %q", rec.Code, rec.Body, httpapi.CutText)
+	}
+	if got := rec.Header().Get(factory.NotTakenHeader); got != "" {
+		t.Errorf("%s = %q, want none", factory.NotTakenHeader, got)
+	}
+}
+
+func TestMCP_KeepsAToolsOwnErrorResultAfterItsContextEndedAndSaysItMayHaveBeenCarriedOut(t *testing.T) {
+	t.Parallel()
+
+	// Given a stopping engine that ends the context of a call of comment_pr under way
+
+	// When the tool answers an error result of its own, for an empty text
+	rec := callCutTool(t, `{"name":"comment_pr","arguments":{"text":""}}`)
+
+	// Then the agent gets the tool's text, and after it that the call may have been carried out
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "the text is empty") ||
+		!strings.Contains(body, "may have been carried out") {
+		t.Errorf("call = %d %s, want 200 with the tool's text and that it may have been carried out", rec.Code, body)
 	}
 }

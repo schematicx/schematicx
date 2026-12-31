@@ -95,7 +95,7 @@ type Event struct {
 
 // TurnEnd is how a turn ended: StartFailure when the program never started, else what its output reported and how it
 // exited. ExitReason says how the program failed when ExitFailed; ResumeRefused tells that it refused to go on in
-// the session, for RefusalReason.
+// the session, for RefusalReason. TimedOut tells that the runner ended the program at the turn's time limit.
 type TurnEnd struct {
 	StartFailure  string
 	Usage         factory.Usage
@@ -107,6 +107,7 @@ type TurnEnd struct {
 	ExitReason    string
 	ResumeRefused bool
 	RefusalReason string
+	TimedOut      bool
 }
 
 // Turn is a started turn. Read Events until it closes, then End.
