@@ -18,7 +18,7 @@ import (
 // Recreates the handoff cases of AgentRunsTest of the old engine at 723c29a5.
 
 // promptedClaude puts a claude on PATH whose nth start runs the nth script, then prints the recorded successful
-// stream. It returns a reader of the -p prompt of each start.
+// stream. It returns a reader of the prompt of each start.
 func promptedClaude(t *testing.T, eng *engine.Engine, scripts ...string) func() []string {
 	t.Helper()
 	out := t.TempDir()
@@ -27,8 +27,6 @@ func promptedClaude(t *testing.T, eng *engine.Engine, scripts ...string) func() 
 		cases.WriteString(strconv.Itoa(i+1) + ")\n" + s + "\n;;\n")
 	}
 	fakeClaudeScript(t, eng, `n=$(( $(ls '`+out+`' | wc -l) + 1 ))
-prompt=; prev=
-for a in "$@"; do [ "$prev" = -p ] && prompt=$a; prev=$a; done
 printf '%s' "$prompt" > '`+out+`/'$n
 case $n in
 `+cases.String()+`esac
@@ -177,7 +175,7 @@ func TestRunOnce_GivesTheFirstStationsAgentNoHandoff(t *testing.T) {
 	}
 
 	// Then its prompt has no handoff block and its run no handoff entry
-	if prompt := flagValue(t, called().args, "-p"); strings.Contains(prompt, "<handoff>") {
+	if prompt := called().prompt; strings.Contains(prompt, "<handoff>") {
 		t.Errorf("prompt = %q, want no handoff block", prompt)
 	}
 	if got := entriesOfKind(t, detail(t, f.store), factory.KindHandoff); len(got) != 0 {

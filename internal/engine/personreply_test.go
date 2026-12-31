@@ -80,11 +80,11 @@ func ghCommentWithID(id, login, body string) string {
 	return string(raw)
 }
 
-// claudeStarts are the --resume and -p of each start of a recordingClaude, in order.
+// claudeStarts are the --resume and prompt of each start of a recordingClaude, in order.
 type claudeStarts func() (resumes, prompts []string)
 
 // recordingClaude puts a claude first on PATH that prints the init line of testdata/success.jsonl, records its
-// --resume and -p, calls finish_ok and prints that stream's result line.
+// --resume and prompt, calls finish_ok and prints that stream's result line.
 func recordingClaude(t *testing.T, eng *engine.Engine) claudeStarts {
 	t.Helper()
 	dir := t.TempDir()

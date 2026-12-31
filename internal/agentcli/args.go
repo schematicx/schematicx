@@ -10,11 +10,11 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// ClaudeArgs is the argv of `claude -p` with prompt, streaming JSON, allowed only tools, with the MCP config file at
-// mcpConfig as its only MCP servers, on model unless that is "". It resumes session when that is not "".
-func ClaudeArgs(prompt string, tools []string, mcpConfig, model, session string) []string {
+// ClaudeArgs is the argv of `claude -p`, reading its prompt from stdin, streaming JSON, allowed only tools, with the MCP
+// config file at mcpConfig as its only MCP servers, on model unless that is "". It resumes session when that is not "".
+func ClaudeArgs(tools []string, mcpConfig, model, session string) []string {
 	args := []string{
-		"-p", prompt, "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
+		"-p", "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
 		"--mcp-config", mcpConfig, "--strict-mcp-config",
 	}
 	if model != "" {

@@ -34,9 +34,12 @@ func TestSummarize_RunsClaudeWithoutToolsInTheMainLineWorktree(t *testing.T) {
 	if summary != "The button gets a label.\n" {
 		t.Errorf("summary = %q", summary)
 	}
-	wantArgs := "-p\nDescribe the change.\n--output-format\ntext\n--tools\n\n--strict-mcp-config\n"
+	wantArgs := "-p\n--output-format\ntext\n--tools\n\n--strict-mcp-config\n"
 	if diff := cmp.Diff(wantArgs, readRecord(t, records, "args")); diff != "" {
 		t.Errorf("args (-want +got):\n%s", diff)
+	}
+	if got := readRecord(t, records, "stdin"); got != "Describe the change." {
+		t.Errorf("stdin = %q, want the prompt", got)
 	}
 	wantDir, err := filepath.EvalSymlinks(agents.Folders.Path("G-1", 0))
 	if err != nil {
