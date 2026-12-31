@@ -2592,7 +2592,7 @@ func (r *Engine) findStation(factoryKey, station string) (factory.Factory, facto
 }
 
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
-// else a new name from w's title; a w with no repo yet has none.
+// else a new name from w's title, or from its key for a Jira ticket; a w with no repo yet has none.
 func (r *Engine) branchOf(ctx context.Context, runID int64, w factory.WorkItem, branchMade bool) (string, error) {
 	if w.Repo == "" {
 		return "", nil
@@ -2605,6 +2605,9 @@ func (r *Engine) branchOf(ctx context.Context, runID int64, w factory.WorkItem, 
 		if found != "" {
 			return found, nil
 		}
+	}
+	if key := w.Ticket.JiraKey(); key != "" {
+		return factory.BranchFor(w.Ref(), key), nil
 	}
 	return factory.BranchFor(w.Ref(), w.Title), nil
 }

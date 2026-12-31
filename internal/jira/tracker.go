@@ -16,7 +16,7 @@ import (
 )
 
 // TrackerName is the Tracker of a Jira ticket.
-const TrackerName = "jira"
+const TrackerName = factory.JiraTracker
 
 // API is the calls on Jira that Tracker makes, as *Client answers them.
 type API interface {
