@@ -40,6 +40,25 @@ work item in start order. The prompt holds the same as a `<handoff>` block betwe
 agents are every visit other than the run's own, so a retry is handed exactly what the failed run was. The first
 station's first agent gets neither.
 
+### Work items without a repo
+
+A work item may have no repo yet, such as one a person starts by hand when the factory serves several repos. A work item
+started by a GitHub issue has the issue's repo from the start, and one a schedule started has the repo of its tick.
+
+- **The single-repo rule:** when the factory serves only one repo, a work item without one gets it before its run
+  starts, so it runs in a worktree on its branch as any other.
+- **Read-only runs:** otherwise its run gets a temporary folder holding a checkout of each served repo at its origin's
+  default branch, as `<owner>/<repo>`, and no branch is made. The folder is removed when the run ends.
+- **set_repo:** an agent at a station that lists `set_repo` records the repo, one of the served ones (see
+  [Repo issue tools](definition.md#repo-issue-tools)). Its later stations work on a branch of that repo.
+- **The refusal:** a station that writes in a working copy or works on a pull request needs a repo (see
+  [What follows from the tools](definition.md#what-follows-from-the-tools)). A `finish` whose move would take a work item
+  without one there, after any skips, is refused, and the work item stays at its station:
+  `cannot move on to Build yet: it works in a repo and the work item has none; call set_repo first with the served repo
+  it belongs to`. The repo is read from the store at the finish, so a `set_repo` earlier in the same run lets it
+  through. `check` refuses a definition where a work item started by hand can reach such a station before any station
+  that lists `set_repo`.
+
 ## Temporary files
 
 Each agent turn gets a temporary folder of its own, `<home>/tmp/<run id>`, readable by the engine's user only, as
