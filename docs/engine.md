@@ -150,12 +150,13 @@ A tracker does these operations:
 - **Read**: read one ticket as the tracker has it now.
 - **StartedBy**: name, per start signal of a ticket, whoever last gave it.
 - **SetState**: set a ticket's state on each move of its work item, showing the move the tracker's own way: GitHub
-  moves the station label, takes the trigger label off, and closes or reopens the issue.
+  moves the station label, takes the trigger label off, and closes or reopens the issue; Jira moves the ticket to In
+  progress and Done, never back ([Jira](#jira)).
 - **Newest**: name the newest ticket before a sub-task is created, so that one whose creation's answer was lost is
   looked for only among those created since.
 - **CreateSubTask** and **SubTasks**: create a sub-task of a ticket, marked blocked by other sub-tasks, and list a
   ticket's sub-tasks in the tracker's order.
-- **Comment**: post a comment on a ticket.
+- **Comment**: post a comment on a ticket, such as the link to a Jira ticket's PR.
 - **AddLabel**: put a label on a ticket, such as a merged sub-task's done label.
 - **List**: list a repo's tickets by state (not done, done or any) and label, newest first, as the agent tool
   `list_issues` does.
@@ -172,9 +173,10 @@ Two limits stay for now, until the first tracker that has them (#679): the engin
 number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
 skipped or merged sub-task still counts as pending at `finish`.
 
-The engine keeps no record of the comments it posted. Each skip of a sub-issue posts its reason and then closes the
-sub-issue, so a skip after a person reopened it posts its reason again, even the same one, and a skip tried again after
-the closing failed posts it again too: a double comment is better than a lost one.
+Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
+skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its
+reason again, even the same one, and a skip tried again after the closing failed posts it again too: a double comment
+is better than a lost one.
 
 A listing such as Started or List may miss a very recent change, so a ticket left out of one is looked for again in the next.
 
@@ -229,8 +231,23 @@ ticket can start one round later, about two minutes after it was labelled. When 
 until its `Retry-After` has passed; a wait of more than a few seconds shows in the client. A project whose search Jira
 rejects shows there too, while the other projects are still polled.
 
-The Jira tracker only reads: writing to Jira (states, comments, labels, sub-tasks) answers `ErrUnsupported`, so a Jira
-ticket's status and labels stay as people set them. Jira's webhooks and Jira Data Center are not supported.
+The engine writes two things to a Jira ticket, through the gateway ([gateway.md](gateway.md#jira)):
+
+- **Its status.** When its work item is admitted, the ticket moves to a status of category In progress, and when the
+  work item's PR is merged (`closeOutOnEnd`), to one of category Done. Each move takes the first transition the
+  ticket's workflow offers to that category that asks for no field. A ticket already in that category or further
+  along is not moved back. When the workflow offers no fitting move, or only one that asks for a field, that is logged
+  once as a warning and the ticket stays where it is.
+- **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format.
+
+A write Jira does not take, such as one failing on a network error, is kept in the store and tried again each poll
+round, in order per ticket, and the work goes on without it. A comment whose answer was lost is looked for on the
+ticket, among the comments of the gateway's account, before it is sent again, so it is posted once.
+
+Labels stay as people set them, and no sub-task is created: those writes answer `ErrUnsupported`. A Jira ticket may be
+private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket:
+ABC-12`); nothing the engine writes on GitHub holds the ticket's title or text. Jira's webhooks and Jira Data Center
+are not supported.
 
 ## Identities
 
