@@ -46,6 +46,30 @@ without `gateway.yaml` exits 1 naming the file.
 A copy's place on GitHub is `https://github.com/<owner>/<repo>.git`, from the repo's name; `SCHEMATICX_GITHUB_GIT_ROOT`,
 when set, stands in for `https://github.com`.
 
+### Jira
+
+```yaml
+# <dir>/gateway.yaml
+jira:
+  site: https://example.atlassian.net
+  token_env: JIRA_AUTHORIZATION
+```
+
+A `jira` block lets the gateway read a Jira Cloud site for the engine ([engine.md](engine.md#jira)); without it the
+gateway answers every read of Jira with an error saying it holds no Jira access.
+
+- `site` (required) is the site's `https` address, as in the engine's `config.yaml`.
+- `token_env` names the variable holding the access; `JIRA_AUTHORIZATION` when left out. It may not start with
+  `SCHEMATICX_` nor be the GitHub token's `token_env`.
+
+The variable holds the base64 of `<name>@<domain>:<api-token>`, the account's e-mail address and an Atlassian API
+token joined by a colon. The gateway sends it unchanged as `Authorization: Basic <value>`, and reads it once at start:
+an unset or empty variable stops the gateway, naming it. The access never appears in a log or an error.
+
+```sh
+JIRA_AUTHORIZATION="$(printf '%s' '<name>@<domain>:<api-token>' | base64 | tr -d '\n')" schematicx gateway start
+```
+
 ## The shared key
 
 The three programs share one key, in `SCHEMATICX_RUNNER_KEY`:
