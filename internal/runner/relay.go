@@ -291,6 +291,11 @@ func (r *Relay) forward(w http.ResponseWriter, req *http.Request, target *url.UR
 		r.logger().Warn("forward a call to the engine", "err", err)
 		http.Error(w, "the engine did not answer: "+http.StatusText(status), status)
 	}
+	// The HTTP/1 server closes the request's body once the answer begins, while the proxy may still be copying it to
+	// the engine, which drops the connection the answer comes on.
+	if err := http.NewResponseController(w).EnableFullDuplex(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		r.logger().Warn("let a git request's body be read during its answer", "err", err)
+	}
 	proxy.ServeHTTP(w, req)
 }
 
