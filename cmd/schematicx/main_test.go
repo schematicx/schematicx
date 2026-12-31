@@ -489,11 +489,69 @@ func TestCheck_WithAHomeRefusesAPostsAsTheConfigDoesNotName(t *testing.T) {
 	// When checking it with the home
 	code, stdout, stderr := runCommand("check", "--home", home, dir)
 
-	// Then it prints the problem under posts_as naming the station and the identity, and exits 1
+	// Then it prints the problem under posts_as naming the station, the identity and both files it may go in, and exits 1
 	prefix := filepath.Join(dir, "factories/minimal/stations/review.md") + ": posts_as: "
 	if code != 1 || stdout != "" || !strings.HasPrefix(stderr, prefix) || !strings.Contains(stderr, "review") ||
-		!strings.Contains(stderr, "vega") {
-		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming review and vega", code, stdout, stderr)
+		!strings.Contains(stderr, "vega") || !strings.Contains(stderr, "config.yaml") ||
+		!strings.Contains(stderr, config.GatewayFile) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming review, vega and both files", code, stdout, stderr)
+	}
+}
+
+func TestCheck_WithAGatewaysFolderTakesAPostsAsItsGatewayYAMLNames(t *testing.T) {
+	// Given a home naming no identities, its gateway's folder naming altair, and a station posting as altair
+	home := writeCheckHome(t, "")
+	gatewayDir := gatewayFolder(t, "http://engine.internal:7243",
+		"identities:\n  altair: { token_env: ALTAIR_GITHUB_TOKEN }\n")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\nnext: end\nposts_as: altair\n---\nR.\n")
+
+	// When checking it with the home and the gateway's folder
+	code, stdout, stderr := runCommand("check", "--home", home, "--gateway", gatewayDir, dir)
+
+	// Then it prints ok and exits 0
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+}
+
+func TestCheck_WithAGatewaysFolderTakesAPostsAsAMergeKeyBringsIn(t *testing.T) {
+	// Given a gateway's folder whose identities get altair through a YAML merge key, and a station posting as altair
+	home := writeCheckHome(t, "")
+	gatewayDir := gatewayFolder(t, "http://engine.internal:7243", "identities:\n"+
+		"  vega: { token_env: VEGA_GITHUB_TOKEN }\n"+
+		"  <<: { altair: { token_env: ALTAIR_GITHUB_TOKEN } }\n")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md",
+		"---\nstarts_on: { label: ready }\nnext: end\nposts_as: altair\n---\nR.\n")
+
+	// When checking it with the home and the gateway's folder
+	code, stdout, stderr := runCommand("check", "--home", home, "--gateway", gatewayDir, dir)
+
+	// Then it prints ok and exits 0
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+}
+
+func TestCheck_RefusesAGatewayThatDoesNotServeARepoOfTheConfig(t *testing.T) {
+	// Given a home listing acme/widgets, a gateway's folder listing only acme/other, and a valid definition
+	home := writeCheckHome(t, "")
+	gatewayDir := t.TempDir()
+	writeFile(t, gatewayDir, config.GatewayFile, "engine: http://engine.internal:7243\nrepos: [acme/other]\n")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nR.\n")
+
+	// When checking it with the home and the gateway's folder
+	code, stdout, stderr := runCommand("check", "--home", home, "--gateway", gatewayDir, dir)
+
+	// Then it names the repo and exits 1
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "the gateway does not serve acme/widgets") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming acme/widgets", code, stdout, stderr)
 	}
 }
 
@@ -921,5 +979,22 @@ func TestStart_StartsWorkOnAPersonsLabelOnceAnIdentitysLoginReadLaterIsDistinct(
 	// Then #7 is admitted, which puts its station's label on it
 	if !slices.Contains(result.writes, "POST /repos/acme/widgets/issues/7/labels") {
 		t.Errorf("writes to GitHub = %q, want #7's labels written", result.writes)
+	}
+}
+
+func TestCheck_WithAGatewaysFolderAndAHomeWithoutConfigNamesTheMissingFile(t *testing.T) {
+	// Given a home without config.yaml, a gateway's folder, and a valid definition
+	home := t.TempDir()
+	gatewayDir := gatewayFolder(t, "http://engine.internal:7243", "")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nR.\n")
+
+	// When checking it with the home and the gateway's folder
+	code, stdout, stderr := runCommand("check", "--home", home, "--gateway", gatewayDir, dir)
+
+	// Then it exits 1 naming the home's config.yaml
+	if code != 1 || stdout != "" || !strings.Contains(stderr, filepath.Join(home, "config.yaml")) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming the missing config.yaml", code, stdout, stderr)
 	}
 }

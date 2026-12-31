@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 )
@@ -116,7 +117,7 @@ func TestHandler_AnswersAHeldTakeWithAJobAddedWhileItWaits(t *testing.T) {
 	if result.err != nil || result.status != http.StatusOK {
 		t.Fatalf("the take answered %d, %v; want 200", result.status, result.err)
 	}
-	if diff := cmp.Diff(want, result.job); diff != "" {
+	if diff := cmp.Diff(want, result.job, cmpopts.IgnoreFields(gatewayjobs.Job{}, "Board")); diff != "" {
 		t.Errorf("taken job (-want +got):\n%s", diff)
 	}
 }
@@ -132,7 +133,7 @@ func TestBoard_GivesTheCallerTheAnswerTheGatewayHandsIn(t *testing.T) {
 	}
 
 	// When the gateway hands in its answer
-	stored, err := taker.Answer(t.Context(), j.ID, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte(`{"n":5}`)})
+	stored, err := taker.Answer(t.Context(), j, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte(`{"n":5}`)})
 
 	// Then it is stored and the caller gets it as the response
 	got := <-answered
@@ -158,7 +159,7 @@ func TestTaker_HearsThatATakenJobIsNotWantedOnceItsCallerGivesUp(t *testing.T) {
 	}
 	asked := make(chan heard, 1)
 	go func() {
-		wanted, err := taker.Wanted(t.Context(), j.ID)
+		wanted, err := taker.Wanted(t.Context(), j)
 		asked <- heard{wanted, err}
 	}()
 	<-waits
@@ -217,7 +218,7 @@ func TestTaker_GetsTheJobAgainWhenItsTakesAnswerIsLost(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Take = %v, %v, want a job", ok, err)
 	}
-	_, err = taker.Answer(t.Context(), j.ID, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte(`{"n":9}`)})
+	_, err = taker.Answer(t.Context(), j, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte(`{"n":9}`)})
 
 	// Then it got the request's job, and the caller its answer
 	got := <-answered
@@ -235,13 +236,13 @@ func TestHandler_StoresTheFirstAnswerAndTakesASecondAsAlreadyStored(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := taker.Answer(t.Context(), j.ID, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte("first")})
+	first, err := taker.Answer(t.Context(), j, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte("first")})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// When the answer is sent again
-	again, err := taker.Answer(t.Context(), j.ID, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte("again")})
+	again, err := taker.Answer(t.Context(), j, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte("again")})
 
 	// Then the first is stored and is what the caller got, and the second is accepted as already stored
 	got := <-answered
@@ -271,10 +272,12 @@ func TestBoard_WithdrawsAJobNotTakenWhenItsCallerGivesUp(t *testing.T) {
 }
 
 func TestHandler_AnswersAStaleTake410(t *testing.T) {
-	// Given a session that has sent its take number 2
+	// Given a session that has sent its takes number 1 and 2
 	_, server := served(t, 10*time.Millisecond)
-	if status := post(t, server, key, "take", `{"session":"s","take":2}`); status != http.StatusNoContent {
-		t.Fatalf("take 2 answered %d, want 204", status)
+	for _, take := range []string{"1", "2"} {
+		if status := post(t, server, key, "take", `{"session":"s","take":`+take+`}`); status != http.StatusNoContent {
+			t.Fatalf("take %s answered %d, want 204", take, status)
+		}
 	}
 
 	// When a copy of its take number 1 comes late
@@ -305,7 +308,7 @@ func TestHandler_RefusesACallWithoutTheKeyBeforeItReachesTheBoard(t *testing.T) 
 
 			// Then both are answered 401, the second job is still there to take, and the first awaits its answer
 			_, ok, takeErr := taker.Take(t.Context())
-			stored, answerErr := taker.Answer(t.Context(), j.ID, gatewayjobs.Answer{
+			stored, answerErr := taker.Answer(t.Context(), j, gatewayjobs.Answer{
 				Status: http.StatusOK,
 				Body:   []byte("real"),
 			})
@@ -340,4 +343,152 @@ func post(t *testing.T, server *httptest.Server, key, path, body string) int {
 	var ignored json.RawMessage
 	_ = json.NewDecoder(resp.Body).Decode(&ignored)
 	return resp.StatusCode
+}
+
+// engineStartingAgain serves the board of the engine started last, as the engine's address does across its restarts.
+type engineStartingAgain struct {
+	t       *testing.T
+	server  *httptest.Server
+	current atomic.Pointer[gatewayjobs.Handler]
+}
+
+func newEngineStartingAgain(t *testing.T) *engineStartingAgain {
+	t.Helper()
+	e := &engineStartingAgain{t: t}
+	e.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.current.Load().ServeHTTP(w, r)
+	}))
+	t.Cleanup(e.server.Close)
+	return e
+}
+
+// start serves a new board from now on, whose handler counts the settings announced to it, and gives the board.
+func (e *engineStartingAgain) start(announced *atomic.Int32) *gatewayjobs.Board {
+	board := gatewayjobs.NewBoard()
+	h := gatewayjobs.NewHandler(board, key, slog.New(slog.DiscardHandler))
+	h.HoldFor = 20 * time.Millisecond
+	h.OnSettings = func(gatewayjobs.Settings) { announced.Add(1) }
+	e.current.Store(h)
+	e.t.Cleanup(board.Close)
+	return board
+}
+
+func TestTaker_TakesTheJobOfANewBoardWithTheSameIDAfterAnnouncingItsSettingsAgain(t *testing.T) {
+	// Given a Taker that announced its settings to an engine and took and answered its job 1, and the engine started
+	// again with a new board holding a job of its own
+	engine := newEngineStartingAgain(t)
+	var before, after atomic.Int32
+	first := engine.start(&before)
+	taker := takerOf(engine.server, engine.server.URL)
+	if err := taker.Announce(t.Context(), gatewayjobs.Settings{Repos: []string{"acme/widgets"}}); err != nil {
+		t.Fatal(err)
+	}
+	send(t.Context(), first, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/5", "")
+	old, _, err := taker.Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := taker.Answer(t.Context(), old, gatewayjobs.Answer{Status: http.StatusOK}); err != nil {
+		t.Fatal(err)
+	}
+	second := engine.start(&after)
+	send(t.Context(), second, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/6", "")
+
+	// When the Taker takes a job
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	j, ok, err := taker.Take(ctx)
+
+	// Then it gets the new board's job 1, once it has announced its settings to the new engine once
+	if err != nil || !ok || j.ID != 1 || j.Path != "/gateway/v1/repos/acme/widgets/pulls/6" || j.Board == old.Board {
+		t.Errorf("Take = %+v, %v, %v; want job 1 of pulls/6 on a board other than %q", j, ok, err, old.Board)
+	}
+	if after.Load() != 1 {
+		t.Errorf("settings announced to the new engine %d times, want 1", after.Load())
+	}
+}
+
+func TestTaker_NeverHandsAnAnswerMeantForTheOldBoardToTheNewBoardsJobOfTheSameID(t *testing.T) {
+	// Given a Taker that took job 1 of an engine's board, and its job 1 of the engine's new board once it started again
+	engine := newEngineStartingAgain(t)
+	var announced atomic.Int32
+	first := engine.start(&announced)
+	taker := takerOf(engine.server, engine.server.URL)
+	if err := taker.Announce(t.Context(), gatewayjobs.Settings{}); err != nil {
+		t.Fatal(err)
+	}
+	send(t.Context(), first, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/5", "")
+	old, _, err := taker.Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := engine.start(&announced)
+	answered := send(t.Context(), second, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/6", "")
+	current, _, err := taker.Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When the Taker hands in the old job's answer, then the new job's
+	_, oldErr := taker.Answer(t.Context(), old, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte("old")})
+	stored, err := taker.Answer(t.Context(), current, gatewayjobs.Answer{Status: http.StatusOK, Body: []byte("new")})
+
+	// Then the old answer is refused as of a job the board does not know, and the new job's caller gets its own
+	got := <-answered
+	if !errors.Is(oldErr, gatewayjobs.ErrJobUnknown) {
+		t.Errorf("the old job's Answer = %v, want gatewayjobs.ErrJobUnknown", oldErr)
+	}
+	if err != nil || !stored || got.body != "new" {
+		t.Errorf("the new job's Answer = %v, %v and its caller got %+v; want stored and \"new\"", stored, err, got)
+	}
+}
+
+func TestTaker_TakeWithAWrongKeyIsAnErrorWrappingErrWrongKey(t *testing.T) {
+	// Given a board served under a key, and a Taker holding another
+	_, server := served(t, 10*time.Millisecond)
+	taker := takerOf(server, server.URL)
+	taker.Key = "wrong"
+
+	// When the Taker takes a job
+	_, ok, err := taker.Take(t.Context())
+
+	// Then it is an error wrapping ErrWrongKey, not a take sent again
+	if ok || !errors.Is(err, gatewayjobs.ErrWrongKey) {
+		t.Errorf("Take = %v, %v; want gatewayjobs.ErrWrongKey", ok, err)
+	}
+}
+
+func TestHandler_LeavesAJobOnTheBoardWhenTheHeldTakesGatewayIsGone(t *testing.T) {
+	// Given a take held open for up to 10 s, whose gateway then goes away
+	board, server := served(t, 10*time.Second)
+	foundNone := gatewayjobs.FoundNone(board)
+	ctx, gone := context.WithCancel(t.Context())
+	first := takerOf(server, server.URL)
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		_, _, _ = first.Take(ctx)
+	}()
+	<-foundNone
+	gone()
+	<-left
+
+	// When another gateway takes, and the engine then sends a request
+	foundNone = gatewayjobs.FoundNone(board)
+	took := make(chan gatewayjobs.Job, 1)
+	go func() {
+		j, _, _ := takerOf(server, server.URL).Take(t.Context())
+		took <- j
+	}()
+	select {
+	case <-foundNone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the take of the gateway that is gone was still held 5s later")
+	}
+	send(t.Context(), board, http.MethodGet, "/gateway/v1/login", "")
+
+	// Then the second gateway gets it
+	if j := <-took; j.Path != "/gateway/v1/login" {
+		t.Errorf("the second gateway took %+v, want the request", j)
+	}
 }

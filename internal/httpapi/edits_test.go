@@ -263,8 +263,8 @@ func TestEditFactory_AnswersTheLoadersProblemsWith422AndLeavesEveryDefinitionFil
 			},
 			want: []editProblemWire{{
 				File: reviewPath, Station: "review", Key: "posts_as",
-				Message: "station review of factory full posts as identity vega, which config.yaml does not name: " +
-					"add it to identities in config.yaml",
+				Message: "station review of factory full posts as identity vega, which no identities setting names: " +
+					"add it to identities in config.yaml, or in gateway.yaml when schematicx gateway start holds the keys",
 			}},
 		},
 	}

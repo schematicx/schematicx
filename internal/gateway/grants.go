@@ -365,6 +365,19 @@ func (g *runGrants) unknown(runID int64) bool {
 	return !granted && !g.ended[runID]
 }
 
+// kept reports whether g holds a grant of run runID whose Until has not passed, also one read from dir that the engine
+// has not renewed yet.
+func (g *runGrants) kept(runID int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	until := g.byRun[runID].Until
+	_, held := g.byRun[runID]
+	if _, restored := g.restored[runID]; restored {
+		until, held = g.restoredUntil[runID], true
+	}
+	return held && (until.IsZero() || g.now().Before(until))
+}
+
 // live is run runID's grant, unless it ended or its Until has passed.
 func (g *runGrants) live(runID int64) (factory.RunGrant, bool) {
 	g.mu.Lock()

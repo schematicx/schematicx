@@ -37,6 +37,8 @@ type Relay struct {
 	// Engine is the engine's address, such as http://engine:8080, that git's requests and MCP calls are forwarded to;
 	// "" answers git 404 and sends MCP calls to the turn's MCP URL as it is.
 	Engine string
+	// Dial opens the connections the relay forwards over; nil dials directly.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Logger receives the calls that could not be forwarded; nil discards them.
 	Logger *slog.Logger
 
@@ -70,8 +72,12 @@ func (r *Relay) Start(ctx context.Context) error {
 		return fmt.Errorf("listen for the relay: %w", err)
 	}
 	// The engine is reached directly, as the runner's own calls to it are.
+	dial := r.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
 	transport := &http.Transport{
-		DialContext:  (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:  dial,
 		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
 	}
 	mux := http.NewServeMux()

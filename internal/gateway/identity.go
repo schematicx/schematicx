@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -8,15 +9,50 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/github"
 )
 
 // identityHeader names the config.yaml identity whose token the gateway calls GitHub with; without it, the main token.
 // A request never carries a token: the gateway reads each one itself.
 const identityHeader = "Schematicx-Identity"
+
+// identityLoginHeader names the login the client first heard for the identity, so that a gateway started again meanwhile
+// refuses the identity's token when it now belongs to another login.
+const identityLoginHeader = "Schematicx-Identity-Login"
+
+// identityLogins are the first login heard for each identity.
+type identityLogins struct {
+	mu     sync.Mutex
+	byName map[string]string
+}
+
+func (l *identityLogins) of(identity string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.byName[identity]
+}
+
+// keep keeps login as identity's when it is the first one heard for it.
+func (l *identityLogins) keep(identity, login string) {
+	if identity == "" || login == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byName[identity] != "" {
+		return
+	}
+	if l.byName == nil {
+		l.byName = map[string]string{}
+	}
+	l.byName[identity] = login
+}
 
 type identityClientKey struct{}
 
@@ -32,24 +68,47 @@ func (s *Server) githubOf(r *http.Request) *github.Client {
 type Tokens struct {
 	// GitHubURL is GitHub's API root; empty means github.DefaultBaseURL.
 	GitHubURL string
-	// Main gives the main token; nil means GITHUB_TOKEN, else `gh auth token`.
+	// Main gives the main token; nil means the variable MainEnv names, or with MainEnv empty GITHUB_TOKEN, else
+	// `gh auth token`.
 	Main github.TokenSource
+	// MainEnv names the variable holding the main token when Main is nil, read without a `gh auth token` fallback.
+	MainEnv string
 }
 
-// New returns a gateway calling GitHub at tokens' address with the main token, and as each of identities with the
-// token from its token_env or its token_command, under a key made from the copies' secret that only Client hands out,
-// so it stays the same when the gateway starts again over the same home folder. Each identity's client reads each new
-// token's login before posting with it, so an identity only ever posts as its first login. It keeps the copies of the
-// repos as copies says, reaching GitHub's git with the main token.
-func New(tokens Tokens, identities map[string]config.Identity, copies CopiesConfig, logger *slog.Logger) (*Server,
-	error,
-) {
+// Settings are what the gateway holds besides its tokens' sources.
+type Settings struct {
+	// Identities are the identities the gateway calls GitHub as, each with its token's source.
+	Identities map[string]config.Identity
+	// IdentityOrder are the names of Identities in the order their settings write them; names it leaves out follow,
+	// sorted.
+	IdentityOrder []string
+	// MayMerge are the repos, as owner/repo, whose pull requests the gateway merges; it refuses any other's merge.
+	MayMerge []string
+	// Repos are the repos, as owner/repo, the gateway serves.
+	Repos []string
+	// EngineKey is the key the engine's jobs carry; empty means one made from the copies' secret.
+	EngineKey string
+	// JobGrace is how long the jobs under way when Pull's ctx ends may still run to their own end; zero ends them at once.
+	JobGrace time.Duration
+}
+
+// New returns a gateway calling GitHub at tokens' address with the main token, and as each of settings' identities
+// with the token from its token_env or its token_command, merging only in settings' MayMerge. It answers the engine's
+// jobs under settings' EngineKey, else under a key made from the copies' secret that only Client hands out, so it stays
+// the same when the gateway starts again over the same home folder. Each identity's client reads each new token's
+// login before posting with it, so an identity only ever posts as its first login. It keeps the copies of the repos as
+// copies says, reaching GitHub's git with the main token.
+func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Logger) (*Server, error) {
 	main := tokens.Main
-	if main == nil {
+	switch {
+	case main != nil:
+	case tokens.MainEnv != "":
+		main = github.EnvToken{Name: tokens.MainEnv, LookupEnv: os.LookupEnv}
+	default:
 		main = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
 	}
-	clients := make(map[string]*github.Client, len(identities))
-	for name, identity := range identities {
+	clients := make(map[string]*github.Client, len(settings.Identities))
+	for name, identity := range settings.Identities {
 		var source github.TokenSource
 		switch {
 		case identity.TokenEnv != "":
@@ -75,8 +134,36 @@ func New(tokens Tokens, identities map[string]config.Identity, copies CopiesConf
 	if err != nil {
 		return nil, err
 	}
-	s.copies, s.key = kept, kept.engineKey()
+	s.copies, s.key = kept, cmp.Or(settings.EngineKey, kept.engineKey())
+	s.mayMerge, s.jobGrace = mayMergeOnly(settings.MayMerge), settings.JobGrace
+	s.announced = gatewayjobs.Settings{
+		Identities: identityOrder(settings.IdentityOrder, clients), MayMerge: slices.Clone(settings.MayMerge),
+		Repos: slices.Clone(settings.Repos),
+	}
 	return s, nil
+}
+
+// identityOrder are the names of clients in order, then the names order leaves out, sorted.
+func identityOrder(order []string, clients map[string]*github.Client) []string {
+	names := make([]string, 0, len(clients))
+	for _, name := range order {
+		if _, ok := clients[name]; ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(clients)) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// mayMergeOnly reports whether repos lists a repo, matched case-insensitively as GitHub matches repository names.
+func mayMergeOnly(repos []string) func(repo string) bool {
+	return func(repo string) bool {
+		return slices.ContainsFunc(repos, func(listed string) bool { return strings.EqualFold(listed, repo) })
+	}
 }
 
 func (t Tokens) client(source github.TokenSource) *github.Client {
@@ -124,6 +211,7 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	if err := c.send(ctx, http.MethodGet, "/gateway/v1/login", nil, &wire); err != nil {
 		return "", fmt.Errorf("read the token's login: %w", err)
 	}
+	c.logins.keep(c.identity, wire.Login)
 	return wire.Login, nil
 }
 
@@ -150,6 +238,7 @@ func (c *Client) readLogin(ctx context.Context, method, action string) string {
 	if err := c.send(ctx, method, action, nil, &wire); err != nil {
 		return ""
 	}
+	c.logins.keep(c.identity, wire.Login)
 	return wire.Login
 }
 

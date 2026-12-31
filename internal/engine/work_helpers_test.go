@@ -121,6 +121,10 @@ func (f *jobFeed) feed(ctx context.Context) {
 	}
 }
 
+func (f *jobFeed) Announce(ctx context.Context, settings gatewayjobs.Settings) error {
+	return f.taker.Announce(ctx, settings)
+}
+
 func (f *jobFeed) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	select {
 	case j := <-f.jobs:
@@ -130,19 +134,19 @@ func (f *jobFeed) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	}
 }
 
-func (f *jobFeed) Wanted(ctx context.Context, id int64) (bool, error) {
-	return f.taker.Wanted(ctx, id)
+func (f *jobFeed) Wanted(ctx context.Context, job gatewayjobs.Job) (bool, error) {
+	return f.taker.Wanted(ctx, job)
 }
 
-func (f *jobFeed) Answer(ctx context.Context, id int64, answer gatewayjobs.Answer) (bool, error) {
-	return f.taker.Answer(ctx, id, answer)
+func (f *jobFeed) Answer(ctx context.Context, job gatewayjobs.Job, answer gatewayjobs.Answer) (bool, error) {
+	return f.taker.Answer(ctx, job, answer)
 }
 
 // restart puts a new gateway over g's home folder in the place of the one serving now, as a gateway's restart does:
 // the one before takes no more jobs and ends those it took, and the new one takes the jobs from then on.
 func (g *testGateway) restart(t *testing.T) {
 	t.Helper()
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: g.api, Main: staticToken(testGitHubKey)}, nil,
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: g.api, Main: staticToken(testGitHubKey)}, gateway.Settings{},
 		gateway.CopiesConfig{Dir: filepath.Join(g.home, "gateway"), URL: g.standIn}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

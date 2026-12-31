@@ -24,7 +24,7 @@ func jobGateway(t *testing.T, api http.Handler, placeOf func(string) string) (*g
 	t.Helper()
 	standIn := httptest.NewServer(api)
 	t.Cleanup(standIn.Close)
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("key")}, nil,
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("key")}, gateway.Settings{},
 		gateway.CopiesConfig{Dir: t.TempDir(), URL: placeOf}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

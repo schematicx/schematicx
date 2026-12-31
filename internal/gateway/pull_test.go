@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 )
@@ -221,11 +224,11 @@ type refusingFirstAnswer struct {
 	refused atomic.Bool
 }
 
-func (r *refusingFirstAnswer) Answer(ctx context.Context, id int64, a gatewayjobs.Answer) (bool, error) {
+func (r *refusingFirstAnswer) Answer(ctx context.Context, job gatewayjobs.Job, a gatewayjobs.Answer) (bool, error) {
 	if r.refused.CompareAndSwap(false, true) {
 		return false, fmt.Errorf("%w: answered 413", gatewayjobs.ErrCallRefused)
 	}
-	return r.Taker.Answer(ctx, id, a)
+	return r.Taker.Answer(ctx, job, a)
 }
 
 func TestPull_AnswersAJobWhoseAnswerTheEngineRefusedAsAnUnknownOutcome(t *testing.T) {
@@ -420,6 +423,8 @@ type givingOne struct {
 	answers chan gatewayjobs.Answer
 }
 
+func (g *givingOne) Announce(context.Context, gatewayjobs.Settings) error { return nil }
+
 func (g *givingOne) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	if g.given.CompareAndSwap(false, true) {
 		return g.job, true, nil
@@ -428,12 +433,12 @@ func (g *givingOne) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
 	return gatewayjobs.Job{}, false, nil
 }
 
-func (g *givingOne) Wanted(ctx context.Context, _ int64) (bool, error) {
+func (g *givingOne) Wanted(ctx context.Context, _ gatewayjobs.Job) (bool, error) {
 	<-ctx.Done()
 	return true, ctx.Err()
 }
 
-func (g *givingOne) Answer(_ context.Context, _ int64, a gatewayjobs.Answer) (bool, error) {
+func (g *givingOne) Answer(_ context.Context, _ gatewayjobs.Job, a gatewayjobs.Answer) (bool, error) {
 	g.answers <- a
 	return true, nil
 }
@@ -460,5 +465,157 @@ func TestPull_AnswersAJobWhoseHandlerPanicsAsAnUnknownOutcome(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the job was never answered")
+	}
+}
+
+func TestPull_AnnouncesTheGatewaysIdentitiesInTheirOrderMayMergeAndReposBeforeTakingJobs(t *testing.T) {
+	// Given a gateway holding identities zeta and alpha, written in that order, that may merge acme/widgets and serves
+	// acme/widgets and acme/gadgets, and a board whose handler sends what is announced to it to a channel
+	t.Setenv("ZETA_TOKEN", "ghp_zeta")
+	t.Setenv("ALPHA_TOKEN", "ghp_alpha")
+	gw, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")},
+		gateway.Settings{
+			Identities: map[string]config.Identity{
+				"alpha": {TokenEnv: "ALPHA_TOKEN"}, "zeta": {TokenEnv: "ZETA_TOKEN"},
+			},
+			IdentityOrder: []string{"zeta", "alpha"}, MayMerge: []string{"acme/widgets"},
+			Repos: []string{"acme/widgets", "acme/gadgets"},
+		}, noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	board := gatewayjobs.NewBoard()
+	handler := gatewayjobs.NewHandler(board, jobsKey, slog.New(slog.DiscardHandler))
+	announced := make(chan gatewayjobs.Settings, 1)
+	handler.OnSettings = func(s gatewayjobs.Settings) { announced <- s }
+	served := httptest.NewServer(handler)
+	t.Cleanup(func() {
+		board.Close()
+		served.Close()
+	})
+
+	// When the gateway pulls the board's jobs
+	pull(t, gw, takerAt(served, served.URL))
+
+	// Then the board's handler got its identities in their order, its may_merge and its repos
+	want := gatewayjobs.Settings{
+		Identities: []string{"zeta", "alpha"}, MayMerge: []string{"acme/widgets"},
+		Repos: []string{"acme/widgets", "acme/gadgets"},
+	}
+	select {
+	case got := <-announced:
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("announced settings (-want +got):\n%s", diff)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gateway announced no settings")
+	}
+}
+
+// engineStartingAgain serves the board of the engine started last, as the engine's address does across its restarts.
+type engineStartingAgain struct {
+	t       *testing.T
+	server  *httptest.Server
+	current atomic.Pointer[gatewayjobs.Handler]
+}
+
+func newEngineStartingAgain(t *testing.T) *engineStartingAgain {
+	t.Helper()
+	e := &engineStartingAgain{t: t}
+	e.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.current.Load().ServeHTTP(w, r)
+	}))
+	t.Cleanup(e.server.Close)
+	return e
+}
+
+// start serves a new board from now on and gives it.
+func (e *engineStartingAgain) start() *gatewayjobs.Board {
+	board := gatewayjobs.NewBoard()
+	h := gatewayjobs.NewHandler(board, jobsKey, slog.New(slog.DiscardHandler))
+	h.HoldFor = 20 * time.Millisecond
+	e.current.Store(h)
+	e.t.Cleanup(board.Close)
+	return board
+}
+
+func TestPull_CarriesOutTheJobsOfTwoBoardsThatShareAnIDEachOnce(t *testing.T) {
+	// Given a gateway pulling the jobs of an engine, in front of a GitHub that holds a comment on issue 5, whose job 1
+	// comments on issue 5, and the engine started again with a new board, whose job 1 comments on issue 6
+	arrived := make(chan string, 2)
+	hold := make(chan struct{})
+	standin, posted := comments(t, arrived, hold)
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	gw := newPullServer(t, standin)
+	engine := newEngineStartingAgain(t)
+	first := engine.start()
+	stop := pull(t, gw, takerAt(engine.server, engine.server.URL))
+	go func() { _ = gw.Client(first).CreateComment(t.Context(), "acme/widgets", 5, "before") }()
+	if got := <-arrived; got != "5" {
+		t.Fatalf("GitHub got a comment on issue %s first, want 5", got)
+	}
+	second := engine.start()
+
+	// When the new engine comments on issue 6, then GitHub answers the comment on issue 5 and the gateway stops
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	err := gw.Client(second).CreateComment(ctx, "acme/widgets", 6, "after")
+	release()
+	stop()
+
+	// Then the comment on issue 6 is posted and answered, and each comment was posted once
+	if err != nil {
+		t.Errorf("CreateComment on issue 6 = %v, want nil", err)
+	}
+	select {
+	case got := <-arrived:
+		if got != "6" || posted.Load() != 2 {
+			t.Errorf("GitHub then got a comment on issue %s, %d in all; want 6, 2 in all", got, posted.Load())
+		}
+	default:
+		t.Errorf("GitHub got no comment on issue 6, %d in all; want 2 in all", posted.Load())
+	}
+}
+
+// refusedAfterOne gives one job, and refuses the next take once refuse is closed.
+type refusedAfterOne struct {
+	givingOne
+	refuse <-chan struct{}
+}
+
+func (r *refusedAfterOne) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
+	if r.given.CompareAndSwap(false, true) {
+		return r.job, true, nil
+	}
+	select {
+	case <-r.refuse:
+		return gatewayjobs.Job{}, false, gatewayjobs.ErrWrongKey
+	case <-ctx.Done():
+		return gatewayjobs.Job{}, false, nil
+	}
+}
+
+func TestPull_EndsTheJobsUnderWayAndReturnsWhenATakeIsRefused(t *testing.T) {
+	// Given a gateway carrying out a job at a GitHub that never answers
+	standin, arrived, _ := stalling(t)
+	gw := newPullServer(t, standin)
+	taker := &refusedAfterOne{refuse: arrived, givingOne: givingOne{
+		job:     gateway.EngineJob(gw, 1, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/5"),
+		answers: make(chan gatewayjobs.Answer, 1),
+	}}
+	pulled := make(chan error, 1)
+
+	// When the engine refuses its next take for the key
+	go func() { pulled <- gw.Pull(t.Context(), taker) }()
+
+	// Then Pull returns the refusal without waiting for GitHub
+	select {
+	case err := <-pulled:
+		if !errors.Is(err, gatewayjobs.ErrWrongKey) {
+			t.Errorf("Pull = %v, want gatewayjobs.ErrWrongKey", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Pull had not returned 5s after the refused take")
 	}
 }

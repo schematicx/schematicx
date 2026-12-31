@@ -454,18 +454,18 @@ func TestMCP_AnswersNotFoundForATokenWithoutARunningRun(t *testing.T) {
 	}
 }
 
-func TestMCP_RefusesAForeignHostWith403(t *testing.T) {
+func TestMCP_AnswersARunsTokenAtAnyHost(t *testing.T) {
 	t.Parallel()
 
 	// Given a running run with an MCP token
 	f := newMCPServer(t)
 
-	// When pinging its endpoint with a foreign Host
-	r := postMCPAs(t, f, http.MethodPost, "evil.example:4600", mcpToken, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+	// When pinging its endpoint at a host name the engine does not listen on
+	r := postMCPAs(t, f, http.MethodPost, "engine.internal:7243", mcpToken, `{"jsonrpc":"2.0","id":1,"method":"ping"}`)
 
-	// Then it answers 403
-	if r.status != http.StatusForbidden {
-		t.Errorf("status = %d, want 403", r.status)
+	// Then it answers 200
+	if r.status != http.StatusOK {
+		t.Errorf("status = %d, want 200", r.status)
 	}
 }
 

@@ -28,13 +28,15 @@ type EnvOrGH struct {
 	GHToken func(ctx context.Context) ([]byte, error)
 }
 
-// The sources a SourcedTokenSource names.
+// The sources EnvOrGH names; an EnvToken names its variable.
 const (
 	SourceEnv = "GITHUB_TOKEN"
-	SourceGH  = "gh"
+	// SourceGH holds a '=', which no variable's name can, so a variable named gh is not taken for the gh CLI.
+	SourceGH = "cli=gh"
 )
 
-// SourcedTokenSource is a TokenSource that also names where each token came from: SourceEnv or SourceGH.
+// SourcedTokenSource is a TokenSource that also names where each token came from: SourceGH or the
+// name of an environment variable.
 type SourcedTokenSource interface {
 	TokenSource
 	SourcedToken(ctx context.Context) (token, source string, err error)
@@ -67,7 +69,7 @@ func (s EnvOrGH) SourcedToken(ctx context.Context) (token, source string, err er
 	return token, SourceGH, nil
 }
 
-// EnvToken is an identity's token: the environment variable Name, trimmed.
+// EnvToken is an identity's token, or the main one of a gateway naming its variable: the environment variable Name, trimmed.
 type EnvToken struct {
 	Name string
 	// LookupEnv reads an environment variable, like os.LookupEnv.
@@ -75,19 +77,27 @@ type EnvToken struct {
 }
 
 // Token returns the trimmed value of the variable Name, and an error naming the variable when it is unset or blank.
-func (s EnvToken) Token(context.Context) (string, error) {
-	if s.LookupEnv != nil {
-		if v, ok := s.LookupEnv(s.Name); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v), nil
-		}
-	}
-	return "", &TokenSourceError{Text: fmt.Sprintf("no GitHub token: %s is unset or blank", s.Name)}
+func (s EnvToken) Token(ctx context.Context) (string, error) {
+	token, _, err := s.SourcedToken(ctx)
+	return token, err
 }
 
-// TokenSourceError is an identity's token source giving no token. Its text names the variable, or the program and its
+// SourcedToken is Token, also naming the variable as the token's source.
+func (s EnvToken) SourcedToken(context.Context) (token, source string, err error) {
+	if s.LookupEnv != nil {
+		if v, ok := s.LookupEnv(s.Name); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v), s.Name, nil
+		}
+	}
+	return "", "", &TokenSourceError{Text: fmt.Sprintf("no GitHub token: %s is unset or blank", s.Name), Env: s.Name}
+}
+
+// TokenSourceError is an EnvToken or a CommandToken giving no token. Its text names the variable, or the program and its
 // exit status, and never holds a token.
 type TokenSourceError struct {
 	Text string
+	// Env is the variable that is unset or blank, "" for a token_command.
+	Env string
 }
 
 func (e *TokenSourceError) Error() string { return e.Text }

@@ -303,6 +303,11 @@ func (s ToolSet) squashMerge(ctx context.Context, number int, head string) (Tool
 			s.recordMergedReviews(ctx, number)
 			return merged(number), nil
 		}
+		// The gateway's refusal holds then too: GitHub was never asked.
+		if mergeNotAllowed(err) {
+			return mergeRefused(fmt.Sprintf("pull request #%d was not merged: %s", number,
+				commandoutput.FirstLine(err.Error(), err))), nil
+		}
 		if spent(ctx) {
 			return mergeRefused(fmt.Sprintf("pull request #%d may not be merged: merge_pr ran out of its %s while "+
 				"GitHub was asked to merge it. Call merge_pr again, which reads the merge state first", number,
@@ -741,6 +746,12 @@ func (s ToolSet) timedOut(ctx context.Context, err error) bool {
 func outcomeUnknown(err error) bool {
 	var unknown interface{ OutcomeUnknown() bool }
 	return errors.As(err, &unknown) && unknown.OutcomeUnknown()
+}
+
+// mergeNotAllowed reports whether err is the gateway refusing a merge its own settings do not allow, unasked of GitHub.
+func mergeNotAllowed(err error) bool {
+	var refused interface{ MergeNotAllowed() bool }
+	return errors.As(err, &refused) && refused.MergeNotAllowed()
 }
 
 // noAnswer is the refusal for a read of what that got no answer before its timeout; no merge was asked yet.

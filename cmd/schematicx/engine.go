@@ -6,11 +6,12 @@ import (
 	"os"
 )
 
-// runnerKeyEnv holds the key runners in other programs call `schematicx engine start`'s runner API with.
+// runnerKeyEnv holds the key shared by `schematicx engine start`, `schematicx gateway start` and the runners: runners
+// call the engine's runner API with it through the gateway, and the gateway takes the engine's board of jobs with it.
 const runnerKeyEnv = "SCHEMATICX_RUNNER_KEY"
 
-// runnerKey is the key the runner API answers: for the engine alone the one in runnerKeyEnv, which must be set, else a
-// random one only the program's own runner is given.
+// runnerKey is the key the runner API and the board of gateway jobs answer: for the engine alone the one in
+// runnerKeyEnv, which must be set, else a random one only the program's own runner is given.
 func (o startOptions) runnerKey() (string, error) {
 	if !o.engineOnly {
 		return rand.Text(), nil

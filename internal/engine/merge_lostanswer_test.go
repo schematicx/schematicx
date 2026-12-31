@@ -49,6 +49,67 @@ func TestMergePR_ReportsMergedWhenTheGatewaysAnswerToAMergeGitHubCarriedOutWasLo
 	}
 }
 
+// disallowedMerge is Pulls whose gateway refuses each merge, as one started again without the repo in its may_merge.
+type disallowedMerge struct{ engine.Pulls }
+
+func (disallowedMerge) MergePullRequest(_ context.Context, repo string, _ int, _ string) (github.MergeAnswer, error) {
+	return github.MergeAnswer{}, &gateway.MergeNotAllowedError{Repo: repo}
+}
+
+func TestMergePR_SaysTheGatewayMayNotMergeWhenItsMayMergeDoesNotListTheRepo(t *testing.T) {
+	t.Parallel()
+
+	// Given a mergeable pull request #5 in a repo the engine may merge in and the gateway may not
+	f := checksFixture(t, &mergeGitHub{})
+	f.engine.Pulls = disallowedMerge{f.engine.Pulls}
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then the refusal names the gateway's may_merge and does not blame GitHub
+	want := "pull request #5 was not merged: the gateway may not merge pull requests of acme/widgets: " +
+		"its may_merge does not list it. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want an error %q", answer, want)
+	}
+}
+
+// lateDisallowedMerge is disallowedMerge whose refusal of a merge arrives only once merge_pr's budget has run out.
+type lateDisallowedMerge struct {
+	disallowedMerge
+	t *testing.T
+}
+
+func (l lateDisallowedMerge) MergePullRequest(ctx context.Context, repo string, number int, sha string,
+) (github.MergeAnswer, error) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Minute):
+		l.t.Error("merge_pr's budget had not run out a minute into the merge")
+	}
+	return l.disallowedMerge.MergePullRequest(ctx, repo, number, sha)
+}
+
+func TestMergePR_SaysTheGatewayMayNotMergeWhenItsRefusalArrivesAfterTheBudgetRanOut(t *testing.T) {
+	t.Parallel()
+
+	// Given a mergeable pull request #5 whose merge the gateway refuses, unasked of GitHub, as merge_pr's budget runs out
+	f := checksFixture(t, &mergeGitHub{})
+	f.engine.GitHubRequestTimeout = time.Second
+	f.engine.MergePRLimit = 5 * time.Second
+	f.engine.Pulls = lateDisallowedMerge{disallowedMerge{f.engine.Pulls}, t}
+
+	// When the agent calls merge_pr
+	answer := callMergePR(t, f, 5, "{}")
+
+	// Then the refusal names the gateway's may_merge instead of a merge GitHub may have been asked
+	want := "pull request #5 was not merged: the gateway may not merge pull requests of acme/widgets: " +
+		"its may_merge does not list it. Do not work around this."
+	if !answer.IsError || answer.Text != want {
+		t.Errorf("answer = %+v, want an error %q", answer, want)
+	}
+}
+
 // lostCommentAnswer is Pulls whose comments GitHub posts, unless unsent, but whose answer to each is lost on its way
 // back from the gateway.
 type lostCommentAnswer struct {

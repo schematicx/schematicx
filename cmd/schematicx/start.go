@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -51,10 +52,15 @@ type startOptions struct {
 	gitHubGitURL func(repo config.Repo) string
 	// engineOnly starts no runner of the program's own and takes the runner API's key from runnerKeyEnv.
 	engineOnly bool
+	// gatewayWait bounds, at the stop of an engine alone, the wait for its gateway to answer the last calls; zero means
+	// as long as the calls the engine took and then one request to GitHub may take.
+	gatewayWait time.Duration
 	// gatewayListener wraps the handler of the gateway's listener; nil serves the gateway as it is.
 	gatewayListener func(http.Handler) http.Handler
 	// jobLease is how long the local runner holds a job it took or extended; zero means engine.DefaultJobLease.
 	jobLease time.Duration
+	// dial opens every connection the program makes over HTTP of its own; nil dials directly.
+	dial dialer
 }
 
 const shutdownTimeout = 5 * time.Second
@@ -478,13 +484,13 @@ func gatewayCopies(home string, cfg config.Config, opts startOptions) gateway.Co
 	}
 }
 
-// startGateway serves a gateway reaching GitHub as tokens says, with the main token and as each of identities, and
-// keeping copies, on a listener of its own until stop, which serves only the copies to runners, through wrap when it is
-// not nil. It answers the gateway and the listener's URL.
-func startGateway(ctx context.Context, tokens gateway.Tokens, identities map[string]config.Identity,
-	copies gateway.CopiesConfig, wrap func(http.Handler) http.Handler, logger *slog.Logger,
+// startGateway serves a gateway reaching GitHub as tokens says, with the main token and as each of settings'
+// identities, and keeping copies, on a listener of its own until stop, which serves only the copies to runners, through
+// wrap when it is not nil. It answers the gateway and the listener's URL.
+func startGateway(ctx context.Context, tokens gateway.Tokens, settings gateway.Settings, copies gateway.CopiesConfig,
+	wrap func(http.Handler) http.Handler, logger *slog.Logger,
 ) (*gateway.Server, string, func(context.Context) error, error) {
-	gw, err := gateway.New(tokens, identities, copies, logger)
+	gw, err := gateway.New(tokens, settings, copies, logger)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -590,14 +596,21 @@ func (n *newConns) closeAll() {
 }
 
 // readThroughGateway sets workItems' pull request and checks reads, and its definition editor's pull requests, to
-// call GitHub through reads.
-func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, reads *gateway.Client) {
+// call GitHub through reads, its editor checking posts_as against identities.
+func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, identities []string, reads *gateway.Client) {
 	workItems.Pulls = reads
-	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg),
+	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identities, outsideReviewerNames(cfg),
 		mcpServerNames(cfg), "", reads)
 }
 
+// later is a handler served by *h once ready is closed, which must happen after *h is set.
+func later(h *http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*h).ServeHTTP(w, r) })
+}
+
 // serveHome serves until ctx is done, then shuts the server down and returns 0; listen opens the config's address.
+// The engine is built from the settings its gateway announces: for start, the gateway it runs in its own program from
+// config.yaml; for the engine alone, `schematicx gateway start`, which it waits for.
 func serveHome(ctx context.Context, opts startOptions, listen func(addr string) (net.Listener, error),
 	stdout, stderr io.Writer, logger *slog.Logger,
 ) int {
@@ -621,9 +634,15 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg), outsideReviewerNames(cfg),
-		mcpServerNames(cfg), logger)
-	if err != nil {
+	if opts.engineOnly {
+		if refusal := refuseGatewaysSettings(cfg); refusal != "" {
+			fmt.Fprintln(stderr, refusal)
+			return 2
+		}
+	} else if _, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg),
+		outsideReviewerNames(cfg), mcpServerNames(cfg), logger); err != nil {
+		// The gateway of the program's own announces config.yaml's identities, so the definition is checked before
+		// anything listens.
 		printDefinitionError(stderr, cfg.Definition, err)
 		return 2
 	}
@@ -657,31 +676,108 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// Set once every identity's login is read and none repeats the main login or another's; until then nothing is
 	// posted as an identity, nobody starts work and no approval counts.
 	var identitiesChecked atomic.Bool
-	// The gateway keeps one client per token, so a 401 on any call makes the poller's trust read the login again.
-	gw, gatewayURL, stopGateway, err := startGateway(ctx, opts.github, cfg.Identities, gatewayCopies(home, cfg, opts),
-		opts.gatewayListener, logger)
-	if err != nil {
-		_ = listener.Close()
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		defer cancel()
-		if err := stopGateway(stopCtx); err != nil {
-			logger.Error("stop the gateway", "err", err)
-		}
-	}()
 	// The engine's calls reach the gateway as jobs it takes from the engine's server; its listener serves git alone.
 	board := gatewayjobs.NewBoard()
-	throughGateway := gw.Client(board)
+	var gw *gateway.Server
+	var gatewayURL string
+	throughGateway := gateway.NewClient(runnerKey, board)
+	gatewayJobsKey := runnerKey
+	if !opts.engineOnly {
+		// The gateway keeps one client per token, so a 401 on any call makes the poller's trust read the login again.
+		var stopGateway func(context.Context) error
+		gw, gatewayURL, stopGateway, err = startGateway(ctx, opts.github, gatewaySettings(cfg),
+			gatewayCopies(home, cfg, opts), opts.gatewayListener, logger)
+		if err != nil {
+			_ = listener.Close()
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer func() {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+			defer cancel()
+			if err := stopGateway(stopCtx); err != nil {
+				logger.Error("stop the gateway", "err", err)
+			}
+		}()
+		throughGateway = gw.Client(board)
+		gatewayJobsKey = rand.Text()
+	}
+	// The program's own runner ends its turns through the server after the gate has closed, so that its runs end too.
+	localRunnerKey := rand.Text()
+	gate := &httpapi.Gate{Long: httpapi.LongCall, Through: func(r *http.Request) bool {
+		return subtle.ConstantTimeCompare([]byte(r.Header.Get(localRunnerHeader)), []byte(localRunnerKey)) == 1
+	}}
+	// Both are set before recovered is closed, once the gateway's settings have built the engine.
+	var runnerAPI, app http.Handler
+	rest := http.NewServeMux()
+	recovered := make(chan struct{})
+	// A runner's call on a job it took before the restart would be refused for good before Recover restored the job.
+	rest.Handle(runner.ProtocolPath, gate.Wrap(afterClosed(recovered, later(&runnerAPI))))
+	if gw != nil {
+		// The program's own runner fetches from and hands in to the gateway's copies at the engine's one address, under
+		// the gateway's own auth.
+		rest.Handle(gateway.GitPrefix, gw)
+	}
+	appOnceRecovered := afterClosed(recovered, later(&app))
+	gatewayKnown := make(chan struct{})
+	if opts.engineOnly {
+		appOnceRecovered = refusedUntil(gatewayKnown, appOnceRecovered)
+	}
+	rest.Handle("/", gate.Wrap(appOnceRecovered))
+	unused := newConns{conns: map[net.Conn]struct{}{}}
+	// The calls the gate took before the stop still need their contexts through the drain; the gate ends them after it.
+	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
+	announced := newFirstSettings(logger)
+	jobsHandler := gatewayjobs.NewHandler(board, gatewayJobsKey, logger)
+	jobsHandler.OnSettings = announced.announce
+	server := engineServer(serveCtx, jobsHandler, rest, logger)
+	server.ConnState = unused.track
+	// The runner's client may leave a connection that sent nothing, which Shutdown would wait 5 seconds on.
+	server.RegisterOnShutdown(unused.closeAll)
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	engineURL := strings.TrimSuffix(browserURL(listener.Addr()), "/")
+	// The engine alone closes the board at its end, so a call sent after it fails at once.
+	stopPulling := sync.OnceFunc(board.Close)
+	if gw != nil {
+		// The runner and the gateway call this server directly, so neither their calls nor the keys go through a proxy.
+		stopPulling = pullGatewayJobs(ctx, gw, board, &gatewayjobs.Taker{
+			BaseURL: engineURL, Key: gatewayJobsKey, HTTP: &http.Client{Transport: directTransport(opts.dial)}, Logger: logger,
+		}, logger)
+	}
+	// Deferred before the engine's, poller's and runner's ends, so it runs after them: they call GitHub until then.
+	defer stopPulling()
+	var settings gatewayjobs.Settings
+	select {
+	case settings = <-announced.got:
+	case err := <-served:
+		fmt.Fprintf(stderr, "serve on %s: %v\n", listener.Addr(), err)
+		return 1
+	case <-ctx.Done():
+		_ = listener.Close()
+		return 0
+	}
+	close(gatewayKnown)
+	if err := checkAnnounced(cfg, settings); err != nil {
+		_ = listener.Close()
+		fmt.Fprintf(stderr, "refuse to start: %v\n", err)
+		return 1
+	}
+	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), settings.Identities, outsideReviewerNames(cfg),
+		mcpServerNames(cfg), logger)
+	if err != nil {
+		_ = listener.Close()
+		printDefinitionError(stderr, cfg.Definition, err)
+		return 2
+	}
 	workItems := workItemsSettings(cfg, def)
-	readThroughGateway(&workItems, cfg, throughGateway)
+	readThroughGateway(&workItems, cfg, settings.Identities, throughGateway)
 	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
 	tracker := github.NewIssueTracker(throughGateway).WithLogin(throughGateway.CurrentLogin)
-	identities := identityClients(throughGateway, gw.Identities())
+	identities := identityClients(throughGateway, settings.Identities)
 	var work *runner.Work
-	if !opts.engineOnly {
+	if gw != nil {
 		work = localWork(home, cfg, gatewayURL, logger)
 		work.CurrentHiddenEnvs = servers.HiddenEnvs
 		work.Authorization = gw.Copies().RunnerAuthorization()
@@ -695,9 +791,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
 		Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities),
-		MayMerge: cfg.MayMerge, Posters: identityPosters(identities), JobLease: opts.jobLease,
+		MayMerge: settings.MayMerge, Posters: identityPosters(identities), JobLease: opts.jobLease,
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
-		IdentityOrder: cfg.IdentityOrder, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
+		IdentityOrder: settings.Identities, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 		MCPServers: servers.Servers, ToolServers: toolServers{
 			log: logger, hidden: gateway.TokenEnvs(cfg.Identities), access: mcpauth.NewStore(home),
 			allows: throughGateway.AllowsTool,
@@ -723,41 +819,9 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	}
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	workItems.UnreadableRepos = poller.UnreadableRepos
-	gatewayJobsKey := rand.Text()
-	// The program's own runner ends its turns through the server after the gate has closed, so that its runs end too.
-	localRunnerKey := rand.Text()
-	gate := &httpapi.Gate{Long: httpapi.LongCall, Through: func(r *http.Request) bool {
-		return subtle.ConstantTimeCompare([]byte(r.Header.Get(localRunnerHeader)), []byte(localRunnerKey)) == 1
-	}}
-	rest := http.NewServeMux()
-	recovered := make(chan struct{})
-	// A runner's call on a job it took before the restart would be refused for good before Recover restored the job.
-	rest.Handle(runner.ProtocolPath, gate.Wrap(afterClosed(recovered, httpapi.NewRunner(engine, runnerKey, logger))))
-	// Runners fetch from and hand in to the gateway's copies at the engine's one address, under the gateway's own auth.
-	rest.Handle(gateway.GitPrefix, gw)
-	rest.Handle("/", gate.Wrap(afterClosed(recovered, httpapi.New(logger, s, events, listener.Addr().String(),
-		cfg.SessionIdleDays, time.Now, workItems, engine, engine, engine))))
-	unused := newConns{conns: map[net.Conn]struct{}{}}
-	// The calls the gate took before the stop still need their contexts through the drain; the gate ends them after it.
-	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
-	defer stopServing()
-	server := engineServer(serveCtx, gatewayjobs.NewHandler(board, gatewayJobsKey, logger), rest, logger)
-	server.ConnState = unused.track
-	// The runner's client may leave a connection that sent nothing, which Shutdown would wait 5 seconds on.
-	server.RegisterOnShutdown(unused.closeAll)
-	served := make(chan error, 1)
-	go func() { served <- server.Serve(listener) }()
-	// The runner and the gateway call this server directly, so neither their calls nor the keys go through a proxy.
-	direct := &http.Transport{
-		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
-	}
-	engineURL := strings.TrimSuffix(browserURL(listener.Addr()), "/")
-	stopPulling := pullGatewayJobs(ctx, gw, board, &gatewayjobs.Taker{
-		BaseURL: engineURL, Key: gatewayJobsKey, HTTP: &http.Client{Transport: direct}, Logger: logger,
-	}, logger)
-	// Deferred before the engine's, poller's and runner's ends, so it runs after them: they call GitHub until then.
-	defer stopPulling()
+	runnerAPI = httpapi.NewRunner(engine, runnerKey, logger)
+	app = httpapi.New(logger, s, events, listener.Addr().String(), cfg.SessionIdleDays, time.Now, workItems, engine,
+		engine, engine)
 	// Deferred first so it runs last: the poller's CheckWaits and the engine both start measures, whose actions no
 	// runner answers any more by then.
 	defer engine.StopMeasures()
@@ -838,7 +902,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	} else {
 		go func() {
 			defer close(tookJobs)
-			runLocal(runCtx, engineURL, runnerKey, localRunnerKey, work, cfg.MaxWorking, opts.jobLease/3, logger)
+			runLocal(runCtx, engineURL, runnerKey, localRunnerKey, work, cfg.MaxWorking, opts.jobLease/3, opts.dial, logger)
 		}()
 	}
 	defer func() {
@@ -871,6 +935,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// before its runs are left to their runners: a finish, a question or a GitHub post an agent handed in is carried
 	// out first.
 	engine.StopStarting()
+	if opts.engineOnly {
+		// A gateway that is away answers no job, and the end of a run's grant waits for its answer without a limit.
+		away := time.AfterFunc(cmp.Or(opts.gatewayWait, gatewayDrain+shutdownTimeout), stopPulling)
+		defer away.Stop()
+	}
 	drainCtx, drained := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	gate.Close(drainCtx)
 	drained()
@@ -897,14 +966,23 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	return code
 }
 
-// runnerClient is the runner's client of the engine at baseURL. The runner calls the engine directly, so neither its
-// calls nor the key go through a proxy.
-func runnerClient(baseURL, key string, logger *slog.Logger) *runner.Client {
-	direct := &http.Transport{
-		DialContext:  (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
+// dialer opens a connection to addr on network, as net.Dialer's DialContext does.
+type dialer func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// directTransport reaches its addresses through dial, or a net.Dialer when it is nil, and never through a proxy, so
+// that neither the calls nor the keys they carry pass one.
+func directTransport(dial dialer) *http.Transport {
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
 	}
-	return &runner.Client{BaseURL: baseURL, Key: key, HTTP: &http.Client{Transport: direct}, Logger: logger}
+	return &http.Transport{
+		DialContext: dial, MaxIdleConns: 100, MaxIdleConnsPerHost: 100, IdleConnTimeout: 90 * time.Second,
+	}
+}
+
+// runnerClient is the runner's client of the engine at baseURL, dialled directly through dial.
+func runnerClient(baseURL, key string, dial dialer, logger *slog.Logger) *runner.Client {
+	return &runner.Client{BaseURL: baseURL, Key: key, HTTP: &http.Client{Transport: directTransport(dial)}, Logger: logger}
 }
 
 // localRunnerHeader carries the key of the program's own runner, whose calls a stopping engine still takes.
@@ -925,14 +1003,14 @@ func (h withHeader) RoundTrip(req *http.Request) (*http.Response, error) {
 // runLocal runs the program's own runner on work with places until ctx ends, taking the jobs of the engine at engineURL
 // with key and extending each job's lease every extendEvery, or runner.DefaultExtendEvery when it is zero.
 func runLocal(ctx context.Context, engineURL, key, localKey string, work *runner.Work, places int,
-	extendEvery time.Duration, logger *slog.Logger,
+	extendEvery time.Duration, dial dialer, logger *slog.Logger,
 ) {
-	jobs := runnerClient(engineURL, key, logger)
+	jobs := runnerClient(engineURL, key, dial, logger)
 	jobs.HTTP.Transport = withHeader{base: jobs.HTTP.Transport, name: localRunnerHeader, value: localKey}
 	// The agents reach the engine's MCP endpoints through the relay; their clones keep the gateway's listener as origin.
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Places: places, ExtendEvery: extendEvery, Logger: logger,
-		Relay: &runner.Relay{Logger: logger},
+		Relay: &runner.Relay{Dial: dial, Logger: logger},
 	}
 	if err := local.Run(ctx); err != nil {
 		logger.Error("run the engine's jobs", "err", err)

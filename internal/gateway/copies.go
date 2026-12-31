@@ -121,9 +121,9 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	return g, nil
 }
 
-// DropRunRefs removes from every copy what runs handed in before g was made: a run hands its commit in just before
-// the gateway pushes it, so a ref left by an earlier start is never pushed, and a run that goes on hands its commit in
-// again before its next push.
+// DropRunRefs removes from every copy what runs handed in before g was made, but for the runs whose grant g kept and
+// whose time limit has not passed: an engine that went on while the gateway started again may still ask for the push of
+// a commit such a run handed in.
 func (g *Copies) DropRunRefs(ctx context.Context) error {
 	copies, err := filepath.Glob(filepath.Join(g.dir, "*", "*.git"))
 	if err != nil {
@@ -134,7 +134,15 @@ func (g *Copies) DropRunRefs(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("read the run refs of %s: %s", path, commandoutput.FirstLine(out, err))
 		}
-		if out == "" {
+		var drop strings.Builder
+		for line := range strings.Lines(out) {
+			place, _, _ := strings.Cut(strings.TrimPrefix(line, "delete refs/runs/"), "/")
+			if id, err := strconv.ParseInt(place, 10, 64); err == nil && g.grants.kept(id) {
+				continue
+			}
+			drop.WriteString(line)
+		}
+		if drop.Len() == 0 {
 			continue
 		}
 		cmd := append(append([]string{"-C", path}, g.hardening()...), "update-ref", "--stdin")
@@ -144,7 +152,7 @@ func (g *Copies) DropRunRefs(ctx context.Context) error {
 			return err
 		}
 		update.Env = env
-		update.Stdin = strings.NewReader(out)
+		update.Stdin = strings.NewReader(drop.String())
 		if out, err := update.CombinedOutput(); err != nil {
 			return fmt.Errorf("remove the run refs of %s: %s", path, commandoutput.FirstLine(string(out), err))
 		}

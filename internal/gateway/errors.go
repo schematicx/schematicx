@@ -42,6 +42,7 @@ const (
 	kindRepoUnreachable   = "repo_unreachable"
 	kindNoAccess          = "no_access"
 	kindUnknownRepo       = "unknown_repo"
+	kindMergeNotAllowed   = "merge_not_allowed"
 )
 
 // errorWire is an error as the gateway answers it. Of GitHub's text it holds only a refusal's messages.
@@ -88,7 +89,7 @@ func wireOf(err error) errorWire {
 	case errors.Is(err, github.ErrNoToken):
 		return errorWire{Kind: kindNoToken}
 	case errors.As(err, &source):
-		return errorWire{Kind: kindTokenSource, Message: source.Text}
+		return errorWire{Kind: kindTokenSource, Message: source.Text, Source: source.Env}
 	case errors.Is(err, github.ErrNoSuchPullRequest) && errors.As(err, &status):
 		return errorWire{
 			Kind: kindNoSuchPullRequest, Method: status.Method, Path: status.Path, Code: status.Code,
@@ -182,7 +183,7 @@ func (w errorWire) httpStatus() int {
 	switch w.Kind {
 	case kindKeyRefused:
 		return http.StatusUnauthorized
-	case kindNotGranted, kindNotWorkItemBranch, kindNotRunCommit:
+	case kindNotGranted, kindNotWorkItemBranch, kindNotRunCommit, kindMergeNotAllowed:
 		return http.StatusForbidden
 	case kindUnknownRun:
 		return http.StatusPreconditionRequired
@@ -214,7 +215,7 @@ func (w errorWire) err() error {
 	case kindTokenRefused:
 		return &github.UnauthorizedError{Source: w.Source, Detail: leftOut}
 	case kindTokenSource:
-		return &github.TokenSourceError{Text: w.Message}
+		return &github.TokenSourceError{Text: w.Message, Env: w.Source}
 	case kindAccountChanged:
 		return &github.AccountChangedError{Identity: w.Identity, Login: w.Login, Other: w.Other}
 	case kindUnknownIdentity:
@@ -247,6 +248,8 @@ func (w errorWire) err() error {
 		return &factory.NoAccessError{Repo: w.Repo, Output: w.Output}
 	case kindUnknownRepo:
 		return &UnknownRepoError{Repo: w.Repo}
+	case kindMergeNotAllowed:
+		return &MergeNotAllowedError{Repo: w.Repo}
 	}
 	if w.Message == "" {
 		return fmt.Errorf("the gateway answered an error of kind %q", w.Kind)
@@ -271,6 +274,19 @@ type UnknownIdentityError struct {
 func (e *UnknownIdentityError) Error() string {
 	return fmt.Sprintf("the gateway knows no identity %q", e.Name)
 }
+
+// MergeNotAllowedError is the gateway refusing to merge a pull request of a repo its may_merge does not list; nothing
+// of it reached GitHub.
+type MergeNotAllowedError struct {
+	Repo string
+}
+
+func (e *MergeNotAllowedError) Error() string {
+	return fmt.Sprintf("the gateway may not merge pull requests of %s: its may_merge does not list it", e.Repo)
+}
+
+// MergeNotAllowed tells a caller that knows no gateway that the merge was refused before GitHub was asked.
+func (e *MergeNotAllowedError) MergeNotAllowed() bool { return true }
 
 // ErrKeyRefused is the gateway refusing a request whose key is missing or wrong.
 var ErrKeyRefused = errors.New("the gateway refused the key")

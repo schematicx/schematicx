@@ -70,7 +70,7 @@ func keyedGateway(t *testing.T, logs io.Writer) (*gateway.Server, *atomic.Int64,
 	}))
 	t.Cleanup(standIn.Close)
 	copies := t.TempDir()
-	s, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("key")}, nil,
+	s, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("key")}, gateway.Settings{},
 		gateway.CopiesConfig{Dir: copies, URL: func(r string) string { return standIn.URL + "/" + r + ".git" }},
 		slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {

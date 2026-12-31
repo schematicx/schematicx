@@ -286,8 +286,9 @@ func checkApprovers(file, key string, requires *factory.Requires, identities, ou
 		}
 		problems = append(problems, Problem{
 			File: file, Key: key + ".approved",
-			Message: fmt.Sprintf("approved names %s, which is neither person nor an identity or outside reviewer "+
-				"config.yaml names: add it to identities or outside_reviewers in config.yaml", name),
+			Message: fmt.Sprintf("approved names %s, which is neither person nor a named identity or outside reviewer: "+
+				"add it to outside_reviewers in config.yaml, or to identities in config.yaml, or in gateway.yaml when "+
+				"schematicx gateway start holds the keys", name),
 		})
 	}
 	return problems

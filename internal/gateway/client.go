@@ -25,6 +25,8 @@ type Client struct {
 	jobs     http.RoundTripper
 	key      string
 	identity string
+	// logins are the identities' logins, shared by every client made from the same one.
+	logins *identityLogins
 	// runID, when set, is the run c acts in the name of, sent in RunHeader.
 	runID int64
 	// regrant, when set, sends the run's grant again after the gateway answered that it holds none for the run.
@@ -570,6 +572,9 @@ func (c *Client) sendOnce(ctx context.Context, o ordering, method, action string
 	req.Header.Set("Accept", "application/json")
 	if c.identity != "" {
 		req.Header.Set(identityHeader, c.identity)
+		if login := c.logins.of(c.identity); login != "" {
+			req.Header.Set(identityLoginHeader, login)
+		}
 	}
 	if d, ok := github.ExchangeTimeout(ctx); ok && d > 0 {
 		req.Header.Set(exchangeTimeoutHeader, strconv.FormatInt(max(d.Milliseconds(), 1), 10))
