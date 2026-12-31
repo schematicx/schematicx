@@ -3,9 +3,11 @@ package jiratest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -31,9 +33,13 @@ type API struct {
 	custom   bool
 	posted   []string
 	answers  []Answer
+	comments map[string][]jira.Comment
+	// commentAnswers are how the next comment POSTs are answered, one each.
+	commentAnswers []Answer
+	commentsPosted int
 }
 
-// Answer is how the fake answers one transition POST.
+// Answer is how the fake answers one transition or comment POST.
 type Answer struct {
 	// Apply moves the issue before answering.
 	Apply bool
@@ -167,5 +173,74 @@ func (a *API) move(key, id string) error {
 	a.issues[key] = issue
 	return nil
 }
+
+// AnswerNextComments makes the next comment POSTs answer as answers do, one each, and the later ones succeed; an
+// Answer that applies keeps the comment.
+func (a *API) AnswerNextComments(answers ...Answer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.commentAnswers = append(a.commentAnswers, answers...)
+}
+
+// PutComment adds a comment by author with body, a document in Jira's format, to issue key.
+func (a *API) PutComment(key, author string, body json.RawMessage) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.keep(key, author, body)
+}
+
+func (a *API) keep(key, author string, body json.RawMessage) string {
+	if a.comments == nil {
+		a.comments = map[string][]jira.Comment{}
+	}
+	id := strconv.Itoa(10000 + len(a.comments[key]))
+	a.comments[key] = append(a.comments[key], jira.Comment{
+		ID: id, Author: jira.User{AccountID: author}, Body: append(json.RawMessage(nil), body...),
+	})
+	return id
+}
+
+// CommentsPosted counts the comment POSTs so far, answered or not.
+func (a *API) CommentsPosted() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.commentsPosted
+}
+
+// AddComment keeps body as a comment by Own on issue key and answers its id, unless the next comment Answer says
+// otherwise.
+func (a *API) AddComment(_ context.Context, key string, body json.RawMessage) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.commentsPosted++
+	if _, ok := a.issues[key]; !ok {
+		return "", &jira.StatusError{Method: http.MethodPost, Path: "/rest/api/3/issue/" + key + "/comment", Code: 404}
+	}
+	answer := Answer{Apply: true}
+	if len(a.commentAnswers) > 0 {
+		answer, a.commentAnswers = a.commentAnswers[0], a.commentAnswers[1:]
+	}
+	id := ""
+	if answer.Apply {
+		id = a.keep(key, Own, body)
+	}
+	if answer.Err != nil {
+		return "", answer.Err
+	}
+	return id, nil
+}
+
+// Comments answers the comments on issue key, oldest first, or a 404 when there is no such issue.
+func (a *API) Comments(ctx context.Context, key string) ([]jira.Comment, error) {
+	if _, err := a.GetIssue(ctx, key); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.comments[key]), nil
+}
+
+// Myself answers Own.
+func (a *API) Myself(context.Context) (string, error) { return Own, nil }
 
 var _ jira.API = (*API)(nil)

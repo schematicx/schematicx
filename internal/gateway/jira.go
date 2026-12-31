@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,6 +24,16 @@ type jiraAccountWire struct {
 type jiraTransitionWire struct {
 	ID string `json:"id"`
 }
+
+// jiraCommentWire is the body of commenting on an issue, a document in Jira's format (ADF), and the answer, the
+// comment's id.
+type jiraCommentWire struct {
+	Body json.RawMessage `json:"body,omitempty"`
+	ID   string          `json:"id,omitempty"`
+}
+
+// maxJiraComment bounds a comment's document; Jira itself takes at most 32,767 characters of text.
+const maxJiraComment = 256 << 10
 
 // jiraSiteParam names the Jira site the engine's settings read.
 const jiraSiteParam = "site"
@@ -115,6 +126,42 @@ func (s *Server) jiraTransition(w http.ResponseWriter, r *http.Request) {
 	}
 	err := client.Transition(r.Context(), key, body.ID)
 	s.answerJira(w, r, "jira transition", doneWire{}, err)
+}
+
+func (s *Server) jiraComments(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira comments")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	if !isKey {
+		return
+	}
+	comments, err := client.Comments(r.Context(), key)
+	s.answerJira(w, r, "jira comments", comments, err)
+}
+
+func (s *Server) jiraComment(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira comment")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	var body jiraCommentWire
+	if !isKey || !s.decode(w, r, "jira comment", &body) {
+		return
+	}
+	var doc struct {
+		Type string `json:"type"`
+	}
+	if len(body.Body) > maxJiraComment || json.Unmarshal(body.Body, &doc) != nil || doc.Type != "doc" {
+		s.writeError(w, errorWire{
+			Kind: kindBadRequest, Message: "the body is not a Jira document of at most 256 KiB",
+		})
+		return
+	}
+	id, err := client.AddComment(r.Context(), key, body.Body)
+	s.answerJira(w, r, "jira comment", jiraCommentWire{ID: id}, err)
 }
 
 func (s *Server) jiraMyself(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +290,28 @@ func (j JiraClient) Transition(ctx context.Context, key, id string) error {
 		return fmt.Errorf("move Jira issue %s by transition %s through the gateway: %w", key, id, err)
 	}
 	return nil
+}
+
+// AddComment posts body, a document in Jira's format, as a comment on the issue with key (ABC-12) and answers the
+// comment's id.
+func (j JiraClient) AddComment(ctx context.Context, key string, body json.RawMessage) (string, error) {
+	query := url.Values{jiraSiteParam: {j.site}}
+	var added jiraCommentWire
+	err := j.client.send(ctx, http.MethodPost, jiraPrefix+"/issues/"+url.PathEscape(key)+"/comments?"+query.Encode(),
+		jiraCommentWire{Body: body}, &added)
+	if err != nil {
+		return "", fmt.Errorf("comment on Jira issue %s through the gateway: %w", key, err)
+	}
+	return added.ID, nil
+}
+
+// Comments returns every comment on the issue with key (ABC-12), oldest first.
+func (j JiraClient) Comments(ctx context.Context, key string) ([]jira.Comment, error) {
+	var comments []jira.Comment
+	if err := j.get(ctx, "/issues/"+url.PathEscape(key)+"/comments", nil, &comments); err != nil {
+		return nil, fmt.Errorf("read the comments of Jira issue %s through the gateway: %w", key, err)
+	}
+	return comments, nil
 }
 
 // Myself returns the accountId of the account of the gateway's Jira access.

@@ -179,6 +179,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if err := s.engine.Store.SetPullRequest(ctx, s.run.ID, existing.Number, existing.URL); err != nil {
 		return ToolResult{}, err
 	}
+	s.engine.commentPullRequestOnTicket(ctx, s.run.Letter, s.run.Number, s.run.Repo, existing.Number, existing.URL)
 	if err := s.engine.Store.SetPullRequestDetails(ctx, s.run.ID, existing.Title, existing.Additions,
 		existing.Deletions); err != nil {
 		return ToolResult{}, err

@@ -130,3 +130,43 @@ func TestSetTicketWriteOutcome_CountsEachTryAndKeepsTheLatestError(t *testing.T)
 		t.Errorf("pending writes (-want +got):\n%s", diff)
 	}
 }
+
+func TestAddTicketCommentWrite_KeepsOneCommentPerWorkItemAndLink(t *testing.T) {
+	// Given G-1 from ABC-7 whose comment about PR 5 was sent and is done as Jira's comment 10001
+	s := openMigrated(t)
+	number := jiraItem(t, s, "ABC-7")
+	link := "https://github.com/acme/widgets/pull/5"
+	first, err := s.AddTicketCommentWrite(t.Context(), "G", number, link, "Pull request: [#5]("+link+")", writeTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkTicketWriteSent(t.Context(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTicketCommentDone(t.Context(), first.ID, "10001"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When keeping a comment of G-1 about PR 5 again, and one about PR 6
+	again, err := s.AddTicketCommentWrite(t.Context(), "G", number, link, "other text", writeTime.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.AddTicketCommentWrite(t.Context(), "G", number, link[:len(link)-1]+"6", "PR 6", writeTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the one about PR 5 is the first write, sent and done as 10001 after one try, and the one about PR 6 is new
+	want := factory.TicketWrite{
+		ID: first.ID, Letter: "G", Number: number, Tracker: factory.JiraTracker, Ticket: "ABC-7",
+		Kind: factory.TicketCommentWrite, Text: "Pull request: [#5](" + link + ")", Link: link, CreatedAt: writeTime,
+		Status: factory.WriteDone, Attempts: 1, Sent: true, TrackerCommentID: "10001",
+	}
+	if diff := cmp.Diff(want, again); diff != "" {
+		t.Errorf("kept write (-want +got):\n%s", diff)
+	}
+	if other.ID == first.ID || other.Status != factory.WritePending || other.Sent {
+		t.Errorf("write about PR 6 = %+v, want a new pending one", other)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -390,5 +391,115 @@ func TestServer_RefusesAJiraMoveWhoseIdIsNotDigits(t *testing.T) {
 	}
 	if got := moves(); len(got) != 0 {
 		t.Errorf("moves = %v, want none", got)
+	}
+}
+
+// commentableJira is a Jira keeping the comments POSTed on ABC-1 by the gateway's access, acc-factory, and counting
+// every request it got.
+func commentableJira(t *testing.T) (site string, requests *atomic.Int64) {
+	t.Helper()
+	requests = &atomic.Int64{}
+	var mu sync.Mutex
+	var comments []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Authorization") != "Basic "+jiraAccess {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method + " " + r.URL.Path {
+		case "GET /rest/api/3/myself":
+			_ = json.NewEncoder(w).Encode(map[string]any{"accountId": "acc-factory"})
+		case "POST /rest/api/3/issue/ABC-1/comment":
+			var body struct {
+				Body json.RawMessage `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			comment := map[string]any{
+				"id": strconv.Itoa(1000 + len(comments)), "author": map[string]any{"accountId": "acc-factory"},
+				"body": body.Body,
+			}
+			comments = append(comments, comment)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(comment)
+		case "GET /rest/api/3/issue/ABC-1/comment":
+			_ = json.NewEncoder(w).Encode(map[string]any{"startAt": 0, "total": len(comments), "comments": comments})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, requests
+}
+
+func TestServer_CommentsOnAJiraIssueForTheEngineAndRefusesARunsKeyBeforeJiraIsCalled(t *testing.T) {
+	// Given a gateway holding the access to a Jira keeping ABC-1's comments, with run 1 granted
+	site, requests := commentableJira(t)
+	t.Setenv(jiraAccessEnv, jiraAccess)
+	s, err := gateway.New(gateway.Tokens{
+		GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t"), JiraSite: site, JiraEnv: jiraAccessEnv,
+	}, gateway.Settings{}, gateway.CopiesConfig{
+		Dir: t.TempDir(), URL: func(r string) string { return "http://127.0.0.1:1/" + r + ".git" },
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantRun(t, s.Copies(), 1)
+	target := "/gateway/v1/jira/issues/ABC-1/comments?site=" + url.QueryEscape(site)
+	runKey := http.Header{gateway.RunHeader: {"1"}, gateway.RunKeyHeader: {s.Copies().RunKey(1)}}
+	body := `{"body":{"type":"doc","version":1,"content":[]}}`
+
+	// When run 1's key asks to comment on ABC-1, as a job and on the gateway's listener
+	asJob := gateway.ServeJob(s, http.MethodPost, target, runKey).Status
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+target, strings.NewReader(body))
+	maps.Copy(req.Header, runKey)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+
+	// Then both are refused, and Jira got no request
+	for name, status := range map[string]int{"as a job": asJob, "on the listener": rec.Code} {
+		if status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusNotFound {
+			t.Errorf("the run's comment %s: status = %d, want it refused", name, status)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("Jira got %d requests from the run's comments, want none", n)
+	}
+
+	// When the engine's tracker comments a link on ABC-1 through the gateway and looks for its own comment
+	tracker := jira.NewTracker(engineClient(t, s).Jira(site), site)
+	link := "https://github.com/acme/widgets/pull/5"
+	posted, err := tracker.PostComment(t.Context(), "ABC-1", "Pull request: [acme/widgets#5]("+link+")")
+	if err != nil {
+		t.Fatalf("PostComment = %v, want nil", err)
+	}
+	found, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then the comment Jira kept is the one found
+	if err != nil || posted == "" || found != posted {
+		t.Errorf("OwnComment = %q, %v; want the posted comment %q", found, err, posted)
+	}
+}
+
+func TestServer_RefusesAJiraCommentThatIsNoDocument(t *testing.T) {
+	// Given a gateway holding the access to a Jira keeping ABC-1's comments
+	site, requests := commentableJira(t)
+	var logs bytes.Buffer
+	client := jiraGateway(t, site, &logs).Jira(site)
+
+	// When the engine asks to comment a JSON string, and a document larger than the bound
+	_, asText := client.AddComment(t.Context(), "ABC-1", json.RawMessage(`"Hello"`))
+	large := `{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"` +
+		strings.Repeat("a", 300<<10) + `"}]}]}`
+	_, asLarge := client.AddComment(t.Context(), "ABC-1", json.RawMessage(large))
+
+	// Then both are refused, and Jira got no request
+	if asText == nil || asLarge == nil {
+		t.Errorf("AddComment = %v and %v, want both refused", asText, asLarge)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("Jira got %d requests, want none", n)
 	}
 }

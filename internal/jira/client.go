@@ -230,6 +230,48 @@ func (c *Client) Transition(ctx context.Context, key, id string) error {
 	return nil
 }
 
+// Comment is a comment on a Jira issue: its id, who wrote it, and its text in Jira's document format (ADF).
+type Comment struct {
+	ID     string          `json:"id"`
+	Author User            `json:"author"`
+	Body   json.RawMessage `json:"body"`
+}
+
+// AddComment posts body, a document in Jira's format (ADF), as a comment on the issue with key (ABC-12) and answers
+// the comment's id.
+func (c *Client) AddComment(ctx context.Context, key string, body json.RawMessage) (string, error) {
+	var added struct {
+		ID string `json:"id"`
+	}
+	path := "/rest/api/3/issue/" + url.PathEscape(key) + "/comment"
+	if err := c.post(ctx, path, map[string]json.RawMessage{"body": body}, &added); err != nil {
+		return "", fmt.Errorf("comment on Jira issue %s: %w", key, err)
+	}
+	if added.ID == "" {
+		return "", fmt.Errorf("comment on Jira issue %s: Jira named no comment", key)
+	}
+	return added.ID, nil
+}
+
+// Comments returns every comment on the issue with key (ABC-12), oldest first, reading them page by page.
+func (c *Client) Comments(ctx context.Context, key string) ([]Comment, error) {
+	var comments []Comment
+	for {
+		query := url.Values{"startAt": {strconv.Itoa(len(comments))}, "maxResults": {"100"}, "orderBy": {"created"}}
+		var page struct {
+			Comments []Comment `json:"comments"`
+			Total    int       `json:"total"`
+		}
+		if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/comment", query, &page); err != nil {
+			return nil, fmt.Errorf("read the comments of Jira issue %s: %w", key, err)
+		}
+		comments = append(comments, page.Comments...)
+		if len(page.Comments) == 0 || len(comments) >= page.Total {
+			return comments, nil
+		}
+	}
+}
+
 // Myself returns the accountId of the account the access belongs to, asking Jira until it has answered once.
 func (c *Client) Myself(ctx context.Context) (string, error) {
 	c.mu.Lock()

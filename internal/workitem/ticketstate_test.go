@@ -30,7 +30,8 @@ func jiraPoller(api *jiratest.API, s *sqlite.Store, logs *bytes.Buffer) *workite
 		Tracker: jira.NewTracker(api, "https://example.atlassian.net"), Trust: jira.NewTrust([]string{"alice"}),
 		Store: s, Definition: definition.Fixed(def), Repos: []string{"ABC"},
 		RepoOf: map[string]string{"ABC": "acme/widgets"}, WritesOf: jira.TrackerName,
-		Logger: slog.New(slog.NewTextHandler(logs, nil)), Now: func() time.Time { return pollTime },
+		Comments: jira.NewTracker(api, "https://example.atlassian.net"),
+		Logger:   slog.New(slog.NewTextHandler(logs, nil)), Now: func() time.Time { return pollTime },
 	}
 }
 
@@ -187,7 +188,7 @@ func TestRetryTicketWrites_KeepsATicketsLaterWriteWhileAnEarlierOneFails(t *test
 	log := slog.New(slog.DiscardHandler)
 
 	// When retrying the pending Jira writes
-	if err := workitem.RetryTicketWrites(t.Context(), tracker, s, log, jira.TrackerName); err != nil {
+	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName); err != nil {
 		t.Fatal(err)
 	}
 

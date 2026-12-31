@@ -34,6 +34,61 @@ func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number i
 	return ticketWrite(PendingTicketWritesRow(row))
 }
 
+// AddTicketCommentWrite keeps a pending comment of text, about link, on the ticket of the work item letter-number,
+// made at at, unless one about link is kept already, and returns the kept write, whatever its status.
+func (s *Store) AddTicketCommentWrite(ctx context.Context, letter string, number int, link, text string,
+	at time.Time,
+) (factory.TicketWrite, error) {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return factory.TicketWrite{}, fmt.Errorf("keep the comment on %s about %s: %w", factory.Ref(letter, number),
+			link, err)
+	}
+	q := New(tx)
+	err = q.AddTicketCommentWrite(ctx, AddTicketCommentWriteParams{
+		Text: text, Link: link, CreatedAt: at.UTC().Format(time.RFC3339), Letter: letter, Number: int64(number),
+	})
+	var row TicketCommentWriteRow
+	if err == nil {
+		row, err = q.TicketCommentWrite(ctx, TicketCommentWriteParams{Letter: letter, Number: int64(number), Link: link})
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return factory.TicketWrite{}, fmt.Errorf("keep the comment on %s about %s: %w", factory.Ref(letter, number),
+			link, err)
+	}
+	return ticketWrite(PendingTicketWritesRow(row))
+}
+
+// MarkTicketWriteSent keeps that the comment write with id is about to be sent, so that a later try, also after a
+// restart, looks for it on the ticket before it sends it again.
+func (s *Store) MarkTicketWriteSent(ctx context.Context, id int64) error {
+	n, err := New(s.writer).MarkTicketWriteSent(ctx, id)
+	if err == nil && n == 0 {
+		err = fmt.Errorf("no such write")
+	}
+	if err != nil {
+		return fmt.Errorf("mark ticket write %d sent: %w", id, err)
+	}
+	return nil
+}
+
+// SetTicketCommentDone counts one more try of the comment write with id and keeps it done as the tracker's comment
+// commentID.
+func (s *Store) SetTicketCommentDone(ctx context.Context, id int64, commentID string) error {
+	n, err := New(s.writer).SetTicketCommentDone(ctx, SetTicketCommentDoneParams{TrackerCommentID: commentID, ID: id})
+	if err == nil && n == 0 {
+		err = fmt.Errorf("no such write")
+	}
+	if err != nil {
+		return fmt.Errorf("keep ticket write %d done as comment %s: %w", id, commentID, err)
+	}
+	return nil
+}
+
 // PendingTicketWrites returns the pending writes to tickets of tracker, oldest first.
 func (s *Store) PendingTicketWrites(ctx context.Context, tracker string) ([]factory.TicketWrite, error) {
 	rows, err := New(s.reader).PendingTicketWrites(ctx, tracker)
@@ -77,6 +132,6 @@ func ticketWrite(row PendingTicketWritesRow) (factory.TicketWrite, error) {
 		ID: row.ID, Letter: row.Letter, Number: int(row.Number), Tracker: row.Tracker, Ticket: row.TicketKey,
 		Kind: factory.TicketWriteKind(row.Kind), State: factory.State(row.State), Text: row.Text, CreatedAt: created,
 		Status: factory.TicketWriteStatus(row.Status), Attempts: int(row.Attempts), LastError: row.LastError,
-		Sent: row.Sent != 0, TrackerCommentID: row.TrackerCommentID,
+		Sent: row.Sent != 0, TrackerCommentID: row.TrackerCommentID, Link: row.Link,
 	}, nil
 }
