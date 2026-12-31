@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -83,8 +82,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if lost {
 		shown, err := s.showsComment(ctx, attempt)
 		if err != nil {
-			return refused(fmt.Sprintf("comment_pr could not check whether your last comment reached pull request #%d; "+
-				"nothing was posted, call comment_pr again: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
+			return commentUnread(number, err), nil
 		}
 		if shown {
 			if err := s.recordComment(ctx, attempt); err != nil {
@@ -139,16 +137,26 @@ func commented(number int) ToolResult {
 // it is not found the attempt stays stored, so the same call again looks for it before posting.
 func (s ToolSet) commentUnanswered(ctx context.Context, attempt factory.CommentAttempt, lost error) (ToolResult, error) {
 	shown, err := s.showsComment(ctx, attempt)
+	if err != nil {
+		return commentUnread(attempt.PR, err), nil
+	}
 	if !shown {
-		err = errors.Join(lost, err)
 		return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost and the comment could not be found on pull "+
 			"request #%d, where it may still appear; call comment_pr again with the same text, which looks for it "+
-			"before posting: %s", attempt.PR, commandoutput.FirstLine(err.Error(), err))), nil
+			"before posting: %s", attempt.PR, commandoutput.FirstLine(lost.Error(), lost))), nil
 	}
 	if err := s.recordComment(ctx, attempt); err != nil {
 		return ToolResult{}, err
 	}
 	return commented(attempt.PR), nil
+}
+
+// commentUnread refuses a call whose comment on PR number lost its answer, now or in an earlier call, and could not be
+// looked for because of err.
+func commentUnread(number int, err error) ToolResult {
+	return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost, so the comment may be on pull request #%d already, "+
+		"and it could not be looked for; call comment_pr again with the same text, which looks for it before posting: %s",
+		number, commandoutput.FirstLine(err.Error(), err)))
 }
 
 // showsComment reports whether the PR holds attempt's comment by the login the run posts as, giving GitHub some seconds

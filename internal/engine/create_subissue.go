@@ -109,9 +109,11 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		closed.Text += " Filing the task again creates a new issue."
 		return closed, nil
 	case errors.Is(err, ticket.ErrMayExist):
-		return refused("create_subissue could not confirm whether GitHub created the issue, so it may exist: " +
-			oneLine(err) + ". File the task again with the same title, which looks for that issue before creating one. " +
-			"If that fails too, stop the run and name the task and GitHub's reason, so a person can look."), nil
+		return refused(fmt.Sprintf("create_subissue could not confirm whether GitHub created the issue, so it may exist: "+
+			"%s. File the task again with the same title, which looks for that issue before creating one. If that fails "+
+			"too, stop the run and name the task, GitHub's reason and the way on: a person can link that issue to #%d, or "+
+			"add a sub-issue with this title there, and filing the task again then answers it.",
+			oneLine(err), keyNumber(s.run.TicketKey))), nil
 	case err != nil && created.Key == "":
 		reason := "create_subissue could not create the issue: " + oneLine(err)
 		if mayExist {

@@ -71,6 +71,9 @@ func (l lostCommentAnswer) CreateComment(ctx context.Context, repo string, numbe
 const commentNotFound = "comment_pr: GitHub's answer was lost and the comment could not be found on pull request #12, " +
 	"where it may still appear; call comment_pr again with the same text, which looks for it before posting"
 
+// commentUnread starts comment_pr's answer to a comment on PR #12 whose answer was lost and that could not be looked for.
+const commentUnread = "comment_pr: GitHub's answer was lost, so the comment may be on pull request #12 already"
+
 // lostCommentFixture is a comment_pr fixture on PR #12 whose token's login is factory-bot and whose gateway loses
 // the answer to each comment, posting it unless unsent.
 func lostCommentFixture(t *testing.T, gh *commentPRGitHub, unsent bool) fixture {
@@ -137,14 +140,61 @@ func TestCommentPR_SaysTheCommentMayBePostedWhenTheAnswerWasLostAndTheCommentsCa
 	// When the agent calls comment_pr
 	answer := commentPRRun(t, f, textArgs(t, "hi"))
 
-	// Then the answer is an error saying the comment may still appear, and no comment entry is recorded
-	want := commentNotFound
+	// Then the answer is an error saying the comment may be on the PR already, and no comment entry is recorded
+	want := commentUnread
 	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, want) {
 		t.Errorf("answer = %+v, want an error starting %q", answer, want)
 	}
 	if got := commentEntries(t, f); len(got) != 0 {
 		t.Errorf("comment entries = %+v, want none", got)
 	}
+}
+
+func TestCommentPR_SaysTheCommentMayBePostedWhenTheLoginItPostsAsIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose comment on PR #12 is posted with its answer lost, and whose token's login is unknown
+	gh := &commentPRGitHub{state: "open"}
+	f := lostCommentFixture(t, gh, false)
+	f.engine.Trust = github.NewTrust("", nil)
+
+	// When the agent calls comment_pr
+	answer := commentPRRun(t, f, textArgs(t, "hi"))
+
+	// Then the answer is an error saying the comment may be on the PR already
+	if !answer.IsError || !strings.HasPrefix(answer.Content[0].Text, commentUnread) {
+		t.Errorf("answer = %+v, want an error starting %q", answer, commentUnread)
+	}
+}
+
+func TestCommentPR_SaysTheLostCommentMayBePostedWhenTheNextCallCannotReadTheComments(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose comment on PR #12 lost its answer and was not found, and a GitHub whose comments are unreadable
+	// since
+	gh := &commentPRGitHub{state: "open"}
+	f := lostCommentFixture(t, gh, true)
+	tools, _ := commentPRTools(t, f)
+	args := json.RawMessage(textArgs(t, "hi"))
+	if answer, err := tools.Call(t.Context(), "comment_pr", args); err != nil || !answer.IsError {
+		t.Fatalf("first call = %+v, %v; want an error answer", answer, err)
+	}
+	f.engine.Pulls = unreadableComments{f.engine.Pulls}
+
+	// When the agent calls comment_pr again
+	answer, err := tools.Call(t.Context(), "comment_pr", args)
+
+	// Then the error says that the first comment may be on the PR already
+	if err != nil || !answer.IsError || !strings.Contains(answer.Text, "may be on pull request #12 already") {
+		t.Errorf("second call = %+v, %v; want an error saying the comment may be on the PR already", answer, err)
+	}
+}
+
+// unreadableComments is Pulls whose PR comments cannot be read.
+type unreadableComments struct{ engine.Pulls }
+
+func (unreadableComments) PullRequestComments(context.Context, string, int) ([]github.IssueComment, error) {
+	return nil, errors.New("GitHub answered 502")
 }
 
 func TestCommentPR_PostsNothingMoreWhenTheNextCallFindsTheCommentWhoseAnswerWasLost(t *testing.T) {

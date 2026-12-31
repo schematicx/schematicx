@@ -77,6 +77,8 @@ type subIssuesGitHub struct {
 	failsOlder bool
 	// closesCreated creates each issue closed, as when a person closed it right after.
 	closesCreated bool
+	// linksCreated makes each created issue a sub-issue of #7, as when a person linked it right after.
+	linksCreated bool
 	// refusesNextCreate refuses to create an issue once one is created.
 	refusesNextCreate bool
 }
@@ -163,6 +165,9 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			issue["state"] = "closed"
 		}
 		g.created[int64(1000+g.next)] = issue
+		if g.linksCreated {
+			g.subs = append(g.subs, issue)
+		}
 		g.next++
 		if g.losesCreate {
 			w.WriteHeader(http.StatusCreated)

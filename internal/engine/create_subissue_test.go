@@ -278,6 +278,46 @@ func TestCreateSubissue_SaysTheLostIssueMayStillAppearWhenGitHubRefusesTheNextOn
 	}
 }
 
+func TestCreateSubissue_SaysHowAPersonCanSettleALostIssueThatCannotBeLookedFor(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose new issue lost its answer and is never listed
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.hidden = true, 100
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task
+	answer := createSubissueRun(t, f, subissueArgs("Add the label"))[0]
+
+	// Then the error says that a sub-issue of #7 with this title, linked by a person, settles it
+	want := "a person can link that issue to #7, or add a sub-issue with this title there"
+	if !answer.IsError || !strings.Contains(answer.Content[0].Text, want) {
+		t.Errorf("answer = %+v, want an error containing %q", answer, want)
+	}
+}
+
+func TestCreateSubissue_AnswersTheSubIssueAPersonLinkedForATaskWhoseLostIssueIsNeverListed(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose new issue #20 lost its answer and is never listed, and a person who links it to #7
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.hidden, gh.linksCreated = true, 100, true
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the first answer is an error, and the second names #20 as an existing sub-issue
+	if !answers[0].IsError {
+		t.Errorf("first answer = %+v, want an error", answers[0])
+	}
+	if a := answers[1]; a.IsError || !strings.HasPrefix(a.Content[0].Text, "#20 Add the label already exists") {
+		t.Errorf("second answer = %+v, want #20 Add the label already exists", a)
+	}
+}
+
 func TestCreateSubissue_FilesNothingWhenTheIssueWhoseAnswerWasLostWasClosedBeforeTheNextCall(t *testing.T) {
 	t.Parallel()
 
