@@ -231,7 +231,7 @@ func rewriteConfig(t *testing.T, home string, change func(*config.Config)) {
 }
 
 func TestStart_RefusesAZeroSessionIdleDaysWithoutListening(t *testing.T) {
-	// Given a home whose config listens on a free address with session_idle_days 0
+	// Given a home whose config listens on a reserved address, which refuses dials, with session_idle_days 0
 	home := t.TempDir()
 	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
 	addr := porttest.Reserve(t).Addr()
