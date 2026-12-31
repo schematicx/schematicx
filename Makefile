@@ -23,11 +23,14 @@ web-build:
 pixel-diff-warm: web-build
 	cd web/pixel-diff && npm ci --no-audit --no-fund && node warm.mjs
 
+# Go caches no test results for -shuffle runs, so only CI (where GitHub Actions sets CI) shuffles and runs every package.
+GO_TEST_FLAGS := $(strip -race $(if $(CI),-shuffle=on))
+
 check-go: paths web-build
 	golangci-lint fmt --diff
 	golangci-lint run
 	sqlc diff
-	go test -race -shuffle=on ./...
+	go test $(GO_TEST_FLAGS) ./...
 	go run ./cmd/schematicx check
 
 web-lint: web-build
