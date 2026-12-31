@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -63,10 +64,35 @@ type Config struct {
 	OutsideReviewers map[string]string `yaml:"outside_reviewers,omitempty"`
 	// MCPServers are the MCP servers a station's tools may name as <server>/<tool>, by name.
 	MCPServers map[string]MCPServer `yaml:"mcp_servers,omitempty"`
+	// Jira, when set, is the Jira site whose labelled tickets of its projects start work too; nil polls no Jira.
+	Jira *Jira `yaml:"jira,omitempty"`
 	// IdentityOrder are the names of Identities in the order config.yaml writes them.
 	IdentityOrder []string `yaml:"-"`
 	// OutsideReviewerOrder are the names of OutsideReviewers in the order config.yaml writes them.
 	OutsideReviewerOrder []string `yaml:"-"`
+}
+
+// DefaultJiraTokenEnv names the variable holding the Jira access where a jira block leaves token_env out.
+const DefaultJiraTokenEnv = "JIRA_AUTHORIZATION" //nolint:gosec // the name of a variable, not an access
+
+// Jira is a Jira Cloud site the factory reads tickets from: a ticket of a listed project, labelled by a trusted
+// account, starts work in the repo its project names.
+type Jira struct {
+	// Site is the site's https address, such as https://example.atlassian.net.
+	Site string `yaml:"site"`
+	// TokenEnv names the variable holding the access, sent as Basic authorization, of the gateway `schematicx start`
+	// runs; DefaultJiraTokenEnv when left out. A gateway of its own reads its gateway.yaml's instead.
+	TokenEnv string `yaml:"token_env,omitempty"`
+	// Projects are the projects polled, each with the repo its work is done in.
+	Projects []JiraProject `yaml:"projects"`
+	// TrustedAccountIDs are the accountIds whose labels start work; the access's own account never does.
+	TrustedAccountIDs []string `yaml:"trusted_account_ids,omitempty"`
+}
+
+// JiraProject is a Jira project polled, by its key, and the repo, as owner/repo of repos, its work is done in.
+type JiraProject struct {
+	Key  string `yaml:"key"`
+	Repo string `yaml:"repo"`
 }
 
 // PersonName is the name requires gives the person, so no identity or outside reviewer may take it.
@@ -111,7 +137,8 @@ func (s MCPServer) AccessEnv() []string {
 	return envs
 }
 
-// HiddenEnvs are the variables no agent's program gets: the identities' token_env and every MCP server's access.
+// HiddenEnvs are the variables no agent's program gets: the identities' token_env, every MCP server's access and the
+// Jira access.
 func (c Config) HiddenEnvs() []string {
 	var envs []string
 	for _, identity := range c.Identities {
@@ -121,6 +148,9 @@ func (c Config) HiddenEnvs() []string {
 	}
 	for _, s := range c.MCPServers {
 		envs = append(envs, s.AccessEnv()...)
+	}
+	if c.Jira != nil {
+		envs = append(envs, c.Jira.TokenEnv)
 	}
 	return envs
 }
@@ -200,6 +230,15 @@ type fileConfig struct {
 	Identities       map[string]fileIdentity  `yaml:"identities"`
 	OutsideReviewers map[string]string        `yaml:"outside_reviewers"`
 	MCPServers       map[string]fileMCPServer `yaml:"mcp_servers"`
+	Jira             *fileJira                `yaml:"jira"`
+}
+
+// fileJira is Jira as decoded from the file, keeping its lists raw so a list differs from a single value.
+type fileJira struct {
+	Site              string    `yaml:"site"`
+	TokenEnv          string    `yaml:"token_env"`
+	Projects          yaml.Node `yaml:"projects"`
+	TrustedAccountIDs yaml.Node `yaml:"trusted_account_ids"`
 }
 
 // fileMCPServer is MCPServer as decoded from the file, keeping command and env raw so an empty list differs from none.
@@ -284,11 +323,116 @@ func parse(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	c.Jira, err = jiraSettings(f.Jira, c.Repos)
+	if err != nil {
+		return Config{}, err
+	}
+	if c.Jira != nil {
+		if err := checkJiraAccessIsNotGitHubs(c.Jira.TokenEnv, "", c.Identities); err != nil {
+			return Config{}, err
+		}
+	}
+	if err := checkJiraAccessIsItsOwn(c); err != nil {
+		return Config{}, err
+	}
 	c.IdentityOrder, c.OutsideReviewerOrder, err = namedOrder(data)
 	if err != nil {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// jiraKeyPattern is a Jira project's key: a capital letter, then capitals, digits or underscores.
+var jiraKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// jiraSettings checks the jira block: an https site (http for a loopback host), token_env defaulted, at least one
+// project, each project key once and each naming a repo of repos, and each trusted account once. Nil gives nil.
+func jiraSettings(f *fileJira, repos []Repo) (*Jira, error) {
+	if f == nil {
+		return nil, nil
+	}
+	j := &Jira{Site: strings.TrimSuffix(f.Site, "/"), TokenEnv: f.TokenEnv}
+	if err := CheckJiraSite(j.Site); err != nil {
+		return nil, err
+	}
+	if j.TokenEnv == "" {
+		j.TokenEnv = DefaultJiraTokenEnv
+	}
+	if strings.HasPrefix(j.TokenEnv, "SCHEMATICX_") {
+		return nil, fmt.Errorf("jira's token_env %s starts with SCHEMATICX_, kept for the program's own settings; "+
+			"pick another variable", j.TokenEnv)
+	}
+	if f.Projects.Kind != 0 && f.Projects.Kind != yaml.SequenceNode {
+		return nil, errors.New("jira's projects is not a list")
+	}
+	if err := f.Projects.Decode(&j.Projects); err != nil && f.Projects.Kind != 0 {
+		return nil, fmt.Errorf("jira's projects: %w", err)
+	}
+	if len(j.Projects) == 0 {
+		return nil, errors.New("jira names no project; list each project's key and the repo its work is done in")
+	}
+	seen := map[string]bool{}
+	for _, p := range j.Projects {
+		if !jiraKeyPattern.MatchString(p.Key) {
+			return nil, fmt.Errorf("jira's project key %q is not a Jira project key such as ABC", p.Key)
+		}
+		if seen[p.Key] {
+			return nil, fmt.Errorf("jira lists project %s twice", p.Key)
+		}
+		seen[p.Key] = true
+		if !slices.ContainsFunc(repos, func(r Repo) bool { return strings.EqualFold(r.GitHub, p.Repo) }) {
+			return nil, fmt.Errorf("jira's project %s names repo %q, which repos does not list", p.Key, p.Repo)
+		}
+	}
+	var err error
+	if j.TrustedAccountIDs, err = stringList(f.TrustedAccountIDs, "jira's trusted_account_ids"); err != nil {
+		return nil, err
+	}
+	return j, nil
+}
+
+// checkJiraAccessIsItsOwn refuses an MCP server naming the variable of the Jira access, which only the gateway reads.
+func checkJiraAccessIsItsOwn(c Config) error {
+	if c.Jira == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.MCPServers)) {
+		if slices.Contains(c.MCPServers[name].AccessEnv(), c.Jira.TokenEnv) {
+			return fmt.Errorf("mcp server %s names %s, which holds the Jira access that only the gateway reads; "+
+				"leave it out", name, c.Jira.TokenEnv)
+		}
+	}
+	return nil
+}
+
+// checkJiraAccessIsNotGitHubs refuses a jira token_env that a GitHub token is read from, as main, an identity's token_env
+// or one of the variables GitHub's tools read: the token would go to Jira, or the Jira access to GitHub.
+func checkJiraAccessIsNotGitHubs(tokenEnv, main string, ids map[string]Identity) error {
+	if tokenEnv == main || mcpclient.HoldsGitHubToken(tokenEnv, nil) {
+		return fmt.Errorf("jira's token_env %s is the GitHub token's; give the Jira access its own variable", tokenEnv)
+	}
+	for _, name := range slices.Sorted(maps.Keys(ids)) {
+		if ids[name].TokenEnv == tokenEnv {
+			return fmt.Errorf("jira's token_env %s is identity %s's; give the Jira access its own variable", tokenEnv, name)
+		}
+	}
+	return nil
+}
+
+// CheckJiraSite wants raw to be a Jira site's https address with a host and no path, query or fragment; http is taken
+// for a loopback host only.
+func CheckJiraSite(raw string) error {
+	if raw == "" {
+		return errors.New("jira's site is missing; give the site's address, such as https://example.atlassian.net")
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname()))):
+		return fmt.Errorf("jira's site %q is not an https address", raw)
+	case u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return fmt.Errorf("jira's site %q has a path, a query, a fragment or a user, which a site cannot have", raw)
+	}
+	return nil
 }
 
 // namedOrder gives the names under identities and under outside_reviewers in data, each in the order written, as the

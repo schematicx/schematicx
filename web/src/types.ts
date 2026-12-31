@@ -48,6 +48,8 @@ export interface WorkItemWire {
   openedBy?: string;
   /** When the work item's issue was opened, UTC RFC 3339; absent for a work item without an issue. */
   openedAt?: string;
+  /** The ticket it started from in a tracker other than GitHub, such as `jira`; absent for any other work item. */
+  ticket?: { tracker: string; key: string; url: string };
   title: string;
   repo: string;
   /** The key of the factory the work item runs in. */
@@ -99,6 +101,8 @@ export interface WorkItemsResponse {
   triggerLabel: string;
   /** Whether GitHub could be read; when not, the tool that is not signed in and the command that fixes it. */
   github: { ok: boolean; error?: { tool: string; fix: string } };
+  /** Whether Jira could be read, in the shape of `github`: the variable or tool at fault and what fixes it. */
+  jira?: { ok: boolean; error?: { tool: string; fix: string } };
   /** Repositories (`owner/repo`) GitHub answers 404 for, so their new issues are not picked up; `[]` when none. */
   unreadableRepos?: string[];
 }

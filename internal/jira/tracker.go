@@ -1,0 +1,254 @@
+package jira
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/ticket"
+)
+
+// TrackerName is the Tracker of a Jira ticket.
+const TrackerName = "jira"
+
+// API is the calls on Jira that Tracker makes, as *Client answers them.
+type API interface {
+	Search(ctx context.Context, jql string) ([]Issue, error)
+	GetIssue(ctx context.Context, key string) (Issue, error)
+	Changelog(ctx context.Context, key string) (Changelog, error)
+}
+
+var _ API = (*Client)(nil)
+
+// Tracker is a Jira site's issues as a ticket.Tracker, read only: a label is a start signal and a project is what
+// Started lists. Writing to Jira is not supported, so every write answers an error wrapping ticket.ErrUnsupported.
+type Tracker struct {
+	api  API
+	site string
+}
+
+// NewTracker is the Tracker reading the issues of site (https://example.atlassian.net) through api.
+func NewTracker(api API, site string) Tracker {
+	return Tracker{api: api, site: strings.TrimSuffix(site, "/")}
+}
+
+var keyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*-[1-9][0-9]*$`)
+
+// IsKey reports whether key is a Jira issue's key, such as ABC-12.
+func IsKey(key string) bool { return keyPattern.MatchString(key) }
+
+// Started returns the issues of project that are not done and carry the label signal.
+func (tr Tracker) Started(ctx context.Context, project, signal string) ([]factory.Ticket, error) {
+	jql := fmt.Sprintf("project = %s AND statusCategory != Done AND labels = %s ORDER BY created ASC",
+		quote(project), quote(signal))
+	issues, err := tr.api.Search(ctx, jql)
+	if err != nil {
+		return nil, err
+	}
+	var started []factory.Ticket
+	for _, issue := range issues {
+		tk := tr.ticket(issue)
+		if tk.State != factory.Done && slices.Contains(tk.Labels, signal) {
+			started = append(started, tk)
+		}
+	}
+	return started, nil
+}
+
+// quote is s as a JQL string, which a label holding a colon needs.
+func quote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// Read returns the issue with key (ABC-12) as Jira has it now.
+func (tr Tracker) Read(ctx context.Context, key string) (factory.Ticket, error) {
+	if err := checkKey(key); err != nil {
+		return factory.Ticket{}, err
+	}
+	issue, err := tr.api.GetIssue(ctx, key)
+	if err != nil {
+		return factory.Ticket{}, err
+	}
+	return tr.ticket(issue), nil
+}
+
+// StartedBy returns, per label the issue with key (ABC-12) has, the accountId of whoever last added it, or OwnAccount for
+// the account of the access that read the changelog. The labels it was created with, which Jira logs no change for, were
+// added by its creator. For an issue that by now has another key or is done it answers an error wrapping
+// ticket.ErrMovedOn, since the search that listed it may be older than that.
+func (tr Tracker) StartedBy(ctx context.Context, key string) (map[string]string, error) {
+	if err := checkKey(key); err != nil {
+		return nil, err
+	}
+	// Read before the changelog: a label added between the two then has its change, and is not taken for the creator's.
+	issue, err := tr.api.GetIssue(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if issue.Key != key {
+		return nil, fmt.Errorf("%s is now %s: %w", key, issue.Key, ticket.ErrMovedOn)
+	}
+	if state(issue.Fields.Status.StatusCategory.Key) == factory.Done {
+		return nil, fmt.Errorf("%s is done: %w", key, ticket.ErrMovedOn)
+	}
+	changelog, err := tr.api.Changelog(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if changelog.Own == "" {
+		return nil, fmt.Errorf("read who labelled %s: the account of the Jira access is unknown", key)
+	}
+	adders := lastAdders(issue, changelog.Histories)
+	for label, account := range adders {
+		if account == changelog.Own {
+			adders[label] = OwnAccount
+		}
+	}
+	return adders, nil
+}
+
+// lastAdders is, per label issue has after histories, the accountId of whoever last added it.
+func lastAdders(issue Issue, histories []History) map[string]string {
+	histories = slices.Clone(histories)
+	slices.SortStableFunc(histories, func(a, b History) int {
+		return parseTime(a.Created).Compare(parseTime(b.Created))
+	})
+	createdWith := issue.Fields.Labels
+	type change struct {
+		author        string
+		before, after []string
+	}
+	var changes []change
+	for _, h := range histories {
+		for _, item := range h.Items {
+			if item.Field == "labels" {
+				changes = append(changes, change{
+					h.Author.AccountID, strings.Fields(item.FromString), strings.Fields(item.ToString),
+				})
+			}
+		}
+	}
+	if len(changes) > 0 {
+		createdWith = changes[0].before
+	}
+	adders := map[string]string{}
+	if issue.Fields.Creator != nil {
+		for _, label := range createdWith {
+			adders[label] = issue.Fields.Creator.AccountID
+		}
+	}
+	for _, c := range changes {
+		maps.DeleteFunc(adders, func(label, _ string) bool { return !slices.Contains(c.after, label) })
+		for _, label := range c.after {
+			if !slices.Contains(c.before, label) {
+				adders[label] = c.author
+			}
+		}
+	}
+	return adders
+}
+
+// SetState answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+func (tr Tracker) SetState(_ context.Context, key string, change ticket.StateChange) error {
+	return unsupported("set the state of %s to %s", key, change.State)
+}
+
+// Newest answers an error wrapping ticket.ErrUnsupported: the tracker creates no sub-tasks.
+func (tr Tracker) Newest(_ context.Context, parentKey string) (string, error) {
+	return "", unsupported("read the newest ticket beside %s", parentKey)
+}
+
+// CreateSubTask answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+func (tr Tracker) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (factory.Ticket, error) {
+	return factory.Ticket{}, unsupported("create a sub-task of %s", parentKey)
+}
+
+// LinkSubTask answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+func (tr Tracker) LinkSubTask(_ context.Context, parentKey, key string, _ []string) error {
+	return unsupported("link %s as a sub-task of %s", key, parentKey)
+}
+
+// SubTasks answers an error wrapping ticket.ErrUnsupported: the tracker reads no sub-tasks yet.
+func (tr Tracker) SubTasks(_ context.Context, parentKey string) ([]factory.Ticket, error) {
+	return nil, unsupported("list the sub-tasks of %s", parentKey)
+}
+
+// Blockers answers an error wrapping ticket.ErrUnsupported: the tracker reads no blockers yet.
+func (tr Tracker) Blockers(_ context.Context, key string) ([]factory.Ticket, error) {
+	return nil, unsupported("read the blockers of %s", key)
+}
+
+// AddLabel answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+func (tr Tracker) AddLabel(_ context.Context, key, label string) error {
+	return unsupported("add %s to %s", label, key)
+}
+
+// List answers an error wrapping ticket.ErrUnsupported: the tracker lists no tickets but Started's.
+func (tr Tracker) List(_ context.Context, project string, _ ticket.ListQuery) ([]factory.Ticket, error) {
+	return nil, unsupported("list the tickets of %s", project)
+}
+
+// Comment answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+func (tr Tracker) Comment(_ context.Context, key, _ string) error {
+	return unsupported("comment on %s", key)
+}
+
+func unsupported(format string, args ...any) error {
+	return fmt.Errorf(format+" in Jira: %w", append(args, ticket.ErrUnsupported)...)
+}
+
+func checkKey(key string) error {
+	if !IsKey(key) {
+		return fmt.Errorf("ticket key %q is not a Jira key such as ABC-12", key)
+	}
+	return nil
+}
+
+// ticket is issue as a ticket of tr's site.
+func (tr Tracker) ticket(issue Issue) factory.Ticket {
+	tk := factory.Ticket{
+		Tracker: TrackerName, Key: issue.Key, TrackerID: issue.ID, URL: tr.site + "/browse/" + issue.Key,
+		Title: issue.Fields.Summary, Text: Markdown(issue.Fields.Description), CreatedAt: parseTime(issue.Fields.Created),
+		State: state(issue.Fields.Status.StatusCategory.Key),
+	}
+	if issue.Fields.Reporter != nil {
+		tk.Author = issue.Fields.Reporter.AccountID
+	}
+	if len(issue.Fields.Labels) > 0 {
+		tk.Labels = slices.Clone(issue.Fields.Labels)
+	}
+	return tk
+}
+
+// state is the factory.State of Jira's status category key: new is to do, indeterminate in progress and done done. A
+// category Jira does not name is to do.
+func state(category string) factory.State {
+	switch category {
+	case "indeterminate":
+		return factory.InProgress
+	case "done":
+		return factory.Done
+	}
+	return factory.ToDo
+}
+
+// timeLayouts are the forms Jira writes a time in, with and without its milliseconds.
+var timeLayouts = []string{"2006-01-02T15:04:05.000-0700", "2006-01-02T15:04:05-0700", time.RFC3339Nano}
+
+// parseTime is Jira's time text in UTC, the zero time when it reads as none of timeLayouts.
+func parseTime(text string) time.Time {
+	for _, layout := range timeLayouts {
+		if t, err := time.Parse(layout, text); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// FormatTime is t as Jira writes a time.
+func FormatTime(t time.Time) string { return t.UTC().Format(timeLayouts[0]) }

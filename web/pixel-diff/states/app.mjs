@@ -121,6 +121,7 @@ export const targets = {
   allowCard: (page) => page.getByTestId("allow-card"),
   workItemsEmpty: (page) => page.getByTestId("work-items-empty"),
   githubError: (page) => page.getByTestId("work-items-github-error"),
+  jiraError: (page) => page.getByTestId("work-items-jira-error"),
   unreadableRepos: (page) => page.getByTestId("work-items-unreadable-repos"),
   workItemNotFound: (page) => page.getByTestId("work-item-not-found"),
   workItemOutput: (page) => page.getByTestId("work-item-output"),
@@ -197,6 +198,7 @@ const goScreen = (name, route, expect, steps, more = {}) => ({ name, route, expe
 const states = [
   goScreen("work-items-empty", "#work-items/empty", "work-items-empty", [{ click: "issuesButton" }, { wait: "workItemsEmpty" }], { scene: ["empty"] }),
   goScreen("work-items-github-error", "#work-items/github-error", "work-items-github-error", [{ goto: "#issues/github-error" }, { wait: "githubError" }]),
+  goScreen("work-items-jira-error", "#work-items/jira-error", "work-items-jira-error", [{ goto: "#issues/jira-error" }, { wait: "jiraError" }]),
   goScreen("work-items-unreadable-repo", "#work-items/unreadable-repo", "work-items-unreadable-repos", [
     { goto: "#issues/unreadable-repo" },
     { wait: "unreadableRepos" },

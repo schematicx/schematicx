@@ -859,3 +859,139 @@ func TestHiddenEnvs_NamesTheIdentitiesTokensAndTheMCPServersAccess(t *testing.T)
 		t.Errorf("HiddenEnvs() mismatch (-want +got):\n%s", diff)
 	}
 }
+
+// loadConfig writes content as a config file and loads it.
+func loadConfig(t *testing.T, content string) (Config, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(path)
+}
+
+const jiraRepos = "repos:\n  - { path: widgets, github: acme/widgets }\n"
+
+func TestLoad_ReadsTheJiraSiteItsProjectsAndTheTrustedAccounts(t *testing.T) {
+	// Given a config whose jira block names a site, project ABC worked on in acme/widgets, and one trusted account
+	content := jiraRepos + `jira:
+  site: https://acme.atlassian.net/
+  projects:
+    - { key: ABC, repo: acme/widgets }
+  trusted_account_ids: [557058:ann]
+`
+
+	// When loading it
+	got, err := loadConfig(t, content)
+	// Then it holds the site without its slash, the default token_env, the project and the account
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &Jira{
+		Site: "https://acme.atlassian.net", TokenEnv: DefaultJiraTokenEnv,
+		Projects: []JiraProject{{Key: "ABC", Repo: "acme/widgets"}}, TrustedAccountIDs: []string{"557058:ann"},
+	}
+	if diff := cmp.Diff(want, got.Jira); diff != "" {
+		t.Errorf("jira (-want +got):\n%s", diff)
+	}
+	if !slices.Contains(got.HiddenEnvs(), DefaultJiraTokenEnv) {
+		t.Errorf("HiddenEnvs = %v, want %s among them", got.HiddenEnvs(), DefaultJiraTokenEnv)
+	}
+}
+
+func TestLoad_ReadsNoJiraWithoutTheBlock(t *testing.T) {
+	// Given a config without a jira block
+	content := jiraRepos
+
+	// When loading it
+	got, err := loadConfig(t, content)
+	// Then it holds no Jira
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Jira != nil {
+		t.Errorf("Jira = %+v, want nil", got.Jira)
+	}
+}
+
+func TestLoad_RefusesAWrongJiraBlockNamingWhatIsWrong(t *testing.T) {
+	const site = "jira:\n  site: https://acme.atlassian.net\n"
+	const project = "  projects: [{ key: ABC, repo: acme/widgets }]\n"
+	for _, tc := range []struct{ name, content, want string }{
+		{"no site", "jira:\n" + project, "site"},
+		{"a site that is no https address", "jira:\n  site: ftp://acme\n" + project, "https"},
+		{"no project", site, "project"},
+		{"projects that are no list", site + "  projects: ABC\n", "projects"},
+		{"a project key that is no Jira key", site + "  projects: [{ key: abc, repo: acme/widgets }]\n", "abc"},
+		{"a project listed twice", site + "  projects: [{ key: ABC, repo: acme/widgets }, { key: ABC, " +
+			"repo: acme/widgets }]\n", "twice"},
+		{"a repo repos does not list", site + "  projects: [{ key: ABC, repo: acme/gadgets }]\n", "acme/gadgets"},
+		{"trusted accounts that are no list", site + project + "  trusted_account_ids: ann\n", "trusted_account_ids"},
+		{"the GitHub token's token_env", site + "  token_env: GITHUB_TOKEN\n" + project, "GITHUB_TOKEN"},
+		{"the token_env gh reads", site + "  token_env: GH_TOKEN\n" + project, "GH_TOKEN"},
+		{
+			"an identity's token_env", site + "  token_env: ALTAIR_TOKEN\n" + project +
+				"identities:\n  altair: { token_env: ALTAIR_TOKEN }\n", "ALTAIR_TOKEN is identity altair's",
+		},
+		{"a token_env kept for the program", site + "  token_env: SCHEMATICX_JIRA\n" + project, "SCHEMATICX_JIRA"},
+		{"an unknown key", site + project + "  trusted_logins: [ann]\n", "trusted_logins"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a config with tc.name
+			content := jiraRepos + tc.content
+
+			// When loading it
+			_, err := loadConfig(t, content)
+
+			// Then it is refused naming what is wrong
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Load = %v, want an error naming %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoad_ReadsBackAJiraBlockWriteWrote(t *testing.T) {
+	// Given a config with a jira block written to a file
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	want, err := loadConfig(t, jiraRepos+"jira:\n  site: https://acme.atlassian.net\n  projects: [{ key: ABC, repo: "+
+		"acme/widgets }]\n  trusted_account_ids: [ann]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(path, want); err != nil {
+		t.Fatal(err)
+	}
+
+	// When loading it
+	got, err := Load(path)
+	// Then it holds the same jira block
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want.Jira, got.Jira); diff != "" {
+		t.Errorf("jira (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoad_RefusesAnMCPServerNamingTheJiraAccess(t *testing.T) {
+	// Given a config whose jira block reads its access from ACME_JIRA, which an MCP server sends as its token
+	content := jiraRepos + `jira:
+  site: https://acme.atlassian.net
+  token_env: ACME_JIRA
+  projects:
+    - { key: ABC, repo: acme/widgets }
+mcp_servers:
+  docs:
+    url: https://mcp.example.com
+    token_env: ACME_JIRA
+`
+
+	// When loading it
+	_, err := loadConfig(t, content)
+
+	// Then it is refused, naming the server and the variable
+	if err == nil || !strings.Contains(err.Error(), "docs names ACME_JIRA") {
+		t.Errorf("err = %v, want a refusal naming docs and ACME_JIRA", err)
+	}
+}

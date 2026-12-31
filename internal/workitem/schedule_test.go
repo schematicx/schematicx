@@ -373,3 +373,18 @@ func TestPollOnce_StartsNoLaterTickOfThePassOnceThePauseComes(t *testing.T) {
 		t.Errorf("items (-want +got):\n%s", diff)
 	}
 }
+
+func TestPollOnce_TicksNoScheduleForAPollerOfScopes(t *testing.T) {
+	// Given a sweep station on 0 9 * * * first seen on the 16th at 10:00 by a poller whose Repos are scopes
+	f := newSchedulePoller(t)
+	f.poller.RepoOf = map[string]string{"acme/widgets": "acme/widgets", "acme/gadgets": "acme/gadgets"}
+	f.passAt(t, at(16, 10, 0))
+
+	// When polling on the 17th at 09:00
+	f.passAt(t, at(17, 9, 0))
+
+	// Then no work item is started
+	if got := f.items(t); len(got) != 0 {
+		t.Errorf("items = %+v, want none", got)
+	}
+}

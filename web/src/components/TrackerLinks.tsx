@@ -9,10 +9,25 @@ function GitHubMark({ size }: { size: number }) {
   );
 }
 
-// Links come from the server; only an issue on github.com, or any https URL for another tracker, is opened.
+// This machine's hosts as URL.hostname writes them, where Jira may be on http; [::ffff:7f00:1] is 127.0.0.1 in IPv6.
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\])$/;
+
+// Not URL.canParse or URL.parse, which older browsers lack.
+function parseUrl(url: unknown): URL | null {
+  if (typeof url !== "string") return null;
+  try {
+    return new URL(url);
+  } catch {
+    return null;
+  }
+}
+
+// Links come from the server; only a github.com issue, or another tracker's https (on this machine http) URL, is opened.
 function hrefOf(link: WorkItemLink): string | null {
   if (link.tracker === "github") return safeIssueUrl(link.url);
-  return typeof link.url === "string" && link.url.startsWith("https://") ? link.url : null;
+  const url = parseUrl(link.url);
+  if (url === null) return null;
+  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.test(url.hostname)) ? url.href : null;
 }
 
 function labelOf(link: WorkItemLink): string {

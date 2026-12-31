@@ -16,7 +16,9 @@ import (
 
 func newMemory(*testing.T) trackertest.Harness {
 	m := &trackertest.Memory{}
-	return trackertest.Harness{Tracker: m, Repo: "acme/widgets", Put: m.Put, Comments: m.Comments}
+	return trackertest.Harness{Tracker: m, Repo: "acme/widgets", Put: m.Put, Comments: m.Comments, Unsupported: []trackertest.Operation{
+		trackertest.PutInProgress, trackertest.SetInProgress, trackertest.CreateSubTask, trackertest.Blockers,
+	}}
 }
 
 func TestMemory_PassesTheSharedTrackerTests(t *testing.T) {
@@ -95,6 +97,38 @@ func TestRun_FailsATrackerAnsweringAnotherErrorForInProgress(t *testing.T) {
 	failed := failedCases(string(out))
 	want := "--- FAIL: TestRun_FailsATrackerAnsweringAnotherErrorForInProgress/" +
 		"ATicketInProgressReadsInProgressUnlessTheTrackerCannotShowIt"
+	if len(failed) != 1 || failed[0] != want {
+		t.Errorf("failed cases = %q, want only %q\n%s", failed, want, out)
+	}
+}
+
+// losingAddLabel is the memory tracker, except that it answers ticket.ErrUnsupported to AddLabel without its harness
+// saying so.
+type losingAddLabel struct{ *trackertest.Memory }
+
+func (losingAddLabel) AddLabel(context.Context, string, string) error { return ticket.ErrUnsupported }
+
+func TestRun_FailsATrackerAnsweringErrUnsupportedToAnOperationItsHarnessDoesNotList(t *testing.T) {
+	if os.Getenv(brokenEnv) == "1" {
+		trackertest.Run(t, func(t *testing.T) trackertest.Harness {
+			m := &trackertest.Memory{}
+			h := newMemory(t)
+			h.Tracker, h.Put, h.Comments = losingAddLabel{m}, m.Put, m.Comments
+			return h
+		})
+		return
+	}
+	// Given a tracker that cannot add a label, whose harness lists no such lack
+	const name = "TestRun_FailsATrackerAnsweringErrUnsupportedToAnOperationItsHarnessDoesNotList"
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+name+"$") //nolint:gosec // runs this test binary again, nothing outside
+	cmd.Env = append(os.Environ(), brokenEnv+"=1")
+
+	// When running the shared tests on it, in a test binary of its own
+	out, _ := cmd.CombinedOutput()
+
+	// Then only the label case fails
+	failed := failedCases(string(out))
+	want := "--- FAIL: " + name + "/AddLabelPutsTheLabelOnTheTicketOnceUnlessTheTrackerCannotWrite"
 	if len(failed) != 1 || failed[0] != want {
 		t.Errorf("failed cases = %q, want only %q\n%s", failed, want, out)
 	}

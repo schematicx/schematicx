@@ -38,7 +38,8 @@ type resolvingTrust interface {
 
 // Store keeps work items.
 type Store interface {
-	HasWorkItem(ctx context.Context, tracker, key string) (bool, error)
+	// HasWorkItem reports whether a work item holds the ticket with key or, when trackerID is not empty, trackerID.
+	HasWorkItem(ctx context.Context, tracker, key, trackerID string) (bool, error)
 	InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, error)
 	// LastTick is when station's schedule last ticked for repo in factory, and false when it never has.
 	LastTick(ctx context.Context, factory, station, repo string) (time.Time, bool, error)
@@ -56,8 +57,11 @@ type Poller struct {
 	Store Store
 	// Definition is read again at the start of every pass when its folder changed.
 	Definition *definition.Holder
-	// Repos are the GitHub repositories polled, as owner/repo.
+	// Repos are the GitHub repositories polled, as owner/repo, or with RepoOf the tracker's scopes polled.
 	Repos []string
+	// RepoOf, when set, makes Repos the tracker's scopes, such as Jira projects: a ticket listed for scope s becomes a
+	// work item of the repo RepoOf[s], and no schedule ticks, since schedules name repos. Nil keeps Repos as repos.
+	RepoOf map[string]string
 	// Interval is the time between polls; zero means DefaultPollInterval.
 	Interval time.Duration
 	Logger   *slog.Logger
@@ -76,6 +80,12 @@ type Poller struct {
 	Created func(workItem string)
 	// ReadingChanged, when set, is called each time Problem or UnreadableRepos changes.
 	ReadingChanged func()
+	// ProblemOf names the tool and fix for an error that stops the whole poll, or nil for one about a single repo or
+	// ticket; nil reads errors as GitHub's.
+	ProblemOf func(error) *GitHubProblem
+	// ListProblemOf, when set, names the tool and fix for a repo or scope whose tickets could not be listed, when
+	// ProblemOf names none: the poll goes on with the others, and Problem then keeps the first of these.
+	ListProblemOf func(repo string, err error) *GitHubProblem
 
 	mu         sync.Mutex
 	problem    *GitHubProblem
@@ -84,7 +94,8 @@ type Poller struct {
 	untrustedLogged map[string]bool
 }
 
-// GitHubProblem is why the last poll could not read GitHub: the tool that is not signed in and what fixes it.
+// GitHubProblem is why the last poll could not read its tracker, GitHub unless ProblemOf says otherwise: the tool
+// that is not signed in or cannot be reached, and what fixes it.
 type GitHubProblem struct {
 	Tool string
 	Fix  string
@@ -113,6 +124,21 @@ func (p *Poller) UnreadableRepos() []string {
 		}
 	}
 	return repos
+}
+
+// NoteFailure keeps as Problem what ProblemOf makes of err, a failure outside a poll, until a poll clears it; an err
+// it names no problem for leaves Problem as it was.
+func (p *Poller) NoteFailure(err error) {
+	if problem := p.problemOf(err); problem != nil {
+		p.setProblem(problem)
+	}
+}
+
+func (p *Poller) problemOf(err error) *GitHubProblem {
+	if p.ProblemOf == nil {
+		return gitHubProblem(err)
+	}
+	return p.ProblemOf(err)
 }
 
 func (p *Poller) setProblem(problem *GitHubProblem) {
@@ -201,7 +227,7 @@ func (p *Poller) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := p.PollOnce(ctx); err != nil && ctx.Err() == nil {
-			p.Logger.Error("poll GitHub", "err", err)
+			p.Logger.Error("poll the tracker", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -215,10 +241,10 @@ func (p *Poller) Run(ctx context.Context) {
 // that are due, then lists, for each repo and factory, the open issues labelled factory:<key> and admits each new one at
 // the starting station whose label it carries. It carries on past a failing repo or factory and returns every failure,
 // except that GitHub being unreachable or refusing the token ends the poll at once and is kept as Problem; a poll that
-// reaches every repo without such a failure clears Problem, whatever else failed, and keeps as UnreadableRepos the
-// repos GitHub answered 404 for, while a poll that ends early leaves UnreadableRepos as it was. While Paused, it ticks no schedule and admits nothing, but still lists the
-// labelled issues so that Problem stays current. This recreates the Kotlin AgentsScheduler.enter and its "Factory
-// labels" rules.
+// reaches every repo without such a failure sets Problem to the first ListProblemOf names, else clears it, and keeps as
+// UnreadableRepos the repos GitHub answered 404 for, while a poll that ends early leaves UnreadableRepos as it was.
+// While Paused, it ticks no schedule and admits nothing, but still lists the labelled issues so that Problem stays
+// current. This recreates the Kotlin AgentsScheduler.enter and its "Factory labels" rules.
 func (p *Poller) PollOnce(ctx context.Context) error {
 	if p.AfterPass != nil {
 		defer p.AfterPass(ctx)
@@ -228,36 +254,41 @@ func (p *Poller) PollOnce(ctx context.Context) error {
 	// A schedule's last tick stays put while paused, so after resume it ticks once, not once per missed tick.
 	paused := p.Paused != nil && p.Paused()
 	var scheduleErr error
-	if !paused {
+	if !paused && p.RepoOf == nil {
 		scheduleErr = p.startDueStations(ctx, def)
 	}
 	var errs []error
 	skipped := map[string]bool{}
 	unreadable := map[string]bool{}
+	var listProblem *GitHubProblem
 	for _, repo := range p.Repos {
 		for _, f := range def.Factories {
 			err := p.pollFactory(ctx, def, repo, f, skipped, paused)
 			if err == nil {
 				continue
 			}
-			if problem := gitHubProblem(err); problem != nil && ctx.Err() == nil {
+			if problem := p.problemOf(err); problem != nil && ctx.Err() == nil {
 				p.setProblem(problem)
 				return errors.Join(scheduleErr, err)
 			}
 			if listedNotFound(err) {
 				unreadable[repo] = true
 			}
+			var listed *listError
+			if listProblem == nil && p.ListProblemOf != nil && errors.As(err, &listed) {
+				listProblem = p.ListProblemOf(repo, listed.err)
+			}
 			errs = append(errs, err)
 		}
 	}
 	if ctx.Err() == nil {
 		p.setUnreadable(unreadable)
-		p.setProblem(nil)
+		p.setProblem(listProblem)
 	}
 	return errors.Join(append([]error{scheduleErr}, errs...)...)
 }
 
-// pollFactory admits repo's new tickets into f; skipped holds the ambiguous tickets already logged in this poll, by
+// pollFactory admits the new tickets of repo, a scope with RepoOf, into f; skipped holds the ambiguous tickets already logged in this poll, by
 // key, since a ticket with two factory labels is listed for each factory. While paused it only lists them, so
 // the pass still sees GitHub fail.
 func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo string, f factory.Factory,
@@ -286,7 +317,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 		if station == "" {
 			continue
 		}
-		known, err := p.Store.HasWorkItem(ctx, tk.Tracker, tk.Key)
+		known, err := p.Store.HasWorkItem(ctx, tk.Tracker, tk.Key, tk.TrackerID)
 		if err != nil {
 			return err
 		}
@@ -306,7 +337,7 @@ func (p *Poller) pollFactory(ctx context.Context, def *factory.Definition, repo 
 		w := factory.WorkItem{
 			Factory:      f.Key,
 			Letter:       f.Letter,
-			Repo:         repo,
+			Repo:         p.workRepo(repo),
 			Ticket:       &stored,
 			Title:        tk.Title,
 			Body:         tk.Text,
@@ -340,6 +371,10 @@ func (p *Poller) labelledByTrusted(ctx context.Context, repo string, tk factory.
 	f factory.Factory,
 ) (bool, error) {
 	adders, err := p.Tracker.StartedBy(ctx, tk.Key)
+	if errors.Is(err, ticket.ErrMovedOn) {
+		p.Logger.Debug("leaving a ticket to a later poll", "issue", keyInRepo(repo, tk), "why", err)
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -472,6 +507,14 @@ func startingStations(f factory.Factory) []factory.Station {
 		}
 	}
 	return starting
+}
+
+// workRepo is the repo the work of scope's tickets is done in.
+func (p *Poller) workRepo(scope string) string {
+	if p.RepoOf == nil {
+		return scope
+	}
+	return p.RepoOf[scope]
 }
 
 func (p *Poller) admit(start func() error) (bool, error) {

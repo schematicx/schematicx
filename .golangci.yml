@@ -76,6 +76,8 @@ linters:
               desc: the access of MCP servers stays with the gateway; internal/engine gets it only through ToolServers.
             - pkg: github.com/schematicx/schematicx/internal/gateway
               desc: internal/engine reaches the gateway only through engine.Remote and engine.Pulls.
+            - pkg: github.com/schematicx/schematicx/internal/jira
+              desc: Jira is the gateway's; internal/engine reaches Jira's tickets only through its ticket.Tracker.
         workitem:
           files:
             - "**/internal/workitem/*.go"
@@ -83,6 +85,8 @@ linters:
           deny:
             - pkg: github.com/schematicx/schematicx/internal/gateway
               desc: the engine side (internal/workitem) reaches the gateway only through the engine's interfaces.
+            - pkg: github.com/schematicx/schematicx/internal/jira
+              desc: Jira is the gateway's; internal/workitem reaches Jira's tickets only through its Poller's Tracker.
         # internal/gateway holds the key to GitHub and becomes its own program, so it knows no engine or runner. Its
         # tests may check that its client fills the engine's interfaces.
         gateway:
@@ -237,6 +241,10 @@ linters:
           pkg: ^github\.com/schematicx/schematicx/internal/github$
           # analyze-types also matches fields named like these, such as IssueTracker's Client: use NewIssueTracker.
           msg: only internal/gateway reads GitHub tokens; name an identity with gateway.Client.As instead.
+        # Limited by the exclusions below to non-test files outside internal/jira and internal/gateway.
+        - pattern: ^jira\.(Client|NewClient)$
+          pkg: ^github\.com/schematicx/schematicx/internal/jira$
+          msg: only internal/gateway holds the Jira access; build jira.Tracker on gateway.Client.Jira instead.
         # Limited by the exclusions below to internal/engine's non-test files.
         - pattern: ^runner\.(Work|Local|Folders|Agents)\b
           pkg: ^github\.com/schematicx/schematicx/internal/runner$
@@ -275,6 +283,13 @@ linters:
       - path: _test\.go$
         linters: [forbidigo]
         text: only internal/gateway reads GitHub tokens
+      # The Jira access ban leaves out the packages that hold it, and tests, which build clients of stand-ins for Jira.
+      - path: ^internal/(jira|gateway)/
+        linters: [forbidigo]
+        text: only internal/gateway holds the Jira access
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: only internal/gateway holds the Jira access
       # The runner ban applies only to internal/engine's non-test files.
       - path-except: ^internal/engine/[^/]+\.go$
         linters: [forbidigo]

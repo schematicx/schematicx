@@ -34,10 +34,12 @@ import (
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/jira"
 	"github.com/schematicx/schematicx/internal/mcpauth"
 	"github.com/schematicx/schematicx/internal/mcpclient"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -187,6 +189,88 @@ func newPoller(issues github.IssueClient, opts startOptions, cfg config.Config, 
 	}
 }
 
+// jiraTokens is tokens reading the Jira site of cfg's jira block with the access in its token_env, when it has one.
+func jiraTokens(tokens gateway.Tokens, cfg config.Config) gateway.Tokens {
+	if cfg.Jira != nil {
+		tokens.JiraSite, tokens.JiraEnv = cfg.Jira.Site, cfg.Jira.TokenEnv
+	}
+	return tokens
+}
+
+// withJira is tracker, or with cfg's jira block a tracker sending Jira's keys to Jira through client and every other
+// key to tracker, so that a Jira ticket's writes end in ticket.ErrUnsupported, not in GitHub's parse of its key.
+func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client) ticket.Tracker {
+	if cfg.Jira == nil {
+		return tracker
+	}
+	return ticket.Dispatch{Default: tracker, Routes: []ticket.Route{{
+		Owns: jira.IsKey, Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site),
+	}}}
+}
+
+// newJiraPoller polls the projects of cfg's jira block for tickets labelled for the definition's factories, reading
+// them through client, each admitted as a work item of its project's repo and only on labels of the block's trusted
+// accounts; nil without a jira block.
+func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config, def *definition.Holder,
+	s *sqlite.Store, logger *slog.Logger,
+) *workitem.Poller {
+	if cfg.Jira == nil {
+		return nil
+	}
+	projects := make([]string, 0, len(cfg.Jira.Projects))
+	repoOf := make(map[string]string, len(cfg.Jira.Projects))
+	for _, p := range cfg.Jira.Projects {
+		projects = append(projects, p.Key)
+		repoOf[p.Key] = servedRepoName(cfg, p.Repo)
+	}
+	return &workitem.Poller{
+		Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
+		Store: s, Definition: def, Repos: projects,
+		RepoOf: repoOf, Interval: opts.pollInterval, Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
+		Zone: cfg.ScheduleLocation(), ProblemOf: jiraProblem(cfg.Jira.TokenEnv),
+		ListProblemOf: jiraListProblem,
+	}
+}
+
+// servedRepoName is repo as cfg's repos write it, which a jira project may name in another case.
+func servedRepoName(cfg config.Config, repo string) string {
+	for _, r := range cfg.Repos {
+		if strings.EqualFold(r.GitHub, repo) {
+			return r.GitHub
+		}
+	}
+	return repo
+}
+
+// pollJira reads the account of the gateway's Jira access, trying again every interval until it can, so that a refused
+// access shows, and then runs poller until ctx ends.
+func pollJira(ctx context.Context, poller *workitem.Poller, client gateway.JiraClient, interval time.Duration,
+	logger *slog.Logger,
+) {
+	if interval <= 0 {
+		interval = workitem.DefaultPollInterval
+	}
+	for {
+		_, err := client.Myself(ctx)
+		if err == nil {
+			poller.Run(ctx)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		poller.NoteFailure(&jiraAccountError{err: err})
+		logger.Error("read the Jira account of the gateway's access; Jira is not polled until it is known", "err", err)
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 // unknownLoginWarning is printed once at start when the token's login cannot be learned.
 const unknownLoginWarning = "warning: could not learn the GitHub token's login; only trusted_logins are trusted"
 
@@ -241,7 +325,7 @@ func identityClients(client *gateway.Client, names []string) map[string]*gateway
 
 // runClients turns a run into the gateway's clients its tools act with, in its name, sending the run's grant again with
 // regrant when the gateway holds none for it.
-func runClients(client *gateway.Client, identities map[string]*gateway.Client,
+func runClients(client *gateway.Client, identities map[string]*gateway.Client, cfg config.Config,
 ) func(runID int64, regrant func(context.Context) error) agentrun.RunClients {
 	return func(runID int64, regrant func(context.Context) error) agentrun.RunClients {
 		run := client.ForRun(runID).WithRegrant(regrant)
@@ -249,7 +333,7 @@ func runClients(client *gateway.Client, identities map[string]*gateway.Client,
 		for name := range identities {
 			posters[name] = run.As(name)
 		}
-		tracker := github.NewIssueTracker(run).WithLogin(client.CurrentLogin)
+		tracker := withJira(github.NewIssueTracker(run).WithLogin(client.CurrentLogin), cfg, client)
 		return agentrun.RunClients{Pulls: run, Posters: posters, Tickets: tracker, Issues: tracker}
 	}
 }
@@ -338,7 +422,7 @@ func identityNames(cfg config.Config) []string {
 // toolServers connects the engine's runs to MCP servers with mcpclient, on the gateway's side of the engine.
 type toolServers struct {
 	log *slog.Logger
-	// hidden are the variables holding GitHub tokens, which Connect refuses a server naming.
+	// hidden are the variables only the gateway reads, which Connect refuses a server naming.
 	hidden []string
 	// access holds the access of the servers signed in to with `schematicx mcp connect`.
 	access mcpauth.Store
@@ -685,7 +769,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	if !opts.engineOnly {
 		// The gateway keeps one client per token, so a 401 on any call makes the poller's trust read the login again.
 		var stopGateway func(context.Context) error
-		gw, gatewayURL, stopGateway, err = startGateway(ctx, opts.github, gatewaySettings(cfg),
+		gw, gatewayURL, stopGateway, err = startGateway(ctx, jiraTokens(opts.github, cfg), gatewaySettings(cfg),
 			gatewayCopies(home, cfg, opts), opts.gatewayListener, logger)
 		if err != nil {
 			_ = listener.Close()
@@ -774,7 +858,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	workItems := workItemsSettings(cfg, def)
 	readThroughGateway(&workItems, cfg, settings.Identities, throughGateway)
 	servers := newMCPReloader(configPath, cfg.MCPServers, logger, def.SetMCPServers, workItems.Editor.SetMCPServers)
-	tracker := github.NewIssueTracker(throughGateway).WithLogin(throughGateway.CurrentLogin)
+	tracker := withJira(github.NewIssueTracker(throughGateway).WithLogin(throughGateway.CurrentLogin), cfg,
+		throughGateway)
 	identities := identityClients(throughGateway, settings.Identities)
 	var work *runner.Work
 	if gw != nil {
@@ -790,12 +875,12 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		Store: s, Definition: def, Repos: repoNames(cfg), Logger: logger, Now: time.Now,
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
 		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
-		Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities),
+		Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities, cfg),
 		MayMerge: settings.MayMerge, Posters: identityPosters(identities), JobLease: opts.jobLease,
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: settings.Identities, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
 		MCPServers: servers.Servers, ToolServers: toolServers{
-			log: logger, hidden: gateway.TokenEnvs(cfg.Identities), access: mcpauth.NewStore(home),
+			log: logger, hidden: gatewayEnvs(cfg), access: mcpauth.NewStore(home),
 			allows: throughGateway.AllowsTool,
 		},
 	}
@@ -803,6 +888,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		// The program's own runner stops with it, so its runs cannot go on after a restart.
 		engine.ProcessHolder = runner.DefaultHolder
 	}
+	jiraPoller := newJiraPoller(throughGateway, opts, cfg, def, s, logger)
 	poller := newPoller(throughGateway, opts, cfg, def, s, logger)
 	poller.Created = events.Changed
 	poller.Paused = func() bool {
@@ -810,6 +896,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return paused
 	}
 	poller.Admit = engine.Admit
+	if jiraPoller != nil {
+		jiraPoller.Created, jiraPoller.Paused, jiraPoller.Admit = poller.Created, poller.Paused, poller.Admit
+		jiraPoller.ReadingChanged = func() { events.Changed("") }
+		workItems.Jira = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(jiraPoller.Problem()) }
+	}
 	poller.ReadingChanged = func() { events.Changed("") }
 	poller.AfterPass = func(ctx context.Context) {
 		servers.Servers()
@@ -883,9 +974,17 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		poller.Trust = tokenTrust
 		poller.Run(pollCtx)
 	}()
+	jiraPolled := make(chan struct{})
+	go func() {
+		defer close(jiraPolled)
+		if jiraPoller != nil {
+			pollJira(pollCtx, jiraPoller, throughGateway.Jira(cfg.Jira.Site), opts.pollInterval, logger)
+		}
+	}()
 	defer func() {
 		stopPolling()
 		<-polled
+		<-jiraPolled
 	}()
 	ran := make(chan struct{})
 	go func() {
@@ -1028,8 +1127,8 @@ func repoNames(cfg config.Config) []string {
 
 // localWork is the runner's Work on this machine: its own clones of cfg's repos, whose origin is the gateway's copies
 // at gatewayURL, with the configured clones only read for work an earlier version left, and worktrees and temporary
-// folders under home. No agent's program, git or hook gets the GitHub tokens or the access of the MCP servers in cfg;
-// those config.yaml gains later are hidden through its CurrentHiddenEnvs.
+// folders under home. No agent's program, git or hook gets the GitHub tokens, the Jira access or the access of the MCP
+// servers in cfg; those config.yaml gains later are hidden through its CurrentHiddenEnvs.
 func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,8 @@ type CopiesConfig struct {
 	URL func(repo string) string
 	// Token gives the key sent to GitHub, read for each call that reaches it; nil sends none.
 	Token github.TokenSource
+	// HiddenEnvs are the variables git does not get.
+	HiddenEnvs []string
 	// MaxPushSize is the largest pack a runner may hand in, in bytes; 0 is DefaultMaxPushSize.
 	MaxPushSize int64
 	// Now is the clock the runs' grants end by; nil is time.Now.
@@ -57,6 +60,7 @@ type Copies struct {
 	dir         string
 	url         func(repo string) string
 	token       github.TokenSource
+	hiddenEnvs  []string
 	maxPushSize int64
 	secret      []byte
 	gitPath     string
@@ -115,7 +119,7 @@ func NewCopies(c CopiesConfig) (*Copies, error) {
 	}
 	g := &Copies{
 		restoredWait: wait,
-		dir:          dir, url: c.URL, token: c.Token, maxPushSize: limit, secret: secret, gitPath: gitPath,
+		dir:          dir, url: c.URL, token: c.Token, hiddenEnvs: c.HiddenEnvs, maxPushSize: limit, secret: secret, gitPath: gitPath,
 		hooks: hooks, making: making, grants: grants, logger: logger, locks: map[string]chan struct{}{},
 	}
 	return g, nil
@@ -396,7 +400,8 @@ func (g *Copies) hardening() []string {
 func (g *Copies) env(ctx context.Context, keyFor string) ([]string, error) {
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "GIT_") && !slices.Contains(g.hiddenEnvs, name) {
 			env = append(env, kv)
 		}
 	}

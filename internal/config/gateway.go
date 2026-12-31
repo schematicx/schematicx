@@ -40,6 +40,14 @@ type Gateway struct {
 	Identities map[string]Identity
 	// IdentityOrder are the names of Identities in the order gateway.yaml writes them.
 	IdentityOrder []string
+	// Jira, when set, is the Jira site the gateway reads for the engine, with the variable holding its access.
+	Jira *GatewayJira
+}
+
+// GatewayJira is the Jira site the gateway reads and the variable holding the access, sent as Basic authorization.
+type GatewayJira struct {
+	Site     string
+	TokenEnv string
 }
 
 type fileGateway struct {
@@ -49,9 +57,16 @@ type fileGateway struct {
 	Repos      yaml.Node               `yaml:"repos"`
 	MayMerge   yaml.Node               `yaml:"may_merge"`
 	Identities map[string]fileIdentity `yaml:"identities"`
+	Jira       *fileGatewayJira        `yaml:"jira"`
 }
 
-// LoadGateway reads <dir>/gateway.yaml, rejecting unknown keys. It wants an engine address and at least one repo, fills
+type fileGatewayJira struct {
+	Site     string `yaml:"site"`
+	TokenEnv string `yaml:"token_env"`
+}
+
+// LoadGateway reads <dir>/gateway.yaml, rejecting unknown keys. It wants an engine address and at least one repo, checks
+// an optional jira block, fills
 // DefaultGatewayListen and DefaultGatewayTokenEnv where listen and token_env are left out, and refuses an identity with
 // a token_command: the gateway reads its keys only from environment variables. A missing file is fs.ErrNotExist.
 func LoadGateway(dir string) (Gateway, error) {
@@ -115,7 +130,33 @@ func parseGateway(data []byte) (Gateway, error) {
 	if g.IdentityOrder, _, err = namedOrder(data); err != nil {
 		return Gateway{}, err
 	}
+	if g.Jira, err = gatewayJira(f.Jira, g.TokenEnv, g.Identities); err != nil {
+		return Gateway{}, err
+	}
 	return g, nil
+}
+
+// gatewayJira checks the jira block: a site as CheckJiraSite wants and a token_env, DefaultJiraTokenEnv when left out,
+// that is neither the program's own nor a GitHub token's. Nil gives nil.
+func gatewayJira(f *fileGatewayJira, gitHubTokenEnv string, ids map[string]Identity) (*GatewayJira, error) {
+	if f == nil {
+		return nil, nil
+	}
+	j := &GatewayJira{Site: strings.TrimSuffix(f.Site, "/"), TokenEnv: f.TokenEnv}
+	if err := CheckJiraSite(j.Site); err != nil {
+		return nil, err
+	}
+	if j.TokenEnv == "" {
+		j.TokenEnv = DefaultJiraTokenEnv
+	}
+	if strings.HasPrefix(j.TokenEnv, "SCHEMATICX_") {
+		return nil, fmt.Errorf("jira's token_env %s starts with SCHEMATICX_, kept for the program's own settings; "+
+			"pick another variable", j.TokenEnv)
+	}
+	if err := checkJiraAccessIsNotGitHubs(j.TokenEnv, gitHubTokenEnv, ids); err != nil {
+		return nil, err
+	}
+	return j, nil
 }
 
 // checkEngineURL wants raw to be an http or https address with a host and no query or fragment, as paths are appended.

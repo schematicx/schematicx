@@ -100,7 +100,7 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		return 1
 	}
 	// Runs before any check whose message names the variable, as a pasted secret may stand where a name belongs.
-	if err := checkVariableNames(opts, gateway.TokenEnvs(cfg.Identities)); err != nil {
+	if err := checkVariableNames(opts, gatewayEnvs(cfg)); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -109,7 +109,7 @@ func mcpAdd(opts mcpAddOptions, stdout, stderr io.Writer, logger *slog.Logger) i
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	tools, err := listTools(opts.name, server, nil, cfg.Identities, logger)
+	tools, err := listTools(opts.name, server, nil, gatewayEnvs(cfg), logger)
 	signInNeeded := errors.Is(err, mcpclient.ErrSignInNeeded) && server.URL != "" && server.TokenEnv == ""
 	if err != nil && !signInNeeded {
 		// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
@@ -214,7 +214,7 @@ func mcpList(flagHome string, stdout, stderr io.Writer, logger *slog.Logger) int
 		if _, err := store.LoadFor(name, server.URL); signsIn && err == nil {
 			access = store.Source(name, server.URL)
 		}
-		tools, err := listTools(name, server, access, cfg.Identities, logger)
+		tools, err := listTools(name, server, access, gatewayEnvs(cfg), logger)
 		if err != nil {
 			// Only err.Error(): mcpclient keeps what a server said in ServerError.Detail, which may hold a secret.
 			fmt.Fprintf(stdout, "  answers: no: %s\n", err.Error())
@@ -292,13 +292,13 @@ func mcpRemove(name, flagHome string, stdout, stderr io.Writer) int {
 }
 
 // checkVariableNames refuses a --env or --token-env that is not the name of a set variable, never repeating it. One
-// holding a GitHub token, the main one or one of identityTokenEnvs, is refused before any variable is read, since only
-// the gateway reads those.
-func checkVariableNames(opts mcpAddOptions, identityTokenEnvs []string) error {
+// holding a main GitHub token or named by gatewayEnvs is refused before any variable is read, since only the gateway
+// reads those.
+func checkVariableNames(opts mcpAddOptions, gatewayEnvs []string) error {
 	check := func(flagName, value string) error {
-		if mcpclient.HoldsGitHubToken(value, identityTokenEnvs) {
-			return fmt.Errorf("%s names a variable holding a GitHub token, which only the gateway reads; leave it out",
-				flagName)
+		if mcpclient.HoldsGitHubToken(value, gatewayEnvs) {
+			return fmt.Errorf("%s names a variable holding a GitHub token or the Jira access, which only the gateway "+
+				"reads; leave it out", flagName)
 		}
 		if !variableName.MatchString(value) || !mcpclient.IsSet(value) {
 			return fmt.Errorf("%s is not the name of a set environment variable; give a variable's name there, "+
@@ -331,9 +331,18 @@ func ordinal(n int) string {
 	return fmt.Sprintf("%d%s", n, suffix)
 }
 
+// gatewayEnvs are the variables only the gateway reads: those of the GitHub tokens and of cfg's Jira access.
+func gatewayEnvs(cfg config.Config) []string {
+	envs := gateway.TokenEnvs(cfg.Identities)
+	if cfg.Jira != nil {
+		envs = append(envs, cfg.Jira.TokenEnv)
+	}
+	return envs
+}
+
 // listTools connects to the server with every tool allowed, sending access's token when access is not nil, and gives
 // the names of its tools.
-func listTools(name string, server config.MCPServer, access mcpclient.Access, ids map[string]config.Identity,
+func listTools(name string, server config.MCPServer, access mcpclient.Access, hidden []string,
 	logger *slog.Logger,
 ) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), mcpAddTimeout)
@@ -341,7 +350,7 @@ func listTools(name string, server config.MCPServer, access mcpclient.Access, id
 	client, err := mcpclient.Connect(ctx, logger, []mcpclient.Server{{
 		Name: name, Tools: []string{mcpclient.AllTools}, Command: server.Command, Env: server.Env, URL: server.URL,
 		TokenEnv: server.TokenEnv, Access: access, ConnectTimeout: mcpAddTimeout, CallTimeout: mcpAddTimeout,
-	}}, gateway.TokenEnvs(ids)...)
+	}}, hidden...)
 	if err != nil {
 		return nil, err
 	}

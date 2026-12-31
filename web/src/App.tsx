@@ -108,6 +108,7 @@ function Issues({ lists, fixed }: { lists: Lists; fixed?: IssuesRoute }) {
       route={route}
       start={{ repositories: list.repositories, factoryLabel: list.factoryLabel, triggerLabel: list.triggerLabel }}
       githubError={list.githubError}
+      jiraError={list.jiraError}
       unreadableRepos={list.unreadableRepos}
       onRoute={(next, write) => {
         const hash = issuesHash(next);

@@ -194,6 +194,48 @@ func TestPassThrough_PassesAnEightMebibyteAnswerOnWhole(t *testing.T) {
 	}
 }
 
+func TestPassThrough_PassesABodyAndItsAnswerOnWholeWhenTheAnswerStartsFirst(t *testing.T) {
+	// Given an engine that starts its answer at a body's first byte and ends it with how many bytes came in all
+	through := throughTo(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		_, _ = io.ReadFull(r.Body, make([]byte, 1))
+		_, _ = io.WriteString(w, "started\n")
+		_ = http.NewResponseController(w).Flush()
+		rest, _ := io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, strconv.FormatInt(1+rest, 10))
+	}))
+	// Under 256 KiB, as the server takes no larger body from a handler that answers.
+	const size = 64 << 10
+	body, send := io.Pipe()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// The client waits for its read of the body even past its deadline.
+	context.AfterFunc(ctx, func() { _ = send.CloseWithError(ctx.Err()) })
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, through.URL+"/runner/v1/take", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = size
+	go func() { _, _ = send.Write(make([]byte, size/2)) }()
+
+	// When a runner sends the second half of its body only once the answer has started
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	go func() {
+		_, _ = send.Write(make([]byte, size/2))
+		_ = send.Close()
+	}()
+	got, err := io.ReadAll(resp.Body)
+
+	// Then the whole body reached the engine and its whole answer came back
+	if want := "started\n" + strconv.Itoa(size); err != nil || string(got) != want {
+		t.Errorf("answer = %q, %v, want %q", got, err, want)
+	}
+}
+
 func TestPassThrough_PassesAnEightMebibyteAnswerOnWholeWhenTheEngineReadsTheRequestFirst(t *testing.T) {
 	// Given an engine that reads a request of 512 KiB whole before it answers 8 MiB of varied bytes
 	request := strings.Repeat("r", 512<<10)

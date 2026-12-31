@@ -17,7 +17,7 @@ import (
 
 // pathValues fill each wildcard of an endpoint's pattern with a value the endpoint takes: repo is run 1's repo.
 var pathValues = map[string]string{
-	"owner": "acme", "number": "1", "sha": "abc123", "thread": "T1", "run": "1", "label": "bug",
+	"owner": "acme", "number": "1", "sha": "abc123", "thread": "T1", "run": "1", "label": "bug", "key": "ABC-1",
 }
 
 var wildcard = regexp.MustCompile(`\{(\w+)\}`)

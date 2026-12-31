@@ -381,7 +381,8 @@ func TestIssueTracker_PassesTheSharedTrackerTests(t *testing.T) {
 				fake.put(tk.Key, issue, events)
 				return nil
 			},
-			Comments: fake.commentsOn,
+			Comments:    fake.commentsOn,
+			Unsupported: []trackertest.Operation{trackertest.PutInProgress},
 		}
 	})
 }
