@@ -126,14 +126,27 @@ func TestCleanupSuperseded_TellsWhetherTheFolderIsInUseAgain(t *testing.T) {
 		{
 			name: "main line's worktree of an ended run, followed by a running one",
 			cleanup: func(ended, _ int64) factory.Cleanup {
+				return factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: "G-1", Repo: "o/r", RunID: ended}
+			},
+			want: true,
+		},
+		{
+			name: "read folder of an ended run, followed by a running one",
+			cleanup: func(ended, _ int64) factory.Cleanup {
 				return factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: "G-1", RunID: ended}
+			},
+		},
+		{
+			name: "read folder of a running run",
+			cleanup: func(_, running int64) factory.Cleanup {
+				return factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: "G-1", RunID: running}
 			},
 			want: true,
 		},
 		{
 			name: "main line's worktree removed for the latest run",
 			cleanup: func(_, running int64) factory.Cleanup {
-				return factory.Cleanup{Kind: factory.CleanupRemove, WorkItem: "G-1", RunID: running}
+				return factory.Cleanup{Kind: factory.CleanupRemove, WorkItem: "G-1", Repo: "o/r", RunID: running}
 			},
 			want: true,
 		},

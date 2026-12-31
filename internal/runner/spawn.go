@@ -13,9 +13,8 @@ import (
 )
 
 // prepareSpawn adds the checkout of the spawned run req.SpawnRunID in clone. A spawn with a Branch gets that local
-// branch, started at the HEAD of its source's worktree, or when that worktree is gone at the HEAD of its spawner's
-// checkout of the repo in the spawner's read folder, or else at the head of the work item's branch; a branch an earlier turn made, or one only the clone's copy of origin has, is checked out as it is. A spawn
-// without one gets that commit detached.
+// branch: as it is when an earlier turn or origin has it, or else started at its source's worktree HEAD, then at the
+// spawner's read-folder checkout HEAD, then at the work item's branch head. Without one it gets that commit detached.
 func (f *Folders) prepareSpawn(ctx context.Context, clone string, req FolderRequest, log *slog.Logger,
 ) (Prepared, error) {
 	worktreeDir := f.Path(req.Ref, req.SpawnRunID)
