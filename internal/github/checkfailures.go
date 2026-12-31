@@ -1,9 +1,11 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -72,7 +74,13 @@ const (
 	MaxExcerptChars = 16000
 	// linesBeforeError is how many lines before a log's first error its excerpt keeps.
 	linesBeforeError = 5
+	// MaxLogReads is how many GitHub Actions jobs' steps and logs FailedChecks reads; the later ones are only named.
+	MaxLogReads = 5
+	// logEndBytes bounds the gateway's memory: of a longer log only its first and last logEndBytes are read.
+	logEndBytes = 4 << 20
 )
+
+const rateLimitSpent = "not read: GitHub's rate limit is spent"
 
 type failedRunsWire struct {
 	CheckRuns []struct {
@@ -110,10 +118,12 @@ type jobWire struct {
 
 // FailedChecks returns the failed check runs of commit sha in repo (owner/repo) and then its failed commit statuses,
 // following GitHub's pages. A run of another commit is left out. A GitHub Actions run carries its failed step and an
-// excerpt of its log, any other its output. A job or log that cannot be read is a check whose LogUnreadable says why.
+// excerpt of its log, any other its output. A job or log that cannot be read, or is not read because MaxLogReads were
+// or GitHub's rate limit is spent, is a check whose LogUnreadable says why; only ctx ending fails the whole read.
 // A 403 on the list of runs is a *PermissionError; on the list of statuses it is the list's StatusesUnreadable.
 func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedCheckList, error) {
 	var failures []CheckFailure
+	jobsRead, limited := 0, false
 	next := c.base() + "/repos/" + repo + "/commits/" + sha + "/check-runs?per_page=100"
 	for next != "" {
 		var page failedRunsWire
@@ -129,8 +139,25 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedChec
 				Name: run.Name, URL: run.DetailsURL, Summary: cutChars(joinNonEmpty(run.Output.Title, run.Output.Summary)),
 			}
 			if run.App.Slug == "github-actions" {
-				if err := c.readJob(ctx, repo, run.ID, &failure); err != nil {
-					return FailedCheckList{}, fmt.Errorf("read job of check %s of %s in %s: %w", run.Name, sha, repo, err)
+				switch {
+				case limited:
+					failure.LogUnreadable = rateLimitSpent
+				case jobsRead == MaxLogReads:
+					failure.LogUnreadable = fmt.Sprintf("not read: only the logs of the first %d failed jobs are read", MaxLogReads)
+				default:
+					jobsRead++
+					var rateLimit *RateLimitError
+					err := c.readJob(ctx, repo, run.ID, &failure)
+					switch {
+					case err == nil:
+					case ctx.Err() != nil:
+						return FailedCheckList{}, fmt.Errorf("read job of check %s of %s in %s: %w", run.Name, sha, repo, err)
+					case errors.As(err, &rateLimit):
+						limited = true
+						failure.LogUnreadable = rateLimitSpent
+					default:
+						failure.LogUnreadable = "the log could not be read"
+					}
 				}
 			}
 			failures = append(failures, failure)
@@ -163,7 +190,8 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedChec
 }
 
 // readJob sets failure's step and log from GitHub Actions job id, whose id is its check run's. A refusal of the job, or
-// any failure to read its log other than a rate limit or ctx ending, sets LogUnreadable; any other failure is the error.
+// a refusal or break-off of its log other than a rate limit or ctx ending, sets LogUnreadable; any other failure is the
+// error. Of a log over 2*logEndBytes, only its first and last logEndBytes are read.
 func (c *Client) readJob(ctx context.Context, repo string, id int64, failure *CheckFailure) error {
 	jobURL := c.base() + "/repos/" + repo + "/actions/jobs/" + strconv.FormatInt(id, 10)
 	var job jobWire
@@ -176,7 +204,8 @@ func (c *Client) readJob(ctx context.Context, repo string, id int64, failure *Ch
 			break
 		}
 	}
-	log, err := c.getRawOffHost(ctx, jobURL+"/logs", "application/vnd.github+json")
+	log, err := c.getRawOffHost(context.WithValue(ctx, bodyEndsKey{}, logEndBytes), jobURL+"/logs",
+		"application/vnd.github+json")
 	if err != nil {
 		return unreadableLogOffHost(ctx, err, failure)
 	}
@@ -285,6 +314,7 @@ func ExcerptLog(log string) LogExcerpt {
 	if strings.Contains(lines[first], exitCodeError) {
 		return lastLines(lines, first+1)
 	}
+	lines[first] = aroundMarker(lines[first])
 	start := max(0, first-linesBeforeError)
 	end := min(len(lines), start+MaxExcerptLines)
 	for end > min(first+2, end) && charsOf(lines[start:end]) > MaxExcerptChars {
@@ -304,12 +334,40 @@ func ExcerptLog(log string) LogExcerpt {
 // lastLines is the excerpt of lines that ends at end, keeping as many lines before it as the caps allow.
 func lastLines(lines []string, end int) LogExcerpt {
 	start := max(0, end-MaxExcerptLines)
-	for start < end-1 && charsOf(lines[start:end]) > MaxExcerptChars {
+	for start < max(0, end-2) && charsOf(lines[start:end]) > MaxExcerptChars {
 		start++
 	}
 	return LogExcerpt{
 		Text: cutCharsFromEnd(strings.Join(lines[start:end], "\n")), CutBefore: start, CutAfter: len(lines) - end,
 	}
+}
+
+// aroundMarker is an error line cut to at most half of MaxExcerptChars from its error marker on, so that the line after
+// it fits too, saying on the line how many characters it cut on each side.
+func aroundMarker(line string) string {
+	runes := []rune(line)
+	keep := MaxExcerptChars / 2
+	if len(runes) <= keep {
+		return line
+	}
+	at := len(line)
+	for _, marker := range errorMarkers {
+		if i := strings.Index(line, marker); i >= 0 {
+			at = min(at, i)
+		}
+	}
+	if at == len(line) {
+		at = 0
+	}
+	start := min(utf8.RuneCountInString(line[:at]), len(runes)-keep)
+	cut := string(runes[start : start+keep])
+	if start > 0 {
+		cut = fmt.Sprintf("(%d characters cut) …", start) + cut
+	}
+	if after := len(runes) - start - keep; after > 0 {
+		cut += fmt.Sprintf("… (%d characters cut)", after)
+	}
+	return cut
 }
 
 func firstErrorLine(lines []string) int {
@@ -364,4 +422,52 @@ func joinNonEmpty(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, "\n\n")
+}
+
+// bodyEndsKey marks a context under which an answer's body over twice the key's value is read as readEnds reads it.
+type bodyEndsKey struct{}
+
+// readEnds reads r whole but keeps only its first and last n bytes, less the lines cut through, with a line between
+// them saying how many bytes it left out. A line cut through is left out whole, so no part of a token on it is kept.
+func readEnds(r io.Reader, n int) ([]byte, error) {
+	head, err := io.ReadAll(io.LimitReader(r, int64(n)))
+	if err != nil || len(head) < n {
+		return head, err
+	}
+	tail := make([]byte, 0, 2*n)
+	buf := make([]byte, 32<<10)
+	cut := 0
+	for {
+		got, err := r.Read(buf)
+		tail = append(tail, buf[:got]...)
+		if len(tail) > 2*n {
+			drop := len(tail) - n
+			cut += drop
+			tail = append(tail[:0], tail[drop:]...)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(tail) > n {
+		cut += len(tail) - n
+		tail = tail[len(tail)-n:]
+	}
+	if cut == 0 {
+		return append(head, tail...), nil
+	}
+	lastNewline := bytes.LastIndexByte(head, '\n')
+	cut += len(head) - lastNewline - 1
+	head = head[:lastNewline+1]
+	if firstNewline := bytes.IndexByte(tail, '\n'); firstNewline >= 0 {
+		cut += firstNewline + 1
+		tail = tail[firstNewline+1:]
+	} else {
+		cut += len(tail)
+		tail = nil
+	}
+	return append(fmt.Appendf(head, "… (%d bytes of the log cut) …\n", cut), tail...), nil
 }

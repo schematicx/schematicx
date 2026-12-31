@@ -86,6 +86,16 @@ func TestExcerptLog_KeepsTheLinesAroundTheFirstErrorWithinTheCap(t *testing.T) {
 				CutBefore: 3, CutAfter: 2,
 			},
 		},
+		{
+			name: "an error line over the cap keeps its marker and the line after it",
+			log: []string{
+				strings.Repeat("a", 20000) + "Error: boom" + strings.Repeat("z", 9000), "    foo_test.go:12: want 2",
+			},
+			want: github.LogExcerpt{
+				Text: "(20000 characters cut) …Error: boom" + strings.Repeat("z", github.MaxExcerptChars/2-11) +
+					"… (1011 characters cut)\n    foo_test.go:12: want 2",
+			},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -109,6 +119,26 @@ func TestExcerptLog_KeepsTheLinesAroundTheFirstErrorWithinTheCap(t *testing.T) {
 	}
 }
 
+func TestExcerptLog_CutsAnOversizedLineBeforeTheExitCodeFromItsStart(t *testing.T) {
+	t.Parallel()
+	// Given a log whose line before Actions' exit-code line is 20,000 characters long
+	exit := "##[error]Process completed with exit code 1."
+	log := "line 1\n" + strings.Repeat("j", 20000) + "\n" + exit + "\n"
+
+	// When excerpting it
+	got := github.ExcerptLog(log)
+
+	// Then the excerpt keeps the end of the long line and the exit-code line, saying how many characters it cut
+	cut := 20000 + 1 + len(exit) - github.MaxExcerptChars
+	want := github.LogExcerpt{
+		Text:      fmt.Sprintf("(%d characters cut) …\n", cut) + strings.Repeat("j", 20000-cut) + "\n" + exit,
+		CutBefore: 1,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("excerpt (-want +got):\n%s", diff)
+	}
+}
+
 func numberedPlain(from, to int) []string {
 	var lines []string
 	for i := from; i <= to; i++ {
@@ -117,13 +147,13 @@ func numberedPlain(from, to int) []string {
 	return lines
 }
 
-// checksGitHub is a fake GitHub with commit abc's check runs runs and statuses statuses, a GitHub Actions job 1 whose
-// step "go test" failed, and whose log redirects to the logs server. jobCode and statusCode, when set, answer the job
-// and the statuses that status.
+// checksGitHub is a fake GitHub with commit abc's check runs runs and statuses statuses, GitHub Actions jobs whose
+// step "go test" failed, and whose log redirects to the logs server. jobCode and statusCode, when set, answer the jobs
+// and the statuses that status, and jobBody, when set, is the jobs' answer.
 type checksGitHub struct {
-	runs, statuses      string
-	jobCode, statusCode int
-	logs                *httptest.Server
+	runs, statuses, jobBody string
+	jobCode, statusCode     int
+	logs                    *httptest.Server
 }
 
 func (g checksGitHub) serve(t *testing.T) *httptest.Server {
@@ -139,15 +169,19 @@ func (g checksGitHub) serve(t *testing.T) *httptest.Server {
 		}
 		_, _ = io.WriteString(w, `{"statuses":[`+g.statuses+`]}`)
 	})
-	mux.HandleFunc("GET /repos/acme/widgets/actions/jobs/1", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /repos/acme/widgets/actions/jobs/{id}", func(w http.ResponseWriter, _ *http.Request) {
 		if g.jobCode != 0 {
 			http.Error(w, `{"message":"Resource not accessible by integration"}`, g.jobCode)
+			return
+		}
+		if g.jobBody != "" {
+			_, _ = io.WriteString(w, g.jobBody)
 			return
 		}
 		_, _ = io.WriteString(w, `{"steps":[{"name":"Set up job","conclusion":"success"},`+
 			`{"name":"go test","conclusion":"failure"},{"name":"Post Run","conclusion":"failure"}]}`)
 	})
-	mux.HandleFunc("GET /repos/acme/widgets/actions/jobs/1/logs", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/acme/widgets/actions/jobs/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, g.logs.URL+"/signed/job-1.txt?sig=s", http.StatusFound)
 	})
 	server := httptest.NewServer(mux)
@@ -421,5 +455,107 @@ func TestFailedChecks_IsAPermissionErrorWhenTheCheckRunsAreRefused(t *testing.T)
 	var permission *github.PermissionError
 	if !errors.As(err, &permission) || permission.Permission != "Checks: read" {
 		t.Errorf("err = %v, want a *github.PermissionError naming Checks: read", err)
+	}
+}
+
+// actionsRuns is n failed GitHub Actions check runs of abc, named "test <id>" with ids 1 to n.
+func actionsRuns(n int) string {
+	var runs []string
+	for id := 1; id <= n; id++ {
+		runs = append(runs, fmt.Sprintf(`{"id":%d,"name":"test %d","head_sha":"abc","status":"completed",`+
+			`"conclusion":"failure","app":{"slug":"github-actions"}}`, id, id))
+	}
+	return `{"check_runs":[` + strings.Join(runs, ",") + `]}`
+}
+
+func TestFailedChecks_ReadsTheLogsOfOnlyTheFirstFailedJobs(t *testing.T) {
+	t.Parallel()
+	// Given one more failed GitHub Actions check than FailedChecks reads the logs of
+	logs, _ := logServer(t, "--- FAIL: TestFoo (0.01s)\n")
+	api := checksGitHub{runs: actionsRuns(github.MaxLogReads + 1), logs: logs}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the first ones carry their logs and the last is named, saying its log was not read
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []github.CheckFailure
+	for id := 1; id <= github.MaxLogReads; id++ {
+		want = append(want, github.CheckFailure{
+			Name: fmt.Sprintf("test %d", id), Step: "go test", Log: "--- FAIL: TestFoo (0.01s)",
+		})
+	}
+	want = append(want, github.CheckFailure{
+		Name:          fmt.Sprintf("test %d", github.MaxLogReads+1),
+		LogUnreadable: fmt.Sprintf("not read: only the logs of the first %d failed jobs are read", github.MaxLogReads),
+	})
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
+
+func TestFailedChecks_KeepsEveryCheckWhenTheRateLimitIsSpentOnAJob(t *testing.T) {
+	t.Parallel()
+	// Given two failed GitHub Actions checks whose jobs GitHub answers 429
+	api := checksGitHub{runs: actionsRuns(2), jobCode: http.StatusTooManyRequests}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then both checks are answered, each saying its log was not read for the rate limit
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.CheckFailure{
+		{Name: "test 1", LogUnreadable: "not read: GitHub's rate limit is spent"},
+		{Name: "test 2", LogUnreadable: "not read: GitHub's rate limit is spent"},
+	}
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
+
+func TestFailedChecks_KeepsTheCheckWhenItsJobCannotBeDecoded(t *testing.T) {
+	t.Parallel()
+	// Given a failed GitHub Actions check whose job GitHub answers with text that is no JSON
+	api := checksGitHub{runs: actionsRun, jobBody: "not json"}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the check is still answered, saying its log could not be read
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []github.CheckFailure{{
+		Name: "test", URL: "https://github.com/acme/widgets/runs/1", LogUnreadable: "the log could not be read",
+	}}
+	if diff := cmp.Diff(want, failures.Checks); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
+
+func TestFailedChecks_ReadsOnlyTheEndsOfAHugeLog(t *testing.T) {
+	t.Parallel()
+	// Given a failed GitHub Actions check whose 10 MiB log fails mid-way, and has another error near its end
+	filler := strings.Repeat(strings.Repeat("o", 99)+"\n", 5<<20/100)
+	log := filler + "--- FAIL: TestMiddle\n" + filler + "Error: late\nafter\n"
+	logs, _ := logServer(t, log)
+	api := checksGitHub{runs: actionsRun, logs: logs}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the middle of the log was not read, so the excerpt is around the error near the end
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failures.Checks) != 1 {
+		t.Fatalf("checks = %d, want 1", len(failures.Checks))
+	}
+	if got := failures.Checks[0].Log; !strings.HasSuffix(got, "\nError: late\nafter") || strings.Contains(got, "TestMiddle") {
+		t.Errorf("log excerpt ends %q, want it around \"Error: late\" and without TestMiddle", got[max(0, len(got)-80):])
 	}
 }
